@@ -11,6 +11,8 @@
   "provider.mysql.change.setting": "{name} was set",
   "provider.mysql.change.table": "Table {table} was created or altered (its columns or indexes)",
   "provider.mysql.change.trigger": "Trigger {name} on {table} was created",
+  "provider.mysql.change.unknown.settings": "Couldn't tell whether or when somebody set {settings} for the whole server",
+  "provider.mysql.change.unknown.statements": "MySQL keeps one date for each setting, and a session that sets only its own value moves it, too. {why, select, since {The statement statistics would tell the two apart, but they don't reach back that far: they are off, were reset, or the server restarted.} full {The statement statistics would tell the two apart, but they are full and leave new statements out.} program {The statement statistics would tell the two apart, but they leave out what a procedure or an EXECUTE runs, and one of these ran since then.} failed {The statement statistics would tell the two apart, but the statement that set it also failed at least once, and they don't say which run was the last.} other {The statement statistics would tell the two apart, but there are too many to read them all.}}",
   "provider.mysql.change.unread.routines": "Couldn't read which procedures and functions were created or altered",
   "provider.mysql.change.unread.settings": "Couldn't read when server settings were last set",
   "provider.mysql.change.unread.triggers": "Couldn't read which triggers were created",

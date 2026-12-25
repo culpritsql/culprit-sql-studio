@@ -16,7 +16,7 @@ pub fn probe_sql() -> String {
         "SELECT ({RESOLVE_SCHEMA}) AS database_name, VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir,
                 CURRENT_USER() AS user_name, @@performance_schema AS ps,
                 DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now,
-                @@log_output AS log_output, @@slow_query_log AS slow_log, @@long_query_time AS long_query_time,
+                @@log_output AS log_output, @@slow_query_log AS slow_log, @@GLOBAL.long_query_time AS long_query_time,
                 @@read_only AS read_only"
     )
 }

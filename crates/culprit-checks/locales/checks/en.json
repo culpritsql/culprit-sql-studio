@@ -1319,6 +1319,8 @@
   "engine.history.not_compared.this_scan": "This scan didn't see all of them, so changes to them can be missing here.",
   "engine.history.schema_word": "{word}",
   "engine.history.setting_changed": "{name} changed from {from} to {to}",
+  "engine.history.setting_dated": "Changed for the whole server at this time.",
+  "engine.history.setting_undated": "The value differs from the last scan, but it isn't known when it was changed: {reason}",
   "engine.history.settings_changed": "{n, plural, one {{count} setting changed} other {{count} settings changed}}",
   "engine.history.settings_more": "{settings}; …",
   "engine.history.started": "The server started",

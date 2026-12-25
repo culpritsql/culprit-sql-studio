@@ -19,7 +19,23 @@ rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `
 reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL and MariaDB"
 
 [[survivor]]
-rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ?`'''
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE i.VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND (i.SET_TIME > ? OR i.VARIABLE_SOURCE = 'PERSISTED'`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `WHERE VARIABLE_NAME = 'Uptime') > ?)`'''
+reason = "Only a server that restarted after SET PERSIST_ONLY shows it. Checked by hand on MySQL 8.0 and 8.4"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `<=` to `>` in `MIN(FIRST_SEEN) <= ? AS reaches_back,`'''
+reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `MAX(DIGEST IS NULL AND LAST_SEEN > ?) AS overflowed,`'''
+reason = "Only a server that has no room for more statements shows it. Checked by hand on MySQL 8.0 and 8.4"
+
+[[survivor]]
+rule = '''crates/engines/mysql/knowledge/src/catalog/changes.rs `>` to `<=` in `MAX((DIGEST_TEXT LIKE 'CALL %' OR DIGEST_TEXT LIKE 'EXECUTE %') AND LAST_SEEN > ?) AS programs`'''
 reason = "Only a server can run this SQL. culprit-mysql-provider's read::native_tests::recorded_changes does, on MySQL 8"
 
 [[survivor]]

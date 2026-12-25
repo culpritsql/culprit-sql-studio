@@ -1740,6 +1740,8 @@ keys = [
   "engine.history.not_compared",
   "engine.history.schema_word",
   "engine.history.setting_changed",
+  "engine.history.setting_dated",
+  "engine.history.setting_undated",
   "engine.history.settings_changed",
   "engine.history.settings_more",
   "engine.history.started",

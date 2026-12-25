@@ -318,6 +318,40 @@ fn a_failed_read_of_recorded_changes_is_dated_between_the_scans() {
     assert_eq!(event.id, format!("not-compared:routines:{}", ScanFixture::TAKEN_AT));
 }
 
+/// A scan compares the settings itself. When one was set only dates a change that it saw.
+#[test]
+fn a_changed_setting_says_whether_the_server_dates_it() {
+    let events = |changed: usize, recorded: Vec<ChangeEvent<()>>| {
+        let scan = |value| (0..changed).fold(shop(), |scan, at| scan.setting(&format!("s{at:02}"), value));
+        let unread = ChangeEvent::new(EventKind::NotCompared, EventSource::Database, "settings", CHANGED, "unread");
+        let gap = unread.object("settings").detail("it was reset");
+        let recorded = std::iter::once(gap).chain(recorded).collect();
+        NEXT_DAY.events(Some(scan("1")), scan("2"), recorded)
+    };
+    let told = |events: &[ChangeEvent<()>]| -> Vec<_> {
+        let detail = |event: &ChangeEvent<()>| event.detail.as_ref().map(|detail| detail.text().to_string());
+        events.iter().map(|event| (told(event), detail(event).unwrap_or_default())).collect()
+    };
+    assert!(events(0, vec![]).is_empty(), "no setting changed");
+    let undated = "The value differs from the last scan, but it isn't known when it was changed: it was reset";
+    let [first, second] = ["Setting Changed s00", "Setting Changed s01"].map(String::from);
+    assert_eq!(told(&events(2, vec![])), [(first.clone(), undated.to_string()), (second.clone(), undated.to_string())]);
+    let set = |name| recorded(EventKind::Setting, Some(EventAction::Changed), "2026-10-11T03:00:00Z", name);
+    let one_dated = told(&events(2, vec![set(Some("s00"))]));
+    assert_eq!(
+        one_dated,
+        [(second, undated.to_string()), (first, "Changed for the whole server at this time.".to_string())]
+    );
+    let reloaded = events(1, vec![set(None)]);
+    assert!(reloaded[0].source == EventSource::Database && reloaded[0].detail.is_none(), "a reload isn't a SET");
+    let many = events(MAX_SETTINGS + 1, vec![]);
+    let kinds: Vec<_> = many.iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [EventKind::Setting, EventKind::NotCompared], "one sentence for all has no room for it");
+    let of_routines = ChangeEvent::new(EventKind::NotCompared, EventSource::Database, "routines", CHANGED, "unread");
+    let others = NEXT_DAY.events(Some(shop().setting("jobs", "1")), shop().setting("jobs", "2"), vec![of_routines]);
+    assert!(others.len() == 2 && others.iter().all(|event| event.detail.is_none()));
+}
+
 #[test]
 fn a_changed_column_is_told_with_its_table() {
     let changed =

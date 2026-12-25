@@ -18,8 +18,9 @@ mod projection;
 mod retained;
 pub use changes::{
     CatalogChange, CatalogChangeKind, RECORDED_MAX_CHANGES, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL,
-    RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change,
-    decode_trigger_change,
+    RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL, SERVER_SETS_SQL, ServerSet, ServerSets, decode_routine_change,
+    decode_setting_change, decode_table_change, decode_trigger_change, is_unsure, unknown_settings_reason,
+    unknown_settings_title,
 };
 pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};

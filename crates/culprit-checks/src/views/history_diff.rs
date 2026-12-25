@@ -14,7 +14,7 @@ use culprit_model::{
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
-    i18n::{Message, MessageValue},
+    i18n::{LocalizedText, Message, MessageValue},
     message,
     period::epoch,
     reports::jobs::NativeJobIdentity,
@@ -124,10 +124,29 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
             retained.push(event);
         }
     }
+    retained.retain(|event| !explains_undated_settings(event, &mut out));
     out.extend(retained);
     let mut events = reconcile_records(out);
     events.sort_by_cached_key(ChangeEvent::start_instant);
     events
+}
+
+/// The scans see for themselves which settings changed. Why the server doesn't date them is told with each change that has
+/// no date, and it isn't news without one. Changes told in one sentence have no room for it.
+fn explains_undated_settings<Identity>(gap: &ChangeEvent<Identity>, inferred: &mut [ChangeEvent<Identity>]) -> bool {
+    if gap.kind != EventKind::NotCompared || gap.object.as_deref() != Some(List::Settings.id()) {
+        return false;
+    }
+    let reason = gap.detail.as_ref().unwrap_or(&gap.title).message();
+    let mut told_as_one = false;
+    for event in inferred.iter_mut().filter(|e| e.kind == EventKind::Setting && e.source == EventSource::Scans) {
+        if event.object.is_none() {
+            told_as_one = true;
+        } else {
+            event.detail = Some(LocalizedText::new(message!("engine.history.setting_undated", reason = &reason)));
+        }
+    }
+    !told_as_one
 }
 
 fn not_compared<Identity>(list: List, side: Side, (after, at): (&str, &str)) -> ChangeEvent<Identity> {
@@ -157,6 +176,9 @@ fn date_scan_events<Identity>(
     for event in std::iter::once(first).chain(matches) {
         event.redate(None, &recorded.at);
         event.source = EventSource::Database;
+        if recorded.kind == EventKind::Setting && recorded.object.is_some() {
+            event.detail = Some(LocalizedText::new(message!("engine.history.setting_dated")));
+        }
     }
     true
 }

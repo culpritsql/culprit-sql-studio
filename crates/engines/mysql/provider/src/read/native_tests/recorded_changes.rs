@@ -88,3 +88,90 @@ async fn changes_after_the_given_time_come_back_and_no_others_with_the_newest_fi
         assert!(since < change.at && change.at <= until, "{} at {}, not in UTC", change.subject, change.at);
     }
 }
+
+/// MySQL keeps one date for a setting, and every session moves it for its own value, Culprit's included.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_session_that_sets_its_own_value_changes_nothing_for_the_server() {
+    const READER: &str = "culprit_no_statistics";
+    let connector = connector();
+    let mut admin = connector.connect(Scope::Server).await.unwrap();
+    let mut application = connector.connect(Scope::Server).await.unwrap();
+    let mysql_8 =
+        connector.flavor() == Flavor::Mysql && culprit_model::version_at_least(connector.version().unwrap(), [8, 0, 0]);
+    let original: u64 = admin.query_first("/* culprit */ SELECT @@GLOBAL.net_read_timeout").await.unwrap().unwrap();
+    for sql in [
+        "SET SESSION TRANSACTION READ WRITE".into(),
+        format!("DROP DATABASE IF EXISTS {DATABASE}_own"),
+        format!("CREATE DATABASE {DATABASE}_own"),
+        format!("CREATE PROCEDURE {DATABASE}_own.set_it() SET GLOBAL net_read_timeout=33"),
+        format!("DROP USER IF EXISTS '{READER}'@'%'"),
+        format!("CREATE USER '{READER}'@'%' IDENTIFIED BY '{READER}'"),
+        format!("GRANT SELECT ON {DATABASE}_own.* TO '{READER}'@'%'"),
+    ] {
+        run(&mut admin, &sql).await;
+    }
+    if mysql_8 {
+        for table in ["variables_info", "variables_by_thread", "threads"] {
+            run(&mut admin, &format!("GRANT SELECT ON performance_schema.{table} TO '{READER}'@'%'")).await;
+        }
+    }
+    let database = || connection_spec(Some(format!("{DATABASE}_own")));
+    let own = database();
+    let limited = ConnectionSpec { user: Some(READER.into()), password: Some(READER.into()), ..database() };
+    // What a login is told about the settings since then: the dated ones, and those without a date with the reason.
+    let told = async |spec: &ConnectionSpec, since: &str| {
+        let provider = crate::MysqlProvider::new(spec).unwrap();
+        let changes = provider.recorded_changes(since).await.unwrap();
+        let dated = changes.iter().filter(|change| change.kind == CatalogEventKind::Setting);
+        let gap = changes.iter().find(|change| change.kind == CatalogEventKind::NotCompared);
+        let gap = gap.map(|gap| (gap.title.render(), gap.detail.as_ref().unwrap().render()));
+        (dated.map(|change| change.subject.clone()).collect::<Vec<_>>(), gap)
+    };
+    let now = format!("/* culprit */ {NOW}");
+    let since: String = admin.query_first(&now).await.unwrap().unwrap();
+    run(&mut admin, NEXT_SECOND).await;
+    run(&mut admin, "SET GLOBAL net_read_timeout=31").await;
+    // The driver of an application does this when it connects.
+    run(&mut application, "SET SESSION net_read_timeout=32, sort_buffer_size=400000, net_write_timeout=77").await;
+    let recent = told(&own, &since).await;
+    // The server started after this, so its statistics don't reach back.
+    let all = told(&own, "2020-01-01T00:00:00Z").await;
+    let refused = told(&limited, &since).await;
+    run(&mut admin, NEXT_SECOND).await;
+    let since: String = admin.query_first(&now).await.unwrap().unwrap();
+    run(&mut admin, NEXT_SECOND).await;
+    run(&mut admin, &format!("CALL {DATABASE}_own.set_it()")).await;
+    let in_a_procedure = told(&own, &since).await;
+    for sql in [
+        format!("SET GLOBAL net_read_timeout={original}"),
+        format!("DROP DATABASE {DATABASE}_own"),
+        format!("DROP USER '{READER}'@'%'"),
+    ] {
+        run(&mut admin, &sql).await;
+    }
+    application.disconnect().await.unwrap();
+    admin.disconnect().await.unwrap();
+
+    if !mysql_8 {
+        for answer in [recent, all, refused, in_a_procedure] {
+            assert_eq!(answer, (vec![], None), "it dates no setting");
+        }
+        return;
+    }
+    assert_eq!(recent, (vec!["net_read_timeout".into()], None));
+    let unknown = |(dated, gap): (Vec<String>, Option<(String, String)>), names: &[&str], end: &str| {
+        let (title, reason) = gap.unwrap();
+        for name in names {
+            assert!(title.contains(name) && !dated.iter().any(|dated| dated == name), "{name}: {title}");
+        }
+        assert!(reason.contains(end), "{reason}");
+        dated
+    };
+    // Culprit sets the last one in each of its own sessions.
+    let moved = ["sort_buffer_size", "net_write_timeout", "lock_wait_timeout"];
+    let dated = unknown(all, &moved, "the server restarted");
+    assert!(dated.iter().any(|name| name == "net_read_timeout"), "its statement is known: {dated:?}");
+    assert!(unknown(refused, &["net_read_timeout"], "denied").is_empty());
+    assert!(unknown(in_a_procedure, &["net_read_timeout"], "what a procedure or an EXECUTE runs").is_empty());
+}

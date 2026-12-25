@@ -4,10 +4,11 @@ use crate::reads::{ScanRow, row_text};
 use culprit_model::{
     catalog::{CatalogChangeEvent, CatalogEventAction, CatalogEventKind},
     events::{EventTable, qualified_subject},
-    i18n::Message,
+    i18n::{Message, MessageValue},
     message,
     period::epoch,
 };
+use std::collections::HashMap;
 
 /// Changes that a scan keeps of each list, the newest first. A read asks for one more, to know whether there are older
 /// ones.
@@ -32,11 +33,41 @@ pub const RECORDED_TRIGGERS_SQL: &str = "SELECT TRIGGER_NAME AS n, EVENT_OBJECT_
        FROM information_schema.TRIGGERS
       WHERE TRIGGER_SCHEMA = ? AND CREATED > ? ORDER BY CREATED DESC LIMIT 301";
 
-/// Bind `(since_sql_timestamp,)`. MySQL 5.7 and MariaDB have no such table.
-pub const RECORDED_SETTINGS_SQL: &str = "SELECT VARIABLE_NAME AS n, DATE_FORMAT(SET_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
-       FROM performance_schema.variables_info
-      WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ?
-      ORDER BY SET_TIME DESC LIMIT 301";
+/// Bind `(since_sql_timestamp,)` twice. MySQL 5.7 and MariaDB have no such table.
+///
+/// MySQL keeps one date for each setting, for the whole server. A session that sets only its own value moves it for
+/// everybody. Culprit does that in each session, and so do most drivers. `unsure` says that this may have happened, or that
+/// the server took the value from `SET PERSIST` or `SET PERSIST_ONLY` when it started, whenever that ran. The server itself
+/// says which settings a session has, so no list of them can go stale here. With its Performance Schema off it doesn't, and
+/// then no date is sure.
+pub const RECORDED_SETTINGS_SQL: &str = "SELECT i.VARIABLE_NAME AS n,
+            DATE_FORMAT(i.SET_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at,
+            i.VARIABLE_SOURCE = 'PERSISTED' OR t.THREAD_ID IS NULL
+              OR EXISTS (SELECT 1 FROM performance_schema.variables_by_thread v
+              WHERE v.THREAD_ID = t.THREAD_ID AND v.VARIABLE_NAME = i.VARIABLE_NAME) AS unsure
+       FROM performance_schema.variables_info i
+       LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID = CONNECTION_ID()
+      WHERE i.VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND (i.SET_TIME > ? OR i.VARIABLE_SOURCE = 'PERSISTED'
+            AND (SELECT NOW() - INTERVAL VARIABLE_VALUE SECOND FROM performance_schema.global_status
+                  WHERE VARIABLE_NAME = 'Uptime') > ?)
+      ORDER BY i.SET_TIME DESC LIMIT 301";
+
+/// Bind `(since_sql_timestamp,)` four times. The statements that set a value for the whole server, each with its last run,
+/// in one pass over the statement statistics. The first row is about all other statements. The flags say what the statistics
+/// can't tell: whether they reach back to `since`, had room for every statement, and saw a procedure or an EXECUTE run,
+/// whose own statements they never keep. A function, a trigger or an event that sets a value leaves no trace here. The scans
+/// still see the new value then, without its time. With 10,000 statements this took 20 to 33 ms.
+pub const SERVER_SETS_SQL: &str = "SELECT IF(LAST_SEEN > ? AND DIGEST_TEXT LIKE 'SET %'
+                 AND (DIGEST_TEXT LIKE '%GLOBAL %' OR DIGEST_TEXT LIKE '%PERSIST %'), DIGEST_TEXT, NULL) AS sql_text,
+            DATE_FORMAT(MAX(LAST_SEEN), '%Y-%m-%dT%H:%i:%sZ') AS at,
+            SUM(COUNT_STAR) AS runs, SUM(SUM_ERRORS) AS errors,
+            MIN(FIRST_SEEN) <= ? AS reaches_back,
+            MAX(DIGEST IS NULL AND LAST_SEEN > ?) AS overflowed,
+            MAX((DIGEST_TEXT LIKE 'CALL %' OR DIGEST_TEXT LIKE 'EXECUTE %') AND LAST_SEEN > ?) AS programs
+       FROM performance_schema.events_statements_summary_by_digest
+      GROUP BY sql_text ORDER BY sql_text IS NULL DESC, MAX(LAST_SEEN) DESC LIMIT 1002";
+/// One row less than the statement asks for.
+const MAX_SERVER_SETS: usize = 1_001;
 
 pub fn decode_table_change(row: &impl ScanRow) -> Option<CatalogChange> {
     let at = row.text("at")?;
@@ -71,6 +102,93 @@ pub fn decode_setting_change(row: &impl ScanRow) -> Option<CatalogChange> {
     let at = row.text("at")?;
     let name = row.string("n");
     Some(CatalogChange { kind: CatalogChangeKind::Setting(name), at })
+}
+
+/// Whether the date of this setting may be another one than that of a change for the whole server.
+pub fn is_unsure(row: &impl ScanRow) -> bool {
+    row.number("unsure") != Some(0.0)
+}
+
+/// What the statements say about the value that a setting has for the whole server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerSet {
+    /// The last statement that set it ran then.
+    At(String),
+    /// A statement that set it also failed at least once, so its last run may have changed nothing.
+    AlsoFailed,
+    /// No statement set it, as far as they tell.
+    NotSeen,
+}
+
+/// The statements that set a value for the whole server since some time.
+#[derive(Debug)]
+pub struct ServerSets {
+    last: HashMap<String, ServerSet>,
+    /// Why one of them may be missing.
+    pub gap: Option<Message>,
+}
+
+impl ServerSets {
+    pub fn decode(rows: &[impl ScanRow]) -> Self {
+        let mut last = HashMap::new();
+        // The last statement comes first.
+        for row in rows.iter().take(MAX_SERVER_SETS) {
+            let Some((sql, at)) = row.text("sql_text").zip(row.text("at")) else { continue };
+            let (runs, errors) = (row.number("runs"), row.number("errors"));
+            if errors.is_some() && errors == runs {
+                continue;
+            }
+            let set = if errors == Some(0.0) { ServerSet::At(at) } else { ServerSet::AlsoFailed };
+            for name in set_for_the_server(&sql) {
+                last.entry(name).or_insert_with(|| set.clone());
+            }
+        }
+        let says = |flag| rows.iter().any(|row| row.number(flag) == Some(1.0));
+        let why = if !says("reaches_back") {
+            Some("since")
+        } else if says("overflowed") {
+            Some("full")
+        } else if says("programs") {
+            Some("program")
+        } else {
+            (rows.len() > MAX_SERVER_SETS).then_some("other")
+        };
+        Self { last, gap: why.map(unknown_settings_reason) }
+    }
+
+    pub fn unread(reason: Message) -> Self {
+        Self { last: HashMap::new(), gap: Some(reason) }
+    }
+
+    pub fn of(&self, setting: &str) -> ServerSet {
+        self.last.get(&setting.to_ascii_lowercase()).cloned().unwrap_or(ServerSet::NotSeen)
+    }
+}
+
+/// The settings whose value for the whole server a `SET` changes, from its normalized text. `GLOBAL` and `PERSIST` also hold
+/// for the settings after them, until another such word. `@@GLOBAL.` holds only for its own. `PERSIST_ONLY` changes nothing
+/// before the next start.
+fn set_for_the_server(digest_text: &str) -> Vec<String> {
+    let mut server = false;
+    let mut names = Vec::new();
+    for assignment in digest_text.strip_prefix("SET ").unwrap_or_default().split(" , ") {
+        let Some((target, _)) = assignment.split_once(" = ").or_else(|| assignment.split_once(" := ")) else {
+            continue;
+        };
+        let (scope, name) = match target.split(' ').collect::<Vec<_>>()[..] {
+            [name] => (server, name),
+            [word, name] => {
+                server = matches!(word, "GLOBAL" | "PERSIST");
+                (server, name)
+            }
+            ["@@GLOBAL" | "@@PERSIST", ".", name] => (true, name),
+            _ => continue,
+        };
+        if let Some(name) = name.strip_prefix('`').and_then(|name| name.strip_suffix('`')).filter(|_| scope) {
+            names.push(name.to_ascii_lowercase());
+        }
+    }
+    names
 }
 
 pub enum CatalogChangeKind {
@@ -145,9 +263,22 @@ fn setting_title(name: &str) -> Message {
     message!("provider.mysql.change.setting", name = name)
 }
 
+/// MySQL dates these settings, but nothing says that the date is that of a change for the whole server.
+pub fn unknown_settings_title(settings: Vec<String>) -> Message {
+    message!(
+        "provider.mysql.change.unknown.settings",
+        settings = Message::list(settings.into_iter().map(Message::from).collect())
+    )
+}
+
+pub fn unknown_settings_reason(why: &'static str) -> Message {
+    message!("provider.mysql.change.unknown.statements", why = MessageValue::keyword(why))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reads::session::{Rec, Value};
 
     // What a recorded change says, word for word: its messages come from locales/en.json.
     #[test]
@@ -166,6 +297,10 @@ mod tests {
             "Trigger orders_audit on shop.orders was created"
         );
         assert_eq!(setting_title("max_connections").render(), "max_connections was set");
+        assert_eq!(
+            unknown_settings_title(vec!["autocommit".into(), "sql_mode".into(), "time_zone".into()]).render(),
+            "Couldn't tell whether or when somebody set autocommit, sql_mode and time_zone for the whole server"
+        );
     }
 
     /// Without an order the server picks which rows a limit keeps.
@@ -175,7 +310,7 @@ mod tests {
             (RECORDED_TABLES_SQL, "CREATE_TIME"),
             (RECORDED_ROUTINES_SQL, "LAST_ALTERED"),
             (RECORDED_TRIGGERS_SQL, "CREATED"),
-            (RECORDED_SETTINGS_SQL, "SET_TIME"),
+            (RECORDED_SETTINGS_SQL, "i.SET_TIME"),
         ] {
             let end = format!("ORDER BY {date} DESC LIMIT {}", RECORDED_MAX_CHANGES + 1);
             assert!(sql.ends_with(&end), "{sql}");
@@ -187,13 +322,101 @@ mod tests {
         for sql in [RECORDED_TABLES_SQL, RECORDED_ROUTINES_SQL, RECORDED_TRIGGERS_SQL] {
             assert_eq!(sql.matches('?').count(), 2, "{sql}");
         }
-        assert_eq!(RECORDED_SETTINGS_SQL.matches('?').count(), 1);
+        assert_eq!(RECORDED_SETTINGS_SQL.matches('?').count(), 2);
+        assert_eq!(SERVER_SETS_SQL.matches('?').count(), 4);
+    }
+
+    /// The normalized texts of MySQL 8.4.
+    #[test]
+    fn a_statement_names_the_settings_that_it_sets_for_the_whole_server() {
+        for (text, settings) in [
+            ("SET GLOBAL `net_retry_count` = ?", &["net_retry_count"][..]),
+            ("SET GLOBAL `lock_wait_timeout` = ? , `Max_Connections` = ?", &["lock_wait_timeout", "max_connections"]),
+            ("SET @@GLOBAL . `sort_buffer_size` = ? , @@SESSION . `join_buffer_size` = ?", &["sort_buffer_size"]),
+            ("SET @@PERSIST . `net_write_timeout` = ? , `sql_mode` = ?", &["net_write_timeout"]),
+            ("SET PERSIST `wait_timeout` = ?", &["wait_timeout"]),
+            (
+                "SET GLOBAL `innodb_lock_wait_timeout` = ? , LOCAL `tmp_table_size` = ? , GLOBAL `max_heap_table_size` = ? , \
+                 `read_buffer_size` = ?",
+                &["innodb_lock_wait_timeout", "max_heap_table_size", "read_buffer_size"],
+            ),
+            ("SET GLOBAL `read_rnd_buffer_size` = DEFAULT", &["read_rnd_buffer_size"]),
+            ("SET PERSIST_ONLY `back_log` = ?", &[]),
+            ("SET SESSION `lock_wait_timeout` = ?", &[]),
+            ("SET `autocommit` = ?", &[]),
+            ("SET GLOBAL TRANSACTION ISOLATION LEVEL READ COMMITTED", &[]),
+            ("SELECT @@GLOBAL . `sort_buffer_size` = ?", &[]),
+        ] {
+            assert_eq!(set_for_the_server(text), settings, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_last_statement_dates_a_setting_unless_it_also_failed() {
+        let set = |sql: &str, at: &str, runs: &str, errors: &str| {
+            let fields = [("sql_text", sql), ("at", at), ("runs", runs), ("errors", errors), ("reaches_back", "1")];
+            Rec::from_values(fields.map(|(name, value)| (name, value.into())).to_vec())
+        };
+        let (noon, ten) = ("2026-10-12T12:00:00Z", "2026-10-12T10:00:00Z");
+        let last = |rows: &[Rec]| {
+            let sets = ServerSets::decode(rows);
+            assert!(sets.gap.is_none());
+            sets.of("Net_Retry_Count")
+        };
+        let older = || set("SET PERSIST `net_retry_count` = ?", ten, "1", "0");
+        let newer = |runs, errors| set("SET GLOBAL `net_retry_count` = ?", noon, runs, errors);
+        assert_eq!(last(&[newer("2", "0"), older()]), ServerSet::At(noon.into()));
+        assert_eq!(last(&[newer("2", "1"), older()]), ServerSet::AlsoFailed);
+        assert_eq!(last(&[newer("2", "2"), older()]), ServerSet::At(ten.into()), "it never worked");
+        assert_eq!(last(&[set("SET GLOBAL `sql_mode` = ?", noon, "1", "0")]), ServerSet::NotSeen);
+        let without = newer("2", "0").with_fields(&[("errors", Value::Null), ("runs", Value::Null)]);
+        assert_eq!(last(&[without]), ServerSet::AlsoFailed, "an answer without the number proves nothing");
+    }
+
+    #[test]
+    fn statistics_that_may_miss_a_statement_say_why() {
+        let others = |[reaches_back, overflowed, programs]: [&str; 3]| {
+            Rec::from_values(vec![
+                ("sql_text", Value::Null),
+                ("reaches_back", reaches_back.into()),
+                ("overflowed", overflowed.into()),
+                ("programs", programs.into()),
+            ])
+        };
+        let why = |rows: &[Rec]| ServerSets::decode(rows).gap.map(|gap| gap.render());
+        let ends = |flags, end: &str| {
+            let said = why(&[others(flags)]).unwrap();
+            assert!(said.starts_with("MySQL keeps one date for each setting") && said.ends_with(end), "{said}");
+        };
+        assert_eq!(why(&[others(["1", "0", "0"])]), None);
+        ends(["0", "1", "1"], "they are off, were reset, or the server restarted.");
+        ends(["1", "1", "1"], "they are full and leave new statements out.");
+        ends(["1", "0", "1"], "they leave out what a procedure or an EXECUTE runs, and one of these ran since then.");
+        assert_eq!(why(&[]), why(&[others(["0", "0", "0"])]), "a server without them");
+        let set = || others(["0", "0", "0"]).with_fields(&[("sql_text", "SET GLOBAL `sql_mode` = ?".into())]);
+        assert_eq!(why(&[others(["1", "0", "0"]), set()]), None, "the first statement is older than the last ones");
+        let many = |count| {
+            let sets = (0..count).map(|_| set());
+            std::iter::once(others(["1", "0", "0"])).chain(sets).collect::<Vec<_>>()
+        };
+        assert_eq!(why(&many(1_000)), None);
+        assert!(why(&many(1_001)).unwrap().ends_with("there are too many to read them all."));
+        assert!(SERVER_SETS_SQL.ends_with("DESC LIMIT 1002"), "one row to spare");
+    }
+
+    /// A new `SET` in Culprit's own sessions needs no entry in a list.
+    #[test]
+    fn the_server_says_which_settings_a_session_has() {
+        let of = |value: Value| is_unsure(&Rec::from_values(vec![("unsure", value)]));
+        assert!(of("1".into()) && !of("0".into()));
+        assert!(of(Value::Null), "an answer without it proves nothing");
+        for part in ["variables_by_thread", "PROCESSLIST_ID = CONNECTION_ID()", "t.THREAD_ID IS NULL"] {
+            assert!(RECORDED_SETTINGS_SQL.contains(part), "{part}");
+        }
     }
 
     #[test]
     fn incomplete_native_names_cannot_create_unqualified_or_lossy_catalog_events() {
-        use crate::reads::session::{Rec, Value};
-
         let row = Rec::from_values(vec![
             ("s", "sales".into()),
             ("n", "orders".into()),
@@ -213,7 +436,6 @@ mod tests {
 
     #[test]
     fn native_mysql_tables_and_triggers_keep_the_original_identifier_components() {
-        use crate::reads::session::Rec;
         use culprit_model::events::ChangeEvent;
 
         let at = "2026-01-01T00:00:00Z";
