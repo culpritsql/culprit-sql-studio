@@ -1401,6 +1401,10 @@ holds one, `hide_for_sharing` hides that field, and the read's origin says `shar
 counts as one, since a guess can confirm it. A saved file can hold a read that is not valid, or a loose row that no scan
 stores. Those stay out, and the coverage names the reads.
 
+A saved row is masked before it gets its digest, so no value changes it. The rows of a scan and of a live view still have
+their values, so a reference to one never has a digest. SQL Server names a locked row by a hash of its key. That name stays
+in the store and in incidents, where it shows that several sessions wait for the same row, and shared views hide it.
+
 No output shows a password. A client chooses the name that it reports, and some report their whole connection string.
 [`ClientName`](../crates/culprit-model/src/client_name.rs) replaces the password when the name is read, so it never
 reaches a snapshot, a finding's ID or the archive. Give this type to every field that holds what a client reports.

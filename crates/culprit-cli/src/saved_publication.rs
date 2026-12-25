@@ -99,6 +99,71 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
     assert!(!single.trim().is_empty());
 }
 
+/// With anything that is made from the value, such as a digest of its row, somebody could try values until one fits.
+#[tokio::test]
+async fn two_scans_that_differ_only_in_a_hidden_value_look_the_same_to_whoever_may_not_see_it() {
+    use culprit_workspace::{AgentAccess, NewConnection, reports};
+    use disclosure_probe::{TABLE, VALUE};
+    const OTHER: &str = "YypWbk8nY3pQ";
+
+    for engine in disclosure_snapshot::engines() {
+        let first = serde_json::to_string(&disclosure_snapshot::marked_snapshot(&engine)).unwrap();
+        let mut answers = Vec::new();
+        for scan in [first.replace(VALUE, OTHER), first] {
+            let saved = SavedWorkspace::new();
+            let ws = &saved.workspace;
+            let input = if engine == culprit_portable_roster::engine_ids::SQLITE {
+                "sqlite:///offline/fixture.sqlite".to_owned()
+            } else {
+                format!("{}://reader@fixture.invalid/shop", engine.as_str())
+            };
+            ws.connections()
+                .add(NewConnection {
+                    name: "shop".into(),
+                    input: input.into(),
+                    engine: Some(engine.clone()),
+                    ..Default::default()
+                })
+                .unwrap();
+            ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+            let owner = ws.roster().require(&engine).unwrap();
+            let snapshot = serde_json::from_str(&scan).unwrap();
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
+            reports::save_for_connection(ws, "shop", &report).unwrap();
+            let read = culprit_core::ResolvedReport::resolve(&report, ws.roster()).unwrap();
+            let shared = culprit_workspace::presentation::disclosure::report(&read).unwrap();
+            let mut answer = vec![
+                ("shared report", serde_json::to_string(&shared.findings).unwrap()),
+                ("export", saved.publish(&["export", "shop"]).await),
+                ("export --html", saved.publish(&["export", "shop", "--html"]).await),
+            ];
+            let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
+            let listed = saved.json(&["--format", "json", "findings", "shop"]).await;
+            for finding in listed["findings"].as_array().unwrap() {
+                let id = finding["id"].as_str().unwrap();
+                let shown = saved.publish(&["--format", "json", "show", "shop", id]).await;
+                let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+                assert!(shown["finding"]["facts"]["case"].is_object(), "{}: {id}", engine.as_str());
+                answer.push(("show", shown.to_string()));
+                for (tool, argument) in [("finding", "id"), ("export_finding", "finding_id")] {
+                    let arguments = serde_json::json!({ "connection": "shop", argument: id });
+                    let reply = server.handle("contract", tool, arguments.as_object().unwrap().clone()).await;
+                    assert_ne!(reply.is_error, Some(true), "{reply:?}");
+                    answer.push((tool, reply.content[0].as_text().unwrap().text.clone()));
+                }
+            }
+            answers.push(answer);
+        }
+        let [other, first] = answers.as_slice() else { unreachable!() };
+        assert_eq!(other.len(), first.len());
+        for ((door, other), (_, first)) in other.iter().zip(first) {
+            assert!(other == first, "{}: {door} tells the two values apart", engine.as_str());
+        }
+        let cases = first.iter().filter(|(door, _)| *door == "show");
+        assert!(cases.into_iter().any(|(_, answer)| answer.contains(TABLE)), "{}", engine.as_str());
+    }
+}
+
 #[tokio::test]
 async fn a_plan_of_another_engine_and_the_passwords_in_a_scan_are_masked_in_every_answer() {
     use culprit_workspace::{NewConnection, reports};

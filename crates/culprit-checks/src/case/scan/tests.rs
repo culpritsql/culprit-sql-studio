@@ -1,14 +1,15 @@
 use super::{ScanEvidence, ScanRows};
 use crate::{
     case::{Status, of_finding},
-    test_grammar::DOUBLE_GRAMMAR,
+    test_grammar::STATEMENT_GRAMMAR,
     work_share::WorkShareDiagnosis,
 };
 use culprit_check_kit::test_support::{FixtureScan, ScanFixture, findings, unworded_finding};
 use culprit_model::{
-    PlanVariant, PortablePlan, QueryCosts, WaitStat,
     finding::{Finding, QueryRef, Subject, SubjectKind},
-    workload::{RecordedTotals, family::RecordedWork},
+    plan::PortablePlan,
+    waits::WaitStat,
+    workload::{PlanVariant, QueryCosts, RecordedTotals, family::RecordedWork},
 };
 use culprit_protocol::{
     EvidenceOrigin, Look, NativeRecordIdentity,
@@ -26,19 +27,19 @@ fn about(kind: SubjectKind, name: &str, queries: &[&str]) -> Finding {
 }
 
 fn look(scan: &FixtureScan) -> Look {
-    Look::scan(&scan.base().id, &"orders", scan.base()).unwrap()
+    Look::scan(&scan.base().fields().id, &"orders").unwrap()
 }
 
 type Rows<'a> = ScanRows<'a, PortablePlan, QueryCosts, PlanVariant, WaitStat>;
 
 fn with_rows<T>(scan: &FixtureScan, read: impl FnOnce(&Rows<'_>) -> T) -> T {
-    let base = scan.base();
+    let base = scan.base().fields();
     read(&ScanRows {
         look: &look(scan),
         taken_at: ScanFixture::TAKEN_AT,
         workload: base.workload.as_ref(),
         settings: &base.settings,
-        grammar: &DOUBLE_GRAMMAR,
+        grammar: &STATEMENT_GRAMMAR,
     })
 }
 
@@ -62,7 +63,7 @@ fn a_finding_of_a_scan_names_its_statement_and_the_row_of_the_scan_that_shows_it
     let mut rows = 0;
     for receipt in case.participants.evidence() {
         assert_eq!((receipt.origin, receipt.row_ordinal), (EvidenceOrigin::Scan, 1));
-        assert_eq!(receipt.capture.observation_id, scan.base().id);
+        assert_eq!(receipt.capture.observation_id, scan.base().fields().id);
         rows += 1;
     }
     assert!(rows > 0);
@@ -82,20 +83,35 @@ fn a_statement_with_most_of_the_work_is_confirmed_from_a_scan_as_from_the_collec
         ..RecordedWork::nothing()
     };
     let half = |id| (id, work.clone());
+    // A source can also say which of its queries are one statement and have only running totals.
+    for windowed in [true, false] {
+        let scan = ScanFixture::healthy()
+            .query("41", INSERT, |_| {})
+            .query("42", INSERT, |query| query.total_time_ms *= 2.0)
+            .recorded_statement("0A", &[half("41"), half("42")])
+            .recorded_elsewhere(&RecordedWork { elapsed_ms: Some(1_000_000.0), ..work.clone() })
+            .workload(|workload| workload.windowed = windowed)
+            .admit();
+        let mut found = findings(&scan, &WorkShareDiagnosis);
+        let finding = found.remove(0);
+        let ScanEvidence { text, measured } = evidence(&scan, &finding);
+        assert_eq!(text.unwrap().identity.query_id, "42", "the one with most of the work");
+        assert_eq!(measured.unwrap().row_ordinal, 1);
+        let case = judged(&scan, &finding);
+        assert_eq!(case.status, Status::StatementConfirmed);
+        assert!(!case.impact.shares.is_empty());
+    }
+}
+
+#[test]
+fn a_statement_whose_counters_have_no_known_beginning_still_has_its_case() {
     let scan = ScanFixture::healthy()
         .query("41", INSERT, |_| {})
-        .query("42", INSERT, |query| query.total_time_ms *= 2.0)
-        .recorded_statement("0A", &[half("41"), half("42")])
-        .recorded_elsewhere(&RecordedWork { elapsed_ms: Some(1_000_000.0), ..work })
+        .workload(|workload| (workload.windowed, workload.window_start) = (false, None))
         .admit();
-    let mut found = findings(&scan, &WorkShareDiagnosis);
-    let finding = found.remove(0);
-    let ScanEvidence { text, measured } = evidence(&scan, &finding);
-    assert_eq!(text.unwrap().identity.query_id, "42", "the one with most of the work");
-    assert_eq!(measured.unwrap().row_ordinal, 1);
-    let case = judged(&scan, &finding);
-    assert_eq!(case.status, Status::StatementConfirmed);
-    assert!(!case.impact.shares.is_empty());
+    let case = judged(&scan, &about(SubjectKind::Query, "41", &["41"]));
+    assert!(case.is_valid(), "{case:#?}");
+    assert_eq!(case.status, Status::CandidatesOnly, "the check named it");
 }
 
 #[test]
@@ -146,5 +162,5 @@ fn running_totals_go_on_until_the_scan() {
     let measured = |until| DerivedWhen::measured(start, until).unwrap();
     assert_eq!(window(Some(start), Some(end)), measured(end));
     assert_eq!(window(Some(start), None), measured(ScanFixture::TAKEN_AT));
-    assert_eq!(window(None, Some(end)), DerivedWhen::Unknown);
+    assert_eq!(window(None, Some(end)), DerivedWhen::look(ScanFixture::TAKEN_AT));
 }

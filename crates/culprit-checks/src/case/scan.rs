@@ -1,15 +1,16 @@
 //! What a scan has for the answer about one of its findings. The same rules put that answer together as for a finding of
 //! the collector. Only the rows come from one saved look at the server.
 use culprit_model::{
-    GrammarProfile, NativeIdentity, NativeQueryIdentity, QueryStat, Result, Setting, Workload,
+    GrammarProfile, NativeIdentity, NativeQueryIdentity, Result,
+    catalog::Setting,
     finding::{Finding, FindingFacts, SubjectKind},
     plan::DefinitionPayload,
+    workload::{QueryStat, Workload},
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, Look, NativeRecordIdentity, capture_digest,
     derived_diagnosis::{DefinedQuery, participants::DerivedWhen},
 };
-use serde::Serialize;
 
 /// Where a scan has the values of its settings.
 const SETTINGS: &str = "settings";
@@ -29,26 +30,28 @@ pub struct ScanEvidence {
     pub measured: Option<DiagnosticEvidenceRef>,
 }
 
-impl<P: Serialize, C: Serialize, V: Serialize, W: Serialize> ScanRows<'_, P, C, V, W> {
+impl<P, C, V, W> ScanRows<'_, P, C, V, W> {
     /// The time that the numbers of its statements cover. Running totals go on until the scan.
     pub fn looked_at(&self) -> DerivedWhen {
         let covered = self.workload.and_then(|workload| {
             let until = workload.window_end.as_deref().unwrap_or(self.taken_at);
             DerivedWhen::measured(workload.window_start.as_deref()?, until)
         });
-        covered.unwrap_or(DerivedWhen::Unknown)
+        // Nobody may know since when a source has counted. What the row said when it was read is known.
+        covered.unwrap_or_else(|| DerivedWhen::look(self.taken_at))
     }
 
     pub fn evidence<Facts>(&self, finding: &Finding<Facts>, facts: &FindingFacts) -> Result<ScanEvidence> {
         if finding.subject.kind == SubjectKind::Setting {
-            return Ok(ScanEvidence { text: None, measured: self.setting(&finding.subject.name)? });
+            return Ok(ScanEvidence { text: None, measured: self.row_of_setting(&finding.subject.name)? });
         }
         let Some((place, query)) = self.statement(finding, facts) else { return Ok(ScanEvidence::default()) };
         let measured = NativeRecordIdentity::Runtime(NativeIdentity::new(&query.id));
-        Ok(ScanEvidence {
-            text: Some(self.definition(place, query)?),
-            measured: Some(self.look.row(measured, place, query)?),
-        })
+        // A source with a history defines its queries in it, and so does one that says which of them are one statement.
+        // Running totals have the text beside the numbers.
+        let is_defined = facts.recorded_statement.is_some() || self.workload.is_some_and(|workload| workload.windowed);
+        let text = self.definition(place, query, is_defined)?;
+        Ok(ScanEvidence { text: Some(text), measured: Some(self.look.row(measured, place)?) })
     }
 
     /// The query with most work, if the finding is about one statement. Queries of several statements are examples.
@@ -68,27 +71,25 @@ impl<P: Serialize, C: Serialize, V: Serialize, W: Serialize> ScanRows<'_, P, C, 
         }
     }
 
-    fn definition(&self, place: usize, query: &QueryStat<P, C, V, W>) -> Result<DefinedQuery> {
+    fn definition(&self, place: usize, query: &QueryStat<P, C, V, W>, is_defined: bool) -> Result<DefinedQuery> {
         let identity = query
             .native_identity
             .clone()
             .unwrap_or_else(|| NativeQueryIdentity { query_id: query.id.clone(), qualifiers: Default::default() });
-        // A source with a history defines its queries in it. Running totals have the text beside the numbers.
-        let has_history = self.workload.is_some_and(|workload| workload.windowed);
-        let native_key = if has_history {
+        let native_key = if is_defined {
             NativeRecordIdentity::QueryDefinition(capture_digest(&identity)?)
         } else {
             NativeRecordIdentity::Runtime(NativeIdentity::new(&query.id))
         };
         Ok(DefinedQuery {
-            reference: self.look.row(native_key, place, query)?,
+            reference: self.look.row(native_key, place)?,
             sql: DefinitionPayload::sql_with_grammar(&query.text, self.grammar),
             identity,
         })
     }
 
     /// `None` if several have the name: one of them may be another database's.
-    fn setting(&self, name: &str) -> Result<Option<DiagnosticEvidenceRef>> {
+    fn row_of_setting(&self, name: &str) -> Result<Option<DiagnosticEvidenceRef>> {
         let mut named = self.settings.iter().enumerate().filter(|(_, setting)| setting.name == name);
         let (Some((place, setting)), None) = (named.next(), named.next()) else { return Ok(None) };
         let native_key = NativeRecordIdentity::Setting {
@@ -96,7 +97,7 @@ impl<P: Serialize, C: Serialize, V: Serialize, W: Serialize> ScanRows<'_, P, C, 
             namespace: setting.scope.clone(),
             name: setting.name.clone(),
         };
-        self.look.row(native_key, place, setting).map(Some)
+        self.look.row(native_key, place).map(Some)
     }
 }
 

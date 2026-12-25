@@ -1,6 +1,6 @@
 //! Every finding has the answer to who or what is responsible. The rules for it belong to `culprit-checks`, and here they
 //! get the rows of a scan or of the collector.
-use crate::{Finding, Report};
+use crate::{Finding, Report, SnapshotDraft};
 use culprit_checks::{
     case::{
         self,
@@ -28,13 +28,23 @@ pub(crate) fn with_its_case(
     Ok((finding, case))
 }
 
-/// The findings of a scan are saved with their report, so each one takes its case along.
-pub(super) fn answer(report: &mut Report, grammar: &culprit_model::GrammarProfile) -> Result<()> {
-    if report.findings.is_empty() {
-        return Ok(());
+/// The findings of a scan are saved with their report, so each one takes its case along. A finding is worth showing
+/// without it, so a failure stands with the finding.
+pub(super) fn answer(report: &mut Report, grammar: &culprit_model::GrammarProfile) {
+    let mut findings = std::mem::take(&mut report.findings);
+    for finding in &mut findings {
+        match answered(finding, &report.snapshot, grammar) {
+            Ok(answered) => *finding = answered,
+            Err(failed) => {
+                finding.caveats.push(culprit_model::t!("view.case.scan.no_answer", reason = failed.message.as_str()));
+            }
+        }
     }
-    let snapshot = &report.snapshot;
-    let look = Look::scan(&snapshot.id, &(&snapshot.server.database, &snapshot.identity), snapshot)?;
+    report.findings = findings;
+}
+
+fn answered(finding: &Finding, snapshot: &SnapshotDraft, grammar: &culprit_model::GrammarProfile) -> Result<Finding> {
+    let look = Look::scan(&snapshot.id, &(&snapshot.server.database, &snapshot.identity))?;
     let rows = ScanRows {
         look: &look,
         taken_at: snapshot.taken_at.as_str(),
@@ -42,12 +52,8 @@ pub(super) fn answer(report: &mut Report, grammar: &culprit_model::GrammarProfil
         settings: &snapshot.settings,
         grammar,
     };
-    let looked_at = rows.looked_at();
-    for finding in &mut report.findings {
-        let ScanEvidence { text, measured } = rows.evidence(finding, &finding.facts.base)?;
-        let (mut answered, case) = with_its_case(finding.clone(), text, measured, &looked_at)?;
-        answered.facts.case = Some(Box::new(case));
-        *finding = answered;
-    }
-    Ok(())
+    let ScanEvidence { text, measured } = rows.evidence(finding, &finding.facts.base)?;
+    let (mut answered, case) = with_its_case(finding.clone(), text, measured, &rows.looked_at())?;
+    answered.facts.case = Some(Box::new(case));
+    Ok(answered)
 }

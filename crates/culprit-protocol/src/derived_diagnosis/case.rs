@@ -9,7 +9,7 @@ use culprit_model::{
     finding::Confidence,
     i18n::Message,
     plan::DefinitionPayload,
-    redact::{redact_argument_values, redact_message_with},
+    redact::{public, redact_argument_values, redact_message_with},
     sql::{ProseSource, redact_prose_for_grammar},
     workload::share::RecordedShare,
 };
@@ -123,10 +123,22 @@ impl DerivedCase {
         self.headline.iter_mut().chain(claims).chain(&mut self.confidence.reasons)
     }
 
+    /// For everybody who may not see a value of the customer's data. A new field doesn't compile until somebody has decided
+    /// about it.
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        self.sentences_mut().for_each(|text| text.redact(|message| redact_words(message, grammar)));
-        self.participants.redact_for_grammar(grammar);
-        self.participants.hide_secrets();
+        let Self { headline, status, confidence, impact, claims, participants } = self;
+        let DerivedConfidence { level, reasons } = confidence;
+        let DerivedImpact { score, waiting, shares } = impact;
+        public((status, level, score, waiting, shares));
+        let claims = claims.iter_mut().map(|DerivedClaim { kind, text }| {
+            public(kind);
+            text
+        });
+        for text in headline.iter_mut().chain(claims).chain(reasons) {
+            text.redact(|message| redact_words(message, grammar));
+        }
+        participants.redact_for_grammar(grammar);
+        participants.hide_secrets();
     }
 
     /// In the reader's language, and without the passwords that a client reported in its name.

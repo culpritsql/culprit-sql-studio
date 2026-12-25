@@ -568,8 +568,10 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
             tree,
             case,
         } = chain;
-        // It has the statements without their values, and nothing else of a table.
-        public((case, head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
+        if let Some(case) = case.as_deref_mut().filter(|_| !policy.allows_original()) {
+            case.redact_for_grammar(policy.grammar());
+        }
+        public((head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
         hide_secrets([head]);
         *lock = None;
         *headline = policy.report_text(headline);

@@ -8,51 +8,45 @@ use culprit_model::{CaptureIdentity, Result, locate_error};
 use serde::Serialize;
 
 /// One such look. Its rows are named in the same form as the rows of a capture, and each reference says where the row is.
+/// Nothing here is made from what a row holds: these rows still have the values of a statement.
 #[derive(Clone, Debug)]
 pub struct Look {
     origin: EvidenceOrigin,
     id: String,
-    /// Of everything that was read, so that a changed copy is noticed.
-    content_sha256: String,
     source_scope_id: String,
 }
 
 impl Look {
     /// `source` is what tells this database from every other one.
-    pub fn scan(id: &str, source: &impl Serialize, content: &impl Serialize) -> Result<Self> {
-        Ok(Self {
-            origin: EvidenceOrigin::Scan,
-            id: id.into(),
-            content_sha256: capture_digest(content)?,
-            source_scope_id: capture_digest(&("scan-source-v1", source))?,
-        })
+    pub fn scan(id: &str, source: &impl Serialize) -> Result<Self> {
+        let source_scope_id = capture_digest(&("scan-source-v1", source))?;
+        Ok(Self { origin: EvidenceOrigin::Scan, id: id.into(), source_scope_id })
     }
 
-    /// Nobody gave it an ID, because nobody keeps it. The same content has the same one.
-    pub fn live_view(source: &impl Serialize, content: &impl Serialize) -> Result<Self> {
+    /// Nobody gave it an ID, because nobody keeps it.
+    pub fn live_view(source: &impl Serialize, taken_at: &str) -> Result<Self> {
         let source_scope_id = capture_digest(&("live-source-v1", source))?;
-        let content_sha256 = capture_digest(content)?;
-        let id = capture_digest(&("live-view-v1", &source_scope_id, &content_sha256))?;
-        Ok(Self { origin: EvidenceOrigin::LiveView, id, content_sha256, source_scope_id })
+        let id = capture_digest(&("live-view-v1", &source_scope_id, taken_at))?;
+        Ok(Self { origin: EvidenceOrigin::LiveView, id, source_scope_id })
     }
 
     /// `number` is the place of the row among those of its kind.
-    pub fn row(
-        &self,
-        native_key: NativeRecordIdentity,
-        number: usize,
-        row: &impl Serialize,
-    ) -> Result<DiagnosticEvidenceRef> {
+    pub fn row(&self, native_key: NativeRecordIdentity, number: usize) -> Result<DiagnosticEvidenceRef> {
         let stream = native_key.stream();
+        let record_id = match &native_key {
+            // As in a capture, the row that defines something is found by what it defines.
+            NativeRecordIdentity::QueryDefinition(id) | NativeRecordIdentity::PlanDefinition(id) => id.clone(),
+            key => capture_digest(&("look-row-v1", &self.source_scope_id, key, number))?,
+        };
         let reference = DiagnosticEvidenceRef {
             origin: self.origin,
             capture: CaptureIdentity { observation_id: self.id.clone(), revision: None },
-            manifest_sha256: self.content_sha256.clone(),
+            manifest_sha256: String::new(),
             source_scope_id: self.source_scope_id.clone(),
             stream,
             batch_id: batch_id(&self.id, stream)?,
-            record_id: capture_digest(&("look-row-v1", &self.source_scope_id, &native_key, number))?,
-            payload_sha256: capture_digest(row)?,
+            record_id,
+            payload_sha256: String::new(),
             representation_version: REPRESENTATION_VERSION,
             row_ordinal: u32::try_from(number).map_err(|_| locate_error!(invalid()))?,
             native_key,
@@ -65,49 +59,98 @@ impl Look {
 mod tests {
     use super::Look;
     use crate::{DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity};
-    use culprit_model::{CaptureRevision, NativeIdentity};
+    use culprit_model::{
+        CaptureRevision, NativeIdentity,
+        plan::{DefinitionPayload, digest},
+    };
+
+    const AT: &str = "2026-11-13T11:00:00Z";
 
     fn row(look: &Look, number: usize) -> DiagnosticEvidenceRef {
-        look.row(NativeRecordIdentity::Runtime(NativeIdentity::new("41")), number, &("row", number)).unwrap()
+        look.row(NativeRecordIdentity::Runtime(NativeIdentity::new("41")), number).unwrap()
+    }
+
+    /// The same row as if a collector had kept it.
+    fn captured(look: &DiagnosticEvidenceRef) -> DiagnosticEvidenceRef {
+        let mut captured = look.clone();
+        captured.origin = EvidenceOrigin::Capture;
+        captured.capture.revision =
+            Some(CaptureRevision { outbox_id: digest(b"queue"), owner_epoch: "1".into(), sequence: "1".into() });
+        (captured.manifest_sha256, captured.payload_sha256) = (digest(b"manifest"), digest(b"row"));
+        captured
     }
 
     #[test]
     fn a_reference_says_whether_its_row_is_in_a_scan_or_only_on_the_screen() {
-        let scan = row(&Look::scan("scan-7", &"orders", &["everything"]).unwrap(), 3);
+        let scan = row(&Look::scan("scan-7", &"orders").unwrap(), 3);
         assert_eq!((scan.origin, scan.capture.observation_id.as_str()), (EvidenceOrigin::Scan, "scan-7"));
         assert_eq!((scan.capture.revision.as_ref(), scan.row_ordinal), (None, 3));
-        let live = row(&Look::live_view(&"orders", &["everything"]).unwrap(), 3);
+        let live = row(&Look::live_view(&"orders", AT).unwrap(), 3);
         assert_eq!(live.origin, EvidenceOrigin::LiveView);
         assert_eq!(serde_json::to_value(&live).unwrap()["origin"], "live-view");
         for reference in [scan, live] {
             assert!(!reference.belongs_to(&reference.capture_ref()), "no archive has it");
-            let mut in_a_queue = reference.clone();
-            in_a_queue.capture.revision =
-                Some(CaptureRevision { outbox_id: "queue".into(), owner_epoch: "1".into(), sequence: "1".into() });
-            assert!(!in_a_queue.is_valid());
-            // Named as the row of a capture, it lacks its place in the queue.
-            assert!(!DiagnosticEvidenceRef { origin: EvidenceOrigin::Capture, ..reference }.is_valid());
-            assert!(DiagnosticEvidenceRef { origin: EvidenceOrigin::Capture, ..in_a_queue }.is_valid());
+            // Only the collector numbers what it keeps.
+            let revision = captured(&reference).capture.revision;
+            let mut numbered = reference.clone();
+            numbered.capture.revision = revision;
+            assert!(!numbered.is_valid());
         }
     }
 
     #[test]
-    fn the_same_screen_has_the_same_id_and_another_one_does_not() {
-        let id = |source: &str, content: &str| row(&Look::live_view(&source, &content).unwrap(), 0).capture;
-        assert_eq!(id("orders", "one"), id("orders", "one"));
-        assert_ne!(id("orders", "one"), id("orders", "two"));
-        assert_ne!(id("orders", "one"), id("stock", "one"));
-        let look = Look::live_view(&"orders", &"one").unwrap();
+    fn a_row_with_its_values_never_has_a_digest_and_a_masked_one_always_does() {
+        for look in [Look::scan("scan-7", &"orders").unwrap(), Look::live_view(&"orders", AT).unwrap()] {
+            let reference = row(&look, 0);
+            let shown = serde_json::to_value(&reference).unwrap();
+            assert!(shown.get("manifest_sha256").is_none() && shown.get("payload_sha256").is_none(), "{shown}");
+            assert_eq!(serde_json::from_value::<DiagnosticEvidenceRef>(shown).unwrap(), reference);
+            let kept = captured(&reference);
+            assert!(kept.is_valid());
+            type Digest = fn(&mut DiagnosticEvidenceRef) -> &mut String;
+            let digests: [Digest; 2] = [|row| &mut row.manifest_sha256, |row| &mut row.payload_sha256];
+            for field in digests {
+                let (mut with, mut without) = (reference.clone(), kept.clone());
+                *field(&mut with) = digest(b"SELECT 41");
+                field(&mut without).clear();
+                assert!(!with.is_valid() && !without.is_valid());
+            }
+        }
+    }
+
+    #[test]
+    fn a_look_at_another_time_or_at_another_database_has_another_id() {
+        let id = |source: &str, at: &str| row(&Look::live_view(&source, at).unwrap(), 0).capture;
+        assert_eq!(id("orders", AT), id("orders", AT));
+        assert_ne!(id("orders", AT), id("orders", "2026-11-13T11:00:01Z"));
+        assert_ne!(id("orders", AT), id("stock", AT));
+        let look = Look::live_view(&"orders", AT).unwrap();
         assert_ne!(row(&look, 0).record_id, row(&look, 1).record_id);
     }
 
     #[test]
+    fn a_text_belongs_to_the_numbers_only_out_of_the_same_read() {
+        use crate::derived_diagnosis::validation::has_its_definition;
+        let sql = DefinitionPayload::from_redacted_text("SELECT ?".into());
+        let defined = |look: &Look| look.row(NativeRecordIdentity::QueryDefinition(digest(b"41")), 0).unwrap();
+        let scan = Look::scan("scan-7", &"orders").unwrap();
+        assert!(has_its_definition(&sql, &[row(&scan, 0), defined(&scan)]));
+        assert!(!has_its_definition(&sql, &[row(&scan, 0)]), "nothing defines it");
+        for other in [Look::scan("scan-8", &"orders"), Look::scan("scan-7", &"stock"), Look::live_view(&"orders", AT)] {
+            assert!(!has_its_definition(&sql, &[row(&scan, 0), defined(&other.unwrap())]));
+        }
+        let mut kept = captured(&defined(&scan));
+        assert!(!has_its_definition(&sql, &[row(&scan, 0), kept.clone()]), "one is in a scan and one in a capture");
+        assert!(has_its_definition(&sql, &[captured(&row(&scan, 0)), kept.clone()]));
+        kept.manifest_sha256 = digest(b"another capture");
+        assert!(!has_its_definition(&sql, &[captured(&row(&scan, 0)), kept]));
+    }
+
+    #[test]
     fn a_row_of_a_capture_is_written_without_an_origin() {
-        let mut captured = row(&Look::scan("scan-7", &"orders", &"everything").unwrap(), 0);
-        assert_eq!(serde_json::to_value(&captured).unwrap()["origin"], "scan");
-        captured.origin = EvidenceOrigin::Capture;
-        let saved = serde_json::to_value(&captured).unwrap();
+        let kept = captured(&row(&Look::scan("scan-7", &"orders").unwrap(), 0));
+        let saved = serde_json::to_value(&kept).unwrap();
         assert!(saved.get("origin").is_none());
-        assert_eq!(serde_json::from_value::<DiagnosticEvidenceRef>(saved).unwrap(), captured);
+        assert_eq!(serde_json::from_value::<DiagnosticEvidenceRef>(saved).unwrap(), kept);
     }
 }

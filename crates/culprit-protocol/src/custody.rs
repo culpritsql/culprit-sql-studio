@@ -464,12 +464,18 @@ pub struct DiagnosticEvidenceRef {
     #[ts(as = "Option<EvidenceOrigin>", optional)]
     pub origin: EvidenceOrigin,
     pub capture: CaptureIdentity,
+    /// Empty for a scan and for a live view, like the digest of the row. Their rows still have the values of a statement,
+    /// and with a digest somebody could try values until one fits.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
     pub manifest_sha256: String,
     pub source_scope_id: String,
     pub stream: TelemetryStream,
     pub native_key: NativeRecordIdentity,
     pub batch_id: String,
     pub record_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
     pub payload_sha256: String,
     pub representation_version: u32,
     pub row_ordinal: u32,
@@ -481,6 +487,14 @@ impl DiagnosticEvidenceRef {
             && self.capture == capture.capture
             && self.manifest_sha256 == capture.manifest_sha256
             && self.source_scope_id == capture.source_scope_id
+    }
+
+    /// Both rows come out of the same read, whether a capture has it, a saved scan or only a view.
+    pub fn is_of_the_read_of(&self, other: &Self) -> bool {
+        self.origin == other.origin
+            && self.capture == other.capture
+            && self.manifest_sha256 == other.manifest_sha256
+            && self.source_scope_id == other.source_scope_id
     }
 
     /// Check the declared stream and native identity agree on the kind of original observation.
@@ -497,19 +511,22 @@ impl DiagnosticEvidenceRef {
     }
     pub fn is_valid(&self) -> bool {
         let has_its_origin = match self.origin {
-            EvidenceOrigin::Capture => self.capture.is_valid(),
-            // Only the collector numbers what it keeps.
+            EvidenceOrigin::Capture => {
+                self.capture.is_valid() && valid_digest(&self.manifest_sha256) && valid_digest(&self.payload_sha256)
+            }
+            // Only the collector numbers what it keeps, and masks a row before it makes a digest of it.
             EvidenceOrigin::Scan | EvidenceOrigin::LiveView => {
-                valid_key(&self.capture.observation_id) && self.capture.revision.is_none()
+                valid_key(&self.capture.observation_id)
+                    && self.capture.revision.is_none()
+                    && self.manifest_sha256.is_empty()
+                    && self.payload_sha256.is_empty()
             }
         };
         has_its_origin
-            && valid_digest(&self.manifest_sha256)
             && valid_digest(&self.source_scope_id)
             && valid_digest(&self.batch_id)
             && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
             && valid_digest(&self.record_id)
-            && valid_digest(&self.payload_sha256)
             && self.representation_version == REPRESENTATION_VERSION
             && self.native_key.stream() == self.stream
             && self.native_key.is_valid()

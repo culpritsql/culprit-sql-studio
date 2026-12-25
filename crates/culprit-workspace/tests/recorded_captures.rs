@@ -1,9 +1,14 @@
 //! Reproduce retained originals and CLI and MCP inputs from the same native builders.
 //! Re-record explicitly with CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 and the recorded_captures tests.
 use crate::capture_fixtures as native;
-use culprit_core::telemetry::{CollectionSelection, SourceReadExecutionScope, SourceReadFocus};
+use culprit_core::telemetry::{
+    CollectionDescription, CollectionSelection, ExportedRecord, SourceReadExecutionScope, SourceReadFocus,
+    TelemetryRecord,
+};
+use culprit_model::CaptureIdentity;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::fixture_admission::{
     cases::*,
     recorded::{
@@ -13,8 +18,14 @@ use culprit_workspace::fixture_admission::{
 };
 use flate2::{Compression, GzBuilder};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::value::{RawValue, to_raw_value};
-use std::{collections::BTreeMap, fmt::Debug};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Debug,
+};
 
 #[derive(Default)]
 struct Corpus(BTreeMap<String, Box<RawValue>>);
@@ -164,6 +175,70 @@ fn front_door_inputs_match_native_builders() {
     assert_eq!(recorded.keys().collect::<Vec<_>>(), inputs.0.keys().collect::<Vec<_>>());
     for (name, original) in inputs.0 {
         assert!(recorded[&name].get() == original.get(), "recorded front-door capture changed: {name}");
+    }
+}
+
+/// The recorded rows are masked, so a placeholder stands where a value was.
+fn put_a_value_back(saved: &mut Value, value: &str) {
+    match saved {
+        Value::String(text) if text.contains('?') => {
+            *text = text.replace("'?'", &format!("'{value}'")).replace('?', value);
+        }
+        Value::Array(entries) => entries.iter_mut().for_each(|entry| put_a_value_back(entry, value)),
+        Value::Object(fields) => {
+            fields.values_mut().for_each(|field| put_a_value_back(field, value));
+            // A row is refused at once if the digest of a text isn't that of the text.
+            if let (Some(Value::String(text)), true) = (fields.get("text"), fields.contains_key("redaction_version")) {
+                let digest = culprit_model::plan::digest(text.as_bytes());
+                fields.insert("sha256".into(), digest.into());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every reference to a saved row has its digest, and incidents show their references. If a value could change it, somebody
+/// could try values until one fits.
+#[test]
+fn a_value_that_is_hidden_in_a_saved_row_never_changes_the_digest_of_the_row() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let captures = recorded::read_originals().into_iter().flat_map(|(name, saved)| {
+        type Capture = (CollectionDescription, Vec<TelemetryRecord>);
+        let captures: Vec<Capture> = serde_json::from_str::<Capture>(saved.get())
+            .map(|capture| vec![capture])
+            .or_else(|_| serde_json::from_str(saved.get()))
+            .unwrap_or_default();
+        captures.into_iter().map(move |capture| (name.clone(), capture))
+    });
+    let identity = CaptureIdentity { observation_id: "capture".into(), revision: None };
+    let mut compared = HashMap::<TelemetryStream, usize>::new();
+    for (name, (source, records)) in captures {
+        let owner = roster.require(&source.target.engine()).unwrap();
+        for record in records {
+            let with = |value: &str| -> TelemetryRecord {
+                let mut saved = serde_json::to_value(&record).unwrap();
+                put_a_value_back(&mut saved, value);
+                serde_json::from_value(saved).unwrap()
+            };
+            let [first, second] = ["41", "42"].map(with);
+            if first == second {
+                continue;
+            }
+            let stream = record.stream();
+            let save = |record| ExportedRecord::new_in(&source, &identity, record, owner).unwrap();
+            let (first, second) = (save(first), save(second));
+            assert!(first == second, "{name}: a row of {stream:?} is saved with a value");
+            assert_eq!(first.payload_sha256().unwrap(), second.payload_sha256().unwrap());
+            *compared.entry(stream).or_default() += 1;
+        }
+    }
+    for stream in [
+        TelemetryStream::ActivityObservations,
+        TelemetryStream::QueryDefinitions,
+        TelemetryStream::OperationalSamples,
+        TelemetryStream::ObjectDefinitions,
+    ] {
+        assert!(compared.contains_key(&stream), "no recorded row of {stream:?} hides a value: {compared:?}");
     }
 }
 

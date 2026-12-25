@@ -8,7 +8,7 @@ use culprit_model::{
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     t,
-    wait_resources::MAX_IDENTIFIED_WAIT_RESOURCES,
+    wait_resources::{MAX_IDENTIFIED_WAIT_RESOURCES, WaitResourceKind},
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, EngineId, Look, NativeRecordIdentity, Session,
@@ -57,7 +57,7 @@ fn answers<Native, C: BlockingClassifier + ?Sized>(
     classifier: &C,
     read: &LiveRead<'_>,
 ) -> Result<()> {
-    let look = Look::live_view(&(read.engine, read.taken_at), &read.sessions)?;
+    let look = Look::live_view(read.engine, read.taken_at)?;
     for chain in &mut blocking.chains {
         chain.case = Some(Box::new(of_chain(chain, classifier, read, &look)?));
     }
@@ -101,7 +101,7 @@ fn receipts(
         read.sessions.iter().position(|other| other.id == session.id && other.activity_key == session.activity_key)
     };
     let known = rows.iter().zip(sessions).filter_map(|(row, session)| Some((row, *session, place(session)?)));
-    known.map(|(row, session, place)| Ok((row.key.clone(), look.row(native_key(session), place, session)?))).collect()
+    known.map(|(row, session, place)| Ok((row.key.clone(), look.row(native_key(session), place)?))).collect()
 }
 
 fn around(
@@ -266,7 +266,10 @@ impl<Native> Node<'_, Native> {
     }
 
     fn wait(&self, session: &Session, owners: Vec<ActivityWaitOwner>) -> ActivityWait<Infallible> {
+        // The server names a lock with a hash of its key, so somebody could try values until one fits. The kind of the lock
+        // and its table say what it is.
         let mut resources = session.wait_resources.clone().unwrap_or_default();
+        resources.retain(|resource| resource.kind != WaitResourceKind::DataLock);
         resources.truncate(MAX_IDENTIFIED_WAIT_RESOURCES);
         let lock = self.node.lock.as_ref().map(|lock| LockWait {
             session: key(session).session.id,
