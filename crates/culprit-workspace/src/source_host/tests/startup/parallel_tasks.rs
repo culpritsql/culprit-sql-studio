@@ -63,7 +63,7 @@ const SCRIPTS: [Script; 2] = [
 ];
 
 const LONG_RUNNING: &str = "Long-running request";
-const TASK_WAIT: &str = "Native task-page wait";
+const TASK_WAIT: &str = "A parallel query waited for a page in memory";
 /// What the history of the long-running request says about its tasks.
 const ONE_WAITED: &str =
     "When the follow-up looked, one of this query's tasks waited for a page, in memory or from disk.";
