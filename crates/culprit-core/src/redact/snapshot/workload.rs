@@ -124,6 +124,7 @@ impl SnapshotShare<'_> {
         let QueryStat {
             native_identity,
             native_plan_identity,
+            statement: statement_id,
             requests,
             resolved_write_target,
             id,
@@ -161,7 +162,7 @@ impl SnapshotShare<'_> {
         public((requests, id, query_hash, recompile_on_execution, executions, total_time_ms, mean_time_ms));
         public((max_time_ms, stddev_time_ms, cpu_time_ms, rows, logical_reads, physical_reads, temporary_work));
         only_real_times([first_seen, last_seen]);
-        public((variant_family, waits, waits_coverage, trend, spread, rows_affected, plan_id));
+        public((statement_id, variant_family, waits, waits_coverage, trend, spread, rows_affected, plan_id));
         if let Some(costs) = costs {
             self.query_costs(costs);
         }

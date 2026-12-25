@@ -19,14 +19,14 @@ use culprit_model::{
     workload::{
         PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, StatementOrigin, Workload,
         family::{RecordedInterval, RecordedPeriod},
-        share::RankedStatements,
+        share::RecognizedStatements,
     },
 };
 use culprit_protocol::{
     ExportedRecord, TelemetryStream,
     query_definitions::{PlanDefinition, QueryDefinition},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub mod index;
 mod measurements;
@@ -106,7 +106,7 @@ impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
         &self,
         owner: culprit_model::Engine,
         parse: impl Fn(&str) -> Result<Option<HistoryPlan<D>>>,
-        rank: impl Fn(RecordedInterval<'_>) -> Option<RankedStatements>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
     ) -> Result<impl Iterator<Item = Result<HistoryPopulation<D>>>> {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&self.database().engine)?;
         let reads = ReadProjection {
@@ -125,7 +125,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         capture: &OriginalProjection<'_, Row>,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
-        rank: impl Fn(RecordedInterval<'_>) -> Option<RankedStatements>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
         reads: &ReadProjection<Row, Pages, R>,
     ) -> Result<Population<PlanWire<F>, C, R, W>>
     where
@@ -224,21 +224,27 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             queries.into_values().collect(),
             limitations,
         )?;
-        if let Some(workload) = &mut prepared.workload {
-            workload.contributors = match prepared.totals.as_ref().and_then(CapturedTotals::work) {
-                Some(work) => recorded(
-                    RecordedPeriod { interval: history.interval.clone(), work },
-                    self.runtime
-                        .iter()
-                        .map(|(_, row)| Measurement::Runtime(*row))
-                        .chain(self.waits.iter().map(|(_, wait)| Measurement::Wait(*wait))),
-                    &resolve,
-                    reads.units,
-                    |rows| waits.recorded(rows),
-                )?
-                .and_then(rank),
-                None => None,
-            };
+        if let Some(workload) = &mut prepared.workload
+            && let Some(work) = prepared.totals.as_ref().and_then(CapturedTotals::work)
+            && let Some(recorded) = recorded(
+                RecordedPeriod { interval: history.interval.clone(), work },
+                self.runtime
+                    .iter()
+                    .map(|(_, row)| Measurement::Runtime(*row))
+                    .chain(self.waits.iter().map(|(_, wait)| Measurement::Wait(*wait))),
+                &resolve,
+                reads.units,
+                |rows| waits.recorded(rows),
+            )?
+        {
+            let queries: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
+            if let Some(found) = rank(recorded) {
+                let ids: HashMap<_, _> = queries.into_iter().zip(found.ids).collect();
+                for query in &mut workload.queries {
+                    query.statement = query.native_identity.as_ref().and_then(|native| ids.get(native)?.clone());
+                }
+                workload.contributors = Some(found.ranked);
+            }
         }
         Ok(prepared)
     }

@@ -4,7 +4,7 @@ use crate::{
     identity::NativeQueryIdentity,
     workload::{
         RecordedTotals, RecordedWaits,
-        family::{FamilyBasis, FamilyMember},
+        family::{FamilyBasis, FamilyMember, StatementId},
     },
 };
 use std::collections::BTreeMap;
@@ -36,8 +36,8 @@ fn period(hour: u32, calls: f64, lock_ms: f64) -> RecordedPeriod {
 
 fn hours(hours: &[(u32, f64, f64, f64)]) -> RankedStatements {
     let update = StatementFamily {
+        id: StatementId::Hash { hash: "F1".into(), schema: None },
         basis: FamilyBasis::QueryHashOnly,
-        query_hash: "F1".into(),
         text_digest: None,
         differs_in: Default::default(),
         also_in_callers: false,
@@ -130,7 +130,7 @@ fn a_ranking_is_complete_and_within_its_limits() {
     assert!(!valid(|ranked| ranked.whole[0].work.calls = 0.5));
     // Every hour of a statement has a whole.
     assert!(!valid(|ranked| drop(ranked.whole.pop())));
-    assert!(!valid(|ranked| ranked.statements[0].query_hash.clear()));
+    assert!(!valid(|ranked| ranked.statements[0].members.clear()));
     let repeat = |ranked: &mut RankedStatements, count| ranked.statements = vec![ranked.statements[0].clone(); count];
     let mut full = hours(&HOURS);
     repeat(&mut full, MAX_RANKED_STATEMENTS);

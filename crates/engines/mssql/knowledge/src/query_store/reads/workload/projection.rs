@@ -38,6 +38,7 @@ pub(super) fn to_query_stat(
     QueryStat {
         native_identity: q.identity.clone(),
         native_plan_identity: plan.as_ref().and_then(|_| q.current_plan()).and_then(|plan| plan.identity.clone()),
+        statement: None,
         variant_family: text.and_then(|definition| definition.variant_family.clone()),
         plan_history: None,
         resolved_write_target: None,

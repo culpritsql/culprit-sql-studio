@@ -45,6 +45,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::workload::family::RecordedPeriod::export(&config)?;
     crate::workload::family::RecordedWork::export(&config)?;
     crate::workload::family::StatementFamily::export(&config)?;
+    crate::workload::family::StatementId::export(&config)?;
     crate::workload::family::WorkExtent::export(&config)?;
     crate::workload::share::OmittedStatements::export(&config)?;
     crate::workload::share::RankedStatements::export(&config)?;

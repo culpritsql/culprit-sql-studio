@@ -73,7 +73,8 @@ fn ranked_with(queries: &[Query], undescribed: Vec<RecordedWork>) -> RankedState
         })
         .collect();
     let whole = RecordedPeriod { interval, work: whole };
-    let ranked = rank_statements(&OneQueryPerStatement, RecordedInterval { whole, queries, undescribed });
+    let recorded = RecordedInterval { whole, queries, undescribed };
+    let RecognizedStatements { ranked, .. } = rank_statements(&OneQueryPerStatement, recorded, &KnownTexts::default());
     assert!(ranked.is_valid());
     ranked
 }

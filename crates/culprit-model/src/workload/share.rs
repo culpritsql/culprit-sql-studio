@@ -1,6 +1,6 @@
 //! How much of all recorded work one statement has, with both amounts. The percentage alone would hide a large part of
 //! very little.
-use super::family::{MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, WorkExtent};
+use super::family::{MAX_FAMILY_PERIODS, RecordedPeriod, RecordedWork, StatementFamily, StatementId, WorkExtent};
 use crate::{Unit, WaitClass, time::ObservationBounds};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -113,6 +113,14 @@ pub struct RankedStatements {
     /// The ones with the most time first.
     pub statements: Vec<StatementFamily>,
     pub omitted: Option<OmittedStatements>,
+}
+
+/// What was found in one closed interval.
+pub struct RecognizedStatements {
+    pub ranked: RankedStatements,
+    /// Which statement each query is, in the order in which the interval lists them, also for those that aren't ranked.
+    /// `None` for a query that nobody can tell from the others.
+    pub ids: Vec<Option<StatementId>>,
 }
 
 /// The statements that aren't listed.

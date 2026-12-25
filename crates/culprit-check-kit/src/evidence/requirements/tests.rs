@@ -130,6 +130,7 @@ fn query(id: &str) -> QueryStat {
         recompile_on_execution: None,
         native_identity: None,
         native_plan_identity: None,
+        statement: None,
         requests: None,
         resolved_write_target: None,
         id: id.into(),

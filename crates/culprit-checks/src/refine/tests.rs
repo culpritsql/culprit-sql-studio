@@ -132,6 +132,7 @@ fn statement_fixture() -> (ServerInfo, TableStat, Workload) {
     let query = QueryStat::<PortablePlan> {
         native_identity: None,
         native_plan_identity: None,
+        statement: None,
         requests: None,
         resolved_write_target: None,
         id: "q1".into(),

@@ -338,6 +338,7 @@ impl Aggregator {
                     recompile_on_execution: None,
                     native_identity: None,
                     native_plan_identity: None,
+                    statement: None,
                     requests: (!s.requests.is_empty()).then(|| RequestEvidence {
                         requests: s.requests.len() as u32,
                         repeated_requests: s

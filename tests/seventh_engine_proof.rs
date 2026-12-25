@@ -417,6 +417,7 @@ mod evidence {
                 recompile_on_execution: None,
                 native_identity: None,
                 native_plan_identity: None,
+                statement: None,
                 requests: Some(RequestEvidence {
                     requests: 12,
                     repeated_requests: 5,

@@ -70,6 +70,7 @@ impl<P, C, V, W> QueryStat<P, C, V, W> {
         Ok(QueryStat {
             native_identity: self.native_identity,
             native_plan_identity: self.native_plan_identity,
+            statement: self.statement,
             requests: self.requests,
             resolved_write_target: self.resolved_write_target,
             id: self.id,

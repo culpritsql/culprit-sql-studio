@@ -23,8 +23,8 @@ fn member(query_id: usize) -> FamilyMember {
 
 fn family() -> StatementFamily {
     StatementFamily {
+        id: StatementId::Hash { hash: "F1".into(), schema: None },
         basis: FamilyBasis::VerifiedDefinition,
-        query_hash: "F1".into(),
         text_digest: Some(digest(b"SELECT 1")),
         differs_in: BTreeSet::new(),
         also_in_callers: false,
@@ -42,7 +42,6 @@ fn valid(change: impl FnOnce(&mut StatementFamily)) -> bool {
 #[test]
 fn a_family_proves_its_basis_and_lists_every_query_and_interval_once() {
     assert!(valid(|_| ()));
-    assert!(!valid(|family| family.query_hash.clear()));
     assert!(!valid(|family| family.text_digest = None));
     assert!(!valid(|family| family.text_digest = Some("SELECT 1".into())));
     assert!(!valid(|family| family.basis = FamilyBasis::QueryHashOnly));
@@ -113,4 +112,26 @@ fn the_work_of_a_family_includes_the_queries_that_are_not_listed() {
     assert_eq!(family.work().calls, 6.0);
     family.omitted = Some(OmittedMembers { members: 3, periods: vec![period("71"), period("72")] });
     assert_eq!(family.work().calls, 10.0);
+}
+
+#[test]
+fn an_id_fits_what_is_known_of_the_text() {
+    let named = |id: StatementId, text: Option<&str>| {
+        valid(|family| {
+            family.id = id;
+            family.text_digest = text.map(|text| digest(text.as_bytes()));
+            family.basis = if text.is_some() { FamilyBasis::VerifiedDefinition } else { FamilyBasis::QueryHashOnly };
+        })
+    };
+    let (one, other) = (Some("SELECT 1"), Some("SELECT 2"));
+    let text_digest = digest(b"SELECT 1");
+    let hash = |hash: &str| StatementId::Hash { hash: hash.into(), schema: None };
+    assert!(named(hash("F1"), one) && named(hash("F1"), None) && !named(hash(""), one));
+    let unknown = |hash: &str| StatementId::TextUnknown { hash: hash.into(), schema: None };
+    assert!(named(unknown("F1"), None) && !named(unknown("F1"), one) && !named(unknown(""), None));
+    let second =
+        |hash: &str| StatementId::HashAndText { hash: hash.into(), schema: None, text_digest: text_digest.clone() };
+    assert!(named(second("F1"), one) && !named(second("F1"), other) && !named(second(""), one));
+    let text = || StatementId::Text { schema: "sales".into(), text_digest: text_digest.clone() };
+    assert!(named(text(), one) && !named(text(), other) && !named(text(), None));
 }

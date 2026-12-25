@@ -245,6 +245,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         let Some(window) = combine_disjoint(id, parts, limitations)? else { return Ok(None) };
         let mut query = parts.first().ok_or_else(|| locate_error!(invalid()))?.clone();
         query.id = id.into();
+        query.statement = unanimous(parts.iter().map(|part| part.statement.clone()));
         let runtime = window.runtime;
         let Some((executions, total_time_ms, mean_time_ms)) = runtime.stats.known_runtime() else { return Ok(None) };
         query.executions = executions;

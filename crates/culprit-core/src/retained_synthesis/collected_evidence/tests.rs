@@ -18,7 +18,10 @@ use culprit_model::{
     native_counters::NativeCounterSet,
     plan::digest,
     time::SourceContinuity,
-    workload::{family::RecordedInterval, share::RankedStatements},
+    workload::{
+        family::{RecordedInterval, StatementId},
+        share::{RankedStatements, RecognizedStatements},
+    },
 };
 use culprit_mssql::{
     backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
@@ -291,7 +294,7 @@ async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking
     let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&capture.source().target.engine()).unwrap();
-    let ranked = |answer: Option<RankedStatements>| {
+    let ranked = |answer: Option<(RankedStatements, StatementId)>| {
         let seen = std::cell::RefCell::new(Vec::new());
         let rank = |interval: RecordedInterval<'_>| {
             let [query] = &interval.queries[..] else { panic!("one query") };
@@ -299,23 +302,27 @@ async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking
             assert_eq!(query.work, interval.whole.work);
             let plans: Vec<_> = query.plans.iter().map(|plan| plan.plan_id.clone()).collect();
             seen.borrow_mut().push((query.query.query_id.clone(), plans, query.work.clone()));
-            answer.clone()
+            answer.clone().map(|(ranked, id)| RecognizedStatements { ranked, ids: vec![Some(id)] })
         };
         let [prepared] = &history.prepare(owner, |_| Ok(None), rank).unwrap().collect::<Result<Vec<_>>>().unwrap()[..]
         else {
             panic!("one population")
         };
-        (seen.take(), prepared.workload.as_ref().unwrap().contributors.clone())
+        let workload = prepared.workload.as_ref().unwrap();
+        let [query] = &workload.queries[..] else { panic!("one query") };
+        (seen.take(), workload.contributors.clone(), query.statement.clone())
     };
-    let (seen, unranked) = ranked(None);
+    let (seen, unranked, unnamed) = ranked(None);
     let [(query, plans, work)] = &seen[..] else { panic!("asked once") };
     assert_eq!((query.as_str(), work.calls), ("17", 50.0));
     assert_eq!(plans, &["47", "8"]);
     assert_eq!(work.totals.waits.as_ref().unwrap().known_ms, [(culprit_model::WaitClass::Lock, 30.0)].into());
-    assert_eq!(unranked, None);
+    assert_eq!((unranked, unnamed), (None, None));
 
     let answer = RankedStatements { whole: vec![], statements: vec![], omitted: None };
-    assert_eq!(ranked(Some(answer.clone())).1, Some(answer));
+    let id = StatementId::Hash { hash: "F1".into(), schema: None };
+    let (_, contributors, statement) = ranked(Some((answer.clone(), id.clone())));
+    assert_eq!((contributors, statement), (Some(answer), Some(id)));
 }
 
 #[tokio::test]

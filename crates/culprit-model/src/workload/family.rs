@@ -106,7 +106,7 @@ impl RecordedWork {
 #[serde(rename_all = "kebab-case")]
 #[engine_owners(api = crate)]
 pub enum FamilyBasis {
-    /// They have the same hash and the same text.
+    /// They have the same text, and the same hash if the source keeps one.
     VerifiedDefinition,
     /// They have the same hash, but their texts aren't known yet. They may be different statements.
     QueryHashOnly,
@@ -131,14 +131,45 @@ pub enum FamilyDifference {
     Nesting,
 }
 
+/// Names one statement, whatever IDs its source gives it in its procedures, batches and hours. It stays the same when
+/// the text arrives later than the numbers.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum StatementId {
+    /// The statement that this hash was first seen with. Nearly always it's the only one.
+    Hash {
+        hash: String,
+        /// Where its names are looked up, if the source's hash doesn't depend on that.
+        schema: Option<String>,
+    },
+    /// Another text with the same hash.
+    HashAndText { hash: String, schema: Option<String>, text_digest: String },
+    /// It has the hash of a known statement, but nobody knows its text. It can be that statement or another one.
+    TextUnknown { hash: String, schema: Option<String> },
+    /// Its source keeps no hash.
+    Text { schema: String, text_digest: String },
+}
+
+impl StatementId {
+    fn is_valid(&self, text: Option<&str>) -> bool {
+        match self {
+            Self::Hash { hash, .. } => !hash.is_empty(),
+            Self::HashAndText { hash, text_digest, .. } => !hash.is_empty() && text == Some(text_digest),
+            Self::TextUnknown { hash, .. } => !hash.is_empty() && text.is_none(),
+            Self::Text { text_digest, .. } => text == Some(text_digest),
+        }
+    }
+}
+
 /// A statement with one query is a family of one.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct StatementFamily {
+    pub id: StatementId,
     pub basis: FamilyBasis,
-    pub query_hash: String,
-    /// Of the text without comments and line breaks.
+    /// Of the text without its values, comments and line breaks.
     pub text_digest: Option<String>,
     pub differs_in: BTreeSet<FamilyDifference>,
     /// Another statement called at least one of its queries, so a part of its work is in the work of its caller too.
@@ -180,7 +211,7 @@ pub struct RecordedPeriod {
 impl StatementFamily {
     pub fn is_valid(&self) -> bool {
         let mut queries = Vec::new();
-        !self.query_hash.is_empty()
+        self.id.is_valid(self.text_digest.as_deref())
             && match self.basis {
                 FamilyBasis::VerifiedDefinition => self.text_digest.as_deref().is_some_and(valid_digest),
                 FamilyBasis::QueryHashOnly => self.text_digest.is_none(),

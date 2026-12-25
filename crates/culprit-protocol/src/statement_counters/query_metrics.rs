@@ -143,6 +143,7 @@ impl StatementQueryMetrics {
             recompile_on_execution: None,
             native_identity: None,
             native_plan_identity: None,
+            statement: None,
             plan_history: None,
             variant_family: None,
             resolved_write_target: None,

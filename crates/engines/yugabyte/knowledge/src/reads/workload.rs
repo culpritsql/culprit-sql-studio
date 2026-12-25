@@ -336,6 +336,7 @@ fn decode_statement(row: &Row, instruments: Instruments) -> Result<Option<QueryS
         costs: Some(measurements),
         native_identity: None,
         native_plan_identity: None,
+        statement: None,
         requests: None,
         resolved_write_target: None,
         query_hash: None,

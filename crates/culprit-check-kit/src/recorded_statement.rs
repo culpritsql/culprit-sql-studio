@@ -3,7 +3,7 @@ use culprit_model::workload::family::{FamilyDifference, RecordedQuery};
 use std::collections::BTreeMap;
 
 pub trait RecordedStatements: Send + Sync {
-    /// `None` when the source recorded no hash for this query, so nobody can say which other queries it belongs to.
+    /// `None` when nobody can say which other queries this one belongs to, such as when its hash is missing.
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>>;
 }
 
@@ -35,6 +35,8 @@ pub enum StatementHash<'q> {
     OfTables(&'q str),
     /// It only depends on the text. `schema` is where the names are looked up, and `None` when that isn't recorded.
     OfText { hash: &'q str, schema: Option<&'q str> },
+    /// The source has no hash, so only the text says which statement it is.
+    NotKept { schema: &'q str },
 }
 
 /// Two queries with the same key have the same text, even if the text of one hasn't arrived.

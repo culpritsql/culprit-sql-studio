@@ -107,6 +107,7 @@ mod tests {
             recompile_on_execution: None,
             native_identity: None,
             native_plan_identity: None,
+            statement: None,
             requests: None,
             resolved_write_target: None,
             id: "q1".into(),

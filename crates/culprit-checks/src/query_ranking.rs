@@ -1,11 +1,11 @@
 //! Which statements did most of the work of a period. A reader can order a list by one kind of work
 //! ([`QueryOrder`]). A recorded period is ranked by every kind at once, because the statement that waits for most locks
 //! can need very little time.
-use crate::query_family::recorded::families;
+use crate::query_family::recorded::{KnownTexts, Recognized, families};
 use culprit_check_kit::recorded_statement::RecordedStatements;
 use culprit_model::workload::{
     family::{FamilyBasis, RecordedInterval, RecordedPeriod, RecordedWork, StatementFamily},
-    share::{MAX_RANKED_STATEMENTS, OmittedStatements, RankedStatements, WorkMeasure},
+    share::{MAX_RANKED_STATEMENTS, OmittedStatements, RankedStatements, RecognizedStatements, WorkMeasure},
 };
 use std::collections::BTreeSet;
 
@@ -14,11 +14,17 @@ pub use culprit_model::workload::QueryOrder;
 /// How many statements each kind of work brings into the list, as long as there's room.
 const PER_MEASURE: usize = 5;
 
-pub fn rank_statements(engine: &dyn RecordedStatements, recorded: RecordedInterval<'_>) -> RankedStatements {
+pub fn rank_statements(
+    engine: &dyn RecordedStatements,
+    recorded: RecordedInterval<'_>,
+    known: &KnownTexts,
+) -> RecognizedStatements {
     let RecordedInterval { whole, queries, undescribed } = recorded;
-    // Without a hash nobody can say which statement a query is, but its work still counts.
-    let unknown = queries.iter().filter(|query| engine.identify(query).is_none()).map(|query| &query.work);
-    select(families(engine, &whole.interval, &queries), unknown.chain(&undescribed), vec![whole])
+    let Recognized { families, ids } = families(engine, &whole.interval, &queries, known);
+    // Nobody can say which statement such a query is, but its work still counts.
+    let unknown = queries.iter().zip(&ids).filter(|(_, id)| id.is_none()).map(|(query, _)| &query.work);
+    let ranked = select(families, unknown.chain(&undescribed), vec![whole]);
+    RecognizedStatements { ranked, ids }
 }
 
 struct Candidate {

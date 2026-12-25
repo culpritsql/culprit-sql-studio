@@ -1071,6 +1071,10 @@ pub struct QueryStat<P = PortablePlan, C = QueryCosts, V = PlanVariant, W = Wait
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_plan_identity: Option<NativePlanIdentity>,
+    /// The same in every hour and for every ID that the source gave the statement. `None` where nobody asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement: Option<family::StatementId>,
     pub requests: Option<RequestEvidence>,
     /// A CTE write's unambiguous base table, resolved by shared SQL analysis. Absent when unknown or unnecessary.
     pub resolved_write_target: Option<String>,

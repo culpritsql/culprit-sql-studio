@@ -93,6 +93,7 @@ impl ClickHouseQueryFamily {
             costs: Some(QueryCosts { failed: Some(self.failures as f64), ..Default::default() }),
             native_identity: None,
             native_plan_identity: None,
+            statement: None,
             requests: None,
             resolved_write_target: None,
             parameters: None,

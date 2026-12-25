@@ -12,7 +12,7 @@ use culprit_model::{
     time::SourceContinuity,
     workload::{
         StatementOrigin,
-        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily},
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
         share::RankedStatements,
     },
 };
@@ -198,7 +198,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     };
     let ranked = StatementFamily {
         basis: FamilyBasis::QueryHashOnly,
-        query_hash: "F1".into(),
+        id: StatementId::Hash { hash: "F1".into(), schema: None },
         text_digest: None,
         differs_in: Default::default(),
         also_in_callers: false,
