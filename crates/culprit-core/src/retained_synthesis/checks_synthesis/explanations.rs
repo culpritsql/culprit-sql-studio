@@ -139,7 +139,12 @@ impl<'a> IncidentExplanations<'a> {
             let owner = roster.require(&basis.source().target.engine())?;
             if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
                 if unexplained {
-                    explanation.merge_followup(Self::recorded_wait(basis, actor, episode)?);
+                    let mut recorded = Self::recorded_request(basis, actor, episode)?;
+                    if explanation.mechanism.is_some() {
+                        // An answer about the whole database gave the cause. It doesn't name the request that waited.
+                        recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };
+                    }
+                    explanation.merge_followup(recorded);
                 }
                 if let Some(commit) =
                     crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?

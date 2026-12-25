@@ -263,6 +263,14 @@ impl DiagnosticSignal {
             Self::Postgres(signal) => Some(signal.activity_key()),
         }
     }
+    /// What every engine can say of a request: it ran for long, or something blocked it.
+    pub(crate) fn request_condition(&self) -> Option<ActivityCondition> {
+        match self {
+            Self::Activity { condition, .. } => Some(*condition),
+            Self::LockWait { .. } => Some(ActivityCondition::Blocked),
+            _ => None,
+        }
+    }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
         if let Some(task) = self.task_point() {
             return task.page == reference;

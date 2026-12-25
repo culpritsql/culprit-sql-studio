@@ -11,7 +11,7 @@ use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 use culprit_mssql::request_work::participant::RequestParticipant;
-use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
+use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident, unanswered};
 use culprit_mssql::synthesis::agent_steps::FailedSteps;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
@@ -191,15 +191,19 @@ impl IncidentSample<'_> {
 }
 
 impl super::IncidentExplanations<'_> {
-    /// What the activity poll itself recorded about a wait that no follow-up has explained.
-    pub(super) fn recorded_wait(
+    /// What the activity poll itself recorded about a request that no report has explained.
+    pub(super) fn recorded_request(
         first: &NativeProjection<'_>,
-        waiter: &ActivityObservation,
+        request: &ActivityObservation,
         episode: &DiagnosticEpisode,
     ) -> Result<Explanation> {
-        let DiagnosticSignal::Mssql(signal) = &episode.signal else { return Ok(Explanation::default()) };
+        let trouble = match &episode.signal {
+            _ if first.source().target.engine() != culprit_mssql::ID => return Ok(Explanation::default()),
+            DiagnosticSignal::Mssql(signal) => unanswered::Trouble::Wait(signal),
+            shared => unanswered::Trouble::Condition(shared.request_condition()),
+        };
         let activity = super::activity::recorded(first)?;
-        incident::unexplained(&activity.frame()?, waiter, signal, episode.lifecycle, episode.issue.as_ref())
+        unanswered::explain(trouble, episode.lifecycle, episode.issue.as_ref(), &activity.frame()?, request)
     }
 }
 

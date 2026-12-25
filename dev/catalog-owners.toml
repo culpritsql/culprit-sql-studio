@@ -205,6 +205,7 @@ prefixes = [
   "view.tempdb_metadata_memory.",
   "view.tempdb_question.",
   "view.tuning.",
+  "view.unanswered.",
   "view.waits.query_store.",
   "view.worker_starvation.",
 ]
