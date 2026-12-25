@@ -15,6 +15,7 @@ chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 serde.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

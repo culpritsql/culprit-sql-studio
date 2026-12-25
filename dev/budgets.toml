@@ -83,8 +83,8 @@ one-engine-settings = 157
 # - Three in MySQL answer in place of the read, and need an unknown state first: a failed `innodb_read_only` counts as
 #   off (probe.rs), our own sessions as one (pressure.rs), and the statement consumers as on (workload.rs).
 # - Three name the gap themselves: digest_status.rs in MySQL, terminations.rs and workload.rs in YugabyteDB.
-# - Two aren't reads: the drivers of SQL Server and MySQL wait a limited time for a cancelled statement to end.
-swallowed-reads = 33
+# - One isn't a read: MySQL's driver waits a limited time for a cancelled statement to end.
+swallowed-reads = 32
 
 # Places that take the value out of a `Secret` or copy one, for each package. A package that isn't listed has none. Only
 # where a value was taken out can it be printed or written, so read each new place.

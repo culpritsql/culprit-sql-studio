@@ -28,6 +28,7 @@ pub(crate) use culprit_mssql_knowledge::session::one;
 use culprit_mssql_knowledge::session::stops_remaining_reads;
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_read::{Ended, until_ended};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
 use tokio::time::Instant;
@@ -35,7 +36,7 @@ use tokio::time::Instant;
 use crate::{
     conn::{MsClient, Pool},
     failure::Failure,
-    stop::{self, Ended},
+    stop,
     value::Rec,
 };
 
@@ -635,7 +636,7 @@ async fn finish_or_interrupt<E: Into<Failure<ReadError>>>(
         retention.discard();
         progress.rows.load(std::sync::atomic::Ordering::Relaxed) > 0
     };
-    match stop::until_ended(work, timeout, &mut cancelled, stopping).await {
+    match until_ended(work, timeout, &mut cancelled, stopping).await {
         Ended::Itself(Ok(rows)) => ReadOutcome::Completed(rows),
         Ended::Itself(Err(failure)) => match failure.into() {
             Failure::Refused(error) => ReadOutcome::Refused(error),
@@ -765,7 +766,7 @@ pub(crate) use culprit_mssql_knowledge::row::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stop::{DRAIN_GRACE, STREAMING_DRAIN_GRACE};
+    use culprit_read::{DRAIN_GRACE, STREAMING_DRAIN_GRACE};
 
     #[test]
     fn live_scan_sessions_share_query_store_limits_and_bound_resource_history_independently() {

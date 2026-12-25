@@ -2,11 +2,11 @@
 use crate::{
     conn::{MsClient, Pool},
     failure::{Answer, Failure},
-    stop::{self, Ended},
+    stop,
 };
 use culprit_model::{Result, i18n::LanguageContext};
 use culprit_protocol::{CollectionStop, SourceShutdown, confirm_shutdown};
-use culprit_read::ReadWork;
+use culprit_read::{Ended, ReadWork, until_ended};
 use futures_util::future::BoxFuture;
 use std::{
     sync::{
@@ -88,7 +88,7 @@ async fn settle<T: Send>(
         progress.rows.load(Ordering::Relaxed)
     };
     let request = async { work(&mut client, &progress).await };
-    let result = match stop::until_ended(request, limit, &mut cancelled, stopping).await {
+    let result = match until_ended(request, limit, &mut cancelled, stopping).await {
         // A statement that finishes while it is stopped keeps its result: it may have committed a change.
         Ended::Itself(answer) | Ended::Stopped(_, Some(answer @ Ok(_))) => answer,
         Ended::Unsent(reason) => return (Err(reason.error()), SourceShutdown::Quiescent),

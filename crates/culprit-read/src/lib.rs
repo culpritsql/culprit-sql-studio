@@ -21,6 +21,8 @@ mod profile;
 pub mod provider_observation;
 #[cfg(test)]
 mod session;
+mod settle;
+pub use settle::{DRAIN_GRACE, Ended, STREAMING_DRAIN_GRACE, until_ended};
 mod snapshot;
 pub use snapshot::{PageBinding, SnapshotDomain, SnapshotSource};
 mod snapshot_pages;
