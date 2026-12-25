@@ -1840,14 +1840,16 @@ start preserves the batch size and the next pending definition.
    confirmed timeout the collector asks for the same bodies again in groups of at most 16, and for the
    bodies of a group that times out one by one. So a slow body holds back no other one. A body that
    doesn't arrive although it was asked for alone rests for an hour, then for twice as long each time, at
-   most for a day. A changed text or plan is asked for at once. The rests survive a restart. Meanwhile the
-   captures of its hours mark the body `not-in-time` and stay incomplete, and their counters aren't read
-   again for it before the rest is over. They are read before each new try, and afterwards only if it
-   brought something or the reason is a new one. When more than four bodies in a row don't arrive, the
-   server is slow, not they, and the pass ends. The server isn't asked for any body for an hour. The
-   first capture afterwards that is due anyway tries again. The other hours wait until a body arrives, and
-   their counters aren't read again before that. If no new hour closes, they try by themselves an hour
-   later.
+   most for a day. One that belongs to the costliest queries of an hour starts with 15 minutes. A changed
+   text or plan is asked for at once. The rests survive a restart. Meanwhile the captures of its hours
+   mark the body `not-in-time` and stay incomplete, and their counters aren't read again for it before
+   the rest is over. They are read before each new try, and afterwards only if it brought something or
+   the reason is a new one. When more than four bodies in a row don't arrive, the server is slow, not
+   they, and the pass ends. The server isn't asked for any body for 15 minutes, then for 30, and then for
+   an hour each time, until a body arrives. After the two short rests one of the waiting hours tries
+   again. After a long rest the first capture that is due anyway does. The other hours wait until a body
+   arrives, and their counters aren't read again before that. If no new hour closes, they try by
+   themselves an hour after a long rest.
    Unconfirmed cancellation retains the source fence.
    The definition reader asks SQL Server for a SHA-256 digest of eligible plan XML. Each
    statement can hash at most 32 MiB. For plans above their share of that budget, the
@@ -3277,10 +3279,6 @@ event of each piece of work has the same numbers in `times`:
 collector's storage is slow and not the database.
 
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
-`culprit_collector_schedule_resting_definitions` counts the query texts and plans that SQL Server didn't deliver in time
-although each was asked for alone, and that it doesn't ask for right now. Each of them comes back after its rest. Until
-then the hours that need it stay incomplete, and their queries say that the text or plan didn't arrive in time. Only
-query histories have this line.
 Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:
 `connection`, `target` and `schedule`. A password inside a name is hidden, and no metric contains SQL. An operation
 completing a historical backfill is not proof that current database telemetry is fresh: use the archived native
@@ -3289,6 +3287,11 @@ database whose activity polls open no session incidents. `missing="epoch"` means
 be read, and `missing="member"` means that the server that answered couldn't be identified. Without them the collector
 can't tell whether a session in the next poll is still the same one. The polls keep their rows, and the CLI says the
 same after each poll. Each database is checked by itself, so the others keep their session incidents.
+
+`culprit_collector_schedule_resting_definitions` counts the query texts and plans that SQL Server didn't deliver in time
+although each was asked for alone, and that the collector doesn't ask for right now. Each of them comes back after its
+rest. Until then the hours that need it stay incomplete, and their queries say that the text or plan didn't arrive in
+time. Only query histories have this line.
 
 `culprit_collector_followup_delay_milliseconds` is the time from the poll that first saw a wait to the start
 of the first read about it. It shows the latest such follow-up of each target and recipe, and the `schedule` label is

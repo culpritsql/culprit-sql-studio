@@ -29,6 +29,7 @@ use culprit_protocol::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::Path,
     sync::Mutex,
 };
@@ -67,6 +68,15 @@ enum News {
     Version,
 }
 
+/// Why nothing of the first database may be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// Its server refuses each read before its real work.
+    Busy,
+    /// An earlier read of its pool may still run.
+    Unconfirmed,
+}
+
 /// Databases that have new plans every hour.
 struct Shard {
     now: Mutex<DateTime<Utc>>,
@@ -79,8 +89,13 @@ struct Shard {
     slow: BTreeSet<String>,
     news: Option<News>,
     recompiled: Mutex<bool>,
+    stopped: Option<(Stop, Range<DateTime<Utc>>)>,
+    /// When a busy server refused a read.
+    refused: Mutex<Vec<DateTime<Utc>>>,
     /// When a plan was asked for alone: the database, the hour and the plan.
     alone: Mutex<Vec<(DateTime<Utc>, [String; 3])>>,
+    /// Until then the server delivers no plan at all.
+    slow_until: DateTime<Utc>,
     /// The captures of these hours fail after so many good ones.
     broken: BTreeMap<&'static str, usize>,
     /// When a capture failed.
@@ -119,7 +134,10 @@ impl Shard {
             slow: BTreeSet::new(),
             news: None,
             recompiled: Mutex::default(),
+            stopped: None,
+            refused: Mutex::default(),
             alone: Mutex::default(),
+            slow_until: at("00:00:00"),
             broken: BTreeMap::new(),
             failed: Mutex::default(),
             moves_in: Mutex::default(),
@@ -154,6 +172,20 @@ impl Shard {
                 MissingBody { version, priority: index < TOP_PLANS }
             })
             .collect()
+    }
+
+    fn is_stopped(&self, stop: Stop, now: DateTime<Utc>) -> bool {
+        self.stopped.as_ref().is_some_and(|(by, times)| *by == stop && times.contains(&now))
+    }
+
+    /// Whether the server refuses this read because it is busy.
+    fn refuses(&self, connection: &str) -> bool {
+        let now = *self.now.lock().unwrap();
+        let refuses = connection == "db0" && self.is_stopped(Stop::Busy, now);
+        if refuses {
+            self.refused.lock().unwrap().push(now);
+        }
+        refuses
     }
 
     /// When this plan of an hour of the first database was asked for alone.
@@ -290,16 +322,20 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         request: &BodyRequest,
         _: FleetSourceAdmission<'_>,
     ) -> FleetMetadataResult<BodyBatch> {
+        if self.refuses(connection) {
+            return Err(FleetMetadataFailure::quiescent(CollectionStop::Pressure.error()));
+        }
         let ids = request.versions.iter().map(|version| version.native_id.clone()).collect::<Vec<_>>();
         let hour = &request.interval.native_id;
         if self.moves_in.lock().unwrap().take_if(|moving| *moving == hour.as_str()).is_some() {
             return Err(FleetMetadataFailure::quiescent(CollectionStop::SourceChanged.error()));
         }
+        let now = *self.now.lock().unwrap();
         if let [id] = ids.as_slice() {
-            let read = (*self.now.lock().unwrap(), [connection.to_owned(), hour.clone(), id.clone()]);
-            self.alone.lock().unwrap().push(read);
+            self.alone.lock().unwrap().push((now, [connection.to_owned(), hour.clone(), id.clone()]));
         }
-        let too_slow = !*self.recompiled.lock().unwrap() && ids.iter().any(|id| self.slow.contains(id));
+        let is_slow = !*self.recompiled.lock().unwrap() && ids.iter().any(|id| self.slow.contains(id));
+        let too_slow = is_slow || now < self.slow_until;
         self.reads.lock().unwrap().push((ids, !too_slow));
         if too_slow && self.news == Some(News::Version) {
             *self.recompiled.lock().unwrap() = true;
@@ -339,6 +375,14 @@ impl FleetBackend<BuiltinCaptureFiles> for Shard {
         assert_eq!(work::parse_time(until).unwrap() - start, TimeDelta::hours(1), "every capture reads a whole hour");
         let hour =
             TelemetryInterval { native_id: start.format("%H").to_string(), from: from.clone(), until: until.clone() };
+        if self.refuses(connection) {
+            return FleetCaptureOutcome {
+                result: Err(CollectionStop::Pressure.error()),
+                diagnostic: None,
+                source_work: SourceWorkState::Quiescent,
+                attempt: None,
+            };
+        }
         let good = self.captures.lock().unwrap().iter().filter(|capture| capture.hour == hour).count();
         if self.broken.get(hour.native_id.as_str()).is_some_and(|limit| good >= *limit) {
             self.failed.lock().unwrap().push(now);
@@ -437,6 +481,10 @@ pub(super) fn fleet(pools: &[&str], (lookback_seconds, reconcile_seconds): (u32,
 pub(super) trait Simulated: FleetBackend<BuiltinCaptureFiles> {
     fn set_clock(&self, now: DateTime<Utc>);
     fn polled(&self, _connection: &str, _at: DateTime<Utc>) {}
+    /// The pools in which an earlier read may still run.
+    fn held(&self, _now: DateTime<Utc>) -> BTreeSet<String> {
+        BTreeSet::new()
+    }
 }
 
 impl Simulated for Shard {
@@ -445,6 +493,9 @@ impl Simulated for Shard {
     }
     fn polled(&self, connection: &str, at: DateTime<Utc>) {
         self.polls.lock().unwrap().entry(connection.to_owned()).or_default().push(at);
+    }
+    fn held(&self, now: DateTime<Utc>) -> BTreeSet<String> {
+        self.is_stopped(Stop::Unconfirmed, now).then(|| "west".to_owned()).into_iter().collect()
     }
 }
 
@@ -479,6 +530,7 @@ pub(super) async fn simulate(
     let mut now = Duration::ZERO;
     let clock = |now: Duration| start + TimeDelta::from_std(now).unwrap();
     loop {
+        scheduler.hold(backend.held(clock(now)));
         now += scheduler.wait(now);
         if clock(now) >= end {
             return;
@@ -542,12 +594,13 @@ async fn one_slow_plan_holds_back_neither_the_other_top_queries_nor_the_rest() {
     run(&shard, &["pool"], at("10:01:00"), at("10:30:00")).await;
     let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
     let missing = captures.iter().map(|capture| (capture.missing_top, capture.missing.len())).collect::<Vec<_>>();
-    // The counters alone, then the top queries, then everything but the slow plan. Once more for late counters.
-    assert_eq!(missing, [(TOP_PLANS, TOP_PLANS + 12), (1, 13), (1, 1), (1, 1)]);
+    // The counters alone, then the top queries, then everything but the slow plan. Once more for late counters, and once
+    // for another try of the slow plan. That brings nothing, so no capture follows it.
+    assert_eq!(missing, [(TOP_PLANS, TOP_PLANS + 12), (1, 13), (1, 1), (1, 1), (1, 1)]);
     assert_eq!(captures[2].missing, shard.slow);
     let reads = shard.reads.lock().unwrap();
     let slow = reads.iter().filter(|(_, read)| !read).map(|(ids, _)| ids.len()).collect::<Vec<_>>();
-    assert_eq!(slow, [6, 1], "with others, and then alone");
+    assert_eq!(slow, [6, 1, 1], "with others, and then alone");
 }
 
 #[tokio::test]
@@ -562,21 +615,20 @@ async fn plans_that_never_come_rest_across_a_restart_and_stay_named() {
         let reads = shard.reads.lock().unwrap();
         reads.iter().filter(|(ids, _)| ids.contains(id)).map(|(ids, _)| ids.len()).collect::<Vec<_>>()
     };
-    // One read with others, and one alone.
-    for id in &slow {
-        assert_eq!(asked_for(id), [6, 1], "{id}");
-    }
+    // One read with others, and one alone. The top plans get another try after a quarter of an hour.
+    let (top, other) = slow.split_at(3);
+    let tries = [&top[0], &top[1], &top[2], &other[0]].map(asked_for);
+    assert_eq!(tries, [vec![6, 1, 1], vec![6, 1, 1], vec![6, 1, 1], vec![6, 1]]);
     let first_hour = captures();
     let last = first_hour.last().unwrap();
     assert_eq!(last.missing, shard.slow, "all the others are there, and these four are named");
-    // The counters aren't read again only for them.
+    // The counters are read again before another try, but not to say that it brought nothing.
     assert_eq!(first_hour.iter().filter(|capture| capture.missing == shard.slow).count(), 1, "{first_hour:?}");
 
-    // After its rest each one gets another try, alone. Then it rests for two hours.
+    // After each try in vain they rest twice as long.
     run_in(root.path(), &shard, &["pool"], at("11:00:00"), at("12:00:00")).await;
-    for id in &slow {
-        assert_eq!(asked_for(id), [6, 1, 1], "{id}");
-    }
+    let tries = [&top[0], &top[1], &top[2], &other[0]].map(asked_for);
+    assert_eq!(tries, [vec![6, 1, 1, 1], vec![6, 1, 1, 1], vec![6, 1, 1, 1], vec![6, 1, 1]]);
     assert_eq!(captures().last().unwrap().missing, shard.slow);
 }
 
@@ -607,11 +659,14 @@ async fn two_slow_texts_in_one_large_read_hold_back_none_of_the_others() {
         let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
         assert_eq!(captures.last().unwrap().missing, shard.slow);
         let reads = shard.reads.lock().unwrap();
-        assert!(reads.iter().filter(|(_, read)| !read).count() <= 5, "{reads:?}");
+        let in_vain = reads.iter().filter(|(_, read)| !read).map(|(ids, _)| ids.len()).collect::<Vec<_>>();
+        // The whole list, one or two smaller parts, and then each slow one alone. A quarter of an hour later once more.
+        assert!(in_vain.len() <= 7 && in_vain.ends_with(&[1, 1]), "{in_vain:?}");
     }
 }
 
-/// Before slow plans rested, the same six hours took 39 reads and 12 captures.
+/// Before slow plans rested, the same six hours took 39 reads and 12 captures. The two short rests of the server cost six
+/// reads and three captures more than an hour each time.
 #[tokio::test]
 async fn a_server_that_delivers_no_plan_is_asked_less_often() {
     let plans = TOP_PLANS + 12;
@@ -620,11 +675,22 @@ async fn a_server_that_delivers_no_plan_is_asked_less_often() {
     run(&shard, &["pool"], at("10:01:00"), at("16:00:00")).await;
     let reads = shard.reads.lock().unwrap().len();
     let captures = shard.captures.lock().unwrap().len();
-    assert!(reads <= 20 && captures <= 12, "{reads} reads and {captures} captures");
+    assert!(reads <= 24 && captures <= 15, "{reads} reads and {captures} captures");
     // Every hour has its counters nevertheless, and the plans are still asked for.
     let hours = shard.by_hour().into_keys().map(|(_, hour)| hour).collect::<Vec<_>>();
     assert_eq!(hours, ["09", "10", "11", "12", "13", "14"]);
     assert!(reads >= 6, "{reads} reads");
+}
+
+/// Somebody who looks into an incident needs the plans of the costliest queries first.
+#[tokio::test]
+async fn a_server_that_was_slow_for_ten_minutes_delivers_the_top_plans_soon_after() {
+    let shard = Shard { slow_until: at("10:12:00"), first_hour: 9, ..Shard::new(TOP_PLANS + 12) };
+    run(&shard, &["pool"], at("10:01:00"), at("13:00:00")).await;
+    let captures = &shard.by_hour()[&("db0".to_owned(), "09".to_owned())];
+    let top = captures.iter().find(|capture| capture.missing_top == 0).unwrap();
+    assert!(top.at <= at("10:30:00"), "the top plans came at {}", top.at);
+    assert!(captures.last().unwrap().missing.is_empty(), "and all the others");
 }
 
 #[tokio::test]

@@ -139,9 +139,14 @@ mod tests {
         let captured = end + TimeDelta::minutes(20);
         let cutoff = end - TimeDelta::hours(2);
         let mut slow = SlowBodies::default();
-        slow.server_is_slow(captured);
         recent.record(&range, &interval, captured, cutoff, Again::WhenTheServerAnswers).unwrap();
-        assert!(recent.is_settled(&range, captured + TimeDelta::minutes(90), &slow).unwrap());
+        // It tries by itself after a short rest, and an hour after a long one.
+        for minutes in [15, 30, 120] {
+            slow.server_is_slow(captured);
+            let tries = captured + TimeDelta::minutes(minutes);
+            assert!(recent.is_settled(&range, tries - TimeDelta::seconds(1), &slow).unwrap(), "{minutes}");
+            assert!(!recent.is_settled(&range, tries, &slow).unwrap(), "{minutes}");
+        }
         assert!(!recent.is_settled(&range, captured, &SlowBodies::default()).unwrap(), "a body arrived");
         // One that has everything doesn't come back.
         recent.record(&range, &interval, captured, cutoff, Again::Never).unwrap();

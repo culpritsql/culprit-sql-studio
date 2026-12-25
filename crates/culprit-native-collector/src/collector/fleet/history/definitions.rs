@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use culprit_model::{Result, TelemetryInterval, locate_error, plan::PayloadUnavailable};
 use culprit_protocol::{
     CollectionStop, NativeReadContext,
-    query_definitions::hydration::{BodyRead, BodyRequest, BodyVersion},
+    query_definitions::hydration::{BodyRead, BodyRequest, BodyVersion, MissingBody},
 };
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
@@ -241,12 +241,15 @@ pub(super) async fn step(
                 ) => {
                     let too_large = stop == CollectionStop::ByteLimit;
                     let reason = if too_large { PayloadUnavailable::Oversized } else { PayloadUnavailable::NotInTime };
+                    let priority = pending.next_batch() == NextBatch::TopQueries;
                     let alone = pending.limited(&request, reason)?;
                     if pending.server_is_slow() {
                         checkpoint.slow.server_is_slow(now);
                     }
                     if let Some(requested) = alone {
-                        pending.still_missing(&checkpoint.slow.failed(&requested, reason, now));
+                        let missing = MissingBody { version: requested, priority };
+                        pending.still_missing(&checkpoint.slow.failed(&missing, reason, now));
+                        let requested = missing.version;
                         let unread = vec![BodyRead { requested, observed: None }];
                         journal.settle_definitions(&job.key, &route, offset, checkpoint, unread).await?;
                     } else {
@@ -278,10 +281,7 @@ mod tests {
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
         plan::digest,
     };
-    use culprit_protocol::{
-        CollectionBudget, SourcePartition,
-        query_definitions::hydration::{BodyKind, MissingBody},
-    };
+    use culprit_protocol::{CollectionBudget, SourcePartition, query_definitions::hydration::BodyKind};
 
     use PayloadUnavailable::NotInTime;
     use chrono::TimeDelta;
