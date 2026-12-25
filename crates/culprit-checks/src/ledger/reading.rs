@@ -147,7 +147,9 @@ fn both(one: Reading, other: Reading) -> Reading {
                 // All sources see the same level, and what is highest for one of them is highest for all.
                 (one, other) => (if other.size() > one.size() { other } else { one }, most.max(other_most)),
             };
-            Reading::Read { least, most, open: open || other_open }
+            // One of them saw the level all the time.
+            let open = if least.combined() == Combined::Level { open && other_open } else { open || other_open };
+            Reading::Read { least, most, open }
         }
     }
 }

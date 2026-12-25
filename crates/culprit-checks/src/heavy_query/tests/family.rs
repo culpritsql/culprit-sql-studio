@@ -32,10 +32,12 @@ fn both_with(record: impl FnOnce(ScanFixture, &str, &[(&str, RecordedWork)]) -> 
 
 fn found(scan: ScanFixture) -> Vec<culprit_model::finding::Finding> {
     let fixture = scan.admit();
-    let native = Native { policy: fixture.engine().plan_policy(), key_lookups: None };
-    let catalog = admitted_catalog(&fixture, 30.0);
-    let check = HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(native), IntervalHistoryPolicy::NONE);
-    culprit_check_kit::test_support::findings(&fixture, &check)
+    culprit_check_kit::test_support::findings_prepared(&fixture, |fixture| {
+        let native = Native { policy: fixture.engine().plan_policy(), key_lookups: None };
+        let catalog = admitted_catalog(fixture, 30.0);
+        let check = HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(native), IntervalHistoryPolicy::NONE);
+        culprit_check_kit::test_support::run(fixture, &check)
+    })
 }
 
 #[test]

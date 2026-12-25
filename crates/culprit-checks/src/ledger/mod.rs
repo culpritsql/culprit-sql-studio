@@ -115,11 +115,15 @@ impl Ledger {
         pages.filter(move |(_, page)| page.measured.contains(&measure)).map(|(source, page)| (source, &page.covered))
     }
 
-    /// The queries of a statement that ran as often as all its others in this hour. `None` also for an hour whose
-    /// statements may have other IDs now.
+    /// The queries of a statement that ran as often as all its others in this hour.
     pub fn matching_calls(&self, statement: &StatementId, hour: UtcHour) -> Option<&BTreeMap<Digest, f64>> {
+        self.pages.values().filter_map(|pages| pages.get(&hour)).find_map(|page| page.matching_calls.get(statement))
+    }
+
+    /// Whether the statements of this hour have the IDs that they would have now.
+    pub fn has_current_ids(&self, hour: UtcHour) -> bool {
         let mut pages = self.pages.values().filter_map(|pages| pages.get(&hour));
-        pages.find_map(|page| page.matching_calls.get(statement).filter(|_| page.text_rules == Some(TEXT_RULES)))
+        pages.all(|page| page.text_rules == Some(TEXT_RULES))
     }
 
     /// Everything that a source recorded a number for in these hours.

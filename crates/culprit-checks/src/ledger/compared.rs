@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{
     Digest, Result, TelemetryInterval, UtcInstant,
-    ledger::{HourPage, LedgerKey, UtcHour},
+    ledger::{HourPage, LedgerKey, Reading, UtcHour},
     workload::{
         family::StatementFamily,
         share::{CallPattern, RankedStatements},
@@ -25,7 +25,11 @@ pub fn hours_to_compare(interval: &TelemetryInterval) -> Option<HoursBefore> {
 /// says nothing about that.
 pub(crate) fn call_pattern_of(ledger: &Ledger, statement: &StatementFamily) -> Result<Option<CallPattern>> {
     let key = LedgerKey::calls_of(statement.id.clone());
-    let mut counted = ledger.hours(&key).rev().map(|(hour, calls)| Some((hour, calls.exact()?.size()))).peekable();
+    // In an hour with other IDs, nobody knows which queries were this statement.
+    let of_hour = |(hour, calls): (UtcHour, Reading)| {
+        calls.exact().filter(|_| ledger.has_current_ids(hour)).map(|calls| (hour, calls.size()))
+    };
+    let mut counted = ledger.hours(&key).rev().map(of_hour).peekable();
     if counted.peek().is_none_or(Option::is_none) {
         return Ok(None);
     }
@@ -81,7 +85,7 @@ pub fn compare(ranked: &mut RankedStatements, page: &HourPage, saved: &[HourPage
     let (mut compared, mut call_patterns) = (Vec::new(), Vec::new());
     for statement in &ranked.statements {
         let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);
-        for measure in work_share::measures().filter(|&measure| is_large(measure)) {
+        for &measure in work_share::MEASURES.iter().filter(|&&measure| is_large(measure)) {
             compared.extend(limit.compare(&ledger, &statement.id, measure));
         }
         call_patterns.extend(call_pattern_of(&ledger, statement)?);
