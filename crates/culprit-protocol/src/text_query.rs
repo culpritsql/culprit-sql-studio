@@ -83,6 +83,11 @@ pub trait QueryRead: Send {
     fn connection_generation(&self) -> Option<u64> {
         None
     }
+    /// The connection went with the last statement. Its transaction, locks and prepared statements can't be reached any
+    /// more, so there is nothing left to clean up.
+    fn connection_ended(&self) -> bool {
+        false
+    }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>>;
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())

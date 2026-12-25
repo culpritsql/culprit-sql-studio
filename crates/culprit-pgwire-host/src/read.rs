@@ -2,7 +2,7 @@
 pub mod application;
 mod owned;
 pub(crate) mod response;
-use crate::connect::{Connector, SessionLimits};
+use crate::connect::{CONNECT_TIMEOUT, Connector, SessionLimits};
 pub use application::ApplicationReadScope;
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
@@ -138,6 +138,8 @@ pub struct ReadSession {
     connection_work: Option<culprit_read::ReadConnectionRecorder>,
     first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
     connection_generation: u64,
+    /// Why this session couldn't connect. Every later read gets the same answer, without another login.
+    refused: Option<culprit_model::Error>,
 }
 #[derive(Clone, Copy)]
 enum SessionSetup {
@@ -175,6 +177,7 @@ impl ReadSession {
             connection_work,
             first_query_attempt: None,
             connection_generation: 0,
+            refused: None,
         }
     }
     /// Normal acquisition keeps its existing native SET batch and per-query retention; only the explicitly
@@ -302,8 +305,9 @@ impl ReadSession {
                 Err(error) => culprit_protocol::ReadConnectionOutcome::from_error(error),
             });
         }
-        if result.is_ok() {
-            self.first_query_attempt = attempt;
+        match &result {
+            Ok(_) => self.first_query_attempt = attempt,
+            Err(error) => self.refused = Some(error.clone()),
         }
         self.observe_work();
         result
@@ -427,6 +431,9 @@ impl ReadSession {
         if self.closed || self.acquiring || self.active.is_some() || self.fence.is_uncertain() {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
+        if let Some(refused) = &self.refused {
+            return Err(refused.clone());
+        }
         if let Some(scope) = &self.application_scope {
             scope.ensure_available()?;
         }
@@ -434,10 +441,8 @@ impl ReadSession {
         if let Some(profile) = &self.profile {
             profile.check_connection(held)?;
         }
-        // Only a reader that has never acquired a session may open one. A drained
-        // interruption can be quiescent without permitting a replacement login.
         if self.connection_generation != 0 && held.is_none() {
-            return Err(CollectionStop::SourceChanged.error());
+            self.may_reconnect()?;
         }
         if self.queries >= self.budget.max_queries {
             return Err(CollectionStop::QueryLimit.error());
@@ -445,6 +450,20 @@ impl ReadSession {
         self.remaining_total()?;
         if let Some(scope) = &self.application_scope {
             scope.start()?;
+        }
+        Ok(())
+    }
+    /// An application session goes on after a statement that has stopped: ReadyForQuery on its own response proved
+    /// that nothing of it still runs. It opens another connection, because a late CancelRequest could still hit the
+    /// old one. Collector reads and profiled reads describe one connection from start to end, so they never get
+    /// another. Neither does a session whose connection was lost between two statements.
+    fn may_reconnect(&self) -> Result<()> {
+        if !matches!(self.setup, SessionSetup::Application(_)) || self.profile.is_some() || !self.connection_ended() {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        // A login that the deadline cuts short would close the source for every other reader.
+        if self.remaining_total()? < CONNECT_TIMEOUT {
+            return Err(CollectionStop::TimedOut.error());
         }
         Ok(())
     }
@@ -482,6 +501,9 @@ impl QueryRead for ReadSession {
         let held = self.active.is_some() || self.client.as_ref().is_some_and(|client| !client.is_closed());
         (held && !self.closed && !self.fence.is_uncertain() && self.connection_generation > 0)
             .then_some(self.connection_generation)
+    }
+    fn connection_ended(&self) -> bool {
+        self.connection_generation != 0 && self.client.is_none() && self.active.is_none()
     }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
         self.initialize().await?;

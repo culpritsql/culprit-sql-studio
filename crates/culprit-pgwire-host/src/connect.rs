@@ -32,7 +32,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::WirePolicy;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SERVER_LIMIT_GRACE: Duration = Duration::from_secs(1);
 
 /// Timeouts applied to a session. Collectors read bigger catalogs than interactive calls.

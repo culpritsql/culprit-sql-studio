@@ -163,14 +163,18 @@ struct Reader {
     results: VecDeque<Result<Vec<Row>>>,
     calls: Vec<String>,
     entry_calls: usize,
+    ended: bool,
 }
 impl Reader {
     fn new(results: Vec<Result<Vec<Row>>>) -> Self {
-        Self { results: results.into(), calls: Vec::new(), entry_calls: 0 }
+        Self { results: results.into(), calls: Vec::new(), entry_calls: 0, ended: false }
     }
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
+    fn connection_ended(&self) -> bool {
+        self.ended && self.entry_calls > 0
+    }
     async fn query(&mut self, sql: &str, _limit: usize) -> Result<Vec<Row>> {
         self.calls.push(sql.into());
         self.results.pop_front().expect("only the declared catalog/cleanup phases")
@@ -259,21 +263,25 @@ async fn unscoped_logs_preserve_least_privilege_and_elevated_refusal() {
 #[tokio::test]
 async fn an_interrupted_exact_lookup_rolls_back_the_same_reader_and_preserves_the_original_error() {
     let native = identity();
-    let mut reader = Reader::new(vec![
-        Ok(vec![privilege(true)]),
-        Ok(vec![]),
-        Ok(vec![catalog(true, true)]),
-        Err(CollectionStop::SourceChanged.error()),
-    ]);
-    let error = resolve(
-        &mut reader,
-        RecordedStatement::new("SELECT untrusted_input()", "opaque/id", Some(&native)),
-        crate::fixture_owner().spec(),
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::Cancelled))));
-    assert_eq!(reader.entry_calls, 1);
-    assert_eq!(reader.calls.last().map(String::as_str), Some("ROLLBACK"));
-    assert!(reader.results.is_empty());
+    for ended in [false, true] {
+        let mut reader = Reader::new(vec![
+            Ok(vec![privilege(true)]),
+            Ok(vec![]),
+            Ok(vec![catalog(true, true)]),
+            Err(CollectionStop::SourceChanged.error()),
+        ]);
+        reader.ended = ended;
+        let error = resolve(
+            &mut reader,
+            RecordedStatement::new("SELECT untrusted_input()", "opaque/id", Some(&native)),
+            crate::fixture_owner().spec(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::Cancelled))));
+        assert_eq!(reader.entry_calls, 1);
+        // The transaction went with its connection. Another one has nothing to roll back.
+        assert_eq!(reader.calls.last().map(String::as_str) == Some("ROLLBACK"), !ended);
+        assert_eq!(reader.results.is_empty(), !ended);
+    }
 }
