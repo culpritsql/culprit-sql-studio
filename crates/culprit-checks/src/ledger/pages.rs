@@ -150,19 +150,15 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
                 read.insert(hour);
             }
         }
-        let (mut entries, mut left_out) = (BTreeMap::new(), page.left_out.clone());
-        for (key, &value) in &page.entries {
-            let Some(followed) = page.followed_key(key) else {
-                // It can be work of several statements, so it's of none of them.
-                if key.by.is_none() {
-                    leave_out(&mut left_out, key, value);
-                }
-                continue;
-            };
-            if followed.has_busiest_hours() {
-                amounts.entry(followed.clone()).or_default().push((hour, value.size()));
+        let (entries, mut left_out) = (followed_entries(&page), page.left_out.clone());
+        // It can be work of several statements, so it's of none of them.
+        for (key, &value) in page.entries.iter().filter(|(key, _)| key.by.is_none()) {
+            if page.followed_key(key).is_none() {
+                leave_out(&mut left_out, key, value);
             }
-            entries.entry(followed).and_modify(|known| *known = combine(*known, value, true)).or_insert(value);
+        }
+        for (key, value) in entries.iter().filter(|(key, _)| key.has_busiest_hours()) {
+            amounts.entry(key.clone()).or_default().push((hour, value.size()));
         }
         followed.extend(page.statements());
         merge((&mut day.entries, &mut day.left_out), (entries, left_out), true);
@@ -170,6 +166,18 @@ pub fn day(hours: impl IntoIterator<Item = HourPage>) -> Option<DayPage> {
     day.follow(followed);
     day.busiest = amounts.into_iter().map(|(key, amounts)| (key, busiest(&amounts))).collect();
     Some(day)
+}
+
+/// The numbers of an hour under the IDs with which their statements go on. The parts of an hour can have had different
+/// names for a statement. Its number is then the sum of both, and neither of them alone says how high the hour was.
+pub(super) fn followed_entries(page: &HourPage) -> BTreeMap<LedgerKey, LedgerValue> {
+    let mut entries = BTreeMap::new();
+    for (key, &value) in &page.entries {
+        if let Some(followed) = page.followed_key(key) {
+            entries.entry(followed).and_modify(|known| *known = combine(*known, value, true)).or_insert(value);
+        }
+    }
+    entries
 }
 
 fn busiest(amounts: &[(u32, f64)]) -> BusiestHours {

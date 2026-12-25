@@ -49,6 +49,16 @@ fn a_closed_day_has_the_hours_that_were_about_as_high_as_its_highest() {
 }
 
 #[test]
+fn an_hour_whose_parts_named_a_statement_differently_has_the_sum_of_both() {
+    let (one, by_hash) = (with_text("SELECT 1"), hash_only());
+    let mut hour = before(30, 0.0);
+    hour.entries = [(statement(one.clone()), sum(5.0)), (statement(by_hash.clone()), sum(6.0))].into();
+    hour.followed = [(one, FollowedAs::Statement { id: by_hash.clone() })].into();
+    let expected = [(statement(by_hash), vec![(hour.hour, 11.0)])];
+    assert_eq!(read(vec![hour], vec![]).older[0].amounts, expected.into());
+}
+
+#[test]
 fn hours_with_nothing_of_it_and_levels_are_left_out() {
     let level = LedgerValue::Level { first: 1.0, last: 1.0, lowest: 1.0, highest: 1.0, limit: None };
     let mut other = before(40, 0.0);

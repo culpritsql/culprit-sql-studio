@@ -267,7 +267,9 @@ impl RankedStatements {
                 .compared
                 .iter()
                 .find(|compared| compared.statement == statement.id && compared.measure == measure)
-                .map(|compared| compared.earlier.clone()),
+                .map(|compared| compared.earlier.clone())
+                // If a part of the comparison is missing, the share is still right.
+                .filter(EarlierHours::is_valid),
         };
         share.is_valid().then_some(share)
     }

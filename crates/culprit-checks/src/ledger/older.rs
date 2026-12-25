@@ -1,5 +1,5 @@
 //! What an hour is compared with: the hours right before it one by one, and of the weeks before them how much each hour had.
-use super::{DAYS_KEPT, DAYS_WITH_HOURS, DaysBefore, HeavyHour, HoursBefore, LedgerPages};
+use super::{DAYS_KEPT, DAYS_WITH_HOURS, DaysBefore, HeavyHour, HoursBefore, LedgerPages, pages::followed_entries};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     Result, TelemetryInterval, UtcInstant,
@@ -27,10 +27,7 @@ pub fn read_earlier<'a>(
             let mut pages = saved.hours(scope, HoursBefore { before: older_than.earlier(days * 24), hours: 24 })?;
             pages.sort_by_key(|page| Reverse(page.hour));
             for page in pages {
-                let amounts = page
-                    .entries
-                    .iter()
-                    .filter_map(|(key, value)| Some((page.followed_key(key)?, page.hour, value.size())));
+                let amounts = followed_entries(&page).into_iter().map(|(key, value)| (key, page.hour, value.size()));
                 older.add(&page.source, &page.epoch, amounts, known(page.text_rules, page.statements()));
             }
         }

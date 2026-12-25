@@ -200,6 +200,11 @@ fn a_share_brings_what_was_read_about_the_hours_before() {
     let planned = |last| EarlierHours { last, ..earlier(HourCompared::Scheduled) };
     assert!(planned(last()).is_valid() && !planned(None).is_valid(), "a schedule needs an earlier time");
     assert!(!changed(|compared| compared[0].earlier.highest = -1.0));
+    // A comparison that lost its earlier time is worth nothing. The share is as large as before.
+    one.compared[1].earlier = planned(None);
+    assert_eq!(share(&one, LOCKS).map(|share| (share.own, share.earlier)), Some((4849.0, None)));
+    one.compared[1].earlier = planned(last());
+    assert_eq!(share(&one, LOCKS).unwrap().earlier, Some(planned(last())));
 }
 
 #[test]
