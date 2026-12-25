@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     UnknownWaitOwner,
-    activity::{ChainAnswer, CodeContent, CodeIdentity, HeldLock, HeldLockMode, LockedObject},
+    activity::{ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock, HeldLockMode, LockedObject},
     derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
 };
 
@@ -260,6 +260,7 @@ fn asked(rows: &[Point], answers: &[(&Point, &str)]) -> ActivityBlockingFocusRes
         let batch = |text| RequestCode {
             identity: CodeIdentity::new(NativeIdentity::new("last-batch")),
             content: CodeContent::Batch { text },
+            phase: CodePhase::Unknown,
         };
         let (statement, code) = if row.idle { (missing, Some(batch(text))) } else { (text, None) };
         ChainAnswer { statement, code, ..ChainAnswer::about(row.key.clone()) }

@@ -2,13 +2,13 @@
 //!
 //! A session runs its next statement while somebody looks at it. The handle still stands for the one that the poll saw.
 use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession};
-use crate::request_work::mssql_request_code;
+use crate::request_work::{mssql_module, mssql_request_code};
 use crate::statement_texts::{StatementText, WantedText, statement_texts};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, NativeIdentity, Result};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::activity::{
-    ChainAnswer, CodeContent, CodeIdentity, NativeSessionDetails, RequestCode, RequestPoint, RequestWork,
+    ChainAnswer, CodeContent, CodeIdentity, CodePhase, NativeSessionDetails, RequestCode, RequestPoint, RequestWork,
 };
 
 /// Enough for 4,096 characters of a statement. An incident shows no more.
@@ -91,14 +91,13 @@ impl RecordedWork {
             Err(reason) => DefinitionPayload::Unavailable { reason },
         };
         let code = match (self.code().or(code.map(code_of)), &self.work) {
-            (Some(RequestCode { identity, content: CodeContent::Module { object, .. } }), _) => {
-                Some(RequestCode { identity, content: CodeContent::module(object, module) })
+            (Some(RequestCode { identity, content: CodeContent::Module { object, .. }, phase }), _) => {
+                Some(RequestCode { identity, content: mssql_module(object, module), phase })
             }
             // The batch around the statement wasn't asked for.
             (_, Work::Statement(_)) | (None, _) => None,
-            (Some(RequestCode { identity, .. }), Work::Code(_) | Work::LastBatch { .. }) => {
-                let content = CodeContent::Batch { text: text.clone() };
-                Some(RequestCode { identity, content })
+            (Some(code), Work::Code(_) | Work::LastBatch { .. }) => {
+                Some(RequestCode { content: CodeContent::Batch { text: text.clone() }, ..code })
             }
         };
         // A whole batch or procedure isn't the statement.
@@ -117,7 +116,7 @@ fn code_of(identity: CodeIdentity) -> RequestCode {
     let database = identity.qualifier("database_id").and_then(|id| id.parse().ok());
     let named = database.and_then(|database| mssql_request_code(identity.handle(), database));
     // SQL Server keeps no plan for some statements, and their handle doesn't say what it stands for.
-    named.unwrap_or(RequestCode { identity, content: CodeContent::Unknown })
+    named.unwrap_or(RequestCode { identity, content: CodeContent::Unknown, phase: CodePhase::Unknown })
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
