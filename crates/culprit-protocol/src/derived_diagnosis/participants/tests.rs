@@ -827,6 +827,24 @@ fn a_status_needs_somebody_who_can_carry_it() {
     assert_eq!(can_carry(&limited), [Status::Unestablished, Status::PartConfirmed]);
 }
 
+/// Whoever worked for the job has to have held up somebody at that same look.
+#[test]
+fn a_part_counts_only_for_the_look_at_which_its_worker_held_up_the_others() {
+    let worked = |entry: DerivedParticipant, at: &str| {
+        let mut case = case([entry]);
+        let (participant, when) = (case.entries[0].id().to_owned(), vec![DerivedWhen::look(at)]);
+        let proof = DerivedPartProof::RanAsParticipant { participant, when };
+        let job = ResponsiblePart::new(DerivedPartKind::Job, "nightly", proof, vec![receipt("part")]);
+        case.blame(job.unwrap()).unwrap();
+        case.allows(Status::PartConfirmed)
+    };
+    assert!(worked(head("61"), FIRST));
+    assert!(!worked(head("61"), "2026-11-13T11:01:00Z"), "at another look it could have done anything");
+    let mut waited = head("75");
+    waited.roles[0].roles = [Role::Affected].into();
+    assert!(!worked(waited, FIRST));
+}
+
 #[test]
 fn a_statement_can_be_proven_only_for_a_look_whose_time_is_known() {
     let relation = head("61").own_look();

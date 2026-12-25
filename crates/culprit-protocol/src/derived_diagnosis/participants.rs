@@ -697,7 +697,15 @@ impl DerivedParticipants {
             Status::Narrowed => self.entries.iter().any(|entry| {
                 entry.narrowed.iter().any(|few| self.counts_in(entry, &few.relations, few.shown_for(), had_part))
             }),
-            Status::PartConfirmed => !self.parts.is_empty(),
+            Status::PartConfirmed => self.parts.iter().any(|part| match part.proof() {
+                DerivedPartProof::RanAsParticipant { participant, when } => {
+                    let worked = |at: &DerivedRolesAt| when.iter().any(|when| when.is_same(&at.when));
+                    self.get(participant).is_some_and(|worker| worker.roles.iter().any(|at| worked(at) && had_part(at)))
+                }
+                DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {
+                    true
+                }
+            }),
             Status::StatementConfirmed => self.entries.iter().any(|entry| {
                 let ends = |at: &DerivedRolesAt| {
                     [Role::HeadBlocker, Role::Holder, Role::Contributor].iter().any(|role| at.roles.contains(role))

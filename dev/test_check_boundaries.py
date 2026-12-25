@@ -1869,6 +1869,44 @@ class PlanManifestBoundaryTests(unittest.TestCase):
                                       target="all", allowed_workspace=allowed)
 
 
+class VerdictOwnerTests(unittest.TestCase):
+    def verify(self, crate, source, path="src/lib.rs"):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            file = root / "crates" / crate / path
+            file.parent.mkdir(parents=True)
+            (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}"\n')
+            if path != "src/lib.rs":
+                (root / "crates" / crate / "src/lib.rs").write_text(f"mod {file.stem};")
+            file.write_text(source)
+            BOUNDARIES.verify_verdict_owner(root, BOUNDARIES.RustSources(root))
+
+    def test_only_the_checks_decide_how_much_is_known(self):
+        made = "fn f() { let v = CaseVerdict { status, headline, confidence, impact }; }"
+        for source in (
+            made,
+            "use culprit_protocol::derived_diagnosis::CaseVerdict as Decision;",
+            "fn f(case: &mut DerivedCase) { case.status = DerivedAttributionStatus::StatementConfirmed; }",
+            "use culprit_model::derived_diagnosis::DerivedAttributionStatus::*;",
+            "use culprit_model::derived_diagnosis::DerivedAttributionStatus as Status;",
+            "use culprit_model::derived_diagnosis::{DerivedAttributionStatus as Status, DerivedClaimKind};",
+        ):
+            for crate in ("culprit-mssql", "culprit-core"):
+                with self.subTest(crate=crate, source=source), self.assertRaisesRegex(RuntimeError, "only culprit-checks"):
+                    self.verify(crate, source)
+            self.verify("culprit-checks", source)
+            self.verify("culprit-core", f"#[cfg(test)] mod tests {{ {source} }}")
+
+    def test_a_verdict_can_be_passed_on_and_its_types_make_none(self):
+        passed = "struct Shown { status: DerivedAttributionStatus }\n" \
+                 "fn f(judged: Judged) -> DerivedCase { DerivedCase::new(judged.verdict, vec![], judged.participants) }"
+        self.verify("culprit-core", passed)
+        taken = "pub struct CaseVerdict { pub status: u8 }\nfn f(v: CaseVerdict) { let CaseVerdict { status } = v; }"
+        self.verify("culprit-protocol", taken, "src/derived_diagnosis.rs")
+        with self.assertRaisesRegex(RuntimeError, "only culprit-checks"):
+            self.verify("culprit-protocol", "fn f() -> CaseVerdict { CaseVerdict { status: 1 } }", "src/derived_diagnosis.rs")
+
+
 class EngineOwnerBoundaryTests(unittest.TestCase):
     def assert_handwritten_implementation_refused(self, source):
         with tempfile.TemporaryDirectory() as temp:

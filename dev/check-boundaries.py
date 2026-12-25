@@ -4113,6 +4113,39 @@ BUILT_WITHOUT_CARGO = ("crates/culprit-process/src/fixture/launcher.rs",
                        "crates/culprit-model/engine-owners-derive/tests/fixtures/")
 
 
+VERDICT_OWNER = Path("crates/culprit-checks")
+VERDICT_TYPES = {
+    # Declares the type, and refuses a saved row that claims more than it holds.
+    "crates/culprit-model/src/derived_diagnosis.rs",
+    "crates/culprit-protocol/src/derived_diagnosis/participants.rs",
+    # Saves the verdict that the judge made.
+    "crates/culprit-protocol/src/derived_diagnosis.rs",
+    "crates/culprit-protocol/src/derived_diagnosis/case.rs",
+    "crates/culprit-protocol/src/derived_diagnosis/explanation.rs",
+}
+# Everybody can pass a status or a verdict on. Naming one of its values, or a new name for the type, would make one.
+VERDICT_NAMES = re.compile(r"\bCaseVerdict\b|\bDerivedAttributionStatus\s*(?:::|as\b)")
+VERDICT_MADE = re.compile(r"(?<!\bstruct )(?<!\blet )\bCaseVerdict\s*\{")
+
+
+def verify_verdict_owner(root, rust):
+    """One place decides who is responsible and how sure that is. Every store, view and engine shows what it decided."""
+    for crate in sorted({manifest.parent for manifest in (root / "crates").rglob("Cargo.toml")}
+                        | {root / "app/src-tauri"}):
+        if crate == root / VERDICT_OWNER or not (crate / "Cargo.toml").is_file():
+            continue
+        rust.load_crate(crate)
+        for (loaded, _), modules in rust.target_modules.items():
+            for module in modules if loaded == crate else ():
+                relative = module.path.relative_to(root)
+                if relative.parts[0] == "tests":  # Saved captures that several crates' tests share.
+                    continue
+                names = VERDICT_MADE if relative.as_posix() in VERDICT_TYPES else VERDICT_NAMES
+                if found := names.search(module.syntax):
+                    raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + found.start(),
+                                                "only culprit-checks decides how much is known about a case; pass its verdict on"))
+
+
 def verify_every_rust_file_is_compiled(root):
     """A rebase can leave a file in a folder that moved, or a test file that `tests/all.rs` doesn't list."""
     rust = RustSources(root, strict=True, include_tests=True)
@@ -4605,6 +4638,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     if (plans / "Cargo.toml").is_file():
         verify_generic_package_names(root, rust, plans, "portable plan code")
     verify_engine_owner_implementations(root, rust)
+    verify_verdict_owner(root, rust)
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():
         verify_portable_profile_boundary(root, rust)
