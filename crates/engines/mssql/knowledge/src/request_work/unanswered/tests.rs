@@ -256,6 +256,30 @@ fn the_wait_for_a_page_keeps_the_words_that_name_the_page() {
 }
 
 #[test]
+fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
+    let blocker = idle("52", "7001");
+    let rows = [waits("61", "LCK_M_S", Some(3_000), vec![blocked_by(&blocker)]), blocker.clone()];
+    let context = context();
+    let mut source = ActivitySource::read(&context, &context.observed_from, rows.len());
+    let said = |source: &ActivitySource, trouble, row: usize| {
+        let receipts = receipts(source, &rows);
+        let frame = frame(source, &rows, &receipts, true);
+        let place = behind(node(&blocker, WaitPosition::LastKnown));
+        let explanation: IncidentExplanation<()> =
+            explain(trouble, DiagnosticLifecycle::Active, None, &frame, &place, &rows[row]).unwrap();
+        explanation.mechanism.unwrap().render()
+    };
+    assert!(!said(&source, BLOCKED, 0).contains("sessions"));
+    source.snapshot.native_rows = 681;
+    source.snapshot.coverage.complete_scope = false;
+    source.snapshot.coverage.state = culprit_model::coverage::SourceState::Partial;
+    source.snapshot.coverage.stopped = Some(culprit_protocol::CollectionStop::RowLimit);
+    let missing = "The poll shows 2 of 681 sessions. Blocked sessions and their blockers come first.";
+    assert!(said(&source, BLOCKED, 0).ends_with(missing));
+    assert!(said(&source, IDLE_BLOCKER, 1).ends_with(missing));
+}
+
+#[test]
 fn an_idle_blocker_says_how_long_it_was_idle_and_who_waited_for_it() {
     let mut blocker = idle("52", "7001");
     blocker.client = Some(ActivityClient { application: Some("Reports".into()), user: None, host: None });

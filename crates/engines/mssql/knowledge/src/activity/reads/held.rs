@@ -28,7 +28,7 @@ pub mod readable_secondary_recovery_fixture;
 pub mod statement_identity;
 pub mod tempdb;
 
-use crate::row::invalid_data;
+use crate::row::{NativeRow, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 
@@ -372,6 +372,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let frame = ActivityFrame { context, records };
         frame.validate()?;
         let limited = native_rows > limit;
+        if limited {
+            native_rows = rows_in_scope(first)?.map_or(native_rows, |rows| rows.max(native_rows));
+        }
         let complete = database_wide && represented && !limited;
         let mut coverage = StateSourceCoverage::observed(
             culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
@@ -425,6 +428,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
             None => ActivityDetailStatus::Collected,
         })
     }
+}
+
+/// How many rows the server had for a read that took only the first of them. Not every read counts them.
+fn rows_in_scope(row: &NativeRow) -> Result<Option<u32>> {
+    if !row.columns().any(|(name, _)| name == sql::ROWS_IN_SCOPE) {
+        return Ok(None);
+    }
+    let rows = u32::try_from(crate::row::integer(row, sql::ROWS_IN_SCOPE)?).map_err(|_| invalid_data())?;
+    Ok(Some(rows.min(culprit_protocol::activity::MAX_ACTIVITY_NATIVE_ROWS)))
 }
 
 impl RequestLocator {

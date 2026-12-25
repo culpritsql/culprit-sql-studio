@@ -1080,7 +1080,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.activity",
-        version: 10,
+        version: 11,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Activity,
         subjects: &[RecipeSubject::Database],
@@ -1116,7 +1116,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.blocking",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Blocking,
         subjects: &[RecipeSubject::Database],

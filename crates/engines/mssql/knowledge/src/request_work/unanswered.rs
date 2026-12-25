@@ -47,7 +47,22 @@ pub fn explain<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     };
     // The incident of a lock wait stands for everybody behind the same session.
     let others = (sought == Sought::Lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
-    Ok(sought.words(wait_end(issue, lifecycle), place, request, others))
+    let mut words = sought.words(wait_end(issue, lifecycle), place, request, others);
+    if place.blocker.is_some()
+        && let Some(missing) = cut_off(frame)
+    {
+        words.append_mechanism_message(missing);
+    }
+    Ok(words)
+}
+
+/// A poll that has only some of the sessions can lack one that matters here.
+fn cut_off<N: NativeSessionDetails, L: ActivityLock, Source>(
+    frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+) -> Option<Message> {
+    let (shown, all) = frame.native().cut_off()?;
+    let digits = |count: u32| MessageValue::Digits(count.to_string());
+    Some(message!("view.unanswered.cut_off", shown = digits(shown), all = digits(all)))
 }
 
 type Place<'a, N, L> = WaitPlace<'a, RequestPoint<N, L>>;
@@ -108,7 +123,8 @@ fn idle_blocker<Q, N: NativeSessionDetails, L: ActivityLock, Source>(
     let session = blocker.key.session.id.as_str();
     let details = std::iter::once(open_transaction(blocker))
         .chain(client(session, blocker.client.as_ref()))
-        .chain([message!("view.unanswered.idle_blocker_cause")]);
+        .chain([message!("view.unanswered.idle_blocker_cause")])
+        .chain(cut_off(frame));
     IncidentExplanation {
         victim_summary: waiting_for(frame, place),
         mechanism: Some(Message::paragraph(details.collect())),

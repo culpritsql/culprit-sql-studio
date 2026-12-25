@@ -11,6 +11,21 @@ pub fn frame_query(rows: &str, identity: IdentityDetail, policy: QueryPolicy) ->
 
 pub use crate::activity::FRAME_CLOCK;
 
+/// What a poll keeps when there are more sessions than it takes. A blocker comes before those that wait for it, so a
+/// waiter is never shown without the blocker that SQL Server named, as long as that session is visible at all.
+///
+/// SQL Server reserves memory for this sort. On SQL Server 2022 it was 4,472 KB with 670 sessions. A statement that
+/// wants more than 5,120 KB waits in the queue for large grants, behind the very queries that a poll has to see. Measure
+/// it again when the poll reads another column.
+const MOST_USEFUL_FIRST: &str = "ORDER BY CASE WHEN a.reported_blocker=1 THEN 0
+  WHEN NULLIF(a.blocking_session_id,a.session_id)<>0 THEN 1
+  WHEN a.request_id IS NOT NULL AND a.wait_type IS NOT NULL THEN 2 WHEN a.request_id IS NOT NULL THEN 3
+  WHEN a.open_transaction_count>0 THEN 4 ELSE 5 END,
+ CASE WHEN NULLIF(a.blocking_session_id,a.session_id)<>0 THEN a.wait_ms ELSE a.elapsed_ms END DESC,
+ COALESCE(a.transaction_start,'9999'),a.session_id,a.request_id";
+/// The number of rows before `TOP` takes its part of them.
+pub(super) const ROWS_IN_SCOPE: &str = "rows_in_scope";
+
 /// Conditional projections share one native point clock without redeclaring batch-scoped SQL variables.
 pub fn frame_select(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {
     frame_select_with_context(rows, identity, policy, "")
@@ -32,10 +47,10 @@ pub fn frame_select_with_context(
             "JOIN sys.dm_user_db_resource_governance g ON g.database_id=DB_ID() AND g.database_name=d.database_name",
         ),
     };
-    let ordering = if matches!(policy, QueryPolicy::Activity) {
-        "ORDER BY CASE WHEN a.request_id IS NOT NULL THEN 0 WHEN a.open_transaction_count>0 THEN 1 WHEN a.reported_blocker=1 THEN 2 ELSE 3 END,a.session_id,a.request_id"
+    let (counted, ordering) = if matches!(policy, QueryPolicy::Activity) {
+        (format!("COUNT_BIG(*) OVER() AS {ROWS_IN_SCOPE},"), MOST_USEFUL_FIRST)
     } else {
-        ""
+        (String::new(), "")
     };
     let hints = policy.hints();
     format!(
@@ -53,7 +68,7 @@ pub fn frame_select_with_context(
   OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END AS database_wide,
  d.database_name, CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
  CONVERT(varchar(40),@native_now,126) AS native_observed_at,
- {context_columns}{identity_columns}, a.*
+ {counted}{context_columns}{identity_columns}, a.*
 FROM (SELECT {current_database_name} AS database_name) d
 {identity_join}
 OUTER APPLY ({rows}) a
@@ -137,6 +152,7 @@ pub fn census_rows(fields: RequestFields, extra_columns: &str, extra_relation: &
     // Enumerate each DMV once per projection. A correlated TOP or nested loop can
     // rescan all transactions or requests for every sleeping session in the pool.
     // Keep every MARS request but only the earliest in-scope transaction per session.
+    // The workers of a parallel request wait for each other. That makes no session a blocker.
     let session_context = format!("{}{extra_columns}", super::session_context::columns(fields.statement_names));
     format!(
         r#"SELECT {columns},{session_context},
@@ -150,7 +166,7 @@ pub fn census_rows(fields: RequestFields, extra_columns: &str, extra_relation: &
    MAX(actor.blocks_database) AS blocks_database
   FROM sys.dm_exec_requests observed
   CROSS APPLY (VALUES (observed.session_id,1,0,0),
-   (observed.blocking_session_id,0,1,CASE WHEN observed.database_id=DB_ID() THEN 1 ELSE 0 END))
+   (NULLIF(observed.blocking_session_id,observed.session_id),0,1,CASE WHEN observed.database_id=DB_ID() THEN 1 ELSE 0 END))
    actor(session_id,has_request,blocks_request,blocks_database)
   WHERE actor.session_id>0 GROUP BY actor.session_id
  ) roles ON roles.session_id=s.session_id
