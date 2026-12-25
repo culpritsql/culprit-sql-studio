@@ -10,6 +10,12 @@ check.unstable_query.wait.storage_commit
 collection.admission_expired
 collection.cancellation_unconfirmed
 collection.invalid_source
+collection.read_refused.read_only
+collection.read_refused.release
+collection.read_refused.right
+collection.read_refused.switched_off
+collection.refused_column
+collection.refused_rows
 collection.source_not_ready
 collection.source_stopped
 common.bytes.b
