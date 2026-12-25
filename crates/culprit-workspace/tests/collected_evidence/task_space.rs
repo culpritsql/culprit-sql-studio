@@ -135,7 +135,7 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
             .engine_reports()
             .map(|EngineReport::Mssql(MssqlReport::TaskSpace(report))| report.as_ref().clone())
             .collect::<Vec<_>>(),
-            [expected.clone()]
+            std::slice::from_ref(&expected)
         );
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

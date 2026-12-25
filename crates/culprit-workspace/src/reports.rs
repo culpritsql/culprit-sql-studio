@@ -1489,7 +1489,7 @@ mod tests {
         fs::remove_file(dir.join(format!("{}.summary.json", report.snapshot.id))).unwrap();
         let saved = list(&dir).unwrap();
         assert!(saved.reports.is_empty());
-        assert_eq!(saved.unlisted, [report.snapshot.id.clone()]);
+        assert_eq!(saved.unlisted, std::slice::from_ref(&report.snapshot.id));
         fs::remove_dir_all(dir).unwrap();
     }
 

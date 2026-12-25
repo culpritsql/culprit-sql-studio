@@ -472,7 +472,7 @@ mod tests {
         let log = timeline.events(&orders, &request).await.unwrap();
         assert_eq!(log.events, [changed]);
         let error = timeline.marks("orders").unwrap_err();
-        assert_eq!(said(&log), [error.message.clone()]);
+        assert_eq!(said(&log), std::slice::from_ref(&error.message));
         assert!(error.message.contains(&marks.display().to_string()), "{}", error.message);
     }
 

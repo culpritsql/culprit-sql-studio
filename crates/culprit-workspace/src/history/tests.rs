@@ -146,7 +146,7 @@ fn one_damaged_report_keeps_the_changes_of_the_healthy_scans() {
     let dropped = diff_in(Some(&first), &second, Vec::new(), access);
     assert!(!dropped.is_empty() && dropped.iter().all(|event| history.events.contains(event)));
     let files = |missing: &Missing| missing.unreadable.iter().map(|(file, _)| file.clone()).collect::<Vec<_>>();
-    assert_eq!(files(&missing), [file.clone()], "it is named once, though the next scan needed it too");
+    assert_eq!(files(&missing), std::slice::from_ref(&file), "it is named once, though the next scan needed it too");
     assert_eq!(missing.unopened, 0);
     let said = format!(
         "The changes that 1 saved scan noticed are missing here, because its report can't be read: {}.",
@@ -158,7 +158,7 @@ fn one_damaged_report_keeps_the_changes_of_the_healthy_scans() {
     assert!(read_record(dir.path(), &last.id).is_none());
 
     // The damaged report is before the period, and the first scan of the period needs it.
-    assert_eq!(files(&read("2026-10-10T10:30:00Z").missing), [file.clone()]);
+    assert_eq!(files(&read("2026-10-10T10:30:00Z").missing), std::slice::from_ref(&file));
     // An index age needs every scan of its period.
     let window = (epoch(&first.taken_at).unwrap(), epoch(&last.taken_at).unwrap());
     assert!(events(dir.path(), window.0, window.1, roster).is_err());
