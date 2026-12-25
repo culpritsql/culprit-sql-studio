@@ -4,7 +4,7 @@ mod heavy_statements;
 pub(crate) use heavy_statements::follow_hour;
 mod original_history;
 mod planning;
-pub(crate) use planning::{continuation_due, outlasts_polls};
+pub(crate) use planning::continuation_due;
 mod pages;
 mod source_reads;
 pub(crate) mod store;

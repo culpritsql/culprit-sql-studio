@@ -81,13 +81,14 @@ fn with_question(
     if existing.is_none() && !input_justifies_enrollment(input, rows, episode, &focus) {
         return Ok(None);
     }
-    let issue = if assignment.recipes.is_some() {
+    let found = if assignment.recipes.is_some() {
         declared_issue(recipe_of(assignment, question))
     } else {
         DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None }
     };
     let known = existing.and_then(|stage| stage.state.issue());
-    if issue == DiagnosticAnalysisIssue::Queued && known.is_some_and(outlasts_polls) {
+    let issue = DiagnosticAnalysisIssue::after_poll(known, found);
+    if known == Some(&issue) {
         return Ok(None);
     }
     let asked = episode.enroll_source_read(focus.clone())?;

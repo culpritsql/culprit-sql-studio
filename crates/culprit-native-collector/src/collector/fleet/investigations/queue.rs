@@ -155,15 +155,15 @@ impl Investigations {
                     let clock = journal.enqueue_focused(candidate.intent, *update).await?;
                     scheduler.persisted(clock)?;
                     enqueued = true;
+                    if let Some(note) = &candidate.note {
+                        note.say(storage.outbox, DiagnosticAnalysisIssue::Queued).await?;
+                    }
                 }
                 FocusEnrollment::Existing { key: existing } if existing == key => {}
                 FocusEnrollment::Capacity => {
-                    crate::collector::diagnostics::defer_question(
-                        storage.outbox,
-                        &candidate.intent,
-                        DiagnosticAnalysisIssue::Capacity,
-                    )
-                    .await?;
+                    if let Some(note) = &candidate.note {
+                        note.say(storage.outbox, DiagnosticAnalysisIssue::Capacity).await?;
+                    }
                     storage.outbox.release_investigation_parent(&key).await?;
                 }
                 FocusEnrollment::Existing { .. } => {

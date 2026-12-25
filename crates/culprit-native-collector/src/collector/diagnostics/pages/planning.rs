@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::diagnostics::planning::{declared_issue, rebuild_revisions, source_read};
+use crate::collector::diagnostics::planning::{declared_issue, reason_after_poll, rebuild_revisions, source_read};
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_core::telemetry::PageWaitWriterFocus;
 use culprit_model::locate_error;
@@ -81,8 +81,8 @@ fn qualify_task_questions(
             && episode.latest.capture_ref() == input.parent
             && episode.signal.task_point().is_some()
         {
+            episode.issue = Some(reason_after_poll(episode, declared_issue(recipe)));
             episode.analysis = DiagnosticAnalysisStatus::Deferred;
-            episode.issue = Some(declared_issue(recipe));
         }
     }
     update.step_id = digest(

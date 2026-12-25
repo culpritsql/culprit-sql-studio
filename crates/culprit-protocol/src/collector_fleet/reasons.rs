@@ -1,4 +1,8 @@
-//! What the reason tells why nobody asks a question, or why it has no answer.
+//! Why nobody asks a question, or why it has no answer.
+//!
+//! The polls, the search for questions and the queue each find reasons of their own, and an incident gives only one for a
+//! question. If one took back what another found, every poll would add a revision that says nothing new. So the order
+//! is here, and all of them read it.
 use super::DiagnosticAnalysisIssue;
 use culprit_model::ErrorCode;
 
@@ -22,6 +26,7 @@ impl DiagnosticAnalysisIssue {
             | Self::PolicyChanged
             | Self::MissingNativeIdentity { .. }
             | Self::NativeContextGone
+            | Self::OnlyStatements
             | Self::SourceChanged
             | Self::BudgetExhausted
             | Self::Unsupported
@@ -29,5 +34,41 @@ impl DiagnosticAnalysisIssue {
             | Self::Interrupted
             | Self::Capacity => false,
         }
+    }
+
+    /// Whether the reason stays when a poll sees the same incident again, until somebody looks at the question itself. The
+    /// others end by themselves, because the question's next turn may find what this one lacked.
+    pub fn outlasts_polls(&self) -> bool {
+        match self {
+            Self::CostUnqualified
+            | Self::PolicyChanged
+            | Self::MissingNativeIdentity { .. }
+            | Self::NativeContextGone
+            | Self::OnlyStatements
+            | Self::SourceChanged
+            | Self::Unsupported
+            | Self::EvidenceUnavailable
+            | Self::Capacity => true,
+            Self::Refused { .. } | Self::SourceUnavailable { .. } => self.may_be_asked_again(),
+            Self::Queued
+            | Self::NoGapBetweenPolls
+            | Self::NotPlanned { .. }
+            | Self::BudgetExhausted
+            | Self::Interrupted => false,
+        }
+    }
+
+    /// What the incident says after a poll that found `found`. A poll knows nothing new about the question, so it takes
+    /// no reason back that lasts.
+    pub fn after_poll(known: Option<&Self>, found: Self) -> Self {
+        known.filter(|known| known.outlasts_polls()).cloned().unwrap_or(found)
+    }
+
+    /// Whether a look at the question itself found something that its incident doesn't say yet. A reason that ends by
+    /// itself isn't worth a revision, because the next poll finds its own. Once the question is in the queue, that ends
+    /// a reason that lasts.
+    pub fn is_news(&self, known: Option<&Self>) -> bool {
+        let ends_the_known = *self == Self::Queued && known.is_some_and(Self::outlasts_polls);
+        known != Some(self) && (self.outlasts_polls() || ends_the_known)
     }
 }

@@ -8,7 +8,7 @@ use super::{
     routes::{PlanningPosition, PlanningQuestionCursor, RouteBinding},
 };
 use crate::collector::delivery::recovery::{RecoveryStore, unreachable};
-use crate::collector::diagnostics::{leave_unasked, outlasts_polls, record_investigation, resolve_evidence};
+use crate::collector::diagnostics::{leave_unasked, record_investigation, resolve_evidence};
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusedJob;
@@ -44,6 +44,21 @@ pub(super) struct PreparedInvestigation {
     pub intent: DiagnosticInvestigationIntent,
     pub job: FocusedJob,
     pub route_revision: String,
+    /// None if its incident doesn't say that it waits for its turn.
+    pub note: Option<QuestionNote>,
+}
+
+/// Where an incident says why nobody asks one of its questions.
+pub(super) struct QuestionNote {
+    sample: DiagnosticCaptureRef,
+    episode: Box<DiagnosticEpisode>,
+    followup: Option<SourceReadFocus>,
+}
+
+impl QuestionNote {
+    pub async fn say(&self, outbox: &mut Outbox, issue: DiagnosticAnalysisIssue) -> Result<bool> {
+        leave_unasked(outbox, &self.sample, &self.episode, self.followup.as_ref(), issue).await
+    }
 }
 
 /// Why nobody asks a question now.
@@ -86,20 +101,44 @@ enum EpisodeQuestion<'a> {
     Followup(&'a SourceReadStage),
 }
 
-impl EpisodeQuestion<'_> {
+/// What a reason in an incident is about. All its general questions share the one of the incident itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ReasonFor<'a> {
+    Incident,
+    Followup(&'a SourceReadFocus),
+}
+
+impl<'a> ReasonFor<'a> {
+    fn followup(self) -> Option<&'a SourceReadFocus> {
+        match self {
+            Self::Incident => None,
+            Self::Followup(focus) => Some(focus),
+        }
+    }
+}
+
+impl<'a> EpisodeQuestion<'a> {
     /// What its incident says about it.
-    fn issue<'a>(&'a self, episode: &'a DiagnosticEpisode) -> Option<&'a DiagnosticAnalysisIssue> {
+    fn issue<'b>(&'b self, episode: &'b DiagnosticEpisode) -> Option<&'b DiagnosticAnalysisIssue> {
         match self {
             Self::Primary(_) => episode.issue.as_ref(),
             Self::Followup(stage) => stage.state.issue(),
         }
     }
 
-    fn followup(&self) -> Option<&SourceReadFocus> {
+    /// None for the tasks of a whole poll. The state of the incident belongs to its general question, which goes on
+    /// without them.
+    fn reason_for(&self) -> Option<ReasonFor<'a>> {
         match self {
-            Self::Primary(_) => None,
-            Self::Followup(stage) => Some(&stage.focus),
+            Self::Primary(selector) if selector.requires_original_population() => None,
+            Self::Primary(_) => Some(ReasonFor::Incident),
+            Self::Followup(stage) => Some(ReasonFor::Followup(&stage.focus)),
         }
+    }
+
+    fn note(&self, sample: &DiagnosticCaptureRef, episode: &DiagnosticEpisode) -> Option<QuestionNote> {
+        let followup = self.reason_for()?.followup().cloned();
+        Some(QuestionNote { sample: sample.clone(), episode: Box::new(episode.clone()), followup })
     }
 
     fn selector(&self) -> RecipeSelector {
@@ -257,6 +296,15 @@ impl<'a> Questions<'a> {
         let selectors = available.iter().map(|question| question.selector()).collect::<Vec<_>>();
         let (resume_target, resume_question) =
             place.as_deref().map_or((0, None), |place| (place.target, place.question.clone()));
+        let resume_offset = resume_question.as_ref().map_or(0, |cursor| cursor.offset(episode, &selectors));
+        // Two general questions share one reason, and two connections can lead to the same database. The first reason that
+        // a search finds stays, also when the search goes on in a later round.
+        let done = if resume_target == 0 { resume_offset } else { available.len() };
+        let lasts = |question: &&EpisodeQuestion<'_>| {
+            question.issue(episode).is_some_and(DiagnosticAnalysisIssue::outlasts_polls)
+        };
+        let mut said =
+            available.iter().take(done).filter(lasts).filter_map(EpisodeQuestion::reason_for).collect::<Vec<_>>();
         let (targets, bindings) = (self.targets, self.bindings);
         let mut selected_resources = BTreeSet::new();
         let mut refused_before = None;
@@ -272,7 +320,8 @@ impl<'a> Questions<'a> {
             if !binding.matches_episode(&episode.scope) {
                 if self.has_lost_its_server(outbox, target, episode, binding).await? {
                     for question in &available {
-                        self.explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::SourceChanged).await?;
+                        let issue = DiagnosticAnalysisIssue::SourceChanged;
+                        self.explain(outbox, sample, episode, question, issue, &mut said).await?;
                     }
                 }
                 continue;
@@ -283,11 +332,7 @@ impl<'a> Questions<'a> {
             if !selected_resources.insert(binding.source.target.telemetry_id()?) {
                 continue;
             }
-            let question_offset = if target_index == resume_target {
-                resume_question.as_ref().map_or(0, |cursor| cursor.offset(episode, &selectors))
-            } else {
-                0
-            };
+            let question_offset = if target_index == resume_target { resume_offset } else { 0 };
             for question in available.iter().skip(question_offset) {
                 if self.is_over() {
                     return Ok(false);
@@ -306,16 +351,16 @@ impl<'a> Questions<'a> {
                     Ok(candidate) if candidate.job.refused_before => {
                         refused_before = refused_before.or(Some(candidate))
                     }
-                    Ok(candidate) => {
-                        if question.issue(episode).is_some_and(outlasts_polls) {
-                            self.explain(outbox, sample, episode, question, DiagnosticAnalysisIssue::Queued).await?;
-                        }
+                    Ok(mut candidate) => {
+                        candidate.note = question.note(sample, episode);
                         self.prepared.push(candidate);
                         self.evidence.round.finished_one();
                         return Ok(true);
                     }
                     Err(Unasked::NotNow) => {}
-                    Err(Unasked::Never(issue)) => self.explain(outbox, sample, episode, question, issue).await?,
+                    Err(Unasked::Never(issue)) => {
+                        self.explain(outbox, sample, episode, question, issue, &mut said).await?;
+                    }
                     Err(Unasked::Failed(error)) => return Err(error),
                 }
                 if self.is_stopped() {
@@ -425,19 +470,19 @@ impl<'a> Questions<'a> {
         Ok(candidate)
     }
 
-    async fn explain(
+    /// Says once in a search why nobody asks this question.
+    async fn explain<'b>(
         &self,
         outbox: &mut Outbox,
         sample: &DiagnosticCaptureRef,
         episode: &DiagnosticEpisode,
-        question: &EpisodeQuestion<'_>,
+        question: &EpisodeQuestion<'b>,
         issue: DiagnosticAnalysisIssue,
+        said: &mut Vec<ReasonFor<'b>>,
     ) -> Result<()> {
-        // The state of the incident belongs to its general question, which goes on without the tasks of a whole poll.
-        if matches!(question, EpisodeQuestion::Primary(selector) if selector.requires_original_population()) {
-            return Ok(());
-        }
-        if leave_unasked(outbox, sample, episode, question.followup(), issue).await? {
+        let Some(about) = question.reason_for().filter(|about| !said.contains(about)) else { return Ok(()) };
+        said.push(about);
+        if leave_unasked(outbox, sample, episode, about.followup(), issue).await? {
             self.evidence.round.finished_one();
         }
         Ok(())
@@ -628,7 +673,7 @@ impl EvidencePlanner<'_> {
             first_seen_at,
             before_polls,
         )?;
-        Ok(PreparedInvestigation { intent, job, route_revision: route.revision.clone() })
+        Ok(PreparedInvestigation { intent, job, route_revision: route.revision.clone(), note: None })
     }
 }
 

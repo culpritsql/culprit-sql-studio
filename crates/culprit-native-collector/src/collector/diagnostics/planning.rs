@@ -14,29 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;
 
-/// Whether a reason stays when a poll sees the same incident again, until somebody plans the question anew. The others
-/// end by themselves, because the question's next turn may find what this one lacked.
-pub(crate) fn outlasts_polls(issue: &DiagnosticAnalysisIssue) -> bool {
-    use DiagnosticAnalysisIssue as Issue;
-    match issue {
-        Issue::CostUnqualified
-        | Issue::PolicyChanged
-        | Issue::MissingNativeIdentity { .. }
-        | Issue::NativeContextGone
-        | Issue::OnlyStatements
-        | Issue::SourceChanged
-        | Issue::Unsupported
-        | Issue::EvidenceUnavailable => true,
-        Issue::Refused { .. } | Issue::SourceUnavailable { .. } => issue.may_be_asked_again(),
-        Issue::Queued
-        | Issue::NoGapBetweenPolls
-        | Issue::NotPlanned { .. }
-        | Issue::BudgetExhausted
-        | Issue::Interrupted
-        | Issue::Capacity => false,
-    }
-}
-
 /// Catalog and subject order have no policy meaning. Keep every descriptor field in its replay fingerprint.
 pub(super) fn canonical_catalog(mut recipes: Vec<RecipeDescriptor>) -> Result<Vec<RecipeDescriptor>> {
     recipes.sort_by(|left, right| left.id.cmp(&right.id));
@@ -170,21 +147,24 @@ fn general_question(
         DiagnosticFocusPlan::Ready(focus) => {
             // The poll that sees a wait first can't tell yet. Its follow-up may start right behind it.
             let waited = episode.first.capture_ref() != input.parent;
-            let issue = match qualification_issue(recipes, &assignment.subject, &focus) {
+            let found = match qualification_issue(recipes, &assignment.subject, &focus) {
                 DiagnosticAnalysisIssue::Queued if assignment.crowded && waited => {
                     DiagnosticAnalysisIssue::NoGapBetweenPolls
                 }
-                // A reason that outlasts polls stays until somebody plans the question anew.
-                DiagnosticAnalysisIssue::Queued => episode
-                    .issue
-                    .clone()
-                    .filter(|known| episode.analysis == DiagnosticAnalysisStatus::Deferred && outlasts_polls(known))
-                    .unwrap_or(DiagnosticAnalysisIssue::Queued),
                 issue => issue,
             };
-            Some((DiagnosticAnalysisStatus::Deferred, issue))
+            Some((DiagnosticAnalysisStatus::Deferred, reason_after_poll(episode, found)))
         }
     })
+}
+
+/// What the incident says about its general question after a poll that found `found`.
+pub(super) fn reason_after_poll(
+    episode: &DiagnosticEpisode,
+    found: DiagnosticAnalysisIssue,
+) -> DiagnosticAnalysisIssue {
+    let known = episode.issue.as_ref().filter(|_| episode.analysis == DiagnosticAnalysisStatus::Deferred);
+    DiagnosticAnalysisIssue::after_poll(known, found)
 }
 
 /// The incident goes on without the step that failed. Its history says why, and the next poll plans the step anew.
@@ -192,8 +172,9 @@ fn leave_unplanned(episode: &mut DiagnosticEpisode, error: &Error) -> DiagnosisR
     let rule = rule_of(error);
     // A read that has begun still brings its result.
     if episode.analysis.needs_work() && episode.analysis != DiagnosticAnalysisStatus::Collecting {
+        let missing = DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() };
+        episode.issue = Some(reason_after_poll(episode, missing));
         episode.analysis = DiagnosticAnalysisStatus::Deferred;
-        episode.issue = Some(DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() });
     }
     DiagnosisRefusal::Incident { incident: episode.id.clone(), rule }
 }

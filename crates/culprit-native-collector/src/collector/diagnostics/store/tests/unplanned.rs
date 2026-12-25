@@ -83,26 +83,30 @@ fn an_incident_without_its_row_says_so_and_the_next_poll_plans_it() {
 
 #[test]
 fn a_step_that_the_history_cannot_take_is_left_out_and_the_incident_stays() {
-    let mut database = Database::new();
-    let (input, mut update) = database.sample(0);
-    assert!(database.plan(&input, &mut update).is_empty());
-    let planned = update.checkpoint.episodes.clone();
-    assert!(planned[0].issue.is_some());
-    // A finished analysis has nothing that is still missing, so no history takes both.
-    update.checkpoint.episodes[0].analysis = DiagnosticAnalysisStatus::Recorded;
-    let refused = planning::rebuild_revisions(&input, &mut update).unwrap();
-    let [DiagnosisRefusal::Incident { incident, rule }] = &refused.iter().collect::<Vec<_>>()[..] else {
-        panic!("one incident is refused: {refused:?}")
-    };
-    assert_eq!(incident, &planned[0].id);
-    assert!(rule.is_some());
-    let [without, other] = &update.checkpoint.episodes[..] else { panic!("both incidents stay") };
-    assert_eq!(
-        (without.first.clone(), without.analysis),
-        (planned[0].first.clone(), DiagnosticAnalysisStatus::Deferred)
-    );
-    assert_eq!(without.issue, not_planned(rule.as_deref()));
-    assert_eq!(other, &planned[1]);
-    assert!(update.revisions.iter().all(DiagnosticRevision::is_valid));
-    assert_eq!(update.revisions.len(), 2);
+    // The incident says so, unless it already knows a reason that lasts.
+    for (known, stays) in [(DiagnosticAnalysisIssue::Queued, false), (DiagnosticAnalysisIssue::Unsupported, true)] {
+        let mut database = Database::new();
+        let (input, mut update) = database.sample(0);
+        assert!(database.plan(&input, &mut update).is_empty());
+        let planned = update.checkpoint.episodes.clone();
+        let observed = update.revisions.iter_mut().find(|revision| revision.episode.id == planned[0].id).unwrap();
+        observed.episode.issue = Some(known.clone());
+        // A finished analysis has nothing that is still missing, so no history takes both.
+        update.checkpoint.episodes[0].analysis = DiagnosticAnalysisStatus::Recorded;
+        let refused = planning::rebuild_revisions(&input, &mut update).unwrap();
+        let [DiagnosisRefusal::Incident { incident, rule }] = &refused.iter().collect::<Vec<_>>()[..] else {
+            panic!("one incident is refused: {refused:?}")
+        };
+        assert_eq!(incident, &planned[0].id);
+        assert!(rule.is_some());
+        let [without, other] = &update.checkpoint.episodes[..] else { panic!("both incidents stay") };
+        assert_eq!(
+            (without.first.clone(), without.analysis),
+            (planned[0].first.clone(), DiagnosticAnalysisStatus::Deferred)
+        );
+        assert_eq!(without.issue, if stays { Some(known) } else { not_planned(rule.as_deref()) });
+        assert_eq!(other, &planned[1]);
+        assert!(update.revisions.iter().all(DiagnosticRevision::is_valid));
+        assert_eq!(update.revisions.len(), 2);
+    }
 }

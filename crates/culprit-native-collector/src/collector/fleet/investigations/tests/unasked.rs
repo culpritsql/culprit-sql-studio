@@ -67,6 +67,29 @@ async fn the_reason_stays_until_the_question_can_be_asked() {
     assert_eq!(runtime.only_issue().await, Some(Queued));
 }
 
+/// The polls find that there is no gap for the question, and the search finds that nobody may ask it. Each of the two is
+/// right, but the incident says only the one that lasts.
+#[tokio::test]
+async fn an_incident_is_written_once_for_a_poll_whatever_the_search_for_its_question_finds() {
+    use DiagnosticAnalysisIssue::{CostUnqualified, NoGapBetweenPolls};
+    let mut runtime = Runtime::new().await;
+    let rows = runtime.fixture.backend.activity.records.clone();
+    runtime.crowded = true;
+    runtime.next_baseline(rows.clone()).await;
+    assert_eq!(runtime.only_issue().await, Some(NoGapBetweenPolls));
+    runtime.fixture.backend.accept = false;
+    let before = runtime.written().await;
+    assert!(!runtime.enroll().await);
+    for poll in 1..=20 {
+        runtime.next_baseline(rows.clone()).await;
+        for _ in 0..3 {
+            assert!(!runtime.enroll().await);
+        }
+        assert_eq!(runtime.only_issue().await, Some(CostUnqualified));
+        assert_eq!(runtime.written().await, before + 1 + poll, "poll {poll}");
+    }
+}
+
 fn server(name: &str, start: Option<String>) -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {

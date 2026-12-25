@@ -1,4 +1,4 @@
-use crate::collector_fleet::DiagnosticAnalysisIssue;
+use crate::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
 use culprit_model::{ErrorCode, error::SourceRefusal};
 
 #[test]
@@ -23,4 +23,69 @@ fn only_a_question_that_the_server_refused_may_be_asked_again() {
     ] {
         assert!(!ended.may_be_asked_again(), "{ended:?}");
     }
+}
+
+/// Every reason, and both kinds of those that depend on what the server said. A new one doesn't compile until it is in
+/// this chain.
+fn all() -> Vec<DiagnosticAnalysisIssue> {
+    use DiagnosticAnalysisIssue as Issue;
+    let next = |issue: &Issue| {
+        Some(match issue {
+            Issue::Queued => Issue::NoGapBetweenPolls,
+            Issue::NoGapBetweenPolls => Issue::NotPlanned { rule: None },
+            Issue::NotPlanned { .. } => Issue::CostUnqualified,
+            Issue::CostUnqualified => Issue::PolicyChanged,
+            Issue::PolicyChanged => Issue::MissingNativeIdentity { part: MissingIdentity::Epoch },
+            Issue::MissingNativeIdentity { .. } => Issue::NativeContextGone,
+            Issue::NativeContextGone => Issue::OnlyStatements,
+            Issue::OnlyStatements => Issue::SourceChanged,
+            Issue::SourceChanged => Issue::SourceUnavailable { code: None, stopped: None },
+            Issue::SourceUnavailable { code: None, .. } => {
+                Issue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), stopped: None }
+            }
+            Issue::SourceUnavailable { code: Some(_), .. } => Issue::Refused { refusal: SourceRefusal::ReadOnly },
+            Issue::Refused { .. } => Issue::BudgetExhausted,
+            Issue::BudgetExhausted => Issue::Unsupported,
+            Issue::Unsupported => Issue::EvidenceUnavailable,
+            Issue::EvidenceUnavailable => Issue::Interrupted,
+            Issue::Interrupted => Issue::Capacity,
+            Issue::Capacity => return None,
+        })
+    };
+    std::iter::successors(Some(Issue::Queued), next).collect()
+}
+
+/// Every poll writes one revision anyway. What the search for questions finds between two polls may add one, but not one
+/// for each poll.
+#[test]
+fn two_reasons_never_take_turns() {
+    use DiagnosticAnalysisIssue as Issue;
+    for poll in all() {
+        for search in all() {
+            let (mut says, mut added) = (None, 0);
+            for _ in 0..50 {
+                says = Some(Issue::after_poll(says.as_ref(), poll.clone()));
+                // A question that is in the queue isn't searched for again.
+                let searched = search != Issue::Queued || added == 0;
+                if searched && search.is_news(says.as_ref()) {
+                    says = Some(search.clone());
+                    added += 1;
+                }
+            }
+            let (says, pair) = (says.unwrap(), format!("{poll:?} and {search:?}"));
+            assert!(added <= 1, "{pair}: {added}");
+            if search != Issue::Queued {
+                assert_eq!(says.outlasts_polls(), poll.outlasts_polls() || search.outlasts_polls(), "{pair}: {says:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_question_in_the_queue_ends_only_a_reason_that_lasts() {
+    use DiagnosticAnalysisIssue as Issue;
+    for known in all() {
+        assert_eq!(Issue::Queued.is_news(Some(&known)), known.outlasts_polls(), "{known:?}");
+    }
+    assert!(!Issue::Queued.is_news(None));
 }

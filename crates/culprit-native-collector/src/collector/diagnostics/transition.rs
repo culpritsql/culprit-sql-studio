@@ -45,7 +45,7 @@ pub(crate) async fn defer_question(
 
 /// Say in its incident why nobody asks this question, once. None is the incident's general question. `sample` is the
 /// input that the incidents of this database were last changed with. What the question is about may be gone, so this
-/// doesn't read it. False if the incident says so already, or can't take the reason now.
+/// doesn't read it. False if that is no news to the incident, or if it can't take the reason now.
 pub(crate) async fn leave_unasked(
     outbox: &mut Outbox,
     sample: &DiagnosticCaptureRef,
@@ -53,6 +53,13 @@ pub(crate) async fn leave_unasked(
     followup: Option<&SourceReadFocus>,
     issue: DiagnosticAnalysisIssue,
 ) -> Result<bool> {
+    let known = match followup {
+        Some(focus) => episode.source_reads.get_focus(focus).and_then(|stage| stage.state.issue()),
+        None => episode.issue.as_ref(),
+    };
+    if !issue.is_news(known) {
+        return Ok(false);
+    }
     let at = culprit_collector::clock::now().to_rfc3339();
     // One that its rules refuse is refused below, where the refusal is counted.
     if matches!(episode.leave_unasked(followup, issue.clone(), &at), Ok(None)) {

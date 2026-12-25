@@ -876,7 +876,7 @@ fn changing_a_threshold_keeps_the_old_policy_and_cannot_claim_native_recovery() 
     let mut running = actor();
     running.wait = None;
     running.elapsed_ms = Some(culprit_model::Counter::new(90_000));
-    let first = observe(&frame(1, vec![running.clone()], true), None);
+    let mut first = observe(&frame(1, vec![running.clone()], true), None);
     running.elapsed_ms = Some(culprit_model::Counter::new(120_000));
     let later = frame(2, vec![running], true);
     let rows = later
@@ -885,23 +885,35 @@ fn changing_a_threshold_keeps_the_old_policy_and_cannot_claim_native_recovery() 
         .map(|(reference, observation)| DiagnosticActivityRow { reference, observation })
         .collect::<Vec<_>>();
     let policy = ActivityPolicy { running_after_ms: 180000, ..Default::default() };
-    let update = observe_diagnostic_activity(
-        &later.0,
-        &later.1,
-        &rows,
-        Some(&first.checkpoint),
-        &policy,
-        "2020-01-01T01:00:00Z",
-    )
-    .unwrap();
-    assert_eq!(update.checkpoint.episodes.len(), 1);
-    let episode = &update.checkpoint.episodes[0];
-    assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
-    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::PolicyChanged));
-    assert!(
-        matches!(&episode.signal, DiagnosticSignal::Activity { policy, .. } if *policy == ActivityPolicy::default())
-    );
-    assert!(episode.recovery.is_none());
+    // What the search for its question found stays, unless that ends by itself.
+    use DiagnosticAnalysisIssue::{EvidenceUnavailable, NoGapBetweenPolls, PolicyChanged};
+    for (known, says) in [
+        (None, PolicyChanged),
+        (Some(NoGapBetweenPolls), PolicyChanged),
+        (Some(EvidenceUnavailable), EvidenceUnavailable),
+    ] {
+        let episode = &mut first.checkpoint.episodes[0];
+        episode.analysis =
+            if known.is_some() { DiagnosticAnalysisStatus::Deferred } else { DiagnosticAnalysisStatus::Pending };
+        episode.issue = known;
+        let update = observe_diagnostic_activity(
+            &later.0,
+            &later.1,
+            &rows,
+            Some(&first.checkpoint),
+            &policy,
+            "2020-01-01T01:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(update.checkpoint.episodes.len(), 1);
+        let episode = &update.checkpoint.episodes[0];
+        assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
+        assert_eq!(episode.issue, Some(says));
+        assert!(
+            matches!(&episode.signal, DiagnosticSignal::Activity { policy, .. } if *policy == ActivityPolicy::default())
+        );
+        assert!(episode.recovery.is_none());
+    }
 }
 
 fn page_record(page: &PageWaitObservation) -> TelemetryRecord {
