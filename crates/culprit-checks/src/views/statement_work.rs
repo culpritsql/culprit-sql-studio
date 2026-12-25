@@ -108,7 +108,8 @@ fn report<Retries>(
         limitations.push(t!("view.statement_work.limit.read"));
     }
     if let Some(LeftOut { statements, all, time }) = LeftOut::of(read) {
-        let (n, all) = (format::count(statements.into()), format::count(all.into()));
+        // A rounded count could say that all of them are missing.
+        let (n, all) = (format::digits(statements.to_string()), format::digits(all.to_string()));
         limitations.push(match time {
             Some(share) => {
                 t!("view.statement_work.limit.left_out", missing = n, all = all, share = format::percent(share))

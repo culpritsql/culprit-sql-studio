@@ -147,7 +147,7 @@ fn a_report_says_how_many_statements_are_missing_and_what_part_of_the_time_they_
         report.limitations.into_iter().find(|limit| limit.starts_with("Not listed here"))
     };
     let measured = [Some(60.0), Some(20.0)];
-    let words = "Not listed here: 6,998 of the 7,000 statements that the server counted.";
+    let words = "Not listed here: 6998 of the 7000 statements that the server counted.";
     assert_eq!(
         told(7_000, Some(100.0), measured).unwrap(),
         format!("{words} Together they took 20% of the time of all statements.")
