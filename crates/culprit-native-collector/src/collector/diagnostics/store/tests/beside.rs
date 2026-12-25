@@ -2,7 +2,7 @@
 use super::*;
 use crate::collector::{
     capture::test_capture_admission,
-    diagnostics::{DiagnosticPolicies, NativeQueue, analyze_pending},
+    diagnostics::{DiagnosticPolicies, Inputs, NativeQueue, analyze_pending},
     outbox::Outbox,
 };
 use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_pending_in, drain_pending_in};
@@ -62,6 +62,18 @@ fn poll(files: &mut Files, template: &CollectionDescription, database: &str) -> 
     shared::seal(files, request, source, vec![row.into()], None).observation_id
 }
 
+/// It is analyzed like a poll, but no incident waits for it.
+fn snapshot(files: &mut Files, database: &str) -> String {
+    let fixture = crate::capture_fixtures::investigations::shared::shared_investigation_fixture();
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        budget: Default::default(),
+    };
+    let source = CollectionDescription { target: target(database), ..fixture.owner_source };
+    shared::seal(files, request, source, vec![fixture.owner_record.record], None).observation_id
+}
+
 async fn reopened(path: &Path) -> Outbox {
     let mut outbox = Outbox::open(test_capture_admission(), path).unwrap();
     outbox.recover().await.unwrap();
@@ -86,23 +98,28 @@ async fn a_database_whose_history_keeps_moving_leaves_the_others_their_diagnoses
     let policies = DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default());
     let policies = policies.unwrap();
     let mut outbox = reopened(&path).await;
-    let health = outbox.delivery();
-    let queue = NativeQueue::new(&mut outbox, &policies, None, &cancellation);
-    let mut queue = OneMoves { queue, moving: moving.clone(), tried: vec![] };
-    // Its place in the turn is used up, so this turn has room for two of the others.
-    assert_eq!(analyze_pending_in(&mut queue, &cancellation, 3).await.unwrap(), 2);
-    assert_eq!(queue.tried[..RELOADS_AND_FIRST], [&first; RELOADS_AND_FIRST].map(String::clone));
-    assert_eq!(queue.tried[RELOADS_AND_FIRST..], others);
-    let stale = health.stale_input().await.unwrap().unwrap();
-    assert_eq!(stale.moved.unwrap().as_str(), "diagnostic.commit.head");
-    assert!(stale.collected_until_ms.is_some());
-    drop((health, outbox));
+    // The runner does one piece at a time, each through a queue of its own.
+    let mut tried = vec![];
+    for committed in [0, 1] {
+        let queue = NativeQueue::new(&mut outbox, &policies, None, &cancellation);
+        let mut queue = OneMoves { queue, moving: moving.clone(), tried: vec![] };
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 1).await.unwrap(), committed);
+        tried.append(&mut queue.tried);
+    }
+    assert_eq!(tried[..RELOADS_AND_FIRST], [&first; RELOADS_AND_FIRST].map(String::clone));
+    assert_eq!(tried[RELOADS_AND_FIRST..], others[..1]);
+    drop(outbox);
 
     let mut outbox = reopened(&path).await;
+    let health = outbox.delivery();
     let queue = NativeQueue::new(&mut outbox, &policies, None, &cancellation);
     let mut queue = OneMoves { queue, moving, tried: vec![] };
     drain_pending_in(&mut queue, &cancellation).await.unwrap();
-    assert_eq!(queue.tried[RELOADS_AND_FIRST - 1..], [first.clone(), later]);
+    assert_eq!(queue.tried[RELOADS_AND_FIRST - 1..], [first.clone(), others[1].clone(), later]);
+    let stale = health.stale_input().await.unwrap().unwrap();
+    assert_eq!(stale.moved.unwrap().as_str(), "diagnostic.commit.head");
+    assert!(stale.collected_until_ms.is_some());
+    drop(health);
 
     // Once its history rests, that database catches up in its own order.
     for expected in [first, second] {
@@ -112,4 +129,32 @@ async fn a_database_whose_history_keeps_moving_leaves_the_others_their_diagnoses
     }
     assert!(outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());
     assert!(outbox.delivery().stale_input().await.unwrap().is_none());
+}
+
+/// The definitions of a whole database can take longer than all polls together.
+#[tokio::test]
+async fn polls_of_every_database_go_before_an_older_large_capture_and_each_database_keeps_its_order() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("outbox");
+    let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let first = baseline(&mut files, vec![activity("42")], true, 0).observation_id;
+    let template = files.diagnostic_input(&first, DIAGNOSTIC_CONTROLLER_VERSION).unwrap().source;
+    let large = snapshot(&mut files, "large");
+    let behind = poll(&mut files, &template, "large");
+    let last = poll(&mut files, &template, "other");
+    let next = |files: &mut Files, inputs, waiting: &[String]| {
+        let next = files.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, inputs, waiting, 0).unwrap();
+        next.map(|(_, input)| {
+            (input.parent.capture.observation_id.clone(), input.source.target.telemetry_id().unwrap())
+        })
+    };
+    let mut waiting = vec![];
+    for expected in [&first, &last] {
+        let (id, target) = next(&mut files, Inputs::Quick, &waiting).unwrap();
+        assert_eq!(id, *expected);
+        waiting.push(target);
+    }
+    assert_eq!(next(&mut files, Inputs::Quick, &waiting), None, "the poll behind it builds on its result");
+    assert_eq!(next(&mut files, Inputs::All, &waiting).unwrap().0, large);
+    assert_ne!(behind, large);
 }

@@ -146,13 +146,25 @@ impl DiagnosticPolicies {
     }
 }
 
-use culprit_collector::diagnostics::{DiagnosticQueue, DiagnosticTurn, analyze_pending_in, drain_pending_in};
+use culprit_collector::diagnostics::{
+    DiagnosticQueue, DiagnosticTurn, analyze_next_in, analyze_pending_in, drain_pending_in,
+};
+
+/// Which inputs a turn takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inputs {
+    /// Only polls and answers. An incident can be over within seconds, and they are small.
+    Quick,
+    /// Those first, and then every other capture.
+    All,
+}
 
 struct NativeQueue<'a> {
     outbox: &'a mut Outbox,
     policies: &'a DiagnosticPolicies,
     recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &'a CancellationToken,
+    inputs: Inputs,
     selected: Option<SelectedInput>,
     /// Up to here, every pending input belongs to a target that was set aside.
     passed: i64,
@@ -165,7 +177,7 @@ impl<'a> NativeQueue<'a> {
         recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
         cancellation: &'a CancellationToken,
     ) -> Self {
-        Self { outbox, policies, recovery, cancellation, selected: None, passed: 0 }
+        Self { outbox, policies, recovery, cancellation, inputs: Inputs::All, selected: None, passed: 0 }
     }
 }
 
@@ -175,8 +187,10 @@ impl DiagnosticQueue for NativeQueue<'_> {
 
     async fn next(&mut self) -> Result<Option<Self::Input>> {
         let waiting = self.outbox.set_aside.iter().map(|(input, _)| input.target.clone()).collect();
-        let next =
-            self.outbox.next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, waiting, self.passed).await?;
+        let next = self
+            .outbox
+            .next_diagnostic_input_beside(DIAGNOSTIC_CONTROLLER_VERSION, self.inputs, waiting, self.passed)
+            .await?;
         let Some((passed, input)) = next else { return Ok(None) };
         self.passed = passed;
         self.selected = Some(SelectedInput {
@@ -192,8 +206,13 @@ impl DiagnosticQueue for NativeQueue<'_> {
             self.outbox.release_original_histories().await?;
             self.outbox.queue_room().await?.admit_diagnosis()?;
         }
+        let observation = input.parent.capture.observation_id.clone();
         let turn = Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await;
         match self.outbox.finish_step(turn).await {
+            Ok(DiagnosticTurn::Committed) => {
+                self.outbox.got_past(&observation);
+                Ok(DiagnosticTurn::Committed)
+            }
             // It fitted at the start, so what no longer fits is an unusually long history of this database alone.
             Err(error) if unreachable(&error) || OutboxProblem::refused_for_room(&error) => {
                 self.outbox.release_original_histories().await?;
@@ -209,10 +228,26 @@ impl DiagnosticQueue for NativeQueue<'_> {
 
     fn turn_ended(&mut self) {
         self.passed = 0;
+        // Behind them, the other captures are still to be tried.
+        if self.inputs == Inputs::Quick {
+            return;
+        }
         // The service reports a silent archive for all databases at once.
         let oldest = std::mem::take(&mut self.outbox.set_aside).into_iter().find(|(_, error)| !unreachable(error));
         self.outbox.left_stale(oldest.map(|(input, moved)| (input.observation, moved)));
     }
+}
+
+/// One piece of the work of a turn. False when nothing of this kind is left to try.
+pub async fn analyze_next(
+    outbox: &mut Outbox,
+    policies: &DiagnosticPolicies,
+    cancellation: &CancellationToken,
+    inputs: Inputs,
+    recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
+) -> Result<bool> {
+    let mut queue = NativeQueue { inputs, ..NativeQueue::new(outbox, policies, recovery, cancellation) };
+    analyze_next_in(&mut queue, cancellation).await
 }
 
 pub async fn analyze_pending(

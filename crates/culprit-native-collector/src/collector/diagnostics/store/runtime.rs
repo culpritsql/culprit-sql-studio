@@ -3,6 +3,7 @@
 use super::{HistoryStep, RestoredInput, retirement};
 use crate::collector::{
     delivery,
+    diagnostics::Inputs,
     outbox::{
         DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
         OriginalHistoryWitness, Outbox,
@@ -301,13 +302,14 @@ impl Outbox {
     pub(crate) async fn next_diagnostic_input_beside(
         &self,
         controller_version: u32,
+        inputs: Inputs,
         waiting: Vec<String>,
         passed: i64,
     ) -> Result<Option<(i64, Box<DiagnosticInput>)>> {
         self.files
             .run(|| {
                 move |files| {
-                    let next = files.next_diagnostic_input_beside(controller_version, &waiting, passed)?;
+                    let next = files.next_diagnostic_input_beside(controller_version, inputs, &waiting, passed)?;
                     Ok(next.map(|(passed, input)| (passed, Box::new(input))))
                 }
             })

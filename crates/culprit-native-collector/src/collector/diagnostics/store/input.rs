@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::{delivery::recovery::too_large, outbox::queue_room};
+use crate::collector::{delivery::recovery::too_large, diagnostics::Inputs, outbox::queue_room};
 use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
@@ -20,6 +20,8 @@ use rows::referenced_rows;
 /// Holds what one step of the analysis or of the questions reads. There is only one reader, so a new process releases what
 /// an interrupted one left behind.
 const READER: &str = "reader";
+/// So many targets with an older capture are passed over in the search for a poll. This bounds one look at a long queue.
+const MAX_OTHERS: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputInstallation {
@@ -104,36 +106,50 @@ impl CaptureStore {
     }
 
     pub(super) fn next_diagnostic_input(&mut self, controller_version: u32) -> Result<Option<DiagnosticInput>> {
-        Ok(self.next_diagnostic_input_beside(controller_version, &[], 0)?.map(|(_, input)| input))
+        Ok(self.next_diagnostic_input_beside(controller_version, Inputs::All, &[], 0)?.map(|(_, input)| input))
     }
 
-    /// The oldest pending input of a target that isn't waiting, with the position of the last one passed over.
+    /// The next pending input of a target that isn't waiting, with the position of the last one passed over. A target
+    /// keeps its order. Among the oldest inputs of all targets, a poll or an answer goes before any other capture.
     pub(super) fn next_diagnostic_input_beside(
         &mut self,
         controller_version: u32,
+        inputs: Inputs,
         waiting: &[String],
         mut passed: i64,
     ) -> Result<Option<(i64, DiagnosticInput)>> {
-        while let Some((position, id)) =
-            self.journal.with_conn(|conn| stored::next_input(conn, controller_version, passed))?
+        let (mut position, mut others) = (passed, Vec::<(String, String)>::new());
+        while others.len() < MAX_OTHERS
+            && let Some((next, id)) =
+                self.journal.with_conn(|conn| stored::next_input(conn, controller_version, position))?
         {
-            if waiting.is_empty() || !waiting.contains(&self.input_target(&id)?) {
-                return Ok(Some((passed, self.diagnostic_input(&id, controller_version)?)));
+            position = next;
+            let (target, is_quick) = self.input_target(&id)?;
+            if waiting.contains(&target) {
+                if others.is_empty() {
+                    passed = position;
+                }
+            } else if !others.iter().any(|(known, _)| *known == target) {
+                if is_quick {
+                    return Ok(Some((passed, self.diagnostic_input(&id, controller_version)?)));
+                }
+                others.push((target, id));
             }
-            passed = position;
         }
-        Ok(None)
+        let oldest = others.into_iter().next().filter(|_| inputs == Inputs::All);
+        oldest.map(|(_, id)| Ok((passed, self.diagnostic_input(&id, controller_version)?))).transpose()
     }
 
-    /// The target whose checkpoint the analysis of this input continues.
-    fn input_target(&self, id: &str) -> Result<String> {
+    /// The target whose checkpoint the analysis of this input continues, and whether this is a poll or an answer.
+    fn input_target(&self, id: &str) -> Result<(String, bool)> {
         let stored = self
             .journal
             .with_conn(|conn| stored::acknowledgement(conn, id))?
             .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
         let source: CollectionDescription = decode(&stored.source)?;
         let investigation = decode_investigation(stored.investigation.as_deref())?;
-        controller_target(&source, investigation.as_ref())?.telemetry_id()
+        let is_quick = investigation.is_some() || Entrant::collected(source.observation.collection()) == Entrant::Poll;
+        Ok((controller_target(&source, investigation.as_ref())?.telemetry_id()?, is_quick))
     }
     pub(crate) fn diagnostic_input(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
         let input = self.diagnostic_input_base(id, controller_version)?;

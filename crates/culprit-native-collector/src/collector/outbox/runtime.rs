@@ -159,6 +159,10 @@ impl Outbox {
             (observation, moved.diagnostic().and_then(|diagnostic| diagnostic.code_rule()))
         }));
     }
+    /// With a queue that is never empty no turn ends, so what is settled since counts at once.
+    pub(crate) fn got_past(&self, observation: &str) {
+        self.stale_input.send_if_modified(|stale| stale.take_if(|(stuck, _)| stuck == observation).is_some());
+    }
     /// An input that came back from the archive has a digest in place of the connection, which tells nobody anything.
     pub(crate) fn refused_diagnosis(
         &self,
@@ -473,7 +477,7 @@ impl OutboxDelivery {
         self.refused_diagnoses
             .send_modify(|refused| *refused.entry((connection.to_owned(), refusal)).or_default() += 1);
     }
-    /// The input that analysis can't get past, until a turn does.
+    /// The input that analysis couldn't get past in its last turn, until it does.
     pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {
         let Some((observation, moved)) = self.stale_input.borrow().clone() else { return Ok(None) };
         let collected_until_ms = self.files.run(|| move |files| files.journal.collected_until_ms(&observation)).await?;
