@@ -2,7 +2,7 @@
 use crate::{
     CollectedComparisonGap, CollectedEvidenceMetrics, DiagnosticCaptureRef, EvidenceGap, PublishedResourceCursor,
     PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceWindow,
-    published_resources::field,
+    derived_diagnosis::RankedAnswers, published_resources::field,
 };
 use culprit_model::{
     Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
@@ -176,6 +176,8 @@ pub struct WarehouseWindowReport<Collection, Analysis, Incident, Limitation, Pub
     pub discovery_complete: bool,
     pub originals: Vec<WindowOriginal<Collection>>,
     pub workload: WindowWorkload<Analysis>,
+    /// What is wrong in this window, the worst first, from the incidents and the findings below.
+    pub answers: RankedAnswers,
     pub next: Option<PublishedResourceCursor>,
     pub incidents: Incident,
     pub incident_limitations: Vec<Limitation>,

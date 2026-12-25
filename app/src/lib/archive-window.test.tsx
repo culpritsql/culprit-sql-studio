@@ -37,6 +37,10 @@ test("a published page renders findings changes retained resolved incidents and 
   expect(html).toContain(value.incidents.incidents[0]!.entry.phase);
   // Who is responsible stands in a finding as it does in an incident, and a share stands with both amounts.
   for (const key of ["view.case.status.candidates_only", "view.case.who.measured", "view.case.support.found_by_check", "view.case.impact.in_callers"]) expect(html).toContain(t(key).replaceAll("'", "&#x27;"));
+  // The worst cases stand first, and it is said how many there are.
+  expect(html).toContain(t("window.cli.answers", { n: 3, count: "3", shown: "1" }));
+  expect(html).toContain("One statement took &lt;b&gt;most&lt;/b&gt; of the run time.");
+  expect(html.indexOf("&lt;script&gt;ranked&lt;/script&gt;")).toBeLessThan(html.indexOf(value.incidents.incidents[0]!.entry.phase));
   expect(html).toContain("measured"); expect(html).toContain("55% of all recorded run time (46 min of 1 h 23 min)");
   const inOriginal = t("evidence.cli.page_holders.sql_in_original");
   expect(html).not.toContain(inOriginal);

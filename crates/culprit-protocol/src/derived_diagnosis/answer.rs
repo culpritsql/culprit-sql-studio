@@ -4,7 +4,11 @@ use super::{
     DerivedCase, DerivedFinding, DerivedIncident, RecordedFinding,
     participants::{DerivedHistoryMatch, DerivedParticipantStatement, DerivedStatement},
 };
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity, derived_diagnosis::DerivedAttributionStatus};
+use crate::DiagnosticLifecycle;
+use culprit_model::{
+    NativePlanIdentity, NativeQueryIdentity, UtcInstant, derived_diagnosis::DerivedAttributionStatus,
+    finding::Confidence, format,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -35,6 +39,44 @@ pub enum AnsweredStatementKind {
     /// The session of a participant ran it at that moment. It isn't blamed for anything.
     Current,
     Previous,
+}
+
+/// One line of the list that a reader sees first. The whole answer is in the incident or the finding with this ID.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct RankedAnswer {
+    pub kind: DerivedAnswerKind,
+    pub case_id: String,
+    /// The analysis that has the newest answer about the case.
+    pub analysis_id: String,
+    pub title: String,
+    /// Who or what is responsible, or that it isn't known. `None` if the title says it.
+    pub headline: Option<String>,
+    pub statement: Option<AnsweredStatementKind>,
+    /// The beginning of its text, without values.
+    pub sql: Option<String>,
+    pub status: DerivedAttributionStatus,
+    pub confidence: Confidence,
+    /// From 0 to 100. Incidents and findings are on the same scale.
+    pub score: f64,
+    pub action: Option<String>,
+    /// It still goes on, as far as the newest answer knows.
+    pub is_open: bool,
+    pub seen_from: UtcInstant,
+    pub seen_until: UtcInstant,
+    /// So many analyses of the window told of it.
+    pub readings: u32,
+}
+
+/// What is wrong here, the worst first.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct RankedAnswers {
+    /// How many cases there are, also those for which the list has no room.
+    pub cases: u32,
+    pub worst: Vec<RankedAnswer>,
 }
 
 /// The statement to look at first: its text without values, and the IDs under which the query history has it.
@@ -74,9 +116,7 @@ impl AnsweredStatementKind {
     /// say more than that.
     fn of(known: &DerivedParticipantStatement, status: DerivedAttributionStatus) -> Self {
         match known {
-            DerivedParticipantStatement::Responsible { .. }
-                if status == DerivedAttributionStatus::StatementConfirmed =>
-            {
+            DerivedParticipantStatement::Responsible { .. } if status.is_about_a_proven_statement() => {
                 Self::Responsible
             }
             DerivedParticipantStatement::Responsible { .. } | DerivedParticipantStatement::Supported { .. } => {
@@ -89,6 +129,9 @@ impl AnsweredStatementKind {
         }
     }
 }
+
+/// A list shows the beginning of a statement only.
+const MOST_SQL_CHARACTERS: usize = 400;
 
 impl DerivedCase {
     /// Whatever is blamed comes first, and then what waited: what somebody else ran at that moment is only context. The
@@ -105,6 +148,11 @@ impl DerivedCase {
         })
     }
 
+    fn in_one_sentence(&self) -> Option<String> {
+        // The first reason says how far the cause is known.
+        self.headline.as_ref().or(self.confidence.reasons.first()).map(|said| said.as_str().to_owned())
+    }
+
     fn answered_statement(&self) -> Option<AnsweredStatement> {
         let (kind, first) = self.first_statement()?;
         let (queries, plans) = first.history.as_ref().map(DerivedHistoryMatch::found).unwrap_or_default();
@@ -118,6 +166,27 @@ impl DerivedCase {
 }
 
 impl DerivedIncident {
+    pub fn ranked(&self) -> RankedAnswer {
+        let case = &self.case;
+        RankedAnswer {
+            kind: DerivedAnswerKind::Incident,
+            case_id: self.entry.episode_id.clone(),
+            analysis_id: self.analysis_id.clone(),
+            title: self.entry.title.as_str().to_owned(),
+            headline: case.in_one_sentence(),
+            statement: case.first_statement().map(|(kind, _)| kind),
+            sql: case.first_sql().map(|sql| format::text_excerpt(sql, MOST_SQL_CHARACTERS)),
+            status: case.status,
+            confidence: case.confidence.level,
+            score: case.impact.score,
+            action: Some(self.developer_action.clone()),
+            is_open: self.entry.lifecycle != DiagnosticLifecycle::Resolved,
+            seen_from: self.entry.first_seen_at.clone(),
+            seen_until: self.entry.last_seen_at.clone(),
+            readings: 1,
+        }
+    }
+
     pub fn answer(&self) -> DerivedAnswer {
         DerivedAnswer {
             kind: DerivedAnswerKind::Incident,
@@ -134,6 +203,29 @@ impl DerivedIncident {
 }
 
 impl<F: RecordedFinding> DerivedFinding<F> {
+    /// `seen` is the time that its analysis looked at.
+    pub fn ranked(&self, analysis_id: &str, seen: [UtcInstant; 2]) -> RankedAnswer {
+        let case = &self.case;
+        let [seen_from, seen_until] = seen;
+        RankedAnswer {
+            kind: DerivedAnswerKind::Finding,
+            case_id: self.finding.id.to_string(),
+            analysis_id: analysis_id.to_owned(),
+            title: self.finding.title.clone(),
+            headline: case.in_one_sentence(),
+            statement: case.first_statement().map(|(kind, _)| kind),
+            sql: case.first_sql().map(|sql| format::text_excerpt(sql, MOST_SQL_CHARACTERS)),
+            status: case.status,
+            confidence: case.confidence.level,
+            score: case.impact.score,
+            action: self.finding.fix.as_ref().map(|fix| fix.summary.clone()),
+            is_open: !self.finding.inactive,
+            seen_from,
+            seen_until,
+            readings: 1,
+        }
+    }
+
     pub fn answer(&self) -> DerivedAnswer {
         DerivedAnswer {
             kind: DerivedAnswerKind::Finding,

@@ -1,6 +1,7 @@
 //! Plain bounded archive presentation reuses the existing incident, workload and native comparison text owners.
 use culprit_core::{WarehouseWindowReport, WindowWorkload};
 use culprit_model::{error::Result, error_detail::DeliveryProblem, format, t};
+use culprit_protocol::derived_diagnosis::RankedAnswers;
 const TEXT_CHARS: usize = 2048;
 fn text(value: &str) -> String {
     format::escaped_preview(value, TEXT_CHARS).text
@@ -17,6 +18,7 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
         as_of = text(&report.request.as_of)
     )];
     paragraphs.extend(report.qualifications.iter().map(|reason| text(reason)));
+    paragraphs.extend(answers(&report.answers));
     if !report.incidents.incidents.is_empty() || !report.incidents.history.entries.is_empty() {
         paragraphs.push(super::incidents(&report.incidents));
     }
@@ -99,6 +101,23 @@ pub fn window(report: &WarehouseWindowReport, roster: &culprit_model::Roster) ->
         paragraphs.push(t!("window.cli.next", as_of = text(&report.request.as_of), cursor = cursor));
     }
     Ok(paragraphs.join("\n\n") + "\n")
+}
+
+/// The list comes ready from the archive's reader. Everything about each case follows further down.
+fn answers(listed: &RankedAnswers) -> Vec<String> {
+    let mut paragraphs = Vec::new();
+    if !listed.worst.is_empty() {
+        let (cases, shown) = (listed.cases, listed.worst.len());
+        let count = |n: f64| format::count(n);
+        paragraphs.push(t!("window.cli.answers", n = cases, count = count(cases.into()), shown = count(shown as f64)));
+    }
+    for (index, answer) in listed.worst.iter().enumerate() {
+        let rank = format::digits((index + 1).to_string());
+        paragraphs.push(t!("window.cli.answer", rank = rank, title = text(&answer.title)));
+        paragraphs.extend(answer.headline.as_deref().map(text));
+        paragraphs.extend(answer.sql.as_deref().map(statement));
+    }
+    paragraphs
 }
 
 pub fn artifacts(report: &culprit_core::WarehouseArtifactReport) -> String {

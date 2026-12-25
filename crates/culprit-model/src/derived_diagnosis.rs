@@ -387,6 +387,17 @@ pub enum DerivedAttributionStatus {
     StatementConfirmed,
 }
 
+impl DerivedAttributionStatus {
+    pub fn is_about_a_proven_statement(self) -> bool {
+        match self {
+            Self::StatementConfirmed => true,
+            Self::Unestablished | Self::ActorOnly | Self::CandidatesOnly | Self::Narrowed | Self::PartConfirmed => {
+                false
+            }
+        }
+    }
+}
+
 /// What a sentence about a case may be used for.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

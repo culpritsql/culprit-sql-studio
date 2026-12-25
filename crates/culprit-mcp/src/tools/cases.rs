@@ -114,27 +114,30 @@ struct NotSaved {
 }
 /// The start of a list, and how much of it is left out.
 #[derive(Serialize)]
-struct Cut<T> {
+pub(super) struct Cut<T> {
     items: Vec<T>,
     available: usize,
     omitted: usize,
 }
 impl<T> Cut<T> {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
     fn of(mut items: Vec<T>, most: usize) -> Self {
         let available = items.len();
         items.truncate(most);
         Self { available, omitted: available - items.len(), items }
     }
-    fn new<'a, Row>(rows: &'a [Row], most: usize, show: impl FnMut(&'a Row) -> T) -> Self {
+    pub fn new<'a, Row>(rows: &'a [Row], most: usize, show: impl FnMut(&'a Row) -> T) -> Self {
         let items: Vec<T> = rows.iter().take(most).map(show).collect();
         Self { available: rows.len(), omitted: rows.len() - items.len(), items }
     }
-    fn trim(&mut self) -> bool {
+    pub fn trim(&mut self) -> bool {
         let removed = self.items.pop().is_some();
         self.omitted = self.available - self.items.len();
         removed
     }
-    fn complete(&self, item: impl Fn(&T) -> bool) -> bool {
+    pub fn complete(&self, item: impl Fn(&T) -> bool) -> bool {
         self.omitted == 0 && self.items.iter().all(item)
     }
 }

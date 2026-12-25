@@ -9,7 +9,7 @@ use super::{
 };
 use crate::replay::resources::SelectedPublications;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
-use culprit_evidence::original_projection::references::from_capture as reference;
+use culprit_evidence::{original_projection::references::from_capture as reference, reader_contract};
 use culprit_model::serialization::JsonSizeError;
 use culprit_protocol::{WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS};
 mod published;
@@ -235,6 +235,8 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
         };
         published::place(&self.assembly, &mut self.published, &mut self.gaps, &self.request.window)?;
         let incidents = self.assembly.report(&self.incident_request, self.relationships)?;
+        let window = &self.request.window;
+        let answers = reader_contract::archive::answers(incidents.incidents.iter(), &self.published, window)?;
         let mut report = WarehouseWindowReport {
             request: self.request,
             discovery_complete: self.discovery_complete,
@@ -243,6 +245,7 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
             workload,
             incidents,
             incident_limitations: vec![],
+            answers,
             published: self.published,
             gaps: self.gaps,
             archive_work: self.assembly.session.completed_metrics().clone(),

@@ -2,6 +2,7 @@ import { ArchiveTelemetryPanels } from "../../components/ProviderEvidencePanels"
 import { archivePanels } from "../engine-panels";
 import type { InspectArtifacts } from "../../lib/archive-artifacts";
 import { PlanView } from "../../components/PlanView";
+import type { RankedAnswers } from "../../gen/RankedAnswers";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
 import type { WindowPublishedFinding } from "../../gen/WindowPublishedFinding";
 import type { WindowPublishedChange } from "../../gen/WindowPublishedChange";
@@ -21,6 +22,7 @@ export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowRe
     <p><TimedText message={key("window.cli.scope")} times={{ from: value.request.window.from, until: value.request.window.until, as_of: value.request.as_of }} /></p>
     {value.request.view === "published-answers" && <p className="muted">{t("ui.window.page_scope")}</p>}
     {value.qualifications.map((reason, index) => <p className="muted" key={index}>{text(reason)}</p>)}
+    <Answers listed={value.answers} />
     {value.incidents.incidents.length > 0 || value.incidents.history.entries.length > 0 ?
       <ArchiveIncident value={{ report: value.incidents, analysis_limitations: value.incident_limitations }} onArtifacts={onArtifacts} /> : null}
     {value.published.map((analysis) => <section key={analysis.context.capture.capture.observation_id}>
@@ -40,6 +42,19 @@ export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowRe
     </>}
     {value.telemetry && <ArchiveTelemetryPanels telemetry={value.telemetry} panels={archivePanels()} />}
     {value.next && <p role="status">{t("window.reader.more")}</p>}
+  </section>;
+}
+
+/** The list comes ready from the archive's reader. Everything about each case follows further down. */
+function Answers({ listed: { cases, worst } }: { listed: RankedAnswers }) {
+  if (worst.length === 0) return null;
+  return <section className="operational-card">
+    <h4>{t("window.cli.answers", { n: cases, count: count(cases), shown: count(worst.length) })}</h4>
+    <ol>{worst.map((answer) => <li key={`${answer.kind} ${answer.case_id}`}>
+      <strong>{text(answer.title)}</strong>
+      {answer.headline && <p>{text(answer.headline)}</p>}
+      {answer.sql && <pre>{text(answer.sql)}</pre>}
+    </li>)}</ol>
   </section>;
 }
 

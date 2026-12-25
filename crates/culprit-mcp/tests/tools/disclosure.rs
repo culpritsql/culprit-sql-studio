@@ -1275,6 +1275,7 @@ impl culprit_workspace::WarehouseIncidentReader<culprit_workspace::BuiltinWareho
             originals: vec![],
             workload: culprit_core::WindowWorkload::NotRequested,
             next: None,
+            answers: Default::default(),
             incidents: self.incident.clone(),
             incident_limitations: vec![],
             published: vec![],

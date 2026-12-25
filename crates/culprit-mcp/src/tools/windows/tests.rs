@@ -59,6 +59,7 @@ fn window_report(host: &Host) -> WarehouseWindowReport {
                 range_id: digest(b"range"),
             },
         }),
+        answers: Default::default(),
         incidents: report(&host.database()),
         incident_limitations: vec![],
         published: vec![],
@@ -355,7 +356,8 @@ fn a_window_is_told_in_the_names_of_its_record() {
     // The incidents have the shape of the `incident` tool.
     answer.as_object_mut().unwrap().remove("incidents");
     let record = present_json_value(&report, target).unwrap();
-    crate::record_names::assert_from_record(&answer, &record, &["presentation_complete", "text_truncated"]);
+    let own = ["available", "items", "omitted", "presentation_complete", "text_truncated"];
+    crate::record_names::assert_from_record(&answer, &record, &own);
 
     let demo: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

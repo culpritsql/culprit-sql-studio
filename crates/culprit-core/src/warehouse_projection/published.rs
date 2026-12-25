@@ -1,7 +1,8 @@
 //! Bind retained native findings and publisher output to the portable archive reader.
 use crate::{DerivedChange, DerivedFinding, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding};
+use culprit_evidence::analytical::ranked_answers::Reading;
 use culprit_evidence::reader_contract::archive::{AnalysisContext, PublishedAnswers, WindowArtifactChoice};
-use culprit_model::{EngineId, Result};
+use culprit_model::{EngineId, Result, UtcInstant, error_detail::DeliveryProblem};
 use culprit_protocol::{
     DiagnosticCaptureRef, PublishedResourceWindow, WindowNativeClock, WindowPublishedRules, WindowRowPlacement,
     derived_diagnosis::DerivedDiagnosisDescription,
@@ -66,6 +67,15 @@ impl PublishedAnswers for WindowPublishedAnalysis {
     }
     fn findings_mut(&mut self) -> impl Iterator<Item = (&Self::Finding, &mut WindowRowPlacement)> {
         self.findings.iter_mut().map(|row| (&row.finding, &mut row.placement))
+    }
+    fn readings(&self) -> Result<Vec<Reading>> {
+        let DerivedDiagnosisDescription { analysis_id, observed_from, observed_until, .. } = &self.context.description;
+        let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
+        let seen = [instant(observed_from)?, instant(observed_until)?];
+        let readings = self.findings.iter();
+        Ok(readings
+            .map(|row| Reading { revision: None, answer: row.finding.ranked(analysis_id, seen.clone()) })
+            .collect())
     }
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {
         for row in &self.findings {

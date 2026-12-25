@@ -2045,6 +2045,7 @@ mod tests {
             originals: vec![],
             workload: WindowWorkload::NotRequested,
             next: None,
+            answers: Default::default(),
             incidents: base_report,
             incident_limitations: vec![],
             published: vec![],

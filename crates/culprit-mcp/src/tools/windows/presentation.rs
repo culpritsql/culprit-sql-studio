@@ -1,7 +1,7 @@
 //! Compact original fields only. The evidence service owns clocks, relationships and analysis.
 
 use super::super::{
-    cases::{Case, preview, truncated},
+    cases::{Case, Cut, preview, truncated},
     incidents::presentation::Presentation as Incidents,
 };
 use super::*;
@@ -9,8 +9,10 @@ use culprit_core::{
     CollectedWindowSection, DerivedChange, DerivedFinding, WarehouseWindowReport, WindowPublishedAnalysis,
     WindowWorkload,
 };
+use culprit_evidence::analytical::ranked_answers::MOST_ANSWERS;
 use culprit_model::error::Result;
 use culprit_protocol::WindowRowPlacement;
+use culprit_protocol::derived_diagnosis::RankedAnswer;
 use culprit_protocol::{PublishedResourceCursor, WarehouseWindowQuery};
 use serde::Serialize;
 const ROWS: usize = 8;
@@ -32,6 +34,9 @@ struct Presentation<'a> {
     next: &'a Option<PublishedResourceCursor>,
     qualifications: Vec<String>,
     qualifications_omitted: usize,
+    /// How many cases the window has. The list can hold fewer.
+    cases: u32,
+    answers: Cut<&'a RankedAnswer>,
     incidents: Incidents<'a>,
     published_available: usize,
     published_omitted: usize,
@@ -48,6 +53,8 @@ impl<'a> Presentation<'a> {
             next: &report.next,
             qualifications: report.qualifications.iter().take(REASONS).map(|text| preview(text)).collect(),
             qualifications_omitted: report.qualifications.len().saturating_sub(REASONS),
+            cases: report.answers.cases,
+            answers: Cut::new(&report.answers.worst, MOST_ANSWERS, |answer| answer),
             incidents: Incidents::new(&report.incidents),
             published_available: report.published.len(),
             published_omitted: 0,
@@ -79,6 +86,8 @@ impl<'a> Presentation<'a> {
             && self.published_omitted == 0
             && self.published.iter().all(Analysis::complete)
             && self.incidents.is_complete()
+            && self.answers.complete(|_| true)
+            && self.answers.len() == self.cases as usize
             && self.workload.complete();
     }
     fn trim_qualification(&mut self) -> bool {
@@ -94,6 +103,8 @@ impl<'a> Presentation<'a> {
             || self.workload.trim()
             || self.incidents.trim()
             || self.published.pop().is_some()
+            // What is wrong here is the last thing that a reader can do without.
+            || self.answers.trim()
             || self.trim_qualification();
         if changed {
             self.presentation_complete = false;

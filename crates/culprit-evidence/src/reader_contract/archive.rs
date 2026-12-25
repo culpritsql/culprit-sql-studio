@@ -1,6 +1,10 @@
 //! Structural views of already authenticated native evidence for read-only replay.
 //! Bindings have no reader or credential access. Warehouse owns every selection and read budget.
-use crate::analytical::{evidence::EvidenceCapture, publication::PublishedSource};
+use crate::analytical::{
+    evidence::EvidenceCapture,
+    publication::PublishedSource,
+    ranked_answers::{Reading, worst_first},
+};
 use culprit_model::{
     Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
     derived_diagnosis::DerivedCatalogProvenance, plan::DefinitionPayload,
@@ -10,7 +14,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
     WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::{
-        DerivedCase, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, RecordedFinding,
+        DerivedCase, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, RankedAnswers, RecordedFinding,
         participants::DerivedActor,
     },
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
@@ -61,6 +65,19 @@ fn sql_sha256(sql: &DefinitionPayload) -> Option<&str> {
     }
 }
 
+/// What is wrong in this window, the worst first. Every view shows this list and none makes its own.
+pub fn answers<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
+    incidents: impl Iterator<Item = &'a I>,
+    published: &[P],
+    window: &PublishedResourceWindow,
+) -> Result<RankedAnswers> {
+    let mut readings: Vec<_> = incidents.map(ArchivedIncident::reading).collect();
+    for analysis in published {
+        readings.extend(analysis.readings()?);
+    }
+    worst_first(readings, window)
+}
+
 /// Keep presentation order identical when the selected rows are reopened for a detail read.
 pub fn artifact_choices<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
     incidents: impl Iterator<Item = &'a I>,
@@ -77,6 +94,7 @@ pub fn artifact_choices<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
 }
 
 pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineId> + Send + Sync {
+    fn reading(&self) -> Reading;
     fn analysis_id(&self) -> &str;
     /// Whether two analyses of the same revision say the same. Compare the copies that are ready for the reader, so
     /// that a sentence that was only reworded since is no difference.
@@ -93,6 +111,9 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
 }
 
 impl ArchivedIncident for DerivedIncident {
+    fn reading(&self) -> Reading {
+        Reading { revision: Some(self.entry.revision), answer: self.ranked() }
+    }
     fn analysis_id(&self) -> &str {
         &self.analysis_id
     }
@@ -218,6 +239,8 @@ pub trait PublishedAnswers: Serialize + EngineOwners<EngineId> + Send + Sync {
     fn set_clock(&mut self, clock: WindowNativeClock, window: &PublishedResourceWindow) -> Result<()>;
     fn findings_mut(&mut self) -> impl Iterator<Item = (&Self::Finding, &mut WindowRowPlacement)>;
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>);
+    /// What its findings say about who or what is responsible.
+    fn readings(&self) -> Result<Vec<Reading>>;
 }
 
 pub type IncidentReport<D> = culprit_protocol::IncidentReadReport<

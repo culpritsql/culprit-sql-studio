@@ -79,6 +79,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
             },
         }),
         archive_work: incidents.archive_work.clone(),
+        answers: Default::default(),
         incidents,
         incident_limitations: vec![],
         published: vec![],
@@ -160,6 +161,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
             }],
             ..Default::default()
         }),
+        answers: Default::default(),
         incidents,
     };
     let text = native::window(&report, &roster).unwrap();

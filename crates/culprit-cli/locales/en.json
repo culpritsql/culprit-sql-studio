@@ -514,6 +514,8 @@
   "window.cli.about": "Read published diagnoses and compatible workload for an archive resource and UTC window",
   "window.cli.action": "Developer action: {action}",
   "window.cli.analysis": "Stored analysis for {alias}; original acquisition {from} to {until}.",
+  "window.cli.answer": "{rank}. {title}",
+  "window.cli.answers": "{n, plural, one {What was wrong here, as far as this page goes:} other {What was wrong here, as far as this page goes, the worst first. {shown} of {count} are listed:}}",
   "window.cli.change": "Recorded change at {at}: {title}",
   "window.cli.cursor": "Copy next from the previous page; keep the same resource, UTC window and --as-of",
   "window.cli.finding": "{title}\n{summary}",
