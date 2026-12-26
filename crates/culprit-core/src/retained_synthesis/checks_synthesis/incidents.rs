@@ -207,17 +207,26 @@ pub(super) fn project(
             Some(error) => Err(error.clone()),
             None => explanations.for_replay(replay, episode),
         };
-        let (JudgedExplanation { explanation, verdict }, earlier) = match explained {
+        let (JudgedExplanation { explanation, verdict }, earlier, history) = match explained {
             Err(error) if is_refusal(&error) => {
                 without_evidence.push(RefusedEvidence { incident: episode.id.clone(), error });
-                explanations.without_evidence(replay, episode)?
+                let (explained, earlier) = explanations.without_evidence(replay, episode)?;
+                (explained, earlier, None)
             }
-            explained => (explained?, explanations.earlier_answer(episode)?.map(|(earlier, _)| earlier)),
+            explained => {
+                let earlier = explanations.earlier_answer(episode)?.map(|(earlier, _)| earlier);
+                (explained?, earlier, explanations.later_history(episode, replay.engine.roster())?)
+            }
         };
         let original_interval = explanations.recorded_interval(episode)?;
         let engine = replay.engine.id();
         let mut incident =
             explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
+        // Which statement comes first is known only now.
+        let waits = history.map(|history| history.waits_of(&incident.case)).transpose()?.unwrap_or_default();
+        if !waits.is_empty() {
+            incident.case.impact.shares = waits;
+        }
         incident.case.name_kept(&kept);
         if let Some(earlier) = earlier {
             incident.take_over_from(earlier, description);

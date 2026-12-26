@@ -2,7 +2,11 @@ use super::*;
 use crate::collector::{
     delivery::recovery::too_large,
     diagnostics::Inputs,
-    outbox::{ChosenInput, PassedOver, SelectedInput, UnusableAnswer, is_missing, queue_room},
+    outbox::{
+        ChosenInput, PassedOver, SelectedInput, UnusableAnswer, completed_capture::CompletedCapture, is_missing,
+        queue_room,
+    },
+    synthesis::SynthesisCapture,
 };
 use culprit_collector_host::outbox::room::{Entrant, Kept, QueueRoom, Space};
 use culprit_model::locate_error;
@@ -470,6 +474,13 @@ impl CaptureStore {
                 return self.canonical_diagnostic_reference_rows(id);
             };
         Ok(DiagnosticReferenceRows { parent, source, investigation, rows })
+    }
+
+    /// The whole capture with the proof of each row, for a question that needs the analysis of all of them.
+    pub(in crate::collector::diagnostics) fn proven_capture(&mut self, id: &str) -> Result<SynthesisCapture> {
+        let connection = self.journal.capture(id)?.connection;
+        let (validated, rows) = self.validated_rows(id, RowSelection::All)?;
+        Ok(CompletedCapture::of(&connection, validated, rows.into_parts(), |_| true)?.into())
     }
 
     pub(super) fn canonical_diagnostic_reference_rows(&mut self, id: &str) -> Result<DiagnosticReferenceRows> {

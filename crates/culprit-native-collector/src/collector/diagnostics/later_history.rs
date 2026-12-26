@@ -60,16 +60,16 @@ fn compare(files: &mut Files, read: &stored::LaterRead, at: &UtcInstant) -> Resu
         .journal
         .with_conn(|conn| stored::cases_to_compare::<DerivedIncident, DiagnosticEpisode>(conn, read, CASES_AT_ONCE))?;
     let mut input = files.diagnostic_input(&read.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-    let originals = files.diagnostic_reference_rows(&read.observation_id)?;
-    let engine = files.capture_admission.require(&originals.source.target.engine())?;
-    let rows = originals.rows.iter().map(|row| (&row.row.record, row.reference.clone()));
-    let history = LaterHistory::new(engine, &originals.source, &originals.parent, rows)
-        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let capture = files.proven_capture(&read.observation_id)?;
+    let original = capture.verified_original()?;
+    let engine = files.capture_admission.require(&original.source().target.engine())?;
+    let history =
+        LaterHistory::of(engine, &original)?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
     let mut compared = Vec::new();
     let mut refused = None;
     for case in cases {
         let incident = case.answer.entry.episode_id;
-        let says_more = history.improve(&case.answer.case.participants).is_some();
+        let says_more = history.says_more(&case.answer.case)?;
         compared.push(incident.clone());
         if says_more && let Some(update) = with_read(&input, &incident, case.over, at)? {
             files.add_closed_cases(&mut input, &update)?;

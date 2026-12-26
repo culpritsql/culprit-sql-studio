@@ -470,6 +470,41 @@ pub(crate) struct CompletedCapture {
     pub bytes_read: u64,
 }
 
+impl CompletedCapture {
+    /// What a verified read kept of a capture. `retains` says of which streams it kept the rows.
+    pub fn of(
+        connection: &str,
+        validated: artifacts::ValidatedCapture,
+        (records, row_ordinals): (Vec<ExportedRecord>, Vec<u32>),
+        retains: impl Fn(TelemetryStream) -> bool,
+    ) -> Result<Self> {
+        let bytes_read = validated.bytes;
+        let manifest = validated.manifest;
+        let source = manifest.description.ok_or_else(|| locate_error!(integrity()))?;
+        let capture = DiagnosticCaptureRef {
+            capture: manifest.capture,
+            manifest_sha256: validated.manifest_sha.into(),
+            source_scope_id: source.captured_range()?.scope_id,
+        };
+        if !capture.is_valid() {
+            return Err(locate_error!(integrity()));
+        }
+        let kept = manifest.files.iter().filter(|file| retains(file.stream));
+        Ok(Self {
+            connection: connection.to_owned(),
+            source,
+            capture,
+            records,
+            row_ordinals,
+            streams: kept.map(|file| CapturedStreamRows { stream: file.stream, rows: file.rows }).collect(),
+            references: manifest.references,
+            collected_from: manifest.started_at,
+            collected_until: manifest.finished_at.ok_or_else(|| locate_error!(integrity()))?,
+            bytes_read,
+        })
+    }
+}
+
 impl OutboxDelivery {
     pub(super) async fn with_completed_capture<T: Send + 'static>(
         &self,
@@ -621,47 +656,19 @@ impl super::CaptureStore {
         let started_bytes = read.bytes_read;
         let validated = self.validated_capture_observed(capture, authenticated, read)?;
         read.check()?;
-        let manifest = validated.manifest;
-        let source = manifest.description.ok_or_else(|| locate_error!(integrity()))?;
-        let connection = capture.connection.clone();
-        let capture = DiagnosticCaptureRef {
-            capture: manifest.capture,
-            manifest_sha256: validated.manifest_sha.into(),
-            source_scope_id: source.captured_range()?.scope_id,
-        };
-        if !capture.is_valid() {
-            return Err(locate_error!(integrity()));
-        }
+        let rows = read.rows.drain();
+        let retains = |stream| read.request.retains(stream);
+        let mut completed = CompletedCapture::of(&capture.connection, validated, rows, retains)?;
+        let bytes_read = read.bytes_read.checked_sub(started_bytes).and_then(|bytes| bytes.checked_add(precharged));
+        completed.bytes_read = bytes_read.ok_or_else(|| locate_error!(integrity()))?;
         if let ReadRequest::ActivityReference { reference, .. } | ReadRequest::SynthesisReference { reference } =
             &read.request
-            && reference != &capture
+            && reference != &completed.capture
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        let streams = manifest
-            .files
-            .iter()
-            .filter(|file| read.request.retains(file.stream))
-            .map(|file| CapturedStreamRows { stream: file.stream, rows: file.rows })
-            .collect();
-        let (records, row_ordinals) = read.rows.drain();
         read.check()?;
-        Ok(CompletedCapture {
-            connection,
-            source,
-            capture,
-            records,
-            row_ordinals,
-            streams,
-            references: manifest.references,
-            collected_from: manifest.started_at,
-            collected_until: manifest.finished_at.ok_or_else(|| locate_error!(integrity()))?,
-            bytes_read: read
-                .bytes_read
-                .checked_sub(started_bytes)
-                .and_then(|bytes| bytes.checked_add(precharged))
-                .ok_or_else(|| locate_error!(integrity()))?,
-        })
+        Ok(completed)
     }
 }
 

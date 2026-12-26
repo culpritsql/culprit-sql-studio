@@ -33,6 +33,7 @@ mod explanation;
 mod finding;
 mod held_up;
 mod history;
+mod hour;
 mod limits;
 pub mod live;
 mod looks;
@@ -49,6 +50,7 @@ pub use explanation::{CaseExplanation, JudgedExplanation};
 pub use finding::{has_room_for, of_finding, of_recorded_work};
 pub use held_up::of_failed_runs;
 pub use history::{find_in_history, with_later_history};
+pub use hour::{is_news, waits_of_its_hour};
 pub(crate) use ring::may_be_responsible;
 
 /// One case while its evidence is put together.

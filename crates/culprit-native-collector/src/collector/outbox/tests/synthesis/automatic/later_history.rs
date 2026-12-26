@@ -1,6 +1,7 @@
 //! An hour of the query history is read when it is over, and that is often long after a poll saw the statement.
 use super::{
     answers::{SeenIncidents, analyze_all, real_analysis, slow_update},
+    held_up_hour::{self, lock_of},
     *,
 };
 use crate::collector::{
@@ -174,6 +175,49 @@ async fn an_incident_gets_its_query_from_the_hour_that_is_read_after_it() {
         analyze_all(&outbox, &analysis).await;
         assert_eq!(answers(&seen).len(), known, "{case}");
     }
+}
+
+/// Two polls see the update wait for the same lock of session 62, long enough for an incident.
+async fn open_chain(outbox: &mut Outbox) {
+    for (at, waited_ms) in [("2020-01-01T06:29:30Z", 30_000), ("2020-01-01T06:30:00Z", 60_000)] {
+        let mut holder = restored_diagnostics::observation();
+        holder.key.session.id = "62".into();
+        let mut waiter = named_update();
+        waiter.elapsed_ms = Some(Counter::new(waited_ms));
+        waiter.waiting_on_lock = Some(true);
+        waiter.wait = Some(lock_of(&holder, Counter::new(waited_ms)));
+        eviction::activity_in_partition(outbox, at, [waiter, holder], SourcePartition::Target).await;
+        diagnose(outbox).await;
+    }
+}
+
+/// A poll sees one wait. Only the hour says how much of all waiting the statement had, and it can be read again with other
+/// numbers.
+#[tokio::test]
+async fn an_incident_about_a_wait_gets_the_waits_of_its_hour_and_a_correction_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, mut outbox) = box_at(&temp);
+    let seen = SeenIncidents::default();
+    let analysis = real_analysis(&seen);
+    install(&mut outbox, &analysis).await;
+    open_chain(&mut outbox).await;
+    analyze_all(&outbox, &analysis).await;
+    let chain = answers(&seen).pop().expect("the polls opened an incident");
+    assert!(chain.case.impact.shares.is_empty(), "{:?}", chain.case.impact);
+
+    let mut told = Vec::new();
+    for waited_ms in [80_000, 80_000, 90_000, 90_000] {
+        held_up_hour::read_hour(&mut outbox, waited_ms).await;
+        diagnose(&mut outbox).await;
+        while compare(&mut outbox).await.unwrap() {}
+        analyze_all(&outbox, &analysis).await;
+        let of_the_chain = |answer: &DerivedIncident| answer.entry.episode_id == chain.entry.episode_id;
+        let last = answers(&seen).into_iter().rfind(of_the_chain).unwrap();
+        assert_eq!(last.case.impact.score, chain.case.impact.score, "the hour doesn't say how bad it was");
+        let own: Vec<_> = last.case.impact.shares.iter().map(|share| share.own).collect();
+        told.push((last.entry.revision.get() - chain.entry.revision.get(), own));
+    }
+    assert_eq!(told, [(1, vec![80_000.0]), (1, vec![80_000.0]), (2, vec![90_000.0]), (2, vec![90_000.0])]);
 }
 
 #[tokio::test]

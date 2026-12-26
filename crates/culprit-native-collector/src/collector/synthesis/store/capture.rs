@@ -22,6 +22,12 @@ pub struct SynthesisCapture {
     completed: CompletedCapture,
 }
 
+impl From<CompletedCapture> for SynthesisCapture {
+    fn from(completed: CompletedCapture) -> Self {
+        Self { completed }
+    }
+}
+
 impl SynthesisCapture {
     pub fn connection(&self) -> &str {
         &self.completed.connection
@@ -130,7 +136,7 @@ impl OutboxDelivery {
 
 impl Files {
     pub(super) fn synthesis_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<SynthesisCapture> {
-        Ok(SynthesisCapture { completed: self.completed_capture(read)? })
+        Ok(self.completed_capture(read)?.into())
     }
     pub(super) fn synthesize_input(
         &mut self,

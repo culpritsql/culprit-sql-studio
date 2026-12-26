@@ -77,8 +77,8 @@ pub(super) fn lock_of(holder: &ActivityObservation, waited_ms: Counter) -> Activ
     }
 }
 
-/// The update ran for 100 seconds in this hour and waited for locks in 90 of them.
-async fn read_hour(outbox: &mut Outbox) -> CollectionManifest {
+/// The update ran for 100 seconds in this hour, and for so long it waited for locks.
+pub(super) async fn read_hour(outbox: &mut Outbox, waited_ms: u64) -> CollectionManifest {
     let mut source = owned_source(0);
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("a query history") };
     let lock = NativeWaitMeaning { native_name: "Lock".into(), disposition: WaitDisposition::Analyze(WaitClass::Lock) };
@@ -107,7 +107,7 @@ async fn read_hour(outbox: &mut Outbox) -> CollectionManifest {
                 key,
                 category: "3".into(),
                 unit: RuntimeMetricUnit::Milliseconds,
-                total: Some(MeasurementValue::count(90_000)),
+                total: Some(MeasurementValue::count(waited_ms)),
                 average: None,
                 minimum: None,
                 maximum: None,
@@ -139,7 +139,7 @@ async fn collect(outbox: &mut Outbox) -> [CollectionManifest; 2] {
     let at = "2020-01-01T06:30:00Z";
     let poll = eviction::activity_in_partition(outbox, at, waiting_and_holding(), SourcePartition::Target).await;
     diagnose(outbox).await;
-    [poll, read_hour(outbox).await]
+    [poll, read_hour(outbox, 90_000).await]
 }
 
 /// The findings and incidents that cite a row of this capture.

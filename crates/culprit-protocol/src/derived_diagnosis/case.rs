@@ -56,7 +56,8 @@ pub struct DerivedImpact {
     pub score: f64,
     /// `None` if nobody was seen waiting.
     pub waiting: Option<DerivedWaiting>,
-    /// Every kind of recorded work of which the statement did most, the largest share first, each with both amounts.
+    /// Every kind of recorded work of which the statement did most, the largest share first, each with both amounts. If
+    /// somebody was seen waiting, it's the part that the statement had of all such waiting in that hour, however small.
     pub shares: Vec<RecordedShare>,
     /// The same over the hours of the last day that were read as a whole. Empty if nobody read more than one hour.
     pub over_day: Vec<RecordedShare>,
@@ -146,6 +147,12 @@ impl DerivedCase {
     /// The same text for a comparison with other statements. A cut one could be the beginning of several.
     pub fn first_whole_sql(&self) -> Option<&str> {
         self.first_statement()?.1.sql.whole_text()
+    }
+
+    /// Under which IDs the query history has that statement. Empty if it doesn't, or if it can't say which one ran.
+    pub fn first_queries(&self) -> Vec<&NativeQueryIdentity> {
+        let known = self.first_statement().and_then(|(_, statement)| statement.history.as_ref());
+        known.map(|history| history.found().0).unwrap_or_default()
     }
 
     pub fn is_valid(&self) -> bool {

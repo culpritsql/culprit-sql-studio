@@ -1,51 +1,87 @@
 //! What a read of the query history says about the statements of incidents that were seen before it.
-use crate::evidence::NativeProjection;
-use crate::telemetry::{CollectionDescription, TelemetryRecord};
+use crate::evidence::{NativeProjection, NativeRange};
+use crate::telemetry::TelemetryRecord;
 use culprit_check_kit::recorded_statement::RecordedStatements;
-use culprit_checks::case::{find_in_history, with_later_history};
-use culprit_model::{Engine, Result};
-use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    blocking::{SeenWait, SeenWaits},
-    derived_diagnosis::DerivedParticipants,
-    query_definitions::{PlanDefinition, QueryDefinition, RecordedDefinitions},
+use culprit_checks::{
+    case::{find_in_history, is_news, waits_of_its_hour, with_later_history},
+    query_ranking::rank_statements,
 };
+use culprit_evidence::original_projection::window::history::index::HistoryInput;
+use culprit_model::{
+    Engine, Result,
+    workload::share::{RankedStatements, RecordedShare},
+};
+use culprit_protocol::{
+    DiagnosticEvidenceRef,
+    blocking::{SeenWait, SeenWaits},
+    derived_diagnosis::{DerivedCase, DerivedParticipants},
+    query_definitions::{PlanDefinition, QueryDefinition, RecordedDefinitions},
+    wait_semantics::WaitRules,
+};
+use std::cell::OnceCell;
 
 pub struct LaterHistory<'a> {
+    owner: Engine,
     engine: &'static dyn RecordedStatements,
+    waits: &'static WaitRules,
     database: &'a str,
-    capture: &'a DiagnosticCaptureRef,
+    original: &'a NativeProjection<'a>,
     queries: Vec<(&'a QueryDefinition, DiagnosticEvidenceRef)>,
     plans: Vec<(&'a PlanDefinition, DiagnosticEvidenceRef)>,
+    /// What the statements of the hour did, for each population that the history keeps apart. Most reads need no answer.
+    hours: OnceCell<Vec<RankedStatements>>,
 }
 
 impl<'a> LaterHistory<'a> {
-    /// The same for a capture whose rows are read already.
-    pub fn of(engine: Engine, original: &'a NativeProjection<'a>) -> Result<Option<Self>> {
-        let rows = original.records().iter().enumerate();
-        let rows = rows.map(|(position, row)| Ok((&row.row().record, original.reference(position)?)));
-        Ok(Self::new(engine, original.source(), original.original(), rows.collect::<Result<Vec<_>>>()?))
-    }
-
     /// `None` if this isn't a read of the query history of one database, or if the engine records no statements.
-    pub fn new(
-        engine: Engine,
-        source: &'a CollectionDescription,
-        capture: &'a DiagnosticCaptureRef,
-        rows: impl IntoIterator<Item = (&'a TelemetryRecord, DiagnosticEvidenceRef)>,
-    ) -> Option<Self> {
-        source.query_history()?;
-        let engine = crate::engines::builtin_analysis_policies().recorded_statements(engine)?;
-        let database = &source.target.database()?.database;
+    pub fn of(owner: Engine, original: &'a NativeProjection<'a>) -> Result<Option<Self>> {
+        let source = original.source();
+        let engine = crate::engines::builtin_analysis_policies().recorded_statements(owner);
+        let (Some(_), Some(engine), Some(database)) = (source.query_history(), engine, source.target.database()) else {
+            return Ok(None);
+        };
         let (mut queries, mut plans) = (Vec::new(), Vec::new());
-        for (record, receipt) in rows {
-            match record {
-                TelemetryRecord::QueryDefinition(query) => queries.push((query, receipt)),
-                TelemetryRecord::PlanDefinition(plan) => plans.push((plan, receipt)),
+        for (position, row) in original.records().iter().enumerate() {
+            match &row.row().record {
+                TelemetryRecord::QueryDefinition(query) => queries.push((query, original.reference(position)?)),
+                TelemetryRecord::PlanDefinition(plan) => plans.push((plan, original.reference(position)?)),
                 _ => {}
             }
         }
-        Some(Self { engine, database, capture, queries, plans })
+        let (waits, database) = (crate::native_spec(owner).wait_rules(), database.database.as_str());
+        Ok(Some(Self { owner, engine, waits, database, original, queries, plans, hours: OnceCell::new() }))
+    }
+
+    /// Whether the case gets better with this read.
+    pub fn says_more(&self, case: &DerivedCase) -> Result<bool> {
+        Ok(self.improve(&case.participants).is_some() || is_news(case, &self.waits_of(case)?))
+    }
+
+    /// How much the statement of the case waited in the whole hour, if this is the hour in which somebody was seen waiting.
+    pub fn waits_of(&self, case: &DerivedCase) -> Result<Vec<RecordedShare>> {
+        if case.first_queries().is_empty() {
+            return Ok(Vec::new());
+        }
+        let shares = self.hours()?.iter().map(|hour| waits_of_its_hour(case, hour, |native| self.waits.class(native)));
+        let mut known = shares.filter(|shares| !shares.is_empty());
+        // Nobody knows in which population the statement was seen, if it ran in several.
+        Ok(known.next().filter(|_| known.next().is_none()).unwrap_or_default())
+    }
+
+    fn hours(&self) -> Result<&[RankedStatements]> {
+        if let Some(hours) = self.hours.get() {
+            return Ok(hours);
+        }
+        let history = HistoryInput::<NativeRange>::require(self.original)?.index(None)?;
+        // Nobody looks at the plans here.
+        let populations =
+            history.prepare(self.owner, |_| Ok(None), |interval| Some(rank_statements(self.engine, interval)))?;
+        let mut hours = Vec::new();
+        for population in populations {
+            let workload = population?.workload;
+            hours.extend(workload.and_then(|workload| workload.contributors));
+        }
+        Ok(self.hours.get_or_init(|| hours))
     }
 
     /// The short waits in which this read knows the statement of somebody who took part, with what it says about them.
@@ -59,7 +95,7 @@ impl<'a> LaterHistory<'a> {
     pub fn improve(&self, case: &DerivedParticipants) -> Option<DerivedParticipants> {
         let recorded = RecordedDefinitions {
             database: self.database,
-            capture: self.capture,
+            capture: self.original.original(),
             queries: &self.queries,
             plans: &self.plans,
             // An interval has only what ran in it.

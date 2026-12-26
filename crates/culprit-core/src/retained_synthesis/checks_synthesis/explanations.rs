@@ -360,13 +360,22 @@ impl<'a> IncidentExplanations<'a> {
         roster: &Roster,
         case: &mut CaseExplanation,
     ) -> Result<()> {
-        let Some(read) = &episode.query_history else { return Ok(()) };
-        let Some(original) = self.originals.capture(read)? else { return Ok(()) };
-        let original = original.projection();
-        let engine = roster.require(&original.source().target.engine())?;
-        let history = LaterHistory::of(engine, original)?.ok_or_else(|| locate_error!(invalid()))?;
+        let Some(history) = self.later_history(episode, roster)? else { return Ok(()) };
         case.improve(|participants| history.improve(participants));
         Ok(())
+    }
+
+    /// `None` if no read of the history has said more about this incident, or if it's gone.
+    pub(super) fn later_history(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+    ) -> Result<Option<LaterHistory<'a>>> {
+        let Some(read) = &episode.query_history else { return Ok(None) };
+        let Some(original) = self.originals.capture(read)? else { return Ok(None) };
+        let original = original.projection();
+        let engine = roster.require(&original.source().target.engine())?;
+        LaterHistory::of(engine, original)?.map(Some).ok_or_else(|| locate_error!(invalid()))
     }
 
     /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,

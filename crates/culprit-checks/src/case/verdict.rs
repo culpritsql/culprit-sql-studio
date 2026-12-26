@@ -201,18 +201,19 @@ impl Waits {
         });
         let waited = moments.values().map(|moment| moment.waited_ms).chain(later.iter().map(|later| later.waited_ms));
         let waited = waited.max().unwrap_or_default();
-        // If no hour of the statement can be read any more, the earlier answer still has its shares.
-        if let (true, true, Some(earlier)) = (shares.is_empty(), over_day.is_empty(), earlier) {
-            (shares, over_day) = (earlier.shares.clone(), earlier.over_day.clone());
-        }
         let mut score = score(longest.map(|_| waited), shares.iter().chain(&over_day));
+        let is_measured = longest.is_some() || !shares.is_empty() || !over_day.is_empty();
         if let Some(DerivedImpact { score: before, waiting: seen, shares: had, over_day: had_over_day }) = earlier {
             // An answer that had measured nothing had only guessed how bad it is.
             if !had.is_empty()
                 || !had_over_day.is_empty()
                 || seen.as_ref().is_some_and(|seen| seen.longest_ms.is_some())
             {
-                score = score.max(*before);
+                score = if is_measured { score.max(*before) } else { *before };
+            }
+            // If no hour of the statement can be read any more, the earlier answer still has its shares.
+            if shares.is_empty() && over_day.is_empty() {
+                (shares, over_day) = (had.clone(), had_over_day.clone());
             }
             let longest = seen.iter().chain(&waiting).filter_map(|waiting| waiting.longest_ms).max();
             waiting = seen.iter().chain(&waiting).rev().max_by_key(|waiting| waiting.requests).cloned();
