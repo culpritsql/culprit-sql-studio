@@ -185,33 +185,39 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
     assert_eq!(capture.close().await, SourceShutdown::Unconfirmed);
 }
 
-/// A request waits for a schema lock whose owner waits too, which is when the locks themselves are read.
-pub(super) async fn script(read: &CaptureRead, server: Server, lacks_memory_hint: bool) -> Captured {
+/// What the server says about a request that waits for a schema lock whose owner waits too, which is when the locks
+/// themselves are read.
+pub(super) fn answers(server: Server) -> Vec<Answer> {
     let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
     let sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
     let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
-    let texts = [details(0, "SELECT id FROM dbo.orders")];
-    let session = || {
-        server.answering(vec![
-            (
-                &["sys.dm_db_resource_stats"],
-                vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],
+    vec![
+        (
+            &["sys.dm_db_resource_stats"],
+            vec![culprit_mssql_knowledge::query_store::reads::history::fixture::pressure()],
+        ),
+        (
+            &["@locks table"],
+            culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::endpoint(
+                culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::entries(),
             ),
-            (
-                &["@locks table"],
-                culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::endpoint(
-                    culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::entries(),
-                ),
-            ),
-            (&["sys.dm_exec_sql_text("], texts.to_vec()),
-            (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(0, &sessions[0])]),
-            (&["sys.dm_exec_sessions"], sessions.clone()),
-        ])
-    };
+        ),
+        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT id FROM dbo.orders")]),
+        (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(0, &sessions[0])]),
+        (&["sys.dm_exec_sessions"], sessions),
+    ]
+}
+
+/// The question about the request that waits there.
+pub(super) async fn question(server: Server) -> BlockingRequest {
     let options = ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint };
-    let (lookup, _) = seen_by(ActivityReader::new(session(), options, HOST.into(), PORT)).await;
+    let census = ActivityReader::new(server.answering(answers(server)), options, HOST.into(), PORT);
+    BlockingRequest { lookup: seen_by(census).await.0, profile: None }
+}
+
+pub(super) async fn script(read: &CaptureRead, server: Server, lacks_memory_hint: bool) -> Captured {
     let sources = |read: &BlockingRead| vec![read.frame.snapshot.coverage.source.clone()];
-    let mut session = session();
+    let mut session = server.answering(answers(server));
     session.lacks_memory_hint = lacks_memory_hint;
-    capture(read, BlockingRequest { lookup, profile: None }, session, sources).await
+    capture(read, question(server).await, session, sources).await
 }

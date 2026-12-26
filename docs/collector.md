@@ -1674,6 +1674,10 @@ it is: of one database, of its elastic pool or of the server. Only the databases
 - All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
   A refusal more than 15 minutes after the last wait ended counts as the first one again.
 - Activity polls don't ask for the load. They go on every minute, and a good one ends no wait.
+- On Azure SQL Database two questions of an incident go out even while the writes to the log are at their limit: who
+  holds a lock, and what limits the log rate on Hyperscale. They write nothing to that log, and somebody needs their
+  answer just then. CPU, workers and data reads at their limit still stop them, and so does a load that couldn't be
+  measured. They don't end a wait for the log, and a wait that another read has started holds them up as well.
 
 Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that
 couldn't be measured. Then the overdue polls go first, one after the other, and the other reads follow. The first

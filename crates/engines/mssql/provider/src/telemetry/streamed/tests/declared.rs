@@ -142,30 +142,59 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
     captured
 }
 
-pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
-    let row = match kind {
+fn logical_row(kind: LogicalRead) -> Rec {
+    match kind {
         LogicalRead::QueryCompilation => culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
         LogicalRead::HyperscaleLogComponents => {
             in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::native_row())
         }
-    };
+    }
+}
+
+/// `configured_rate_columns` says whether the server lets this login read the rate that is set.
+pub(in crate::telemetry) fn logical_answers(
+    server: Server,
+    kind: LogicalRead,
+    configured_rate_columns: i64,
+) -> Vec<Answer> {
+    let (row, layout) = (
+        logical_row(kind),
+        in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row()),
+    );
+    let mut answers = admitted();
+    answers.extend::<[Answer; 7]>([
+        (&["actual_state_desc"], vec![Rec::of(&[("actual_state_desc", Val::Text("READ_WRITE".into()))])]),
+        (
+            &["AS supported_columns"],
+            vec![replace(&layout, &[("configured_rate_columns", Val::Int(configured_rate_columns))])],
+        ),
+        (&["AS configured_max_log_rate_bps"], vec![row.clone()]),
+        (&["sys.dm_user_db_resource_governance"], vec![identity()]),
+        (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
+        (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
+        (&[], vec![row]),
+    ]);
+    answers
+}
+
+pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
     let Admission::State(owners) = read.sql.admission else { panic!("this read proves its owner by its state") };
     let mut captured = Vec::new();
     for server in [Server::AzureDatabase(Availability::NotApplicable), Server::Boxed(16)] {
         if matches!(server, Server::Boxed(_)) && !owners.iter().any(|owner| matches!(owner, Owner::LocalDatabase)) {
             continue;
         }
-        captured.extend(logical_on(server, read, kind, &row).await);
+        captured.extend(logical_on(server, read, kind).await);
     }
     captured
 }
 
-async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead, row: &Rec) -> Vec<Captured> {
+async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
     let context = owner(server).await;
     let owner = LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
     let mut focuses = vec![(None, 1)];
     if kind == LogicalRead::QueryCompilation {
-        let id = crate::read::text(row, "query_id").unwrap();
+        let id = crate::read::text(&logical_row(kind), "query_id").unwrap();
         let query = Some(RecordedQuery { id, query_ids: query_id_generation(&context).unwrap() });
         focuses.push((Some(LogicalFocus { owner: owner.clone(), query }), 1));
     }
@@ -173,20 +202,7 @@ async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead, row: 
     focuses.push((Some(LogicalFocus { owner, query: None }), 0));
     let mut captured = Vec::new();
     for (focus, configured_rate_columns) in focuses {
-        let layout = in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row());
-        let mut answers = admitted();
-        answers.extend::<[Answer; 7]>([
-            (&["actual_state_desc"], vec![Rec::of(&[("actual_state_desc", Val::Text("READ_WRITE".into()))])]),
-            (
-                &["AS supported_columns"],
-                vec![replace(&layout, &[("configured_rate_columns", Val::Int(configured_rate_columns))])],
-            ),
-            (&["AS configured_max_log_rate_bps"], vec![row.clone()]),
-            (&["sys.dm_user_db_resource_governance"], vec![identity()]),
-            (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
-            (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
-            (&[], vec![row.clone()]),
-        ]);
+        let answers = logical_answers(server, kind, configured_rate_columns);
         captured.push(play(read, LogicalRequest { read: kind, focus }, server, answers, kind.source()).await);
     }
     captured

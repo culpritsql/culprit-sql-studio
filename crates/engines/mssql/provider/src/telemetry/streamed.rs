@@ -39,8 +39,7 @@ where
     D::Header: 'static,
     D::Row: 'static,
 {
-    let budget = crate::capture_budgets::bind(read.limit, &requested.budget);
-    let io = ReadSession::bounded_collection(pool, &requested.budget, budget.clone(), guard)?;
+    let (io, budget) = ReadSession::declared(pool, read, &requested.budget, guard)?;
     Ok(request.declare(Opening { budget, ..requested }, OnSession(io)))
 }
 

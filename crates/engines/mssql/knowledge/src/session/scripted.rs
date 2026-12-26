@@ -1,7 +1,7 @@
 //! A session that answers with the rows a test wrote, so a declared read is tested beside its declaration, without a
 //! driver or a server.
 use super::{ReadError, ReadResult, SqlServerSession, stops_remaining_reads};
-use crate::{row::NativeRow, sql_parameter::SqlParameter};
+use crate::{read_use::ReadUse, row::NativeRow, sql_parameter::SqlParameter};
 use culprit_model::{
     Error, ErrorCode,
     error::{DatabaseCode, DatabaseFailure},
@@ -105,6 +105,7 @@ pub struct FakeRead {
     pub calls: Vec<Call>,
     /// What the load checks of this read told its session.
     pub passed_loads: Vec<culprit_model::MeasurementScope>,
+    uses: ReadUse,
     pub closed: u32,
     pub shutdown: SourceShutdown,
     pub pause_at: Option<usize>,
@@ -129,6 +130,7 @@ impl FakeRead {
             replies: replies.into(),
             calls: Vec::new(),
             passed_loads: Vec::new(),
+            uses: ReadUse::UNDECLARED,
             closed: 0,
             shutdown: SourceShutdown::Quiescent,
             pause_at: None,
@@ -137,6 +139,11 @@ impl FakeRead {
             generation_change_at: None,
             binding: None,
         }
+    }
+    /// The session of a read whose row says this.
+    pub fn declaring(mut self, uses: ReadUse) -> Self {
+        self.uses = uses;
+        self
     }
     pub fn pause_on_query(mut self, position: usize) -> Self {
         assert!(position > 0);
@@ -169,6 +176,9 @@ impl FakeRead {
 impl SqlServerSession for FakeRead {
     fn read_binding(&self) -> Option<&dyn ReadBinding> {
         self.binding.as_deref()
+    }
+    fn declared_use(&self) -> ReadUse {
+        self.uses
     }
     fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
         self.passed_loads.extend(loads);
@@ -212,6 +222,9 @@ impl SqlServerSession for FakeRead {
 impl SqlServerSession for &mut FakeRead {
     fn read_binding(&self) -> Option<&dyn ReadBinding> {
         <FakeRead as SqlServerSession>::read_binding(self)
+    }
+    fn declared_use(&self) -> ReadUse {
+        <FakeRead as SqlServerSession>::declared_use(self)
     }
     fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
         <FakeRead as SqlServerSession>::passed_loads(self, loads);

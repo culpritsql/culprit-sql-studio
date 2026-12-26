@@ -1,0 +1,132 @@
+//! Somebody asks about the log of a database just when it is full. Each question is opened as the installed provider
+//! opens it, so the check of the load goes by what the question's own row says.
+use super::*;
+use crate::read::scripted::{ScanReply, scan_provider};
+use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::{
+    activity::reads::page_server_reads::Availability, query_store::reads::history::fixture, session::SqlServerSession,
+    source_read::logical::capture::LogicalRequest, sql_parameter::SqlParameter,
+};
+use culprit_protocol::CollectionStop;
+use culprit_read::NativePagedCapture;
+use std::sync::Mutex;
+
+const AZURE: Server = Server::AzureDatabase(Availability::NotApplicable);
+const ABOUT_THE_LOG: [&str; 2] = ["mssql.blocking", "mssql.hyperscale-log-components"];
+const LOG_WRITES: &str = "avg_log_write_percent";
+/// The statement that asks how busy the database is.
+const LOAD: &str = "sys.dm_db_resource_stats";
+
+/// What a database says that has little to do, except for these.
+fn load(high: &[(&str, f64)]) -> Rec {
+    let high: Vec<_> = high.iter().map(|(name, percent)| (*name, Val::Float(*percent))).collect();
+    replace(&fixture::pressure(), &high)
+}
+
+/// How the question ended, and what the database was sent once it had said how busy it is.
+async fn ask(id: &str, load: Vec<Rec>) -> (Result<()>, Vec<String>) {
+    let read = row(id);
+    let mut answers: Vec<Answer> = vec![(&[LOAD], load)];
+    answers.extend(match read.reader() {
+        capture_recipes::Reader::Logical(kind) => streamed::logical_answers(AZURE, kind, 1),
+        _ => blocking::answers(AZURE),
+    });
+    let server = Arc::new(Mutex::new(AZURE.answering(answers)));
+    let asked = server.clone();
+    let answer = move |sql: &str, parameters: &[SqlParameter], limit: usize| -> ScanReply {
+        let reply = asked.lock().unwrap().query(sql, parameters.to_vec(), limit).now_or_never();
+        (reply.expect("a script answers at once"), None)
+    };
+    let provider = scan_provider(HOST, PORT, Arc::new(answer)).unwrap();
+    let budget = CollectionBudget::default();
+    let (ended, shutdown) = match read.reader() {
+        capture_recipes::Reader::Logical(kind) => {
+            let question = LogicalRequest { read: kind, focus: None };
+            let mut capture = provider.open_streamed(read, question, &budget, None).unwrap();
+            let ended = async {
+                capture.describe().await?;
+                capture.begin().await?;
+                while !capture.next_batch().await?.complete {}
+                capture.recheck().await.map(|end| assert!(end.unchanged))
+            };
+            (ended.await, capture.close().await)
+        }
+        _ => {
+            let question = blocking::question(AZURE).await;
+            let mut capture = provider.open_declared(read, question, &budget, None).unwrap();
+            (capture.observe().await.map(drop), capture.close().await)
+        }
+    };
+    assert_eq!(shutdown, SourceShutdown::Quiescent);
+    let sent = server.lock().unwrap().sent.clone();
+    let check = sent.iter().position(|sql| sql.contains(LOAD)).expect("it asks how busy the database is");
+    (ended, sent[check + 1..].to_vec())
+}
+
+#[tokio::test]
+async fn both_questions_about_the_log_go_out_while_it_is_full() {
+    for id in ABOUT_THE_LOG {
+        let (ended, usual) = ask(id, vec![load(&[])]).await;
+        ended.unwrap();
+        assert!(!usual.is_empty(), "{id}");
+        let (ended, sent) = ask(id, vec![load(&[(LOG_WRITES, 100.0)])]).await;
+        ended.unwrap();
+        assert_eq!(sent, usual, "{id}");
+    }
+}
+
+/// The log is full as well, and still it is the other load that is named.
+async fn stopped_by(id: &str, high: &[(&str, f64)], named: &str) {
+    let (ended, sent) = ask(id, vec![load(high)]).await;
+    let error = ended.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::Pressure, "{id}");
+    let reading = error.diagnostic().unwrap().pressure.as_ref().unwrap();
+    assert_eq!(reading.metric.as_deref(), Some(named), "{id}");
+    assert_eq!(sent, [""; 0], "{id}");
+}
+
+#[tokio::test]
+async fn neither_question_goes_out_while_the_cpu_is_at_its_limit() {
+    for id in ABOUT_THE_LOG {
+        for cpu in ["avg_cpu_percent", "avg_instance_cpu_percent"] {
+            stopped_by(id, &[(LOG_WRITES, 100.0), (cpu, 70.0)], cpu).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn neither_question_goes_out_while_the_data_reads_are_at_their_limit() {
+    for id in ABOUT_THE_LOG {
+        stopped_by(id, &[(LOG_WRITES, 100.0), ("avg_data_io_percent", 80.0)], "avg_data_io_percent").await;
+    }
+}
+
+#[tokio::test]
+async fn neither_question_goes_out_while_the_workers_are_at_their_limit() {
+    for id in ABOUT_THE_LOG {
+        stopped_by(id, &[(LOG_WRITES, 100.0), ("max_worker_percent", 50.0)], "max_worker_percent").await;
+    }
+}
+
+#[tokio::test]
+async fn neither_question_goes_out_while_nobody_knows_the_load() {
+    let full = load(&[(LOG_WRITES, 100.0)]);
+    let old = replace(&full, &[("sample_at", Val::Text("2020-01-01T06:00:00Z".into()))]);
+    for id in ABOUT_THE_LOG {
+        for load in [vec![], vec![old.clone()], vec![replace(&full, &[(LOG_WRITES, Val::Null)])]] {
+            let (ended, sent) = ask(id, load).await;
+            let stopped = CollectionStop::from_error(&ended.unwrap_err());
+            assert_eq!(stopped, CollectionStop::PressureUnavailable, "{id}");
+            assert_eq!(sent, [""; 0], "{id}");
+        }
+    }
+}
+
+/// It passes the same check as the one about the components of the log, and its row says nothing about itself.
+#[tokio::test]
+async fn a_question_that_says_nothing_about_the_log_waits_until_there_is_room() {
+    const COMPILATION: &str = "mssql.query-compilation";
+    ask(COMPILATION, vec![load(&[])]).await.0.unwrap();
+    stopped_by(COMPILATION, &[(LOG_WRITES, 100.0)], LOG_WRITES).await;
+}

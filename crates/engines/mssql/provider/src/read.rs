@@ -35,6 +35,7 @@ pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 pub(crate) use culprit_mssql_knowledge::session::one;
 use culprit_mssql_knowledge::session::{LOCK_WAIT_MS, lock_wait_ms, stops_remaining_reads};
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
+use culprit_mssql_knowledge::{capture_recipes::CaptureRead, read_use::ReadUse};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use culprit_read::{Ended, until_ended};
 use futures_util::TryStreamExt;
@@ -181,6 +182,7 @@ pub(crate) struct ReadSession {
     admission: Option<Arc<qualification::Admission>>,
     session_setup: Option<qualification::SetupWork>,
     profile: Option<culprit_read::NativeProfileGuard>,
+    uses: ReadUse,
     observation: Option<culprit_read::ReaderObservation<crate::ReaderWork>>,
 }
 
@@ -196,6 +198,20 @@ impl ReadSession {
             .ok_or_else(|| CollectionStop::QueryLimit.error())?;
         budget.validate()?;
         Ok(budget)
+    }
+
+    /// The session of a declared read, and what the read may spend. Its row says both that and what the read uses of
+    /// the server, which the check of the load on this session goes by.
+    pub(crate) fn declared(
+        pool: Arc<Pool>,
+        read: &CaptureRead,
+        requested: &CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<(Self, CollectionBudget)> {
+        let budget = crate::capture_budgets::bind(read.limit, requested);
+        let mut session = Self::bounded_collection(pool, requested, budget.clone(), profile)?;
+        session.uses = read.uses;
+        Ok((session, budget))
     }
 
     pub(crate) fn bounded_collection(
@@ -274,6 +290,7 @@ impl ReadSession {
             native_work: session_work::SessionWork::default(),
             admission: None,
             profile: None,
+            uses: ReadUse::UNDECLARED,
             session_setup: observed.then(qualification::SetupWork::observation),
             observation,
         }
@@ -675,6 +692,10 @@ impl SqlServerSession for ReadSession {
 
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.native_work.observe(observation);
+    }
+
+    fn declared_use(&self) -> ReadUse {
+        self.uses
     }
 
     fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {

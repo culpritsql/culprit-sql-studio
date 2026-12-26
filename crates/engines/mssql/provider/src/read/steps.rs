@@ -140,6 +140,9 @@ impl<R: NativeRead> SqlServerSession for Stepped<R> {
     fn observe_session_work(&mut self, observation: culprit_mssql_knowledge::session_work::Observation) {
         self.session.observe_session_work(observation);
     }
+    fn declared_use(&self) -> culprit_mssql_knowledge::read_use::ReadUse {
+        self.session.declared_use()
+    }
     fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
         self.session.passed_loads(loads);
     }

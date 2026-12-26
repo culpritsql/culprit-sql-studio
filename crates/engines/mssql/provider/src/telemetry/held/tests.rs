@@ -27,6 +27,7 @@ mod census;
 mod compiler_admission;
 mod current_execution_profile;
 mod current_request_work;
+mod full_log;
 mod page_waits;
 mod readable_secondary_recovery;
 mod request_memory;

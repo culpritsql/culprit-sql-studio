@@ -23,8 +23,7 @@ pub(crate) fn open<D: FrozenRequest>(
     requested: Opening,
     guard: Option<NativeProfileGuard>,
 ) -> Result<FrozenCapture<D>> {
-    let budget = crate::capture_budgets::bind(read.limit, &requested.budget);
-    let io = ReadSession::bounded_collection(pool, &requested.budget, budget.clone(), guard)?;
+    let (io, budget) = ReadSession::declared(pool, read, &requested.budget, guard)?;
     on_session(io, request, Opening { budget, ..requested })
 }
 

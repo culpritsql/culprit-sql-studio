@@ -3,6 +3,7 @@
 //! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
 //! typed parameters, strict rows and settlement of the original connection.
 use crate::{
+    read_use::ReadUse,
     row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
 };
@@ -230,6 +231,11 @@ pub trait SqlServerSession: Send {
 
     /// Report original-socket work to the transport's accounting owner when observation is enabled.
     fn observe_session_work(&mut self, _observation: crate::session_work::Observation) {}
+    /// What the row of the read on this session says about it. A session that doesn't know says nothing, and the load
+    /// check then stops the read at every limit.
+    fn declared_use(&self) -> ReadUse {
+        ReadUse::UNDECLARED
+    }
     /// The load check of this read measured these loads and lets it go on. A session around another one tells that one.
     fn passed_loads(&mut self, _loads: &[culprit_model::MeasurementScope]) {}
     /// The next statements belong to this part of the read. An early end then names the part it stopped in.

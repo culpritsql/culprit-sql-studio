@@ -15,22 +15,6 @@ use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
-pub(super) fn open(
-    pool: Arc<Pool>,
-    requested: &CollectionBudget,
-    budget: CollectionBudget,
-    host: String,
-    port: u16,
-    profile: Option<NativeProfileGuard>,
-) -> Result<ActivityReader<ReadSession>> {
-    let budget = crate::capture_budgets::approved(profile.is_some(), requested, budget)?;
-    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    match profile {
-        Some(guard) => crate::activity::open_profiled_collection(pool, options, host, port, guard),
-        None => crate::activity::open_collection(pool, options, host, port),
-    }
-}
-
 pub type DeclaredCapture<D> = Box<dyn NativeFrozenCapture<Frame = <D as HeldRequest>::Frame, Work = SourceReadMetrics>>;
 
 /// The row carries the budget, and the request carries everything else that differs between reads.
@@ -43,9 +27,9 @@ pub(crate) fn open_declared<D: HeldRequest + 'static>(
     port: u16,
     profile: Option<NativeProfileGuard>,
 ) -> Result<DeclaredCapture<D>> {
-    let budget = crate::capture_budgets::bind(read.limit, requested);
-    let reader = open(pool, requested, budget, host, port, profile)?;
-    Ok(Box::new(Reader::new(reader, request)))
+    let (io, budget) = ReadSession::declared(pool, read, requested, profile)?;
+    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
+    Ok(Box::new(Reader::new(ActivityReader::new(io, options, host, port), request)))
 }
 
 pub(crate) struct Reader<R, D: HeldRequest> {

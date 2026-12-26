@@ -29,6 +29,7 @@ use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::read_sources::activity::{MSSQL_CURRENT_REQUEST_WORK, PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::read_sources::resources::PERFORMANCE_COUNTERS;
+use crate::read_use::{LogUse, ReadUse};
 use crate::replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE};
 use crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
 use crate::request_work::page_waits::budget;
@@ -72,6 +73,8 @@ pub struct CaptureRead {
     /// What the login needs. A refusal names it, in the incident, in the log and in the metric.
     pub rights: &'static [DeclaredRight],
     pub limit: CaptureLimit,
+    /// What the read says about its use of the server. The session carries it from here to the check of the load.
+    pub uses: ReadUse,
     /// Whether the recipe comes with a built-in profile that admits its statements. Without one its cost is unqualified.
     pub builtin_safety: bool,
     /// Whether a cost that was measured on a server can admit the recipe, which only a baseline has.
@@ -205,6 +208,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::query_store::QUERY_STORE.id],
         rights: rights::QUERY_STORE,
         limit: limits::QUERY_HISTORY,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -224,6 +228,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::resources::RESOURCES.id, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE],
         rights: rights::AZURE_STATE,
         limit: limits::RESOURCE_HISTORY,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -243,6 +248,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::resources::MANAGED_INSTANCE_RESOURCES.id],
         rights: rights::MANAGED_INSTANCE_STATE,
         limit: limits::MANAGED_INSTANCE,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -262,6 +268,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::resources::POOL_RESOURCES.id],
         rights: rights::POOL_STATE,
         limit: limits::RESOURCE_HISTORY,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -280,6 +287,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[culprit_model::coverage::sources::DEADLOCKS],
         rights: rights::STATE,
         limit: limits::DATABASE_DEADLOCKS,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -298,6 +306,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[culprit_model::coverage::sources::DEADLOCKS],
         rights: rights::INSTANCE_STATE,
         limit: limits::SHARED_DEADLOCKS,
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -316,6 +325,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::COMPILATION_GATEWAYS.name],
         rights: rights::STATE,
         limit: CaptureLimit::Source(resources::compiler_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -334,6 +344,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::COMPILATION_GATEWAYS.name],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(resources::compiler_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -352,6 +363,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         rights: rights::STATE,
         limit: CaptureLimit::Source(budget::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -370,6 +382,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(budget::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -388,6 +401,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(budget::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -406,6 +420,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         rights: rights::STATE,
         limit: CaptureLimit::Source(budget::focused_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -424,6 +439,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(holders::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -442,6 +458,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         rights: rights::STATE,
         limit: CaptureLimit::Source(budget::writer_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -460,6 +477,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(budget::focused_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -478,6 +496,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::CURRENT_REQUEST_MEMORY.name],
         rights: rights::STATE,
         limit: CaptureLimit::Source(request_memory::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -496,6 +515,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::CURRENT_REQUEST_MEMORY.name],
         rights: rights::STATE,
         limit: CaptureLimit::Source(request_memory::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -514,6 +534,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::TASK_SPACE.name],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(task_space::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -536,6 +557,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[WORKER_QUEUE.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(resources::worker_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -559,6 +581,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::STATE,
         limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -577,6 +600,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[pool::settings::MSSQL_POOL_SETTINGS_SOURCE],
         rights: rights::AZURE_STATE,
         limit: CaptureLimit::Inclusive(pool::settings::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -598,6 +622,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::MEMORY_FAILURES.name],
         rights: rights::MEMORY_FAILURES,
         limit: CaptureLimit::Source(limits::memory_failure),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -616,6 +641,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::WAITS.name],
         rights: rights::POOL_STATE,
         limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -634,6 +660,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::WAITS.name],
         rights: rights::AZURE_STATE,
         limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -652,6 +679,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::WAITS.name],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Inclusive(counter_capture::wait_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -670,6 +698,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PROCESSOR_TOPOLOGY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE],
         rights: rights::BOXED_STATE,
         limit: CaptureLimit::Inclusive(limits::process_cpu),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -688,6 +717,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Inclusive(limits::numa_nodes),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -706,6 +736,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PERFORMANCE_COUNTERS.id],
         rights: rights::BOXED_STATE,
         limit: CaptureLimit::Inclusive(local_point::database_counter_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -724,6 +755,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[suspect_pages::READ.source.name],
         rights: suspect_pages::READ.rights,
         limit: CaptureLimit::Inclusive(limits::suspect_pages),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -742,6 +774,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::query_store::PLAN_CACHE_USE.id],
         rights: rights::AZURE_SERVER_STATE,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -760,6 +793,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::MISSING_INDEXES.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -783,6 +817,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::query_tuning),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -805,6 +840,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::STATE,
         limit: CaptureLimit::Source(limits::cleanup),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -837,6 +873,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::STATE,
         limit: CaptureLimit::Inclusive(limits::operational),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -861,6 +898,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::POOL_STATE,
         limit: CaptureLimit::Source(limits::pool_operational),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -889,6 +927,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Inclusive(limits::operational),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -907,6 +946,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::CACHE_ENTRY_MEMORY.name],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(cache_entry_memory::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -925,6 +965,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::TABLE_MEMORY.name],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(table_memory::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -943,6 +984,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::COLUMNSTORE_ROWGROUPS.name],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(columnstore_rowgroups::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -961,6 +1003,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::FULL_TEXT_POPULATIONS.name],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(full_text_populations::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -979,6 +1022,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &agent_jobs::SOURCES,
         rights: rights::AGENT_JOBS,
         limit: CaptureLimit::Source(agent_jobs::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -997,6 +1041,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[cdc::MSSQL_CDC_STATUS_SOURCE, cdc::MSSQL_CDC_SCANS_SOURCE, cdc::MSSQL_CDC_ERRORS_SOURCE],
         rights: rights::STATE,
         limit: CaptureLimit::Source(change_capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1019,6 +1064,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::STATE,
         limit: CaptureLimit::Source(change_capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1037,6 +1083,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::BACKUP_HISTORY.name],
         rights: rights::BACKUP_HISTORY,
         limit: CaptureLimit::Source(backup_history::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1055,6 +1102,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1073,6 +1121,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::native_failures::NATIVE_FAILURES.id],
         rights: rights::AZURE_STATE,
         limit: CaptureLimit::Source(native_failures::reads::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1096,6 +1145,7 @@ pub const DECLARED: &[CaptureRead] = &[
         ],
         rights: rights::STATE,
         limit: CaptureLimit::Source(crate::replication::reads::capture::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1114,6 +1164,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[ACTIVITY_SESSIONS_SOURCE],
         rights: rights::STATE,
         limit: CaptureLimit::Source(participants::census_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
@@ -1132,6 +1183,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[ACTIVITY_SESSIONS_SOURCE],
         rights: rights::INSTANCE_STATE,
         limit: CaptureLimit::Source(participants::census_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: true,
         sql: DeclaredSql {
@@ -1150,6 +1202,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[blocking::SOURCE],
         rights: rights::STATE,
         limit: CaptureLimit::Source(participants::blocking_budget),
+        uses: ReadUse { log: LogUse::WritesNone },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1168,6 +1221,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[MSSQL_CURRENT_REQUEST_WORK.id],
         rights: rights::STATE,
         limit: CaptureLimit::Source(statements::request_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1186,6 +1240,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[CURRENT_EXECUTION_PROFILE_SOURCE],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Source(statements::execution_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1204,6 +1259,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE],
         rights: rights::BOXED_STATE,
         limit: CaptureLimit::Source(recovery::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1222,6 +1278,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[INDEX_OPERATIONS_SOURCE],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1240,6 +1297,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::TABLES.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1258,6 +1316,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::FOREIGN_KEYS.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1276,6 +1335,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::COLUMNS.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1294,6 +1354,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::STATISTICS.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1312,6 +1373,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::INDEXES.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::paged_catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1330,6 +1392,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::CHECK_CONSTRAINTS.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1348,6 +1411,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::OBJECTS.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1366,6 +1430,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::TRIGGERS.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1384,6 +1449,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::catalog::PARTITIONS.id],
         rights: rights::STATE_AND_DEFINITION,
         limit: CaptureLimit::Source(limits::catalog),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1402,6 +1468,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::activity::STATEMENT_GRANTS.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(Clone::clone),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1420,6 +1487,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::query_store::PLAN_CACHE.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(Clone::clone),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1438,6 +1506,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::query_store::PLAN_CACHE.id],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(Clone::clone),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1456,6 +1525,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[STATEMENT_DEFINITIONS_SOURCE],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(cached_definitions::selected_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1474,6 +1544,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[RETAINED_PLANS_SOURCE],
         rights: rights::SERVER_STATE,
         limit: CaptureLimit::Inclusive(retained_definitions::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1492,6 +1563,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::query_store::QUERY_COMPILATION.id],
         rights: rights::STATE,
         limit: CaptureLimit::Inclusive(compilation::bounded_budget),
+        uses: ReadUse::UNDECLARED,
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1510,6 +1582,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id],
         rights: rights::AZURE_STATE,
         limit: CaptureLimit::Source(hyperscale_log_components::bounded_budget),
+        uses: ReadUse { log: LogUse::WritesNone },
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
