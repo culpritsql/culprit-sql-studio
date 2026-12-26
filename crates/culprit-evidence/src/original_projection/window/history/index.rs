@@ -27,7 +27,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef,
     derived_diagnosis::DefinedQuery,
-    query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition},
+    query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
 use std::{
     cmp::Reverse,
