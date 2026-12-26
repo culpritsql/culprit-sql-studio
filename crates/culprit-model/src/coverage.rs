@@ -943,6 +943,8 @@ pub enum SourcePart {
     },
     /// The first rows up to a limit of bytes. The next one had no room any more.
     FirstBytes,
+    /// A list of tables, or of what belongs to them, that was read in several parts.
+    Tables(ListedTables),
     /// One statement read this source together with others and ended at its limit of rows. A row that it left out can
     /// belong to any of them, so nobody knows whether this source has more.
     UnknownRest,
@@ -953,9 +955,86 @@ pub enum SourcePart {
     },
 }
 
+/// Which tables a list has that was read in several parts, one after the other. The tables can change in between.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub enum ListedTables {
+    /// All that there were at the end. The list also has rows of `gone`, which were dropped or renamed while it was read:
+    /// whoever judges it leaves them out. Each is named the way its rows name it, by a number where the server has one.
+    Without { gone: Vec<String> },
+    /// Everything about the first `read` of `of` tables. `stopped` says why the read went no further.
+    First {
+        #[ts(type = "number")]
+        read: u64,
+        #[ts(type = "number")]
+        of: u64,
+        stopped: CollectionStop,
+    },
+    /// So many of `of` tables were created, renamed or dropped meanwhile that the parts don't make one list.
+    Changed {
+        #[ts(type = "number")]
+        changed: u64,
+        #[ts(type = "number")]
+        of: u64,
+        /// How many may.
+        #[ts(type = "number")]
+        allowed: u64,
+    },
+}
+
+impl ListedTables {
+    /// Tables whose rows are in the capture and say nothing about the database any more.
+    pub fn gone(&self) -> &[String] {
+        match self {
+            Self::Without { gone } => gone,
+            Self::First { .. } | Self::Changed { .. } => &[],
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Without { gone } => !gone.is_empty() && gone.iter().all(|table| !table.is_empty()),
+            Self::First { read, of, stopped } => {
+                let is_limit = matches!(
+                    stopped,
+                    CollectionStop::TimedOut
+                        | CollectionStop::RowLimit
+                        | CollectionStop::ByteLimit
+                        | CollectionStop::QueryLimit
+                );
+                is_limit && read < of
+            }
+            Self::Changed { changed, allowed, .. } => changed > allowed,
+        }
+    }
+
+    /// None if the list has all that it should.
+    fn message(&self, source: &str) -> Option<crate::i18n::Message> {
+        let count = |tables: u64| crate::i18n::MessageValue::Count(tables as f64);
+        Some(match self {
+            Self::Without { .. } => return None,
+            Self::First { read, of, stopped: CollectionStop::TimedOut } => {
+                crate::message!("collection.tables_in_time", read = count(*read), of = count(*of), source = source)
+            }
+            Self::First { read, of, .. } => {
+                crate::message!("collection.first_tables", read = count(*read), of = count(*of), source = source)
+            }
+            Self::Changed { changed, of, allowed } => crate::message!(
+                "collection.tables_changed",
+                changed = count(*changed),
+                of = count(*of),
+                allowed = count(*allowed),
+                source = source
+            ),
+        })
+    }
+}
+
 impl SourcePart {
     pub fn leaves_something_out(&self) -> bool {
         match self {
+            Self::Tables(tables) => tables.gone().is_empty(),
             Self::Catalog(_)
             | Self::Costliest(_)
             | Self::CostliestOfMore(_)
@@ -1269,6 +1348,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub only_writer: bool,
+    /// Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tables: Option<ListedTables>,
 }
 impl StateSourceCoverage {
     /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
@@ -1356,7 +1439,7 @@ impl StateSourceCoverage {
             Some(SourcePart::FailureKinds(part)) => Some(part),
             _ => None,
         };
-        self.all_rows = None;
+        (self.all_rows, self.tables) = (None, None);
         (self.part, self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Catalog(part)) => (Some(part), None, None),
             Some(SourcePart::Costliest(part)) => (None, Some(part), None),
@@ -1377,6 +1460,10 @@ impl StateSourceCoverage {
             }
             Some(SourcePart::FirstBytes) => {
                 self.stopped = Some(CollectionStop::ByteLimit);
+                (None, None, None)
+            }
+            Some(SourcePart::Tables(tables)) => {
+                self.tables = Some(tables);
                 (None, None, None)
             }
             Some(SourcePart::FailureKinds(_) | SourcePart::UnknownRest) | None => (None, None, None),
@@ -1405,6 +1492,7 @@ impl StateSourceCoverage {
         let part = self.part.as_ref().map(|part| part.message(&self.source));
         let costliest = self.costliest.map(|part| part.message(&self.source, self.has_more_than_listed()));
         let failure_kinds = self.failure_kinds.map(|part| part.message(&self.source));
+        let tables = self.tables.as_ref().and_then(|tables| tables.message(&self.source));
         let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
@@ -1420,7 +1508,7 @@ impl StateSourceCoverage {
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
         let of_sessions = [waits, blockers, transactions, texts, unplaced];
-        let of_rows = [rest, part, costliest, failure_kinds, without_entry, log, counts, refused, right, late];
+        let of_rows = [rest, part, costliest, failure_kinds, tables, without_entry, log, counts, refused, right];
         let known = of_rows.into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
@@ -1518,6 +1606,7 @@ impl StateSourceCoverage {
             server_started_at: None,
             all_rows: None,
             only_writer: false,
+            tables: None,
         }
     }
     /// Without any rows of the source, for a reason that `state` names.
@@ -1585,6 +1674,9 @@ impl StateSourceCoverage {
                 .all(|unread| self.records > 0 && unread.is_valid())
             && (!self.unknown_rest || self.state == SourceState::Partial)
             && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
+            && self.tables.as_ref().is_none_or(|tables| {
+                tables.is_valid() && (self.state == SourceState::Partial || !tables.gone().is_empty())
+            })
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -1722,6 +1814,47 @@ mod tests {
         }
         let whole = StateSourceCoverage::collected("tables".into(), 500);
         assert!(!StateSourceCoverage { all_rows: Some(1_200), ..whole }.is_valid());
+    }
+
+    #[test]
+    fn a_list_in_parts_says_how_far_it_came_and_names_the_tables_that_were_gone_at_its_end() {
+        let list = |tables| {
+            StateSourceCoverage::observed("tables".into(), 500, true).with_part(Some(SourcePart::Tables(tables)))
+        };
+        let first = |read, of, stopped| list(ListedTables::First { read, of, stopped });
+        let said = |list: &StateSourceCoverage| read_outcome(list, 500, true).unwrap().reason_text().map(String::from);
+        for (partial, words) in [
+            (
+                first(500, 1_200, CollectionStop::TimedOut),
+                "tables was read for only 500 of the 1200 tables, because the time of one read was over.",
+            ),
+            (
+                first(0, 1_200, CollectionStop::RowLimit),
+                "tables was read for only 0 of the 1200 tables. One read takes no more.",
+            ),
+            (
+                list(ListedTables::Changed { changed: 13, of: 1_200, allowed: 12 }),
+                "While tables was read, 13 of the 1200 tables were created, renamed or dropped. No check uses a list in \
+                 which more than 12 changed.",
+            ),
+        ] {
+            assert!(partial.is_valid() && !partial.fully_observed());
+            assert_eq!((partial.state, said(&partial).as_deref()), (SourceState::Partial, Some(words)));
+            let whole = StateSourceCoverage { state: SourceState::Collected, complete_scope: true, ..partial };
+            assert!(!whole.is_valid());
+        }
+        let gone = list(ListedTables::Without { gone: vec!["_orders_new".into()] });
+        assert!(gone.is_valid() && gone.fully_observed(), "the list has every table that there was at its end");
+        assert_eq!(said(&gone), None);
+        assert_eq!(gone.tables.unwrap().gone(), ["_orders_new"]);
+        for wrong in [
+            list(ListedTables::Without { gone: vec![] }),
+            first(1_200, 1_200, CollectionStop::TimedOut),
+            first(500, 1_200, CollectionStop::SourceUnavailable),
+            list(ListedTables::Changed { changed: 12, of: 1_200, allowed: 12 }),
+        ] {
+            assert!(!wrong.is_valid(), "{wrong:?}");
+        }
     }
 
     #[test]

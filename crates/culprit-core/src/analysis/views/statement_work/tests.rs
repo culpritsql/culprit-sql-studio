@@ -320,6 +320,7 @@ fn report_for(
             unknown_rest: false,
             server_started_at: None,
             all_rows: None,
+            tables: None,
             time_limit_ms: None,
             only_writer: false,
         },

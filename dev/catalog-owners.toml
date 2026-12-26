@@ -3573,4 +3573,7 @@ keys = [
   "collection.database_unavailable",
   "collection.failure_kinds.enough",
   "collection.failure_kinds",
+  "collection.first_tables",
+  "collection.tables_changed",
+  "collection.tables_in_time",
 ]
