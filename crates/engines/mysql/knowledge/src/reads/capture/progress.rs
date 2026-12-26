@@ -9,7 +9,7 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded(requested, MAX_SOURCE_QUERIES)
 }
 pub fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
-    let mut budget = requested.clone();
+    let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_queries = budget.max_queries.min(queries);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(1);
     budget.page_rows = budget.page_rows.min(1);

@@ -54,6 +54,17 @@ impl CollectionBudget {
             total_timeout_ms: 900_000,
         }
     }
+    /// The most that the collector takes with one read. Its configuration can allow more, because a long list of tables
+    /// or indexes needs more. Such a list declares a limit of its own.
+    pub const fn ordinary_read() -> Self {
+        Self {
+            max_snapshot_rows: 10_000,
+            total_bytes: 64 * 1024 * 1024,
+            max_pages: 64,
+            max_queries: 128,
+            ..Self::upper_limits()
+        }
+    }
     pub fn validate(&self) -> Result<()> {
         let upper = Self::upper_limits();
         if !(1..=upper.max_snapshot_rows).contains(&self.max_snapshot_rows)

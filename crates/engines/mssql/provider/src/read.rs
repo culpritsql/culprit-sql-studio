@@ -208,7 +208,7 @@ impl ReadSession {
         requested: &CollectionBudget,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<(Self, CollectionBudget)> {
-        let budget = crate::capture_budgets::bind(read.limit, requested);
+        let budget = crate::capture_budgets::of(read, requested);
         let session = Self::bounded_collection(pool, requested, budget.clone(), profile)?;
         Ok((session.answering(read), budget))
     }

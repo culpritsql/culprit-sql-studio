@@ -289,7 +289,7 @@ const QUERIES_OF_A_STATEMENT: u32 = 2;
 /// of CPU. With 20,000 tables MySQL needed 0.3 to 1.4 s. MariaDB opens each table for its part of the list and needed 4 to
 /// 8 s, in parts of at most 0.54 s.
 const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
-    page_rows: 1000,
+    page_rows: 250,
     page_bytes: 4 * 1024 * 1024,
     total_bytes: 128 * 1024 * 1024,
     max_queries: CONTEXT_QUERIES + 110 * QUERIES_OF_A_STATEMENT,

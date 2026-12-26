@@ -2088,9 +2088,9 @@ An object that an incomplete capture doesn't have can still exist. It can belong
 collector and the warehouse's functions for the current state therefore use complete captures only. The rows of every part
 are in the tables of the warehouse.
 
-`max_snapshot_rows` and `max_pages` in the configuration can lower the limit of 10,000 rows. The shipped values of 10,000 and
-64 don't. With 250 rows for each page of the file and up to 12 statements, 10,000 rows need at most 53 pages, and the
-32 MiB of a catalog's file leave about 3 KB for each row.
+`max_snapshot_rows` and `max_pages` in the configuration can lower the limit of 10,000 rows. The shipped values don't. With 250
+rows for each page of the file and up to 12 statements, 10,000 rows need at most 53 pages, and the 32 MiB of a catalog's
+file leave about 3 KB for each row.
 
 The statements alone were measured on SQL Server 2022 and 2025 with 4,000 small tables. Of the boxed versions, the collector
 reads these catalogs only from SQL Server 2022, not from 2025 yet. On Hyperscale nobody has measured them yet.
@@ -3742,11 +3742,12 @@ Diagnoses and analyses are written one after the other, so that is enough for an
 Any read except an activity or deadlock poll also leaves room for one more poll, so it is the first to wait. It
 goes on as soon as the archive frees room. With the default read budget a poll needs four free slots and 126 MiB,
 and any other read six slots and 191 MiB, plus 4 MiB for each connection with a sample that waits for its diagnosis.
-When less is free, check archive failures and pinned evidence.
+The shipped configuration lets a list of MySQL's or MariaDB's tables or indexes be twice as large, so that read needs 255
+MiB. When less is free, check archive failures and pinned evidence.
 A damaged capture stays in the outbox until somebody [discards it](#overdue-and-failing-reads). It must not be what stops
 the reads, so the collector doesn't start with limits that are too low for a scheduled read beside one capture of the
-same size. With the default read budget it needs at least seven captures and 255 MiB. The message names the least that is
-enough.
+same size. With the default read budget it needs at least seven captures and 255 MiB, and with the shipped configuration
+383 MiB if it reads MySQL or MariaDB. The message names the least that is enough.
 To change `limits`, edit the configuration and restart the collector. An existing outbox takes the new values. The
 collector refuses lower ones only while the outbox holds more than they allow, or while they leave no room to finish
 the diagnoses that its samples wait for. It names what the outbox holds or needs.
@@ -4253,7 +4254,8 @@ directory ends with an error that names the file, its format and this page, and 
    the only copy of what wasn't delivered.
 5. **Check `limits` in the configuration** if you changed them. The collector refuses to start with limits for its queue
    that one damaged capture would use up, and names the least that is enough. With the default read budget that is 7
-   captures and 255 MiB. The defaults, 8,192 captures and 1 GiB, are far above it.
+   captures and 255 MiB, and with the shipped configuration 383 MiB for MySQL and MariaDB. The defaults, 8,192 captures
+   and 1 GiB, are far above it.
 6. **Start 0.7.4** in the two steps of the [chart setup instructions](../deploy/helm/culprit-collector/README.md). Keep
    both values unchanged on later restarts.
 7. **Check that it runs.** `/ready` answers 200, `culprit_collector_starts_within_an_hour` stays where it is, and the

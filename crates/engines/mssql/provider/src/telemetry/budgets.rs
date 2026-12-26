@@ -4,7 +4,16 @@ use culprit_protocol::CollectionBudget;
 
 /// Bind the advertised native limits to the cost of the installed driver.
 pub fn declared_budget(recipe: &CaptureRead) -> CollectionBudget {
-    bind(recipe.limit, &CollectionBudget::upper_limits())
+    of(recipe, &CollectionBudget::upper_limits())
+}
+
+/// What a declared read may take for this caller. The collector starts a read with an approval by itself.
+pub(crate) fn of(read: &CaptureRead, caller: &CollectionBudget) -> CollectionBudget {
+    if read.builtin_safety || read.measured_profile {
+        bind(read.limit, &caller.intersection(&CollectionBudget::ordinary_read()))
+    } else {
+        bind(read.limit, caller)
+    }
 }
 
 pub(crate) fn bind(limit: CaptureLimit, caller: &CollectionBudget) -> CollectionBudget {
@@ -31,7 +40,7 @@ pub(crate) fn approved(
 #[cfg(any(test, feature = "native-test-support"))]
 pub fn bounded(id: &str, caller: &CollectionBudget) -> CollectionBudget {
     let read = culprit_mssql_knowledge::capture_recipes::DECLARED.iter().find(|read| read.id == id).unwrap();
-    bind(read.limit, caller)
+    of(read, caller)
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -41,7 +50,7 @@ pub fn catalog(
 ) -> CollectionBudget {
     use culprit_mssql_knowledge::capture_recipes::{DECLARED, Reader};
     let row = DECLARED.iter().find(|row| matches!(row.reader(), Reader::Catalog(kind) if kind == read)).unwrap();
-    bind(row.limit, caller)
+    of(row, caller)
 }
 
 /// Reserve the same session SET charge as the reader before allocating a source query.

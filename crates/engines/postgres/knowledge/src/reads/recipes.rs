@@ -49,7 +49,7 @@ pub(super) fn check_release(approved: Option<Releases>, version: u32) -> Result<
 
 /// A capture gives up early, so a slow server keeps its capacity for its own work.
 pub(super) const TELEMETRY: CollectionBudget =
-    CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 5_000, ..CollectionBudget::upper_limits() };
+    CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 5_000, ..CollectionBudget::ordinary_read() };
 
 #[derive(Clone, Copy)]
 pub enum Route {

@@ -5,7 +5,7 @@ const MAX_BASELINE_ROWS: u32 = 500;
 // each bound, one consumer read and two phases for the selected-database frame.
 const MAX_BASELINE_QUERIES: u32 = 20;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    let mut budget = requested.clone();
+    let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
     budget.page_rows = budget.page_rows.min(MAX_BASELINE_ROWS);
     budget.max_queries = budget.max_queries.min(MAX_BASELINE_QUERIES);

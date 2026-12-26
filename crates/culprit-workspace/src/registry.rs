@@ -244,6 +244,21 @@ mod tests {
         assert!(found.is_empty(), "{found:#?}");
     }
 
+    /// The collector's configuration allows more than this, for long lists. No other read may take it.
+    #[test]
+    fn only_a_long_list_of_tables_or_indexes_takes_more_than_an_ordinary_read() {
+        use culprit_protocol::{CollectionBudget, recipes::RecipeAdmission};
+        let ordinary = CollectionBudget::ordinary_read();
+        let mut larger = Vec::new();
+        for owner in culprit_portable_roster::builtin_roster().engines() {
+            let Ok(registration) = registration(owner.id()) else { continue };
+            let approved =
+                registration.telemetry_recipes().iter().filter(|recipe| recipe.admission != RecipeAdmission::Unqualified);
+            larger.extend(approved.filter(|recipe| !recipe.budget.fits_within(&ordinary)).map(|recipe| recipe.id.clone()));
+        }
+        assert_eq!(larger, ["mysql.tables", "mysql.indexes"]);
+    }
+
     /// The rule for every engine: a baseline read with a built-in policy belongs to the default schedule. The answer
     /// comes from the engine's reads, never from the list that its adapter declares.
     #[cfg(feature = "collector")]

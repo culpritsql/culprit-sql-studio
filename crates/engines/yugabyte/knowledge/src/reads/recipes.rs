@@ -161,7 +161,7 @@ macro_rules! reads {
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
 /// A read that the collector starts by itself gives up early, so a slow node keeps its capacity for its own work.
 pub(super) const TELEMETRY: CollectionBudget =
-    CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 5_000, ..PAGES };
+    CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 5_000, ..CollectionBudget::ordinary_read() };
 
 /// What other logins do on the node, and what only an administrator of the cluster sees: the CPU and memory of the hosts, or
 /// who waits for whom. Each right opens its own part.

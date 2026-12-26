@@ -188,6 +188,4 @@ fn the_shipped_configurations_and_the_documentation_name_the_limit_that_a_catalo
     assert_eq!(kept_rows(&bounded(&shipped)), limit.max_snapshot_rows);
     assert!(read("docs/collector.md").contains("A capture has at most 10,000 rows, 12 pages and 10 seconds."));
     assert_eq!((limit.max_snapshot_rows, MAX_PAGES), (10_000, 12));
-    let values = read("deploy/helm/culprit-collector/values.yaml");
-    assert!(values.contains("max_snapshot_rows: 10000\n") && values.contains("max_pages: 64\n"));
 }
