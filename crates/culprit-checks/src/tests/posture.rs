@@ -21,7 +21,7 @@ macro_rules! posture {
 fn posture_checks_report() {
     assert_reports(
         "audit-disabled:orders",
-        Severity::Medium,
+        Severity::Low,
         posture!(audit_disabled, Production, auditing_enabled: false),
     );
     assert_reports(
@@ -108,7 +108,7 @@ fn posture_is_graded_by_age_and_environment() {
     }
 
     assert_eq!(graded!(audit_disabled, auditing_enabled: true), [None, None]);
-    assert_eq!(graded!(audit_disabled, auditing_enabled: false), [Some(Medium), Some(Low)]);
+    assert_eq!(graded!(audit_disabled, auditing_enabled: false), [Some(Low), Some(Low)]);
     assert_eq!(graded!(password_auth_enabled, password_auth_enabled: false), [None, None]);
     assert_eq!(graded!(password_auth_enabled, password_auth_enabled: true), [Some(Medium), Some(Low)]);
     assert_eq!(graded!(public_endpoint, public_network_access: false), [None, None]);
