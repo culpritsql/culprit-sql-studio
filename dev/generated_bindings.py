@@ -180,7 +180,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CauseId CauseIdentity SubjectId
     DerivedDiagnosisCounts DerivedOutputGap EvidenceUse DerivedOutputCoverage DerivedOutputCoverageSet
     DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
-    DerivedLeftOut DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedClaimKind
+    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedClaimKind
     DerivedParticipantRole DerivedPartKind DerivedSessionState DerivedTransactionStart DerivedObjectKind DerivedUnseen DerivedWaitBasis
     DerivedLockBasis DerivedPlanLink
     MetadataQueueIssue MetadataQueueHolder MetadataQueueAffected MetadataQueueStatus MetadataQueueCandidateActor
@@ -248,7 +248,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ReplicationReport
     SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
-    DerivedInputReference DerivedChangeEvaluation DerivedChange
+    DerivedInputReference DerivedLeftOut DerivedChangeEvaluation DerivedChange
     DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
     CommitPipelineContextBinding CommitPipelineCounter CommitPipelineCounterKind CommitPipelineCoverage
     CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue
@@ -297,7 +297,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedWhen DerivedRolesAt DerivedRelation DerivedReason DerivedUnprovenAt
     DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof
     DerivedCase DerivedClaim DerivedConfidence DerivedImpact DerivedWaiting DerivedEarlierAnswer
-    DerivedAnswerKind RankedAnswer RankedAnswers EvidenceOrigin
+    DerivedAnswerKind RankedAnswer RankedAnswers RankedStatement EvidenceOrigin
     DerivedIncident
     SourceReadExecutionScope
     DerivedFinding
