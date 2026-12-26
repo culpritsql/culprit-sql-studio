@@ -105,6 +105,10 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
         self.gauge.accepts_identity(identity)
     }
 
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.confirmation.reference.native_key == *identity
+    }
+
     fn recovery_policy(&self) -> IncidentRecovery {
         IncidentRecovery::CompleteScope(AfterRestart::GoesOn)
     }

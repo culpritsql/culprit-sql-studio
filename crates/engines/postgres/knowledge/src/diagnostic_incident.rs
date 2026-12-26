@@ -180,6 +180,22 @@ impl NativeIncident for PostgresDiagnosticIncident {
         }
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        match self {
+            // None of these says enough to name its row. The key of a run, for example, has its place in the read.
+            Self::PostgresCleanupHorizon { .. }
+            | Self::SequenceBoundary { .. }
+            | Self::ChecksumFailure { .. }
+            | Self::ArchiveFailure { .. }
+            | Self::TimescaleMaterializationLate { .. }
+            | Self::TimescaleJobFailed { .. }
+            // These name their row, and no other shows them.
+            | Self::SlotLost(_)
+            | Self::PostgresReplicationErrors { .. } => self.accepts_identity(identity),
+        }
+    }
+
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::TimescaleMaterializationLate { .. } => IncidentRecovery::HealthySubject(AfterRestart::GoesOn),

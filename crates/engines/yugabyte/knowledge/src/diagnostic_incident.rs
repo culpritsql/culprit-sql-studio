@@ -2,7 +2,7 @@
 use crate::{
     evidence::{
         YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation,
-        incidents::node_at_hard_limit,
+        incidents::{has_metrics_of, node_at_hard_limit},
     },
     storage_wait::{YSQL_ASH_SOURCE, YsqlStorageRequest},
 };
@@ -152,6 +152,17 @@ impl NativeIncident for YugabyteDiagnosticIncident {
     }
 
     #[deny(clippy::wildcard_enum_match_arm)]
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+            && match self {
+                Self::YsqlStorageWait { request } => request.names(identity),
+                Self::TserverMemoryLimit { node } => has_metrics_of(node, identity),
+                // The key of such a row also has the statement and more, which the incident doesn't say.
+                Self::TempFileLimit { .. } | Self::YsqlTermination { .. } => true,
+            }
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             // The server keeps the last queries that it ended, each with its time. The report lists all of them.
@@ -263,5 +274,17 @@ mod tests {
         assert_ne!(too_large("a").happens_to(), too_large("b").happens_to());
         let full = YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() };
         assert_eq!(full.recovery_policy(), IncidentRecovery::Listed(AfterRestart::GoesOn));
+    }
+
+    #[test]
+    fn a_full_node_opens_an_incident_only_with_its_own_metrics() {
+        let full = YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() };
+        let metrics = |source: &str, node: &str| NativeRecordIdentity::Operational {
+            source: source.into(),
+            key: culprit_model::NativeIdentity::new(node).qualified("node", node).key().unwrap(),
+        };
+        assert!(full.can_open_from(&metrics(YB_SERVERS_METRICS_SOURCE, "a")));
+        assert!(!full.can_open_from(&metrics(YB_SERVERS_METRICS_SOURCE, "b")));
+        assert!(!full.can_open_from(&metrics(YB_TERMINATED_QUERIES_SOURCE, "a")));
     }
 }

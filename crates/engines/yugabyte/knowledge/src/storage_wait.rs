@@ -4,7 +4,7 @@ use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds, UtcInstant, native_counters::NativeCounterSet,
 };
 use culprit_model::{i18n::Message, message};
-use culprit_protocol::{CollectionTarget, SourcePartition, blocking::SampledWait};
+use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition, blocking::SampledWait};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -72,6 +72,11 @@ impl YsqlStorageRequest {
             .qualified("database_oid", self.database_oid.to_string())
             .qualified("query-id", &self.query_id)
             .qualified("storage-event", self.operation.event())
+    }
+
+    /// Whether it is the row of this request.
+    pub fn names(&self, row: &NativeRecordIdentity) -> bool {
+        matches!(row, NativeRecordIdentity::Operational { key, .. } if self.identity().key().as_ref().ok() == Some(key))
     }
 
     pub fn title(&self) -> Message {
@@ -355,6 +360,10 @@ mod tests {
         let request = replay(&point, &source, end).unwrap();
         assert_eq!(request.request.request_id, ROOT);
         assert!(request.transaction_conflict);
+        let row = |key: String| NativeRecordIdentity::Operational { source: YSQL_ASH_SOURCE.into(), key };
+        assert!(request.request.names(&row(point.key().unwrap())));
+        let other = YsqlStorageRequest { request_id: OTHER.into(), ..request.request.clone() };
+        assert!(!other.names(&row(point.key().unwrap())), "the row of another request");
         assert!(
             replay(&point, &crate::evidence::ysql_operational_source("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), end)
                 .is_none()

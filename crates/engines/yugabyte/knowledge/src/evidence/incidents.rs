@@ -2,7 +2,7 @@ use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds,
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 
 use super::YB_SERVERS_METRICS_SOURCE;
 
@@ -32,6 +32,16 @@ pub fn node_below_hard_limit(counters: &NativeCounterSet, captured_from: &str, c
     node_memory(counters, captured_from, captured_until).is_some_and(|(_, used, limit)| used < limit)
 }
 
+/// The name of the row with the metrics of this node.
+fn metrics_of(node: &str) -> NativeIdentity {
+    NativeIdentity::new(node).qualified("node", node)
+}
+
+/// Whether it is the row with the metrics of this node.
+pub fn has_metrics_of(node: &str, row: &NativeRecordIdentity) -> bool {
+    matches!(row, NativeRecordIdentity::Operational { key, .. } if metrics_of(node).key().as_ref().ok() == Some(key))
+}
+
 /// The node, what it uses, and its limit.
 fn node_memory<'a>(
     counters: &'a NativeCounterSet,
@@ -45,7 +55,7 @@ fn node_memory<'a>(
     let until = counters.properties.get("observed-until")?;
     ObservationBounds::new(from, until)?;
     if counters.scope != MeasurementScope::Node
-        || counters.identity != NativeIdentity::new(node).qualified("node", node)
+        || counters.identity != metrics_of(node)
         || counters.properties.get("available")? != "true"
         || counters.properties.get("shared-host")? != "true"
         || !bounds.contains(from)

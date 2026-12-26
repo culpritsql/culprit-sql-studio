@@ -1,6 +1,7 @@
 use super::*;
+use crate::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
-use culprit_protocol::{REPRESENTATION_VERSION, TelemetryStream, batch_id};
+use culprit_protocol::{REPRESENTATION_VERSION, TelemetryStream, batch_id, diagnostic_revision::NativeIncident};
 
 const PS_PER_MS: u64 = 1_000_000_000;
 
@@ -76,4 +77,15 @@ fn a_digest_got_slower_only_if_three_captures_have_counted_the_same_entry() {
     };
     // MariaDB says only the second, so a new entry of the first capture's second can't be told from the old one.
     assert!(began(1_577_858_699) && !began(1_577_858_700));
+}
+
+/// A record has the counters of many digests. The next read can have this one in another record.
+#[test]
+fn the_incident_of_a_slower_digest_opens_with_the_record_that_showed_it() {
+    let another =
+        NativeRecordIdentity::Operational { source: MYSQL_DIGEST_SOURCE.into(), key: "another-record".into() };
+    let slower = MysqlDiagnosticIncident::MysqlDigestRegression { regression: Box::new(regression()) };
+    let judged = |row: &NativeRecordIdentity| (slower.can_open_from(row), slower.accepts_identity(row));
+    assert_eq!(judged(&recorded_in(MYSQL_DIGEST_SOURCE)), (true, true));
+    assert_eq!(judged(&another), (false, true));
 }

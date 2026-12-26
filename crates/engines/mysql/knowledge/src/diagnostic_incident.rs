@@ -187,6 +187,26 @@ impl NativeIncident for MysqlDiagnosticIncident {
         }
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        match self {
+            Self::MysqlDigestRegression { regression } => &regression.end.reference.native_key == identity,
+            // None of these says enough to name its row. The key of a member, for example, has the name of the group.
+            Self::AutoIncrementBoundary { .. }
+            | Self::ThreadPoolGroupStalled { .. }
+            | Self::GaleraNonPrimary
+            | Self::GaleraDisconnected
+            | Self::GroupMemberError { .. }
+            | Self::GroupMemberUnreachable { .. }
+            // These name their row, and no other shows them.
+            | Self::ChannelStopped(_)
+            | Self::InnodbWaits { .. }
+            | Self::InnodbPurgeBacklog { .. }
+            | Self::ConnectionRefusals { .. }
+            | Self::ReplicationMemberChange { .. } => self.accepts_identity(identity),
+        }
+    }
+
     fn statement(&self) -> Option<&NativeQueryIdentity> {
         match self {
             Self::MysqlDigestRegression { regression } => Some(&regression.digest),

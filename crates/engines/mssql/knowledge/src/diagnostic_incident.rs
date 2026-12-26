@@ -113,6 +113,7 @@ impl NativeIncident for MssqlDiagnosticIncident {
         }
     }
 
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
             Self::MovementSuspended { .. } => self.accepts_identity(identity),
