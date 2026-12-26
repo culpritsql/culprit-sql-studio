@@ -36,7 +36,7 @@ name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. engine-lines counts them.
-one-engine-code = 76
+one-engine-code = 72
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalPublication,
@@ -82,15 +82,15 @@ one-engine-settings = 174
 "crates/culprit-core" = 1
 "crates/culprit-model" = 0
 "crates/culprit-plans" = 0
-"crates/culprit-workspace" = 33
+"crates/culprit-workspace" = 21
 
 # Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 3337
+"crates/culprit-core" = 2961
 "crates/culprit-native-collector" = 0
-"crates/culprit-workspace" = 972
+"crates/culprit-workspace" = 726
 
 # Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
 [limits.engine-packages]
@@ -110,14 +110,14 @@ one-engine-settings = 174
 [limits.neutral-names]
 "OperationalSpace" = 10
 "SuspectPages" = 2
-"TuningFact" = 24
+"TuningFact" = 22
 "TuningObservation" = 14
 "collect_memory_failures" = 10
 "collect_page_wait_targets" = 10
 "collect_session_memory" = 10
 "collect_task_space" = 10
 "configured_log_rates" = 2
-"instance_resources" = 32
+"instance_resources" = 12
 
 # Places that take the value out of a `Secret` or copy one, for each package. A package that isn't listed has none. Only
 # where a value was taken out can it be printed or written, so read each new place.
