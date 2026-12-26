@@ -103,6 +103,37 @@ mod tests {
     }
 
     #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("commit work;", "COMMIT WORK;"),
+            ("START TRANSACTION", "START TRANSACTION"),
+            ("COMMIT AND CHAIN", "COMMIT AND CHAIN"),
+            ("END", "END"),
+            ("ABORT TRANSACTION", "ABORT TRANSACTION"),
+            ("COMMIT PREPARED 'order-4711'", "COMMIT PREPARED …"),
+            ("ROLLBACK PREPARED 'order-4711'", "ROLLBACK PREPARED …"),
+            ("PREPARE TRANSACTION 'order-4711'", "PREPARE TRANSACTION …"),
+            ("SAVEPOINT order_4711", "SAVEPOINT …"),
+            ("ROLLBACK TO SAVEPOINT order_4711", "ROLLBACK TO SAVEPOINT …"),
+            ("RELEASE SAVEPOINT order_4711", "RELEASE SAVEPOINT …"),
+            ("COMMIT /* secret */ WORK", "COMMIT WORK …"),
+            (
+                "BEGIN; SET LOCAL app.tenant = 'secret'; UPDATE t SET n = 4711; COMMIT",
+                "BEGIN; SET …; UPDATE t SET n = ?; COMMIT",
+            ),
+            (
+                "SELECT CASE WHEN n = 4711 THEN a ELSE b END FROM t; END TRANSACTION",
+                "SELECT CASE WHEN n = ? THEN a ELSE b END FROM t; END TRANSACTION",
+            ),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, PROFILE.grammar());
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, PROFILE.grammar()), shown);
+        }
+    }
+
+    #[test]
     fn ysql_identifier_vocabulary_and_aliases_preserve_engine_identity() {
         assert!(RESERVED_IDENTIFIERS.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(Yugabyte.quote("nonconcurrently").unwrap(), "\"nonconcurrently\"");

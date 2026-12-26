@@ -142,6 +142,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["RESTORE"],
         &["CHECK"],
         &["BEGIN"],
+        &["BEGIN", "TRANSACTION"],
         &["COMMIT"],
         &["ROLLBACK"],
         &["WATCH"],
@@ -690,6 +691,20 @@ mod tests {
             ("ALTER NAMED COLLECTION backup SET password = 'secret'", "ALTER NAMED COLLECTION backup …"),
             ("CREATE SETTINGS PROFILE small SETTINGS max_threads = 7", "CREATE SETTINGS PROFILE small …"),
             ("DROP DATABASE IF EXISTS shop SYNC", "DROP DATABASE IF EXISTS shop SYNC"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
+
+    #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("begin transaction;", "BEGIN TRANSACTION;"),
+            ("BEGIN /* secret */ TRANSACTION", "BEGIN TRANSACTION …"),
+            ("SET TRANSACTION SNAPSHOT 4711; COMMIT", "SET …; COMMIT"),
         ] {
             let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
             assert_eq!(redacted, shown);

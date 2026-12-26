@@ -1100,12 +1100,31 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["RESTART"],
         &["CHANGE"],
         &["START"],
+        &["START", "TRANSACTION"],
+        &["START", "TRANSACTION", "READ", "ONLY"],
+        &["START", "TRANSACTION", "READ", "WRITE"],
+        &["START", "TRANSACTION", "WITH", "CONSISTENT", "SNAPSHOT"],
         &["STOP"],
         &["BEGIN"],
+        &["BEGIN", "WORK"],
         &["COMMIT"],
+        &["COMMIT", "WORK"],
+        &["COMMIT", "AND", "CHAIN"],
         &["ROLLBACK"],
+        &["ROLLBACK", "WORK"],
+        &["ROLLBACK", "AND", "CHAIN"],
+        &["ROLLBACK", "TO"],
+        &["ROLLBACK", "TO", "SAVEPOINT"],
         &["SAVEPOINT"],
         &["RELEASE"],
+        &["RELEASE", "SAVEPOINT"],
+        &["XA", "START"],
+        &["XA", "BEGIN"],
+        &["XA", "END"],
+        &["XA", "PREPARE"],
+        &["XA", "COMMIT"],
+        &["XA", "ROLLBACK"],
+        &["XA", "RECOVER"],
         &["LOCK"],
         &["UNLOCK"],
         &["TRUNCATE"],
@@ -1326,6 +1345,34 @@ mod tests {
         {
             let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
             assert_eq!(named, kind, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("commit work;", "COMMIT WORK;"),
+            ("START TRANSACTION", "START TRANSACTION"),
+            ("START TRANSACTION WITH CONSISTENT SNAPSHOT", "START TRANSACTION WITH CONSISTENT SNAPSHOT"),
+            ("START REPLICA USER = 'secret'", "START …"),
+            ("XA START 'order-4711', 'b', 1", "XA START …"),
+            ("XA END 'order-4711'", "XA END …"),
+            ("XA PREPARE X'4711'", "XA PREPARE …"),
+            ("XA COMMIT 'order-4711' ONE PHASE", "XA COMMIT …"),
+            ("XA ROLLBACK 'order-4711'", "XA ROLLBACK …"),
+            ("XA RECOVER", "XA RECOVER"),
+            ("SAVEPOINT order_4711", "SAVEPOINT …"),
+            ("ROLLBACK TO SAVEPOINT order_4711", "ROLLBACK TO SAVEPOINT …"),
+            ("COMMIT /* secret */ WORK", "COMMIT WORK …"),
+            (
+                "BEGIN; SET @tenant = 'secret'; UPDATE t SET n = 4711; COMMIT",
+                "BEGIN; SET …; UPDATE t SET n = ?; COMMIT",
+            ),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
         }
     }
 

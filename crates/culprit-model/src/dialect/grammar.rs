@@ -86,7 +86,8 @@ pub struct GrammarProfile {
     pub redact_explain_forms: &'static [&'static [&'static str]],
     /// Closed option keywords permitted inside parenthesized `EXPLAIN (...)` (uppercase ASCII) (S5).
     pub redact_explain_paren_options: &'static [&'static str],
-    /// Closed per-grammar table of known non-template statement leads (1- or 2-word uppercase sequences) (S5).
+    /// The first words of the statements that aren't shown whole (uppercase ASCII). The longest entry that fits stays, and
+    /// what follows it is hidden, so an entry holds only keywords (S5).
     pub redact_known_non_template_leads: &'static [&'static [&'static str]],
     /// Optional standalone batch-terminator line word (uppercase ASCII) resetting statement state (S6).
     pub redact_batch_terminator: Option<&'static str>,

@@ -213,11 +213,24 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         &["ANALYZE"],
         &["REINDEX"],
         &["BEGIN"],
+        &["BEGIN", "TRANSACTION"],
+        &["BEGIN", "DEFERRED"],
+        &["BEGIN", "DEFERRED", "TRANSACTION"],
+        &["BEGIN", "IMMEDIATE"],
+        &["BEGIN", "IMMEDIATE", "TRANSACTION"],
+        &["BEGIN", "EXCLUSIVE"],
+        &["BEGIN", "EXCLUSIVE", "TRANSACTION"],
         &["COMMIT"],
+        &["COMMIT", "TRANSACTION"],
         &["END"],
+        &["END", "TRANSACTION"],
         &["ROLLBACK"],
+        &["ROLLBACK", "TRANSACTION"],
+        &["ROLLBACK", "TO"],
+        &["ROLLBACK", "TO", "SAVEPOINT"],
         &["SAVEPOINT"],
         &["RELEASE"],
+        &["RELEASE", "SAVEPOINT"],
     ],
     redact_batch_terminator: None,
     redact_implicit_boundary_words: &[],
@@ -272,6 +285,28 @@ mod tests {
         }
     }
     use culprit_model::dialect::Online;
+
+    #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("begin immediate;", "BEGIN IMMEDIATE;"),
+            ("BEGIN EXCLUSIVE TRANSACTION", "BEGIN EXCLUSIVE TRANSACTION"),
+            ("END TRANSACTION", "END TRANSACTION"),
+            ("SAVEPOINT 'order-4711'", "SAVEPOINT …"),
+            ("ROLLBACK TO SAVEPOINT order_4711", "ROLLBACK TO SAVEPOINT …"),
+            ("RELEASE SAVEPOINT order_4711", "RELEASE SAVEPOINT …"),
+            ("COMMIT /* secret */ TRANSACTION", "COMMIT TRANSACTION …"),
+            (
+                "BEGIN; PRAGMA user_version = 4711; UPDATE t SET n = 4711; COMMIT",
+                "BEGIN; PRAGMA …; UPDATE t SET n = ?; COMMIT",
+            ),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
 
     #[test]
     fn index_ddl_places_the_schema_on_the_index_name() {

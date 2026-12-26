@@ -323,9 +323,21 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         &["RECONFIGURE"],
         &["CHECKPOINT"],
         &["BEGIN"],
+        &["BEGIN", "TRAN"],
+        &["BEGIN", "TRANSACTION"],
+        &["BEGIN", "DISTRIBUTED", "TRAN"],
+        &["BEGIN", "DISTRIBUTED", "TRANSACTION"],
         &["COMMIT"],
+        &["COMMIT", "TRAN"],
+        &["COMMIT", "TRANSACTION"],
+        &["COMMIT", "WORK"],
         &["ROLLBACK"],
+        &["ROLLBACK", "TRAN"],
+        &["ROLLBACK", "TRANSACTION"],
+        &["ROLLBACK", "WORK"],
         &["SAVE"],
+        &["SAVE", "TRAN"],
+        &["SAVE", "TRANSACTION"],
         &["IF"],
         &["ELSE"],
         &["WHILE"],
@@ -916,6 +928,36 @@ mod tests {
             ("CREATE ENDPOINT mirror STATE = STARTED AS TCP (LISTENER_PORT = 7022)", "CREATE ENDPOINT mirror …"),
             ("ALTER EVENT SESSION waits ON SERVER STATE = START", "ALTER EVENT SESSION waits …"),
             ("DROP LOGIN ada", "DROP LOGIN ada"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
+
+    #[test]
+    fn a_statement_about_a_transaction_keeps_its_keywords_and_hides_every_value() {
+        for (sql, shown) in [
+            ("COMMIT", "COMMIT"),
+            ("COMMIT TRANSACTION", "COMMIT TRANSACTION"),
+            ("commit tran;", "COMMIT TRAN;"),
+            ("ROLLBACK WORK", "ROLLBACK WORK"),
+            ("BEGIN DISTRIBUTED TRAN", "BEGIN DISTRIBUTED TRAN"),
+            ("COMMIT TRANSACTION order_4711", "COMMIT TRANSACTION …"),
+            ("ROLLBACK TRAN @order_4711", "ROLLBACK TRAN …"),
+            ("SAVE TRAN order_4711", "SAVE TRAN …"),
+            ("BEGIN TRAN order_4711 WITH MARK 'secret'", "BEGIN TRAN …"),
+            ("COMMIT /* secret */ TRANSACTION", "COMMIT TRANSACTION …"),
+            ("COMMIT TRAN WITH (DELAYED_DURABILITY = ON)", "COMMIT TRAN …"),
+            ("BEGIN TRY", "BEGIN …"),
+            (
+                "BEGIN TRANSACTION; UPDATE t SET n = 4711; COMMIT TRAN",
+                "BEGIN TRANSACTION; UPDATE t SET n = ?; COMMIT TRAN",
+            ),
+            (
+                "SET CONTEXT_INFO 0x4711; BEGIN TRAN; SET LOCK_TIMEOUT 4711; COMMIT TRAN",
+                "SET …; BEGIN TRAN; SET …; COMMIT TRAN",
+            ),
         ] {
             let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
             assert_eq!(redacted, shown);
