@@ -1,7 +1,7 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use crate::retained_synthesis::{activity, operational_reports::SingleSource, report_parts::ReportPartsBuilder};
+use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
 use crate::telemetry::{
     ActivityObservation, DiagnosticPopulation, NativeDataset, NativeDiagnosticReport, ProviderIncident,
 };
@@ -333,8 +333,25 @@ impl<'a> IncidentExplanations<'a> {
         for sentence in whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now()).chain(goes_on) {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
+        self.add_later_history(episode, roster, &mut case)?;
         say_if_unobserved(episode, &mut case);
         Ok(case.judge(episode.signal.responsible()))
+    }
+
+    /// The history gets an hour only when it's over, so a read of it can say more than everything before.
+    fn add_later_history(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+        case: &mut CaseExplanation,
+    ) -> Result<()> {
+        let Some(read) = &episode.query_history else { return Ok(()) };
+        let Some(original) = self.originals.capture(read)? else { return Ok(()) };
+        let original = original.projection();
+        let engine = roster.require(&original.source().target.engine())?;
+        let history = LaterHistory::of(engine, original)?.ok_or_else(|| locate_error!(invalid()))?;
+        case.improve(|participants| history.improve(participants));
+        Ok(())
     }
 
     /// What was there when the incident opened, also if every later question found nothing: everybody whom the poll saw,

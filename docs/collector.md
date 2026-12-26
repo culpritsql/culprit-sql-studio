@@ -218,6 +218,17 @@ In an availability group, Culprit expects both IDs to be the same on every repli
 failover. If a failover starts a new recovery fork, the comparison starts again as after a restore. Neither has been
 measured yet.
 
+### An answer that gets better later
+
+Query Store has an hour only when it is over, and by then an incident of that hour can be over too. When the collector has
+read the hour, it looks there for the statements of the incidents that go on and of those that ended in the last 24 hours.
+It asks the database nothing for that. If the hour names a query or a plan that the answer didn't have, or names it with
+more certainty, the incident gets a new revision and a better answer. Its state, its times and its other facts stay as
+they were. An hour that says nothing new changes nothing, and neither does a second read of it.
+
+This works for SQL Server. The list of incidents that can still get better is on the collector's disk only. After a
+recovery from the archive it is empty, so older incidents keep the answer they have.
+
 ### Sustained replication pressure
 
 Culprit compares three consecutive scheduled replication captures from the same native owner. It opens one incident for the affected PostgreSQL slot or sender, MySQL or MariaDB channel, Group Replication member queue, or Galera member queue when both later measurements exceed the baseline by at least 64 MiB of WAL, 30 seconds of unconfigured channel lag, or 100 queued transactions, respectively. A plateau above that threshold keeps the incident active. Each comparison requires complete coverage, consistent roles and nonoverlapping capture windows at most an hour apart.
@@ -3307,6 +3318,7 @@ this in its state directory, so a restart doesn't begin with the piece that fail
 | `delivery` | one range on its way to the warehouse | 6 tries. The archive keeps it, and `culprit collect service send-again` sends it again. |
 | `analysis` | the findings of one sample | 4 tries. The sample stays in the archive without findings. |
 | `hours` | what one hour of statements changes in the incidents | 6 tries. The incidents stay as they were. |
+| `later-reads` | what one later read of a query history says about earlier incidents | 6 tries. The incidents keep what they say. |
 | `questions` | one question about an incident, also when its answer is damaged or fits something else | 6 tries. The incident says that Culprit couldn't get an answer. |
 | `asked-questions` | one question that waits for its read or was answered | 6 tries. It leaves the queue, and the incident says so. |
 | `search` | the search for questions | never |

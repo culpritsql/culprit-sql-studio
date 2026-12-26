@@ -31,6 +31,15 @@ pub fn read(conn: &JournalRead<'_>, episode_id: &str) -> Result<Option<LastAnswe
         .map_err(failed_here!())
 }
 
+/// The condition that the last answer about an incident is still kept and is about this revision of it. For the other tables
+/// that follow incidents: `row` is their row, with the columns `incident` and `revision`.
+pub(super) fn is_kept_for(row: &str) -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM incident_answers a
+           WHERE a.episode_id={row}.incident AND a.revision={row}.revision AND a.answer IS NOT NULL)"
+    )
+}
+
 /// Takes the place of the answer before it. An older one changes nothing.
 pub fn save(tx: &CaptureTx<'_>, saved: &SavedAnswer<'_>) -> Result<()> {
     let SavedAnswer { episode_id, revision, saved_at, is_open, answer } = saved;

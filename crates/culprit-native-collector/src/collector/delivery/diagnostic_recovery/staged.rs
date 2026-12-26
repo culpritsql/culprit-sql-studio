@@ -666,6 +666,9 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
         TransitionViolation::Recurrence => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_recurrence_goes_on")
         }
+        TransitionViolation::QueryHistory => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_query_history_kept")
+        }
         TransitionViolation::SourceRead => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_source_read_transition_valid")
         }

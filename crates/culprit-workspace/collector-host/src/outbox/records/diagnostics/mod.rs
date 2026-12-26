@@ -4,6 +4,11 @@ use crate::outbox::CAPTURE_ACCOUNTING;
 use capture_journal::encode;
 use culprit_model::{CaptureIdentity, CaptureRevision};
 use culprit_protocol::DiagnosticCaptureRef;
+mod cases;
+pub use cases::{
+    CaseStep, LaterRead, WaitingCase, add_later_read, cases_to_compare, closed_case, compared, discard_later_read,
+    follow_cases, next_later_read,
+};
 mod checkpoint;
 pub use checkpoint::{CheckpointPage, checkpoint_keys, checkpoint_page, replace_checkpoint, saved_checkpoint};
 mod history;
@@ -34,7 +39,8 @@ pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
            (SELECT coalesce(sum(octet_length(checkpoint_json)+octet_length(capture_json)+octet_length(checksum)),0) FROM diagnostic_heads)
           +(SELECT coalesce(sum(coalesce(octet_length(update_json),0)+coalesce(octet_length(result_json),0)),0)
             FROM diagnostic_steps)
-          +(SELECT coalesce(sum(octet_length(history)+octet_length(recorded)),0) FROM diagnostic_hours)",
+          +(SELECT coalesce(sum(octet_length(history)+octet_length(recorded)),0) FROM diagnostic_hours)
+          +(SELECT coalesce(sum(octet_length(episode)),0) FROM diagnostic_cases)",
             [],
             |row| row.get(0),
         )
@@ -75,4 +81,8 @@ CREATE TABLE diagnostic_heads(controller_key TEXT PRIMARY KEY,controller_version
 CREATE TABLE diagnostic_original_groups(group_key TEXT PRIMARY KEY,observation_id TEXT NOT NULL,row_ordinal INTEGER NOT NULL CHECK(row_ordinal>=0),charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0));
 CREATE TABLE diagnostic_steps(observation_id TEXT PRIMARY KEY,input_id TEXT NOT NULL,controller_key TEXT NOT NULL,expected_head TEXT,step_id TEXT NOT NULL,update_json TEXT,update_digest TEXT NOT NULL,result_json TEXT,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)),UNIQUE(input_id,step_id));
 CREATE TABLE diagnostic_hours(number INTEGER PRIMARY KEY AUTOINCREMENT,observation_id TEXT NOT NULL,history TEXT NOT NULL,recorded TEXT NOT NULL,UNIQUE(observation_id,history));
+CREATE TABLE diagnostic_cases(incident TEXT PRIMARY KEY,controller_key TEXT NOT NULL,changed_at INTEGER NOT NULL,revision INTEGER NOT NULL,episode TEXT,compared INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX diagnostic_cases_of ON diagnostic_cases(controller_key);
+CREATE TABLE diagnostic_later_reads(number INTEGER PRIMARY KEY AUTOINCREMENT,observation_id TEXT NOT NULL UNIQUE,controller_key TEXT NOT NULL,added_at INTEGER NOT NULL);
+CREATE INDEX diagnostic_later_reads_of ON diagnostic_later_reads(controller_key,number);
 ";

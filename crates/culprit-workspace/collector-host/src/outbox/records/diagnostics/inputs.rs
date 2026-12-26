@@ -131,7 +131,8 @@ pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     ] {
         tx.db().execute(unfinished, [id]).map_err(failed_here!())?;
     }
-    super::hours::discard_hours(tx, id)
+    super::hours::discard_hours(tx, id)?;
+    super::cases::discard_later_read(tx, id)
 }
 pub fn is_restored(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
     conn.db()

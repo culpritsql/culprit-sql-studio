@@ -54,6 +54,13 @@ impl CaseExplanation {
         Ok(())
     }
 
+    /// What a later read says about everybody who is known by now. `None` if that is nothing new.
+    pub fn improve(&mut self, later: impl FnOnce(&DerivedParticipants) -> Option<DerivedParticipants>) {
+        if let Some(better) = later(&self.case.participants) {
+            self.case.participants = better;
+        }
+    }
+
     pub fn add_limitation(&mut self, limitation: Message) {
         self.words.add_limitation(limitation);
     }

@@ -48,11 +48,11 @@ pub(in crate::collector::diagnostics) struct QuarantinedInput {
 }
 
 /// One fully authenticated local/restored body. A selected batch keeps it only while checking that capture.
-pub(super) struct DiagnosticReferenceRows {
-    pub(super) parent: DiagnosticCaptureRef,
-    pub(super) source: CollectionDescription,
-    pub(super) investigation: Option<DiagnosticInvestigationLineage>,
-    pub(super) rows: Vec<DiagnosticInputRow>,
+pub(in crate::collector::diagnostics) struct DiagnosticReferenceRows {
+    pub(in crate::collector::diagnostics) parent: DiagnosticCaptureRef,
+    pub(in crate::collector::diagnostics) source: CollectionDescription,
+    pub(in crate::collector::diagnostics) investigation: Option<DiagnosticInvestigationLineage>,
+    pub(in crate::collector::diagnostics) rows: Vec<DiagnosticInputRow>,
 }
 
 impl DiagnosticReferenceRows {
@@ -444,7 +444,10 @@ impl CaptureStore {
         rows.into_iter().nth(position).map(|row| (source, row.row)).ok_or_else(|| locate_error!(integrity()))
     }
 
-    pub(super) fn diagnostic_reference_rows(&mut self, id: &str) -> Result<DiagnosticReferenceRows> {
+    pub(in crate::collector::diagnostics) fn diagnostic_reference_rows(
+        &mut self,
+        id: &str,
+    ) -> Result<DiagnosticReferenceRows> {
         let restored = self.journal.with_conn(|conn| stored::contents(conn, id))?;
         let (parent, source, investigation, rows) =
             if let Some(stored) = restored.filter(|stored| stored.restored.is_some()) {

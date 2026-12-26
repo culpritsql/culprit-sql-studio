@@ -15,7 +15,7 @@ use culprit_core::{
 use culprit_model::{derived_diagnosis::DerivedParticipantRole, plan::DefinitionPayload};
 use culprit_protocol::DiagnosticRecoveryProof;
 
-type SeenIncidents = Arc<Mutex<Vec<Analyzed>>>;
+pub(super) type SeenIncidents = Arc<Mutex<Vec<Analyzed>>>;
 
 /// One analysis: its incidents, how many earlier answers it knew, and the rows of its capture.
 type Analyzed = (Vec<DerivedIncident>, usize, Vec<ExportedRecord>);
@@ -51,7 +51,7 @@ impl Synthesizer for RealAnalysis {
                     analyzer: self.analyzer(),
                     rules_version: self.rules_version(),
                 };
-                let earlier = EarlierAnalyses { hours: None, answers: Some(answers) };
+                let earlier = EarlierAnalyses { answers: Some(answers), ..EarlierAnalyses::default() };
                 analyze_originals_in(request, |selection, roster| self.checks.prepare(selection, roster, earlier))
                     .map(|replayed| replayed.diagnosis)
             })?;
@@ -63,7 +63,7 @@ impl Synthesizer for RealAnalysis {
     }
 }
 
-fn real_analysis(seen: &SeenIncidents) -> AutomaticSynthesis {
+pub(super) fn real_analysis(seen: &SeenIncidents) -> AutomaticSynthesis {
     let checks =
         ChecksSynthesizer::new(Arc::new(culprit_core::analysis::Pipeline::builtin()), "queue-answers-1").unwrap();
     let analysis = RealAnalysis { checks, seen: seen.clone() };
@@ -72,7 +72,7 @@ fn real_analysis(seen: &SeenIncidents) -> AutomaticSynthesis {
 
 const SQL: &str = "UPDATE parcel SET depot = @depot WHERE route = @route";
 
-fn slow_update() -> ActivityObservation {
+pub(super) fn slow_update() -> ActivityObservation {
     let mut observation = restored_diagnostics::observation();
     let grammar = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().grammar();
     observation.statement = DefinitionPayload::sql_with_grammar(SQL, grammar);
@@ -93,7 +93,7 @@ async fn open_incident(outbox: &mut Outbox) -> CollectionManifest {
     first
 }
 
-async fn analyze_all(outbox: &Outbox, analysis: &AutomaticSynthesis) {
+pub(super) async fn analyze_all(outbox: &Outbox, analysis: &AutomaticSynthesis) {
     loop {
         match turn(outbox, analysis).await {
             SynthesisTurn::Committed { queue_retired: true, lost: None, .. } => {}

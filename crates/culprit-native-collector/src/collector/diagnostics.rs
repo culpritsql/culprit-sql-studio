@@ -2,6 +2,8 @@
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 mod heavy_statements;
 pub(crate) use heavy_statements::follow_hour;
+mod later_history;
+pub(crate) use later_history::compare_later_read;
 mod long_runs;
 mod one_at_a_time;
 mod original_history;

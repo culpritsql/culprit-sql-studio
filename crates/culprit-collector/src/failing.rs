@@ -63,6 +63,8 @@ stages! {
     Analysis, "analysis", OTHERS_WAIT;
     /// What one hour of statements changes in the incidents.
     Hours, "hours", ALONE;
+    /// What one later read of a query history says about the incidents that were seen before it.
+    LaterReads, "later-reads", ALONE;
     /// One question about an incident.
     Questions, "questions", ALONE;
     /// One question that waits for its read or was answered: whether anybody still needs it.

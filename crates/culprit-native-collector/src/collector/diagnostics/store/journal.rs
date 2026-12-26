@@ -7,7 +7,7 @@ use culprit_model::locate_error;
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticCaptureRef,
     collector_diagnostics::{CheckedTransition, UpdateViolation},
-    diagnostic_revision::TransitionViolation,
+    diagnostic_revision::{OriginalSpan, RevisionSignal, TransitionViolation},
 };
 #[cfg(test)]
 pub(super) use stored::input_bytes;
@@ -96,7 +96,12 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     }
     capture_journal::pins::transfer(tx, &format!("focus:{input_id}"), &derived_owner)?;
     let broken_rule = broken_answer(validated.manifest.description.as_ref());
+    let is_first = !stored::acknowledged(tx, &input_id, checkpoint.controller_version)?;
     stored::complete_step(tx, &input_id, checkpoint.controller_version, &result, broken_rule)?;
+    follow_cases(tx, &scope, &update)?;
+    if is_first && is_history_read(tx, &input_id)? {
+        stored::add_later_read(tx, &scope, &input_id, &update.analyzed_at)?;
+    }
     super::retirement::compact(tx)
 }
 
@@ -107,6 +112,29 @@ fn broken_answer(diagnosis: Option<&CollectionDescription>) -> Option<&str> {
         DiagnosisRefusal::Answer { rule } => Some(rule.as_deref().unwrap_or_default()),
         _ => None,
     })
+}
+
+fn is_history_read(tx: &CaptureTx<'_>, input_id: &str) -> Result<bool> {
+    let input = stored::contents(tx, input_id)?.ok_or_else(|| locate_error!(integrity()))?;
+    Ok(decode::<CollectionDescription>(&input.source)?.query_history().is_some())
+}
+
+/// A later read of the query history can say more about the incidents of this step.
+fn follow_cases(tx: &CaptureTx<'_>, scope: &str, update: &DiagnosticUpdate) -> Result<()> {
+    let open = update.checkpoint.episodes.iter().map(|episode| episode.id.as_str()).collect();
+    let steps: Vec<_> = update
+        .revisions
+        .iter()
+        .map(|revision| &revision.episode)
+        // The history itself has recorded these, so it already said what it knows.
+        .filter(|episode| !matches!(episode.signal.original_span(), Some(OriginalSpan::Historical)))
+        .map(|episode| stored::CaseStep {
+            incident: &episode.id,
+            revision: episode.revision,
+            over: (!episode.retained_in_checkpoint()).then_some(episode),
+        })
+        .collect();
+    stored::follow_cases(tx, scope, &open, &steps, &update.analyzed_at)
 }
 
 pub(super) fn validate_transition<'a>(

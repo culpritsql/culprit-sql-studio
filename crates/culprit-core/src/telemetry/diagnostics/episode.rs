@@ -1,13 +1,15 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
+    PageWaitWriterFocus, Result,
 };
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
+use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
@@ -203,6 +205,15 @@ impl DiagnosticEpisode {
     pub fn goes_on(&self) -> bool {
         self.history().goes_on(self.has_owed_question())
     }
+
+    /// The incident with a read of the query history that says more about its statements. It changes nothing else, so it
+    /// can also belong to an incident that is over.
+    pub fn with_query_history(&self, read: &DiagnosticCaptureRef, at: &str) -> Result<Option<DiagnosticRevision>> {
+        let mut next = self.clone();
+        next.query_history = Some(read.clone());
+        DiagnosticRevision::between(Some(self), next, at)
+    }
+
     pub fn retained_in_checkpoint(&self) -> bool {
         self.history().retained_in_checkpoint(self.has_owed_question())
     }

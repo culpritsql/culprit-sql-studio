@@ -58,7 +58,7 @@ impl<'a> RevisionEvidence<'a> {
             self.inputs(Role::ReportedEvidence, report)?;
         }
         let answers = history.answers.iter().map(|answer| &answer.capture);
-        for capture in answers.chain(&history.earlier_texts) {
+        for capture in answers.chain(&history.earlier_texts).chain(&history.query_history) {
             self.capture(Role::SourceResult, capture)?;
         }
         for stage in history.source_reads.iter() {

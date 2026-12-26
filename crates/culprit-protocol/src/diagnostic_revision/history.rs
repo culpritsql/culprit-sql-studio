@@ -29,6 +29,7 @@ pub enum TransitionViolation {
     LastSeen,
     Recovery,
     Recurrence,
+    QueryHistory,
     WholeHour,
     SourceRead,
     KeptAnswer,
@@ -93,6 +94,11 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub goes_on_in: Option<CaseLink>,
+    /// The read of the query history that says most about the statements of this incident. It can come long after the
+    /// incident is over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub query_history: Option<DiagnosticCaptureRef>,
     /// Compact reference only; the complete event belongs to immutable revision history.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -174,6 +180,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             has_every_text: false,
             can_be_named_later: false,
             goes_on_in: None,
+            query_history: None,
             investigation_event: None,
         })
     }
@@ -425,8 +432,22 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         }) && self.latest != next.latest
     }
 
+    /// Whether the next revision only adds the read of the query history that says more about its statements.
+    pub fn adds_only_query_history(&self, next: &Self) -> bool
+    where
+        Self: Clone + PartialEq,
+    {
+        let mut expected = self.clone();
+        expected.revision = next.revision;
+        expected.query_history.clone_from(&next.query_history);
+        next.query_history.is_some() && self.query_history != next.query_history && expected == *next
+    }
+
     pub(super) fn check_successor(&self, next: &Self) -> Result<(), TransitionViolation> {
         self.check_origin(next)?;
+        if self.query_history.is_some() && next.query_history.is_none() {
+            return Err(TransitionViolation::QueryHistory);
+        }
         if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);
@@ -502,8 +523,7 @@ mod tests {
     use crate::{ActivityPopulation, CollectionTarget, SourcePartition, diagnostic_scope::DiagnosticPopulation};
     use culprit_model::{EngineId, identity::ConfiguredConnectionIdentity};
 
-    #[test]
-    fn one_observation_is_a_single_point_however_its_clock_is_spelled() {
+    fn point() -> EpisodeHistory<(), (), (), ()> {
         let evidence: DiagnosticEvidenceRef = serde_json::from_value(serde_json::json!({
             "capture": { "observation_id": "source" }, "manifest_sha256": "", "source_scope_id": "",
             "stream": "operational-samples", "native_key": { "kind": "query-definition", "data": "task" },
@@ -523,7 +543,7 @@ mod tests {
             native_epoch: None,
         };
         let seen = UtcInstant::parse("2026-10-01T10:00:00.120Z").unwrap();
-        let history = EpisodeHistory::<(), (), (), ()> {
+        EpisodeHistory {
             id: String::new(),
             scope,
             signal: (),
@@ -546,9 +566,42 @@ mod tests {
             can_be_named_later: false,
             has_every_text: false,
             goes_on_in: None,
+            query_history: None,
             investigation_event: None,
-        };
+        }
+    }
+
+    #[test]
+    fn one_observation_is_a_single_point_however_its_clock_is_spelled() {
+        let history = point();
+        let evidence = history.first.clone();
         assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));
         assert!(!history.is_single_point(&evidence, "2026-10-01T10:00:00.121Z"));
+    }
+
+    #[test]
+    fn a_later_read_of_the_history_is_all_that_such_a_revision_changes() {
+        let read = |id: &str| {
+            let mut read = point().first.capture_ref();
+            read.capture.observation_id = id.into();
+            Some(read)
+        };
+        let before = point();
+        let next = |query_history| EpisodeHistory {
+            revision: before.revision.checked_next().unwrap(),
+            query_history,
+            ..before.clone()
+        };
+        let named = next(read("hour"));
+        assert!(before.adds_only_query_history(&named));
+        assert!(named.adds_only_query_history(&next(read("next hour"))));
+        assert!(!named.adds_only_query_history(&named), "it has this read already");
+        assert!(!before.adds_only_query_history(&next(None)));
+        let mut ended = named.clone();
+        ended.lifecycle = DiagnosticLifecycle::Active;
+        assert!(!before.adds_only_query_history(&ended));
+
+        assert_eq!(before.check_successor(&named), Ok(()));
+        assert_eq!(named.check_successor(&next(None)), Err(TransitionViolation::QueryHistory));
     }
 }

@@ -201,7 +201,8 @@ impl Files {
         } else {
             None
         };
-        let current = self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?;
+        let mut current = self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?;
+        self.add_closed_cases(&mut current, update)?;
         if let Some(moved) = moved_history(&current, input)? {
             return Ok(Commit::Step(HistoryStep::Stale(moved)));
         }
@@ -307,6 +308,19 @@ impl Files {
         Ok(Commit::Step(HistoryStep::Saved(identity)))
     }
 
+    /// An incident that is over isn't in the checkpoint. Its last state is kept beside it, and only that one can go on.
+    pub(crate) fn add_closed_cases(&self, input: &mut DiagnosticInput, update: &DiagnosticUpdate) -> Result<()> {
+        for episode in &update.historical_episodes {
+            if input.previous_episode(&episode.id).is_none()
+                && let Some(closed) =
+                    self.journal.with_conn(|conn| stored::closed_case::<DiagnosticEpisode>(conn, &episode.id))?
+            {
+                input.historical_episodes.push(closed);
+            }
+        }
+        Ok(())
+    }
+
     fn validate_diagnostic_update(
         &mut self,
         current: DiagnosticInput,
@@ -402,6 +416,15 @@ impl Files {
                 return Err(rule_broken!());
             }
             self.validate_revision_inputs(&mut originals, &current_rows, prior, revision, intent)?;
+            if revision.episode.query_history != prior.and_then(|prior| prior.query_history.clone()) {
+                // Nothing else changes in such a step, so the rest is as true as it was.
+                let is_this_read = revision.episode.query_history.as_ref() == Some(&current.parent)
+                    && current.source.query_history().is_some();
+                if !is_this_read || !prior.is_some_and(|prior| prior.adds_only_query_history(&revision.episode)) {
+                    return Err(rule_broken!());
+                }
+                continue;
+            }
             if let Some(report) = &revision.episode.report {
                 let previous_report = prior
                     .filter(|episode| episode.retained_in_checkpoint())

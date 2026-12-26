@@ -613,9 +613,13 @@ impl<'a> FleetRunner<'a> {
         let more = *analyzed.as_ref().unwrap_or(&true);
         Ok((more, self.unless_full(analyzed.map(drop))?))
     }
-    /// Whether another hour may wait, and whether the queue has no room for what this one changes. Then it stays.
+    /// Whether another hour of a query history may wait, and whether the queue has no room for what this one changes.
+    /// Then it stays. First come the incidents that an hour opens and ends, then those that it says more about.
     async fn follow_hour(&mut self) -> Result<(bool, bool)> {
-        let followed = crate::collector::diagnostics::follow_hour(self.storage.outbox, &self.diagnostics).await;
+        let mut followed = crate::collector::diagnostics::follow_hour(self.storage.outbox, &self.diagnostics).await;
+        if matches!(followed, Ok(false)) {
+            followed = crate::collector::diagnostics::compare_later_read(self.storage.outbox, &self.diagnostics).await;
+        }
         let more = *followed.as_ref().unwrap_or(&true);
         Ok((more, self.unless_full(followed.map(drop))?))
     }

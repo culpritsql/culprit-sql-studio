@@ -171,7 +171,11 @@ pub(super) type Refused = (String, CollectionTarget, DiagnosisRefusal);
 
 /// A change that breaks a rule is lost and counted. Its incident stays as it was, and everything else goes on. Damage to
 /// what is saved still ends the run.
-fn lose_only_the_change(input: &DiagnosticInput, incident: &str, changed: Judged<()>) -> Result<Option<Refused>> {
+pub(super) fn lose_only_the_change(
+    input: &DiagnosticInput,
+    incident: &str,
+    changed: Judged<()>,
+) -> Result<Option<Refused>> {
     match changed {
         Ok(()) => Ok(None),
         Err(Rejected::Failed(error)) if !is_missing(&error) => Err(error),

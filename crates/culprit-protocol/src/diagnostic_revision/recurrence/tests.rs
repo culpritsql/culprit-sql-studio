@@ -77,6 +77,7 @@ fn open() -> History {
         whole_hour: Vec::new(),
         answers: Vec::new(),
         earlier_texts: None,
+        query_history: None,
         can_be_named_later: false,
         has_every_text: false,
         goes_on_in: None,

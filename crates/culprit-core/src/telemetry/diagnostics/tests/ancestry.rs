@@ -121,6 +121,43 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
 }
 
 #[test]
+fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_end() {
+    use crate::{collector_diagnostics::DiagnosticUpdate, telemetry::DiagnosticCheckpoint};
+    use culprit_protocol::{collector_diagnostics::UpdateViolation, diagnostic_revision::TransitionViolation};
+    let over = closed_revision().episode;
+    let hour = reference("hour of the history").capture_ref();
+    let row = over.with_query_history(&hour, "2026-11-14T09:01:00Z").unwrap().unwrap();
+    assert!(over.adds_only_query_history(&row.episode));
+    assert!(row.referenced_evidence().unwrap().iter().any(|link| link.target.capture_ref() == hour));
+    let empty = DiagnosticCheckpoint {
+        controller_version: row.controller_version,
+        target: over.scope.target.clone(),
+        input: hour,
+        watch: None,
+        ended: vec![],
+        episodes: vec![],
+    };
+    let mut update = DiagnosticUpdate {
+        step_id: digest(b"a later read"),
+        analyzed_at: row.analyzed_at.clone(),
+        checkpoint: empty.clone(),
+        revisions: vec![row],
+        historical_episodes: vec![over.clone()],
+    };
+    let transition = update.checked_transition(Some(&empty)).unwrap();
+    assert_eq!(transition.previous(&over.id), Some(&over));
+    assert!(transition.capture_ids().any(|id| id == "hour of the history"));
+
+    update.historical_episodes = vec![super::episode()];
+    assert_eq!(update.checked_transition(Some(&empty)).err(), Some(UpdateViolation::History), "that one isn't over");
+    update.historical_episodes.clear();
+    assert_eq!(
+        update.checked_transition(Some(&empty)).err(),
+        Some(UpdateViolation::Transition(TransitionViolation::PreviousRevision))
+    );
+}
+
+#[test]
 fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clock() {
     use crate::{
         collector_diagnostics::DiagnosticUpdate,

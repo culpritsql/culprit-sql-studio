@@ -2,7 +2,7 @@
 use super::DiagnosticUpdate;
 use crate::{
     DiagnosticCheckpoint, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
-    diagnostic_revision::{FocusIntent, OriginalSpan, RevisionEpisode, RevisionSignal, TransitionViolation},
+    diagnostic_revision::{FocusIntent, RevisionEpisode, TransitionViolation},
 };
 use culprit_model::UtcInstant;
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,7 +127,7 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
         Ok(CheckedTransition { prior, captures })
     }
 
-    /// A terminal predecessor may rejoin through an explicit revision. It cannot
+    /// An incident that has left the checkpoint can still get a better answer through an explicit revision. It cannot
     /// replace an active predecessor or silently become part of the next checkpoint.
     fn with_reconciled_history<'a>(
         &'a self,
@@ -138,10 +138,7 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
         }
         let mut prior = active.clone();
         for episode in &self.historical_episodes {
-            if !matches!(episode.history().signal.original_span(), Some(OriginalSpan::Historical))
-                || !episode.is_valid()
-                || episode.checkpoint_identity().is_some()
-            {
+            if !episode.is_valid() || episode.checkpoint_identity().is_some() {
                 return Err(UpdateViolation::History);
             }
             let id = episode.history().id.as_str();
