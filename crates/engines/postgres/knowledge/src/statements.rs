@@ -14,15 +14,13 @@ use culprit_check_kit::statement_changes::CounterEpoch;
 use culprit_model::{
     Counter, Error, ErrorCode, MeasurementScope, NativeQueryIdentity, ObservationBounds, Profile, ResetMarker, Result,
     UtcInstant,
-    derived_diagnosis::CollectedQueryPopulation,
     native_counters::{MeasurementValue, exact_count},
     runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
     workload::{ParallelWorkerCounts, QueryCosts, StatementTemporaryWork},
 };
 use culprit_protocol::{
-    CollectionStop, CountedHistory, CountedSource, DiagnosticInputIneligibility, NativeRow, QueryIdGeneration,
-    SourcePartition, StatementCounterSample, StatementDistribution,
+    CollectionStop, CountedHistory, CountedSource, NativeRow, StatementCounterSample, StatementDistribution,
 };
 use std::ops::RangeInclusive;
 
@@ -38,22 +36,13 @@ const TEMP_BLOCK_BYTES: &str = "temp_block_bytes";
 /// Since when the server counts an entry. Version 1.11 of the extension brought it.
 const ENTRY_START: &str = "stats_since";
 
-pub static HOURS: CountedSource =
-    CountedSource { name: crate::paged_capture::POSTGRES_STATEMENT_COUNTERS_SOURCE, history };
-
 /// The control file of a cluster has an ID, and a cluster that is set up again gets another one. Only within one of them
 /// does the ID of a statement stay the same, because it's made from the tables' numbers. Its address says which of its
 /// servers counted, so that the work of a standby isn't added to the one of its primary.
-fn history(partition: &SourcePartition) -> Result<CountedHistory, DiagnosticInputIneligibility> {
-    let member = match partition {
-        SourcePartition::InstanceLocal { member: Some(member), .. } if member.is_valid() => member,
-        _ => return Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
-    };
-    Ok(CountedHistory {
-        population: CollectedQueryPopulation::Population { identity: member.native.clone() },
-        query_ids: QueryIdGeneration::Known { id: member.namespace.id.clone() },
-    })
-}
+pub static HOURS: CountedSource = CountedSource {
+    name: crate::paged_capture::POSTGRES_STATEMENT_COUNTERS_SOURCE,
+    history: CountedHistory::of_server,
+};
 
 struct MetricSpec {
     column: &'static str,
@@ -1020,6 +1009,7 @@ mod parallel_worker_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_protocol::{QueryIdGeneration, SourcePartition};
 
     #[test]
     fn measured_zero_costs_survive_but_unsupported_costs_remain_unknown() {
@@ -1098,13 +1088,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_known_server_has_a_history() {
-        let member = crate::instance::endpoint("10.0.0.1", "5432", "-42").unwrap();
-        let of = |member| history(&SourcePartition::InstanceLocal { member, epoch: Some("start".into()) });
-        let known = of(Some(member.clone())).unwrap();
-        assert_eq!(known.query_ids, QueryIdGeneration::Known { id: "-42".into() });
-        assert_eq!(known.population, CollectedQueryPopulation::Population { identity: member.native });
-        let unknown = Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable);
-        assert_eq!((of(None), history(&SourcePartition::Target)), (unknown.clone(), unknown));
+    fn a_statement_keeps_its_id_within_its_cluster_and_each_server_of_it_counts_for_itself() {
+        let read = |address: &str| {
+            let member = Some(crate::instance::endpoint(address, "5432", "-42").unwrap());
+            (HOURS.history)(&SourcePartition::InstanceLocal { member, epoch: Some("start".into()) }).unwrap()
+        };
+        let (primary, standby) = (read("10.0.0.1"), read("10.0.0.2"));
+        assert_eq!(primary.query_ids, QueryIdGeneration::Known { id: "-42".into() });
+        assert_eq!(primary.query_ids, standby.query_ids);
+        assert_ne!(primary.population, standby.population);
     }
 }
