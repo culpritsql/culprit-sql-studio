@@ -17,24 +17,22 @@ pub(super) async fn root<R: QueryRead>(
 ) -> Result<Frame> {
     let id = session_id(&focus.actor.session.id)?;
     let sql = native::activity::selected_request_query(native::activity::payload::COLUMNS, 2);
-    decode(
-        reader
-            .read(
-                &sql,
-                vec![Value::UInt(max_sql as u64), Value::UInt(id), Value::from(meta.connection.database_name.clone())],
-                2,
-            )
-            .await?,
-        meta,
-        (max_sql, grammar),
-        1,
-    )
+    let raw = reader
+        .read(
+            &sql,
+            vec![Value::UInt(max_sql as u64), Value::UInt(id), Value::from(meta.connection.database_name.clone())],
+            2,
+        )
+        .await?;
+    decode(&raw, meta, (max_sql, grammar), 1, &canonical_time(&meta.connection.at)?)
 }
-/// Every selected session with its open transaction and with what it runs, or ran last if it's idle.
+/// Every selected session with its open transaction and with what it runs, or ran last if it's idle. If all of them are
+/// gone by now, the answer has no time of its own and takes the one of the look before.
 pub(super) async fn selected<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     ids: &[u64],
+    before: &str,
     max_sql: usize,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<Frame> {
@@ -50,7 +48,15 @@ pub(super) async fn selected<R: QueryRead>(
             return Err(CollectionStop::SourceChanged.error());
         }
     }
-    decode(raw, meta, (max_sql, grammar), ids.len())
+    let mut frame = decode(&raw, meta, (max_sql, grammar), ids.len(), before)?;
+    // Only this query selects the last statement of an idle session. The first look at the one that waited does not.
+    for (actor, row) in frame.rows.iter_mut().zip(&raw).filter(|(actor, _)| actor.idle) {
+        actor.previous = Some(native::activity::payload::decode_previous(row, max_sql, grammar)?);
+        if !actor.is_valid() {
+            return Err(native::invalid());
+        }
+    }
+    Ok(frame)
 }
 
 /// Together the texts of all participants stay within the answer, not only each of them.
@@ -59,10 +65,11 @@ pub(super) fn statement_bytes(budget: &CollectionBudget, participants: usize) ->
 }
 
 fn decode(
-    raw: Vec<Rec>,
+    raw: &[Rec],
     meta: &Metadata,
     (max_sql, grammar): (usize, &culprit_model::GrammarProfile),
     limit: usize,
+    before: &str,
 ) -> Result<Frame> {
     if raw.len() > limit + 1 {
         return Err(native::invalid());
@@ -83,8 +90,6 @@ fn decode(
             actor.statement = payload;
             actor.statement_maintenance =
                 raw_sql.as_deref().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
-        } else if actor.idle {
-            actor.previous = Some(native::activity::payload::decode_previous(row, max_sql, grammar)?);
         }
         if !actor.is_valid() {
             return Err(native::invalid());
@@ -92,7 +97,7 @@ fn decode(
         rows.push(actor);
     }
     ActivityIndex::new(&rows)?;
-    Ok(Frame { rows, at: at.unwrap_or(canonical_time(&meta.connection.at)?), limited })
+    Ok(Frame { rows, at: at.unwrap_or_else(|| before.to_owned()), limited })
 }
 pub(super) fn same_request(row: &MysqlActivityPoint, focus: RequestOrigin<'_>) -> bool {
     row.key == *focus.actor && row.statement_identity.as_ref() == focus.statement_identity

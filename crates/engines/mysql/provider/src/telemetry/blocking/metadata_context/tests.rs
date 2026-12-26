@@ -176,6 +176,46 @@ async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_t
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn a_wait_for_a_table_that_ends_at_any_moment_of_the_question_is_an_answer_and_no_failure() {
+    use crate::telemetry::blocking::tests::Victim;
+    for course @ [root, first, last] in Victim::courses() {
+        let request = request("8.4.6").await;
+        let mut reader = reader(&request, "8.4.6");
+        reader.io.replies[5] = Ok(root.row("2020-01-01T06:00:01.100000Z").into_iter().collect());
+        for (edges, sessions, victim, at) in
+            [(7, 9, first, "2020-01-01T06:00:01.200000Z"), (11, 13, last, "2020-01-01T06:00:01.300000Z")]
+        {
+            if victim != Victim::Waits {
+                reader.io.replies[edges] = Ok(vec![]);
+            }
+            reader.io.replies[sessions] =
+                Ok(victim.row(at).into_iter().chain([context_holder(at), gate(at)]).collect());
+        }
+        if root.state() != BlockingRequestState::SameStatement {
+            reader.io.replies.drain(6..14);
+        }
+        let answer = observe_blocking(&mut reader).await.unwrap_or_else(|error| panic!("{course:?}: {error:?}"));
+        Victim::assert_answer(course, &answer);
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Nobody is left at the last look, not even those who only had a lock.
+#[cfg(test)]
+#[tokio::test]
+async fn an_empty_last_look_ends_the_wait_too() {
+    let request = request("8.4.6").await;
+    let mut reader = reader(&request, "8.4.6");
+    reader.io.replies[13] = Ok(vec![]);
+    let answer = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!(answer.request_end, BlockingRequestState::Missing);
+    assert!(!answer.frame.rows.is_empty() && answer.closure.status.is_limited());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 fn damage_custody_fixture(reader: &mut Reader<Read>, defect: &str) {
     match defect {
         "event" => {
@@ -211,6 +251,13 @@ fn damage_custody_fixture(reader: &mut Reader<Read>, defect: &str) {
                 reader.io.replies[index].as_mut().unwrap()[2] =
                     row.with_fields(&[("object_name", "other_items".into())]);
             }
+        }
+        // The wait was over before the question: the session sleeps, or it's gone.
+        "idle" | "gone" => {
+            let sleeps = [("command", "Sleep".into()), ("state", "".into()), ("end_event_id", 3u64.into())];
+            let root = reader.io.replies[5].as_mut().unwrap().remove(0).with_fields(&sleeps);
+            reader.io.replies[5] = Ok(if defect == "idle" { vec![root] } else { vec![] });
+            reader.io.replies.drain(6..14);
         }
         _ => panic!("unknown native custody fixture"),
     }

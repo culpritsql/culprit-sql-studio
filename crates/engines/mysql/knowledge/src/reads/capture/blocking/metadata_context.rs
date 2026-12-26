@@ -51,10 +51,10 @@ pub(super) async fn observe<R: QueryRead>(
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
     let context_sql = participants::statement_bytes(budget, ids.len());
-    let first = participants::selected(reader, meta, &ids, context_sql, grammar).await?;
+    let first = participants::selected(reader, meta, &ids, &first_tickets.at, context_sql, grammar).await?;
     let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, true).await?;
     let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
-    let end = participants::selected(reader, meta, &ids, context_sql, grammar).await?;
+    let end = participants::selected(reader, meta, &ids, &last_tickets.at, context_sql, grammar).await?;
     ordered(&root.at, &first_tickets.at)?;
     ordered(&first_tickets.at, &first.at)?;
     ordered(&first.at, &last_tickets.at)?;
@@ -79,13 +79,12 @@ pub(super) async fn observe<R: QueryRead>(
         }
     }
     let original = frame.rows.iter_mut().find(|row| row.key == *focus.actor).ok_or_else(native::invalid)?;
-    let wait = original.wait.as_mut().ok_or_else(native::invalid)?;
-    let resources = wait.resources.get_or_insert_with(Vec::new);
+    let resources = edges::wait_of(original).resources.get_or_insert_with(Vec::new);
     if resources.len() >= MAX_ACTIVITY_LOCK_RESOURCES {
         return Err(CollectionStop::RowLimit.error());
     }
     resources.push(LockWait {
-        session: original.key.session.id.clone(),
+        session: focus.actor.session.id.clone(),
         mode: None,
         resource: Some("METADATA".into()),
         object: None,

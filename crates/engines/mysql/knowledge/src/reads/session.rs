@@ -163,6 +163,20 @@ impl Rec {
         }
     }
 
+    /// A server sends only the columns that a query selects. Commands such as `SHOW` name their columns themselves.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn selected_by(mut self, sql: &str) -> Self {
+        let sql = sql.to_ascii_lowercase();
+        let words = || sql.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_');
+        if !words().any(|word| word == "select") || sql.contains("select *") || sql.contains(".*") {
+            return self;
+        }
+        let selected = |column: &String| words().any(|word| word == column);
+        let (columns, values) = self.columns.into_iter().zip(self.values).filter(|(name, _)| selected(name)).unzip();
+        (self.columns, self.values) = (columns, values);
+        self
+    }
+
     /// Native metadata and values must be paired and have unambiguous ASCII-insensitive names.
     pub fn from_native(mut columns: Vec<String>, values: Vec<Value>) -> Result<Self> {
         columns.iter_mut().for_each(|column| column.make_ascii_lowercase());

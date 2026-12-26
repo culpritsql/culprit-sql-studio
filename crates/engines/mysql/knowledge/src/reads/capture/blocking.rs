@@ -239,9 +239,9 @@ async fn observe<R: QueryRead>(
     let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
     let context_sql = participants::statement_bytes(budget, selection.ids.len());
-    let first = participants::selected(reader, meta, &selection.ids, context_sql, grammar).await?;
+    let first = participants::selected(reader, meta, &selection.ids, &root.at, context_sql, grammar).await?;
     let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, metadata_locks).await?;
-    let end = participants::selected(reader, meta, &selection.ids, context_sql, grammar).await?;
+    let end = participants::selected(reader, meta, &selection.ids, &first.at, context_sql, grammar).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);

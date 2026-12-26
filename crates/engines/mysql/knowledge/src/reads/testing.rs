@@ -67,7 +67,8 @@ impl QueryRead for Read {
         if self.change_generation_after == Some(self.queries.len()) {
             self.generation = self.generation.map(|generation| generation + 1);
         }
-        self.replies.pop_front().expect("unexpected source SQL")
+        let rows = self.replies.pop_front().expect("unexpected source SQL")?;
+        Ok(rows.into_iter().map(|row| row.selected_by(sql)).collect())
     }
     async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
         self.charge(if self.native_phases { 2 } else { 1 })?;

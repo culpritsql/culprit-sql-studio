@@ -1,6 +1,7 @@
 //! Pair exact native edges with both selected native session points. What an owner runs or ran last is context: any
 //! statement of its transaction can have taken the lock.
 use super::*;
+use crate::metadata_locks::MysqlMetadataLockPoint;
 use crate::reads::native::locks::selected::{self, Edge, Family};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::activity::{ActivityBlockingStatus, ActivityWaitOwner};
@@ -58,6 +59,17 @@ pub(super) async fn read<R: QueryRead>(
         }
     }
     Ok(roster)
+}
+/// The wait that the question is about. If the request already has its lock, the server says what it does instead.
+pub(super) fn wait_of(waiter: &mut MysqlActivityPoint) -> &mut ActivityWait<MysqlMetadataLockPoint> {
+    waiter.wait.get_or_insert_with(|| ActivityWait {
+        class: None,
+        native_type: Some(waiter.state.clone()),
+        elapsed_ms: None,
+        owners: vec![],
+        resources: None,
+        identified_resources: vec![],
+    })
 }
 pub(super) fn correlate(
     root: participants::Frame,
@@ -149,15 +161,7 @@ pub(super) fn correlate(
     if !owners.is_empty() {
         waiter.waiting_on_lock = Some(true);
     }
-    let state = waiter.state.clone();
-    let wait = waiter.wait.get_or_insert_with(|| ActivityWait {
-        class: None,
-        native_type: Some(state),
-        elapsed_ms: None,
-        owners: vec![],
-        resources: None,
-        identified_resources: vec![],
-    });
+    let wait = wait_of(&mut waiter);
     wait.owners = owners;
     wait.resources = Some(resources);
     wait.identified_resources = identified;

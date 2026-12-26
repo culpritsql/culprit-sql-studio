@@ -134,7 +134,7 @@ impl QueryRead for Session {
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, _: usize) -> Result<Vec<Rec>> {
         self.sent.push(sql.into());
-        self.answer(sql, &parameters)
+        Ok(self.answer(sql, &parameters)?.into_iter().map(|row| row.selected_by(sql)).collect())
     }
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         unreachable!("a declared read never explains an application statement")

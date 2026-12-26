@@ -301,6 +301,96 @@ async fn a_row_that_nobody_holds_anymore_leaves_the_wait_of_the_poll_and_no_owne
     assert!(waiter.waiting_on_lock.is_none() && waiter.wait.as_ref().is_none_or(|wait| wait.owners.is_empty()));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+/// What the session that waited does when somebody looks at it, in the order in which it can go on.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Victim {
+    Waits,
+    /// It has the lock, and its statement goes on.
+    Works,
+    RunsTheNext,
+    Idle,
+    Gone,
+}
+#[cfg(test)]
+impl Victim {
+    /// Every way in which a wait can end before, between and after the looks at it.
+    pub(super) fn courses() -> Vec<[Self; 3]> {
+        let all = [Self::Waits, Self::Works, Self::RunsTheNext, Self::Idle, Self::Gone];
+        let from = |first: usize| (first..all.len()).map(move |next| (next, all[next]));
+        from(0)
+            .flat_map(|(at, root)| from(at).map(move |(at, first)| (at, [root, first])))
+            .flat_map(|(at, [root, first])| from(at).map(move |(_, last)| [root, first, last]))
+            .collect()
+    }
+    pub(super) fn state(self) -> BlockingRequestState {
+        match self {
+            Self::Waits | Self::Works => BlockingRequestState::SameStatement,
+            Self::RunsTheNext | Self::Idle => BlockingRequestState::Changed,
+            Self::Gone => BlockingRequestState::Missing,
+        }
+    }
+    pub(super) fn row(self, at: &str) -> Option<Rec> {
+        let works = [("state", "altering table".into()), ("seconds", 0u64.into())];
+        let row = waiter(at, true);
+        match self {
+            Self::Waits => Some(row),
+            Self::Works => Some(row.with_fields(&works)),
+            Self::RunsTheNext => Some(row.with_fields(&works).with_fields(&[("event_id", 4u64.into())])),
+            Self::Idle => Some(row.with_fields(&[
+                ("command", "Sleep".into()),
+                ("state", "".into()),
+                ("end_event_id", 3u64.into()),
+            ])),
+            Self::Gone => None,
+        }
+    }
+    /// A wait that is over by the time of the question leaves nobody. Later, what was seen of it stays.
+    pub(super) fn assert_answer([root, first, last]: [Self; 3], answer: &BlockingCapture) {
+        let course = [root, first, last];
+        let rows = &answer.frame.rows;
+        assert!(rows.iter().all(MysqlActivityPoint::is_valid), "{course:?}");
+        if root.state() == BlockingRequestState::SameStatement {
+            assert_eq!(answer.outcome.membership, FocusedRequestMembership::Observed, "{course:?}");
+            assert_eq!(answer.request_end, last.state(), "{course:?}");
+            assert_eq!(rows[0].key.session.id, "1", "{course:?}");
+            assert_eq!(answer.closure.status.is_limited(), course != [Self::Waits; 3], "{course:?}");
+        } else {
+            let binding = match root.state() {
+                BlockingRequestState::Missing => FocusedRequestBinding::ParticipantMissing,
+                _ => FocusedRequestBinding::ParticipantChanged,
+            };
+            assert_eq!((answer.outcome.binding, rows.len()), (binding, 0), "{course:?}");
+            assert_eq!(answer.outcome.membership, FocusedRequestMembership::NotObserved, "{course:?}");
+        }
+    }
+}
+#[cfg(test)]
+#[tokio::test]
+async fn a_wait_that_ends_at_any_moment_of_the_question_is_an_answer_and_no_failure() {
+    let [root_at, first_at, last_at] =
+        ["2020-01-01T06:00:01.100000Z", "2020-01-01T06:00:01.200000Z", "2020-01-01T06:00:01.300000Z"];
+    for course @ [root, first, last] in Victim::courses() {
+        let request = request().await;
+        let mut reader = reader(&request);
+        reader.io.replies[5] = Ok(root.row(root_at).into_iter().collect());
+        let is_blocked = first == Victim::Waits;
+        for (edges, sessions, victim, at) in [(7, 8, first, first_at), (10, 11, last, last_at)] {
+            if victim != Victim::Waits {
+                reader.io.replies[edges] = Ok(vec![]);
+            }
+            let holder = is_blocked.then(|| holder(at, 102));
+            reader.io.replies[sessions] = Ok(victim.row(at).into_iter().chain(holder).collect());
+        }
+        if root.state() != BlockingRequestState::SameStatement {
+            reader.io.replies.drain(6..12);
+        }
+        let answer = observe_blocking(&mut reader).await.unwrap_or_else(|error| panic!("{course:?}: {error:?}"));
+        Victim::assert_answer(course, &answer);
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
 #[cfg(test)]
 #[tokio::test]
 async fn an_owner_that_works_keeps_its_statement_only_while_it_runs_the_same_one() {

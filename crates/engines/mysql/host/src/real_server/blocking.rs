@@ -81,6 +81,16 @@ async fn incomplete_or_changed_native_tickets_never_create_a_retained_metadata_c
     }
 }
 
+#[tokio::test]
+async fn a_wait_that_was_over_before_the_question_is_a_complete_answer_without_anybody() {
+    for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
+        for over in ["idle", "gone"] {
+            let captured = retained_blocking(version, Some(over)).await;
+            assert!(captured.records.is_empty(), "{version} {over}");
+        }
+    }
+}
+
 fn actor_rows(records: &[TelemetryRecord]) -> Vec<ActivityFrameRow<'_>> {
     records
         .iter()
