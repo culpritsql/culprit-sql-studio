@@ -35,7 +35,7 @@ use culprit_protocol::{
     StateSnapshotDescription, TelemetryStream, collector_fleet::UNKNOWN_RUN_MS, source_observation::SourceObservation,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
     net::SocketAddr,
     ops::Range,
     path::PathBuf,
@@ -814,15 +814,19 @@ pub(super) async fn diagnoses_by_sample(local: &OpenAdapters<Workspace>) -> BTre
         let Some(sample) = settled_diagnostic_parent(&range.source) else { continue };
         let sample = sample.capture.observation_id.clone();
         let changed = revisions(local, &range).await;
-        if diagnoses.contains_key(&sample) {
-            assert!(!changed.is_empty(), "{sample} was analyzed twice");
-            for told in &changed {
-                let before = &known[&told.episode.id];
-                assert_eq!(told.episode.last_seen_at, before.episode.last_seen_at, "{sample} was analyzed twice");
-                assert_ne!(questions(told), questions(before), "{sample} was analyzed twice");
+        match diagnoses.entry(sample) {
+            Entry::Vacant(first) => {
+                first.insert(range);
             }
-        } else {
-            diagnoses.insert(sample, range);
+            Entry::Occupied(again) => {
+                let sample = again.key();
+                assert!(!changed.is_empty(), "{sample} was analyzed twice");
+                for told in &changed {
+                    let before = &known[&told.episode.id];
+                    assert_eq!(told.episode.last_seen_at, before.episode.last_seen_at, "{sample} was analyzed twice");
+                    assert_ne!(questions(told), questions(before), "{sample} was analyzed twice");
+                }
+            }
         }
         known.extend(changed.into_iter().map(|told| (told.episode.id.clone(), told)));
     }

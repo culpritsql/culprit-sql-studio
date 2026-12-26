@@ -202,7 +202,7 @@ async fn foreign_payload_location_offsets_and_nonprogress_continuations_are_refu
                 cursor.location = "/record/data/../../private-file".into();
             }
             2 => {
-                cursor.payload_sha256 = digest(b"foreign payload").into();
+                cursor.payload_sha256 = digest(b"foreign payload");
             }
             _ => {
                 cursor.previous_character = Some(u32::MAX - 128);
