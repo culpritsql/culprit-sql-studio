@@ -57,11 +57,13 @@ pub struct DerivedFindingEvaluations {
 }
 impl DerivedFindingEvaluations {
     /// The checks that could have found something in at least one of the assessed inputs: when they don't list a
-    /// finding, it wasn't there. Every other check doesn't say so, and neither does one whose finding wasn't saved.
+    /// finding, it wasn't there. Every other check doesn't say so, and neither does one that found more than it lists or
+    /// whose finding wasn't saved.
     pub fn conclusive_checks(&self, left_out: Option<&DerivedLeftOut>) -> BTreeSet<String> {
         let was_saved = |check: &str| left_out.is_none_or(|left_out| !left_out.findings.contains_key(check));
+        let lists_all = |id: &str| self.checks.iter().all(|check| check.check != id || check.unlisted == 0);
         let conclusive = self.checks.iter().filter(|check| check.status.shows_absence(check.reason.is_some()));
-        conclusive.map(|check| check.check.clone()).filter(|check| was_saved(check)).collect()
+        conclusive.map(|check| check.check.clone()).filter(|check| was_saved(check) && lists_all(check)).collect()
     }
 
     pub fn is_valid_for(&self, inputs: &[DerivedInputReference]) -> bool {
@@ -143,6 +145,10 @@ mod tests {
         ];
         let evaluations = DerivedFindingEvaluations { checks, ..Default::default() };
         assert!(evaluations.conclusive_checks(None).iter().eq(["clean", "foreign", "found", "twice"]));
+        // One of its inputs has more cases than the check lists, and one of those may be the finding that is missing.
+        let mut cut_short = evaluations.clone();
+        cut_short.checks[6].unlisted = 3;
+        assert!(cut_short.conclusive_checks(None).iter().eq(["clean", "foreign", "found"]));
         // One of its findings had no room, so nobody may take a finding that isn't there for a solved one.
         let left_out = DerivedLeftOut::new(1, ["found"]);
         assert!(evaluations.conclusive_checks(left_out.as_ref()).iter().eq(["clean", "foreign", "twice"]));
