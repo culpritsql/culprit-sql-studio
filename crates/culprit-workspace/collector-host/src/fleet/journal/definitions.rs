@@ -1,6 +1,6 @@
 //! Queue changes and the corresponding schedule checkpoint share a transaction.
 //! No blocking SQLite state escapes the journal's exclusive worker.
-mod cache;
+pub(super) mod cache;
 use super::{
     Files, MAX_CHECKPOINT_BYTES, ScheduleDomain, ScheduleJournal, encode_state, state_failed, write_checkpoint,
 };

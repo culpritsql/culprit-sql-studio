@@ -18,6 +18,7 @@ mod definitions;
 mod gaps;
 mod investigations;
 mod scheduler;
+mod statements;
 pub use assignment::saved_inventory;
 pub use changes::accept_database;
 pub use gaps::recorded_gaps;
