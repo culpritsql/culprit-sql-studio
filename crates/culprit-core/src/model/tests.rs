@@ -73,7 +73,7 @@ fn a_finished_live_read_names_who_has_the_memory_that_others_wait_for() {
     let [shortage] = &live.finished.shortages[..] else { panic!("{:?} {:?}", live.finished.shortages, live.notes) };
     assert_eq!((shortage.waited_for, shortage.waiters), (culprit_protocol::ActivityWaitClass::ExecutionGrant, 1));
     assert!(shortage.case.headline.as_ref().unwrap().text().contains(HAS_MEMORY), "{:?}", shortage.case.headline);
-    assert_eq!(live.notes, [], "nothing went wrong");
+    assert!(live.notes.is_empty(), "nothing went wrong: {:?}", live.notes);
 
     let mut served = read.clone();
     served.observations[1].wait = None;
