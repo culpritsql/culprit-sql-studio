@@ -114,6 +114,10 @@ the window the page leaves out. If a read reaches its limit, the page has what w
 on, pass `next` and `request.as_of` of the JSON output to `--cursor` and `--as-of`. Culprit says that nothing was found
 only if every analysis of the window has fully arrived.
 
+After an update, the new rules analyze again what the collector still has, so two versions can have judged the same
+read. For each check, the answer of this installation's rules counts then. A finding that only the older rules made is
+gone if the new ones judged its check, and it stays if they couldn't. A case that both found counts as one reading.
+
 To see what may cause trouble later, ask for several days:
 
 ```sh

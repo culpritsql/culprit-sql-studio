@@ -2,14 +2,14 @@
 //! the product's read sees the order that the stores have in their own language.
 use crate::analytical::{
     evidence::{PublishedResourceContent, PublishedResourceQuery},
-    ranked_answers::{OPEN_WITHOUT_NEWS_DAYS, Reading, worst_first},
+    ranked_answers::{AnalysisRank, Basis, JudgedAnalysis, OPEN_WITHOUT_NEWS_DAYS, Reading, worst_first},
     read_store::AnalyticalReadPage,
 };
 use chrono::{DateTime, Utc};
 use culprit_model::{UtcInstant, derived_diagnosis::DerivedAttributionStatus, finding::Confidence, parse_utc_instant};
 use culprit_protocol::{
     DiagnosticLifecycle, TelemetryStream, batch_id,
-    derived_diagnosis::{DerivedAnswerKind, RankedAnswer},
+    derived_diagnosis::{DerivedAnswerKind, DerivedDiagnosisDescription, RankedAnswer},
     is_in_window,
 };
 use serde_json::{Map, Value, json};
@@ -44,46 +44,53 @@ pub fn window_analyses(
         .iter()
         .filter(|values| PublishedResourceContent::DerivedDiagnosis.accepts_publication(values))
         .map(|values| {
-            (*values, DERIVED.map(|stream| rows(&batch_id(text(values, "ObservationId"), stream).unwrap(), stream)))
+            let description = values["SourceDescription"]["observation"]["data"].clone();
+            let description: DerivedDiagnosisDescription = serde_json::from_value(description).unwrap();
+            let rows = DERIVED.map(|stream| rows(&batch_id(text(values, "ObservationId"), stream).unwrap(), stream));
+            (*values, description, rows)
         })
         .collect();
-    // Of several analyses of one revision the newest counts.
+    // This warehouse doesn't know which rules are those of the reader, so the newest analysis counts.
+    let judged: Vec<_> =
+        analyses.iter().map(|(_, description, _)| JudgedAnalysis::of(description, false).unwrap()).collect();
+    let mut deliveries = BTreeMap::<&str, (AnalysisRank<'_>, Reverse<&str>)>::new();
     let mut revisions = BTreeMap::new();
     let mut findings = vec![];
-    for (values, [incidents, found, _]) in &analyses {
-        let range = text(values, "RangeId");
+    for ((values, _, [incidents, found, _]), analysis) in analyses.iter().zip(&judged) {
+        let place = (analysis.rank, Reverse(text(values, "RangeId")));
+        let delivery = deliveries.entry(analysis.rank.id).or_insert(place);
+        *delivery = (*delivery).max(place);
+        // Of several analyses of one revision only the first counts.
         for row in incidents {
-            let recorded = (time(row, "RecordedAt"), text(row, "AnalysisId"), Reverse(range));
-            let newest = revisions.entry((text(row, "CaseId"), row["Revision"].to_string())).or_insert((recorded, row));
-            if newest.0 < recorded {
-                *newest = (recorded, row);
+            let first = revisions.entry((text(row, "CaseId"), row["Revision"].to_string())).or_insert((place, row));
+            if first.0 < place {
+                *first = (place, row);
             }
         }
-        findings.extend(found.iter().map(|row| finding(range, row)));
+        findings.extend(found.iter().map(finding));
     }
-    let incidents = revisions.into_values().map(|((.., Reverse(range)), row)| incident(range, row));
-    let ranked = worst_first(incidents.chain(findings), window).unwrap();
+    let incidents = revisions.into_values().map(|(_, row)| incident(row));
+    let ranked = worst_first(judged, incidents.chain(findings), window).unwrap();
     let mut held = BTreeMap::<&str, (usize, Vec<String>)>::new();
     for (rank, case) in ranked.worst.iter().enumerate() {
         let kind = serde_json::to_value(case.kind).unwrap();
         let (from, until) = (case.seen_from.canonical(), case.seen_until.canonical());
         let case_text = json!([kind, case.case_id, from, until, case.readings.to_string()]).to_string();
-        held.entry(&case.analysis_id).or_insert((rank, vec![])).1.push(case_text);
+        let (_, Reverse(range)) = deliveries[case.analysis_id.as_str()];
+        held.entry(range).or_insert((rank, vec![])).1.push(case_text);
     }
 
     let (mut listed, mut analyzed, mut unread) = (vec![], 0, 0);
-    for (values, rows) in &analyses {
+    for (values, description, rows) in &analyses {
         let range = text(values, "RangeId");
-        let description = &values["SourceDescription"]["observation"]["data"];
-        let inputs = description["inputs"].as_array().unwrap();
-        let read = |id: &&str| inputs.iter().any(|input| input["capture"]["capture"]["observation_id"] == **id);
+        let read = |id: &&str| description.inputs.iter().any(|input| input.capture.capture.observation_id == **id);
         let has_looked = time(values, "CollectedUntil").is_some_and(|collected| collected >= from)
             && (touches(values, "Observed", |start, end| is_in_window([&start, &end], [&from, &until]))
                 .unwrap_or(true)
                 || histories.iter().any(read));
-        let announced =
-            ["incidents", "findings", "changes"].map(|count| description["counts"][count].as_u64().unwrap());
-        let (announced, stored) = (announced.iter().sum::<u64>(), rows.iter().map(Vec::len).sum::<usize>() as u64);
+        let counts = description.counts;
+        let announced = [counts.incidents, counts.findings, counts.changes].map(u64::from).iter().sum::<u64>();
+        let stored = rows.iter().map(Vec::len).sum::<usize>() as u64;
         analyzed += u32::from(has_looked);
         let seen = time(values, "ObservedUntil");
         // One that doesn't say what time it looked at may have looked at this one.
@@ -117,29 +124,29 @@ pub fn window_analyses(
     AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows }
 }
 
-fn incident(range: &str, row: &Values) -> Reading {
+fn incident(row: &Values) -> Reading {
     let lifecycle: DiagnosticLifecycle = serde_json::from_value(row["Lifecycle"].clone()).unwrap();
     let seen = ["NativeFirstSeenAt", "NativeLastSeenAt"].map(|column| text(row, column));
     let revision = serde_json::from_value(row["Revision"].clone()).unwrap();
     Reading {
-        revision: Some(revision),
-        answer: answer(DerivedAnswerKind::Incident, range, row, seen, !lifecycle.has_ended()),
+        basis: Basis::Revision(revision),
+        answer: answer(DerivedAnswerKind::Incident, row, seen, !lifecycle.has_ended()),
     }
 }
 
-fn finding(range: &str, row: &Values) -> Reading {
+fn finding(row: &Values) -> Reading {
     let seen = ["OriginalObservedFrom", "OriginalObservedUntil"].map(|column| text(row, column));
     let is_open = row["Inactive"] != json!(true);
-    Reading { revision: None, answer: answer(DerivedAnswerKind::Finding, range, row, seen, is_open) }
+    let basis = Basis::Check(text(row, "CheckId").into());
+    Reading { basis, answer: answer(DerivedAnswerKind::Finding, row, seen, is_open) }
 }
 
-/// Names the analysis by its range, because the list is one of ranges.
-fn answer(kind: DerivedAnswerKind, range: &str, row: &Values, seen: [&str; 2], is_open: bool) -> RankedAnswer {
+fn answer(kind: DerivedAnswerKind, row: &Values, seen: [&str; 2], is_open: bool) -> RankedAnswer {
     let [seen_from, seen_until] = seen.map(|at| UtcInstant::parse(at).unwrap());
     RankedAnswer {
         kind,
         case_id: text(row, "CaseId").into(),
-        analysis_id: range.into(),
+        analysis_id: text(row, "AnalysisId").into(),
         title: String::new(),
         headline: None,
         statement: None,

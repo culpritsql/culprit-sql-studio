@@ -1,6 +1,6 @@
 //! Bind retained native findings and publisher output to the portable archive reader.
 use crate::{DerivedChange, DerivedFinding, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding};
-use culprit_evidence::analytical::ranked_answers::Reading;
+use culprit_evidence::analytical::ranked_answers::{Basis, Reading};
 use culprit_evidence::reader_contract::archive::{AnalysisContext, PublishedAnswers, WindowArtifactChoice};
 use culprit_model::{EngineId, Result, UtcInstant, error_detail::DeliveryProblem};
 use culprit_protocol::{
@@ -77,7 +77,10 @@ impl PublishedAnswers for WindowPublishedAnalysis {
         let seen = [instant(observed_from)?, instant(observed_until)?];
         let readings = self.findings.iter();
         Ok(readings
-            .map(|row| Reading { revision: None, answer: row.finding.ranked(analysis_id, seen.clone()) })
+            .map(|row| Reading {
+                basis: Basis::Check(row.finding.finding.check.as_str().into()),
+                answer: row.finding.ranked(analysis_id, seen.clone()),
+            })
             .collect())
     }
     fn artifacts<'a>(&'a self, choices: &mut Vec<WindowArtifactChoice<'a>>) {

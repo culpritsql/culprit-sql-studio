@@ -8,7 +8,7 @@ use super::{
 };
 use crate::replay::{resources::SelectedPublications, session::metadata_reference};
 use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceClock, PublishedResourceContent};
-use culprit_evidence::analytical::ranked_answers::{CountedCase, of_the_window};
+use culprit_evidence::analytical::ranked_answers::{CountedCase, CountedPage};
 use culprit_evidence::{original_projection::references::from_capture as reference, reader_contract};
 use culprit_model::serialization::JsonSizeError;
 use culprit_protocol::{WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS};
@@ -106,8 +106,8 @@ pub(in crate::replay) struct SelectedWindow<'a, D: ArchiveDomain> {
     next: Option<PublishedResourceCursor>,
     /// The cases of the whole window as the warehouse counts them, if the view lists them.
     counted: Option<CountedWindow>,
-    /// Those that this page answers, and how many the pages before it have.
-    cases: Vec<CountedCase>,
+    /// Those that this page answers, each with its analysis, and how many the pages before it have.
+    answered: Vec<(String, CountedCase)>,
     cases_before: u32,
     originals: Vec<WindowOriginal<D::Collection>>,
     superseded: Vec<culprit_protocol::CollectedWindowSupersession>,
@@ -132,13 +132,13 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
         WarehouseWindowView::CompatibleWorkload => Some(PublishedResourceContent::All),
         WarehouseWindowView::QueryHistory => Some(PublishedResourceContent::QueryHistory),
     };
-    let (mut superseded, mut counted, mut cases, mut cases_before) = (Vec::new(), None, Vec::new(), 0);
+    let (mut superseded, mut counted, mut cases_before) = (Vec::new(), None, 0);
     let page = if let Some(content) = workload {
         let complete = selection::discover(&mut assembly, request, content, &mut gaps).await?;
         superseded = selection::select_history_revisions(&mut assembly, request)?;
         let originals = selection::read_originals(&mut assembly, request, &mut gaps).await?;
         let published = published::read_all(&mut assembly, request, &mut gaps).await?;
-        ReadPage { published, originals, included: 0, next: None, complete }
+        ReadPage { published, originals, answered: vec![], next: None, complete }
     } else {
         let listing = match request.view {
             WarehouseWindowView::EarlyWarnings => selection::warnings(&mut assembly, request, &mut gaps).await?,
@@ -147,10 +147,9 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
         let page = published::read_page(&mut assembly, request, &listing, &mut gaps).await?;
         counted = listing.counted;
         cases_before = listing.analyses.first().map_or(0, |first| first.cases_before);
-        cases = listing.analyses.into_iter().take(page.included).flat_map(|listed| listed.cases).collect();
         page
     };
-    let ReadPage { published, originals, next, complete, .. } = page;
+    let ReadPage { published, originals, answered, next, complete } = page;
     let incident_request = IncidentRequest {
         database: request.resource.database.clone(),
         from: request.window.from.clone(),
@@ -176,7 +175,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
         discovery_complete: complete && next.is_none(),
         next,
         counted,
-        cases,
+        answered,
         cases_before,
         originals,
         superseded,
@@ -252,9 +251,9 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
         published::place(&self.assembly, &mut self.published, &mut self.gaps, &self.request.window)?;
         let incidents = self.assembly.report(&self.incident_request, self.relationships)?;
         let window = &self.request.window;
-        let mut answers = reader_contract::archive::answers(incidents.incidents.iter(), &self.published, window)?;
+        let page = self.counted.map(|counted| CountedPage { cases: counted.cases, answered: &self.answered });
+        let answers = reader_contract::archive::answers::<D>(&incidents, &self.published, window, page)?;
         if let Some(counted) = self.counted {
-            answers = of_the_window(answers, counted.cases, &self.cases);
             let told = self.cases_before.saturating_add(u32::try_from(answers.worst.len()).unwrap_or(u32::MAX));
             match counted.cases.checked_sub(told).filter(|cases| *cases > 0) {
                 Some(cases) => self.gaps.push(WarehouseWindowGap::MoreCases { cases }),

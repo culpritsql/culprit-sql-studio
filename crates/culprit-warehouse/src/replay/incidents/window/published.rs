@@ -28,8 +28,8 @@ use placement::ObservationTimes;
 pub(super) struct ReadPage<D: ArchiveDomain> {
     pub(super) published: Vec<D::Publication>,
     pub(super) originals: Vec<WindowOriginal<D::Collection>>,
-    /// How many of the listed ones it got to.
-    pub(super) included: usize,
+    /// The cases of the listed ones that it got to, each with the ID of the analysis.
+    pub(super) answered: Vec<(String, CountedCase)>,
     pub(super) next: Option<PublishedResourceCursor>,
     /// Every capture that the list names was there, and nothing was left for want of room.
     pub(super) complete: bool,
@@ -43,7 +43,7 @@ pub(super) async fn read_page<D: ArchiveDomain>(
     listing: &Listing,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<ReadPage<D>> {
-    let (mut published, mut originals) = (Published::default(), Vec::new());
+    let (mut published, mut originals, mut answered) = (Published::default(), Vec::new(), Vec::new());
     let (mut included, mut complete, mut is_cut) = (0, listing.complete, false);
     for listed in &listing.analyses {
         if included > 0 && assembly.session.is_nearly_spent() {
@@ -75,6 +75,8 @@ pub(super) async fn read_page<D: ArchiveDomain>(
                     break;
                 }
                 originals.push(original);
+                let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
+                answered.extend(listed.cases.iter().map(|case| (description.analysis_id.clone(), case.clone())));
             }
         }
         included += 1;
@@ -89,7 +91,7 @@ pub(super) async fn read_page<D: ArchiveDomain>(
     Ok(ReadPage {
         published: published.output,
         originals,
-        included,
+        answered,
         next: listing.next(included),
         complete: complete && !is_cut,
     })

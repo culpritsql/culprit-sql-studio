@@ -3,7 +3,7 @@
 use crate::analytical::{
     evidence::EvidenceCapture,
     publication::PublishedSource,
-    ranked_answers::{Reading, worst_first},
+    ranked_answers::{Basis, CountedPage, JudgedAnalysis, Reading, of_the_window, worst_first},
 };
 use culprit_model::{
     Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
@@ -65,17 +65,26 @@ fn sql_sha256(sql: &DefinitionPayload) -> Option<&str> {
     }
 }
 
-/// What is wrong in this window, the worst first. Every view shows this list and none makes its own.
-pub fn answers<'a, I: ArchivedIncident + 'a, P: PublishedAnswers>(
-    incidents: impl Iterator<Item = &'a I>,
-    published: &[P],
+/// What is wrong in this window, the worst first. Every view shows this list and none makes its own. Without a `page` this is
+/// everything that the window has.
+pub fn answers<D: ArchiveDomain>(
+    incidents: &IncidentReport<D>,
+    published: &[D::Publication],
     window: &PublishedResourceWindow,
+    page: Option<CountedPage<'_>>,
 ) -> Result<RankedAnswers> {
-    let mut readings: Vec<_> = incidents.map(ArchivedIncident::reading).collect();
+    let mut readings: Vec<_> = incidents.incidents.iter().map(ArchivedIncident::reading).collect();
     for analysis in published {
         readings.extend(analysis.readings()?);
     }
-    worst_first(readings, window)
+    let described = incidents.analyses.iter().map(|analysis| &analysis.description);
+    let described = described.chain(published.iter().map(PublishedAnswers::description));
+    let analyses = described.map(|description| JudgedAnalysis::of(description, D::by_current_rules(description)));
+    let analyses = analyses.collect::<Result<Vec<_>>>()?;
+    match page {
+        Some(page) => of_the_window(analyses, readings, window, page),
+        None => worst_first(analyses, readings, window),
+    }
 }
 
 /// Keep presentation order identical when the selected rows are reopened for a detail read.
@@ -112,7 +121,7 @@ pub trait ArchivedIncident: Clone + PartialEq + Serialize + EngineOwners<EngineI
 
 impl ArchivedIncident for DerivedIncident {
     fn reading(&self) -> Reading {
-        Reading { revision: Some(self.entry.revision), answer: self.ranked() }
+        Reading { basis: Basis::Revision(self.entry.revision), answer: self.ranked() }
     }
     fn analysis_id(&self) -> &str {
         &self.analysis_id

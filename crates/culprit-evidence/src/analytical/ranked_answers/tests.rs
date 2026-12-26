@@ -1,4 +1,7 @@
-use super::{CountedCase, MOST_ANSWERS, NEWEST_FIRST, Reading, WORST_FIRST, is_newer, of_the_window, worst_first};
+use super::{
+    AnalysisRank, Basis, CountedCase, CountedPage, JudgedAnalysis, JudgedRead, MOST_ANSWERS, NEWEST_FIRST, Reading,
+    WORST_FIRST, newest, of_the_window, worst_first,
+};
 use culprit_model::{Counter, UtcInstant, derived_diagnosis::DerivedAttributionStatus, finding::Confidence};
 use culprit_protocol::{
     EpisodeRevision, PublishedResourceWindow,
@@ -6,14 +9,17 @@ use culprit_protocol::{
 };
 use std::cmp::Ordering;
 
-fn at(minute: u32) -> UtcInstant {
+pub(super) fn at(minute: u32) -> UtcInstant {
     UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap()
 }
 
 /// Of the analysis with the same number as the minute until which it looked.
-fn reading(kind: Kind, case_id: &str, score: f64, seen: [u32; 2]) -> Reading {
+pub(super) fn reading(kind: Kind, case_id: &str, score: f64, seen: [u32; 2]) -> Reading {
     Reading {
-        revision: (kind == Kind::Incident).then_some(EpisodeRevision::FIRST),
+        basis: match kind {
+            Kind::Incident => Basis::Revision(EpisodeRevision::FIRST),
+            Kind::Finding => Basis::Check("check".into()),
+        },
         answer: RankedAnswer {
             kind,
             case_id: case_id.into(),
@@ -34,12 +40,28 @@ fn reading(kind: Kind, case_id: &str, score: f64, seen: [u32; 2]) -> Reading {
 }
 
 /// From minute 10 to minute 30.
-fn listed(readings: impl IntoIterator<Item = Reading>) -> RankedAnswers {
-    let window = PublishedResourceWindow { from: at(10).canonical(), until: at(30).canonical() };
-    worst_first(readings, &window).unwrap()
+pub(super) fn window() -> PublishedResourceWindow {
+    PublishedResourceWindow { from: at(10).canonical(), until: at(30).canonical() }
 }
 
-fn ids(listed: &RankedAnswers) -> Vec<&str> {
+/// Each of a read of its own, so that no analysis says anything about another one's findings.
+fn unrelated(readings: &[Reading]) -> impl Iterator<Item = JudgedAnalysis<'_>> {
+    readings.iter().map(|reading| {
+        let id = reading.answer.analysis_id.as_str();
+        JudgedAnalysis {
+            rank: AnalysisRank { by_current_rules: true, recorded_at: at(40).datetime(), id },
+            read: JudgedRead { source: id, until: "" },
+            conclusive_checks: ["check".to_owned()].into(),
+        }
+    })
+}
+
+fn listed(readings: impl IntoIterator<Item = Reading>) -> RankedAnswers {
+    let readings: Vec<_> = readings.into_iter().collect();
+    worst_first(unrelated(&readings), readings.clone(), &window()).unwrap()
+}
+
+pub(super) fn ids(listed: &RankedAnswers) -> Vec<&str> {
     listed.worst.iter().map(|answer| answer.case_id.as_str()).collect()
 }
 
@@ -71,7 +93,7 @@ fn by_columns(order: &str, one: &Reading, other: &Reading) -> Ordering {
             "SeenUntil" | "EndedAt" => left.seen_until.cmp(&right.seen_until),
             "Kind" => kind(one).cmp(&kind(other)),
             "CaseId" => left.case_id.cmp(&right.case_id),
-            "Revision" => one.revision.cmp(&other.revision),
+            "Revision" => one.revision().cmp(&other.revision()),
             "RangeId" | "RowOrdinal" => Ordering::Equal,
             _ => panic!("no answer has {column}"),
         };
@@ -104,7 +126,7 @@ fn the_stores_sort_answers_as_every_other_list_does() {
     assert!(about_one.iter().all(|reading| reading.answer.case_id == "a"));
     for revision in [1, 2] {
         about_one.extend(readings[6..9].iter().cloned().map(|reading| Reading {
-            revision: Some(EpisodeRevision::try_from(Counter::new(revision)).unwrap()),
+            basis: Basis::Revision(EpisodeRevision::try_from(Counter::new(revision)).unwrap()),
             ..reading
         }));
     }
@@ -113,7 +135,7 @@ fn the_stores_sort_answers_as_every_other_list_does() {
         for one in case {
             for other in case {
                 let is_first = by_columns(NEWEST_FIRST, one, other).is_lt();
-                assert_eq!(is_first, is_newer(one, other), "{one:?} {other:?}");
+                assert_eq!(is_first, newest(one, other).is_gt(), "{one:?} {other:?}");
             }
         }
     }
@@ -122,7 +144,7 @@ fn the_stores_sort_answers_as_every_other_list_does() {
 #[test]
 fn a_case_is_listed_once_with_its_last_answer_and_all_the_time_it_was_seen() {
     let mut corrected = reading(Kind::Incident, "a", 20.0, [12, 18]);
-    corrected.revision = Some(EpisodeRevision::try_from(Counter::new(2)).unwrap());
+    corrected.basis = Basis::Revision(EpisodeRevision::try_from(Counter::new(2)).unwrap());
     let first = reading(Kind::Incident, "a", 90.0, [11, 14]);
     for found in [[first.clone(), corrected.clone()], [corrected, first]] {
         let listed = listed(found);
@@ -189,28 +211,32 @@ fn a_long_list_ends_and_says_how_many_there_are() {
 
 #[test]
 fn a_page_of_a_window_has_the_cases_that_nobody_answers_newer_and_the_times_of_all_analyses() {
-    let read = || {
-        listed([
-            reading(Kind::Finding, "answered-here", 40.0, [20, 21]),
-            reading(Kind::Finding, "answered-later", 90.0, [20, 21]),
-            reading(Kind::Incident, "answered-here", 10.0, [20, 21]),
-        ])
+    let read = [
+        reading(Kind::Finding, "answered-here", 40.0, [20, 21]),
+        reading(Kind::Finding, "answered-later", 90.0, [20, 21]),
+        reading(Kind::Incident, "answered-here", 10.0, [20, 21]),
+    ];
+    let page = |answered: &[(&str, Kind)]| {
+        let answered = answered.iter().map(|(analysis, kind)| {
+            let case_id = "answered-here".to_owned();
+            let case = CountedCase { kind: *kind, case_id, seen_from: at(11), seen_until: at(29), readings: 7 };
+            ((*analysis).to_owned(), case)
+        });
+        let answered: Vec<_> = answered.collect();
+        of_the_window(unrelated(&read), read.clone(), &window(), CountedPage { cases: 9, answered: &answered }).unwrap()
     };
-    let counted = |kind| CountedCase {
-        kind,
-        case_id: "answered-here".into(),
-        seen_from: at(11),
-        seen_until: at(29),
-        readings: 7,
-    };
-    let page = of_the_window(read(), 9, &[counted(Kind::Finding)]);
-    assert_eq!((page.cases, ids(&page)), (9, vec!["answered-here"]), "the total counts the other pages too");
-    let [case] = &page.worst[..] else { panic!("one case") };
+    let one = page(&[("analysis-21", Kind::Finding)]);
+    assert_eq!((one.cases, ids(&one)), (9, vec!["answered-here"]), "the total counts the other pages too");
+    let [case] = &one.worst[..] else { panic!("one case") };
     assert_eq!((case.kind, case.readings), (Kind::Finding, 7));
     assert_eq!((case.seen_from.clone(), case.seen_until.clone()), (at(11), at(29)));
 
-    let both = of_the_window(read(), 9, &[counted(Kind::Incident), counted(Kind::Finding)]);
-    assert_eq!(both.worst.iter().map(|case| case.score).collect::<Vec<_>>(), [40.0, 10.0], "the worst first");
+    let scores = |page: RankedAnswers| page.worst.iter().map(|case| case.score).collect::<Vec<_>>();
+    let both = page(&[("analysis-21", Kind::Incident), ("analysis-21", Kind::Finding)]);
+    assert_eq!(scores(both), [40.0, 10.0], "the worst first");
+    // The page has no analysis with this ID. Of an incident the reader has the revision, whoever analyzed it.
+    let elsewhere = page(&[("analysis-20", Kind::Incident), ("analysis-20", Kind::Finding)]);
+    assert_eq!(scores(elsewhere), [10.0], "what this analysis found is overruled");
 }
 
 #[test]
