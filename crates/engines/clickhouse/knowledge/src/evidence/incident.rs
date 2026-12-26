@@ -342,7 +342,7 @@ impl ClickHouseObservation {
                 earlier = MessageValue::Duration(row.earlier_ms as f64 / row.earlier_runs as f64),
                 recent = MessageValue::Duration(row.recent_ms as f64 / row.recent_runs as f64),
                 window = MessageValue::Duration(row.window().num_milliseconds() as f64),
-                runs = MessageValue::Count(row.recent_runs as f64)
+                runs = row.recent_runs
             ),
             Self::ViewEvent(row) => row.summary_message(),
             Self::Replica(row) => culprit_model::message!(
