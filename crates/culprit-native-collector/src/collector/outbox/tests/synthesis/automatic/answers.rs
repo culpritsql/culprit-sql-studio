@@ -1,8 +1,12 @@
 //! An incident that goes on after its first original was delivered and removed here.
 use super::*;
 use crate::collector::{
+    answers::{self, NewAnswer},
     delivery::recovery::stage_and_commit,
-    outbox::tests::{eviction, restored_diagnostics},
+    outbox::{
+        records::answers::{LastAnswer, charged_bytes, read},
+        tests::{eviction, restored_diagnostics},
+    },
 };
 use culprit_core::retained_synthesis::{ChecksSynthesizer, EarlierAnalyses};
 use culprit_model::{derived_diagnosis::DerivedParticipantRole, plan::DefinitionPayload};
@@ -73,6 +77,14 @@ async fn diagnose(outbox: &mut Outbox, step: &str) {
     outbox.commit_diagnostics(input, update).await.unwrap();
 }
 
+/// It takes two polls that see the update. The returned capture is the second one, the first original of the incident.
+async fn open_incident(outbox: &mut Outbox) -> CollectionManifest {
+    restored_diagnostics::earlier_poll(outbox, slow_update(), SourcePartition::Target).await;
+    let first = eviction::activity(outbox, "2020-01-01T06:00:00Z", Some(slow_update())).await;
+    diagnose(outbox, "opens").await;
+    first
+}
+
 async fn analyze_all(outbox: &Outbox, analysis: &AutomaticSynthesis) {
     loop {
         match turn(outbox, analysis).await {
@@ -104,9 +116,7 @@ async fn an_incident_keeps_its_sql_after_its_first_original_is_gone_and_the_coll
         let seen = SeenIncidents::default();
         let analysis = real_analysis(&seen);
         install(&mut outbox, &analysis).await;
-        restored_diagnostics::earlier_poll(&mut outbox, slow_update(), SourcePartition::Target).await;
-        let first = eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(slow_update())).await;
-        diagnose(&mut outbox, "opens").await;
+        let first = open_incident(&mut outbox).await;
         analyze_all(&outbox, &analysis).await;
         if !keeps_answers {
             journal_fault(&outbox, "DELETE FROM incident_answers").await;
@@ -145,5 +155,94 @@ async fn an_incident_keeps_its_sql_after_its_first_original_is_gone_and_the_coll
         } else {
             assert_eq!((sql_of(ended), ended.earlier.as_ref()), (Vec::new(), None), "nothing is invented");
         }
+    }
+}
+
+/// So many incidents of a day are too much for the room that the journal has for answers.
+const A_DAY: usize = 24;
+const AN_HOUR: usize = 20;
+
+/// Large answers of a whole day, one hour after the other. In each hour one incident begins that goes on.
+async fn a_day_of_others(outbox: &Outbox, like: &DerivedIncident) {
+    let mut large = like.clone();
+    large.verification = "a".repeat(100_000);
+    outbox
+        .files
+        .run(|| {
+            move |files| {
+                let limits = OutboxLimits::default();
+                for hour in 0..A_DAY {
+                    let at = format!("2020-01-0{}T{:02}:30:00Z", 1 + (7 + hour) / 24, (7 + hour) % 24);
+                    let of_this_hour: Vec<_> = (0..AN_HOUR).map(|n| other(&large, hour, n)).collect();
+                    files.journal.with_tx(|tx| answers::save(tx, &of_this_hour, &at, &limits))?;
+                }
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+}
+
+fn other(like: &DerivedIncident, hour: usize, n: usize) -> NewAnswer {
+    let mut incident = like.clone();
+    incident.entry.episode_id = name(hour, n);
+    NewAnswer { incident, is_open: n == 0 }
+}
+
+fn name(hour: usize, n: usize) -> String {
+    format!("other-{hour}-{n}")
+}
+
+/// The room for answers is what can fill up in a long day, and not the size of one of them.
+#[tokio::test]
+async fn a_day_of_incidents_costs_only_the_oldest_that_are_over_their_answer_and_that_is_said() {
+    for goes_on in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let (.., mut outbox) = eviction::remote_box(temp.path()).await;
+        let seen = SeenIncidents::default();
+        let analysis = real_analysis(&seen);
+        install(&mut outbox, &analysis).await;
+        open_incident(&mut outbox).await;
+        analyze_all(&outbox, &analysis).await;
+        let opened = seen.lock().unwrap()[0].0[0].clone();
+        // It is the oldest of all, whether it goes on or not.
+        journal_fault(&outbox, "UPDATE incident_answers SET saved_at=unixepoch('2020-01-01T06:00:00Z')").await;
+        if !goes_on {
+            journal_fault(&outbox, "UPDATE incident_answers SET is_open=0").await;
+        }
+        a_day_of_others(&outbox, &opened).await;
+
+        let first = opened.entry.episode_id.clone();
+        let (bytes, first, others) = outbox
+            .files
+            .run(|| {
+                move |files| {
+                    files.journal.with_conn(|conn| {
+                        let of_an_hour = |hour| (0..AN_HOUR).map(move |n| read(conn, &name(hour, n)));
+                        let others = (0..A_DAY).map(|hour| of_an_hour(hour).collect::<Result<Vec<_>>>());
+                        Ok((charged_bytes(conn)?, read(conn, &first)?, others.collect::<Result<Vec<_>>>()?))
+                    })
+                }
+            })
+            .await
+            .unwrap();
+        assert!(bytes <= 32 * 1024 * 1024 && A_DAY * AN_HOUR * 100_000 > 32 * 1024 * 1024, "{bytes}");
+        let is_kept = |answer: &Option<LastAnswer>| matches!(answer, Some(LastAnswer::Kept(_)));
+        assert_eq!(is_kept(&first), goes_on, "nothing that goes on is lost");
+        assert!(others.iter().all(|hour| is_kept(&hour[0])), "nothing that goes on is lost");
+        let over: Vec<_> = others.iter().flat_map(|hour| &hour[1..]).collect();
+        let gone = over.iter().take_while(|answer| ***answer == Some(LastAnswer::NotKept)).count();
+        assert!((1..over.len()).contains(&gone), "{gone}");
+        assert!(over[gone..].iter().all(|answer| is_kept(answer)), "the oldest go first");
+
+        eviction::activity(&mut outbox, "2020-01-01T06:01:00Z", None).await;
+        diagnose(&mut outbox, "ends").await;
+        analyze_all(&outbox, &analysis).await;
+        let seen = seen.lock().unwrap();
+        let (ended, known_before) = seen.last().unwrap();
+        assert_eq!((seen.len(), *known_before), (2, usize::from(goes_on)));
+        let limit = culprit_model::t!("view.synthesis.limit.earlier_answer_not_kept");
+        let is_said = ended[0].entry.reasons.iter().any(|said| said.as_str() == limit);
+        assert_eq!(is_said, !goes_on, "{:?}", ended[0].entry.reasons);
     }
 }
