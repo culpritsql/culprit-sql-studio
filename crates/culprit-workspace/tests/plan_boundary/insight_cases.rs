@@ -7,10 +7,7 @@ mod compilation;
 mod conversions;
 mod grants;
 mod memory_feedback;
-mod parameters;
 mod plan_policy;
-mod relational_inputs;
-mod relational_loops;
 mod spills;
 mod temporary;
 
@@ -3234,8 +3231,8 @@ rule spill [Mssql, Postgres, Yugabyte, Mysql]: A sort or hash that ran out of me
 rule memory-grant [Mssql]: A memory grant far larger than what the query uses, or a wait for one
 rule memory-grant-feedback [Mssql]: Native memory grant feedback disabled after unstable adjustments
 rule misestimate [Mssql, Postgres, Yugabyte, Mysql]: Actual rows far from the estimate
-rule relational-input-access [Mssql, Postgres, Yugabyte, Mysql]: Recorded access exceeds the estimate for a relational input
-rule parameter-context [Mssql, Postgres, Yugabyte, Mysql]: Recorded runtime parameter representations differ from compilation
+rule relational-input-access [Mssql]: Recorded access exceeds the estimate for a relational input
+rule parameter-context [Mssql]: Recorded runtime parameter representations differ from compilation
 rule nested-loops [Mssql, Postgres, Yugabyte, Mysql]: A nested loop rereading its inner side thousands of times
 rule big-sort [Mssql, Postgres, Yugabyte, Mysql]: A large sort that dominates the plan
 rule no-join-predicate [Mssql, Postgres, Yugabyte, Mysql]: Two inputs joined without a condition
@@ -3337,8 +3334,8 @@ static RULES: &[(&str, &[EngineId], culprit_model::i18n::CatalogKey<'static>)] =
     ("memory-grant", &[ids::MSSQL], culprit_model::catalog_key!("insight.memory_grant.rule")),
     ("memory-grant-feedback", &[ids::MSSQL], culprit_model::catalog_key!("insight.memory_grant_feedback.rule")),
     ("misestimate", ALL, culprit_model::catalog_key!("insight.misestimate.rule")),
-    ("relational-input-access", ALL, culprit_model::catalog_key!("insight.relational_input_access.rule")),
-    ("parameter-context", ALL, culprit_model::catalog_key!("insight.parameter_context.rule")),
+    ("relational-input-access", &[ids::MSSQL], culprit_model::catalog_key!("insight.relational_input_access.rule")),
+    ("parameter-context", &[ids::MSSQL], culprit_model::catalog_key!("insight.parameter_context.rule")),
     ("nested-loops", ALL, culprit_model::catalog_key!("insight.nested_loops.rule")),
     ("big-sort", ALL, culprit_model::catalog_key!("insight.big_sort.rule")),
     ("no-join-predicate", ALL, culprit_model::catalog_key!("insight.no_join_predicate.rule")),
@@ -3455,4 +3452,67 @@ fn project_stopped_catalog(plan: &mut Plan, tables: &[CatalogTable]) {
         .unwrap()
         .remove(0)
         .expect("fixture carries a plan");
+}
+
+#[test]
+fn a_native_function_is_not_a_dropped_table_when_the_call_stops_running() {
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+    let tables = [CatalogTable {
+        schema: "dbo".into(),
+        name: "orders".into(),
+        indexes: vec![culprit_model::plan::facts::PlanIndexColumns {
+            name: "ix_orders_id".into(),
+            columns: vec!["id".into()],
+            hash_columns: None,
+        }],
+    }];
+    let mut scan = measured(1, "Table Scan", NodeKind::Scan, 100.0, 10_000.0, 1.0);
+    scan.object = Some("dbo.input_rows".into());
+    scan.facts_mut().relational_input = Some(RelationalInput {
+        kind: RelationalInputKind::TableValuedFunction,
+        provenance: RelationalInputProvenance::NativePlan,
+    });
+    let mut plan = actual(ids::MSSQL, scan, 400.0);
+    project_stopped_catalog(&mut plan, &tables);
+    assert!(plan.root.facts().table_missing.is_none());
+    let concern = insight_items(&plan)
+        .into_iter()
+        .find(|insight| insight.rule == PortablePlanRule::Misestimate.id())
+        .expect("measured mismatch");
+    assert!(concern.fix.contains("native function kind"));
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = None);
+    project_stopped_catalog(&mut plan, &tables);
+    assert_eq!(plan.root.facts().table_missing.as_deref(), Some("dbo.input_rows"));
+}
+
+#[test]
+fn only_sql_server_can_claim_the_parameters_and_the_repeated_lookup_of_a_run() {
+    use culprit_model::plan::facts::{
+        PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterValueState,
+    };
+    let mut scan = measured(4, "Clustered Index Scan", NodeKind::Scan, 50_000.0, 1.0, 1.0);
+    scan.facts_mut().parallel_operator = Some(false);
+    scan.facts_mut().serial_execution_count = Some("1".into());
+    let mut plan = actual(ids::MSSQL, scan, 400.0);
+    plan.facts_mut().parameter_context = Some(PlanParameterContext {
+        retrieved_from_cache: Some(true),
+        parameters: vec![PlanParameter {
+            integer_values_equal: Some(false),
+            name: Some("@customer".into()),
+            data_type: Some("int".into()),
+            compiled: PlanParameterValueState::Recorded,
+            runtime: PlanParameterValueState::Recorded,
+            comparison: PlanParameterComparison::DifferentRepresentation,
+        }],
+        uses: Vec::new(),
+        issues: Vec::new(),
+    });
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
+        let mut claimed = plan.portable().clone();
+        claimed.engine = engine.clone();
+        match Plan::new(claimed) {
+            Ok(_) => assert_eq!(engine, ids::MSSQL),
+            Err(refused) => assert_eq!(refused.message, culprit_model::t!("collection.invalid_source"), "{engine:?}"),
+        }
+    }
 }

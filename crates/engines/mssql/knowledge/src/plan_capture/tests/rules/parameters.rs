@@ -3,8 +3,6 @@ use culprit_model::{
     plan::{NodeKind, PlanKind},
     t,
 };
-use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
 use culprit_model::plan::facts::{
@@ -26,7 +24,7 @@ fn parameter(name: &str) -> PlanParameter {
 }
 
 fn recorded_plan() -> Plan {
-    let mut plan = actual(ids::MSSQL, measured(0, "Table Scan", NodeKind::Scan, 1.0, 1.0, 1.0), 400.0);
+    let mut plan = actual(measured(0, "Table Scan", NodeKind::Scan, 1.0, 1.0, 1.0), 400.0);
     plan.facts_mut().parameter_context = Some(PlanParameterContext {
         retrieved_from_cache: None,
         parameters: vec![parameter("@customer")],
@@ -37,7 +35,7 @@ fn recorded_plan() -> Plan {
 }
 
 fn context_insight(plan: &Plan) -> Option<PlanInsight> {
-    insight_items(plan).into_iter().find(|insight| insight.rule == PortablePlanRule::ParameterContext.id())
+    insight_items(plan).into_iter().find(|insight| insight.rule == MssqlPlanRule::ParameterContext.id())
 }
 
 #[test]
@@ -116,12 +114,10 @@ fn equal_missing_redacted_estimated_or_unexecuted_context_never_becomes_a_differ
                 parameter.runtime = State::Redacted;
                 parameter.comparison = Comparison::Unavailable;
             }
-            "estimated" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
-            "generic" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic),
-            "no-runtime" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
-            "invalid-runtime" => {
-                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(f64::NAN))
-            }
+            "estimated" => edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
+            "generic" => edit(&mut plan, |plan| plan.kind = PlanKind::Generic),
+            "no-runtime" => edit(&mut plan, |plan| plan.root.act_rows = None),
+            "invalid-runtime" => edit(&mut plan, |plan| plan.root.act_executions = Some(f64::NAN)),
             _ => unreachable!(),
         }
         assert!(context_insight(&plan).is_none(), "{state}");
@@ -163,9 +159,8 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
     context.parameters.push(parameter("@customer"));
     context.issues.push(PlanParameterIssue::DuplicateName);
-    let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
-        culprit_portable_roster::PlanView::resolve(&plan, &roster).err(),
+        scope().open(&plan).err(),
         Some(culprit_model::EngineRefusal::InvalidSource),
         "duplicate names with comparison claims are refused before advice"
     );
@@ -180,39 +175,33 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
 #[test]
 fn a_shared_plan_loses_the_constants_and_keeps_their_comparison_and_the_type_of_a_parameter() {
     let mut plan = recorded_plan();
-    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+    edit(&mut plan, |plan| {
         plan.statement = Some("SELECT value FROM dbo.rows WHERE customer = N'private-value-canary'".into())
     });
     plan.facts_mut().compiled_parameters = Some("@customer = N'private-value-canary'".into());
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].data_type =
         Some("[sales].[dbo].[CustomerType]".into());
-    let insights = registered_insights(&plan);
-    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.insights = Some(insights));
-    let redacted = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&plan));
-    let context = redacted.facts().parameter_context.as_ref().unwrap();
+    let insights = insights(&plan);
+    edit(&mut plan, |plan| plan.insights = Some(insights));
+    let shown = redacted(&plan);
+    let context = shown.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
     assert_eq!(context.parameters[0].comparison, Comparison::DifferentRepresentation);
     assert_eq!(context.parameters[0].data_type.as_deref(), Some("[sales].[dbo].[CustomerType]"));
-    assert!(context_insight(&redacted).is_some());
-    let json = serde_json::to_value(&redacted).unwrap();
+    assert!(context_insight(&shown).is_some());
+    let json = serde_json::to_value(&shown).unwrap();
     let text = json.to_string();
     assert!(!text.contains("private-value-canary"));
-    assert_eq!(
-        json,
-        serde_json::to_value(crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&redacted)))
-            .unwrap()
-    );
+    assert_eq!(json, serde_json::to_value(redacted(&shown)).unwrap());
 }
 
 #[test]
 fn the_type_of_a_parameter_keeps_every_part_of_its_name() {
-    let roster = culprit_portable_roster::builtin_roster();
     let mut plan = recorded_plan();
-    let policy = roster.require(&plan.engine).unwrap().plan_policy();
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
     for name in ["[CustomerType]", "[shop].[CustomerType]", "[sales].[shop].[CustomerType]"] {
         context.parameters[0].data_type = Some(name.into());
-        culprit_plans::redact::redact_parameter_context(context, policy);
+        culprit_plans::redact::redact_parameter_context(context, culprit_mssql_portable::PLAN_POLICY);
         assert_eq!(context.parameters[0].data_type.as_deref(), Some(name));
         assert!(context.is_valid());
     }
@@ -223,14 +212,12 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
     let mut plan = recorded_plan();
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].name =
         Some("@invalid N'private-name-canary'".into());
-    let roster = culprit_portable_roster::builtin_roster();
-    assert_eq!(
-        culprit_portable_roster::PlanView::resolve(&plan, &roster).err(),
-        Some(culprit_model::EngineRefusal::InvalidSource),
-    );
+    assert_eq!(scope().open(&plan).err(), Some(culprit_model::EngineRefusal::InvalidSource),);
     let mut redacted = plan.clone();
-    let policy = roster.require(&plan.engine).unwrap().plan_policy();
-    culprit_plans::redact::redact_parameter_context(redacted.facts_mut().parameter_context.as_mut().unwrap(), policy);
+    culprit_plans::redact::redact_parameter_context(
+        redacted.facts_mut().parameter_context.as_mut().unwrap(),
+        culprit_mssql_portable::PLAN_POLICY,
+    );
     let parameter = &redacted.facts().parameter_context.as_ref().unwrap().parameters[0];
     assert!(parameter.name.is_none());
     assert_eq!(parameter.comparison, Comparison::Unavailable);
@@ -242,7 +229,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
 fn parameterized_seek() -> Plan {
     use culprit_model::plan::facts::{PlanAccessRows, PlanParameterUse, PlanParameterUseKind};
     let mut plan = recorded_plan();
-    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+    edit(&mut plan, |plan| {
         plan.root.kind = NodeKind::Seek;
         plan.root.op = "Index Seek".into();
         plan.root.object = Some("dbo.orders".into());
@@ -301,13 +288,13 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
         let mut plan = parameterized_seek();
         match case {
             "healthy" => {
-                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                edit(&mut plan, |plan| {
                     plan.root.est_rows = 10_000.0;
                     plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
                 });
             }
             "overestimate" => {
-                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                edit(&mut plan, |plan| {
                     plan.root.est_rows = 1_000_000.0;
                     plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(1_000_000.0);
                 });
@@ -317,16 +304,12 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
                 plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].comparison =
                     Comparison::SameRepresentation
             }
-            "parallel" => {
-                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2))
+            "parallel" => edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2)),
+            "serial-unknown" => edit(&mut plan, |plan| plan.root.facts_mut().serial_execution_count = None),
+            "output-missing" => edit(&mut plan, |plan| plan.root.act_rows = None),
+            "access-missing" => {
+                edit(&mut plan, |plan| plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None)
             }
-            "serial-unknown" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
-                plan.root.facts_mut().serial_execution_count = None
-            }),
-            "output-missing" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
-            "access-missing" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
-                plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None
-            }),
             "wrong-node" => plan.facts_mut().parameter_context.as_mut().unwrap().uses[0].node_id = 99,
             "duplicate-node" => {
                 let mut copy = plan.root.clone();
@@ -341,7 +324,7 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
                 context.uses.clear();
                 context.issues.push(PlanParameterIssue::UseLimit);
             }
-            "relational-input" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+            "relational-input" => edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input = Some(culprit_model::plan::facts::RelationalInput {
                     kind: culprit_model::plan::facts::RelationalInputKind::Unknown,
                     provenance: culprit_model::plan::facts::RelationalInputProvenance::Unresolved,
