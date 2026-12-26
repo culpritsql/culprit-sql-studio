@@ -15,7 +15,7 @@ use culprit_evidence::{
         AnalysisContext, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow, PublishedAnswers,
     },
 };
-use culprit_model::{OriginalDigest, UtcInstant, derived_diagnosis::DerivedInputRole, plan::digest};
+use culprit_model::{OriginalDigest, UtcInstant, derived_diagnosis::DerivedInputRole};
 use culprit_protocol::{
     DiagnosticEvidenceRef, EvidenceGap, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap,
     MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, WindowNativeClock, WindowRowPlacement, WindowRowTime,
@@ -371,5 +371,6 @@ fn body_fingerprint<D: ArchiveDomain>(capture: &EvidenceCapture<D>) -> Result<St
         JsonSizeError::LimitExceeded => capacity(),
         JsonSizeError::Serialization => invalid(),
     })?;
-    Ok(digest(&serde_json::to_vec(&records).map_err(|_| invalid())?))
+    // Also what a reader without the originals may not see, or two answers that differ in it would pass for copies.
+    culprit_protocol::capture_digest(&records)
 }

@@ -17,8 +17,7 @@ use culprit_evidence::{
     },
 };
 use culprit_model::{
-    DatabaseIdentity, Error, ErrorDetail, Result, derived_diagnosis::DerivedInputRole, error_detail::DeliveryProblem,
-    plan::digest, t,
+    DatabaseIdentity, Error, ErrorDetail, Result, derived_diagnosis::DerivedInputRole, error_detail::DeliveryProblem, t,
 };
 use culprit_protocol::{
     DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef,
@@ -470,7 +469,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         let analysis_key = analysis_capture.key()?;
         let context = AnalysisContext { capture: analysis_capture, description: description.clone() };
         if let Some(previous) = self.analyses.get(&analysis_key) {
-            if previous.description != context.description {
+            if previous.capture != context.capture || previous.description != context.description {
                 return Err(DeliveryProblem::Conflict.error());
             }
         } else {
@@ -493,7 +492,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         let entry = incident.entry();
         let revision = D::bind_revision(source, &original, row.row(), entry, description)?;
         for input in &description.inputs {
-            let key = digest(&serde_json::to_vec(&(&original, input)).map_err(|_| invalid())?);
+            let key = culprit_protocol::capture_digest(&(&original, input))?;
             if self.input_captures.len() < MAX_DIAGNOSTIC_ANCESTRY_LINKS || self.input_captures.contains_key(&key) {
                 self.input_captures.entry(key).or_insert_with(|| (original.clone(), input.clone()));
             } else {

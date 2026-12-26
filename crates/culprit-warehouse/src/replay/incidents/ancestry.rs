@@ -3,7 +3,7 @@ use super::{
     ArchiveDomain, Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryReference,
     DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
     EvidenceGapReason, EvidenceRelationship, IncidentEvidenceAvailability, IncidentReadGap,
-    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, digest, invalid, range_id_for, references,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, invalid, range_id_for, references,
 };
 use culprit_model::OriginalDigest;
 
@@ -79,10 +79,8 @@ impl Ancestry {
         })
     }
     fn insert(&mut self, link: EvidenceRelationship) -> Result<()> {
-        let key = digest(
-            &serde_json::to_vec(&(&link.revision, link.role, &link.capture, &link.reference, &link.catalog))
-                .map_err(|_| invalid())?,
-        );
+        let content = (&link.revision, link.role, &link.capture, &link.reference, &link.catalog);
+        let key = culprit_protocol::capture_digest(&content)?;
         if self.links.len() < MAX_DIAGNOSTIC_ANCESTRY_LINKS || self.links.contains_key(&key) {
             self.links.insert(key, link);
         } else {
