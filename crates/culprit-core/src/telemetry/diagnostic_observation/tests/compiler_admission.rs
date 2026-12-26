@@ -1,20 +1,23 @@
 use super::{
-    ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticLifecycle,
-    ExportedRecord, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, actor, digest, observe, request_memory,
+    ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticLifecycle, ExportedRecord, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, limits::resource_waiters, observe,
+    request_memory,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilerWaiterObservation, DiagnosticOriginalRow,
-    DiagnosticReport, analyze_diagnostic_compilation_admission,
+    ActivityCompilationAdmissionFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CompilerWaiterObservation,
+    DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, MssqlDiagnosticFocus,
+    analyze_diagnostic_compilation_admission,
 };
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::activity::{ChainAnswer, ChainMember};
 
 fn baseline() -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let mut row = actor();
@@ -31,7 +34,7 @@ fn question() -> (DiagnosticCheckpoint, ActivityRequestFocus) {
         .focuses
         .into_iter()
         .find_map(|(_, focus)| match focus {
-            DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus }) => {
+            DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus, .. }) => {
                 Some(*focus)
             }
             _ => None,
@@ -94,6 +97,7 @@ fn captured(
                     } else {
                         vec![]
                     },
+                    waiters: None,
                 }),
             }),
         ),
@@ -302,7 +306,7 @@ fn a_batch_that_starts_to_run_stays_the_same_incident() {
         update.focuses.iter().any(|(_, focus)| {
             matches!(
                 focus,
-                DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus })
+                DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus, .. })
                     if focus.is_compilation_admission_focus()
             )
         })
@@ -315,4 +319,55 @@ fn a_batch_that_starts_to_run_stays_the_same_incident() {
     assert_eq!(ids(&running), ids(&compiling));
     let another = observe(&polled(2, "CD12", true), Some(&compiling.checkpoint));
     assert_eq!(ids(&another).len(), 2, "another text is another incident");
+}
+
+/// Most of them have gone on before anybody asks. Their statements still belong into the incident.
+#[test]
+fn an_incident_about_compiling_knows_what_everybody_ran_also_if_nobody_waits_any_more() {
+    let mut rows = resource_waiters(ActivityWaitClass::CompilationAdmission, 60, 3, 1_000);
+    for (row, statement) in rows.iter_mut().zip(["report", "import", "report"]) {
+        row.statement_identity = Some(NativeIdentity::new(statement));
+    }
+    let poll = request_memory::memory_frame(1, rows, true);
+    let opened = observe(&poll, None).checkpoint;
+    let question = |checkpoint: &DiagnosticCheckpoint| {
+        let [episode] = checkpoint.episodes.as_slice() else { panic!("one shortage, one incident") };
+        let rows = poll.2.iter().map(|(reference, row)| (reference, row));
+        let all = ActivityFrameEvidence::from_capture(&poll.0, &poll.1, rows).unwrap();
+        let DiagnosticFocusPlan::Ready(question) = episode.plan_original_population_focus(&all).unwrap() else {
+            panic!("it still asks about the gateways")
+        };
+        assert!(question.is_valid());
+        let selection = question.activity_selection().unwrap();
+        assert_eq!(DiagnosticFocus::from_selection(&selection).as_ref(), Some(&*question));
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus, waiters }) = *question else {
+            panic!("a question about compiling")
+        };
+        (*focus, waiters)
+    };
+    let (focus, asked) = question(&opened);
+    let asked = asked.expect("nobody knows their statements yet");
+    let others = asked.members.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(others, ["61"], "the third runs the same as the first");
+
+    let text = DefinitionPayload::from_redacted_text("SELECT orders".into());
+    let own = ChainMember::of(&focus.original);
+    let said = std::iter::once(&own).chain(&asked.members);
+    let said = said.map(|one| ChainAnswer { statement: text.clone(), ..ChainAnswer::about(one) }).collect();
+    let (mut source, input, _) = captured(focus.clone(), false);
+    let SourceObservation::Snapshot {
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!("a read about compiling")
+    };
+    result.waiters = Some(focus.take_answers(&asked, said, vec![]));
+    let at = "2020-01-01T00:03:00Z";
+    let update = analyze_diagnostic_compilation_admission(&source, &input, &[], &opened, at, None).unwrap();
+    let episode = &update.checkpoint.episodes[0];
+    assert_eq!((episode.answers.len(), episode.report.is_none()), (1, true));
+    assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "nobody has seen the gateways");
+    assert_eq!(question(&update.checkpoint).1, None, "one read of the texts is enough");
 }

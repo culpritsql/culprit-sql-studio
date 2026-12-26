@@ -55,8 +55,8 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.focused-page-task-holders", 6),
             ("mssql.focused-page-wait-writers", 6),
             ("mssql.focused-shared-tempdb-page-wait", 7),
-            ("mssql.focused-compiler-admission", 5),
-            ("mssql.focused-shared-compiler-admission", 5),
+            ("mssql.focused-compiler-admission", 6),
+            ("mssql.focused-shared-compiler-admission", 6),
             ("mssql.current-request-work", 3),
             ("mssql.current-execution-profile", 5),
             ("mssql.current-request-memory", 8),
@@ -118,10 +118,7 @@ fn selected_subject(id: &str, kind: RecipeSubject, selection: &mut CollectionSel
         CollectionSelection::Snapshot { input: Some(SnapshotInput::Focused { focus, partition }), .. },
     ) = (kind, selection)
     {
-        let original = match focus {
-            SnapshotSelectionFocus::Request(focus) => &focus.partition,
-            SnapshotSelectionFocus::Wait { focus, .. } => &focus.participant().partition,
-        };
+        let original = &focus.participant().partition;
         let SourcePartition::InstanceLocal { member: Some(resource), .. } = original else {
             panic!("a shared follow-up needs the original instance member")
         };

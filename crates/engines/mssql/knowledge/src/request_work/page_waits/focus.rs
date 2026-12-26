@@ -1,6 +1,7 @@
 //! One authenticated page and original request can support two distinct investigations.
 //! Writers retain the coordinator wait. Holders retain the exact parallel task.
 use super::*;
+use crate::request_work::asked_texts;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin,
@@ -171,19 +172,12 @@ pub struct ActivityWaitFocusResult<Row> {
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
     /// Whether it says something about exactly those whom the question named.
     pub fn answers(&self, waiters: Option<&AskedChain>) -> bool {
-        crate::request_work::asked_texts::is_answer_about(self.focus.participant(), waiters, self.waiters.as_ref())
+        asked_texts::is_answer_about(self.focus.participant(), waiters, self.waiters.as_ref())
     }
 
     /// What it brought back of the statements, as a follow-up about a lock does.
     pub fn read<'f>(&'f self, capture: &'f DiagnosticCaptureRef) -> Option<ChainRead<'f, RequestPoint<N, L>>> {
-        Some(ChainRead {
-            said: self.waiters.as_ref()?,
-            focus: self.focus.participant(),
-            saw_the_chain: false,
-            rows: Vec::new(),
-            read_at: &self.observed_until,
-            capture,
-        })
+        asked_texts::read(self.waiters.as_ref(), self.focus.participant(), &self.observed_until, capture)
     }
 
     /// A later frame keeps its own counters and SQL availability. Only exact native binding links it to the parent.

@@ -29,6 +29,11 @@ pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 pub enum SnapshotSelectionFocus<Row> {
     Request(Box<ActivityRequestFocus<Row>>),
+    /// The read also brings what these others ran, and the request itself.
+    RequestAmongOthers {
+        focus: Box<ActivityRequestFocus<Row>>,
+        others: AskedChain,
+    },
     Wait {
         focus: Box<ActivityWaitFocus<Row>>,
         /// The others who waited for the same. The read also brings what they and the request itself ran. `None` if
@@ -42,8 +47,17 @@ pub enum SnapshotSelectionFocus<Row> {
 impl<Row> SnapshotSelectionFocus<Row> {
     pub fn participant(&self) -> &ActivityRequestFocus<Row> {
         match self {
-            Self::Request(focus) => focus,
+            Self::Request(focus) | Self::RequestAmongOthers { focus, .. } => focus,
             Self::Wait { focus, .. } => focus.participant(),
+        }
+    }
+
+    /// Those whose texts the read brings as well.
+    pub fn others(&self) -> Option<&AskedChain> {
+        match self {
+            Self::Request(_) => None,
+            Self::RequestAmongOthers { others, .. } => Some(others),
+            Self::Wait { waiters, .. } => waiters.as_ref(),
         }
     }
 }

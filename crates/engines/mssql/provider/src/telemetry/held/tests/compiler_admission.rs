@@ -32,6 +32,7 @@ fn native_lookup() -> CompilerLookup {
         epoch,
         query_hash: Some("0123456789ABCDEF".into()),
         shared: None,
+        ran: None,
     }
 }
 

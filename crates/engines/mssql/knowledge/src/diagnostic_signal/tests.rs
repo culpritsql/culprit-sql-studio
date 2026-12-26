@@ -84,7 +84,8 @@ fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
         assert_eq!(signal.unenrolled_wait_question(), expected, "{class:?}");
         // Memory and compilation have a report of their own. The case follows it, and not each of its other reads.
         let general = match class {
-            Class::ExecutionGrant | Class::CompilationAdmission => GeneralQuestion::AboutTheRequest,
+            Class::ExecutionGrant => GeneralQuestion::AboutTheRequest,
+            Class::CompilationAdmission => GeneralQuestion::AboutTheRequestAndOthers,
             // No poll shows a text, and the question about the log's components names nobody.
             Class::LogRateGovernance => GeneralQuestion::AboutThoseInvolved,
             _ => GeneralQuestion::Nothing,
@@ -159,7 +160,7 @@ fn every_page_a_request_waits_for_is_followed() {
         assert!(signal.is_valid() && matches!(signal.contended(), Some(Contended::Resource(_))));
         assert_eq!((signal.activity_key(), question(signal).as_str()), (&request.key, "page"));
         assert_eq!(signal.unenrolled_wait_question(), None);
-        assert_eq!(signal.general_question(), GeneralQuestion::AboutTheRequest);
+        assert_eq!(signal.general_question(), GeneralQuestion::AboutTheRequestAndOthers);
     }
 }
 

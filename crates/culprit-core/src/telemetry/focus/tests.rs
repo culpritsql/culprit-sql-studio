@@ -605,6 +605,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::NotObserved,
                     gateways: vec![],
+                    waiters: None,
                 }),
             }),
         ),

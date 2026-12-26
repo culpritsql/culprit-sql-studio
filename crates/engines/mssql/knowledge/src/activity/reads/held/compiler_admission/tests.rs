@@ -1,13 +1,16 @@
 use super::fixture::replies;
-use crate::activity::reads::held::IdentityDetail;
-use crate::activity::reads::held::fixture::{waiter_row, without_statement};
+use crate::activity::reads::held::blocking::RecordedWork;
+use crate::activity::reads::held::fixture::{details, waiter_row, without_statement};
 use crate::activity::reads::held::memory::fixture::{context, reader_with_identity};
+use crate::activity::reads::held::{IdentityDetail, rows};
 use crate::request_work::compiler::CompilerLookup;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
 use culprit_model::ErrorCode;
 use culprit_model::identity::FocusedRequestMembership;
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::activity::{AnswerPart, ChainMember};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -37,6 +40,7 @@ fn native_lookup_of(
         epoch,
         query_hash: original.query_hash.clone(),
         shared: None,
+        ran: None,
     };
     (original, lookup)
 }
@@ -171,6 +175,65 @@ async fn a_batch_that_waits_to_be_compiled_for_the_first_time_is_asked_about_too
         let (_, captured) = reader.capture_focused_compiler_admission(&lookup).await.unwrap();
         assert_eq!(captured.membership, FocusedRequestMembership::Observed);
         assert_eq!(captured.gateways.len(), 1);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// Session 43 waited to compile another statement, and session 44 the same one as the request itself.
+fn with_two_others() -> CompilerLookup {
+    let (own, lookup) = native_lookup(Some(true));
+    let other = |id: i64, start: i64| {
+        let row = replace(&waiter_row(), &[("session_id", Val::Int(id)), ("statement_start", Val::Int(start))]);
+        rows::record(&row).unwrap().unwrap().facts
+    };
+    let seen = [own, other(43, 2), other(44, 0)];
+    CompilerLookup {
+        ran: Some(seen.iter().map(ChainMember::of).filter_map(|one| RecordedWork::of(&one)).collect()),
+        ..lookup
+    }
+}
+
+#[tokio::test]
+async fn what_everybody_ran_who_waited_to_compile_comes_with_one_query_whether_they_still_wait_or_not() {
+    let gone = replace(&waiter_row(), &[("wait_type", Val::Text("RESOURCE_SEMAPHORE".into()))]);
+    for (what, now, observed, queries) in
+        [("it still waits", waiter_row(), true, 5), ("it has gone on", gone, false, 4)]
+    {
+        let mut replies = replies(Some(now), observed);
+        let texts = Ok(vec![details(0, "SELECT * FROM dbo.orders"), details(1, "DELETE dbo.lines")]);
+        if observed {
+            replies[2] = texts
+        } else {
+            replies.insert(2, texts)
+        }
+        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase);
+        let (_, captured) = reader.capture_focused_compiler_admission(&with_two_others()).await.unwrap();
+        assert_eq!(captured.membership == FocusedRequestMembership::Observed, observed, "{what}");
+        assert_eq!(captured.waiter.is_some_and(|waiter| waiter.request.statement.is_available()), observed, "{what}");
+        assert_eq!(reader.query_count(), queries, "{what}");
+        let texts = captured.texts.unwrap();
+        assert!(texts.missing.is_empty(), "{what}");
+        let said = texts.answers.iter().map(|one| match &one.statement {
+            DefinitionPayload::Available { text, .. } => (one.key.session.id.as_str(), text.as_str()),
+            missing => panic!("{what}: {missing:?}"),
+        });
+        let orders = "SELECT * FROM dbo.orders";
+        assert_eq!(said.collect::<Vec<_>>(), [("42", orders), ("43", "DELETE dbo.lines"), ("44", orders)], "{what}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_late_or_refused_text_costs_only_the_texts_and_never_the_gateways() {
+    for failure in [ReadError::Stopped(CollectionStop::TimedOut), refusal(ErrorCode::PermissionDenied, 300)] {
+        let mut replies = replies(Some(waiter_row()), true);
+        replies[2] = Err(failure);
+        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase);
+        let (_, captured) = reader.capture_focused_compiler_admission(&with_two_others()).await.unwrap();
+        assert_eq!((captured.gateways.len(), captured.gateway_failure.is_none()), (1, true));
+        let texts = captured.texts.unwrap();
+        assert_eq!(texts.missing.iter().map(|one| one.part).collect::<Vec<_>>(), [AnswerPart::Statements]);
+        assert!(texts.answers.iter().all(|answer| !answer.is_known()));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

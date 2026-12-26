@@ -1,26 +1,30 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
 use super::{CompilerGatewayFacts, CompilerLookup, CompilerParticipants, CompilerRead};
 use crate::operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint};
-use crate::request_work::participant::MssqlRequestFocus;
-use crate::{
-    facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS,
-    request_work::participant::RequestObservation,
+use crate::request_work::{
+    asked_texts::{self, AskedTexts},
+    participant::{MssqlRequestFocus, RequestObservation},
 };
+use crate::{facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS};
 use culprit_model::{
     NativeIdentity, Result, SourceFailure, coverage::StateSourceCoverage, identity::FocusedRequestMembership,
 };
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession,
+    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, ChainAnswers, ChainRead, RequestPoint,
+    RequestSession,
 };
-use culprit_protocol::{CollectionStop, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 impl CompilerLookup {
     pub fn for_request<N: RequestSession, L: ActivityLock>(
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
         subject: &CollectionSubject,
         partition: Option<&SourcePartition>,
     ) -> Result<Self> {
@@ -38,15 +42,18 @@ impl CompilerLookup {
             epoch: focus.epoch.clone(),
             query_hash: focus.original.query_hash.clone(),
             shared,
+            ran: waiters.map(|others| asked_texts::recorded(focus, others)),
         })
     }
 }
 
 impl CompilerRead {
-    pub fn focus_result<Row: Clone>(
-        &self,
-        focus: &ActivityRequestFocus<Row>,
-    ) -> ActivityCompilationAdmissionFocusResult<Row> {
+    /// Takes the texts out of the read, because only the result needs them.
+    pub fn focus_result<N: RequestSession, L: ActivityLock>(
+        &mut self,
+        focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+        waiters: Option<&AskedChain>,
+    ) -> ActivityCompilationAdmissionFocusResult<RequestPoint<N, L>> {
         let membership = match self.membership {
             FocusedRequestMembership::Observed => CompilationAdmissionMembership::Observed,
             FocusedRequestMembership::NotObserved => CompilationAdmissionMembership::NotObserved,
@@ -59,6 +66,7 @@ impl CompilerRead {
             source: FocusSourceState::Matched,
             membership,
             gateways: self.gateways.iter().map(|sample| sample.identity().clone()).collect(),
+            waiters: AskedTexts::said(self.texts.take(), focus, waiters),
         }
     }
 
@@ -112,9 +120,23 @@ pub struct ActivityCompilationAdmissionFocusResult<Row> {
     pub membership: CompilationAdmissionMembership,
     /// Exact independently read gateway roster. Membership of the affected request in these pools is unknown.
     pub gateways: Vec<NativeIdentity>,
+    /// What the server said about those who waited in the poll, also if nobody waits any more. `None` if nobody asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiters: Option<ChainAnswers>,
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult<RequestPoint<N, L>> {
+    /// Whether it says something about exactly those whom the question named.
+    pub fn answers(&self, waiters: Option<&AskedChain>) -> bool {
+        asked_texts::is_answer_about(&self.focus, waiters, self.waiters.as_ref())
+    }
+
+    /// What it brought back of the statements, as a follow-up about a lock does.
+    pub fn read<'f>(&'f self, capture: &'f DiagnosticCaptureRef) -> Option<ChainRead<'f, RequestPoint<N, L>>> {
+        asked_texts::read(self.waiters.as_ref(), &self.focus, &self.observed_until, capture)
+    }
+
     fn point(&self) -> Option<CompilerPoint<'_>> {
         let matched = self.source == FocusSourceState::Matched;
         if !self.focus.is_compilation_admission_focus()
@@ -132,7 +154,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
     }
 
     pub fn is_valid(&self) -> bool {
-        self.point().is_some()
+        self.point().is_some() && self.waiters.as_ref().is_none_or(ChainAnswers::is_valid)
     }
 
     pub(crate) fn accepts_waiter(&self, waiter: &super::CompilerWaiterObservation<RequestPoint<N, L>>) -> bool {

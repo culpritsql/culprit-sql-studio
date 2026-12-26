@@ -46,9 +46,11 @@ impl DiagnosticEpisode {
                 .plan_page_wait_focus(source, original, reference)?
                 .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus, waiters: None })));
         }
-        let compilation = match signal {
-            MssqlDiagnosticSignal::RequestMemory { .. } => false,
-            MssqlDiagnosticSignal::CompilationAdmission { .. } => true,
+        let about: fn(_) -> _ = match signal {
+            MssqlDiagnosticSignal::RequestMemory { .. } => |focus| MssqlDiagnosticFocus::RequestMemory { focus },
+            MssqlDiagnosticSignal::CompilationAdmission { .. } => {
+                |focus| MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: None }
+            }
             _ => return Ok(DiagnosticFocusPlan::NotRequired),
         };
         let focus = match self.original_request_focus(source, original, reference)? {
@@ -64,11 +66,7 @@ impl DiagnosticEpisode {
         if original.work() == RequestWork::Unnamed {
             return Ok(MissingIdentity::Statement.into());
         }
-        let question = if compilation {
-            DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus: Box::new(focus) })
-        } else {
-            DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: Box::new(focus) })
-        };
+        let question = DiagnosticFocus::Mssql(about(Box::new(focus)));
         if !question.matches_parent(source, original, reference) || !self.matches_focus(&question) {
             return Err(culprit_model::locate_error!(invalid()));
         }

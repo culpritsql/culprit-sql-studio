@@ -59,9 +59,10 @@ pub fn analyze_diagnostic_compilation_admission(
     if previous.target != result.focus.target {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    checkpoint.apply(
+    let update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.owes_primary_analysis() && before.matches_compilation_admission_focus(&result.focus),
-        |_| Ok(result.compiler_analysis(snapshot, report.as_ref())),
-    )
+        |_| Ok(result.compiler_analysis(snapshot, input, report.as_ref())),
+    )?;
+    super::super::blocking::with_texts_remembered(update, result.read(input).as_ref())
 }

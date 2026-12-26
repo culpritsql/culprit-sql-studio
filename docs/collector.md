@@ -2271,6 +2271,11 @@ Server finds each text by the name that the poll recorded, so the statement may 
 is still in the server's memory. This question doesn't look at the sessions again. On Azure SQL Database it isn't held
 back while the log is at its limit either, because that is what the incident is about.
 
+The question about a request that waits to compile a statement (`RESOURCE_SEMAPHORE_QUERY_COMPILE`) does the same for the
+others who waited to compile in that poll. It reads their texts with the query that already read the one of the request
+itself, so they cost no query more as long as that request still waits. If it has gone on, this is the only thing that
+the question can still bring.
+
 ## Session and request census
 
 SQL Server Activity retains selected-database user sessions, including idle and dormant rows, together with their

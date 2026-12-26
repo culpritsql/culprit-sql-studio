@@ -33,17 +33,23 @@ impl CaptureBinding for CompilerLookup {
     fn admit(request: &CollectionRequest) -> Result<Self> {
         let CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
-            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
+            input: Some(SnapshotInput::Focused { focus, .. }),
         } = &request.selection
         else {
             return Err(invalid());
         };
-        Self::for_request(focus, &request.subject, request.selection.shared_partition())
+        let partition = request.selection.shared_partition();
+        Self::for_request(focus.participant(), focus.others(), &request.subject, partition)
     }
 
-    fn bind(read: CompilerRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+    fn bind(mut read: CompilerRead, request: &CollectionRequest) -> Result<FrozenObservation> {
         let source = culprit_core::source_id::COMPILATION_GATEWAYS;
-        let result = read.focus_result(request.focus().ok_or_else(invalid)?);
+        let CollectionSelection::Snapshot { input: Some(SnapshotInput::Focused { focus, .. }), .. } =
+            &request.selection
+        else {
+            return Err(invalid());
+        };
+        let result = read.focus_result(focus.participant(), focus.others());
         let coverage = read.coverage()?;
         let CompilerRead { context, waiter, gateways, .. } = read;
         let mut observations = Vec::with_capacity(coverage.records as usize);

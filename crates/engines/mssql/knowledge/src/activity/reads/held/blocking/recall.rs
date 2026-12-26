@@ -123,14 +123,27 @@ fn code_of(identity: CodeIdentity) -> RequestCode {
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    /// One query for the texts of the rows in `shown` and of what the poll had recorded, and none if there is nothing to
-    /// ask for. Whatever a row shows by itself needs no other answer. Returns why the texts are missing.
+    /// The texts of the rows in `shown` and of what the poll had recorded. Whatever a row shows by itself needs no other
+    /// answer. Returns why the texts are missing.
     pub(super) async fn read_texts(
         &mut self,
         frame: &mut ActivityFrame,
         shown: &BTreeSet<ActivityKey>,
         recorded: &[RecordedWork],
     ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
+        let (answers, failed) = self.read_every_text(frame, shown, recorded).await?;
+        let needed = answers.into_iter().filter(|(work, _)| !frame.records.iter().any(|row| work.is_shown_by(row)));
+        Ok((needed.map(|(_, answer)| answer).collect(), failed))
+    }
+
+    /// The same with an answer for everything that the poll had recorded. It's one query, and none if there is nothing to
+    /// ask for.
+    pub(in crate::activity::reads::held) async fn read_every_text<'r>(
+        &mut self,
+        frame: &mut ActivityFrame,
+        shown: &BTreeSet<ActivityKey>,
+        recorded: &'r [RecordedWork],
+    ) -> Result<(Vec<(&'r RecordedWork, ChainAnswer)>, Option<MissingReason>)> {
         let of_rows = self.wanted_texts(frame, shown, false, self.options.budget.max_sql_bytes)?;
         let (rows, mut wanted): (Vec<_>, Vec<_>) = of_rows.into_iter().unzip();
         let asked = ask_for(recorded, &mut wanted);
@@ -138,10 +151,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         for (&row, text) in rows.iter().zip(&read.texts) {
             frame.records[row].take_text(text.clone());
         }
-        let answers = asked
-            .into_iter()
-            .filter(|(work, _)| !frame.records.iter().any(|row| work.is_shown_by(row)))
-            .map(|(work, at)| work.answered(read.texts[at].clone()));
+        let answers = asked.into_iter().map(|(work, at)| (work, work.answered(read.texts[at].clone())));
         Ok((answers.collect(), read.failed))
     }
 

@@ -84,8 +84,14 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                     && original.is_valid_for(subject)
                     && original.participant().matches_target_partition(source)
             }
-            (Self::FocusedCompilationAdmissionScope { result }, SnapshotSelectionFocus::Request(original)) => {
-                &result.focus == original.as_ref() && original.matches_target_partition(source)
+            (
+                Self::FocusedCompilationAdmissionScope { result },
+                SnapshotSelectionFocus::Request(original)
+                | SnapshotSelectionFocus::RequestAmongOthers { focus: original, .. },
+            ) => {
+                &result.focus == original.as_ref()
+                    && result.answers(focus.others())
+                    && original.matches_target_partition(source)
             }
             _ => false,
         }

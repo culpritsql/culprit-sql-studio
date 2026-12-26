@@ -19,6 +19,8 @@ pub enum SignalName {
 pub enum GeneralQuestion {
     /// The row in which a poll saw the request says enough to ask it.
     AboutTheRequest,
+    /// The same row is enough. The engine's own question about the request also asks what the others run who take part.
+    AboutTheRequestAndOthers,
     /// The same row is enough. It asks what those run whom the poll saw take part: who holds the request up, or who used
     /// up what it waits for. All engines share this question.
     AboutThoseInvolved,

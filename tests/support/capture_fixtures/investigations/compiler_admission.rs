@@ -176,6 +176,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
                     gateways,
+                    waiters: None,
                 }),
             },
         ),

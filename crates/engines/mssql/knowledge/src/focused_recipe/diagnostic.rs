@@ -44,6 +44,10 @@ pub enum MssqlDiagnosticFocus<Row> {
     },
     CompilationAdmission {
         focus: Box<ActivityRequestFocus<Row>>,
+        /// The others who waited to compile. `None` if the texts of all of them are known.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        waiters: Option<AskedChain>,
     },
     /// The incident participant justifies a bounded population lookup. It never makes other task rows this
     /// request's exclusive population; every result still names the exact earlier Activity capture.
@@ -61,7 +65,7 @@ impl<Row> MssqlDiagnosticFocus<Row> {
             Self::PageWaitWriters { focus } => &focus.waiter.participant,
             Self::PageTaskHolders { focus } => &focus.participant,
             Self::RequestMemory { focus }
-            | Self::CompilationAdmission { focus }
+            | Self::CompilationAdmission { focus, .. }
             | Self::PageWaitTasks { focus, .. } => focus,
         }
     }
@@ -71,7 +75,7 @@ impl<Row> MssqlDiagnosticFocus<Row> {
             Self::PageWaitWriters { focus } => &mut focus.waiter.participant,
             Self::PageTaskHolders { focus } => &mut focus.participant,
             Self::RequestMemory { focus }
-            | Self::CompilationAdmission { focus }
+            | Self::CompilationAdmission { focus, .. }
             | Self::PageWaitTasks { focus, .. } => focus,
         }
     }
@@ -172,9 +176,9 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
         Ok(RequestsOfPoll::of(requests))
     }
 
-    /// Only a question about the page itself has room for what the others ran.
+    /// Only a question of the whole poll has room for what the others ran.
     pub fn ask_about(&mut self, others: AskedChain) {
-        if let Self::PageWait { waiters, .. } = self {
+        if let Self::PageWait { waiters, .. } | Self::CompilationAdmission { waiters, .. } = self {
             *waiters = Some(others);
         }
     }
@@ -190,7 +194,10 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
             Self::PageWaitWriters { focus } => focus.is_valid(),
             Self::PageTaskHolders { focus } => focus.is_valid(),
             Self::RequestMemory { focus } => focus.is_request_memory_focus(),
-            Self::CompilationAdmission { focus } => focus.is_compilation_admission_focus(),
+            Self::CompilationAdmission { focus, waiters } => {
+                focus.is_compilation_admission_focus()
+                    && waiters.as_ref().is_none_or(|waiters| focus.accepts_chain(waiters))
+            }
             Self::PageWaitTasks { focus, original_context, original_requests } => {
                 focus.is_page_wait_tasks_focus(original_context)
                     && can_be_asked(original_requests)
@@ -207,8 +214,8 @@ impl<Row: Clone> From<FocusedSelection<'_, Row>> for MssqlDiagnosticFocus<Row> {
     fn from(selection: FocusedSelection<'_, Row>) -> Self {
         match selection {
             FocusedSelection::RequestMemory(request) => Self::RequestMemory { focus: Box::new(request.clone()) },
-            FocusedSelection::CompilationAdmission(request, _) => {
-                Self::CompilationAdmission { focus: Box::new(request.clone()) }
+            FocusedSelection::CompilationAdmission { focus, waiters, .. } => {
+                Self::CompilationAdmission { focus: Box::new(focus.clone()), waiters: waiters.cloned() }
             }
             FocusedSelection::PageWait { focus, waiters, .. } => {
                 Self::PageWait { focus: Box::new(focus.clone()), waiters: waiters.cloned() }

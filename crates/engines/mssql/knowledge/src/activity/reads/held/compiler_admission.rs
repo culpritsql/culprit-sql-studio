@@ -1,6 +1,7 @@
 //! Reuse the original native owner, request decoder and SQL guard before reading independent gateway context.
 use super::participants::{Check, RequestState};
-use super::{ActivityReader, RequestLocator, database_context, invalid_data};
+use super::{ActivityFrame, ActivityReader, RequestLocator, database_context, invalid_data};
+use crate::request_work::asked_texts::AskedTexts;
 use crate::request_work::compiler::{
     CompilerLookup, CompilerRead, CompilerWaiterObservation, Gateway, MAX_FOCUSED_COMPILER_GATEWAYS,
 };
@@ -8,9 +9,8 @@ use crate::session::{SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity};
-use culprit_protocol::activity::ActivityWaitClass;
+use culprit_protocol::activity::{ActivityWaitClass, MissingReason};
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
-use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -46,6 +46,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let target = shared_target(&owner, shared)?;
         let mut waiter = None;
         let membership;
+        let texts;
         {
             let session = native_id(&origin.actor.session.id)?;
             let request = native_id(&origin.actor.request.as_ref().ok_or_else(invalid_data)?.id)?;
@@ -78,14 +79,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 Some(RequestState::Unverified | RequestState::Changed) => FocusedRequestMembership::Unavailable,
                 _ => FocusedRequestMembership::NotObserved,
             };
+            texts = self.read_waiters(&mut frame, lookup, membership == FocusedRequestMembership::Observed).await?;
             if membership == FocusedRequestMembership::Observed {
-                self.enrich(
-                    &mut frame,
-                    &BTreeSet::from([origin.actor.clone()]),
-                    false,
-                    self.options.budget.max_sql_bytes,
-                )
-                .await?;
                 let at = frame.context.at.clone();
                 let record = frame.records.into_iter().next().ok_or_else(invalid_data)?;
                 let observed = CompilerWaiterObservation { observed_at: at, request: record.into_redacted_point() };
@@ -115,7 +110,26 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if let Some((_, partition)) = shared {
             context.partition = partition.clone();
         }
-        Ok((owner, CompilerRead { context, membership, waiter, gateways, gateway_failure }))
+        Ok((owner, CompilerRead { context, membership, waiter, gateways, gateway_failure, texts }))
+    }
+
+    /// What everybody ran who waited to compile, and the request itself if it still waits. SQL Server can name those who
+    /// have gone on as well. It's one query for all of them.
+    async fn read_waiters(
+        &mut self,
+        frame: &mut ActivityFrame,
+        lookup: &CompilerLookup,
+        still_waits: bool,
+    ) -> Result<Option<AskedTexts>> {
+        let connection = self.connection_generation();
+        let shown = still_waits.then(|| lookup.origin.as_origin().actor.clone()).into_iter().collect();
+        let (answers, failed) = self.read_every_text(frame, &shown, lookup.ran.as_deref().unwrap_or_default()).await?;
+        // The gateways and the last look at the server need the same session.
+        if failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
+            return Err(CollectionStop::TimedOut.error());
+        }
+        let answers = answers.into_iter().map(|(_, answer)| answer).collect();
+        Ok(lookup.ran.as_ref().map(|_| AskedTexts::new(answers, failed)))
     }
 
     pub async fn verify_compiler_admission(&mut self, owner: &crate::local_source::Context) -> Result<bool> {

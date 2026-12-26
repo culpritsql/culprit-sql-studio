@@ -418,6 +418,9 @@ impl<'a> IncidentExplanations<'a> {
         if let Some(page) = read.source().focused_page_wait() {
             return Ok(page.read(capture));
         }
+        if let Some(compiling) = read.source().focused_compilation_admission() {
+            return Ok(compiling.read(capture));
+        }
         let rows = read.records().iter().filter_map(|record| record.row().record.activity_observation()).collect();
         let found = read.source().observation.focused_blocking_result();
         Ok(found.map(|(point, result)| result.read(rows, &point.observed_until, capture)))

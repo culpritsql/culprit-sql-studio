@@ -8,6 +8,7 @@ use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::activity::{ActivityPoint, CodeIdentity};
 use culprit_protocol::blocking::Contended;
+use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
@@ -175,8 +176,11 @@ impl OwnSignal for MssqlDiagnosticSignal {
             // The poll saw the request. Which task waited for which page comes from the page of tasks.
             Self::PageTaskWait { .. } => GeneralQuestion::AboutItsEvidence,
             Self::LogRateGovernance { .. } => GeneralQuestion::AboutThoseInvolved,
-            _ if self.primary_questions(None).iter().any(Option::is_some) => GeneralQuestion::AboutTheRequest,
-            _ => GeneralQuestion::Nothing,
+            _ => match self.primary_questions(None)[0].map(|first| crate::focused_recipe::rules(first).whole_poll) {
+                Some(Some(WholePoll::Latest)) => GeneralQuestion::AboutTheRequestAndOthers,
+                Some(_) => GeneralQuestion::AboutTheRequest,
+                None => GeneralQuestion::Nothing,
+            },
         }
     }
 

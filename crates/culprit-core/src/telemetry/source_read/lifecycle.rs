@@ -221,7 +221,20 @@ impl DiagnosticSignal {
 
     /// Whether the row in which a poll saw the request is enough to plan the general question of its case.
     pub fn asks_about_its_request(&self) -> bool {
-        matches!(self.general_question(), GeneralQuestion::AboutTheRequest | GeneralQuestion::AboutThoseInvolved)
+        match self.general_question() {
+            GeneralQuestion::AboutTheRequest
+            | GeneralQuestion::AboutTheRequestAndOthers
+            | GeneralQuestion::AboutThoseInvolved => true,
+            GeneralQuestion::AboutItsEvidence | GeneralQuestion::Nothing => false,
+        }
+    }
+
+    /// Whether its general question also names the others, so their statements belong to the incident.
+    pub fn asks_about_others(&self) -> bool {
+        matches!(
+            self.general_question(),
+            GeneralQuestion::AboutTheRequestAndOthers | GeneralQuestion::AboutThoseInvolved
+        )
     }
 
     /// Whether its general question is the one about those who take part, which all engines share.

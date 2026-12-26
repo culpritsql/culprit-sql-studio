@@ -24,9 +24,10 @@ use culprit_protocol::{
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn focused_frame(
-    focus: &ActivityRequestFocus,
+    selected: &SnapshotSelectionFocus,
     native_gateways: Option<&[culprit_core::Observation]>,
 ) -> Frame {
+    let focus = selected.participant();
     let (_, mut records) = compiler_admission_evidence();
     if let Some(gateways) = native_gateways {
         records.retain(|row| {
@@ -86,6 +87,8 @@ pub(super) fn focused_frame(
                             source: FocusSourceState::Matched,
                             membership: CompilationAdmissionMembership::Observed,
                             gateways,
+                            // The server has forgotten what they ran.
+                            waiters: selected.others().map(|asked| focus.take_answers(asked, vec![], vec![])),
                         }),
                     },
                 ),

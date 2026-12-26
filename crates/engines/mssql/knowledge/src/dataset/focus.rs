@@ -13,7 +13,11 @@ use culprit_protocol::{
 
 pub enum FocusedSelection<'a, Row> {
     RequestMemory(&'a ActivityRequestFocus<Row>),
-    CompilationAdmission(&'a ActivityRequestFocus<Row>, Option<&'a SourcePartition>),
+    CompilationAdmission {
+        focus: &'a ActivityRequestFocus<Row>,
+        waiters: Option<&'a AskedChain>,
+        partition: Option<&'a SourcePartition>,
+    },
     PageWait {
         focus: &'a ActivityWaitFocus<Row>,
         waiters: Option<&'a AskedChain>,
@@ -31,9 +35,14 @@ impl<'a, Row> FocusedSelection<'a, Row> {
             (MssqlDataset::CurrentRequestMemory, SnapshotSelectionFocus::Request(request), None) => {
                 Some(Self::RequestMemory(request))
             }
-            (MssqlDataset::CompilerAdmission, SnapshotSelectionFocus::Request(request), partition) => {
-                Some(Self::CompilationAdmission(request, partition))
+            (MssqlDataset::CompilerAdmission, SnapshotSelectionFocus::Request(focus), partition) => {
+                Some(Self::CompilationAdmission { focus, waiters: None, partition })
             }
+            (
+                MssqlDataset::CompilerAdmission,
+                SnapshotSelectionFocus::RequestAmongOthers { focus, others },
+                partition,
+            ) => Some(Self::CompilationAdmission { focus, waiters: Some(others), partition }),
             (MssqlDataset::PageWaitTargets, SnapshotSelectionFocus::Wait { focus, waiters }, partition) => {
                 Some(Self::PageWait { focus, waiters: waiters.as_ref(), partition })
             }
@@ -44,7 +53,7 @@ impl<'a, Row> FocusedSelection<'a, Row> {
     pub fn recipe(&self) -> MssqlFocusedRecipeKind {
         match self {
             Self::RequestMemory(_) => MssqlFocusedRecipeKind::RequestMemory,
-            Self::CompilationAdmission(..) => MssqlFocusedRecipeKind::CompilationAdmission,
+            Self::CompilationAdmission { .. } => MssqlFocusedRecipeKind::CompilationAdmission,
             Self::PageWait { .. } => MssqlFocusedRecipeKind::PageWait,
         }
     }
@@ -57,13 +66,13 @@ impl<N: RequestSession, L: ActivityLock> FocusedSelection<'_, RequestPoint<N, L>
                 subject.require_database()?;
                 request.is_request_memory_focus()
             }
-            Self::CompilationAdmission(request, partition) => {
+            Self::CompilationAdmission { focus, waiters, partition } => {
                 if let Some(partition) = partition {
-                    request.validate_shared_participant(subject, partition)?;
+                    focus.validate_shared_participant(subject, partition)?;
                 } else {
                     subject.require_database()?;
                 }
-                request.is_compilation_admission_focus()
+                focus.is_compilation_admission_focus() && waiters.is_none_or(|waiters| focus.accepts_chain(waiters))
             }
             Self::PageWait { focus, waiters, partition } => {
                 if let Some(partition) = partition {

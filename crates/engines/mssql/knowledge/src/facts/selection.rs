@@ -74,12 +74,15 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
                 focus: SnapshotSelectionFocus::Wait { focus: focus.clone(), waiters: waiters.clone() },
                 partition: partition.cloned(),
             },
-            MssqlDiagnosticFocus::CompilationAdmission { focus } | MssqlDiagnosticFocus::RequestMemory { focus } => {
-                SnapshotInput::Focused {
-                    focus: SnapshotSelectionFocus::Request(focus.clone()),
-                    partition: partition.cloned(),
-                }
-            }
+            MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: Some(others) } => SnapshotInput::Focused {
+                focus: SnapshotSelectionFocus::RequestAmongOthers { focus: focus.clone(), others: others.clone() },
+                partition: partition.cloned(),
+            },
+            MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: None }
+            | MssqlDiagnosticFocus::RequestMemory { focus } => SnapshotInput::Focused {
+                focus: SnapshotSelectionFocus::Request(focus.clone()),
+                partition: partition.cloned(),
+            },
             MssqlDiagnosticFocus::PageWaitWriters { focus } => target(Self::PageWaitWritersSelection(focus.clone())),
             MssqlDiagnosticFocus::PageTaskHolders { focus } => target(Self::PageTaskHoldersSelection(focus.clone())),
             MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests } => {
@@ -113,7 +116,8 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
                 Some(MssqlDiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) })
             }
             Self::FocusedCompilationAdmissionScope { result } => {
-                Some(MssqlDiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
+                let focus = Box::new(result.focus.clone());
+                Some(MssqlDiagnosticFocus::CompilationAdmission { focus, waiters: None })
             }
             Self::FocusedPageWaitScope { result } => {
                 Some(MssqlDiagnosticFocus::PageWait { focus: Box::new(result.focus.clone()), waiters: None })

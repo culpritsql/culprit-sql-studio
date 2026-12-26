@@ -101,6 +101,7 @@ async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
         epoch: read.partition.native_epoch().unwrap().to_owned(),
         query_hash: original.query_hash.clone(),
         shared: if shared { Some(instance(server).await) } else { None },
+        ran: None,
     }
 }
 

@@ -11,9 +11,10 @@ use crate::{
 use culprit_model::Result;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
-    DiagnosticEvidenceRef, StateSnapshotDescription,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, StateSnapshotDescription,
+    activity::{ActivityLock, RequestPoint, RequestSession},
     collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::{FocusResult, RevisionEvidence},
+    diagnostic_revision::{FocusResult, NewAnswer, RevisionEvidence},
 };
 
 fn unavailable(source: FocusSourceState) -> FocusResult<MssqlDiagnosticReport> {
@@ -25,8 +26,19 @@ fn unavailable(source: FocusSourceState) -> FocusResult<MssqlDiagnosticReport> {
     FocusResult::unresolved(None, issue)
 }
 
-impl<Row> ActivityCompilationAdmissionFocusResult<Row> {
+impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult<RequestPoint<N, L>> {
+    /// What this capture says about the gateways, and what everybody ran who waited to compile.
     pub fn compiler_analysis<D>(
+        &self,
+        snapshot: &StateSnapshotDescription<D>,
+        capture: &DiagnosticCaptureRef,
+        report: Option<&CompilationAdmissionReport>,
+    ) -> FocusResult<MssqlDiagnosticReport> {
+        let found = self.gateway_analysis(snapshot, report);
+        self.read(capture).iter().fold(found, |found, read| found.with_answer(NewAnswer::of(read)))
+    }
+
+    fn gateway_analysis<D>(
         &self,
         snapshot: &StateSnapshotDescription<D>,
         report: Option<&CompilationAdmissionReport>,

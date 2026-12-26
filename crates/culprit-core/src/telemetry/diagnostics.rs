@@ -292,11 +292,6 @@ fn shows_lock_wait(head: Option<&WaitHead>, row: &ActivityKey) -> bool {
 }
 
 impl DiagnosticSignal {
-    /// Whether the question about it also names the others, so their statements belong to the incident.
-    pub fn asks_about_others(&self) -> bool {
-        self.asks_about_those_involved() || matches!(self.contended(), Some(Contended::Resource(_)))
-    }
-
     pub fn own(signal: impl Into<EngineSignal>) -> Self {
         Self::Engine(signal.into())
     }

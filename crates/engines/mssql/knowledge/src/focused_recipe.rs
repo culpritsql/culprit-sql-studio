@@ -89,7 +89,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             dataset: MssqlDataset::CompilerAdmission,
             cost_receipt: true,
             shared_execution: true,
-            whole_poll: None,
+            whole_poll: Some(WholePoll::Latest),
             missing_right: None,
         },
         MssqlFocusedRecipeKind::CacheEntryMemory => FocusedRules {

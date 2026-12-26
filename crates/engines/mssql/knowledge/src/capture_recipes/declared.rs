@@ -308,7 +308,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-compiler-admission",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
         subjects: &[RecipeSubject::Database],
@@ -326,7 +326,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.focused-shared-compiler-admission",
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],

@@ -151,6 +151,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> DiagnosticEvidenceRef {
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
                     gateways: vec![],
+                    waiters: None,
                 }),
             },
         ),

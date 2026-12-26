@@ -2,7 +2,8 @@
 pub mod focus;
 pub mod reads;
 pub mod snapshot;
-use super::participant::RequestObservation;
+use super::{asked_texts::AskedTexts, participant::RequestObservation};
+use crate::activity::reads::held::blocking::RecordedWork;
 use crate::row::{NativeRow, boolean, invalid_data, signed_integer, text};
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{
@@ -22,6 +23,8 @@ pub struct CompilerLookup {
     pub epoch: String,
     pub query_hash: Option<String>,
     pub shared: Option<(SharedResourceIdentity, SourcePartition)>,
+    /// What the poll had recorded of everybody who waited to compile. `None` if nobody asks for their texts.
+    pub ran: Option<Vec<RecordedWork>>,
 }
 
 pub struct CompilerRead {
@@ -30,6 +33,8 @@ pub struct CompilerRead {
     pub waiter: Option<CompilerWaiterObservation<crate::activity::MssqlActivityPoint>>,
     pub gateways: Vec<GatewaySample>,
     pub gateway_failure: Option<Error>,
+    /// What those who waited had run. `None` if nobody asked.
+    pub texts: Option<AskedTexts>,
 }
 
 impl CompilerRead {
@@ -434,6 +439,7 @@ mod participant_tests {
             waiter: None,
             gateways: Vec::new(),
             gateway_failure,
+            texts: None,
         };
 
         assert!(read(FocusedRequestMembership::Observed, None).is_complete_scope());

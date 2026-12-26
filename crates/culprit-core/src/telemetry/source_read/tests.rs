@@ -170,6 +170,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                     source: FocusSourceState::Matched,
                     membership: CompilationAdmissionMembership::Observed,
                     gateways: vec![gateway_set.identity.clone()],
+                    waiters: None,
                 }),
             }),
         ),

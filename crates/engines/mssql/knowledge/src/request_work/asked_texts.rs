@@ -1,9 +1,12 @@
 //! What everybody ran whom a question names. It reads their texts beside its own answer, by the names that the poll had
 //! recorded, so it doesn't matter whether they still take part.
 use crate::activity::reads::held::blocking::RecordedWork;
-use culprit_protocol::activity::{
-    ActivityLock, ActivityRequestFocus, AnswerPart, AskedChain, ChainAnswer, ChainAnswers, ChainMember, MissingPart,
-    MissingReason, RequestPoint, RequestSession,
+use culprit_protocol::{
+    DiagnosticCaptureRef,
+    activity::{
+        ActivityLock, ActivityRequestFocus, AnswerPart, AskedChain, ChainAnswer, ChainAnswers, ChainMember, ChainRead,
+        MissingPart, MissingReason, RequestPoint, RequestSession,
+    },
 };
 
 /// What the poll had recorded of the request itself and of the others.
@@ -35,6 +38,16 @@ impl AskedTexts {
     ) -> Option<ChainAnswers> {
         others.zip(texts).map(|(asked, texts)| focus.take_answers(asked, texts.answers, texts.missing))
     }
+}
+
+/// The same as evidence of a case. It lists nobody who still waits.
+pub(crate) fn read<'f, Row>(
+    said: Option<&'f ChainAnswers>,
+    focus: &'f ActivityRequestFocus<Row>,
+    read_at: &'f str,
+    capture: &'f DiagnosticCaptureRef,
+) -> Option<ChainRead<'f, Row>> {
+    Some(ChainRead { said: said?, focus, saw_the_chain: false, rows: Vec::new(), read_at, capture })
 }
 
 /// Whether an answer says something about exactly those whom its question named.

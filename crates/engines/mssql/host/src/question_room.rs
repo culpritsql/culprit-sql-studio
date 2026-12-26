@@ -85,7 +85,9 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
             | MssqlDiagnosticFocus::PageTaskHolders { .. }
             | MssqlDiagnosticFocus::PageWaitTasks { .. }
             | MssqlDiagnosticFocus::RequestMemory { .. } => identities(4),
-            MssqlDiagnosticFocus::CompilationAdmission { .. } => identities(MAX_FOCUSED_COMPILER_GATEWAYS),
+            MssqlDiagnosticFocus::CompilationAdmission { .. } => {
+                MAX_ANSWER_BYTES + identities(MAX_FOCUSED_COMPILER_GATEWAYS)
+            }
         },
         // What it found is in the rows of the capture.
         DiagnosticFocus::SourceRead { .. } => identities(4),
@@ -228,11 +230,17 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
     let questions = [
         DiagnosticFocus::Blocking { focus: request(), chain: everybody.clone() },
         DiagnosticFocus::CurrentRequestWork { focus: request() },
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus: Box::new(waiter), waiters: Some(everybody) }),
+        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait {
+            focus: Box::new(waiter),
+            waiters: Some(everybody.clone()),
+        }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(writers) }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: request() }),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus: request() }),
+        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission {
+            focus: request(),
+            waiters: Some(everybody),
+        }),
         DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
             focus: request(),
             original_context: Box::new(poll.clone()),
