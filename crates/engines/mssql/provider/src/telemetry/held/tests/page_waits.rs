@@ -11,7 +11,7 @@ use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{
 use culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::fixture::{replies, task_row};
 use culprit_mssql_knowledge::activity::reads::visibility::missing_right;
 use culprit_mssql_knowledge::request_work::page_waits::{
-    PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
+    PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution, UnreadTasks,
     capture::{ActivityRequestSelector, PagePopulation, PagePopulationRead, PageWaitLookup},
 };
 use culprit_mssql_knowledge::session::scripted::refusal;
@@ -72,7 +72,7 @@ async fn unavailable_task_visibility_keeps_frozen_coordinator_rows_and_empty_sco
         let mut source = Reader::new(reader(replies), PagePopulation::Database);
         let captured = source.observe().await.unwrap();
         assert_eq!(captured.snapshot.observations.len(), usize::from(present));
-        assert!(captured.task_visibility_unavailable);
+        assert_eq!(captured.unread_tasks, Some(UnreadTasks::RightMissing));
         if present {
             let row = &captured.snapshot.observations[0];
             assert!(row.task_wait.is_none());
@@ -341,7 +341,8 @@ async fn a_login_that_may_not_see_tasks_is_refused_only_when_nothing_else_was_fo
     for replies in [own(), after_refusal(own())] {
         let captured = Reader::new(reader(replies), paired()).observe().await.unwrap();
         assert_eq!(captured.snapshot.observations.len(), 1, "the request's own wait");
-        assert!(captured.snapshot.observations[0].task_wait.is_none() && captured.task_visibility_unavailable);
+        assert!(captured.snapshot.observations[0].task_wait.is_none());
+        assert_eq!(captured.unread_tasks, Some(UnreadTasks::RightMissing));
     }
 
     // Another error says nothing about the right, so nobody asks a second time.
@@ -351,12 +352,13 @@ async fn a_login_that_may_not_see_tasks_is_refused_only_when_nothing_else_was_fo
     assert_eq!(source.query_count(), 2);
 
     let everybody = Reader::new(reader(nothing()), PagePopulation::Database).observe().await.unwrap();
-    assert!(everybody.snapshot.observations.is_empty() && everybody.task_visibility_unavailable);
+    assert!(everybody.snapshot.observations.is_empty());
+    assert_eq!(everybody.unread_tasks, Some(UnreadTasks::RightMissing));
 
     let shown = replies(vec![hidden(&task_row("0000000000000101", 1))]);
     let captured = Reader::new(reader(shown), paired()).observe().await.unwrap();
     assert!(captured.snapshot.observations[0].task_wait.is_some());
-    assert!(captured.task_visibility_unavailable, "there can be others");
+    assert_eq!(captured.unread_tasks, Some(UnreadTasks::RightMissing), "there can be others");
 }
 
 #[tokio::test]

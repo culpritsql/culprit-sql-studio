@@ -42,7 +42,8 @@ use crate::request_work::page_waits::writers::{MssqlPageWritePlanProof, PageWrit
 use crate::request_work::page_waits::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageIdentity, MappedPageTarget, MssqlPageTaskWait, PageHeaderFacts,
     PageIndexOperations, PageScopeAdmission, PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck,
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, classify_sql_server_page_header,
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, UnreadTasks,
+    classify_sql_server_page_header,
 };
 use crate::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 use culprit_model::coverage::UnreadCount;
@@ -83,13 +84,13 @@ impl PageWaitCapture {
             observed_from: self.snapshot.observed_from.clone(),
             observed_until: self.snapshot.observed_until.clone(),
         };
-        let task_visibility_unavailable = self.task_visibility_unavailable();
+        let unread_tasks = self.unread_tasks();
         let read = crate::request_work::page_waits::capture::PagePopulationRead {
             context,
             snapshot: self.snapshot,
             limited: self.limited,
             unread_counts: self.unread_counts,
-            task_visibility_unavailable,
+            unread_tasks,
             focus,
         };
         Ok((read, self.guard))
@@ -110,8 +111,8 @@ impl PageWaitCapture {
     pub fn database_writable(&self) -> Option<bool> {
         self.collection_target().database().and(self.context.writable)
     }
-    pub fn task_visibility_unavailable(&self) -> bool {
-        self.guard.0.task_visibility == Some(false)
+    pub fn unread_tasks(&self) -> Option<UnreadTasks> {
+        self.guard.0.unread_tasks
     }
 }
 
@@ -235,14 +236,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         mut initial: context::LookupContext,
         admission: LookupAdmission,
     ) -> Result<PageWaitCapture> {
-        let task_waits::Population { mut frame, tasks, limited, task_visibility, refusal } = population;
-        initial.task_visibility = task_visibility;
+        let task_waits::Population { mut frame, tasks, limited, unread, refusal } = population;
+        initial.unread_tasks = unread;
         let (mut candidates, selection_limited) = select(&frame, &tasks, &initial);
         let limited = limited || selection_limited;
         let keys = candidates.iter().map(|candidate| frame.records[candidate.record].facts.key.clone()).collect();
         if candidates.is_empty() {
             // Without the right nobody can tell a request without waiting tasks from tasks that the login can't see.
-            if admission == LookupAdmission::OriginalFocus && initial.task_visibility == Some(false) {
+            if admission == LookupAdmission::OriginalFocus && initial.unread_tasks == Some(UnreadTasks::RightMissing) {
                 let hidden = || Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.page_tasks.visibility"));
                 return Err(refused(refusal.unwrap_or_else(hidden)));
             }

@@ -1,5 +1,7 @@
 use crate::activity::reads::held::IdentityDetail;
+use crate::activity::reads::held::page_targets::sql::{TASK_COLUMNS, declared};
 use crate::activity::reads::held::sql::{self as activity, QueryPolicy};
+use crate::activity::waiting_tasks;
 
 /// Only the original task slot and its natively reported blocking-task pointer are considered. Native DMVs
 /// need not seek these predicates; this separately admitted profile remains cost-Unqualified.
@@ -20,7 +22,7 @@ pub fn point(
   w.blocking_task_address AS reported_address,w.blocking_session_id AS reported_session,
   w.blocking_exec_context_id AS reported_context
  FROM sys.dm_os_tasks task
- LEFT JOIN sys.dm_os_waiting_tasks w ON w.waiting_task_address=task.task_address
+ LEFT JOIN @waiting w ON w.task_address=task.task_address
   AND w.session_id=task.session_id AND w.exec_context_id=task.exec_context_id
  WHERE task.task_address=CONVERT(varbinary(8),@P4,2)
   AND task.session_id=@P2 AND task.request_id=@P3 AND task.exec_context_id=@P5
@@ -34,17 +36,13 @@ OUTER APPLY(
         ),
     );
     let select = |rows: &str| {
-        activity::request_frame_select_with_context(
-            rows,
-            identity,
-            QueryPolicy::SerialMetadata,
-            "@task_visibility AS task_visibility,",
-        )
+        activity::request_frame_select_with_context(rows, identity, QueryPolicy::SerialMetadata, TASK_COLUMNS)
     };
     format!(
-        "{clock}DECLARE /* culprit */ @task_visibility bit={permission};\n{rows}",
+        "{clock}{declared}{listed}{rows}",
         clock = activity::FRAME_CLOCK,
-        permission = super::super::sql::task_visibility(),
+        declared = declared(),
+        listed = waiting_tasks::list("waiting_task_address=CONVERT(varbinary(8),@P4,2)"),
         rows = select(&rows),
     )
 }

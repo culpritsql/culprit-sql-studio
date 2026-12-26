@@ -2,6 +2,7 @@
 //! Page-header access can itself read or latch pages: the small input set is not a latency/physical-I/O guarantee.
 use super::super::IdentityDetail;
 use super::fields;
+use crate::activity::waiting_tasks;
 
 /// Which tasks the statement asks for, besides the requests that wait for a page themselves.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,23 +36,21 @@ pub fn observation(
         request = super::super::sql::request_columns(availability),
         task = super::task_waits::empty_projection(),
     );
-    // The DMV task/wait populations can still require enumeration. TOP bounds the returned artifacts only;
-    // neither LOOP JOIN nor address equality is a proven native seek/cost bound. This entire explicit profile
-    // stays CostUnqualified pending actual-plan/load/cancellation qualification of the extended projection.
-    // waiting_tasks has no request_id: dm_os_tasks supplies that native association, including MARS requests.
+    // SQL Server lists all of its tasks for each read of them. TOP bounds only what comes back, and this entire explicit
+    // profile stays CostUnqualified. The list of waiting tasks has no request_id: dm_os_tasks supplies that native
+    // association, including MARS requests.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-tasks-transact-sql
     let tasks = format!(
         r#"SELECT {request},0 AS no_current_request,1 AS scope_basis,
  CAST(NULL AS bigint) AS transaction_id,CAST(NULL AS varchar(40)) AS transaction_start,
  {task}
- FROM sys.dm_os_waiting_tasks w
- JOIN sys.dm_os_tasks task ON task.task_address=w.waiting_task_address
+ FROM @waiting w
+ JOIN sys.dm_os_tasks task ON task.task_address=w.task_address
   AND task.session_id=w.session_id AND task.exec_context_id=w.exec_context_id
  JOIN sys.dm_exec_requests r ON r.session_id=task.session_id AND r.request_id=task.request_id
  JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
  LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
- WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND r.database_id=DB_ID()
-  AND (w.wait_type LIKE 'PAGELATCH[_]%' OR w.wait_type LIKE 'PAGEIOLATCH[_]%')"#,
+ WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND r.database_id=DB_ID()"#,
         request = super::super::sql::request_columns(availability),
         task = super::task_waits::projection(),
     );
@@ -61,30 +60,31 @@ pub fn observation(
             rows,
             identity,
             super::super::sql::QueryPolicy::SerialMetadata,
-            "@task_visibility AS task_visibility,",
+            TASK_COLUMNS,
         )
     };
     // Azure's role-specific documentation demonstrates this membership function in user databases, while
     // the general function documentation says it can return 0 there. Only a positive result grants admission;
     // 0/NULL never establish task absence. No virtual-master or owner-name probe is made.
     // https://learn.microsoft.com/azure/azure-sql/database/security-server-roles#c-complete-example-add-a-login-to-a-server-level-role-retrieve-metadata-for-role-membership-and-permissions-and-run-a-test-query
+    let tasks = || format!("{}{}", waiting_tasks::list(waiting_tasks::FOR_A_PAGE), select(&rows));
     let statement = match wanted {
         TaskRows::Documented => {
-            let (tasks, requests) = (select(&rows), select(&requests));
+            let (tasks, requests) = (tasks(), select(&requests));
             format!("IF @task_visibility=1\nBEGIN\n{tasks}\nEND\nELSE\nBEGIN\n{requests}\nEND")
         }
-        TaskRows::Asked => select(&rows),
+        TaskRows::Asked => tasks(),
         TaskRows::Refused => select(&requests),
     };
-    format!(
-        "{clock}DECLARE /* culprit */ @task_visibility bit={permission};\n{statement}",
-        clock = super::super::sql::FRAME_CLOCK,
-        permission = task_visibility(),
-    )
+    format!("{}{}{statement}", super::super::sql::FRAME_CLOCK, declared())
 }
 
-pub fn task_visibility() -> &'static str {
-    super::super::visibility::SERVER_STATE
+/// What each row says about the tasks as a whole. [`declared`] has the values.
+pub const TASK_COLUMNS: &str = "@task_visibility AS task_visibility,@waits_listed AS waits_listed,";
+
+pub fn declared() -> String {
+    let permission = super::super::visibility::SERVER_STATE;
+    format!("DECLARE /* culprit */ @task_visibility bit={permission};\n{}", waiting_tasks::DECLARED)
 }
 
 /// A durable focus admits only its original native request. It never selects a replacement population.

@@ -8,7 +8,7 @@ use culprit_model::{
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{context, reader, reader_with_native};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::holders::fixture::replies as test_replies;
 use culprit_mssql_knowledge::request_work::page_waits::{
-    PageWaitRelation,
+    PageWaitRelation, UnreadTasks,
     holders::{HolderLookup, NativeHolderObservation, PageTaskHolderRelation},
     writers::PageWriterTargetState,
 };
@@ -146,7 +146,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
         HolderRequest { lookup, wire_size },
     );
     let captured = source.observe().await.unwrap();
-    assert!(captured.task_visibility_unavailable);
+    assert_eq!(captured.unread_tasks, Some(UnreadTasks::RightMissing));
     assert_eq!(captured.optional_sql_failure, None);
     assert_eq!(source.query_count(), 5);
     let point = &captured.observation;

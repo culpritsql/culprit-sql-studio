@@ -444,7 +444,8 @@ async fn opt_in_spec_matches_native_failures_and_agent_inventory_binding() {
 async fn opt_in_spec_matches_page_wait_targets_coverage() {
     let lookup_context =
         extend(&database_context(5), &[("page_info_available", Val::Int(1)), ("page_permission", Val::Int(1))]);
-    let observation = extend(&database_context(5), &[("task_visibility", Val::Bool(true))]);
+    let observation =
+        extend(&database_context(5), &[("task_visibility", Val::Bool(true)), ("waits_listed", Val::Bool(true))]);
     let platform = scripted::azure_metadata();
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
         if let Some(reply) = route_probe(sql, 5, "shop") {

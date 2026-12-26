@@ -34,6 +34,7 @@ fn task_row() -> NativeRow {
 fn checked_task(ordinal: usize, row: &NativeRow) -> NativeRow {
     let participant = participant_row(ordinal, row);
     let mut fields: Vec<(String, Val)> = participant.columns().map(|(k, v)| (k.to_owned(), v.clone())).collect();
+    fields.push(("waits_listed".into(), Val::Bool(true)));
     for (output, input) in [
         ("checked_task_address", "task_address"),
         ("checked_task_session_id", "task_session_id"),
@@ -67,6 +68,7 @@ fn holder_point(task: &NativeRow, owner: &NativeRow) -> Vec<NativeRow> {
             &participant_row(1, owner),
             &[
                 ("task_visibility", Val::Bool(true)),
+                ("waits_listed", Val::Bool(true)),
                 ("actor_user_process", Val::Bool(true)),
                 ("holder_task_address", Val::Text("00000000AAAA0001".into())),
                 ("holder_session_id", Val::Int(43)),

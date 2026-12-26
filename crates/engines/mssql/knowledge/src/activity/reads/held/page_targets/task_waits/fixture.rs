@@ -31,6 +31,7 @@ pub fn buffer_resource(page: u32, task: &str) -> String {
 pub fn checked(ordinal: usize, row: &NativeRow) -> NativeRow {
     let participant = crate::activity::reads::held::page_targets::fixture::participant(ordinal, row);
     let mut fields = participant.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
+    fields.push(("waits_listed", Val::Bool(true)));
     for (output, input) in [
         ("checked_task_address", "task_address"),
         ("checked_task_session_id", "task_session_id"),

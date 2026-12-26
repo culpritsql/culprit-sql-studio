@@ -4,10 +4,8 @@
 //! Only the tasks whose wait the check judges take a place among the waiting ones, or that have no known wait. A server
 //! that is short of workers or blocked has hundreds of others, and they would make its load unknown just then.
 //!
-//! The waits come from the workers and not from `sys.dm_os_waiting_tasks`. That view looks up who blocks each task, and
-//! when hundreds wait for one lock, twice as many cost it eight times the processor time: 0.2 s for 600. A suspended
-//! worker names the same wait. One without a task is idle, and it still names its last one. The clock is read apart from
-//! the workers, so a wait can begin after it.
+//! The waits come from the workers, for the reason that [`waiting_tasks`](crate::activity::waiting_tasks) gives.
+use crate::activity::waiting_tasks::{WAITED_MS, WAITS};
 use crate::resources::instance::{
     MAX_INSTANCE_RESOURCE_GRANT_REQUESTS as MAX_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_PENDING_IOS as MAX_PENDING_IOS,
     MAX_INSTANCE_RESOURCE_SCHEDULERS as MAX_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS as MAX_WAITING_TASKS,
@@ -77,10 +75,9 @@ CROSS JOIN (
   COUNT_BIG(CASE WHEN wait_duration_ms IS NULL OR wait_duration_ms<0 THEN 1 END) AS io_waiter_unknown_durations,
   MAX(CASE WHEN io_related=1 THEN wait_duration_ms END) AS longest_io_related_wait_ms
  FROM (SELECT TOP({waits}) worker.last_wait_type AS wait_type,
-        CASE WHEN worker.wait_started_ms_ticks BETWEEN 1 AND clock.ms_ticks THEN clock.ms_ticks-worker.wait_started_ms_ticks
-             WHEN worker.wait_started_ms_ticks IS NOT NULL THEN 0 END AS wait_duration_ms
+        {WAITED_MS} AS wait_duration_ms
        FROM sys.dm_os_workers worker CROSS JOIN sys.dm_os_sys_info clock
-       WHERE worker.task_address IS NOT NULL AND worker.state=N'SUSPENDED'
+       WHERE {WAITS}
         AND (worker.last_wait_type IS NULL OR LEN(worker.last_wait_type)=0 OR worker.last_wait_type IN({IO_RELATED_WAITS}))) native
  CROSS APPLY (SELECT CASE WHEN wait_type IN({IO_RELATED_WAITS}) THEN 1 ELSE 0 END AS io_related) classification
 ) w OPTION(MAXDOP 1)"#,

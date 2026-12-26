@@ -6890,6 +6890,7 @@
   "provider.mssql.note.unparsed_plans": "{n, plural, one {{count} Query Store plan could not be parsed} other {{count} Query Store plans could not be parsed}}",
   "provider.mssql.page_tasks.visibility": "This login can't see the parallel tasks of a request.",
   "provider.mssql.page_wait_targets.limited": "The page-target inspection reached its participant or page limit; additional waits were not mapped.",
+  "provider.mssql.page_wait_targets.many_lock_waits": "More than {most} tasks wait for locks. Listing all waiting tasks would cost SQL Server much processor time then, so Culprit asked only what each request itself waits for. Parallel tasks can wait for pages that are missing here.",
   "provider.mssql.page_wait_targets.partial": "This is a bounded, non-atomic sample of request and task waits. Other participants can be missing, and native blocking fields do not establish a generation-qualified latch owner. An exact focused follow-up checks only its original coordinator.",
   "provider.mssql.page_wait_targets.pressure": "Page inspection was deferred because the latest Azure resource sample crossed a safety threshold.",
   "provider.mssql.page_wait_targets.pressure_unavailable": "Page inspection was deferred because a recent, complete Azure resource sample was unavailable.",

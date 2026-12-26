@@ -121,6 +121,7 @@ pub(super) fn page_context(edition: i64) -> NativeRow {
         ("page_info_available".into(), Val::Int(1)),
         ("page_permission".into(), Val::Int(1)),
         ("task_visibility".into(), Val::Bool(true)),
+        ("waits_listed".into(), Val::Bool(true)),
     ]);
     let refs: Vec<(&str, Val)> = values.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     replace(&NativeRow::of(&refs), &[("session_id", Val::Null)])
@@ -140,7 +141,7 @@ pub(super) fn page_wait_row(session: i64, wait_type: &str, address: &str) -> Nat
     );
     let mut fields: Vec<(String, Val)> = base.columns().map(|(k, v)| (k.to_owned(), v.clone())).collect();
     fields.extend(TASK_FIELDS.iter().map(|name| ((*name).to_owned(), Val::Null)));
-    fields.push(("task_visibility".into(), Val::Bool(true)));
+    fields.extend([("task_visibility".into(), Val::Bool(true)), ("waits_listed".into(), Val::Bool(true))]);
     let refs: Vec<(&str, Val)> = fields.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     NativeRow::of(&refs)
 }

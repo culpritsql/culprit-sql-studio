@@ -1,7 +1,7 @@
 //! Page capability is separate from the shared native database authority.
 use super::super::database_context::{Context, Detail};
 use super::super::{ActivityFrame, ActivityReader, database_context};
-use crate::request_work::page_waits::{PageTargetIdentityBasis, PageWaitResolution};
+use crate::request_work::page_waits::{PageTargetIdentityBasis, PageWaitResolution, UnreadTasks};
 use crate::row::boolean;
 use crate::session::SqlServerSession;
 use culprit_model::{NativeIdentity, ObservationBounds, Result};
@@ -11,8 +11,8 @@ use culprit_protocol::{CollectionStop, SourcePartition};
 pub struct LookupContext {
     pub authority: Context,
     pub unavailable: Option<PageWaitResolution>,
-    /// Population visibility is not a database epoch or an absence proof. Focused coordinator reads set None.
-    pub task_visibility: Option<bool>,
+    /// Why parallel tasks are missing. It says nothing about the database, and a read of one request asks for none.
+    pub unread_tasks: Option<UnreadTasks>,
     pub shared: Option<super::shared_tempdb::Context>,
     pub shared_requested: bool,
     pub shared_only: bool,
@@ -193,7 +193,7 @@ fn qualify(authority: Context, row: &crate::row::NativeRow) -> Result<LookupCont
     Ok(LookupContext {
         authority,
         unavailable,
-        task_visibility: None,
+        unread_tasks: None,
         shared: None,
         shared_requested: false,
         shared_only: false,

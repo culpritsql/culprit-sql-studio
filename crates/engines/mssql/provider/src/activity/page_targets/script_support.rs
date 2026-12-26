@@ -39,6 +39,7 @@ pub fn context() -> NativeRow {
         ("page_info_available", Val::Int(1)),
         ("page_permission", Val::Int(1)),
         ("task_visibility", Val::Bool(true)),
+        ("waits_listed", Val::Bool(true)),
     ]);
     replace_native(&NativeRow::of(&values), &[("session_id", Val::Null)])
 }
@@ -131,6 +132,7 @@ pub fn participant(ordinal: usize, row: &NativeRow) -> NativeRow {
 fn checked_task_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
     let participant = participant(ordinal, row);
     let mut fields = participant.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
+    fields.push(("waits_listed", Val::Bool(true)));
     for (output, input) in [
         ("checked_task_address", "task_address"),
         ("checked_task_session_id", "task_session_id"),
@@ -243,6 +245,7 @@ fn holder_point(task: &NativeRow, owners: &[NativeRow]) -> Vec<NativeRow> {
             &participant(1, owner),
             &[
                 ("task_visibility", Val::Bool(true)),
+                ("waits_listed", Val::Bool(true)),
                 ("actor_user_process", Val::Bool(true)),
                 ("holder_task_address", Val::Text("00000000AAAA0001".into())),
                 ("holder_session_id", Val::Int(43)),

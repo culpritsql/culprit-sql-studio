@@ -19,6 +19,8 @@ struct TaskPoint {
     execution_context: String,
     wait_type: Option<String>,
     resource: Option<String>,
+    /// Whether SQL Server was asked for the list of waiting tasks. Otherwise a missing wait means nothing.
+    listed: bool,
 }
 
 impl TaskPoint {
@@ -31,6 +33,7 @@ impl TaskPoint {
             execution_context: optional_counter(row, "checked_task_execution_context_id")?.ok_or_else(invalid_data)?,
             wait_type: optional_text(row, "checked_task_wait_type")?,
             resource: optional_text(row, "checked_task_resource")?,
+            listed: crate::row::boolean(row, "waits_listed")?,
         }))
     }
 
@@ -49,6 +52,7 @@ impl TaskPoint {
             return PageWaitRelation::Unqualified;
         }
         match self.wait_type.as_deref() {
+            None if !self.listed => PageWaitRelation::Unqualified,
             None => PageWaitRelation::NoLongerObserved,
             Some(wait_type) => {
                 let Some(current) =

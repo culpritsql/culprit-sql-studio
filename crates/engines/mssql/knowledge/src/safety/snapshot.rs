@@ -120,7 +120,7 @@ pub(crate) fn operational() -> Vec<String> {
         Kind::Sequences.sql(),
         storage_io::sql::statement(storage_io::Selection::Database),
         queues::MEMORY.to_owned(),
-        queues::WORKERS.to_owned(),
+        queues::workers(),
         queues::COMPILATION.to_owned(),
     ]);
     statements

@@ -30,7 +30,7 @@ pub mod writers;
 pub use read_once::PageReadOnce;
 pub use resource::{same_sql_server_page, space_page};
 pub use shared::shared_thing;
-pub use tasks::MssqlPageTaskWait;
+pub use tasks::{MssqlPageTaskWait, UnreadTasks};
 
 pub trait PageWaitRequest: RequestObservation {
     fn is_idle(&self) -> bool;

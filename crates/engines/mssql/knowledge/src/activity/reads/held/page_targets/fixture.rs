@@ -60,6 +60,7 @@ pub fn page_context(edition: i64) -> NativeRow {
         ("page_info_available", Val::Int(1)),
         ("page_permission", Val::Int(1)),
         ("task_visibility", Val::Bool(true)),
+        ("waits_listed", Val::Bool(true)),
     ]);
     replace(&NativeRow::of(&values), &[("session_id", Val::Null)])
 }

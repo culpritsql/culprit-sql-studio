@@ -259,18 +259,19 @@ async fn unknown_role_unsupported_layout_and_native_denial_refuse_without_follow
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+/// A task that waits for several others has a row for each of them in the list of waiting tasks.
 #[test]
-fn task_wait_projection_bounds_multi_edge_parallel_waiting_rows_to_one_row_per_task_address() {
+fn a_task_has_one_row_however_many_others_it_waits_for() {
     let query = sql::observation_for(
         crate::activity::reads::held::IdentityDetail::Endpoint,
         crate::activity::reads::held::page_server_reads::Availability::NotApplicable,
         sql::WorkerSelection::Request,
     );
     assert!(
-        query.contains("OUTER APPLY (SELECT TOP(1) w.waiting_task_address"),
-        "parallel exchange coordinators emit multiple sys.dm_os_waiting_tasks rows for one task_address"
+        query.contains("OUTER APPLY(SELECT TOP(1) w.* FROM @waiting w WHERE w.task_address=task.task_address)"),
+        "{query}"
     );
-    assert!(!query.contains("LEFT JOIN sys.dm_os_waiting_tasks"));
+    assert!(query.contains("FROM sys.dm_os_waiting_tasks WHERE session_id=@P4 OPTION(MAXDOP 1)"), "{query}");
 }
 
 #[tokio::test]
@@ -306,12 +307,12 @@ fn a_limited_read_returns_the_largest_requests_and_the_longest_waits() {
     use crate::activity::reads::held::{IdentityDetail, page_server_reads::Availability};
     let of = |selection| sql::observation_for(IdentityDetail::Endpoint, Availability::NotApplicable, selection);
     let shared = of(sql::WorkerSelection::Shared);
-    let (tasks, waits) = shared.split_once("UNION ALL").unwrap();
+    let (tasks, waits) = shared.split_once("UNION ALL\n SELECT 2 AS worker_row_kind").unwrap();
     let place = |text: &str| tasks.find(text).unwrap_or_else(|| panic!("{text} in {tasks}"));
     let most_tasks = place("COUNT(*) OVER(PARTITION BY session_id,request_id) DESC");
     assert!(place("ORDER BY CASE WHEN session_id IS NULL THEN 1 ELSE 0 END") < most_tasks);
     assert!(most_tasks < place(") task\n"), "the order decides which tasks are returned");
-    assert!(waits.contains("ORDER BY wait_duration_ms DESC) waiter"));
-    assert!(waits.contains("OR task.exec_context_id IS NULL AND waiter.exec_context_id IS NULL)"));
+    assert!(waits.contains("AND (t.session_id IS NULL OR t.session_id<>@@SPID)"));
+    assert!(waits.contains("ORDER BY w.wait_duration_ms DESC) task"));
     assert!(!of(sql::WorkerSelection::Request).contains("COUNT(*) OVER"), "one request needs no order");
 }

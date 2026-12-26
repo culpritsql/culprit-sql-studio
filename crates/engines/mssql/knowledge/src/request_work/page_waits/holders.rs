@@ -23,7 +23,7 @@ pub type HolderWireSize = fn(&NativeHolderObservation, usize) -> Result<usize>;
 pub struct HolderRead {
     pub context: culprit_protocol::NativeReadContext,
     pub observation: NativeHolderObservation,
-    pub task_visibility_unavailable: bool,
+    pub unread_tasks: Option<UnreadTasks>,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub optional_sql_failure: Option<culprit_model::SourceFailure>,
 }
@@ -32,22 +32,18 @@ impl HolderRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
         let mut fields = culprit_protocol::DefinitionFields::new("");
         self.observation.record_definitions(&mut fields);
-        let hidden = || {
-            self.task_visibility_unavailable.then(|| culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE))
-        };
+        let hidden = || self.unread_tasks.and_then(UnreadTasks::failure);
         let mut coverage = super::capture::page_coverage(1)
             .with_failure(self.optional_sql_failure.clone().or_else(hidden))
             .with_unread_counts(self.unread_counts.clone());
-        coverage.stopped = Self::stopped(
-            self.task_visibility_unavailable,
-            fields.into_references().into_iter().map(|field| field.payload),
-        );
+        coverage.stopped =
+            Self::stopped(self.unread_tasks, fields.into_references().into_iter().map(|field| field.payload));
         coverage
     }
 
     /// Whether the server refused a part. A statement that is too large says so itself, and no row is missing then.
     pub fn stopped<'a>(
-        task_visibility_unavailable: bool,
+        unread_tasks: Option<UnreadTasks>,
         payloads: impl IntoIterator<Item = &'a culprit_model::plan::DefinitionPayload>,
     ) -> Option<CollectionStop> {
         use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
@@ -61,8 +57,8 @@ impl HolderRead {
                 }
             )
         };
-        let is_unread = task_visibility_unavailable || payloads.into_iter().any(is_refused);
-        is_unread.then_some(CollectionStop::SourceUnavailable)
+        let refused = || payloads.into_iter().any(is_refused).then_some(CollectionStop::SourceUnavailable);
+        unread_tasks.map(UnreadTasks::stopped).or_else(refused)
     }
 }
 

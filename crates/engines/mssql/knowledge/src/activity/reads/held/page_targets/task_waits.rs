@@ -10,7 +10,7 @@ use culprit_model::ActivityKey;
 pub mod fixture;
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
-    ("task_address", "varchar(16)", "CONVERT(varchar(16),w.waiting_task_address,2)"),
+    ("task_address", "varchar(16)", "CONVERT(varchar(16),w.task_address,2)"),
     ("task_session_id", "smallint", "w.session_id"),
     ("task_request_id", "int", "task.request_id"),
     ("task_execution_context_id", "int", "w.exec_context_id"),
@@ -43,8 +43,8 @@ pub struct Population {
     pub frame: ActivityFrame,
     pub tasks: Vec<Option<MssqlPageTaskWait>>,
     pub limited: bool,
-    /// Whether these are all tasks that waited for a page. None if nobody asked for tasks.
-    pub task_visibility: Option<bool>,
+    /// Why these aren't all tasks that waited for a page. Nobody asked for them if there is one request alone.
+    pub unread: Option<UnreadTasks>,
     /// What SQL Server said when it didn't show any task.
     pub refusal: Option<Error>,
 }
@@ -146,7 +146,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
         let documented = crate::row::boolean(first, "task_visibility")?;
-        let shows_tasks = refusal.is_none() && (documented || wanted == TaskRows::Asked);
+        let listed = crate::row::boolean(first, "waits_listed")?;
+        let unread = if refusal.is_some() || !documented {
+            Some(UnreadTasks::RightMissing)
+        } else {
+            (!listed).then_some(UnreadTasks::ManyLockWaits)
+        };
         let mut records = Vec::new();
         let mut tasks = Vec::new();
         let mut limited = false;
@@ -154,7 +159,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let engine = self.io.engine();
         for row in &rows {
             let checked = ActivityContext::decode(row, &self.host, self.port, self.options.identity)?;
-            if context != checked || crate::row::boolean(row, "task_visibility")? != documented {
+            if context != checked
+                || crate::row::boolean(row, "task_visibility")? != documented
+                || crate::row::boolean(row, "waits_listed")? != listed
+            {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let read = super::super::rows::request_with(row, engine, |row| decode(row, &context.at))?;
@@ -163,7 +171,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 limited = true;
                 continue;
             }
-            if task.is_some() && !shows_tasks {
+            if task.is_some() && !listed {
                 return Err(invalid_data());
             }
             if task.as_ref().is_some_and(|task| {
@@ -184,13 +192,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             tasks.push(task);
         }
         withhold_conflicting_locators(&mut records);
-        Ok(Population {
-            frame: ActivityFrame { context, records },
-            tasks,
-            limited,
-            task_visibility: Some(documented && shows_tasks),
-            refusal,
-        })
+        Ok(Population { frame: ActivityFrame { context, records }, tasks, limited, unread, refusal })
     }
 
     pub async fn enrich_page_participants(
@@ -239,7 +241,7 @@ pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
 pub fn no_task(row: &NativeRow) -> NativeRow {
     let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend(FIELDS.iter().map(|(name, _, _)| (*name, Val::Null)));
-    fields.push(("task_visibility", Val::Bool(true)));
+    fields.extend([("task_visibility", Val::Bool(true)), ("waits_listed", Val::Bool(true))]);
     NativeRow::of(&fields)
 }
 

@@ -1,7 +1,7 @@
 //! Only the originally admitted activity population can select paired task reads.
 use super::{
     NativePageWaitSnapshot, PageReadOnce, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, RequestPageEvidence,
+    PageWaitRequestState, PageWaitResolution, RequestPageEvidence, UnreadTasks,
 };
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
@@ -172,7 +172,7 @@ pub struct PagePopulationRead {
     pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
-    pub task_visibility_unavailable: bool,
+    pub unread_tasks: Option<UnreadTasks>,
     pub focus: Option<PageWaitFocusCheck>,
 }
 
@@ -215,18 +215,18 @@ impl PagePopulationRead {
         }
         let alone = usize::from(self.focus.as_ref().is_some_and(|check| check.page.is_some()));
         let count = u32::try_from(snapshot.observations.len() + alone).map_err(|_| invalid_data())?;
-        let hidden = self.task_visibility_unavailable.then(|| SourceFailure::missing(crate::rights::SERVER_STATE));
+        let hidden = self.unread_tasks.and_then(UnreadTasks::failure);
         let mut coverage = page_coverage(count).with_failure(hidden).with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.stopped();
         Ok(coverage)
     }
 
-    /// Row caps take precedence over missing task visibility when recording why a page-wait read stopped.
+    /// Row caps take precedence over missing tasks when recording why a page-wait read stopped.
     pub fn stopped(&self) -> Option<culprit_protocol::CollectionStop> {
         if self.limited {
             Some(culprit_protocol::CollectionStop::RowLimit)
         } else {
-            self.task_visibility_unavailable.then_some(culprit_protocol::CollectionStop::SourceUnavailable)
+            self.unread_tasks.map(UnreadTasks::stopped)
         }
     }
 }
@@ -459,16 +459,17 @@ mod tests {
             let coverage = population_read(limited, hidden).coverage().unwrap();
             waiting_tasks(&page("61", None).request.key, &[coverage], pages).unwrap()
         };
-        assert_eq!(of(&pages, (false, false)), Some(1));
-        assert_eq!(of(&pages[1..], (false, false)), Some(0));
-        assert_eq!(of(&[], (false, false)), Some(0));
-        for incomplete in [(true, false), (false, true)] {
+        assert_eq!(of(&pages, (false, None)), Some(1));
+        assert_eq!(of(&pages[1..], (false, None)), Some(0));
+        assert_eq!(of(&[], (false, None)), Some(0));
+        let unread = [UnreadTasks::RightMissing, UnreadTasks::ManyLockWaits].map(|reason| (false, Some(reason)));
+        for incomplete in unread.into_iter().chain([(true, None)]) {
             assert_eq!(of(&pages, incomplete), None);
             assert_eq!(of(&[], incomplete), None);
         }
     }
 
-    fn population_read(limited: bool, task_visibility_unavailable: bool) -> PagePopulationRead {
+    fn population_read(limited: bool, unread_tasks: Option<UnreadTasks>) -> PagePopulationRead {
         PagePopulationRead {
             context: NativeReadContext {
                 target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
@@ -484,17 +485,24 @@ mod tests {
                 observations: Vec::new(),
             },
             limited,
-            task_visibility_unavailable,
+            unread_tasks,
             focus: None,
             unread_counts: Vec::new(),
         }
     }
 
     #[test]
-    fn page_population_stop_prefers_row_limit_over_task_visibility_unavailable() {
-        assert_eq!(population_read(true, true).stopped(), Some(CollectionStop::RowLimit));
-        assert_eq!(population_read(false, true).stopped(), Some(CollectionStop::SourceUnavailable));
-        assert_eq!(population_read(false, false).stopped(), None);
+    fn a_page_read_says_why_it_lacks_tasks_unless_it_had_too_many_rows() {
+        use UnreadTasks::{ManyLockWaits, RightMissing};
+        let read = |limited, unread| {
+            let coverage = population_read(limited, unread).coverage().unwrap();
+            (coverage.stopped, coverage.error_code)
+        };
+        let denied = Some(culprit_model::ErrorCode::PermissionDenied);
+        assert_eq!(read(true, Some(ManyLockWaits)), (Some(CollectionStop::RowLimit), None));
+        assert_eq!(read(false, Some(RightMissing)), (Some(CollectionStop::SourceUnavailable), denied));
+        assert_eq!(read(false, Some(ManyLockWaits)), (Some(CollectionStop::Pressure), None));
+        assert_eq!(read(false, None), (None, None));
     }
 
     #[test]
@@ -511,7 +519,7 @@ mod tests {
             native: NativeIdentity::new("inst"),
         };
         let pool = SharedResourceIdentity { kind: SharedResourceKind::Pool, ..instance.clone() };
-        let context = population_read(false, false).context;
+        let context = population_read(false, None).context;
         let selector = ActivityRequestSelector {
             key: ActivityKey {
                 session: NativeActivityIdentity { id: "51".into(), generation: "1".into() },

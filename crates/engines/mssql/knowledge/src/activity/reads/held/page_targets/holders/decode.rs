@@ -12,6 +12,8 @@ pub struct HolderRead {
     pub task: Option<MssqlPageTaskWait>,
     /// Whether the login has the right that SQL Server documents for tasks. It may show some without it.
     pub documented: bool,
+    /// Whether SQL Server was asked for the list of waiting tasks.
+    listed: bool,
     checked: CheckedParticipant,
     owner_rows: u32,
     owner_task: Option<MssqlPageTaskIdentity>,
@@ -34,6 +36,7 @@ impl HolderRead {
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, host, port, identity)?;
         let documented = boolean(first, "task_visibility")?;
+        let listed = boolean(first, "waits_listed")?;
         let mut waiter = None;
         let mut owner_rows = 0;
         let mut owner_task = None;
@@ -42,6 +45,7 @@ impl HolderRead {
         for row in rows {
             if ActivityContext::decode(row, host, port, identity)? != context
                 || boolean(row, "task_visibility")? != documented
+                || boolean(row, "waits_listed")? != listed
             {
                 return Err(CollectionStop::SourceChanged.error());
             }
@@ -116,6 +120,7 @@ impl HolderRead {
             frame: ActivityFrame { context, records: record.into_iter().collect() },
             task,
             documented,
+            listed,
             checked,
             owner_rows,
             owner_task,
@@ -124,18 +129,26 @@ impl HolderRead {
         })
     }
 
-    /// Without the right, a task that isn't there may just be hidden.
-    pub fn shows_tasks(&self) -> bool {
-        self.documented || self.task.is_some()
+    pub fn unread_tasks(&self) -> Option<UnreadTasks> {
+        self.unread_unless(self.task.is_some())
     }
 
-    pub fn shows_holder(&self) -> bool {
-        self.documented || self.owner_rows > 0
+    pub fn unread_holder(&self) -> Option<UnreadTasks> {
+        self.unread_unless(self.owner_rows > 0)
+    }
+
+    /// Without the right, a task that isn't there may just be hidden.
+    fn unread_unless(&self, shown: bool) -> Option<UnreadTasks> {
+        if !self.listed {
+            Some(UnreadTasks::ManyLockWaits)
+        } else {
+            (!self.documented && !shown).then_some(UnreadTasks::RightMissing)
+        }
     }
 
     pub fn recheck(&self, focus: &HolderLookup) -> PageWaitRecheck {
         let mut checked = self.checked.recheck_holder(focus);
-        if !self.shows_tasks() {
+        if self.unread_tasks().is_some() {
             checked.wait = PageWaitRelation::Unqualified;
         }
         checked
@@ -213,7 +226,7 @@ impl HolderRead {
             return PageTaskHolderRelation::Ambiguous;
         }
         if self.owner_rows == 0 {
-            return if self.shows_holder() && task.blocking_session_id.is_some_and(|id| id > 0) {
+            return if self.unread_holder().is_none() && task.blocking_session_id.is_some_and(|id| id > 0) {
                 PageTaskHolderRelation::Changed
             } else {
                 PageTaskHolderRelation::Unavailable

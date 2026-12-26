@@ -66,7 +66,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     },
                     tasks: vec![before.task.clone()],
                     limited: false,
-                    task_visibility: Some(before.documented),
+                    unread: before.unread_tasks(),
                     refusal: None,
                 },
                 initial,
@@ -82,7 +82,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             )
             .await?
         };
-        let mut target_state = if before.shows_tasks() {
+        let mut target_state = if before.unread_tasks().is_none() {
             target_state(focus, captured.snapshot.observations.first())
         } else {
             PageWriterTargetState::Unavailable
@@ -173,7 +173,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             read: NativeHolderRead {
                 context,
                 observation: provisional,
-                task_visibility_unavailable: !before.shows_holder(),
+                unread_tasks: before.unread_holder(),
                 unread_counts,
                 optional_sql_failure,
             },

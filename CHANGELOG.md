@@ -35,7 +35,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Unattended databases.** `/ready`, `/metrics` and `culprit collect outbox status` name each database that nobody has read for 15 minutes, with the reason. `culprit_collector_starts_within_an_hour` and `culprit_collector_last_end` show a collector that keeps restarting, and why.
 - **Refused credentials.** If Azure Data Explorer, ClickHouse, Azure Blob Storage or S3 refuses the collector's credentials, `/ready` and the log say so. Until now, it looked as if the store didn't answer.
 - **A dropped column.** If the warehouse loses a column while the collector runs, sending pauses and `/ready` names the column. Once it's back, sending goes on by itself.
-- **Less load.** Several reads of SQL Server need far less memory or none at all, so they no longer wait behind the problem that they should explain.
+- **Less load.** Several reads of SQL Server need far less memory or none at all, so they no longer wait behind the problem that they should explain. While hundreds of sessions wait for one lock, Culprit's questions no longer use a view that takes much processor time just then.
 
 ### Archive
 

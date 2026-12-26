@@ -1,4 +1,5 @@
 //! Current queue reads preserve counting units and native request-level database attribution.
+use crate::activity::waiting_tasks;
 use crate::operations::queues::{QueueKind, QueueSample};
 use crate::row::{count, invalid_data, optional_count};
 use crate::session::{ReadError, SqlServerSession};
@@ -40,18 +41,47 @@ pub const MEMORY: &str = queue_sql!(
  LEFT JOIN sys.dm_exec_requests r ON r.session_id=g.session_id AND r.request_id=g.request_id",
     "g.grant_time IS NULL"
 );
-/// A request exists only once it has a worker, and the task of a new connection can lack even the session. If no worker is
-/// free, this view is the only one that shows who waits.
-/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-os-waiting-tasks-transact-sql
-pub const WORKERS: &str = queue_sql!(
-    "w.wait_duration_ms",
-    "(w.session_id IS NULL OR w.session_id > 0 AND w.session_id <> @@SPID)",
-    "sys.dm_os_waiting_tasks w
- LEFT JOIN sys.dm_exec_sessions s ON s.session_id=w.session_id
- LEFT JOIN sys.dm_os_tasks t ON t.task_address=w.waiting_task_address AND t.session_id=w.session_id
- LEFT JOIN sys.dm_exec_requests r ON r.session_id=t.session_id AND r.request_id=t.request_id",
-    "w.wait_type=N'THREADPOOL' AND w.wait_duration_ms>=@P1"
+const PENDING: &str = queue_sql!(
+    "p.wait_ms",
+    "(p.wait_ms IS NULL OR p.wait_ms>=@P1)",
+    "@pending p
+ LEFT JOIN sys.dm_exec_sessions s ON s.session_id=p.session_id
+ LEFT JOIN sys.dm_exec_requests r ON r.session_id=p.session_id AND r.request_id=p.request_id",
+    "(p.session_id IS NULL OR p.session_id > 0 AND p.session_id <> @@SPID)"
 );
+/// The tasks that have waited for a worker for some time. A request exists only once it has a worker, and the task of a new
+/// connection can lack even the session.
+///
+/// Most of the time no task lacks a worker, and nothing else is asked then. Only the list of waiting tasks says for how long
+/// one has waited. If SQL Server isn't asked for it, the tasks count that still wait after a second look, and nobody knows
+/// since when.
+/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-os-waiting-tasks-transact-sql
+pub fn workers() -> String {
+    let declared = waiting_tasks::DECLARED;
+    let listed = waiting_tasks::list(waiting_tasks::FOR_A_WORKER);
+    let without_worker = waiting_tasks::without_worker("t");
+    format!(
+        "DECLARE /* culprit */ @pending table(task_address varbinary(8),session_id smallint,request_id int,wait_ms bigint);
+{declared}INSERT @pending SELECT t.task_address,t.session_id,t.request_id,NULL FROM sys.dm_os_tasks t WHERE {without_worker};
+IF EXISTS(SELECT 1 FROM @pending)
+BEGIN
+ {listed}
+ IF @waits_listed=1
+ BEGIN
+  DELETE @pending;
+  INSERT @pending SELECT w.task_address,w.session_id,t.request_id,w.wait_duration_ms FROM @waiting w
+   LEFT JOIN sys.dm_os_tasks t ON t.task_address=w.task_address AND t.session_id=w.session_id;
+ END
+ ELSE
+ BEGIN
+  WAITFOR DELAY '00:00:00.{MIN_WORKER_WAIT_MS:03}';
+  DELETE p FROM @pending p WHERE NOT EXISTS(
+   SELECT 1 FROM sys.dm_os_tasks t WHERE t.task_address=p.task_address AND {without_worker});
+ END;
+END;
+{PENDING}"
+    )
+}
 pub const COMPILATION: &str = queue_sql!(
     "r.wait_time",
     "r.session_id > 0 AND r.session_id <> @@SPID",
@@ -76,13 +106,13 @@ pub fn minimum_wait_ms(kind: QueueKind) -> u32 {
 }
 pub async fn read<R: SqlServerSession>(reader: &mut R, kind: QueueKind) -> Result<QueueSample> {
     let (sql, parameters) = match kind {
-        QueueKind::MemoryGrants => (MEMORY, vec![]),
-        QueueKind::WorkerTasks => (WORKERS, vec![SqlParameter::Integer(i64::from(MIN_WORKER_WAIT_MS))]),
+        QueueKind::MemoryGrants => (MEMORY.to_owned(), vec![]),
+        QueueKind::WorkerTasks => (workers(), vec![SqlParameter::Integer(i64::from(MIN_WORKER_WAIT_MS))]),
         QueueKind::CompilationRequests => {
-            (COMPILATION, vec![SqlParameter::Integer(i64::from(MIN_COMPILATION_WAIT_MS))])
+            (COMPILATION.to_owned(), vec![SqlParameter::Integer(i64::from(MIN_COMPILATION_WAIT_MS))])
         }
     };
-    let rows = reader.query(sql, parameters, 2).await.map_err(ReadError::into_error)?;
+    let rows = reader.query(&sql, parameters, 2).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else {
         return Err(invalid_data());
     };
