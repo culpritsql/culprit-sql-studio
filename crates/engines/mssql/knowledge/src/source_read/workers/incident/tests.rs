@@ -10,8 +10,15 @@ use crate::{
         workers::{checked, native_point, request},
     },
 };
-use culprit_model::{Counter, SourceState};
-use culprit_protocol::{NativeReadContext, NativeRecordIdentity, source_read::SnapshotReceipts};
+use culprit_model::{
+    Counter, NativeIdentity, SourceState,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{
+    NativeReadContext, NativeRecordIdentity,
+    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+    source_read::SnapshotReceipts,
+};
 use serde_json::json;
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
@@ -124,4 +131,24 @@ fn workers_on_a_scheduler_without_a_queue_are_no_cause() {
         Server::new().session("42", None).session("45", None).worker(42, 0, None).worker(45, 1, None).explain();
     assert_eq!(sessions(&incident, Role::Contributor), ["42"]);
     assert_eq!(sessions(&incident, Role::Context), ["45"]);
+}
+
+/// A person who reads a batch as the statement that ran looks for the cause in the wrong place.
+#[test]
+fn the_batch_of_a_request_without_a_statement_is_no_statement() {
+    let mut server = Server::new();
+    server.session("42", None).worker(42, 0, None);
+    let request = &mut server.0.requests.iter_mut().find(|row| row.observation.key.session.id == "42").unwrap();
+    let text = DefinitionPayload::from_redacted_text("EXEC dbo.fill; DELETE FROM dbo.basket".into());
+    let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
+    let batch = RequestCode { identity, content: CodeContent::Batch { text }, phase: CodePhase::Ended };
+    request.observation.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    (request.observation.statement_identity, request.observation.query_hash) = (None, None);
+    request.observation.code = Some(batch.clone());
+
+    let incident = server.explain();
+    let is_it = |entry: &&DerivedParticipant| entry.actor.as_ref().unwrap().session().unwrap().id == "42";
+    let [ran] = incident.participants.entries.iter().find(is_it).unwrap().statements.as_slice() else { panic!() };
+    assert_eq!(ran.statement().code, Some(batch));
+    assert!(!ran.statement().sql.is_available());
 }
