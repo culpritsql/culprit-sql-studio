@@ -1,6 +1,5 @@
 //! The index operation of a table that can be paused and hasn't ended. SQL Server 2017 added the view that lists them. It
 //! keeps the statement too, which can hold values of the table, so this read never asks for that.
-use crate::catalog::MssqlCatalogAvailability;
 use crate::catalog::tables::MssqlTableIndexOperation;
 use crate::row::{NativeRow, invalid_data, optional_text};
 use crate::sql_parameter::nested_sql;

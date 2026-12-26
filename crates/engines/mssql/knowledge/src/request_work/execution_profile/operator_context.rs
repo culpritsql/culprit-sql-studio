@@ -265,7 +265,7 @@ mod tests {
         let operator = "Clustered Index Scan";
         let operators = MssqlExecutionOperators::Observed {
             context: Some(Box::new(reads::cached_statements::context(&reads::grants::fixture::row()).unwrap())),
-            plan_sha256: digest(b"plan"),
+            plan_sha256: culprit_model::plan::digest(b"plan"),
             nodes: vec![MssqlExecutionOperator {
                 node_id: 3,
                 parent_node_id: None,

@@ -3,7 +3,7 @@ use crate::{
     catalog::{database_properties::DATABASE_PROPERTIES_SOURCE, indexes::MssqlIndexedViewCatalog},
     facts::{
         MssqlFact,
-        snapshot::{OwnRow, OwnSource, RequestIn, SnapshotSample},
+        snapshot::{OwnRow, OwnSource, RequestIn},
     },
     labelled::{Attach, SharedRows, labelled},
     operations::storage::FILE_CAPACITY,
@@ -26,7 +26,7 @@ use culprit_protocol::{
     DefinitionFields, ObservedSourceId,
     activity::{ActivityRequestFocus, RequestPoint},
     capture_history::RecordedRead,
-    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead, OperationalSource},
     own_rows::{HostRow, LendsMut},
     redact::{FactShareDisposition, ShareRows, redact_read_context},
     required_answers::{ReplacedPart, RequiredAnswers},
@@ -63,7 +63,7 @@ impl<Host, Source, Row> RequiredAnswers<Host> for MssqlFact<RequestIn<Row>, Sour
 where
     Host: ShareRows<Row = Row>,
     Row: OwnRow<Source = Source> + PartialEq,
-    Source: SharedSource<Row = Row>,
+    Source: SharedSource<Row = Row> + OperationalSource<Row>,
     ActivityRequestFocus<RequestIn<Row>>: Serialize,
 {
     fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {

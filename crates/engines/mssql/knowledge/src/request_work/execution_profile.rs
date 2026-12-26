@@ -17,7 +17,7 @@ use culprit_model::{
     dialect::GrammarProfile,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{
-        DefinitionPayload, NodeKind, digest,
+        DefinitionPayload, NodeKind,
         facts::{RelationalInput, RelationalInputKind},
     },
     time::{ObservationBounds, canonical_time},

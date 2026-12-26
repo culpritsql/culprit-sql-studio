@@ -2,7 +2,7 @@
 mod requests;
 
 use culprit_model::redact::redact_native_identity;
-use culprit_model::{ResetMarker, Result, StateSourceCoverage, hide_secrets, ids::valid_evidence_key, message};
+use culprit_model::{ResetMarker, Result, hide_secrets, ids::valid_evidence_key, message};
 use culprit_protocol::redact::{FactShareDisposition, ShareRows, redact_partition, redact_read_context, redact_target};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 

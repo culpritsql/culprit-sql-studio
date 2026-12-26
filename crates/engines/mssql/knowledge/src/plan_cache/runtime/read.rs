@@ -8,7 +8,7 @@ use crate::{
     plan_capture::cache::CacheRead,
 };
 use culprit_model::{
-    CaptureIdentity, Error, Result, SourceContinuity,
+    CaptureIdentity, Error, Result, SourceContinuity, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     valid_digest,

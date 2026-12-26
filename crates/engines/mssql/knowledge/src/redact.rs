@@ -12,7 +12,7 @@ use crate::snapshot_facts::MssqlSnapshotFacts;
 use culprit_model::own_facts::ShareOwn;
 use culprit_model::redact::{public, redact_native_identity, redact_resource_identity};
 use culprit_model::sql::ProseSource;
-use culprit_model::{GrammarProfile, Result, hide_secrets, i18n::Message, message, native_counters::NativeCounterSet};
+use culprit_model::{GrammarProfile, Result, hide_secrets, message, native_counters::NativeCounterSet};
 use culprit_protocol::redact::{SharingGap, redact_read_context};
 use culprit_protocol::{CollectionStop, ObservationReadContext};
 
@@ -292,7 +292,7 @@ mod tests {
 
     use super::*;
     use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
-    use crate::resources::log_rates::ConfiguredLogRateLimits;
+    use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead};
     use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 
     fn configured_log_rate_read() -> Box<ConfiguredLogRateRead> {
