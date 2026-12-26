@@ -166,3 +166,17 @@ async fn an_answer_about_a_session_that_nobody_asked_for_ends_the_read() {
     assert!(!is_taken("[1,2]").await, "the first answer didn't name session 2");
     assert!(!is_taken("[]").await);
 }
+
+#[tokio::test]
+async fn the_locks_of_a_chain_are_only_asked_for_if_somebody_waits_and_the_server_has_them() {
+    let mut frame = activity_frame(vec![metadata(1, "42", true)]);
+    for (version, asked) in [(180_000, BTreeSet::new()), (130_000, BTreeSet::from([0]))] {
+        let mut server = Server { blocked_by: BTreeMap::new(), asked: vec![], queries: 0 };
+        assert!(!relation_locks::read(&mut server, &mut frame, version, &asked).await.unwrap());
+        name_locks(&mut server, &mut frame, version, &asked).await.unwrap();
+        assert_eq!(server.queries, 0, "{version}");
+    }
+    let mut server = Server { blocked_by: BTreeMap::new(), asked: vec![], queries: 0 };
+    name_locks(&mut server, &mut frame, MIN_LOCK_VERSION, &BTreeSet::from([0])).await.unwrap();
+    assert_eq!(server.queries, 1);
+}

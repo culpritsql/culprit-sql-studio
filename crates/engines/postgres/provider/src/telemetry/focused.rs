@@ -78,6 +78,13 @@ impl<Q: FocusedQuestion, R: NativeRead> NativeFrozenCapture for FocusedReader<Q,
         let Some((context, generation)) = &self.observed else {
             return Ok(false);
         };
+        if self.io.connection_ended() {
+            // An answer came although the last query cost the connection, so the question had checked its server before.
+            if let Some(guard) = &self.profile {
+                guard.ensure_active()?;
+            }
+            return Ok(!Q::REQUIRE_GENERATION);
+        }
         let current = self.io.connection_generation();
         if let Some(guard) = &self.profile {
             guard.verify_final(context, current)?;

@@ -104,6 +104,7 @@ fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice
             part(AnswerPart::Statements, MissingReason::NotInTime),
             part(AnswerPart::LockTaker, refused(ErrorCode::PermissionDenied)),
             part(AnswerPart::ObjectName, refused(ErrorCode::QueryFailed)),
+            part(AnswerPart::Progress, MissingReason::NotInTime),
         ],
         2,
     );
@@ -114,6 +115,7 @@ fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice
             "Culprit's question about the SQL of these statements ran out of time.",
             "The server doesn't let Culprit's login see which statement took the lock.",
             "The server refused Culprit's question about the name of what was locked.",
+            "Culprit's question about the progress of the maintenance that waits here ran out of time.",
         ]
     );
     let said = gaps(vec![part(AnswerPart::Locks, MissingReason::NotInTime)], 0);

@@ -795,8 +795,8 @@ fn automatic_activity_preserves_its_seven_queries_and_the_exact_distinct_followu
             .into_iter()
             .find(|recipe| recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::Blocking))
             .unwrap();
-        assert_eq!(blocking.budget.max_queries, 25);
-        assert_eq!(blocking.budget.intersection(&retained).max_queries, queries.min(25));
+        assert_eq!(blocking.budget.max_queries, 26);
+        assert_eq!(blocking.budget.intersection(&retained).max_queries, queries.min(26));
         assert_eq!(blocking.budget.intersection(&retained).statement_timeout_ms, 900);
         assert!(
             backend

@@ -53,6 +53,29 @@ fn edge(ids: &str) -> Row {
 fn lock() -> Row {
     lock_point("relation", "AccessExclusiveLock", &[("0", false), ("43", true)])
 }
+fn lock_seen_at(at: &str) -> Row {
+    let lock = lock();
+    let fields = LOCK_FIELDS
+        .map(|name| (name.to_owned(), if name == "observed_at" { Some(at.into()) } else { lock.text(name) }));
+    Row::from_fields(fields)
+}
+const LOCK_FIELDS: [&str; 15] = [
+    "pid",
+    "observed_at",
+    "waiter_matches",
+    "single_backend",
+    "actor_rows",
+    "snapshot_rows",
+    "blockers_complete",
+    "mode",
+    "locktype",
+    "database_oid",
+    "relation_oid",
+    "object",
+    "index_name",
+    "elapsed_ms",
+    "owners",
+];
 fn lock_point(locktype: &str, mode: &str, owners: &[(&str, bool)]) -> Row {
     let relation = locktype == "relation";
     let matched_owners = owners.iter().filter(|(_, matched)| *matched).count();
@@ -144,11 +167,12 @@ fn scripted() -> NativeReader {
             Ok(vec![waiter()]),
             Ok(vec![edge("[0,43]")]),
             Ok(vec![owner()]),
-            Ok(vec![lock()]),
-            Ok(vec![sql()]),
             Ok(vec![waiter()]),
             Ok(vec![fixture::metadata_with("f", PROCESS)]),
             Ok(vec![fixture::member("127.0.0.1")]),
+            // The chain is complete and checked. The rest only adds to it.
+            Ok(vec![lock()]),
+            Ok(vec![sql()]),
         ]),
         ..Default::default()
     }
@@ -334,7 +358,7 @@ async fn missing_selected_visibility_or_initial_native_owner_stops_before_option
 #[tokio::test]
 async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_report() {
     let mut reader = scripted();
-    reader.replies[8] = Ok(vec![fixture::metadata_with_visibility(180_000, "f", PROCESS, false)]);
+    reader.replies[6] = Ok(vec![fixture::metadata_with_visibility(180_000, "f", PROCESS, false)]);
     let captured = capture(&mut reader, "fixture.invalid", 9, &request(qualified_focus().await)).await.unwrap();
     let rows = captured
         .records
@@ -361,14 +385,14 @@ async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_re
 }
 
 #[tokio::test]
-async fn ending_during_enrichment_retains_earlier_facts_and_its_explicit_final_boundary() {
+async fn a_statement_that_ends_during_the_walk_keeps_the_chain_and_says_so() {
     let focus = qualified_focus().await;
     for (last, expected) in [
         (fixture::actor(BACKEND, "2026-11-15T09:30:00Z"), BlockingRequestState::Changed),
         (fixture::row(&[("observed_at", Some(AT)), ("pid", None)]), BlockingRequestState::Missing),
     ] {
         let mut reader = scripted();
-        reader.replies[7] = Ok(vec![last]);
+        reader.replies[5] = Ok(vec![last]);
         let captured = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.unwrap();
         let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
         assert_eq!(result.request_end, expected);
@@ -384,8 +408,9 @@ async fn participant_limit_is_a_partial_positive_while_native_stops_abort_withou
     limited.budget.max_snapshot_rows = 1;
     limited.budget.page_rows = 1;
     let mut reader = scripted();
+    // No owner context or lock detail fits this prefix.
+    reader.replies.remove(8);
     reader.replies.remove(4);
-    reader.replies.remove(4); // No owner context or lock detail fits this prefix.
     let captured = capture(&mut reader, "fixture.invalid", 9, &limited).await.unwrap();
     let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
     let snapshot = captured.description.observation.activity().unwrap();
@@ -402,6 +427,128 @@ async fn participant_limit_is_a_partial_positive_while_native_stops_abort_withou
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.calls.len(), 5);
     }
+}
+
+fn answered(code: ErrorCode, state: &str) -> Error {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure};
+    Error::database(code, DatabaseFailure::Other, DatabaseCode::sql_state(state))
+}
+
+#[tokio::test]
+async fn a_part_that_does_not_come_costs_the_chain_nothing() {
+    use culprit_protocol::activity::{AnswerPart::*, MissingPart, MissingReason};
+    let focus = qualified_focus().await;
+    let denied = || answered(ErrorCode::PermissionDenied, "42501");
+    let waited = || answered(ErrorCode::Timeout, "55P03");
+    let refused = |part, code| MissingPart { part, reason: MissingReason::Refused { code } };
+    let late = |part| MissingPart { part, reason: MissingReason::NotInTime };
+    for (at, error, missing, calls) in [
+        (8, denied(), vec![refused(Locks, ErrorCode::PermissionDenied)], 10),
+        (8, waited(), vec![refused(Locks, ErrorCode::Timeout)], 10),
+        (9, denied(), vec![refused(Statements, ErrorCode::PermissionDenied)], 10),
+        // The session ends with a statement that ran out of time, so nothing is asked after it.
+        (8, answered(ErrorCode::Timeout, "57014"), vec![late(Locks), late(Statements)], 9),
+        (8, CollectionStop::TimedOut.error(), vec![late(Locks), late(Statements)], 9),
+        (9, CollectionStop::TimedOut.error(), vec![late(Statements)], 10),
+    ] {
+        let mut reader = scripted();
+        reader.replies[at] = Err(error);
+        let captured = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.unwrap();
+        let (snapshot, result) = captured.description.observation.focused_blocking_result().unwrap();
+        assert_eq!((&result.missing, reader.calls.len()), (&missing, calls), "{at}");
+        assert_eq!(result.closure.status, BlockingClosureStatus::Observed);
+        assert_eq!(result.request_end, BlockingRequestState::SameStatement);
+        assert_eq!((snapshot.observations, captured.records.len()), (2, 2));
+        let TelemetryRecord::Activity(waiter) = &captured.records[0] else { panic!() };
+        let wait = waiter.wait.as_ref().unwrap();
+        assert!(wait.owners.iter().any(|owner| owner.session().is_some_and(|owner| owner.id == "43")));
+        assert_eq!(wait.resources.is_none(), missing.iter().any(|one| one.part == Locks));
+        assert_eq!(!waiter.statement.is_available(), missing.iter().any(|one| one.part == Statements));
+    }
+}
+
+#[tokio::test]
+async fn whatever_leaves_the_server_unknown_ends_the_question_after_the_chain_too() {
+    let focus = qualified_focus().await;
+    for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed, CollectionStop::SourceChanged] {
+        for at in [8, 9] {
+            let mut reader = scripted();
+            reader.replies[at] = Err(stop.error());
+            let error = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.err().unwrap();
+            assert_eq!((CollectionStop::from_error(&error), reader.calls.len()), (stop, at + 1));
+        }
+    }
+    let mut reader = scripted();
+    reader.replies[8] = Err(answered(ErrorCode::QueryFailed, "57P01"));
+    assert!(capture(&mut reader, "fixture.invalid", 9, &request(focus)).await.is_err(), "the server shuts down");
+}
+
+#[tokio::test]
+async fn the_answer_covers_the_time_of_the_locks_that_were_read_last() {
+    let request = request(qualified_focus().await);
+    let until = async |mut reader: NativeReader| {
+        let captured = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
+        captured.description.observation.focused_blocking_result().unwrap().0.observed_until.clone()
+    };
+    let checked = until(scripted()).await;
+    let later = "2026-11-15T10:00:09Z";
+    assert!(checked.as_str() < later);
+    let mut reader = scripted();
+    reader.replies[8] = Ok(vec![lock_seen_at(later)]);
+    assert_eq!(until(reader).await, culprit_model::time::canonical_time(later).unwrap());
+}
+
+/// The server's answer to the texts takes longer than their time limit, and that costs the connection.
+struct TooSlowForTexts(NativeReader);
+#[async_trait::async_trait]
+impl culprit_pgwire_host::read::QueryRead for TooSlowForTexts {
+    fn connection_generation(&self) -> Option<u64> {
+        (!self.connection_ended()).then_some(1)
+    }
+    fn connection_ended(&self) -> bool {
+        self.0.calls.len() == 10
+    }
+    async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
+        self.0.query(sql, limit).await
+    }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.0.query_array_rows(sql, values, limit).await
+    }
+}
+impl culprit_protocol::text_query::MeteredQuery for TooSlowForTexts {
+    fn queries(&self) -> u32 {
+        self.0.queries()
+    }
+}
+#[async_trait::async_trait]
+impl culprit_pgwire_host::read::NativeRead for TooSlowForTexts {
+    fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
+        self.0.metrics()
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        self.0.stopped_read()
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.0.close().await
+    }
+}
+
+#[tokio::test]
+async fn a_checked_chain_outlives_the_connection_that_its_last_question_cost() {
+    use culprit_read::NativeFrozenCapture;
+    let request = request(qualified_focus().await);
+    let mut native = scripted();
+    native.replies[9] = Err(CollectionStop::TimedOut.error());
+    let selected = selected(&request).unwrap();
+    let mut reader =
+        FocusedReader::from_fixture(TooSlowForTexts(native), selected, request.budget.clone(), None, Ok(None));
+    assert_eq!(reader.observe().await.unwrap().frame.rows.len(), 2);
+    assert!(reader.verify().await.unwrap());
 }
 
 #[test]
@@ -522,13 +669,13 @@ async fn the_final_native_member_process_and_role_guard_runs_before_any_complete
     for field in ["member", "process", "role"] {
         let mut reader = scripted();
         match field {
-            "member" => reader.replies[9] = Ok(vec![fixture::member("127.0.0.2")]),
-            "process" => reader.replies[8] = Ok(vec![fixture::metadata_with("f", "2026-11-14T01:00:00Z")]),
-            _ => reader.replies[8] = Ok(vec![fixture::metadata_with("t", PROCESS)]),
+            "member" => reader.replies[7] = Ok(vec![fixture::member("127.0.0.2")]),
+            "process" => reader.replies[6] = Ok(vec![fixture::metadata_with("f", "2026-11-14T01:00:00Z")]),
+            _ => reader.replies[6] = Ok(vec![fixture::metadata_with("t", PROCESS)]),
         }
         let error = capture(&mut reader, "fixture.invalid", 9, &request(focus.clone())).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
-        assert_eq!(reader.calls.len(), if field == "member" { 10 } else { 9 });
+        assert_eq!(reader.calls.len(), if field == "member" { 8 } else { 7 });
     }
     let mut unavailable = focus;
     unavailable.database_writable = None;
@@ -687,7 +834,7 @@ async fn an_idle_blocker_shows_what_it_ran_last_as_that_and_never_as_what_it_run
         ("<insufficient privilege>", false, Err(PayloadUnavailable::Restricted)),
     ] {
         let mut reader = scripted();
-        reader.replies[6] = Ok(vec![sql(), statement_of("43", last, cut)]);
+        reader.replies[9] = Ok(vec![sql(), statement_of("43", last, cut)]);
         let captured = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
         let rows = captured
             .records

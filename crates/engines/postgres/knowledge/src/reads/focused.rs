@@ -39,6 +39,8 @@ pub struct ReadEndpoint {
 #[async_trait::async_trait]
 pub trait FocusedQuestion: Send + Sync {
     type Frame: Send;
+    /// Whether the answer needs its connection until the end. Without that, a question may lose it with a query that only
+    /// adds to an answer that it has checked already.
     const REQUIRE_GENERATION: bool;
     async fn read<R: MeteredQuery>(
         &self,

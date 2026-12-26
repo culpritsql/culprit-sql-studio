@@ -6,8 +6,7 @@ use crate::reads::native;
 use culprit_model::{ActivityKey, Result};
 use culprit_protocol::CollectionBudget;
 
-/// Inspect only a selected virtual-transaction locker wait. Permission or version limitations leave
-/// the independently observed blocker graph usable. Cancellation and source changes propagate.
+/// How far the maintenance is that waits for a virtual transaction. `None` if this wait isn't one of maintenance.
 pub(crate) async fn read_wait(
     reader: &mut impl culprit_protocol::text_query::MeteredQuery,
     database_oid: &str,
@@ -16,23 +15,16 @@ pub(crate) async fn read_wait(
     wait_type: Option<&str>,
     budget: &CollectionBudget,
 ) -> Result<Option<Box<PostgresMaintenanceProgressObservation>>> {
-    // Reserve one query for the probe and two for final database and member verification.
-    const REQUIRED_QUERIES: u32 = 3;
-    if budget.max_queries.saturating_sub(reader.queries()) < REQUIRED_QUERIES
+    if reader.queries() >= budget.max_queries
         || original_database_oid != Some(database_oid)
         || wait_type != Some("Lock: virtualxid")
     {
         return Ok(None);
     }
     let query = sql(database_oid, actor)?;
-    let rows = match reader
+    let rows = reader
         .query_array_rows(&query.sql, culprit_protocol::text_query::ArrayParameter::Text(query.params), 2)
-        .await
-    {
-        Ok(rows) => rows,
-        Err(error) if super::reader::optional(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
+        .await?;
     match rows.as_slice() {
         [] => Ok(None),
         [row] => {

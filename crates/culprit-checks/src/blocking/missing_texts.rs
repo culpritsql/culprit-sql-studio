@@ -62,6 +62,7 @@ fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
         AnswerPart::Statements => "statements",
         AnswerPart::LockTaker => "taker",
         AnswerPart::ObjectName => "object",
+        AnswerPart::Progress => "progress",
     });
     match reason {
         MissingReason::NotInTime => message!("view.blocking.missing.late", part = part),

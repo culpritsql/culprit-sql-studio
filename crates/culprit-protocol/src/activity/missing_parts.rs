@@ -29,6 +29,8 @@ pub enum AnswerPart {
     LockTaker,
     /// The name of what was locked.
     ObjectName,
+    /// How far the maintenance is that waits here.
+    Progress,
 }
 
 /// Why a part is missing although the question went on.

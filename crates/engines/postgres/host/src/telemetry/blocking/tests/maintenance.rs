@@ -20,7 +20,7 @@ use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef, OutboxLimits,
     SourcePartition, SourceShutdown,
-    activity::{AskedChain, BlockingClosureStatus},
+    activity::{AnswerPart, AskedChain, BlockingClosureStatus, MissingPart, MissingReason},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -267,10 +267,10 @@ fn blocking_reader(owner_pid: &str, owner_backend: &str) -> NativeReader {
     reader.replies[2] = Ok(vec![maintenance_actor(true)]);
     reader.replies[3] = Ok(vec![edge(&format!("[{owner_pid}]"))]);
     reader.replies[4] = Ok(vec![current_owner(owner_pid, owner_backend)]);
-    reader.replies[5] = Ok(vec![lock_point("virtualxid", "ShareLock", &[(owner_pid, true)])]);
-    reader.replies[6] = Ok(vec![statement()]);
-    reader.replies[7] = Ok(vec![maintenance_actor(true)]);
-    reader.replies.insert(8, Ok(vec![waiting_index()]));
+    reader.replies[5] = Ok(vec![maintenance_actor(true)]);
+    reader.replies[8] = Ok(vec![lock_point("virtualxid", "ShareLock", &[(owner_pid, true)])]);
+    reader.replies[9] = Ok(vec![statement()]);
+    reader.replies.push_back(Ok(vec![waiting_index()]));
     reader
 }
 async fn blocking(outbox: &mut Outbox, focus: ActivityRequestFocus, owner: &str, backend: &str) -> Captured {
@@ -536,11 +536,11 @@ async fn independent_blocker_membership_and_source_guards_still_control_admissio
         match failure {
             "membership" => {
                 reader.replies[4] = Ok(vec![fixture::row(&[("observed_at", Some(AT)), ("pid", None)])]);
-                reader.replies[5] = Ok(vec![lock_point("virtualxid", "ShareLock", &[("43", false)])]);
+                reader.replies[8] = Ok(vec![lock_point("virtualxid", "ShareLock", &[("43", false)])]);
             }
-            "member" => reader.replies[10] = Ok(vec![fixture::member("127.0.0.2")]),
-            "role" => reader.replies[9] = Ok(vec![fixture::metadata_with("t", PROCESS)]),
-            "process" => reader.replies[9] = Ok(vec![fixture::metadata_with("f", "2026-11-14T01:00:00Z")]),
+            "member" => reader.replies[7] = Ok(vec![fixture::member("127.0.0.2")]),
+            "role" => reader.replies[6] = Ok(vec![fixture::metadata_with("t", PROCESS)]),
+            "process" => reader.replies[6] = Ok(vec![fixture::metadata_with("f", "2026-11-14T01:00:00Z")]),
             "cancel" => reader.replies[4] = Err(CollectionStop::Cancelled.error()),
             _ => reader.query_limit = Some(4),
         }
@@ -578,21 +578,24 @@ async fn absent_or_denied_progress_and_a_tight_budget_preserve_the_observed_bloc
     let (_directory, mut outbox) = outbox();
     let original = original(&mut outbox, true).await;
     let focus = participant(&original);
-    for (budget, response) in [
-        (11, Some(Ok(vec![]))),
-        (11, Some(Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source"))))),
-        (10, None),
+    let refused = MissingPart {
+        part: AnswerPart::Progress,
+        reason: MissingReason::Refused { code: ErrorCode::PermissionDenied },
+    };
+    for (budget, response, missing) in [
+        (11, Some(Ok(vec![])), vec![]),
+        (11, Some(Err(answered(ErrorCode::PermissionDenied, "42501"))), vec![refused]),
+        (10, None, vec![]),
     ] {
         let mut request = request(focus.clone());
         request.budget.max_queries = budget;
         let mut reader = blocking_reader("43", BACKEND);
-        reader.replies.remove(8);
-        if let Some(response) = response {
-            reader.replies.insert(8, response);
-        }
+        reader.replies.remove(10);
+        reader.replies.extend(response);
         let output = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
         let (_, result) = output.description.observation.focused_blocking_result().unwrap();
         assert!(output.description.maintenance_progress_in_blocking().is_none());
+        assert_eq!(result.missing, missing);
         assert_eq!(result.binding, FocusedRequestBinding::Matched);
         assert_eq!(result.closure.status, BlockingClosureStatus::Observed);
         assert_eq!(output.records.len(), 2);

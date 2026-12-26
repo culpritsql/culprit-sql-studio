@@ -96,6 +96,7 @@ fn what_it_says(read: &BlockingRead, part: AnswerPart) -> String {
             says_it.then(|| format!("{:?} {:?}", answer.lock, answer.held))
         }),
         AnswerPart::ObjectName => by_session(|answer| answer.waited_for.as_ref().map(|name| format!("{name:?}"))),
+        AnswerPart::Progress => unreachable!("this server is never asked for it"),
     }
 }
 

@@ -81,6 +81,8 @@ impl<Row> ChainRead<'_, Row> {
                 AnswerPart::Statements => says(|answer| WorkText::answered(answer).is_known()),
                 AnswerPart::LockTaker => says(|answer| answer.lock.is_some()),
                 AnswerPart::ObjectName => says(|answer| answer.waited_for.is_some()),
+                // It stands in the row of the session, and no answer about a chain has it.
+                AnswerPart::Progress => false,
             }
     }
 }
