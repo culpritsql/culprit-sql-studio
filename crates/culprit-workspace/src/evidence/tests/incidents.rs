@@ -354,10 +354,10 @@ async fn changed_original_archive_manifest_cannot_become_a_successful_incident()
 async fn a_capture_with_the_right_name_and_another_digest_is_refused_beside_the_right_one() {
     let recorded = recorded().await;
     let mut description = recorded.description.clone();
-    let observed = &mut description.inputs[2].capture;
-    assert_eq!(*observed, recorded.original.capture_ref());
-    observed.manifest_sha256 = digest(b"another original").into();
-    assert_eq!(observed.key().unwrap(), recorded.original.capture_ref().key().unwrap());
+    let that_ended_it = &mut description.inputs[3].capture;
+    assert_eq!(*that_ended_it, recorded.empty);
+    that_ended_it.manifest_sha256 = digest(b"another original").into();
+    assert_eq!(that_ended_it.key().unwrap(), recorded.empty.key().unwrap());
     let gold = recorded.analyze(description, &recorded.entries, 100004).await;
     let rows = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
     recorded.fixture.candidate_pages(vec![rows.clone(), rows]);
