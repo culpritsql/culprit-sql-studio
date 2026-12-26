@@ -9,8 +9,8 @@ use culprit_model::{
     i18n::MessageValue,
     message, t,
 };
-use culprit_protocol::{RestingPool, UnreadCause, UnreadDatabase};
-use std::collections::BTreeMap;
+use culprit_protocol::{FleetCollectionEvent, RestingPool, UnreadCause, UnreadDatabase};
+use std::collections::{BTreeMap, BTreeSet};
 use tokio::time::Instant;
 
 /// So many are named one by one. The metrics and the saved list have all of them.
@@ -61,6 +61,27 @@ impl State {
         self.began_ms.saturating_add(moment.saturating_duration_since(self.started).as_millis() as i64)
     }
 
+    /// The sources that the last poll of a database asked for in vain, because they have more than one statement may go
+    /// over or answer too slowly. The other sources of the poll are there, so nothing else says it here.
+    pub(super) fn unread_sources(&self) -> Vec<String> {
+        let mut databases = BTreeMap::<(&str, &str), BTreeSet<&str>>::new();
+        for ((target, _), schedule) in &self.schedules {
+            if !schedule.unread_sources.is_empty() {
+                let sources = databases.entry((target.as_str(), schedule.connection.as_str())).or_default();
+                sources.extend(schedule.unread_sources.iter().map(String::as_str));
+            }
+        }
+        let sentence = |((target, connection), sources): (&(&str, &str), &BTreeSet<&str>)| {
+            let sources = sources.iter().copied().collect::<Vec<_>>().join(", ");
+            t!("collector.ready.sources_unread", database = database_name(target, connection), sources = sources)
+        };
+        let mut lines = databases.iter().take(NAMED).map(sentence).collect::<Vec<_>>();
+        if let Some(others) = databases.len().checked_sub(NAMED).filter(|others| *others > 0) {
+            lines.push(t!("collector.ready.more_sources_unread", count = format::count(others as f64)));
+        }
+        lines
+    }
+
     /// What keeps every read away comes before what the last one met.
     fn unread_because(&self, target: &str, connection: &str, schedules: &[&Schedule]) -> Option<UnreadCause> {
         if self.unusable.contains(connection) {
@@ -93,6 +114,14 @@ impl Schedule {
     }
 }
 
+/// The sources of a complete poll that a limit of the read kept from answering.
+pub(super) fn limited_sources(event: &FleetCollectionEvent) -> BTreeSet<String> {
+    let is_limit =
+        |stop| matches!(stop, CollectionStop::RowLimit | CollectionStop::ByteLimit | CollectionStop::TimedOut);
+    let limited = event.unavailable_sources.iter().filter(|source| source.stopped.is_some_and(is_limit));
+    limited.map(|source| source.source.clone()).collect()
+}
+
 pub(super) fn failure(class: Option<FailureClass>) -> Option<DatabaseFailure> {
     match class? {
         FailureClass::Database { kind, .. } => Some(kind),
@@ -122,13 +151,17 @@ fn word(cause: Option<&UnreadCause>) -> &'static str {
     }
 }
 
-fn sentence(database: &UnreadDatabase, now_ms: i64) -> String {
-    let UnreadDatabase { target, connection, since_ms, cause } = database;
-    // A database and the pool that it is in can use one connection.
-    let name = match target == connection {
+/// A database and the pool that it is in can use one connection.
+fn database_name(target: &str, connection: &str) -> String {
+    match target == connection {
         true => name_text(connection),
         false => format!("{} ({})", name_text(connection), name_text(target)),
-    };
+    }
+}
+
+fn sentence(database: &UnreadDatabase, now_ms: i64) -> String {
+    let UnreadDatabase { target, connection, since_ms, cause } = database;
+    let name = database_name(target, connection);
     let reason = match cause {
         Some(UnreadCause::Refused(refusal)) => refusal.message().render(),
         Some(UnreadCause::NoConnection { tried_ms }) => {

@@ -150,6 +150,8 @@ struct Schedule {
     /// Why the last complete read of a list has only a part of it.
     cut_lists: Vec<Message>,
     untracked_sessions: Option<MissingIdentity>,
+    /// What the last complete poll has nothing of because of a limit.
+    unread_sources: BTreeSet<String>,
     resting_definitions: Option<u32>,
     last_native_observation: Option<Instant>,
     attempts: u64,
@@ -179,6 +181,10 @@ impl Schedule {
             if event.status == CollectionStatus::Complete {
                 self.untracked_sessions = event.untracked_sessions.as_ref().map(|untracked| untracked.missing);
                 self.cut_lists = event.cut_lists.iter().filter_map(StateSourceCoverage::cut_message).collect();
+                // A question about one incident reads other sources than the poll.
+                if event.followup_delay_ms.is_none() {
+                    self.unread_sources = unread::limited_sources(event);
+                }
                 // Not every source says how much it covers. One that was unavailable has shown nothing.
                 if event.native_coverage != Some(SourceState::Unavailable) {
                     self.last_native_observation = Some(now);
@@ -312,6 +318,7 @@ impl CollectorHealth {
                     native_coverage: None,
                     cut_lists: vec![],
                     untracked_sessions: None,
+                    unread_sources: BTreeSet::new(),
                     resting_definitions: None,
                     last_native_observation: None,
                     attempts: 0,

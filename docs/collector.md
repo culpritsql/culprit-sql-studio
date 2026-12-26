@@ -2542,7 +2542,9 @@ has one incident together. It names all of them, and it ends when no complete po
 | What keeps old row versions from being removed | 30 minutes |
 | Background work that the server tries again, such as a mutation | It still fails after 5 minutes |
 
-ClickHouse counts the failed runs and all runs of a statement itself, over the 15 minutes that one read covers. The read
+ClickHouse counts the failed runs and all runs of a statement itself, over the 15 minutes that one read covers. On a
+busy server the read covers [5 minutes or one](providers/clickhouse.md#limits-and-evidence), and the coverage says so. The
+limits stay the same, so a failure that happens rarely can be missed there. The read
 brings at most 128 of the failures as examples. It begins with one for each statement and error, those above the limit
 first. If there are more than 128 of these, the coverage says how many were left out and how many of them are above the
 limit too. No incident opens for those.
@@ -3677,6 +3679,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
 | `database-unread` | 200 | Nothing was read from this database for 15 minutes, or for longer if its reads are less frequent. The text says for how long and why. |
 | `list-too-long` | 200 | A list of what a schema has, such as its tables or indexes, didn't fit into one read. No check judges a part of it. The text names the list and says how far the read came. See [large lists](#captures-that-reach-their-limit-of-rows-or-bytes). |
+| `source-unread` | 200 | The last poll of this database lacks a source, because the server has more for it than one statement may go over, or answers too slowly. The other sources are there. The text names both. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer, or the collector can't sign in to it. The text says which of the two, and why the sign-in failed. Reads go on while the outbox has room. |
 | `warehouse-sign-in` | 200 | The collector can't sign in to the warehouse, so nothing is sent. The text says why. Reads and the archive go on. |
@@ -3713,6 +3716,9 @@ collector unready. These are its reasons, and the last column says what does:
 | `changed` | The connection leads to another database than before. | `database-changed` |
 | `unusable` | The saved connection has to be corrected. | Never |
 | `unknown` | The collector knows no reason. | `reads-stopped`, if it reads nothing at all |
+
+`source-unread` has one line for each such database too, up to 20 of them. ClickHouse's logs ask for a shorter time first,
+see [how much of a log one statement goes over](providers/clickhouse.md#limits-and-evidence).
 
 A database that waits for its last diagnosis is read all the same, so it isn't in this list. `diagnosis-returning` counts
 those. A read that is allowed again only later, as the server's last answer said, doesn't count as missing.

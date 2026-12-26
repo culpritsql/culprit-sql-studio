@@ -208,3 +208,31 @@ fn twenty_databases_are_named_one_by_one_and_the_others_are_counted() {
     assert!(lines[20].contains(": 3."), "{}", lines[20]);
     assert_eq!(sentences(&unread[..20], 0).len(), 20);
 }
+
+#[test]
+fn a_source_that_has_too_much_for_one_read_is_named_until_a_poll_has_it_again() {
+    use culprit_model::StateSourceCoverage;
+    let health = two_pools();
+    let poll = |stops: &[(&str, Option<CollectionStop>)], delay: Option<u64>| {
+        poll(&health, CollectionStatus::Complete, |event| {
+            event.followup_delay_ms = delay;
+            let unavailable = |&(source, stop): &(&str, Option<CollectionStop>)| {
+                StateSourceCoverage::unavailable(source.into(), ErrorCode::QueryFailed, stop)
+            };
+            event.unavailable_sources = stops.iter().map(unavailable).collect();
+        });
+        let (ready, lines) = health.readiness().unwrap();
+        assert!(ready, "the rest of the poll is there");
+        lines.into_iter().filter_map(|line| line.strip_prefix("source-unread: ").map(str::to_owned)).collect::<Vec<_>>()
+    };
+    let limited = [("runs", Some(CollectionStop::TimedOut)), ("failures", Some(CollectionStop::RowLimit))];
+    let [line] = &poll(&limited, None)[..] else { panic!("one database") };
+    assert!(line.starts_with("The last poll of poll has nothing from failures, runs. "), "{line}");
+    assert_eq!(poll(&[], Some(5)).len(), 1, "a question about one incident doesn't read them");
+    assert_eq!(poll(&[("failures", Some(CollectionStop::ByteLimit))], None).len(), 1);
+    assert!(
+        poll(&[("plans", None), ("rows", Some(CollectionStop::QueryLimit))], None).is_empty(),
+        "no limit of its own"
+    );
+    assert!(poll(&[], None).is_empty());
+}
