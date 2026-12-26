@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(
             again,
             [
-                "This happened in 3 periods between two reads: in the first one after 2026-10-01T03:10:00Z, and in the last one before 2026-10-01T05:45:00Z. The server only counts it, so nobody knows the exact times.",
+                "This was above its limit in 3 periods between two reads: in the first one after 2026-10-01T03:10:00Z, and in the last one before 2026-10-01T05:45:00Z. The server only counts it, so nobody knows the exact times.",
                 "The same thing had happened before, the last time between 2026-10-01T01:00:00Z and 2026-10-01T01:05:00Z. It has an incident of its own."
             ]
         );
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(listed(1), "Happened between 2026-10-01T05:40:00Z and 2026-10-01T05:45:00Z.");
         assert_eq!(
             listed(3),
-            "Happened in 3 periods, the last one between 2026-10-01T05:40:00Z and 2026-10-01T05:45:00Z."
+            "Above its limit in 3 periods, the last one between 2026-10-01T05:40:00Z and 2026-10-01T05:45:00Z."
         );
     }
 
