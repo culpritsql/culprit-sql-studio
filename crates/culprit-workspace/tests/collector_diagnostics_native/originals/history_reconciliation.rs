@@ -29,8 +29,7 @@ use std::{collections::BTreeSet, ops::Range, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 const GROUPS: u32 = 25;
-const WINDOWS: u32 = 164;
-/// All of them fit into two days. After more than that, the same trouble has a new incident.
+/// All windows of a test fit into two days. After more than that, the same trouble has a new incident.
 const WINDOW_SECONDS: u32 = 600;
 fn frame(window: u32, groups: u32) -> Frame {
     frame_of(None, window, 0..groups)
@@ -217,13 +216,23 @@ async fn an_open_incident_outlives_a_sample_from_a_clock_that_went_back() {
     }
 }
 #[tokio::test]
+async fn the_first_group_is_reconciled_from_the_archive_after_later_ones_and_a_restart() {
+    reconciles_the_first_group_after(5).await;
+}
+/// So nothing adds up over the captures until it reaches the most that one saved state holds.
+#[tokio::test]
+#[ignore = "takes ten minutes, part of the last run before a release"]
 async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_the_old_native_group() {
-    assert!(GROUPS as usize * WINDOWS as usize > MAX_DIAGNOSTIC_EPISODES);
+    let windows = 164;
+    assert!(GROUPS as usize * windows as usize > MAX_DIAGNOSTIC_EPISODES);
+    reconciles_the_first_group_after(windows).await;
+}
+async fn reconciles_the_first_group_after(windows: u32) {
     let mut fixture = History::new().await;
     let mut prior = None;
     let mut all = BTreeSet::new();
     let mut original = None;
-    for interval in 0..WINDOWS {
+    for interval in 0..windows {
         let (source, derived, revisions) = fixture.process(frame(interval, GROUPS)).await;
         assert_eq!(revisions.len(), GROUPS as usize);
         for revision in revisions {
@@ -240,7 +249,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
         }
         prior = Some((source, derived));
     }
-    assert_eq!(all.len(), GROUPS as usize * WINDOWS as usize);
+    assert_eq!(all.len(), GROUPS as usize * windows as usize);
     let original = original.unwrap();
     let key = original.original_group_key().unwrap().unwrap();
     let pointer = fixture.store.diagnostic_original_group(&key).await.unwrap().unwrap();
@@ -256,7 +265,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     harness.outbox.begin_remote_epoch(&owner, high).await.unwrap();
     let mut fixture = History { archive, objects, store, owner, contract, harness };
     let mut repeated = frame(0, GROUPS);
-    read_at(&mut repeated, WINDOWS * WINDOW_SECONDS);
+    read_at(&mut repeated, windows * WINDOW_SECONDS);
     let (_, _, replayed) = fixture.process(repeated).await;
     let replayed = replayed.iter().find(|revision| revision.episode.id == original.id).unwrap();
     assert_eq!(replayed.episode.first, original.first);
@@ -265,7 +274,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     assert_eq!(replayed.episode.issue, original.issue);
     assert_eq!(replayed.episode.source_reads, original.source_reads);
     assert!(replayed.episode.recovery.is_none());
-    assert_eq!(fixture.harness.calls.counts(), [WINDOWS + 1; 4]);
+    assert_eq!(fixture.harness.calls.counts(), [windows + 1; 4]);
 }
 #[tokio::test]
 async fn history_that_no_archive_can_be_asked_for_rests_its_input_and_names_it() {

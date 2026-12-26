@@ -102,6 +102,8 @@ jobs:
           toolchain: 1.100.1
       - name: Come back from a missing archive and from a pool that was full for hours
         run: "cargo test --locked -p culprit-workspace --features adapter-conformance --lib -- --ignored archive_outage:: simulated_day::a_slow simulated_day::a_pool"
+      - name: Find an old incident in the archive again after more than 4,096 others
+        run: "cargo test --locked -p culprit-workspace --features adapter-conformance --test all -- --ignored history_reconciliation::more_than_4096"
 
   # A report: how many of each package's rules its own tests hold in place.
   rule-packages:
