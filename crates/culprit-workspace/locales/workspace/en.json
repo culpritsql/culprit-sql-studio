@@ -74,6 +74,7 @@
   "engine.execution.confirm.may_change": "This {verb} may change data on the production connection '{name}'",
   "engine.execution.confirm.statement": "This statement changes data on the production connection '{name}'",
   "engine.execution.confirm_hint": "Confirm to run it (--yes-execute-on-production in the CLI).",
+  "engine.execution.earlier_locks": "The details of the locks are from {at}, because the list of locks is expensive for this server. Culprit reads the next one in {rest}. Whoever began to wait since then is shown without the lock.",
   "engine.execution.interrupt_production": "'{name}' is a production connection; Culprit never cancels or ends sessions there",
   "engine.execution.interrupt_production_hint": "Use the database's own tooling, or mark the connection as non-production if it isn't one.",
   "engine.execution.live_elsewhere": "The live refresh belongs to another connection or database engine.",

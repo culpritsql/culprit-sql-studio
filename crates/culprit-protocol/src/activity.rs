@@ -24,7 +24,9 @@ pub const MAX_ACTIVITY_FRAME_OBSERVATIONS: usize = 10_000;
 
 mod blocking;
 mod blocking_focus;
-pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
+pub use blocking::{
+    ListedLocks, LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge,
+};
 pub use blocking_focus::{ActivityBlockingFocusResult, NativeBlockingRead};
 mod chain_answers;
 pub use chain_answers::ChainAnswers;

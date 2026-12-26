@@ -231,6 +231,7 @@ pub struct Workspace {
     run_approvals: execution::approval::Approvals,
     dashboard_bindings: execution::dashboard_binding::DashboardBindings,
     source_gates: source_operation::SourceGates,
+    lock_lists: execution::lock_lists::LockLists,
     #[cfg(feature = "collector")]
     seen_logins: source_operation::SeenLogins,
     #[cfg(feature = "collector")]
@@ -319,6 +320,7 @@ impl Workspace {
             run_approvals: Default::default(),
             dashboard_bindings: Default::default(),
             source_gates: Default::default(),
+            lock_lists: Default::default(),
             #[cfg(feature = "collector")]
             seen_logins: Default::default(),
             #[cfg(feature = "collector")]
@@ -348,6 +350,7 @@ impl Workspace {
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
             source_gates: &self.source_gates,
+            lock_lists: &self.lock_lists,
             #[cfg(feature = "collector")]
             seen_logins: &self.seen_logins,
             pending_imports: &self.pending_imports,

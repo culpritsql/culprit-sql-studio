@@ -91,7 +91,7 @@ pub mod waits;
 mod warehouse_artifact;
 mod warehouse_window;
 
-pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
+pub use crate::blocking::{BlockNode, Blocking, BlockingChain, ListedLocks, LockWait};
 pub use crate::check::Check;
 pub use crate::collected_window::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
 pub use crate::commit_pipeline::{CommitPipelineFact, CommitPipelineReport};

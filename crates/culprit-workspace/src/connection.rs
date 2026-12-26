@@ -151,6 +151,7 @@ pub struct Connections<'a> {
     pub(crate) provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
     pub(crate) ssh: &'a crate::ssh::Manager,
     pub(crate) source_gates: &'a crate::source_operation::SourceGates,
+    pub(crate) lock_lists: &'a crate::execution::lock_lists::LockLists,
     #[cfg(feature = "collector")]
     pub(crate) seen_logins: &'a crate::source_operation::SeenLogins,
     pub(crate) pending_imports: &'a import::PendingImports,

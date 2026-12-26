@@ -197,11 +197,11 @@ impl PostgresProvider {
         sessions::interrupt(&self.connector, self.environment, target, action).await
     }
 
-    pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
+    pub async fn lock_waits(&self) -> Result<culprit_protocol::activity::ListedLocks<std::convert::Infallible>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let mut query = culprit_pgwire_host::BorrowedQuery(session.client());
         let outcome = session.work(locks::lock_waits(&mut query)).await;
-        session.finish(outcome).await
+        session.finish(outcome).await.map(culprit_protocol::activity::ListedLocks::without_cost)
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::DeadlockReport> {

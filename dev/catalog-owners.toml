@@ -2903,6 +2903,7 @@ keys = [
   "engine.execution.approval_continuation_failed",
   "engine.execution.approval_result_withheld",
   "engine.execution.confirm_hint",
+  "engine.execution.earlier_locks",
   "engine.execution.interrupt_production",
   "engine.execution.interrupt_production_hint",
   "engine.execution.live_elsewhere",

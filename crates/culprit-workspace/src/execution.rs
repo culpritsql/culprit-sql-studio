@@ -27,6 +27,7 @@ use culprit_protocol::{ActivityWaitOwner, SessionActionRequest};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
 mod live_evidence;
+pub(crate) mod lock_lists;
 
 pub(crate) mod approval;
 pub(crate) mod dashboard_binding;
@@ -783,7 +784,21 @@ impl Execution<'_> {
             // Lock details are read only when someone waits, so a quiet server costs one query per refresh.
             if live.blocking.is_none() && live.sessions.iter().any(|s| s.blocked_by.is_some()) {
                 self.connections.require_current_route(route)?;
-                let locks = match self.connections.forget_rejected(route, provider.lock_waits().await) {
+                let lists = self.connections.lock_lists;
+                let now = tokio::time::Instant::now();
+                let locks = match lists.last(&route.revision, engine.spec(), &live.sessions, now) {
+                    Some(last) => {
+                        // It takes nobody out of the answer who waits.
+                        live.finished.notes_beside_blocking |= live.notes.is_empty();
+                        live.notes.push(last.note);
+                        last.locks
+                    }
+                    None => {
+                        let listed = self.connections.forget_rejected(route, provider.lock_waits().await);
+                        lists.keep(&route.revision, &live.taken_at, listed, (now, tokio::time::Instant::now()))
+                    }
+                };
+                let locks = match locks {
                     Ok(locks) => locks,
                     Err(error) if culprit_read::shutdown_unknown(&error) => {
                         return Err(error);

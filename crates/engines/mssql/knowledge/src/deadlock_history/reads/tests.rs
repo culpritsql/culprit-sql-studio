@@ -208,6 +208,7 @@ async fn a_list_of_locks_that_was_not_read_is_not_an_empty_one() {
         NativeRow::of(&[
             ("list", Val::Text(list.into())),
             ("locks_held", Val::Int(300_000)),
+            ("cpu_ms", Val::Int(400)),
             ("session_id", session),
             ("mode", Val::Text("X".into())),
             ("resource", Val::Text("KEY".into())),
@@ -216,9 +217,10 @@ async fn a_list_of_locks_that_was_not_read_is_not_an_empty_one() {
         ])
     };
     let read = async |rows| lock_waits(&mut FakeRead::new(vec![Ok(rows)])).await;
-    assert!(read(vec![row("read", Val::Null)]).await.unwrap().is_empty());
+    assert!(read(vec![row("read", Val::Null)]).await.unwrap().waits.is_empty());
     let waiting = read(vec![row("read", Val::Text("61".into())), row("read", Val::Text("61".into()))]).await.unwrap();
-    assert_eq!(waiting.iter().map(|wait| wait.session.as_str()).collect::<Vec<_>>(), ["61"]);
+    assert_eq!(waiting.cost.cpu_ms, Some(400), "Live rests for as long as that asks for");
+    assert_eq!(waiting.waits.iter().map(|wait| wait.session.as_str()).collect::<Vec<_>>(), ["61"]);
     for (list, message) in
         [("too-long", t!("provider.mssql.locks.too_many")), ("unknown", t!("provider.mssql.locks.not_counted"))]
     {

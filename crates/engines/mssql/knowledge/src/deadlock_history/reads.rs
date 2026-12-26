@@ -7,12 +7,15 @@ pub mod continued;
 use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
 use culprit_model::{MeasurementScope, Result, message, t};
-use culprit_protocol::activity::LockWait;
+use culprit_protocol::{
+    activity::{ListedLocks, LockWait},
+    read_metrics::ReadCost,
+};
 use std::convert::Infallible;
 
 use crate::activity::locks::list::{LockList, MAX_LISTED_LOCKS, if_short_enough};
 use crate::changing_modules;
-use crate::row::{integer, invalid_data, text};
+use crate::row::{integer, invalid_data, optional_integer, text};
 use crate::session::rows as query;
 use crate::session::{ReadError, SqlServerSession};
 pub mod database;
@@ -47,7 +50,9 @@ ELSE
 BEGIN
 {listed}
 END;
-{probe}SELECT /* culprit */ @list AS list,@held AS locks_held,CAST(w.session_id AS varchar(10)) AS session_id,w.mode,w.resource,
+{probe}SELECT /* culprit */ @list AS list,@held AS locks_held,
+ (SELECT cpu_time FROM sys.dm_exec_requests WHERE session_id=@@SPID AND request_id=CURRENT_REQUEST_ID()) AS cpu_ms,
+ CAST(w.session_id AS varchar(10)) AS session_id,w.mode,w.resource,
  CASE WHEN w.database_id=DB_ID() THEN {name}
   WHEN w.resource='OBJECT' AND {readable}
   THEN OBJECT_SCHEMA_NAME(w.entity,w.database_id)+'.'+OBJECT_NAME(w.entity,w.database_id) END AS object_name,
@@ -67,9 +72,12 @@ OPTION(MAXDOP 1,LOOP JOIN)"#,
     )
 }
 
-pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<Vec<LockWait<Infallible>>> {
+pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<ListedLocks<Infallible>> {
     let rows = query(client, &lock_waits_sql()).await?;
-    LockList::read(rows.first().ok_or_else(invalid_data)?)?.require()?;
+    let first = rows.first().ok_or_else(invalid_data)?;
+    LockList::read(first)?.require()?;
+    let cpu_ms = optional_integer(first, "cpu_ms")?.and_then(|ms| u64::try_from(ms).ok());
+    let cost = ReadCost { statements: 1, cpu_ms, ..Default::default() };
     let mut out: Vec<LockWait<Infallible>> = Vec::new();
     for r in rows {
         // The one row that says that nobody waits.
@@ -87,7 +95,7 @@ pub async fn lock_waits(client: &mut impl SqlServerSession) -> Result<Vec<LockWa
             native: None,
         });
     }
-    Ok(out)
+    Ok(ListedLocks { waits: out, cost })
 }
 
 const READ_LIMIT: usize = 50;

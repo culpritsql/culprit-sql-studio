@@ -10,7 +10,8 @@ use crate::activity::reads::visibility::refused;
 use crate::row::{NativeRow, invalid_data, optional_integer, text};
 use culprit_model::{Error, ErrorCode, Result, error::DatabaseFailure, message};
 
-/// SQL Server lists all locks of the server for each read of them. This many cost about 0.3 seconds of CPU.
+/// SQL Server lists all locks of the server for each read of them. On a busy test server 100,000 cost it 0.2 to 0.4 seconds of
+/// processor time, and 240,000 cost 0.6 to 1.1 seconds. So whoever reads the list often has to rest after it.
 pub const MAX_LISTED_LOCKS: u64 = 250_000;
 
 /// Whether SQL Server gave the list of its locks.

@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, PopulationAcquisition, QueryProgress, QueryStat, SnapshotAcquisition, WaitSample,
+    ChangeEvent, ListedLocks, LiveState, PopulationAcquisition, QueryProgress, QueryStat, SnapshotAcquisition,
+    WaitSample,
     telemetry::{CollectionRequest, CollectionResource, RecipeSelector, RetainedActualPlan, TelemetrySource},
 };
 use culprit_model::{
@@ -156,7 +157,7 @@ pub trait ProviderReads: Send + Sync {
     /// Read the requested object, index and lock mode only while a session is blocked.
     /// An empty list means the provider observed no waiting locks. Without that observation,
     /// report the operation as unsupported so callers can distinguish missing evidence.
-    async fn lock_waits(&self) -> Result<Vec<LockWait>> {
+    async fn lock_waits(&self) -> Result<ListedLocks> {
         Err(Error::new(ErrorCode::Unsupported, message!("provider.lock_waits.unsupported")))
     }
 

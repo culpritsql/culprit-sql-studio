@@ -6,7 +6,9 @@ mod snapshot;
 
 use std::sync::Arc;
 
-use culprit_core::{ChangeEvent, LiveState, LockWait, QueryProgress, SnapshotAcquisition, WaitSample, WaitStat};
+use culprit_core::{
+    ChangeEvent, ListedLocks, LiveState, LockWait, QueryProgress, SnapshotAcquisition, WaitSample, WaitStat,
+};
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_model::{
     Engine, ServerInfo, SessionAction,
@@ -111,8 +113,9 @@ impl ProviderReads for MysqlBinding {
             .await
             .and_then(snapshot::bind)
     }
-    async fn lock_waits(&self) -> Result<Vec<LockWait>> {
-        self.0.lock_waits().await.map(|waits| waits.into_iter().map(bind_lock).collect())
+    async fn lock_waits(&self) -> Result<ListedLocks> {
+        let waits = self.0.lock_waits().await?;
+        Ok(ListedLocks::without_cost(waits.into_iter().map(bind_lock).collect()))
     }
     async fn deadlocks_in(&self, since_hours: f64, _engine: EngineAccess) -> Result<DeadlockReport> {
         self.0.deadlocks(since_hours).await

@@ -71,11 +71,8 @@ impl ProviderReads for PostgresBinding {
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         snapshot::bind(self.0.acquire(connection, options).await?, options)
     }
-    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
-        self.0
-            .lock_waits()
-            .await
-            .map(|waits| waits.into_iter().map(|wait| wait.map_native(|never| match never {})).collect())
+    async fn lock_waits(&self) -> Result<culprit_core::ListedLocks> {
+        self.0.lock_waits().await.map(|locks| locks.map_native(|never| match never {}))
     }
     async fn deadlocks_in(
         &self,

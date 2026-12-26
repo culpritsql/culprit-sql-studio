@@ -19,6 +19,7 @@ pub use output_retention::{
 };
 
 pub type LockWait = culprit_protocol::activity::LockWait<NativeLockEvidence>;
+pub type ListedLocks = culprit_protocol::activity::ListedLocks<NativeLockEvidence>;
 
 pub type BlockNode = culprit_protocol::blocking::BlockNode<NativeLockEvidence>;
 pub type BlockingChain = culprit_protocol::blocking::BlockingChain<NativeLockEvidence>;

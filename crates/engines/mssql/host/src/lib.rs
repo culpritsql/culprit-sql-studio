@@ -34,7 +34,7 @@ mod snapshot;
 #[cfg(all(test, debug_assertions))]
 mod telemetry_routes;
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, PopulationAcquisition, QueryProgress, SnapshotAcquisition, WaitSample,
+    ChangeEvent, ListedLocks, LiveState, PopulationAcquisition, QueryProgress, SnapshotAcquisition, WaitSample,
     facts::mssql::bind_plan,
     telemetry::{CollectionRequest, RetainedActualPlan, TelemetrySource},
 };
@@ -162,11 +162,8 @@ impl ProviderReads for MssqlBinding {
         let input = self.0.read_populations(connection, options).await?;
         snapshot::bind_populations(input, options)
     }
-    async fn lock_waits(&self) -> Result<Vec<LockWait>> {
-        self.0
-            .lock_waits()
-            .await
-            .map(|waits| waits.into_iter().map(|wait| wait.map_native(|never| match never {})).collect())
+    async fn lock_waits(&self) -> Result<ListedLocks> {
+        self.0.lock_waits().await.map(|locks| locks.map_native(|never| match never {}))
     }
     async fn deadlocks_in(&self, since_hours: f64, _engine: EngineAccess) -> Result<DeadlockReport> {
         self.0.deadlocks(since_hours).await
