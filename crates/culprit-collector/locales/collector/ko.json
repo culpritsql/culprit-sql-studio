@@ -48,6 +48,7 @@
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
       "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
       "collector.ready.work_failing": "5bc40c2554addbcb7c08d868bca026fc8f2a0c31169d7b1a41c6d95b2fe5cdac",
+      "collector.ready.work_out_of_time": "22d33b2a97104b8904a50cbeacde00bab46dc216a8ff4aeca60fee969df72cc0",
       "collector.source.continued": "9d13e696a79f87bed9ec3b1ec9efe778477ed43f39769c67febc87b53be6ba97",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
       "collector.source.database_changed": "e326c3eb04955e9d579c256ede303661f6315c72f7747a47bf80596bf071ce12",
@@ -139,7 +140,8 @@
       "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3",
       "outbox.work_failed": "22f078ec904544818ced50bdbb3bbf08b6894bc1c6a8c90cb5a57b782a376c98",
-      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
+      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0",
+      "outbox.work_out_of_time": "1fd9ef466aa86df67bd395d1aeb94d6f42089237cf7056400b199cc8f5d86b0f"
     }
   },
   "collector.end.journal_broken": "마지막 실행은 작업을 더 이상 기록할 수 없어 종료되었습니다. 위치: {rule}. 상태 디렉터리의 디스크를 확인하세요.",
@@ -189,6 +191,7 @@
   "collector.ready.warehouse_sign_in": "수집기가 {store}에 로그인할 수 없어 아무것도 보내지 않습니다. 아카이브가 캡처를 보관합니다. 이유: {reason}",
   "collector.ready.work_broken": "`{stage}` 단계의 모든 작업이 {rule}에서 실패합니다. 버려지는 것은 없으며, 가끔 다시 시도해 정상으로 돌아왔는지 확인합니다. 이 규칙을 알려 주세요.",
   "collector.ready.work_failing": "`{stage}` 단계에서 실패한 작업: 재시도 대기 {resting}개, 오늘 포기 {given_up}개. 그중 하나는 {piece}이며 위치는 {rule}입니다. 나머지는 계속됩니다.",
+  "collector.ready.work_out_of_time": "이 컴퓨터에는 `{stage}` 단계를 처리할 시간이 부족합니다. 최근 작업이 모두 제한 시간을 넘겼습니다. 버려지는 것은 없으며, 가끔 다시 시도해 정상으로 돌아왔는지 확인합니다. 이 수집기에 CPU를 더 할당하거나 감시하는 데이터베이스 수를 줄이면 도움이 됩니다.",
   "collector.source.continued": "그룹 {group}을(를) 다시 시작합니다. {connection}의 이전 읽기는 서버 자체의 시간 제한으로 이미 끝났습니다. 먼저 읽기 하나만 실행하고, 완료되면 나머지를 계속합니다.",
   "collector.source.database_accepted": "{connection}의 새 데이터베이스가 승인되었습니다. 수집기가 처음부터 읽습니다.",
   "collector.source.database_changed": "{connection}이(가) 이전과 다른 데이터베이스로 연결되어 수집기가 더 이상 읽지 않습니다. 다른 데이터베이스는 모두 계속됩니다. 예상: {expected}. 발견: {found}. 연결이 잘못되었다면 수정하고 수집기를 다시 시작하세요. 새 데이터베이스가 맞다면 'culprit collect admission accept-database {connection} --state \"{state}\"'을(를) 실행하세요. 그러면 수집기가 처음부터 읽습니다.",
@@ -280,5 +283,6 @@
   "outbox.unconfirmed": "데이터베이스 작업의 중지가 확인될 때까지 텔레메트리 아웃박스에 남는 캡처: {count}개. `culprit collect outbox status`로 목록을 볼 수 있습니다. 수집기가 중지를 확인할 수 없으면 서버를 확인한 다음 각 캡처에 대해 `culprit collect admission acknowledge OBSERVATION --source-quiescent`를 실행하세요.",
   "outbox.unsupported_format": "이 텔레메트리 아웃박스 또는 내보내기 파일은 지원되지 않는 형식을 사용합니다.",
   "outbox.work_failed": "`{stage}` 단계에서 작업이 실패했습니다: {piece}, 위치 {rule}. 다시 시도하며 나머지는 계속됩니다.",
-  "outbox.work_given_up": "`{stage}` 단계의 작업이 여러 번 실패하여 포기했습니다: {piece}, 위치 {rule}. 나머지는 계속됩니다. 이 규칙을 알려 주세요."
+  "outbox.work_given_up": "`{stage}` 단계의 작업이 여러 번 실패하여 포기했습니다: {piece}, 위치 {rule}. 나머지는 계속됩니다. 이 규칙을 알려 주세요.",
+  "outbox.work_out_of_time": "`{stage}` 단계의 작업이 여러 번 제한 시간을 넘겨 포기했습니다: {piece}. 나머지는 계속됩니다. 자주 발생하면 이 수집기에 CPU를 더 할당하거나 감시하는 데이터베이스 수를 줄이세요."
 }

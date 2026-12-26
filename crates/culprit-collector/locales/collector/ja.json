@@ -48,6 +48,7 @@
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
       "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
       "collector.ready.work_failing": "5bc40c2554addbcb7c08d868bca026fc8f2a0c31169d7b1a41c6d95b2fe5cdac",
+      "collector.ready.work_out_of_time": "22d33b2a97104b8904a50cbeacde00bab46dc216a8ff4aeca60fee969df72cc0",
       "collector.source.continued": "9d13e696a79f87bed9ec3b1ec9efe778477ed43f39769c67febc87b53be6ba97",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
       "collector.source.database_changed": "e326c3eb04955e9d579c256ede303661f6315c72f7747a47bf80596bf071ce12",
@@ -139,7 +140,8 @@
       "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3",
       "outbox.work_failed": "22f078ec904544818ced50bdbb3bbf08b6894bc1c6a8c90cb5a57b782a376c98",
-      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
+      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0",
+      "outbox.work_out_of_time": "1fd9ef466aa86df67bd395d1aeb94d6f42089237cf7056400b199cc8f5d86b0f"
     }
   },
   "collector.end.journal_broken": "前回の実行は、作業を記録できなくなったため終了しました（{rule}）。状態ディレクトリのディスクを確認してください。",
@@ -189,6 +191,7 @@
   "collector.ready.warehouse_sign_in": "コレクターは {store} にサインインできないため、何も送信されません。キャプチャはアーカイブに保持されます。理由: {reason}",
   "collector.ready.work_broken": "ステージ `{stage}` では、すべてが {rule} で失敗しています。何も破棄されず、ときどき再試行して回復したかどうかを確認します。このルールを報告してください。",
   "collector.ready.work_failing": "ステージ `{stage}` で失敗した作業: 再試行待ち {resting} 件、本日破棄 {given_up} 件。その 1 つは {piece}（{rule}）です。ほかの作業は続いています。",
+  "collector.ready.work_out_of_time": "このマシンにはステージ `{stage}` の作業を行う時間が足りません。直近の作業はすべて制限時間を超えました。何も破棄されず、ときどき再試行して回復したかどうかを確認します。このコレクターの CPU を増やすか、監視するデータベースを減らすと改善します。",
   "collector.source.continued": "グループ {group} を再開します。{connection} の以前の読み取りは、サーバー自身の時間制限によってすでに終了しています。最初に読み取りを 1 つだけ実行し、それが完了したら残りを続けます。",
   "collector.source.database_accepted": "{connection} の新しいデータベースが承認されました。コレクターは最初から読み取ります。",
   "collector.source.database_changed": "{connection} の接続先が以前とは別のデータベースになったため、コレクターはこのデータベースを読み取りません。他のデータベースはすべて継続します。想定: {expected}。検出: {found}。接続が誤っている場合は、修正してコレクターを再起動してください。新しいデータベースが正しい場合は、'culprit collect admission accept-database {connection} --state \"{state}\"' を実行してください。その後、コレクターは最初から読み取ります。",
@@ -280,5 +283,6 @@
   "outbox.unconfirmed": "データベース処理の停止が確認されるまでテレメトリアウトボックスに残るキャプチャ: {count} 件。一覧は `culprit collect outbox status` で表示できます。コレクターが停止を確認できない場合は、サーバーを確認してから、それぞれに `culprit collect admission acknowledge OBSERVATION --source-quiescent` を実行してください。",
   "outbox.unsupported_format": "このテレメトリアウトボックスまたはエクスポートはサポートされていない形式を使用しています。",
   "outbox.work_failed": "ステージ `{stage}` で作業が失敗しました: {piece}（{rule}）。再試行します。ほかの作業は続きます。",
-  "outbox.work_given_up": "ステージ `{stage}` の作業が何度も失敗したため、打ち切りました: {piece}（{rule}）。ほかの作業は続きます。このルールを報告してください。"
+  "outbox.work_given_up": "ステージ `{stage}` の作業が何度も失敗したため、打ち切りました: {piece}（{rule}）。ほかの作業は続きます。このルールを報告してください。",
+  "outbox.work_out_of_time": "ステージ `{stage}` の作業が何度も制限時間を超えたため、打ち切りました: {piece}。ほかの作業は続きます。頻繁に起きる場合は、このコレクターの CPU を増やすか、監視するデータベースを減らしてください。"
 }

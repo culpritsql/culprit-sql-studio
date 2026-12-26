@@ -49,6 +49,7 @@
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
       "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
       "collector.ready.work_failing": "5bc40c2554addbcb7c08d868bca026fc8f2a0c31169d7b1a41c6d95b2fe5cdac",
+      "collector.ready.work_out_of_time": "22d33b2a97104b8904a50cbeacde00bab46dc216a8ff4aeca60fee969df72cc0",
       "collector.source.connection_unusable": "6c7814292a5b9898034cf91526133ca211d794bdbed14666228aeb68f96a50a6",
       "collector.source.continued": "9d13e696a79f87bed9ec3b1ec9efe778477ed43f39769c67febc87b53be6ba97",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
@@ -144,7 +145,8 @@
       "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3",
       "outbox.work_failed": "22f078ec904544818ced50bdbb3bbf08b6894bc1c6a8c90cb5a57b782a376c98",
-      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
+      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0",
+      "outbox.work_out_of_time": "1fd9ef466aa86df67bd395d1aeb94d6f42089237cf7056400b199cc8f5d86b0f"
     }
   },
   "collector.end.journal_broken": "Der letzte Lauf endete, weil er seine Arbeit nicht mehr festhalten konnte, bei {rule}. Prüfen Sie den Datenträger des Zustandsverzeichnisses.",
@@ -195,6 +197,7 @@
   "collector.ready.warehouse_sign_in": "Der Collector kann sich nicht bei {store} anmelden, deshalb wird nichts gesendet. Das Archiv behält die Erfassungen. Grund: {reason}",
   "collector.ready.work_broken": "In der Stufe `{stage}` schlägt alles bei {rule} fehl. Nichts wird aufgegeben, und ein Versuch ab und zu zeigt, ob es wieder geht. Bitte melden Sie diese Regel.",
   "collector.ready.work_failing": "Fehlgeschlagene Arbeit in der Stufe `{stage}`: {resting} zum erneuten Versuch, {given_up} heute aufgegeben. Darunter ist {piece}, bei {rule}. Alles andere läuft weiter.",
+  "collector.ready.work_out_of_time": "Diese Maschine hat keine Zeit für die Stufe `{stage}`: Die letzten Arbeiten dort dauerten alle länger, als sie dürfen. Nichts wird aufgegeben, und ein Versuch ab und zu zeigt, ob es wieder geht. Es hilft, diesem Collector mehr CPU zu geben oder ihn weniger Datenbanken überwachen zu lassen.",
   "collector.source.connection_unusable": "Über {connection} wird nichts gelesen, weil diese gespeicherte Verbindung nicht verwendet werden kann. Korrigieren Sie sie und starten Sie den Collector neu. Alle anderen Verbindungen laufen weiter. Grund: {cause}",
   "collector.source.continued": "Gruppe {group} wird fortgesetzt: Das Zeitlimit des Servers hat die frühere Abfrage von {connection} inzwischen beendet. Zuerst läuft eine einzige Abfrage. Die übrigen folgen, wenn sie vollständig ist.",
   "collector.source.database_accepted": "Die neue Datenbank hinter {connection} wurde akzeptiert. Der Collector erfasst sie von Anfang an.",
@@ -290,5 +293,6 @@
   "outbox.unconfirmed": "Erfassungen, die im Telemetrie-Ausgangspuffer bleiben, bis das Ende ihrer Datenbankarbeit bestätigt ist: {count}. `culprit collect outbox status` listet sie auf. Wenn der Collector das Ende nicht bestätigen kann, prüfen Sie den Server und führen Sie dann für jede `culprit collect admission acknowledge OBSERVATION --source-quiescent` aus.",
   "outbox.unsupported_format": "Dieser Telemetrie-Ausgangspuffer oder Export verwendet ein nicht unterstütztes Format.",
   "outbox.work_failed": "In der Stufe `{stage}` ist Arbeit fehlgeschlagen: {piece}, bei {rule}. Sie wird erneut versucht, und alles andere läuft weiter.",
-  "outbox.work_given_up": "Arbeit in der Stufe `{stage}` ist mehrmals fehlgeschlagen und wird aufgegeben: {piece}, bei {rule}. Alles andere läuft weiter. Bitte melden Sie diese Regel."
+  "outbox.work_given_up": "Arbeit in der Stufe `{stage}` ist mehrmals fehlgeschlagen und wird aufgegeben: {piece}, bei {rule}. Alles andere läuft weiter. Bitte melden Sie diese Regel.",
+  "outbox.work_out_of_time": "Arbeit in der Stufe `{stage}` dauerte mehrmals länger, als sie darf, und wird aufgegeben: {piece}. Alles andere läuft weiter. Wenn das oft vorkommt, geben Sie diesem Collector mehr CPU oder lassen Sie ihn weniger Datenbanken überwachen."
 }

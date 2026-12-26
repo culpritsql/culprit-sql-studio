@@ -49,6 +49,7 @@
       "collector.ready.warehouse_sign_in": "4e95b5d1bac3778e0a2b971387db668531783baae1c5bab932c86fddb37e7e81",
       "collector.ready.work_broken": "14458f6d7f59840f04a4523c9fd4527439b1ac9afa9c3b3a389e6eec8d51c545",
       "collector.ready.work_failing": "5bc40c2554addbcb7c08d868bca026fc8f2a0c31169d7b1a41c6d95b2fe5cdac",
+      "collector.ready.work_out_of_time": "22d33b2a97104b8904a50cbeacde00bab46dc216a8ff4aeca60fee969df72cc0",
       "collector.source.connection_unusable": "6c7814292a5b9898034cf91526133ca211d794bdbed14666228aeb68f96a50a6",
       "collector.source.continued": "9d13e696a79f87bed9ec3b1ec9efe778477ed43f39769c67febc87b53be6ba97",
       "collector.source.database_accepted": "57104dc07b4571c31becc69adb3de8d7040e15e557853fee1874ba7fda9ca67a",
@@ -144,7 +145,8 @@
       "outbox.unconfirmed": "1bfba78214a0c59dace3646891e90d0662523d2e171069d2155ca3e1119db35d",
       "outbox.unsupported_format": "1f776173ab0e5bd6d3377aa56e8f5b5e7432a856a261ca2eda348c35a9a6c1c3",
       "outbox.work_failed": "22f078ec904544818ced50bdbb3bbf08b6894bc1c6a8c90cb5a57b782a376c98",
-      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0"
+      "outbox.work_given_up": "d514084e7f64cabec6afa60f1ce44a1c7a7e03558a151e49921760cd54c63bb0",
+      "outbox.work_out_of_time": "1fd9ef466aa86df67bd395d1aeb94d6f42089237cf7056400b199cc8f5d86b0f"
     }
   },
   "collector.end.journal_broken": "La última ejecución terminó porque ya no podía registrar su trabajo, en {rule}. Compruebe el disco del directorio de estado.",
@@ -195,6 +197,7 @@
   "collector.ready.warehouse_sign_in": "El recopilador no puede iniciar sesión en {store}, así que no se envía nada. El archivo conserva las capturas. Motivo: {reason}",
   "collector.ready.work_broken": "Todo falla en la etapa `{stage}`, en {rule}. No se abandona nada, y un intento de vez en cuando muestra si vuelve a funcionar. Informe de esta regla.",
   "collector.ready.work_failing": "Trabajo fallido en la etapa `{stage}`: {resting} por reintentar, {given_up} abandonados hoy. Uno de ellos es {piece}, en {rule}. Todo lo demás continúa.",
+  "collector.ready.work_out_of_time": "Esta máquina no tiene tiempo para la etapa `{stage}`: sus últimos trabajos tardaron más de lo permitido. No se abandona nada, y un intento de vez en cuando muestra si vuelve a funcionar. Ayuda dar más CPU a este recopilador o hacer que vigile menos bases de datos.",
   "collector.source.connection_unusable": "No se lee nada a través de {connection}, porque esta conexión guardada no se puede usar. Corríjala y reinicie el recopilador. Todas las demás conexiones continúan. Motivo: {cause}",
   "collector.source.continued": "El grupo {group} continúa: el límite de tiempo del propio servidor ya ha terminado la lectura anterior de {connection}. Primero se hace una sola lectura y las demás siguen cuando esté completa.",
   "collector.source.database_accepted": "Se aceptó la nueva base de datos de {connection}. El recopilador la lee desde el principio.",
@@ -290,5 +293,6 @@
   "outbox.unconfirmed": "Capturas que permanecen en el búfer de salida de telemetría hasta que se confirme que su trabajo en la base de datos ha terminado: {count}. `culprit collect outbox status` las muestra. Si el recopilador no puede confirmarlo, comprueba el servidor y ejecuta `culprit collect admission acknowledge OBSERVATION --source-quiescent` para cada una.",
   "outbox.unsupported_format": "Este búfer de salida de telemetría o esta exportación usa un formato no compatible.",
   "outbox.work_failed": "Falló un trabajo en la etapa `{stage}`: {piece}, en {rule}. Se vuelve a intentar y todo lo demás continúa.",
-  "outbox.work_given_up": "Un trabajo de la etapa `{stage}` falló varias veces y se abandona: {piece}, en {rule}. Todo lo demás continúa. Informe de esta regla."
+  "outbox.work_given_up": "Un trabajo de la etapa `{stage}` falló varias veces y se abandona: {piece}, en {rule}. Todo lo demás continúa. Informe de esta regla.",
+  "outbox.work_out_of_time": "Un trabajo de la etapa `{stage}` tardó varias veces más de lo permitido y se abandona: {piece}. Todo lo demás continúa. Si ocurre a menudo, dé más CPU a este recopilador o haga que vigile menos bases de datos."
 }
