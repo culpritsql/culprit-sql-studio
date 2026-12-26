@@ -331,3 +331,12 @@ pub fn backup_history(
         sources.outcome(&crate::backup_history::source_outcome(item)?)
     })
 }
+
+pub fn tuning(
+    item: &culprit_mssql_portable::reports::tuning::TuningReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.report(crate::workload_advice::tuning::report::REPORT_TITLE, &item.title, |sources| {
+        item.sources.iter().try_for_each(|source| sources.outcome(source))
+    })
+}

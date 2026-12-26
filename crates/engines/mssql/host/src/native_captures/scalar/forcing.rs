@@ -133,7 +133,10 @@ fn tuning_report(capture: &Captured) -> culprit_mssql_portable::reports::tuning:
         .records
         .iter()
         .map(|row| match &row.record {
-            TelemetryRecord::Tuning(row) => row,
+            TelemetryRecord::Tuning(TuningObservation {
+                source,
+                fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(fact)),
+            }) => Some((source.as_str(), fact.tuning_evidence()?)),
             _ => panic!("original Tuning record"),
         })
         .collect::<Vec<_>>();
@@ -151,9 +154,13 @@ fn tuning_report(capture: &Captured) -> culprit_mssql_portable::reports::tuning:
             reason: None,
         })
         .collect::<Vec<_>>();
-    let report = culprit_core::analysis::tuning::explain(&rows, &coverage).unwrap();
-    assert!(report.limitations.contains(&culprit_model::message!("view.tuning.limit.execution")));
-    assert!(report.limitations.contains(&culprit_model::message!("view.tuning.limit.management")));
+    let report = culprit_mssql::workload_advice::tuning::report::explain(rows.into_iter(), &coverage).unwrap();
+    for limit in [
+        culprit_model::message!("view.tuning.limit.execution"),
+        culprit_model::message!("view.tuning.limit.management"),
+    ] {
+        assert!(report.limitations.iter().any(|text| text.source() == Some(&limit)));
+    }
     report
 }
 

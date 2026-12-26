@@ -148,7 +148,6 @@ catalog! {
     Storage => "storage", Originals(EvidenceFamily::OperationalSamples);
     WaitCounters => "wait-counters", Scoped(EvidenceFamily::WaitCounterSamples);
     Cleanup => "cleanup", Originals(EvidenceFamily::OperationalSamples);
-    Tuning => "tuning", Originals(EvidenceFamily::TuningObservations);
 }
 
 #[cfg(test)]

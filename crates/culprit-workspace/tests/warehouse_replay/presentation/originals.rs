@@ -58,7 +58,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::Storage => storage_evidence(StorageCase::Exact),
         Analysis::WaitCounters => wait_counter_evidence(WaitCounterCase::Exact),
         Analysis::Cleanup => cases::cleanup::cleanup_evidence(cases::cleanup::CleanupCase::PersistentVersions),
-        Analysis::Tuning => cases::tuning::tuning_evidence(cases::tuning::TuningCase::Complete),
         Analysis::Report(report) => match report.name {
             "backup-history" => backup_history_evidence(BackupHistoryCase::AzureNative),
             "columnstore-rowgroups" => columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
@@ -88,6 +87,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "session-memory" => session_memory_original(),
             "request-memory" => request_memory_evidence_cases().remove(0),
             "memory-failures" => memory_failure_evidence(),
+            "tuning" => cases::tuning::tuning_evidence(cases::tuning::TuningCase::Complete),
             "runtime-distributions" => {
                 crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(0)
             }

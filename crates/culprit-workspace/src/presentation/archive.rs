@@ -87,7 +87,6 @@ fn present_selected(
         Some(Analysis::Jobs) => view.jobs(),
         Some(Analysis::Replication) => view.replication(),
         Some(Analysis::WaitCounters) => view.wait_counters(),
-        Some(Analysis::Tuning) => view.tuning(),
         Some(Analysis::Cleanup) => view.cleanup(),
         Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),

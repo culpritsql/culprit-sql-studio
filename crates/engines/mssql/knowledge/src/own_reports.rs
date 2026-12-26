@@ -25,6 +25,7 @@ pub mod table_full_text;
 pub mod table_memory;
 pub mod table_temporal;
 mod task_space;
+mod tuning;
 
 use crate::{
     backup_history::BackupHistoryReport,
@@ -62,7 +63,10 @@ use culprit_model::{
 };
 use culprit_mssql_portable::{
     capture::MssqlDataset,
-    reports::{admission::CompilerAdmissionReport, performance::CounterRatioReport, task_space::TaskSpaceReport},
+    reports::{
+        admission::CompilerAdmissionReport, performance::CounterRatioReport, task_space::TaskSpaceReport,
+        tuning::TuningReport,
+    },
 };
 use culprit_protocol::{
     DatasetFields, WindowMemoryGrantKind,
@@ -197,6 +201,12 @@ culprit_check_kit::own_reports! {
             header: report_sections::task_space,
             text: task_space::text,
             shown: task_space::shown,
+        },
+        tuning => Tuning(Box<TuningReport>) {
+            own_screen: "each entry is one setting, one recommendation, one forced plan or one hint of Query Store",
+            header: report_sections::tuning,
+            text: tuning::text,
+            shown: tuning::shown,
         },
     }
 }
@@ -461,6 +471,16 @@ where
             window: None,
             explain: task_space::saved,
         },
+        SavedReportDecl {
+            kind: MssqlReportKind::Tuning,
+            datasets: &[DatasetFields::Native(MssqlDataset::Tuning)],
+            place: ReportPlace::Database,
+            sources: ReadSources::All,
+            archive: Archive::Original("tuning"),
+            local: None,
+            window: None,
+            explain: tuning::saved,
+        },
     ];
 
     fn keep<Scan: ScanFacts<Self>>(
@@ -497,7 +517,8 @@ where
             | MssqlReportKind::ColumnstoreRowgroups
             | MssqlReportKind::MemoryFailures
             | MssqlReportKind::RequestMemory
-            | MssqlReportKind::TaskSpace => None,
+            | MssqlReportKind::TaskSpace
+            | MssqlReportKind::Tuning => None,
         }
     }
 }

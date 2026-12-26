@@ -84,4 +84,5 @@ own_reports! {
     table_full_text => TableFullText(Box<culprit_mssql::catalog::tables::TableFullTextReport>),
     table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),
     table_temporal => TableTemporal(Box<culprit_mssql::catalog::tables::TableTemporalReport>),
+    tuning => Tuning(Box<culprit_mssql_portable::reports::tuning::TuningReport>),
 }

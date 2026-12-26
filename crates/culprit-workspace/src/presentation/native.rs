@@ -228,27 +228,6 @@ fn append_replication_fields(text: &mut String, fields: &[culprit_model::replica
     }
 }
 
-pub fn tuning(report: &culprit_mssql_portable::reports::tuning::TuningReport) -> String {
-    let title = report.title.render();
-    let summary = report.summary.render();
-    let limitations = report.limitations.iter().map(|message| message.render()).collect::<Vec<_>>();
-    let titles = report
-        .entries
-        .iter()
-        .take(crate::presentation::text::BRIEF_FINDING_LIMIT)
-        .map(|entry| entry.title.render())
-        .collect::<Vec<_>>();
-    render(
-        Summary {
-            title: &title,
-            summary: &summary,
-            source: SourceQualification::Multiple(&report.sources),
-            limitations: &limitations,
-        },
-        titles.iter().map(String::as_str),
-    )
-}
-
 pub fn statement_grants(report: &culprit_mssql_portable::reports::statements::StatementGrantReport) -> String {
     let title = report.title.render();
     let summary = report.summary.render();

@@ -48,11 +48,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn tuning(&mut self) -> Result<()> {
-        let analysis = resources::tuning_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::tuning(&analysis.report))
-    }
-
     pub(super) fn cleanup(&mut self) -> Result<()> {
         let analysis = resources::cleanup_in(self.capture, self.roster)?;
         self.redacted_section(

@@ -28,7 +28,6 @@ pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::{completed_spills, completed_spills_in};
 pub use mssql::labelled_sections::labelled_section_in;
-pub use mssql::tuning::{tuning, tuning_in};
 pub use mssql::wait_counters::{wait_counters, wait_counters_in};
 mod engine_report;
 pub use engine_report::engine_report_in;

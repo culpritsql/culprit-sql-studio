@@ -491,44 +491,6 @@ fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
 }
 
 #[test]
-fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_payload_bodies() {
-    use culprit_model::{
-        coverage::{SourceOutcome, SourceState},
-        i18n::Message,
-    };
-    use culprit_mssql_portable::reports::tuning::{QueryStoreScope, TuningExplanation, TuningReport};
-    let entry = TuningExplanation {
-        source: "native-source".into(),
-        observation_key: "forced:3:9:unknown".into(),
-        scope: Some(QueryStoreScope::Unknown),
-        title: Message::from("x".repeat(1000)),
-        explanation: Message::from("native-context-only"),
-        investigation: Message::from("verify exact scope"),
-        verify: Message::from("capture again"),
-    };
-    let report = TuningReport {
-        sources: vec![SourceOutcome {
-            source: culprit_model::SourceId::parse("native-source").expect("a valid source identifier"),
-            state: SourceState::Partial,
-            reason: None,
-        }],
-        title: Message::from("Recorded tuning"),
-        summary: Message::from("Retained native observations"),
-        limitations: vec![Message::from("Unknown scope remains unknown")],
-        entries: vec![entry; 20],
-    };
-    let output = native::tuning(&report);
-    assert_eq!(output.matches('•').count(), culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT);
-    assert_eq!(
-        output.chars().filter(|character| *character == 'x').count(),
-        culprit_workspace::presentation::text::BRIEF_FINDING_LIMIT
-            * culprit_workspace::presentation::text::BRIEF_TITLE_CHARS
-    );
-    assert!(output.contains("native-source") && output.contains("Unknown scope remains unknown"));
-    assert!(!output.contains("native-context-only"));
-}
-
-#[test]
 fn cached_statement_grants_use_operational_archive_reads_with_explicit_recovery_opt_in() {
     for options in [vec![], vec!["--with-recovery-payloads"]] {
         let args = analyze_args("statement-grants", &options);

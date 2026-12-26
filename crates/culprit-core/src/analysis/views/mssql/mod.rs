@@ -98,4 +98,3 @@ pub mod table_catalog;
 mod tempdb_metadata_memory {
     mod tests;
 }
-pub mod tuning;
