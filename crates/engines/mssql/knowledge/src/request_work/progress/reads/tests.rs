@@ -44,7 +44,7 @@ async fn current_request_page_counts_remain_exact_through_the_existing_layout_re
         assert_eq!(progress.running, Some(true));
         assert_eq!(progress.page_server_reads, expected);
         assert_eq!(io.calls.len(), 3);
-        assert!(io.calls[0].sql.contains("sys.all_columns"));
+        assert!(io.calls[0].sql.contains("COL_LENGTH(N'sys.dm_exec_requests',N'page_server_reads')=8"));
         assert!(io.calls[1].sql.contains("r.page_server_reads ELSE CAST(NULL AS bigint)"));
         assert!(io.calls[2].sql.contains("request_page_server_read_capability"));
     }

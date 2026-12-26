@@ -106,8 +106,11 @@ async fn texts_that_come_too_late_or_are_refused_cost_only_the_texts() {
         assert_eq!(reader.query_count(), queries, "{reason:?}");
         assert_eq!(captured.point.requests[0].observation.statement, DefinitionPayload::Unavailable { reason });
         assert_ne!(captured.point, whole);
+        // Only the text says whether the statement maintains something, so nobody knows that either.
         let mut with_text = captured.point;
-        with_text.requests[0].observation.statement = whole.requests[0].observation.statement.clone();
+        let (request, known) = (&mut with_text.requests[0].observation, &whole.requests[0].observation);
+        assert_eq!(request.statement_maintenance, None);
+        (request.statement, request.statement_maintenance) = (known.statement.clone(), known.statement_maintenance);
         assert_eq!(with_text, whole, "everything else is there");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
