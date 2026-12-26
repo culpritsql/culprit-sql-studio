@@ -1,7 +1,12 @@
 use culprit_core::evidence::Envelope;
 
 use culprit_core::telemetry::{ExportedRecord, SourceObservation};
-use culprit_evidence::analytical::{catalog::LogicalCatalog, schema::ProjectedRow};
+use culprit_evidence::analytical::{
+    self, RowProjection,
+    catalog::{LogicalCatalog, PhysicalCatalog},
+    schema::ProjectedRow,
+    test_support::JsonProjection,
+};
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::{
     ActivityKey,
@@ -12,6 +17,7 @@ use culprit_model::{
 use culprit_protocol::derived_diagnosis::participants::{
     DerivedActor, DerivedParticipant, DerivedSighting, DerivedSightingWait, DerivedStatement, DerivedWhen,
 };
+use culprit_protocol::derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, JUDGED_INPUT};
 use culprit_protocol::{NativeRecordIdentity, TelemetryStream};
 use serde_json::{Value, json};
 
@@ -102,6 +108,42 @@ async fn derived_projection_is_dispatched_by_the_same_catalog_and_keeps_partial_
         }
     }
 }
+/// The views read these columns so that they don't have to open the description of every publication. A column that says
+/// something else than the description would be a second truth.
+#[tokio::test]
+async fn the_publication_of_an_analysis_says_in_columns_what_its_description_says() {
+    let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+    let schema = catalog.publication();
+    let analyses = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases();
+    let reads = crate::capture_fixtures::blocking::blocking_evidence_cases();
+    for (source, records) in reads.into_iter().take(1).chain(analyses) {
+        let recovery =
+            crate::capture_fixtures::Recovery::capture("logical:gold", catalog.digest(), source, records.clone(), 1);
+        let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
+        let row = analytical::publication::input(&catalog, &range).unwrap();
+        let row: Value = serde_json::from_slice(&schema.encode(&schema.project(&row).unwrap()).unwrap()).unwrap();
+        let delivered = records.iter().filter(|record| record.stream().delivery_required()).count();
+        assert_eq!(row["DeliveredRows"], json!(delivered));
+        let described: Value = serde_json::from_str(row["SourceDescription"].as_str().unwrap()).unwrap();
+        let described = &described["observation"]["data"];
+        let of_an_analysis = [
+            ("ConnectionAlias", &described["display"]["connection_alias"]),
+            ("DatabaseName", &described["display"]["database_name"]),
+            ("Environment", &described["display"]["environment"]),
+            ("JudgedSourceId", &described["inputs"][usize::from(JUDGED_INPUT)]["capture"]["source_scope_id"]),
+        ];
+        for (column, said) in of_an_analysis {
+            assert_eq!(&row[column], said, "{column}");
+        }
+        let instant = |value: &Value| value.as_str().map(|at| chrono::DateTime::parse_from_rfc3339(at).unwrap());
+        assert_eq!(instant(&row["JudgedReadUntil"]), instant(&described["judged_read_until"]));
+        let coverage = row["OutputCoverage"].as_str().map(|text| serde_json::from_str::<Value>(text).unwrap());
+        assert_eq!(coverage.as_ref().unwrap_or(&Value::Null), &described["output_coverage"]);
+        let is_analysis = row["SourceName"] == DERIVED_DIAGNOSIS_SOURCE;
+        assert_eq!(!row["JudgedSourceId"].is_null(), is_analysis, "a read of a database judges nothing");
+    }
+}
+
 #[test]
 fn every_derived_table_requires_the_common_developer_contract_and_does_not_modify_raw_field_schemas() {
     let catalog = LogicalCatalog::new().unwrap();
