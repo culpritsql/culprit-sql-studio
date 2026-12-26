@@ -15,6 +15,9 @@ const STORE: &str = "store";
 /// One request waits here, and it goes on waiting.
 const KIOSK: &str = "kiosk";
 const FIRST: i64 = 101;
+/// Of the statement that every request of these servers runs: the part that a person may read, and the customer's own.
+const ITS_STATEMENT: &str = "UPDATE orders SET card = ";
+const CUSTOMER_VALUE: &str = "4111-1111";
 pub(super) const PAGES: [&str; 2] = ["7:1:4144", "7:1:5152"];
 /// More pages, each for a request of its own.
 const OTHER_PAGES: [&str; 5] = ["7:1:6001", "7:1:6002", "7:1:6003", "7:1:6004", "7:1:6005"];
@@ -266,10 +269,18 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     let [change, read] = ["PAGELATCH_EX", "PAGELATCH_SH"];
     let expected = [group(0, change, 12), group(0, read, 1), group(1, change, 6), group(1, read, 2)];
     assert_eq!(groups, BTreeMap::from(expected));
-    // The incident shows what the requests ran, and nothing shows a value from it.
-    let everything = format!("{:?}", (&after.activity, &after.incidents));
-    assert!(CUSTOMER_TEXT.contains("4111-1111") && !everything.contains("4111"), "a value of the statement is shown");
-    assert!(everything.contains("UPDATE orders SET card = ?"), "the statement is missing");
+    // The poll asks nobody for a statement. The question about a page does, and nothing that leaves the collector has the
+    // value from it.
+    let Delivered { activity, incidents, findings, runtime, waited, plans } = &after;
+    let [polled, told] = [activity, incidents].map(|rows| format!("{rows:?}"));
+    let the_rest = format!("{:?}", [findings, runtime, waited, plans]);
+    assert!(CUSTOMER_TEXT.contains(CUSTOMER_VALUE) && CUSTOMER_TEXT.starts_with(ITS_STATEMENT));
+    assert!(
+        ![&polled, &told, &the_rest].iter().any(|rows| rows.contains(CUSTOMER_VALUE)),
+        "a customer's value got out"
+    );
+    assert!(!polled.contains(ITS_STATEMENT), "nobody asked for the statement");
+    assert!(told.contains(&format!("{ITS_STATEMENT}'?'")), "a person can't see what the requests ran");
 
     // However many requests wait, one poll sends the same four statements, and one follow-up its five.
     let servers = collector.servers.lock().unwrap();
