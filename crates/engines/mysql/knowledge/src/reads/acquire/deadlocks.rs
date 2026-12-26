@@ -52,6 +52,7 @@ async fn blocking_for_version(
     let mut coverage = Coverage::default();
     let version =
         version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
+    let platforms = version.as_deref().map(|version| Flavor::of_version(version).platforms()).unwrap_or_default();
     let mut rows =
         coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
     let metadata = coverage.read(&crate::reads::sources::METADATA_LOCKS, metadata_waits(conn, &version).await);
@@ -90,8 +91,8 @@ async fn blocking_for_version(
         locks,
         resources,
         notes: coverage
-            .finish()
-            .2
+            .on_platforms(platforms)
+            .problems()
             .into_iter()
             .map(|note| {
                 let (source, said) = (note.collector, note.message.message());
@@ -370,6 +371,26 @@ mod tests {
             assert_eq!(complete(lists_table_locks(&mut reader, &mut coverage)), missing.is_none());
             let notes = coverage.finish().2.into_iter().map(|note| note.message.message());
             assert!(notes.eq(missing.map(|missing| missing.message())));
+        }
+    }
+
+    /// Without the right nobody can be named, and whoever looks has to learn why.
+    #[test]
+    fn whoever_looks_at_the_locks_learns_which_right_the_login_lacks() {
+        use crate::reads::sources::{LIVE_LOCKS, METADATA_LOCKS};
+        use crate::reads::testing::{Read, complete};
+        for version in ["8.4.0", "11.8.2-MariaDB"] {
+            let denied = || Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "access denied"));
+            let version_row = Rec::from_values(vec![("version", version.into())]);
+            let mut reader = Read::with(vec![Ok(vec![version_row]), denied(), denied(), denied()]);
+            let seen = complete(blocking_evidence(&mut reader));
+            assert!(reader.replies.is_empty() && seen.locks.is_empty());
+            let notes: Vec<_> = seen.notes.iter().map(ReportText::as_str).collect();
+            let platforms = Flavor::of_version(version).platforms();
+            let expected = [LIVE_LOCKS, METADATA_LOCKS]
+                .map(|source| format!("{}: {}", source.name, source.closed_message(platforms).render()));
+            assert_eq!(notes, expected);
+            assert!(notes.iter().all(|note| note.ends_with(", which this login lacks.")), "{notes:?}");
         }
     }
 

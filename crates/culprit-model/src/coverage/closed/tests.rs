@@ -153,4 +153,38 @@ fn parts_of_a_scan_that_miss_the_same_right_say_it_together() {
     let mut closed = whole.closed();
     merge(&mut closed, part(&[&TABLES, &WAITS]).on_platforms(&[NEW]).closed());
     assert_eq!(closed.iter().map(names).collect::<Vec<_>>(), [vec!["waits", "files"], vec!["tables"]], "each once");
+
+    // The login gets its right while the scan runs, and a source is read again.
+    forget(&mut closed, WAITS.name);
+    assert_eq!(closed.iter().map(names).collect::<Vec<_>>(), [vec!["files"], vec!["tables"]]);
+    forget(&mut closed, FILES.name);
+    assert_eq!(closed.iter().map(names).collect::<Vec<_>>(), [vec!["tables"]], "a right that closes nothing is no gap");
+}
+
+#[test]
+fn a_view_of_one_moment_says_of_each_source_why_it_is_missing_and_nothing_twice() {
+    let mut coverage = Coverage::default();
+    let slow = Error::new(ErrorCode::Timeout, "too slow");
+    // Two reads of one source can meet the same refusal, or stop for two reasons.
+    for (source, error) in [(&WAITS, refused()), (&WAITS, refused()), (&TABLES, refused()), (&TABLES, slow.clone())] {
+        coverage.source_failed(source, &error);
+    }
+    coverage.source_failed(&OPEN, &slow);
+    coverage.completed(&FILES, 3);
+    coverage.note(FILES.name, slow.message_source());
+    coverage.note(OPEN.name, OPEN.reads_message());
+    let problems = coverage.on_platforms(&[NEW]).problems();
+    let said: Vec<_> = problems.iter().map(|one| (one.collector.as_str(), one.message.text().to_owned())).collect();
+    let reason = |source: &Source| source.closed_message(&[NEW]).render();
+    let slow = slow.message_source().render();
+    assert_eq!(
+        said,
+        [
+            ("waits", reason(&WAITS)),
+            ("tables", format!("{} {slow}", reason(&TABLES))),
+            ("open", slow.clone()),
+            ("files", slow),
+            ("open", OPEN.description()),
+        ]
+    );
 }

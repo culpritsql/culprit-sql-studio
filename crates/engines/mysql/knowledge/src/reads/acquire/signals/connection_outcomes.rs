@@ -1,9 +1,7 @@
 //! Connection outcomes reuse one native status read and remain provisional until the shared reader settles.
 use crate::scan::ConnectionStatusRead;
 use crate::{reads::native, reads::session::QueryRead, reads::sources};
-use culprit_model::{
-    Coverage, Error, Result, SnapshotBaseFields, SourceFailure, StateSourceCoverage, coverage::same_source,
-};
+use culprit_model::{Coverage, Error, Result, SnapshotBaseFields, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext, SourceShutdown};
 use std::time::SystemTime;
 
@@ -77,8 +75,7 @@ pub fn settle(reading: Result<Reading>, shutdown: SourceShutdown) -> (Option<Con
 }
 
 pub(super) fn replace_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
-    // Replace the source's outcome when taking a new reading. Previous notes remain history.
-    base.sources.retain(|source| !same_source(&source.source, sources::CONNECTIONS.name));
+    base.read_again(sources::CONNECTIONS.name);
     crate::reads::acquire::collect::record_coverage(base, coverage);
 }
 

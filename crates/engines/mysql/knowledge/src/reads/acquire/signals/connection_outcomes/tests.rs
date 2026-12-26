@@ -148,13 +148,17 @@ fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
         assert_eq!(current.source.records, 0);
         assert_eq!(current.source.error_code, Some(ErrorCode::PermissionDenied));
         assert_eq!(outcome(&base).state, SourceState::Unavailable);
+        let is_closed = |fields: &SnapshotBaseFields| {
+            fields.closed.iter().flat_map(|closed| &closed.sources).any(|one| one.source == sources::CONNECTIONS.name)
+        };
+        assert!(is_closed(&base), "the right that it lacks is said once for all sources");
         let recorded_notes = base.notes.len();
-        assert!(recorded_notes > 0);
 
         let (point, coverage) = settle(Err(CollectionStop::InvalidPage.error()), SourceShutdown::Quiescent);
         replace_coverage(&mut base, coverage);
         assert!(point.is_none());
         assert_eq!(outcome(&base).state, SourceState::Unavailable);
+        assert!(!is_closed(&base), "this time it was the answer");
         assert!(base.notes.len() > recorded_notes, "previous failure notes remain separate from current coverage");
 
         let recorded_notes = serde_json::to_value(&base.notes).unwrap();

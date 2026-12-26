@@ -12,6 +12,7 @@ use crate::{
 };
 
 mod closed;
+pub(crate) use closed::forget as forget_closed;
 pub use closed::{ClosedSource, ClosedSources};
 use closed::{Refused, RefusedRight};
 
@@ -628,6 +629,23 @@ impl Coverage {
     pub fn finish(self) -> (Vec<Capability>, Vec<MissingCapability>, Vec<CollectorNote>) {
         let (have, missing, notes, _) = self.into_parts();
         (have, missing, notes)
+    }
+
+    /// What a person who looks at one moment has to know about its sources: why one of them is missing or incomplete, in
+    /// its own words, and whatever else was noted about it. A scan says the refusals once for each right instead.
+    pub fn problems(self) -> Vec<CollectorNote> {
+        let outcomes = self.outcomes();
+        let reasons = outcomes.iter().filter_map(|outcome| {
+            let reason = source_gap(&outcomes, &[outcome.source.as_str()])?;
+            Some(CollectorNote::recorded(&outcome.source, reason.message()))
+        });
+        let reasons: Vec<_> = reasons.collect();
+        let is_said = |note: &CollectorNote| {
+            let said = note.message.message();
+            reasons.iter().any(|gap| same_source(&gap.collector, &note.collector) && gap.message.message().says(&said))
+        };
+        let others: Vec<_> = self.notes.into_iter().filter(|note| !is_said(note)).collect();
+        reasons.into_iter().chain(others).collect()
     }
 
     /// The complete snapshot projection, including the outcome of every recorded source.

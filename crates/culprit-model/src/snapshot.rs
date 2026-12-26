@@ -78,6 +78,14 @@ pub struct SnapshotBaseFields {
     pub closed: Vec<crate::ClosedSources>,
 }
 
+impl SnapshotBaseFields {
+    /// Takes back whether this source could be read, because a new reading says it. The notes of the one before stay.
+    pub fn read_again(&mut self, source: &str) {
+        self.sources.retain(|known| !crate::coverage::same_source(&known.source, source));
+        crate::coverage::forget_closed(&mut self.closed, source);
+    }
+}
+
 #[derive(Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate, source = Self::admission_owner)]
 pub struct SnapshotBase {

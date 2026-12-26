@@ -197,6 +197,11 @@ impl Message {
         (!left.is_empty()).then(|| Self::sequence(left, &separator))
     }
 
+    /// Whether this message is `said`, or has it as one of its sentences.
+    pub fn says(&self, said: &Message) -> bool {
+        self == said || matches!(self, Self::Sequence { messages, .. } if messages.iter().any(|part| part.says(said)))
+    }
+
     /// Replace occurrences of `from` with `to` across every rendered text leaf in this message.
     pub fn replace_text(&mut self, from: &str, to: &str) {
         self.visit_leaves_mut(&mut |leaf| match leaf {

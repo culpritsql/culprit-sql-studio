@@ -119,6 +119,14 @@ pub(super) fn merge(known: &mut Vec<ClosedSources>, later: Vec<ClosedSources>) {
     }
 }
 
+/// This source is read again, and the new reading says for itself what it lacks.
+pub(crate) fn forget(closed: &mut Vec<ClosedSources>, source: &str) {
+    for one in closed.iter_mut() {
+        one.sources.retain(|known| !same_source(&known.source, source));
+    }
+    closed.retain(|one| !one.sources.is_empty());
+}
+
 fn add(closed: &mut Vec<ClosedSources>, right: MissingRight, source: ClosedSource) {
     match closed.iter_mut().find(|known| known.right == right) {
         Some(known) if known.sources.iter().any(|other| same_source(&other.source, &source.source)) => {}
