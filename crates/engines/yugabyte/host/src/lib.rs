@@ -27,6 +27,7 @@ pub fn declaration() -> ProviderDeclaration {
         // None of its reads is approved to run on its own, so none belongs to the default schedule either.
         builtin_safety: None,
         profile_selectors: Vec::new(),
+        cost_qualification: None,
     }
 }
 

@@ -165,7 +165,6 @@ pub(super) fn profiled(request: &CollectionRequest, profile: &SourceProfileAdmis
 }
 
 /// What the collector can keep collecting under a built-in profile.
-#[cfg(feature = "collector")]
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     let mut selectors = Vec::new();
     for recipe in registered_declarations() {

@@ -43,6 +43,7 @@ pub fn declaration() -> ProviderDeclaration {
             verifier: Arc::new(recipes::verify_builtin_safety),
         }),
         profile_selectors: recipes::telemetry_profile_selectors(),
+        cost_qualification: None,
     }
 }
 

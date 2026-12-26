@@ -8,10 +8,8 @@ use culprit_core::facts::mssql::{
 use culprit_core::read_adapter::PageBinding;
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
-#[cfg(feature = "collector")]
 use culprit_core::telemetry::{NativeDataset, SnapshotDataset, TelemetryCollection};
 use culprit_model::Result;
-#[cfg(feature = "collector")]
 use culprit_mssql_provider::LogicalRead;
 use culprit_mssql_provider::{
     ActivityApproval, AgentJobsRequest, BackupHistoryRequest, BlockingRequest, CacheEntryMemoryFocus, CacheRequest,
@@ -163,11 +161,7 @@ impl MssqlBinding {
     }
 
     /// Measure what the compilation read costs the server, on a session of its own.
-    #[cfg(feature = "collector")]
-    pub(in crate::registry) fn qualification_source(
-        &self,
-        request: &CollectionRequest,
-    ) -> Result<Box<TelemetrySource>> {
+    pub(super) fn qualification_source(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         let read = LogicalRead::QueryCompilation;
         let dataset = SnapshotDataset::Native(NativeDataset::Mssql(read.dataset()));
         if request.collection() != TelemetryCollection::Snapshot(dataset) {

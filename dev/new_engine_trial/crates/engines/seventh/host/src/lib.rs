@@ -34,6 +34,7 @@ pub fn declaration() -> ProviderDeclaration {
         recipes: vec![settings_read()],
         builtin_safety: None,
         profile_selectors: Vec::new(),
+        cost_qualification: None,
     }
 }
 

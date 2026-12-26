@@ -14,40 +14,27 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-#[cfg(feature = "mssql")]
-use culprit_portable_roster::engine_ids;
-use culprit_protocol::{connection::ConnectionSpec, recipes::DeclaredReads};
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_provider_contract::ProviderDeclaration;
-#[cfg(feature = "mssql")]
-use std::sync::Arc;
 
 /// What the package of an engine's adapter says about itself.
 type Declare = fn() -> ProviderDeclaration;
 
-/// An engine whose adapter is still a part of this package: its ID, what it declares about its reads, and how to build
-/// its provider. Once the adapter has a package of its own, a line in engines.toml replaces the row.
-type Installed = (EngineId, DeclaredReads, fn() -> Result<ProviderRegistration>);
-
-const INSTALLED: &[Installed] = &[
+/// An engine whose adapter is still a part of this package. Once the adapter has a package of its own, a line in
+/// engines.toml replaces the row.
+const INSTALLED: &[Declare] = &[
     #[cfg(feature = "mssql")]
-    (engine_ids::MSSQL, culprit_mssql_provider::capture_recipes::DECLARED_READS, mssql_registration),
+    mssql::declaration,
 ];
 
-fn installed(engine: &EngineId) -> Option<&'static Installed> {
-    INSTALLED.iter().find(|(id, ..)| id == engine)
-}
-
 fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
-    hosts::HOSTS.iter().map(|declare| declare()).find(|declaration| declaration.engine == *engine)
+    hosts::HOSTS.iter().chain(INSTALLED).map(|declare| declare()).find(|declaration| declaration.engine == *engine)
 }
 
 /// Every source that a scan of `engine` reads, as the engine declares them in its `DECLARED_READS`. Empty if this build
 /// can't open the engine.
 pub fn sources(engine: EngineId) -> &'static [Source] {
-    match declared(&engine) {
-        Some(declaration) => declaration.reads.sources,
-        None => installed(&engine).map_or(&[], |(_, reads, _)| reads.sources),
-    }
+    declared(&engine).map_or(&[], |declaration| declaration.reads.sources)
 }
 
 pub fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
@@ -130,48 +117,14 @@ pub(crate) fn driver_owner(
 pub(crate) fn driver_registration(
     engine: &EngineId,
 ) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
-    if let Some(declaration) = declared(engine) {
-        return ProviderRegistration::declared(declaration).map_err(DriverSelectionError::Registration);
-    }
-    let (_, reads, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
-    Ok(register().map_err(DriverSelectionError::Registration)?.with_rights(reads.rights))
-}
-
-#[cfg(feature = "mssql")]
-fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistration> {
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(mssql::recipes::profile_selectors())?;
-    Ok(registration)
+    let declaration = declared(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
+    ProviderRegistration::declared(declaration).map_err(DriverSelectionError::Registration)
 }
 
 /// Bind an already constructed SQL Server driver to Workspace's interactive provider contract.
 #[cfg(feature = "mssql")]
 pub fn bind_mssql(driver: culprit_mssql_provider::MssqlProvider) -> Box<dyn Provider> {
     Box::new(mssql::MssqlBinding(driver))
-}
-
-#[cfg(feature = "mssql")]
-fn mssql_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::MSSQL,
-        Arc::new(|spec, context| Ok(Box::new(mssql::MssqlBinding::new(spec, context)?))),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        mssql::recipes::declarations(),
-    )?
-    .with_builtin_safety(
-        culprit_mssql_provider::component_version(),
-        Arc::new(crate::registry::mssql::builtin_safety::verify),
-    )?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_native_qualification_issuer(
-        Arc::new(|spec, request| {
-            mssql::MssqlBinding(culprit_mssql_provider::MssqlProvider::new(spec)?).qualification_source(request)
-        }),
-        Arc::new(|evidence| {
-            culprit_core::facts::mssql::assess_recipe_qualification(evidence.manifest, evidence.captured.source())
-        }),
-    )?;
-    profile_intake(registration)
 }
 
 #[cfg(test)]
@@ -181,6 +134,10 @@ mod tests {
 
     use super::*;
     use culprit_model::error::ErrorCode;
+    #[cfg(feature = "mssql")]
+    use culprit_portable_roster::engine_ids;
+    #[cfg(feature = "collector")]
+    use std::sync::Arc;
 
     #[test]
     fn driver_requires_the_admitted_profile_and_wire_owner_to_agree() {
@@ -532,7 +489,7 @@ mod builtin_safety_tests {
         }
         #[cfg(feature = "mssql")]
         {
-            let mssql = mssql_registration().unwrap();
+            let mssql = registration(engine_ids::MSSQL).unwrap();
             let mut admitted = mssql
                 .telemetry_recipes()
                 .iter()

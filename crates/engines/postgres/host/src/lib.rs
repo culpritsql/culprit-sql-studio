@@ -28,6 +28,7 @@ pub fn declaration() -> ProviderDeclaration {
             verifier: Arc::new(builtin_safety::verify),
         }),
         profile_selectors: recipes::profile_selectors(),
+        cost_qualification: None,
     }
 }
 

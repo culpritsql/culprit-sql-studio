@@ -4,7 +4,8 @@ mod declaration;
 mod provider;
 
 pub use declaration::{
-    BuiltinSafety, BuiltinSafetyVerifier, OpenProvider, ProviderConstructionPolicy, ProviderDeclaration,
+    BuiltinSafety, BuiltinSafetyVerifier, CostQualification, OpenProvider, ProviderConstructionPolicy,
+    ProviderDeclaration,
 };
 pub use provider::{
     Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,

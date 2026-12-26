@@ -30,6 +30,7 @@ pub fn declaration() -> ProviderDeclaration {
         // Its reads are declared without an approval, so there is none to check.
         builtin_safety: None,
         profile_selectors: Vec::new(),
+        cost_qualification: None,
     }
 }
 

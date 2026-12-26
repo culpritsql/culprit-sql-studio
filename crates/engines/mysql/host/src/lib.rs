@@ -41,6 +41,7 @@ pub fn declaration() -> ProviderDeclaration {
             verifier: Arc::new(verify_builtin_safety),
         }),
         profile_selectors: culprit_core::read_adapter::mysql_profile_selectors(),
+        cost_qualification: None,
     }
 }
 

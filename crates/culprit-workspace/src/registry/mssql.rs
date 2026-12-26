@@ -3,9 +3,9 @@
 mod activity_live_routes;
 #[cfg(all(test, debug_assertions))]
 mod activity_routes;
-pub(crate) mod builtin_safety;
 #[cfg(all(test, debug_assertions))]
 mod assertions;
+pub(crate) mod builtin_safety;
 mod declared;
 #[cfg(all(test, feature = "collector"))]
 mod outbox_capture;
@@ -52,14 +52,35 @@ use culprit_protocol::SourceShutdown;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget};
+use culprit_provider_contract::{BuiltinSafety, CostQualification, ProviderConstructionPolicy, ProviderDeclaration};
 use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
+
+pub(crate) fn declaration() -> ProviderDeclaration {
+    ProviderDeclaration {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        reads: culprit_mssql_provider::capture_recipes::DECLARED_READS,
+        construction: ProviderConstructionPolicy::DeferredNativeWork,
+        open: |spec, owner, context| Ok(Box::new(MssqlBinding::open(spec, owner, context)?)),
+        recipes: recipes::declarations(),
+        builtin_safety: Some(BuiltinSafety {
+            component: component_version(),
+            verifier: Arc::new(builtin_safety::verify),
+        }),
+        profile_selectors: recipes::profile_selectors(),
+        cost_qualification: Some(CostQualification {
+            open: |spec, owner, request| {
+                MssqlBinding(MssqlProvider::new_in(spec, owner, None)?).qualification_source(request)
+            },
+            assess: culprit_core::facts::mssql::assess_recipe_qualification,
+        }),
+    }
+}
 
 pub(super) struct MssqlBinding(pub(super) MssqlProvider);
 
 impl MssqlBinding {
-    pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::MSSQL)?;
+    fn open(spec: &ConnectionSpec, owner: Engine, context: ProviderReadContext) -> Result<Self> {
         let observer = context
             .is_observed()
             .then(|| -> Arc<dyn ReaderObserver<ReaderWork>> { Arc::new(ReadObservation(context.clone())) });

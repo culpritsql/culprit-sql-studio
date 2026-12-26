@@ -9,6 +9,8 @@ use culprit_model::{
 };
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
+#[cfg(feature = "collector")]
+use culprit_provider_contract::CostQualification;
 use culprit_provider_contract::{BuiltinSafety, ProviderDeclaration};
 use std::sync::Arc;
 #[cfg(all(test, feature = "collector"))]
@@ -86,8 +88,16 @@ impl ProviderRegistration {
 
     /// The registration of an installed engine. The connection's owner is checked here, once for every engine.
     pub(crate) fn declared(declaration: ProviderDeclaration) -> Result<Self> {
-        let ProviderDeclaration { engine, reads, construction, open, recipes, builtin_safety, profile_selectors } =
-            declaration;
+        let ProviderDeclaration {
+            engine,
+            reads,
+            construction,
+            open,
+            recipes,
+            builtin_safety,
+            profile_selectors,
+            cost_qualification,
+        } = declaration;
         let expected = engine.clone();
         let factory: ProviderFactory = Arc::new(move |spec, context| {
             let owner = crate::registry::driver_owner(spec, &context, expected.clone())?;
@@ -101,9 +111,20 @@ impl ProviderRegistration {
         if !profile_selectors.is_empty() {
             registration = registration.with_profile_selectors(profile_selectors)?;
         }
-        // Only a collector schedules reads by profile.
+        #[cfg(feature = "collector")]
+        if let Some(CostQualification { open, assess }) = cost_qualification {
+            let expected = registration.engine.clone();
+            registration = registration.with_native_qualification_issuer(
+                Arc::new(move |spec, request| {
+                    let context = ProviderReadContext::unobserved();
+                    open(spec, crate::registry::driver_owner(spec, &context, expected.clone())?, request)
+                }),
+                Arc::new(move |evidence| assess(evidence.manifest, evidence.captured.source())),
+            )?;
+        }
+        // Only a collector schedules reads by profile, and measures them for that.
         #[cfg(not(feature = "collector"))]
-        drop(profile_selectors);
+        drop((profile_selectors, cost_qualification));
         Ok(registration)
     }
 
