@@ -28,7 +28,7 @@ pub(super) async fn run() {
             // The costliest statements are planned first, and under load that may be one of the setup's, without a plan.
             let options = SnapshotOptions { plans: 8, top_queries: 32, ..Default::default() };
             let read = case::admitted(&cancellation, provider.0.acquire("owned-normal-readers", &options)).await?;
-            let snapshot = culprit_core::SnapshotAcquisition::from_postgres(read, &options)?
+            let snapshot = crate::snapshot::bind(read, &options)?
                 .compose(provider.engine(), &culprit_postgres_provider::native_test_support::inspection::roster())?;
             Ok::<_, culprit_model::error::Error>((server, Box::new(snapshot)))
         })

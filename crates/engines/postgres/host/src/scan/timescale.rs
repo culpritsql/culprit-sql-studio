@@ -46,7 +46,7 @@ async fn live_disappeared_relations_leave_measurements_unknown_and_collection_su
     let snapshot = provider
         .acquire("timescale-collection-test", &SnapshotOptions::default())
         .await
-        .and_then(|input| culprit_core::SnapshotAcquisition::from_postgres(input, &SnapshotOptions::default()))
+        .and_then(|input| crate::snapshot::bind(input, &SnapshotOptions::default()))
         .and_then(|input| input.compose(provider.engine(), &inspection::roster()))
         .unwrap();
     assert!(snapshot.tables.iter().any(|t| t.hypertable().is_some()));

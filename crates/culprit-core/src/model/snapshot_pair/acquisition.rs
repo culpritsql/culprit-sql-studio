@@ -4,42 +4,28 @@ use culprit_model::{Engine, ResolvedServer, Roster, error::Result};
 use super::Snapshot;
 
 mod mssql;
-mod postgres;
 
-/// Settled provider input. Only the host opens it against the engine and roster chosen for the operation.
-pub struct SnapshotAcquisition(Acquisition);
+/// A finished scan from an engine's adapter. It holds facts of its own engine only. The host still opens it against the
+/// engine and the roster chosen for the operation, before anything else joins it.
+pub struct SnapshotAcquisition(Box<Snapshot>);
 
-enum Acquisition {
-    Checked(Box<Snapshot>),
-    Postgres(Box<postgres::PostgresPending>),
-}
-
-/// An engine's adapter hands over a snapshot that is finished. It already holds facts of its own engine only.
 impl From<Snapshot> for SnapshotAcquisition {
     fn from(snapshot: Snapshot) -> Self {
-        Self(Acquisition::Checked(Box::new(snapshot)))
+        Self(Box::new(snapshot))
     }
 }
 
 impl SnapshotAcquisition {
-    /// Seal an engine's assembled input at the driver boundary. Native facts must belong to its source.
+    /// Check a snapshot in its saved form, as a plugin or a test brings it. Native facts must belong to its source.
     pub fn from_snapshot(draft: SnapshotDraft) -> Result<Self> {
         Snapshot::try_from(draft).map(Self::from)
     }
 
     /// Materialize the input for host enrichment after the driver has settled and the route was rechecked.
     pub fn compose(self, owner: Engine, roster: &Roster) -> Result<SnapshotDraft> {
-        let base = match &self.0 {
-            Acquisition::Checked(snapshot) => snapshot.base(),
-            Acquisition::Postgres(input) => input.base(),
-        };
-        let server = &base.fields().server;
+        let server = &self.0.base().fields().server;
         ResolvedServer::open(server, owner).map_err(|refused| refused.with_hint(server.engine.to_string()))?;
-        let snapshot = match self.0 {
-            Acquisition::Checked(snapshot) => *snapshot,
-            Acquisition::Postgres(input) => input.compose()?,
-        };
-        let draft = snapshot.into_draft()?;
+        let draft = self.0.into_draft()?;
         ResolvedSnapshot::open(&draft, roster, owner)?;
         Ok(draft)
     }

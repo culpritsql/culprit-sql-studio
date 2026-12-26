@@ -1,6 +1,6 @@
 use super::{SnapshotAcquisition, SnapshotDraft};
 use crate::{NativeTableFacts, ResolvedSnapshot};
-use culprit_model::{error_detail::CollectionStop, snapshot::SnapshotBase};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::snapshot_facts::MssqlSnapshotFacts;
 use culprit_portable_roster::engine_ids;
 
@@ -32,53 +32,6 @@ fn sql_server_pair_preserves_snapshot_and_disclosure_and_refuses_a_foreign_sourc
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     let error = SnapshotAcquisition::from_snapshot(mixed).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
-}
-
-#[test]
-fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
-    use culprit_postgres_knowledge::{
-        maintenance::FreezeAge,
-        scan::{PostgresAcquisition, ScanOperations},
-    };
-    let fixture: SnapshotDraft =
-        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-    let mut fields = fixture.checked_pair().unwrap().base().clone().into_fields();
-    fields.workload = None;
-    let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
-    let input = || {
-        PostgresAcquisition::new(
-            base.clone(),
-            Default::default(),
-            None,
-            ScanOperations {
-                freeze_ages: vec![FreezeAge { subject: "synthetic".into(), age: 100.0, freeze_max_age: Some(1000.0) }],
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    };
-    let acquire = || {
-        SnapshotAcquisition::from_postgres(
-            culprit_postgres_knowledge::scan::PostgresScan {
-                input: input(),
-                workload: None,
-                pressure: None,
-                unencrypted_sessions: None,
-                jobs: None,
-            },
-            &culprit_model::snapshot_options::SnapshotOptions::default(),
-        )
-        .unwrap()
-    };
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
-    let admitted = acquire().compose(roster.require(&engine_ids::POSTGRES).unwrap(), &roster).unwrap();
-    assert_eq!(
-        admitted.observations.iter().map(|observation| observation.source.as_str()).collect::<Vec<_>>(),
-        [culprit_model::coverage::sources::INDEXES, crate::source_id::MULTIXACTS]
-    );
-    assert_eq!(crate::facts::postgres::multixacts(&admitted).next().unwrap().subject, "synthetic");
-    let other = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
-    assert!(acquire().compose(other.require(&engine_ids::YUGABYTE).unwrap(), &other).is_err());
 }
 
 #[test]

@@ -49,6 +49,7 @@ impl PostgresBinding {
 mod builtin_safety;
 mod captures;
 mod recipes;
+mod snapshot;
 mod telemetry;
 
 #[async_trait::async_trait]
@@ -66,7 +67,7 @@ impl ProviderReads for PostgresBinding {
         self.0.probe().await
     }
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        SnapshotAcquisition::from_postgres(self.0.acquire(connection, options).await?, options)
+        snapshot::bind(self.0.acquire(connection, options).await?, options)
     }
     async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
         self.0

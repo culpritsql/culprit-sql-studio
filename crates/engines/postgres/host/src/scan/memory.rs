@@ -68,7 +68,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     let default = provider
         .acquire("memory-default", &options)
         .await
-        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
+        .and_then(|read| crate::snapshot::bind(read, &options))
         .and_then(|input| input.compose(provider.engine(), &inspection::roster()))
         .unwrap();
     let after = admin.query_one(count_query, &[]).await.unwrap().get::<_, i64>(0);
@@ -80,7 +80,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     let scan = provider
         .acquire("memory-opt-in", &options)
         .await
-        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
+        .and_then(|read| crate::snapshot::bind(read, &options))
         .and_then(|input| input.compose(provider.engine(), &inspection::roster()))
         .unwrap();
     let projected = scan.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
@@ -101,7 +101,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     let scan = limited
         .acquire("memory-restricted", &options)
         .await
-        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
+        .and_then(|read| crate::snapshot::bind(read, &options))
         .and_then(|input| input.compose(limited.engine(), &inspection::roster()))
         .unwrap();
     assert!(scan.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));

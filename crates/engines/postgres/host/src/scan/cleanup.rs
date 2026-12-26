@@ -48,7 +48,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     let scan = provider
         .acquire("retention-fixture", &options)
         .await
-        .and_then(|read| culprit_core::SnapshotAcquisition::from_postgres(read, &options))
+        .and_then(|read| crate::snapshot::bind(read, &options))
         .and_then(|input| input.compose(provider.engine(), &inspection::roster()));
     holder.batch_execute(&culprit_pgwire::rows::tagged("ROLLBACK")).await.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);

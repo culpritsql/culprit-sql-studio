@@ -35,8 +35,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         let own = reader.finish(own).await?.and_then(|row| row.text("userid")).unwrap();
         let options = SnapshotOptions { plans: 0, top_queries: 32, ..Default::default() };
         let acquired = case::admitted(&cancellation, provider.acquire("recorded-native-entry", &options)).await?;
-        let snapshot = culprit_core::SnapshotAcquisition::from_postgres(acquired, &options)?
-            .compose(provider.engine(), &inspection::roster())?;
+        let snapshot = crate::snapshot::bind(acquired, &options)?.compose(provider.engine(), &inspection::roster())?;
         let query = snapshot
             .queries()
             .iter()
