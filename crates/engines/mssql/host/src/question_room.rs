@@ -2,23 +2,26 @@
 //! asks. If a question doesn't fit, nobody asks it, and the incident never says what it was meant to find out.
 
 use super::activity_routes::page_targets::{holder_focus, polled_request, writer_focus};
-use culprit_admission::durable_fs;
 use culprit_collector::{capture_binding::ManifestWithBinding, collection_files::MAX_MANIFEST_BYTES};
 use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::{
     ActivityRequestFocus, CollectionManifest, CollectionRequest, CollectionSelection, CurrentExecutionPrerequisite,
-    DiagnosticFocus, DiagnosticInvestigationLineage, MssqlDiagnosticFocus, MssqlPrerequisite, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion,
+    DiagnosticFocus, DiagnosticInvestigationLineage, MssqlDiagnosticFocus, MssqlPrerequisite, SessionNativeContext,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision, ClientName, Counter, Digest,
     plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION},
 };
 use culprit_mssql::{
+    activity::session_context::{
+        MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens, MssqlSessionTransaction,
+    },
     plan_cache::runtime::CachedStatementLocator,
     request_work::{
         compiler::{MAX_FOCUSED_COMPILER_GATEWAYS, focus::ActivityCompilationAdmissionFocusResult},
         execution_profile::MssqlParallelExchangeWait,
+        memory::queue::{QueuePlace, Queues, memory_queue},
         page_waits::{
             capture::{ActivityRequestSelector, AskedRequests, MAX_ASKED_REQUESTS},
             writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
@@ -37,9 +40,10 @@ use culprit_protocol::{
     CollectionStatus, CollectionStop, CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
     ReferenceCoverage,
     activity::{
-        ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, MAX_ACTIVITY_FRAME_OBSERVATIONS, MAX_ANSWER_BYTES,
-        MAX_CHAIN_MEMBERS, MAX_QUESTION_TEXT_BYTES,
+        ActivityPoint, ActivitySessionContext, ActivityWaitClass, AskedChain, ChainAnswer, ChainMember,
+        MAX_ACTIVITY_FRAME_OBSERVATIONS, MAX_ANSWER_BYTES, MAX_CHAIN_MEMBERS, MAX_QUESTION_TEXT_BYTES, QueryMemory,
     },
+    write_in_manifest,
 };
 use serde::Serialize;
 
@@ -55,24 +59,123 @@ fn longest() -> String {
     "字".repeat(LONGEST_NAME / 3)
 }
 
+/// What a request has of the memory for queries, with the longest name of a queue.
+fn query_memory() -> QueryMemory {
+    let group = || Some(i32::MAX.to_string());
+    let place = QueuePlace::of_request(group(), true, Counter::new(0));
+    let queue = Queues::OfGroup(i32::MAX.to_string()).resource(&place).map(memory_queue);
+    assert!(queue.is_some(), "a group stands for its queue");
+    QueryMemory { queue, reserved_bytes: Counter::new(u64::MAX) }
+}
+
 /// The same request with every name as long as SQL Server allows. The fixtures have it from the answer about its page, which
-/// has its text. A question has it from a poll.
+/// has its text and nothing about its session. A question has it from a poll.
 async fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
     let name = || Some(ClientName::from(longest()));
-    let row = &mut focus.original;
-    row.statement = polled_request().await.statement;
-    assert!(!row.statement.is_available(), "a poll of SQL Server records no text");
-    row.database = Some(longest());
+    let polled = polled_request().await;
     let CollectionTarget::Database(target) = &mut focus.target else { panic!("a request runs in a database") };
     target.database = longest();
-    row.client = Some(ActivityClient { application: name(), user: name(), host: name() });
-    if let Some(session) = &mut row.session_context {
-        session.client_library = name();
-    }
-    if let Some(resource) = row.wait.as_mut().and_then(|wait| wait.identified_resources.first_mut()) {
+    // Every field by its name. Whoever adds one says here how long it can get, because it takes room in every question.
+    let ActivityPoint {
+        session_context,
+        database,
+        client,
+        statement,
+        wait,
+        blocking_status: _,
+        waiting_on_lock: _,
+        key: _,
+        idle: _,
+        scope: _,
+        state: _,
+        command: _,
+        last_request_age_ms: _,
+        open_transactions: _,
+        elapsed_ms: _,
+        transaction_age_ms: _,
+        session_counters: _,
+        request_counters: _,
+        query_hash: _,
+        statement_identity: _,
+        code: _,
+        previous: _,
+        statement_maintenance: _,
+    } = &mut focus.original;
+    *statement = polled.statement;
+    assert!(!statement.is_available(), "a poll of SQL Server records no text");
+    *database = Some(longest());
+    *client = Some(ActivityClient { application: name(), user: name(), host: name() });
+    if let Some(resource) = wait.as_mut().and_then(|wait| wait.identified_resources.first_mut()) {
         resource.native.id = "r".repeat(256);
     }
+    widen(session_context.insert(polled.session_context.expect("a poll asks about the session")));
     focus
+}
+
+/// What a poll says of the session. It stands in the question, in what asked it, and in the answer.
+fn widen(session: &mut ActivitySessionContext<SessionNativeContext>) {
+    let count = || Some(Counter::new(u64::MAX));
+    let id = || Some(i64::MAX.to_string());
+    let ActivitySessionContext {
+        lifecycle: _,
+        login_age_ms,
+        last_request_end_age_ms,
+        client_library,
+        client_process_id,
+        native,
+    } = session;
+    (*login_age_ms, *last_request_end_age_ms) = (count(), count());
+    // sys.dm_exec_sessions.client_interface_name has 32 characters.
+    *client_library = Some("字".repeat(32).into());
+    *client_process_id = Some(i32::MAX.to_string());
+    let Some(SessionNativeContext::Mssql(native)) = native.as_deref_mut() else { panic!("a session") };
+    let MssqlSessionContext {
+        native_state: _,
+        login_established: _,
+        tds_protocol_version,
+        elapsed_ms,
+        session_database_id,
+        session_database_name,
+        request_database_id,
+        times:
+            MssqlSessionTimeTokens {
+                login_without_offset,
+                last_request_start_without_offset,
+                last_request_end_without_offset,
+            },
+        has_current_request: _,
+        request_connection_id,
+        // Only a session without a request has it.
+        idle_connection: _,
+        request,
+        transaction,
+    } = native;
+    (*tds_protocol_version, *elapsed_ms) = (Some(i32::MAX.to_string()), Some(i32::MAX.to_string()));
+    (*session_database_id, *request_database_id) = (Some(i16::MAX.to_string()), Some(i16::MAX.to_string()));
+    *session_database_name = Some(longest());
+    let time = Some(login_without_offset.clone());
+    (*last_request_start_without_offset, *last_request_end_without_offset) = (time.clone(), time.clone());
+    assert!(request_connection_id.is_some());
+    let MssqlRequestExecution {
+        transaction_id,
+        nest_level,
+        statement_handle,
+        statement_context,
+        plan_hash,
+        plan_handle,
+        query_memory: memory,
+    } = request.as_mut().expect("the session runs a request");
+    let handle = || Some("F".repeat(128).as_str().into());
+    (*transaction_id, *nest_level, *statement_context) = (id(), Some(i32::MAX.to_string()), id());
+    (*statement_handle, *plan_handle, *plan_hash) = (handle(), handle(), Some("F".repeat(16)));
+    // A query can run another one, and both ask for memory.
+    *memory = Some(vec![query_memory(); 2]);
+    *transaction = Some(MssqlSessionTransaction {
+        id: i64::MAX.to_string(),
+        began_without_offset: time,
+        opened_by_user: Some(false),
+        log_bytes: count(),
+    });
 }
 
 /// The same request with as much text as a question takes along. Other engines record it, and they ask some of the same
@@ -109,21 +212,15 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
             MssqlDiagnosticFocus::PageWait { .. } | MssqlDiagnosticFocus::CompilationAdmission { .. } => {
                 MAX_ANSWER_BYTES
             }
-            // With the statements that it names. Each has the handles of its text and its plan, and two requests.
-            MssqlDiagnosticFocus::RequestMemory { .. } => {
-                MAX_ANSWER_BYTES + identities(2 + 2 * MAX_SELECTED_STATEMENTS)
-            }
+            // With the request that waits and what it waits for. The report of the incident names the statements, and the
+            // capture doesn't.
+            MssqlDiagnosticFocus::RequestMemory { .. } => MAX_ANSWER_BYTES + identities(2),
             MssqlDiagnosticFocus::PageWaitWriters { .. }
             | MssqlDiagnosticFocus::PageTaskHolders { .. }
             | MssqlDiagnosticFocus::PageWaitTasks { .. } => identities(4),
         },
-        // What it found is in the rows of the capture. Only the statements stand in the answer again, each with its row.
-        DiagnosticFocus::SourceRead { focus } => {
-            let SourceReadPrerequisite::Mssql(earlier) = &focus.prerequisite else { return identities(4) };
-            earlier
-                .statements()
-                .map_or(identities(4), |statements| written(&statements) + identities(5 + 2 * statements.len()))
-        }
+        // What it found is in the rows of the capture, and the question stands there as its digest.
+        DiagnosticFocus::SourceRead { .. } => identities(4),
     }
 }
 
@@ -169,7 +266,9 @@ fn longest_selector(request: &ActivityRequestFocus) -> ActivityRequestSelector {
 }
 
 fn written(value: &impl Serialize) -> usize {
-    durable_fs::json_bytes(value, usize::MAX).unwrap().len()
+    let mut file = Vec::new();
+    write_in_manifest(&mut file, value).unwrap();
+    file.len() + "\n".len()
 }
 
 /// The size of the file with the question, written as the collector writes it.
@@ -215,6 +314,9 @@ fn size_of_question(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize 
 
 /// The size of the file with the question and what the answer repeats of it, which is everything except its lists.
 fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
+    if let DiagnosticFocus::SourceRead { .. } = focus {
+        return size_of_question(focus, poll);
+    }
     let mut repeated = focus.clone();
     match &mut repeated {
         DiagnosticFocus::Blocking { chain, .. } => *chain = AskedChain::none(),
@@ -346,6 +448,5 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         (question.selector(), MAX_MANIFEST_BYTES as i64 - used as i64)
     });
     let left = left.collect::<Vec<_>>();
-    println!("{left:#?}");
     assert!(left.iter().all(|(_, left)| *left >= MARGIN as i64), "{left:#?}");
 }

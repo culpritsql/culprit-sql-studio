@@ -1,6 +1,7 @@
 //! Composed SQL Server page-target, holder and writer binding tests over `MssqlBinding`.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::activity::reads::held::fixture::with_session;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -195,9 +196,9 @@ pub(crate) async fn holder_focus() -> PageTaskHolderFocus {
     focus
 }
 
-/// A request as a poll sees it.
+/// A request as a poll sees it, with its session.
 pub(crate) async fn polled_request() -> ActivityObservation {
-    capture_activity(vec![native::metadata(42)]).await.1.remove(0)
+    capture_activity(vec![with_session(&native::metadata(42), "running")]).await.1.remove(0)
 }
 
 pub(crate) async fn writer_focus() -> PageWaitWriterFocus {
