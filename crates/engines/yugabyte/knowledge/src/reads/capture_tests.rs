@@ -1,7 +1,9 @@
 //! Exercise native declarations with bounded evidence before any transport or Core union conversion.
 use super::{
-    ScanDriver, Target, capture_plans,
-    fixture::{BACKEND, NODE, OTHER_NODE, Reader, context, row, survey},
+    ScanDriver, Target, activity,
+    approval::Approval,
+    capture_plans,
+    fixture::{BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, context, probe as server_row, row, survey},
     fixture_owner,
     history::StoredPlan,
     operational::OperationalCapture,
@@ -353,6 +355,36 @@ async fn operational_cancellation_stops_before_another_native_read_and_exposes_n
     assert!(capture.take_rows().is_err());
     assert!(capture.recheck(&mut reader).await.is_err());
     assert_eq!(reader.calls.len(), 4);
+}
+
+/// The node has 700 sessions, and the poll takes one of them.
+#[tokio::test]
+async fn a_poll_that_was_cut_off_knows_how_many_run_something_unless_the_node_warned_it() {
+    let session = |pid| {
+        row(&[
+            ("observed_at", Some(NOW)),
+            ("pid", Some(pid)),
+            ("backend_type", Some("client backend")),
+            ("backend_start", Some(BACKEND)),
+            ("query_start", Some(REQUEST)),
+            ("database_oid", Some("42")),
+            ("database", Some("shop")),
+            ("state", Some("active")),
+            ("rows_in_scope", Some("700")),
+            ("running_rows", Some("1")),
+        ])
+    };
+    let budget = CollectionBudget { max_snapshot_rows: 1, ..Default::default() };
+    let server = || Ok(vec![server_row(&[("started", Some(STARTED)), ("node", Some(NODE)), ("backend", Some("777"))])]);
+    // The second answer has the sessions.
+    for (warns_with, running) in [(None, Some(1)), (Some(2), None)] {
+        let replies = vec![server(), Ok(vec![session("7"), session("8")]), server()];
+        let mut reader = Reader { warns_with, ..scripted(replies) };
+        let polled = activity::capture(&mut reader, HOST, PORT, &budget, Approval::default()).await.unwrap();
+        let polled = polled.frame.snapshot;
+        assert_eq!((polled.cut_off(), polled.counted.running), (Some((1, 700)), running));
+        assert_eq!(polled.can_show_absence(), running.is_some());
+    }
 }
 
 #[tokio::test]

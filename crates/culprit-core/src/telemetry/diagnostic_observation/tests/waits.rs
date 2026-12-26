@@ -212,11 +212,13 @@ fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
 }
 
 /// The read stopped at its limit. The server had 700 sessions and counted them before that.
-fn cut_off(
-    rows: Vec<ActivityObservation>,
-    counted: CountedSessions,
-) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    let mut poll = frame(3, rows, false);
+fn cut_off(rows: Vec<ActivityObservation>, counted: CountedSessions) -> Poll {
+    stopped_at_its_limit(frame(3, rows, false), counted)
+}
+
+type Poll = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
+
+fn stopped_at_its_limit(mut poll: Poll, counted: CountedSessions) -> Poll {
     let SourceObservation::Activity { snapshot, .. } = &mut poll.0.observation else { panic!("a poll") };
     (snapshot.native_rows, snapshot.counted) = (700, counted);
     snapshot.coverage.stopped = Some(CollectionStop::RowLimit);
@@ -330,6 +332,26 @@ fn a_session_that_others_wait_for_is_an_incident_although_nobody_names_them() {
     assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
     let short = of(1, vec![counted(idle("51", ""), 1, 999)], None);
     assert!(short.checkpoint.episodes.is_empty(), "nobody has waited for a second");
+}
+
+/// Who runs nothing and has no transaction open holds no lock that others wait for. So the poll only needs everybody
+/// else.
+#[test]
+fn nobody_waits_any_more_for_a_session_that_is_gone_from_a_poll_with_everybody_who_can_hold_a_lock() {
+    use DiagnosticLifecycle::{Resolved, Uncertain};
+    let poll = |minute, rows, complete| frame_for(minute, rows, complete, YUGABYTE, 5433);
+    let first = observe(&poll(1, vec![counted(idle("51", ""), 14, 40_000)], true), None);
+    let id = &only(&first.checkpoint.episodes).id;
+    let after = |running, idle_in_transaction| {
+        let all = CountedSessions { waiting: Some(0), running, idle_in_transaction, ..CountedSessions::default() };
+        let rows = vec![counted(idle("52", ""), 0, 0)];
+        let next = observe(&stopped_at_its_limit(poll(3, rows, false), all), Some(&first.checkpoint));
+        next.revisions.iter().find(|revision| revision.episode.id == *id).unwrap().episode.lifecycle
+    };
+    assert_eq!(after(Some(0), Some(1)), Resolved);
+    assert_eq!(after(Some(0), Some(2)), Uncertain, "the poll left out one with a transaction open");
+    assert_eq!(after(Some(1), Some(1)), Uncertain, "or one that runs something");
+    assert_eq!(after(None, Some(1)), Uncertain, "nobody counted them");
 }
 
 /// The samples of the session history show the same waits, and they open no incident of their own for these.

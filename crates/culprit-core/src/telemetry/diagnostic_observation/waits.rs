@@ -19,7 +19,8 @@ pub(in crate::telemetry) type LockWaits<'a> = Waits<'a, ActivityObservation>;
 
 pub(in crate::telemetry) fn lock_waits<'a>(frame: &ActivityFrameEvidence<'a>) -> LockWaits<'a> {
     let waits = Waits::for_locks(frame.index(), frame.sees_all(SessionKind::WaitsForLock));
-    waits.with_counts(frame.index(), frame.sees_every_session())
+    let sees_every_holder = frame.sees_all(SessionKind::Runs) && frame.sees_all(SessionKind::IdleInTransaction);
+    waits.with_counts(frame.index(), sees_every_holder)
 }
 
 /// What each case is about, and the request that shows it in this poll.

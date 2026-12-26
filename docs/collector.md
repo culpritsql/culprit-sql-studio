@@ -2638,7 +2638,7 @@ of each kind:
 |---|---|---|
 | SQL Server and Azure SQL | Sessions that wait, that run a request, and that run nothing but have a transaction open | Lock waits, page waits and requests that ran for long |
 | PostgreSQL | The same, and those that wait for a lock | The same |
-| YugabyteDB | The same. Those that wait for a lock look like others there | The same, if the poll has everybody who runs a request |
+| YugabyteDB | The same as SQL Server. A wait for a lock looks like other waits there | The same. A lock wait needs everybody who runs a request or has a transaction open |
 | MySQL 8.0 and MariaDB 10.2, or later | The same as PostgreSQL, if the login has the PROCESS privilege | The same |
 | ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
 

@@ -17,7 +17,7 @@ pub struct Waits<'a, Row> {
     pub(super) groups: Vec<WaitGroup<'a, Row>>,
     /// The read saw every session and what each of them waited for, so a missing wait is known to be none.
     pub(super) complete: bool,
-    /// The read saw every session, and the server counted for each of them who waits for it. See `with_counts`.
+    /// The read saw every session that others can wait for, and the server counted who does. See `with_counts`.
     pub(super) counted: bool,
 }
 
@@ -52,10 +52,11 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
         Self { groups, complete, counted: false }
     }
 
-    /// Also use how many wait for each session, if the server has counted that for all of them. `sees_every_session` says
-    /// that the read left nobody out, so a session that it doesn't have is gone.
-    pub fn with_counts(self, index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_session: bool) -> Self {
-        let counted = sees_every_session && index.by_key().values().all(|row| row.counted_waiters().is_some());
+    /// Also use how many wait for each session, if the server has counted that for all of them. `sees_every_holder`
+    /// says that the read has everybody who runs something or has a transaction open. So nobody waits for a session
+    /// that it doesn't have.
+    pub fn with_counts(self, index: &ActivityIndex<'a, ActivityPoint<S, L>>, sees_every_holder: bool) -> Self {
+        let counted = sees_every_holder && index.by_key().values().all(|row| row.counted_waiters().is_some());
         Self { counted, ..self }
     }
 

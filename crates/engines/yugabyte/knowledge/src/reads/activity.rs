@@ -13,7 +13,7 @@ use culprit_model::{MeasurementScope, Result, SourceFailure, StateSourceCoverage
 use culprit_protocol::text_query::NoticeRead;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
-    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
+    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions},
 };
 
 use crate::{
@@ -83,7 +83,8 @@ pub async fn capture<R: NoticeRead>(
     };
     approval.complete(reader, &context)?;
     let visible = before.probe.statement_role.is_none() && after.probe.statement_role.is_none() && read.fully_visible;
-    let complete = visible && !read.limited && reader.notices() == notices;
+    let warned = reader.notices() != notices;
+    let complete = visible && !warned && !read.limited;
     let source = format!("ysql-activity-{}", before.node);
     let observations: Vec<_> = read.rows.into_iter().flatten().collect();
     let started_at = before.probe.started.as_deref().and_then(|at| UtcInstant::parse(at).ok());
@@ -106,7 +107,8 @@ pub async fn capture<R: NoticeRead>(
         scope: MeasurementScope::Node,
         population: ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
         native_rows: read.native_rows,
-        counted: read.counted,
+        // The warning can be about sessions that the count didn't see.
+        counted: if warned { CountedSessions::default() } else { read.counted },
         observations: observations.len() as u32,
         coverage,
     };

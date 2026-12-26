@@ -11,6 +11,8 @@ pub(super) const NOW: &str = "2020-01-01T06:00:00.000003Z";
 #[derive(Default)]
 pub(super) struct Reader {
     pub notices: u64,
+    /// One more notice comes with this answer.
+    pub warns_with: Option<usize>,
     pub replies: VecDeque<Result<Vec<Row>>>,
     pub calls: Vec<String>,
     pub replace_after: Option<usize>,
@@ -32,7 +34,7 @@ impl QueryRead for Reader {
 }
 impl NoticeRead for Reader {
     fn notices(&self) -> u64 {
-        self.notices
+        self.notices + u64::from(self.warns_with.is_some_and(|call| self.calls.len() >= call))
     }
 }
 
