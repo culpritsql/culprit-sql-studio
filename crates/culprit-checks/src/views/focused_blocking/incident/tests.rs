@@ -146,7 +146,7 @@ fn an_idle_transaction_is_told_with_its_age() {
         let mut explanation = IncidentExplanation::default();
         explain_idle_transaction(&chain, &PROFILE, &mut explanation);
         let mut kept = vec![explanation.victim_summary.clone().unwrap(), explanation.claims[0].1.clone()];
-        kept.push(explanation.developer_action.clone().unwrap());
+        kept.push(explanation.action.clone().unwrap());
         for sentence in &mut kept {
             let said = sentence.render();
             redact_message_values(sentence, &|_| "?".into());
