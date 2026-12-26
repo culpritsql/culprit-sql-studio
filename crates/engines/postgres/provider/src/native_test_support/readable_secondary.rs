@@ -23,9 +23,8 @@ const NATIVE_PHASE_TIMEOUT: Duration = Duration::from_secs(5);
 const CONFLICT_JOIN_TIMEOUT: Duration = Duration::from_secs(140);
 // The original reader first pays60s attention. Its actual120s standby conflict starts immediately
 // after Activity; focused Recovery then Settings each preserve the60s resource cooldown. The40001
-// can arrive around180s after this actor starts. Keep that SAME statement alive beyond the conflict;
-// neither its normal completion nor57014 is proof.
-const READER_WORKLOAD: Duration = Duration::from_secs(260);
+// can arrive around180s after this actor starts. The same statement works until its timeout, so it is alive beyond the
+// conflict; 57014 is no proof. A statement that only sleeps would open no incident.
 const READER_STATEMENT_TIMEOUT: Duration = Duration::from_secs(270);
 const READER_IDLE_TIMEOUT: Duration = Duration::from_secs(275);
 const MAX_ORACLE_READS: u32 = 320;
@@ -64,7 +63,7 @@ impl ReadableSecondaryFixture {
                 "unrelated_advisory_locks":UNRELATED_LOCKS,"observed_native_lock_rows":fixture.observed_lock_rows,
                 "max_connections":128,"max_locks_per_transaction":256,"max_prepared_transactions":16,
                 "standby_streaming_delay_seconds":120,"recovery_conflict_response_confirmed":fixture.recovery_conflict_confirmed,
-                "reader_workload_seconds":READER_WORKLOAD.as_secs(),"reader_statement_timeout_seconds":READER_STATEMENT_TIMEOUT.as_secs(),"reader_idle_timeout_seconds":READER_IDLE_TIMEOUT.as_secs(),
+                "reader_statement_timeout_seconds":READER_STATEMENT_TIMEOUT.as_secs(),"reader_idle_timeout_seconds":READER_IDLE_TIMEOUT.as_secs(),
                 "fixture_actor_dispatches":fixture.primary.queries+fixture.standby.queries+fixture.reader.as_ref().map_or(0,|actor|actor.queries)+fixture.unrelated.as_ref().map_or(0,|actor|actor.queries),
                 "native_cpu":null,"native_cost_measured":false,"source_limits_changed":false,
             }),
@@ -203,8 +202,8 @@ impl ReadableSecondaryFixture {
         self.reader_identity = reader.identity.clone();
         reader
             .start_workload(format!(
-                "BEGIN;SELECT pg_catalog.pg_sleep({}) FROM {}.items WHERE id=1",
-                READER_WORKLOAD.as_secs(),
+                "BEGIN;SELECT count(*) FROM (SELECT pg_catalog.generate_series(1,1000000000000) FROM {}.items
+                 WHERE id=1) AS work",
                 quote_ident(&self.schema)
             ))
             .unwrap();

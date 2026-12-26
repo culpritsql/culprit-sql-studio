@@ -451,6 +451,7 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
         written_bytes: 0,
         memory_bytes: None,
         cpu_us: Some(0),
+        slept_us: None,
     };
     let point = process.activity(clocks.processes, UNTIL).unwrap();
     assert!(point.is_valid());
@@ -469,6 +470,13 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     assert_eq!(counters.elapsed_us.get(), 45_000_000);
     assert_eq!(counters.cpu_us.map(culprit_model::Counter::get), Some(0));
     assert_eq!(counters.memory_bytes, None);
+    for (slept_us, pauses) in
+        [(None, false), (Some(22_400_000), false), (Some(22_500_000), true), (Some(90_000_000), true)]
+    {
+        let point = ProcessRow { slept_us, ..process.clone() }.activity(clocks.processes, UNTIL).unwrap();
+        let row = point.into_activity_row::<(), ()>();
+        assert_eq!(row.is_pausing(), pauses, "slept for {slept_us:?} of 45 seconds");
+    }
     let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
     let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();
     assert_eq!(binding, FocusedRequestBinding::ParticipantChanged);

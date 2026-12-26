@@ -614,6 +614,7 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
             written_bytes: Counter::new(0),
             memory_bytes: None,
             cpu_us: None,
+            slept_us: None,
         },
         interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };

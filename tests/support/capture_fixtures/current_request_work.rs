@@ -261,6 +261,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
             written_bytes: culprit_model::Counter::new(0),
             memory_bytes: Some(culprit_model::Counter::new(0)),
             cpu_us: None,
+            slept_us: None,
         },
         interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };

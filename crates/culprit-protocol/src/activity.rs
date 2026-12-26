@@ -140,6 +140,8 @@ pub enum ActivityWaitClass {
     MultiTransactionMetadata,
     /// Native THREADPOOL wait: affected work waiting to acquire a worker.
     WorkerQueue,
+    /// The request waits because its own statement asks for that, such as a job that pauses between two rounds.
+    OwnPause,
 }
 
 impl ActivityWaitClass {

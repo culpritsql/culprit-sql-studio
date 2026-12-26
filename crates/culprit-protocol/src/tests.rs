@@ -796,6 +796,7 @@ fn export_protocol_declarations() {
     blocking::HeadKind::export(&config).unwrap();
     blocking::EarlierTexts::export(&config).unwrap();
     blocking::EndedCase::export(&config).unwrap();
+    blocking::PausingRequest::export(&config).unwrap();
     blocking::PollWatch::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();

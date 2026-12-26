@@ -3,7 +3,7 @@
 use super::*;
 use crate::reads::session::Value;
 use crate::{
-    activity::ActivityRow,
+    activity::{ActivityRow, OWN_PAUSE_STATE},
     innodb_transactions::{LOCK_WAIT, OpenTransaction},
     session_context::MysqlSessionContext,
 };
@@ -16,8 +16,8 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
     activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait, MAX_ACTIVITY_NATIVE_ROWS,
-        PreviousRequest,
+        ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait, ActivityWaitClass,
+        MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest,
     },
 };
 #[cfg(any(test, feature = "native-test-support"))]
@@ -195,6 +195,7 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         }
         None => (state.clone(), None),
     };
+    let pauses = lock_wait.is_none() && request.is_some() && state.eq_ignore_ascii_case(OWN_PAUSE_STATE);
     let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
     let request_db = native_context.request_schema.clone();
     let default_database = native_context.default_database.clone();
@@ -223,10 +224,10 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         database: if request.is_some() { request_db.or(default_database) } else { default_database },
         command: Some(command),
         elapsed_ms: if request.is_some() { elapsed.map(|value| Counter::new(value / 1_000_000_000)) } else { None },
-        wait: lock_wait.map(|_| ActivityWait {
+        wait: (lock_wait.is_some() || pauses).then(|| ActivityWait {
             native_type: Some(native_wait),
             elapsed_ms: wait_elapsed,
-            class: None,
+            class: pauses.then_some(ActivityWaitClass::OwnPause),
             identified_resources: vec![],
             owners: vec![],
             resources: None,

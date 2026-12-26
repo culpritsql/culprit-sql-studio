@@ -9,8 +9,14 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait},
+    activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait, ActivityWaitClass,
+    },
 };
+
+/// "Waiting due to a call to `pg_sleep` or a sibling function."
+/// <https://www.postgresql.org/docs/18/monitoring-stats.html#WAIT-EVENT-TIMEOUT-TABLE>
+const OWN_PAUSE: &str = "Timeout: PgSleep";
 
 pub type BackendPoint = ActivityPoint<BackendSample, std::convert::Infallible>;
 
@@ -194,7 +200,7 @@ impl ActivityRow {
             elapsed_ms,
             waiting_on_lock: self.waiting_on_lock,
             wait: self.wait.map(|native_type| ActivityWait {
-                class: None,
+                class: (native_type == OWN_PAUSE).then_some(ActivityWaitClass::OwnPause),
                 identified_resources: vec![],
                 native_type: Some(native_type),
                 elapsed_ms: self.lock_wait_ms,

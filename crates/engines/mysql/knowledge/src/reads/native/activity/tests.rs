@@ -279,6 +279,17 @@ fn an_update_that_waits_for_a_row_is_a_lock_wait_although_the_process_list_says_
 }
 
 #[test]
+fn a_statement_that_sleeps_pauses_and_waits_for_no_lock() {
+    let with = |state: &str| row_with(1, "Query", true, &[("state", state.into())]);
+    for (state, pauses) in [("User sleep", true), ("executing", false), ("Waiting for table metadata lock", false)] {
+        let (frame, _) = poll(&metadata(), 500, vec![with(state)]);
+        let [row] = frame.observations.as_slice() else { panic!("one session") };
+        assert_eq!(row.is_pausing(), pauses, "{state}");
+        assert_eq!(row.waiting_on_lock.is_some(), state.starts_with("Waiting"), "{state}");
+    }
+}
+
+#[test]
 fn a_wait_or_a_transaction_of_unknown_age_is_still_there() {
     let waiter = in_transaction(row(1, "Query", true), 421, 0, Some(0))
         .with_fields(&[("transaction_ms", Value::Null), ("row_wait_ms", Value::Null)]);

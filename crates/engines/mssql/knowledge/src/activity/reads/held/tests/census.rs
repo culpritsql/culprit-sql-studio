@@ -238,6 +238,18 @@ async fn a_poll_is_complete_for_its_database_although_a_blocker_is_out_of_sight(
     }
 }
 
+/// The job of change data capture runs for as long as SQL Server Agent does, and is in `WAITFOR` nearly all the time.
+#[tokio::test]
+async fn a_request_in_a_waitfor_of_its_own_pauses_and_waits_for_nobody() {
+    let waits = |wait: &str| replace(&census_row(42, Some(0), "suspended"), &[("wait_type", Val::Text(wait.into()))]);
+    for (wait, pauses) in [("WAITFOR", true), ("BROKER_RECEIVE_WAITFOR", true), ("WRITELOG", false)] {
+        let mut reader = baseline_reader(vec![waits(wait)]);
+        let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
+        let [row] = frame.rows.as_slice() else { panic!("one session") };
+        assert_eq!((row.is_pausing(), row.waiting_on_lock), (pauses, None), "{wait}");
+    }
+}
+
 /// The server has far more sessions than a poll takes. SQL Server sorts them, so what matters comes in the first rows.
 #[tokio::test]
 async fn a_poll_that_is_cut_off_keeps_blockers_and_their_waiters_and_counts_the_rest() {

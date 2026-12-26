@@ -5,8 +5,9 @@ use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, EngineId, NativeActivityIdentity, identity::FocusedRequestBinding,
     plan::PayloadUnavailable,
 };
-use culprit_protocol::request_work::{
-    RequestWorkEvidence, RequestWorkPoint, request_work_key, valid_request_work_fields,
+use culprit_protocol::{
+    activity::{ActivityWait, ActivityWaitClass},
+    request_work::{RequestWorkEvidence, RequestWorkPoint, request_work_key, valid_request_work_fields},
 };
 
 /// Scope, source and statement identity of the declared current-process read.
@@ -203,6 +204,28 @@ pub struct RequestCounters {
     pub written_bytes: Counter,
     pub memory_bytes: Option<Counter>,
     pub cpu_us: Option<Counter>,
+    /// How long `sleep()` and `sleepEachRow()` have slept so far, over all threads. Absent before the first sleep has
+    /// ended, and before version 21.10.
+    pub slept_us: Option<Counter>,
+}
+
+/// Its name in `ProfileEvents`.
+const SLEPT: &str = "SleepFunctionMicroseconds";
+
+impl RequestCounters {
+    /// The counter only rises when a sleep ends, so it doesn't say whether the query sleeps at this moment. One that has
+    /// slept for at least half of its time does so because its statement asks for it.
+    fn pause<Lock>(&self) -> Option<ActivityWait<Lock>> {
+        let slept = self.slept_us.map(Counter::get).filter(|slept| *slept > 0)?;
+        (slept.saturating_mul(2) >= self.elapsed_us.get()).then(|| ActivityWait {
+            class: Some(ActivityWaitClass::OwnPause),
+            identified_resources: vec![],
+            native_type: Some(SLEPT.into()),
+            elapsed_ms: None,
+            owners: vec![],
+            resources: None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -270,6 +293,7 @@ impl CurrentRequestWork {
             ActivityBlockingStatus, ActivityCounters, RequestPoint, RequestResourceCounters,
         };
         let work = self.work;
+        let pause = work.pause();
         RequestPoint {
             key: self.actor,
             statement_identity: Some(self.statement_identity),
@@ -299,7 +323,7 @@ impl CurrentRequestWork {
                 })),
                 ..Default::default()
             }),
-            wait: None,
+            wait: pause,
             query_hash: None,
             client: None,
             statement: self.statement,
@@ -361,6 +385,7 @@ impl ProcessRow {
                 written_bytes: Counter::new(self.written_bytes),
                 memory_bytes: self.memory_bytes.map(Counter::new),
                 cpu_us: self.cpu_us.map(Counter::new),
+                slept_us: self.slept_us.map(Counter::new),
             },
             interval,
         })

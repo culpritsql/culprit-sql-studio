@@ -20,8 +20,8 @@ mod seen;
 mod waits;
 pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
 pub use recurring::{
-    EndedCase, MAX_ENDED_CASES, MAX_SHORT_WAITS, PollWatch, ShortWaits, UnmeasuredWait, WaitCrowd, WaitRecurrence,
-    WatchMark,
+    EndedCase, MAX_ENDED_CASES, MAX_PAUSING_REQUESTS, MAX_SHORT_WAITS, PausingRequest, PollWatch, ShortWaits,
+    UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
 };
 pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits};
 pub use waits::{WaitHead, WaitNode, WaitPlace, WaitPosition};

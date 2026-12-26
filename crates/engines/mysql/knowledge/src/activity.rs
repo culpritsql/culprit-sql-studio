@@ -20,6 +20,10 @@ pub const SOURCE: &str = "mysql-current-activity";
 pub(crate) const APPLICATION_LOCK_STATE: &str = "User lock";
 
 /// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
+/// "The thread has invoked a `SLEEP()` call." MariaDB has the same state.
+/// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
+pub const OWN_PAUSE_STATE: &str = "User sleep";
+
 pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
     (known_wait || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
         .then_some(true)

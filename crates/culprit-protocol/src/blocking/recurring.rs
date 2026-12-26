@@ -12,6 +12,8 @@ use ts_rs::TS;
 pub const MAX_ENDED_CASES: usize = 16;
 /// So many short waits of each kind can be recognized by the next poll.
 pub const MAX_SHORT_WAITS: usize = 64;
+/// So many requests that pause between their rounds can be recognized by the next poll.
+pub const MAX_PAUSING_REQUESTS: usize = 64;
 
 /// What the polls of one scope have covered so far. Both numbers only grow, until the server starts again.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -27,8 +29,21 @@ pub struct PollWatch {
     /// The cases of this scope that ended last, the newest at the end.
     pub ended: Vec<EndedCase>,
     pub short: ShortWaits,
+    /// Requests that a poll has seen in a pause of their own, those that run longest first.
+    pub pausing: Vec<PausingRequest>,
     /// What earlier reads brought back of statements, the newest at the end.
     pub texts: Vec<EarlierTexts>,
+}
+
+/// A request that works in rounds. The server measures it from its start and doesn't say that it paused.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PausingRequest {
+    pub request: ActivityKey,
+    /// How long the polls have seen it at work since its last pause. `None` while it pauses.
+    pub at_work_ms: Option<Counter>,
 }
 
 /// Waits that opened no case, because one poll can't show that they go on. The next complete poll can.
@@ -114,6 +129,8 @@ impl PollWatch {
             && self.ended.len() <= MAX_ENDED_CASES
             && self.ended.iter().all(EndedCase::is_valid)
             && self.short.is_valid()
+            && self.pausing.len() <= MAX_PAUSING_REQUESTS
+            && self.pausing.iter().all(|one| one.request.request.is_some() && one.request.is_valid())
             && self.texts.len() <= MAX_EARLIER_READS
             && self.texts.iter().all(EarlierTexts::is_valid)
     }
@@ -253,6 +270,7 @@ mod tests {
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
             ended: vec![],
             short: ShortWaits::default(),
+            pausing: vec![],
             texts: vec![],
         };
         assert!(watch.is_valid());

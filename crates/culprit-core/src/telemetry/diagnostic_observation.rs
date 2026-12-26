@@ -6,7 +6,9 @@ use super::{
 };
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
-use culprit_checks::blocking::{earlier_texts, is_over, longest_of_each, waits_for_lock, watched, worth_a_case};
+use culprit_checks::blocking::{
+    earlier_texts, is_over, longest_of_each, waits_for_lock, watch_pauses, watched, works_in_rounds, worth_a_case,
+};
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
@@ -79,6 +81,7 @@ pub fn observe_diagnostic_activity(
     let scope = source.diagnostic_scope()?;
     let before = previous.and_then(|checkpoint| checkpoint.watch.as_ref());
     let mut watch = watched(before, &input.source_scope_id, &at, frame.sees_every_session());
+    watch_pauses(rows.iter().map(|row| row.observation), frame.sees_every_session(), before, &mut watch);
     let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
     let mut focuses = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy)?;
@@ -110,8 +113,10 @@ pub fn observe_diagnostic_activity(
             let mut signals = signals(row, conditions, uncertain, policy, source.target.engine());
             signals.retain(|signal| {
                 let speaks_for_others = longest.contains(&row.key) || *signal != blocked(&row.key);
+                let limit = policy.running_after_ms;
                 let covered = matches!(signal, DiagnosticSignal::Activity { condition, .. }
-                    if waits.cover(*condition, row, policy.running_after_ms));
+                    if waits.cover(*condition, row, limit)
+                        || *condition == ActivityCondition::LongRunning && works_in_rounds(row, &watch, limit));
                 batch.is_ongoing(signal) || speaks_for_others && !covered
             });
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));

@@ -707,6 +707,23 @@ mod tests {
     }
 
     #[test]
+    fn a_statement_that_sleeps_pauses_and_every_other_wait_does_not() {
+        for (kind, event, pauses) in [
+            ("Timeout", "PgSleep", true),
+            ("Timeout", "VacuumDelay", false),
+            ("Lock", "transactionid", false),
+            ("IO", "DataFileRead", false),
+        ] {
+            let [at, id, state, backend, query, oid, database, client] = actor(NOW, Some("7"), "active").0;
+            let wait = [("wait_event_type", Some(kind)), ("wait_event", Some(event))];
+            let row = Row([at, id, state, backend, query, oid, database, client, wait[0], wait[1]]);
+            let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+            let point = ActivityRow::decode(&row, "42", grammar).unwrap().unwrap().into_point().unwrap();
+            assert_eq!(point.is_pausing(), pauses, "{kind}: {event}");
+        }
+    }
+
+    #[test]
     fn a_poll_asks_for_the_last_statement_of_open_transactions_only() {
         let sql = query_layout(false, "'client backend'", "", LockWaits::Shown, 501);
         let open = "CASE WHEN a.state IN ('idle in transaction','idle in transaction (aborted)')";

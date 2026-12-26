@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork, WorkName,
+    ActivityWaitClass, ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -125,6 +125,11 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             return None;
         }
         self.wait.as_ref()
+    }
+
+    /// Nobody makes this request wait. Its own statement asked for a pause.
+    pub fn is_pausing(&self) -> bool {
+        self.request_wait().is_some_and(|wait| wait.class == Some(ActivityWaitClass::OwnPause))
     }
 
     /// What tells the open transaction of this session from its next one.

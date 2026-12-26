@@ -288,3 +288,38 @@ fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
         assert!(kept.iter().any(|id| id == "texts"), "the case after this one can need it");
     }
 }
+
+/// Session 70 runs for three days. It opened a case that this poll goes on with, or it opened none.
+fn long_running(update: &DiagnosticObservationUpdate) -> Vec<(&str, DiagnosticLifecycle)> {
+    update.checkpoint.episodes.iter().map(|episode| (episode.id.as_str(), episode.lifecycle)).collect()
+}
+
+#[test]
+fn a_job_that_pauses_between_its_rounds_opens_no_case_until_it_works_without_a_pause() {
+    let runs = |pauses: bool| {
+        let mut row = actor();
+        row.key.session.id = "70".into();
+        row.elapsed_ms = Some(Counter::new(3 * 86_400_000));
+        row.wait = pauses.then(|| ActivityWait {
+            class: Some(culprit_protocol::activity::ActivityWaitClass::OwnPause),
+            identified_resources: vec![],
+            native_type: Some("made-up pause".into()),
+            elapsed_ms: Some(Counter::new(3_000)),
+            owners: vec![],
+            resources: None,
+        });
+        row
+    };
+    assert_eq!(long_running(&observe(&frame(1, vec![runs(false)], true), None)).len(), 1, "nobody saw it pause");
+
+    let mut last = observe(&frame(1, vec![runs(true)], true), None);
+    for (minute, pauses) in [(2, false), (3, true), (4, false)] {
+        assert_eq!(long_running(&last), [], "before minute {minute}");
+        last = observe(&frame(minute, vec![runs(pauses)], true), Some(&last.checkpoint));
+    }
+    assert_eq!(long_running(&last), []);
+    let opened = observe(&frame(5, vec![runs(false)], true), Some(&last.checkpoint));
+    let [(id, DiagnosticLifecycle::Active)] = long_running(&opened)[..] else { panic!("two polls saw it at work") };
+    let paused = observe(&frame(6, vec![runs(true)], true), Some(&opened.checkpoint));
+    assert_eq!(long_running(&paused), [(id, DiagnosticLifecycle::Active)], "one case for the whole run");
+}
