@@ -11,12 +11,11 @@ use crate::capture_fixtures::{
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
-    identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
 use culprit_mssql::plan_cache::definitions::scope::bind_retained_relational_inputs;
-use culprit_mssql::request_work::{mssql_request_statement_identity, original::MssqlCurrentRequestPlan};
+use culprit_mssql::request_work::original::MssqlCurrentRequestPlan;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus,
@@ -86,12 +85,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     focus.original.database = Some(focus.target.database().unwrap().database.clone());
     focus.original.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     focus.original.statement = retained.statement.payload.clone();
-    focus.statement_identity = mssql_request_statement_identity(
-        retained.context.identity.sql_handle.strip_prefix("0x").unwrap(),
-        retained.context.identity.statement_start_bytes,
-        retained.context.identity.statement_end_bytes,
-        retained.context.database_id,
-    );
+    focus.statement_identity = retained.context.native_statement();
     focus.original.statement_identity = focus.statement_identity.clone();
     focus.database_writable = Some(writable);
     result.database_writable = Some(writable);
@@ -143,10 +137,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     point.statement = baseline.original.statement.clone();
     let native = &mut point.work;
     native.native_database_id = retained.context.database_id;
-    native.request_plan = Some(
-        NativeIdentity::new(retained.context.identity.plan_handle.strip_prefix("0x").unwrap())
-            .qualified("native_object", "sys.dm_exec_requests.plan_handle"),
-    );
+    native.request_plan = Some(retained.context.identity.plan_handle.identity("sys.dm_exec_requests.plan_handle"));
     // This metadata point carries no compiled or actual plan body. It does not attest the later retained run.
     native.current_plan = MssqlCurrentRequestPlan::Observed {
         observed_from: "2020-01-01T12:00:01.2Z".into(),

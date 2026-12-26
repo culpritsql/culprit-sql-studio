@@ -329,7 +329,7 @@ async fn original_native_count_binding_survives_bounded_definition_redaction_and
     let plan = parse_retained_definition(&native, &source).unwrap();
     assert!(insights_for(&plan).iter().any(|insight| insight.detail.contains(&completed_counts())));
     let mut changed = native;
-    changed.module_parameters.as_mut().unwrap().sql_handle.replace_range(2..4, "99");
+    changed.module_parameters.as_mut().unwrap().sql_handle = "0x9900".into();
     assert!(parse_retained_definition(&changed, &source).is_err());
 }
 
@@ -382,7 +382,7 @@ async fn retained_native_module_proof_survives_redaction_without_borrowing_today
     let plan = parse_retained_definition(&missing, &source).unwrap();
     assert!(loop_concern(&plan).is_none());
     let mut changed = native;
-    changed.module_parameters.as_mut().unwrap().sql_handle.replace_range(2..4, "99");
+    changed.module_parameters.as_mut().unwrap().sql_handle = "0x9900".into();
     assert!(parse_retained_definition(&changed, &source).is_err());
 }
 

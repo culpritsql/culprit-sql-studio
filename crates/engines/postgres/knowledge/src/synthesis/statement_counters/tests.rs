@@ -7,7 +7,7 @@ use culprit_check_kit::statement_report::{
     CountedServer, DataFileWork, Definition, Definitions, Intervals, exact_calls, project_population, recorded,
 };
 use culprit_model::{
-    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, Result,
+    Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, NativeValue, ResetMarker, Result,
     SharedResourceIdentity, SharedResourceKind, UtcInstant, WaitClass,
     derived_diagnosis::{CollectedAnalysisLimit, LimitedPart},
     plan::DefinitionPayload,
@@ -210,7 +210,7 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
     assert_eq!(projection.evidence[0].counter, 0);
 }
 
-static NO_CONTEXT: BTreeMap<String, String> = BTreeMap::new();
+static NO_CONTEXT: BTreeMap<String, NativeValue> = BTreeMap::new();
 
 fn defined<'a>(
     position: usize,

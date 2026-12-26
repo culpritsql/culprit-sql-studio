@@ -25,6 +25,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             let native = CachedStatementRuntime {
                 context: CachedStatementContext {
                     identity: CachedStatementIdentity {
+                        twin: 0,
                         plan_handle: "0x01020304".into(),
                         sql_handle: "0x05060708".into(),
                         statement_start_bytes: 0,

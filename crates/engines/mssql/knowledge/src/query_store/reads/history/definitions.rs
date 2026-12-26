@@ -467,15 +467,19 @@ mod tests {
             (OBJECT_NAME, Val::Text("sales.add_order".into())),
             ("language_id", Val::Int(0)),
         ]);
-        let expected = |fields: &[(&str, &str)]| {
-            fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<BTreeMap<_, _>>()
+        let expected = |fields: &[(&str, NativeValue)]| {
+            fields.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect::<BTreeMap<_, _>>()
         };
-        let (batch, object) = (("batch_sql_handle", "0200CD"), ("object_name", "sales.add_order"));
-        let shared = [("statement_sql_handle", "0900AB"), ("language_id", "0")];
+        let handle = |name, digits| (name, NativeValue::from(Handle::from(digits)));
+        let (batch, object) = (handle("batch_sql_handle", "0200CD"), ("object_name", "sales.add_order".into()));
+        let shared = [handle("statement_sql_handle", "0900AB"), ("language_id", "0".into())];
         let without = |name| compilation_context(&replace(&row, &[(name, Val::Null)]));
-        assert_eq!(compilation_context(&row), expected(&[shared[0], batch, object, shared[1]]));
-        assert_eq!(without(BATCH_HANDLE), expected(&[shared[0], object, shared[1]]));
-        assert_eq!(without(OBJECT_NAME), expected(&[shared[0], batch, shared[1]]));
+        assert_eq!(
+            compilation_context(&row),
+            expected(&[shared[0].clone(), batch.clone(), object.clone(), shared[1].clone()])
+        );
+        assert_eq!(without(BATCH_HANDLE), expected(&[shared[0].clone(), object, shared[1].clone()]));
+        assert_eq!(without(OBJECT_NAME), expected(&[shared[0].clone(), batch, shared[1].clone()]));
     }
 
     #[test]

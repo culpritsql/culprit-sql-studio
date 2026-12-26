@@ -234,6 +234,7 @@ pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<Tel
 pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x11223344".into(),
             sql_handle: "0x55667788".into(),
             statement_start_bytes: 0,
@@ -294,6 +295,7 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
 fn cached_definition() -> MssqlCachedDefinition {
     let context = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x01020304".into(),
             sql_handle: "0x05060708".into(),
             statement_start_bytes: 0,

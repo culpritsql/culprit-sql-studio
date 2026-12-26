@@ -20,6 +20,7 @@ use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload},
     runtime::CachedRuntimeMetric,
 };
+use culprit_mssql_portable::Handle;
 use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub(crate) mod fixture;
@@ -74,10 +75,10 @@ fn canonical_native_keys_and_known_database_incarnation_allow_an_endpoint_alias(
     database.location =
         culprit_model::identity::DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None };
     definition.change_definition(|row| {
-        row.context.identity.plan_handle.make_ascii_uppercase();
-        row.context.identity.plan_handle.replace_range(..2, "0x");
-        row.context.identity.sql_handle.make_ascii_uppercase();
-        row.context.identity.sql_handle.replace_range(..2, "0x");
+        let in_capitals = |handle: &Handle| handle.for_the_server().to_ascii_uppercase().replace("0X", "0x").into();
+        let identity = &mut row.context.identity;
+        (identity.plan_handle, identity.sql_handle) =
+            (in_capitals(&identity.plan_handle), in_capitals(&identity.sql_handle));
         row.context.identity.created_without_offset = "2020-01-01T11:00:00.003000".into();
     });
     assert_eq!(

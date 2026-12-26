@@ -70,7 +70,7 @@ fn observation(plan: &str, options: Option<&str>) -> Row {
         cache_keys: vec![CacheKeyAttribute {
             name: "set_options".into(),
             native_type: Some("int".into()),
-            value: options.map(str::to_owned),
+            value: options.map(Into::into),
         }],
         statements: vec![
             CacheEntryStatement {
@@ -155,13 +155,14 @@ fn every_documented_boolean_uses_native_plan_attribute_bits_and_exact_direction(
 }
 
 #[test]
-fn all_named_options_keep_full_native_pair_references_without_repeating_each_handle() {
+fn all_named_options_name_the_two_entries_once_and_never_by_their_handles() {
     let (mut left, mut right) = pair(0, 1 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096 | 8192);
-    left.entry.plan_handle = format!("0x{}", "01".repeat(64));
-    right.entry.plan_handle = format!("0x{}", "02".repeat(64));
+    let handles = ["01", "02"].map(|byte| format!("0x{}", byte.repeat(64)));
+    let [of_left, of_right] = handles.each_ref().map(|handle| handle.as_str().into());
+    (left.entry.plan_handle, right.entry.plan_handle) = (of_left, of_right);
     let (explanation, _) = select(&left.entry, &right.entry).unwrap().render([1, 2]);
-    assert_eq!(explanation.matches(&left.entry.plan_handle).count(), 1);
-    assert_eq!(explanation.matches(&right.entry.plan_handle).count(), 1);
+    assert_eq!(explanation.matches("Entries 1 and 2").count(), 1);
+    assert!(handles.iter().all(|handle| !explanation.contains(handle)), "{explanation}");
     for option in [
         "ANSI_PADDING",
         "FORCEPLAN",

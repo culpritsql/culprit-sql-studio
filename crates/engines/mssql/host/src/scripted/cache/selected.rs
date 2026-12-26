@@ -132,8 +132,12 @@ async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact
     let calls = &trace.calls();
     let payloads = calls.iter().filter(|call| call.sql.contains("SELECT TOP (@P1) qs.plan_handle")).collect::<Vec<_>>();
     let [payload] = payloads.as_slice() else { panic!() };
-    assert!(matches!(&payload.parameters[1],Parameter::Text(value) if value == &selected.identity.plan_handle));
-    assert!(matches!(&payload.parameters[2],Parameter::Text(value) if value == &selected.identity.sql_handle));
+    assert!(
+        matches!(&payload.parameters[1],Parameter::Text(value) if value == selected.identity.plan_handle.for_the_server())
+    );
+    assert!(
+        matches!(&payload.parameters[2],Parameter::Text(value) if value == selected.identity.sql_handle.for_the_server())
+    );
     assert!(
         matches!(&payload.parameters[3],Parameter::Integer(value) if *value == i64::from(selected.identity.statement_start_bytes))
     );

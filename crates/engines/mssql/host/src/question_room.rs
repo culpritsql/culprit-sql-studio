@@ -289,7 +289,7 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         };
         DiagnosticFocus::SourceRead { focus: Box::new(focus) }
     };
-    let handle = || format!("0x{}", "F".repeat(128));
+    let handle = || format!("0x{}", "F".repeat(128)).into();
     let statement = CachedStatementLocator {
         database_id: u32::MAX,
         plan_handle: handle(),

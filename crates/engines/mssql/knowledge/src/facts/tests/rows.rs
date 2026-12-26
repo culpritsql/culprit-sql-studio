@@ -304,7 +304,7 @@ pub(super) fn all() -> Vec<Row> {
             };
             row(feed.source(), MssqlFact::MssqlChangeFeed, feed, |row| row.position = 2)
         },
-        row(None, MssqlFact::MssqlStatementGrants, grants(), |row| row.context.identity.plan_handle.clear()),
+        row(None, MssqlFact::MssqlStatementGrants, grants(), |row| row.context.identity.plan_handle = "".into()),
         row(None, MssqlFact::MssqlQueryCompilation, compilation(), |row| row.average_duration_us = f64::NAN),
     ]
 }

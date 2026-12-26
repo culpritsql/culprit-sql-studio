@@ -40,7 +40,7 @@ fn observation(plan: &str, options: Option<&str>) -> crate::Observation {
         cache_keys: vec![CacheKeyAttribute {
             name: "set_options".into(),
             native_type: Some("int".into()),
-            value: options.map(str::to_owned),
+            value: options.map(Into::into),
         }],
         statements: vec![
             CacheEntryStatement {

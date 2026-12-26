@@ -25,7 +25,7 @@ use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterTargetState},
 };
-use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
+use culprit_mssql_portable::{Handle, reports::page_writers::PageWriterRelation};
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -362,10 +362,8 @@ fn candidate(
         parent: selected.parent.clone(),
         request_state: PageWaitRequestState::SameStatement,
         request: Some(original.clone()),
-        plan_identity: (relation != PageWriterRelation::Unavailable).then(|| {
-            NativeIdentity::new(format!("AABBCC0{index}"))
-                .qualified("native_object", "sys.dm_exec_requests.plan_handle")
-        }),
+        plan_identity: (relation != PageWriterRelation::Unavailable)
+            .then(|| Handle::from(format!("AABBCC0{index}")).identity("sys.dm_exec_requests.plan_handle")),
         plan,
         relation,
         binding: None,

@@ -159,8 +159,8 @@ mod tests {
     use culprit_model::{NativeQueryIdentity, workload::family::RecordedWork};
     use std::collections::BTreeMap;
 
-    fn strings(fields: &[(&str, &str)]) -> BTreeMap<String, String> {
-        fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
+    fn named<T: for<'v> From<&'v str>>(fields: &[(&str, &str)]) -> BTreeMap<String, T> {
+        fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).into())).collect()
     }
 
     fn identify<T>(
@@ -169,8 +169,8 @@ mod tests {
         text: Option<&str>,
         read: impl Fn(Option<StatementIdentity<'_>>) -> T,
     ) -> T {
-        let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: strings(qualifiers) };
-        let context = strings(context);
+        let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: named(qualifiers) };
+        let context = named(context);
         let work = RecordedWork::nothing();
         read(QueryStoreStatements.identify(&RecordedQuery {
             query: &query,

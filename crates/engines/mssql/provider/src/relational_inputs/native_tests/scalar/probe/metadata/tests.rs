@@ -135,8 +135,8 @@ async fn cancellation_timeout_and_unconfirmed_native_reads_never_start_an_indepe
 #[test]
 fn exact_selector_binds_full_width_native_hex_and_signed_offsets_to_their_declared_positions() {
     let mut original = cached_statements::context(&row()).unwrap();
-    original.identity.plan_handle = crate::value::hex(&[0xA5; 64]);
-    original.identity.sql_handle = crate::value::hex(&[0x5A; 64]);
+    original.identity.plan_handle = crate::value::hex(&[0xA5; 64]).into();
+    original.identity.sql_handle = crate::value::hex(&[0x5A; 64]).into();
     original.identity.statement_start_bytes = 96;
     original.identity.statement_end_bytes = -1;
     original.identity.plan_generation = "9223372036854775807".into();
@@ -150,8 +150,10 @@ fn exact_selector_binds_full_width_native_hex_and_signed_offsets_to_their_declar
             "position {position}"
         );
     }
-    assert!(matches!(&parameters[2], Parameter::Text(value) if value == &original.identity.plan_handle));
-    assert!(matches!(&parameters[3], Parameter::Text(value) if value == &original.identity.sql_handle));
+    assert!(
+        matches!(&parameters[2], Parameter::Text(value) if value == original.identity.plan_handle.for_the_server())
+    );
+    assert!(matches!(&parameters[3], Parameter::Text(value) if value == original.identity.sql_handle.for_the_server()));
     assert!(sql.contains("OUTER APPLY(SELECT TOP(@P1)"));
     assert!(sql.contains("qs.plan_handle=CONVERT(varbinary(64),@P3,1)"));
     assert!(sql.contains("qs.sql_handle=CONVERT(varbinary(64),@P4,1)"));

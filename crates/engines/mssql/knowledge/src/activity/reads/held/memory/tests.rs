@@ -190,7 +190,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     assert_eq!(grant.queue.small, Some(false));
     assert_eq!(grant.queue.next_candidate, None);
     assert!(grant.queue.identity.is_none() && grant.queue.position.is_none());
-    assert_eq!(grant.native_properties["plan_handle"], format!("0x{}", "CD".repeat(64)));
+    assert_eq!(grant.native_properties["plan_handle"], Handle::from(format!("0x{}", "CD".repeat(64))).into());
     assert_eq!(grant.statement_relationship, GrantStatementRelationship::ObservedCurrentStatement);
     assert_eq!(grant.request.as_ref().unwrap().key.session.id, "42");
     assert!(
@@ -247,7 +247,7 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
     assert_eq!(grant.used_kibibytes, None);
     assert_eq!(grant.wait_ms, Some(Counter::new(40_000)));
     assert!(grant.native_null_columns.contains(&"pool_id".into()));
-    assert_eq!(grant.native_properties["resource_semaphore_id"], "0");
+    assert_eq!(grant.native_properties["resource_semaphore_id"], "0".into());
     assert!(!grant.native_properties.contains_key("pool_id"));
     assert!(!grant.available_columns.contains(&"used_worker_count".into()));
     assert_eq!(reader.query_count(), 4);

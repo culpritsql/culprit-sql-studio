@@ -26,8 +26,8 @@ pub struct Ranking {
 fn locator(row: &NativeRow) -> Result<CachedStatementLocator> {
     let found = CachedStatementLocator {
         database_id: code(row, "database_id")?,
-        plan_handle: text(row, "plan_handle")?,
-        sql_handle: text(row, "sql_handle")?,
+        plan_handle: text(row, "plan_handle")?.into(),
+        sql_handle: text(row, "sql_handle")?.into(),
         statement_start_bytes: code(row, "statement_start_offset")?,
         statement_end_bytes: code(row, "statement_end_offset")?,
     };

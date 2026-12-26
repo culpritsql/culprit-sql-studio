@@ -48,6 +48,7 @@ fn reserved(runs: u64, granted_kb: u64, used_kb: u64) -> Vec<Finding> {
         snapshot_key: "read".into(),
         capture: &CaptureIdentity { observation_id: "read".into(), revision: None },
         entry_key: "orders".into(),
+        entry_proof: culprit_model::Digest::sha256(b"orders").into(),
         grant: GrantEntry { row: &row, observation_key: "orders".into() },
         qualified: true,
         state: SourceState::Collected,

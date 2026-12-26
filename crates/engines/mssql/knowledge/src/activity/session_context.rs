@@ -3,6 +3,7 @@ use culprit_model::{
     ActivityKey, Counter,
     identity::{SessionLifecycle, valid_activity_label as identifier},
 };
+use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{
     ActivitySessionContext, NativeSessionDetails, RunKey, RunningRequest, TransactionLog,
 };

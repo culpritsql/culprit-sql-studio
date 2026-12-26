@@ -44,8 +44,8 @@ fn grant_entry(
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
                 twin: 0,
-                plan_handle: format!("0x{}", "01".repeat(44)),
-                sql_handle: format!("0x{}", "02".repeat(20)),
+                plan_handle: format!("0x{}", "01".repeat(44)).into(),
+                sql_handle: format!("0x{}", "02".repeat(20)).into(),
                 statement_start_bytes: 0,
                 statement_end_bytes: -1,
                 created_without_offset: "2020-01-01T10:00:00.0030000".into(),

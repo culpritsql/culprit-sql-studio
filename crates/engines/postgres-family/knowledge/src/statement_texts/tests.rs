@@ -322,7 +322,7 @@ async fn a_text_of_another_user_says_whose_it_is() {
     assert!(bound.iter().all(QueryDefinition::is_valid));
     let [own, another, unusable] = &bound[..] else { panic!("one for each entry: {bound:?}") };
     assert!(own.context.is_empty() && !is_of_another_user(&own.context));
-    assert_eq!(another.context, [("text-of-userid".to_owned(), "10".to_owned())].into());
+    assert_eq!(another.context, [("text-of-userid".to_owned(), "10".into())].into());
     assert!(is_of_another_user(&another.context));
     assert_eq!((another.identity.clone(), &another.sql), (entry("4", "11"), &own.sql));
     assert_eq!(unusable.sql, several, "the read says why it has no SQL");

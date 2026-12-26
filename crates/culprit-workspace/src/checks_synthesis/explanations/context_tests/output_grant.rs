@@ -104,7 +104,7 @@ async fn scenario_with_grants(
             let actor = grant.request.as_mut().unwrap();
             actor.key.session.id = (77 + index).to_string();
             if let Some(session) = grant.native_properties.get_mut("session_id") {
-                *session = actor.key.session.id.clone();
+                *session = actor.key.session.id.clone().into();
             }
             row.key = grant.key().unwrap();
             assert!(row.is_valid());

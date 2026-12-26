@@ -157,9 +157,9 @@ fn additional_contexts(
     after: &[Entry<'_>],
     anchors: &[Retained<'_>],
 ) -> Vec<CacheEntryContextDifference> {
-    after
-        .iter()
-        .filter_map(|(current_key, current)| {
+    (1..)
+        .zip(after)
+        .filter_map(|(number, (current_key, current))| {
             if before.iter().any(|(_, previous)| {
                 same_incarnation(previous, current)
                     || same_native_statement(previous, current)
@@ -169,15 +169,17 @@ fn additional_contexts(
             }) {
                 return None;
             }
+            // The reader sees both entries in the list of the later read, with its sizes.
             let (anchor, difference) = anchors.iter().find_map(|anchor| {
-                if !set_options::same_original_selection(anchor.before.1, current) {
+                if !set_options::same_original_selection(anchor.after.1, current) {
                     return None;
                 }
-                set_options::select(anchor.before.1, current).map(|difference| (anchor.before, difference))
+                set_options::select(anchor.after.1, current).map(|difference| (anchor, difference))
             })?;
-            let (explanation, investigation) = difference.render();
+            let anchor_number = after.iter().position(|(key, _)| *key == anchor.after.0)? + 1;
+            let (explanation, investigation) = difference.render([anchor_number, number]);
             Some(CacheEntryContextDifference {
-                left_observation_key: anchor.0.to_owned(),
+                left_observation_key: anchor.before.0.to_owned(),
                 right_observation_key: (*current_key).to_owned(),
                 attributes: vec!["set_options".into()],
                 explanation: format!("{} {}", t!("view.cache_entry_memory.comparison.additional"), explanation),

@@ -238,8 +238,8 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
         },
         _ => unreachable!(),
     };
-    context.identity.plan_handle = format!("0x0102030{index}");
-    context.identity.sql_handle = format!("0x0506070{index}");
+    context.identity.plan_handle = format!("0x0102030{index}").into();
+    context.identity.sql_handle = format!("0x0506070{index}").into();
     context.identity.plan_generation = "1".into();
     context.query_hash = Some(format!("0x0123456789ABCDE{index}"));
     context.source_text_bytes = Some(Counter::new(sql.encode_utf16().count() as u64 * 2));

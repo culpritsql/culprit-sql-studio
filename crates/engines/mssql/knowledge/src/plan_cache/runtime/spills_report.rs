@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Error, Metric, Result, SourceOutcome, SourceState, StateSourceCoverage,
+    Error, Metric, OriginalDigest, Result, SourceOutcome, SourceState, StateSourceCoverage,
     error_detail::DeliveryProblem,
     format, key, locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -67,7 +67,7 @@ struct CompletedSpillRenderInput<'a> {
     definition_read_complete: Option<bool>,
 }
 
-type DefinitionIndex<'a> = BTreeMap<(u32, String), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
+type DefinitionIndex<'a> = BTreeMap<(u32, OriginalDigest), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
 
 struct Binding {
     state: CompletedSpillStatementBinding,

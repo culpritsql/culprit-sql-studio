@@ -15,6 +15,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_mssql::activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, SourcePartition,
     UnknownWaitOwner, activity::ActivityCounters,
@@ -94,8 +95,8 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
         query_hash: None,
         code: None,
         statement_identity: Some(
-            NativeIdentity::new("AB".repeat(64))
-                .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+            Handle::from("AB".repeat(64))
+                .identity("sys.dm_exec_requests.sql_handle")
                 .qualified("database_id", "7")
                 .qualified("statement_start_offset", "0")
                 .qualified("statement_end_offset", "-1"),
@@ -219,13 +220,7 @@ pub fn scalar_blocking_activity_evidence() -> (CollectionDescription, Vec<Teleme
     waiter.wait.as_mut().unwrap().native_type = Some("LCK_M_S".into());
     waiter.wait.as_mut().unwrap().owners =
         vec![ActivityWaitOwner::Session { id: "62".into(), generation: Some("2020-01-01T11:01:00.0030000".into()) }];
-    waiter.statement_identity = Some(
-        NativeIdentity::new(context.identity.sql_handle.trim_start_matches("0x"))
-            .qualified("native_object", "sys.dm_exec_requests.sql_handle")
-            .qualified("database_id", context.database_id.to_string())
-            .qualified("statement_start_offset", context.identity.statement_start_bytes.to_string())
-            .qualified("statement_end_offset", context.identity.statement_end_bytes.to_string()),
-    );
+    waiter.statement_identity = context.native_statement();
     waiter.query_hash = context.query_hash.as_ref().map(|hash| hash.trim_start_matches("0x").to_owned());
     waiter.database = Some(plan_source.target.database().unwrap().database.clone());
     let mut owner = waiter.clone();

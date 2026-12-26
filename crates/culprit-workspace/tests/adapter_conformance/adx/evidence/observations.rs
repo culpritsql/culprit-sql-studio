@@ -372,7 +372,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                     assert_eq!(grant.used_kibibytes, Some(culprit_model::Counter::new(0)));
                     assert!(grant.resource.is_none());
                     assert!(grant.ideal_kibibytes.is_none());
-                    assert_eq!(grant.native_properties["resource_semaphore_id"], "0");
+                    assert_eq!(grant.native_properties["resource_semaphore_id"], "0".into());
                     if let Some(request) = &grant.request {
                         assert_eq!(request.client.as_ref().unwrap().application.as_deref(), Some("application-worker"));
                         if let DefinitionPayload::Available { text, .. } = &request.statement {

@@ -83,7 +83,7 @@ mod tests {
     fn every_statement_of_a_procedure_has_the_key_of_the_procedure() {
         let first = keys(1, PROCEDURE, 0, 80);
         let [RunKey::Code { id }] = first.as_slice() else { panic!("{first:?}") };
-        assert_eq!((id.handle(), id.qualifier("database_id")), ("293", Some("5")));
+        assert_eq!((id.for_the_server(), id.qualifier("database_id")), ("293", Some("5")));
         assert_eq!(first, keys(1, PROCEDURE, 80, -1));
         // Its plan is another one after it was altered, and then so is the end of the handle.
         assert_eq!(first, keys(1, "03000500250100000000FF0000000000", 0, 80));

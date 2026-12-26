@@ -155,7 +155,7 @@ fn execution(statement_handle: Option<&str>, plan_hash: Option<&str>) -> MssqlRe
 #[test]
 fn the_same_text_in_a_procedure_is_another_query() {
     let now = at("2026-08-02T11:00:00Z");
-    let context = [(STATEMENT_HANDLE.to_owned(), TEXT.to_owned())].into();
+    let context = [(STATEMENT_HANDLE.to_owned(), TEXT.into())].into();
     let both = [query(41, &[]), query(42, &[("object_id", "917578307")])];
     let recorded = both.each_ref().map(|query| RecordedName { query, context: &context });
     let name = history_name(&execution(Some(TEXT), None)).unwrap();

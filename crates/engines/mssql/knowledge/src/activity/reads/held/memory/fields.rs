@@ -49,7 +49,7 @@ const PROPERTIES: &[Property] = &[
         read: |grant, row, name| {
             let cost = crate::row::optional_nonnegative_number(row, name)?.map(|value| value.to_string());
             let known = cost.is_some();
-            grant.native_properties.extend(cost.map(|cost| ("query_cost".into(), cost)));
+            grant.native_properties.extend(cost.map(|cost| ("query_cost".into(), cost.into())));
             Ok(known)
         },
     },

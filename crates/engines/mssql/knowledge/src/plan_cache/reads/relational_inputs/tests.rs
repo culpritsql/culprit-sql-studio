@@ -186,7 +186,7 @@ async fn duplicate_unexpected_missing_and_overflowed_native_bindings_are_rejecte
     let mut capped = Bindings::default();
     for value in 1..=MAX_BINDINGS {
         let mut context = context.clone();
-        context.identity.plan_handle = format!("0x{value:04x}");
+        context.identity.plan_handle = format!("0x{value:04x}").into();
         assert!(capped.admit(&context).unwrap());
     }
     let mut extra = context.clone();

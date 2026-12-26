@@ -378,7 +378,7 @@ async fn original_module_headers_bind_tvp_kind_and_withhold_reused_handle_enrich
         let started=Instant::now();
         let plans=crate::test_support::assert_no_execution_grant(&mut application,sql::VERIFY,vec![bindings.parameter()]).await;
         eprintln!("native original-header lookup:1 exact handle, elapsed {:?}; plan={};sql={};statement={:?}; parameters={:?}",
-            started.elapsed(),original.context.identity.plan_handle,original.context.identity.sql_handle,original.context.identity.statement_start_bytes,metadata.table_parameters);
+            started.elapsed(),original.context.identity.plan_handle.for_the_server(),original.context.identity.sql_handle.for_the_server(),original.context.identity.statement_start_bytes,metadata.table_parameters);
         plan_work(&plans);
         assert_eq!(reader.close().await,SourceShutdown::Quiescent);
 
@@ -400,7 +400,8 @@ async fn original_module_headers_bind_tvp_kind_and_withhold_reused_handle_enrich
         assert!(matches!(local.statement.payload,DefinitionPayload::Available{..}));
         assert_eq!(fresh.close().await,SourceShutdown::Quiescent);
         eprintln!("same-body ALTER source proof: original plan={} SQL={}; current plan={} SQL={}; unchanged object_id={object}; original statement kept, unsafe plan/type withheld",
-            original.context.identity.plan_handle,original.context.identity.sql_handle,local.context.identity.plan_handle,local.context.identity.sql_handle);
+            original.context.identity.plan_handle.for_the_server(),original.context.identity.sql_handle.for_the_server(),
+            local.context.identity.plan_handle.for_the_server(),local.context.identity.sql_handle.for_the_server());
         batch(&mut racy.application,"DROP PROCEDURE dbo.header_probe").await;
         batch(&mut racy.application,"DROP TYPE dbo.RowsType").await;
         batch(&mut racy.application,CURRENT_TYPE_DDL).await;

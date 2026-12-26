@@ -11,7 +11,7 @@ use culprit_model::workload::StatementOrigin;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
-    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
@@ -23,7 +23,7 @@ use culprit_mssql::{
         original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
     },
 };
-use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_mssql_portable::{Handle, reports::statements::CachedStatementIdentity};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};
 #[derive(Clone, Copy)]
 pub enum MssqlWorkCase {
@@ -76,9 +76,10 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     focus.original_observed_at = PARENT_AT.into();
     focus.source = parent.source.clone();
     assert!(focus.matches_parent(&parent, &focus.original, &focus.parent));
-    let plan_token = NativeIdentity::new("CCDD").qualified("native_object", "sys.dm_exec_requests.plan_handle");
+    let plan_token = Handle::from("CCDD").identity("sys.dm_exec_requests.plan_handle");
     let cache = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0xCCDD".into(),
             sql_handle: "0xAABB".into(),
             statement_start_bytes: 0,
