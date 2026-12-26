@@ -705,6 +705,10 @@ fn shared_demo_exports_keep_is_not_null_and_recorded_product_quotes_a1_a2() {
 
         // A2 (PostgreSQL): deadlocks:counter keeps `Find "deadlock detected"`.
         let pg: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+        let mut snapshot = pg.snapshot;
+        snapshot.deadlocks.as_mut().expect("the counter of the demo").counted = Some(3.0);
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+        let pg = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let pg_admitted = culprit_core::ResolvedReport::resolve(&pg, &roster).unwrap();
         let deadlocks = pg.findings.iter().find(|f| f.id == "deadlocks:counter").expect("pg deadlocks:counter finding");
         let deadlocks_md = finding_markdown_in(&pg_admitted, deadlocks, &redacted).unwrap();

@@ -70,13 +70,18 @@ pub struct Counted<'s> {
     severity: Severity,
 }
 
+/// At least three, and one in ten days on average.
+fn keep_happening(deadlocks: f64, per_day: f64) -> bool {
+    deadlocks >= 3.0 && per_day >= 0.1
+}
+
 /// How serious `n` dated deadlocks are over the `hours` the report covers: by how often, not how many. Ten in a day is
 /// High, as is one a day for ten days or more; a few in a month is Medium, one or two Low.
 fn deadlock_severity(n: usize, hours: f64) -> Severity {
     let per_day = n as f64 / (hours / 24.0).max(1.0);
     if n >= 10 && per_day >= 1.0 {
         Severity::High
-    } else if n >= 3 && per_day >= 0.1 {
+    } else if keep_happening(n as f64, per_day) {
         Severity::Medium
     } else {
         Severity::Low
@@ -139,7 +144,7 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
     }
 
     if report.deadlocks.is_empty()
-        && let Some(counted) = report.counted.filter(|c| *c > 0.0)
+        && let Some(counted) = report.counted
     {
         // The counter runs from the statistics' last reset. With no reset on record it runs from an unknown time
         // (statistics survive a clean restart), so it is a total, not a rate.
@@ -149,13 +154,17 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
             .and_then(|s| Some((format::epoch_seconds(taken_at)? - format::epoch_seconds(s)?) / 86_400.0))
             .filter(|d| d * 24.0 >= RATE_MIN_HOURS)
             .map(|d| counted / d);
-        out.push(DeadlockCase::Counted(Counted {
-            counted,
-            since: report.counted_since.as_deref(),
-            note,
-            // A count says how many, not when: Medium only for a real rate over a known span (ten a day).
-            severity: if per_day.is_some_and(|d| d >= 10.0) { Severity::Medium } else { Severity::Low },
-        }));
+        // The counter never forgets, so a few deadlocks would stay a finding for years. Without a rate the number
+        // alone decides.
+        if keep_happening(counted, per_day.unwrap_or(f64::INFINITY)) {
+            out.push(DeadlockCase::Counted(Counted {
+                counted,
+                since: report.counted_since.as_deref(),
+                note,
+                // A count says how many, not when: Medium only for a real rate over a known span (ten a day).
+                severity: if per_day.is_some_and(|d| d >= 10.0) { Severity::Medium } else { Severity::Low },
+            }));
+        }
     }
     out
 }
