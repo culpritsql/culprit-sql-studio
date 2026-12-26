@@ -237,7 +237,7 @@ async fn raw_only_history_is_not_reconstructed_or_presented_as_a_healthy_empty_p
         fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     assert!(matches!(report.workload, WindowWorkload::NotRequested));
     assert!(report.published.is_empty());
-    assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedAnalyses)));
+    assert!(report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::DataWithoutAnalysis)));
     assert_eq!(fixture.store.row_requests.lock().unwrap().len(), before);
     assert!(report.next.is_none());
 }

@@ -167,14 +167,14 @@ fn touches(values: &Values, clock: &str, touch: impl Fn(DateTime<Utc>, DateTime<
     Some(touch(bound("From")?, bound("Until")?))
 }
 
-fn time(values: &Values, column: &str) -> Option<DateTime<Utc>> {
+pub(super) fn time(values: &Values, column: &str) -> Option<DateTime<Utc>> {
     values[column].as_str().map(at)
 }
 
-fn at(text: &str) -> DateTime<Utc> {
+pub(super) fn at(text: &str) -> DateTime<Utc> {
     parse_utc_instant(text).unwrap()
 }
 
-fn text<'a>(values: &'a Values, column: &str) -> &'a str {
+pub(super) fn text<'a>(values: &'a Values, column: &str) -> &'a str {
     values[column].as_str().unwrap()
 }

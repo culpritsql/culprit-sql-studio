@@ -209,6 +209,7 @@ async fn an_analysis_whose_rows_have_not_arrived_is_not_known_yet_and_never_good
         if !arrived {
             fixture.omit_row(&range, TelemetryStream::DerivedFindings, 0);
         }
+        request.window = crate::capture_fixtures::window::window(6, 7);
         request.view = WarehouseWindowView::EarlyWarnings;
         let report = window(&fixture, &request, 128).await.unwrap();
         assert!(report.published.is_empty());

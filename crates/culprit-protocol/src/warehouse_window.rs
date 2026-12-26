@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{
     Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
-    error_detail::DeliveryProblem,
+    error_detail::DeliveryProblem, format::short_when,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -145,7 +145,23 @@ pub enum WindowNativeClock {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum WarehouseWindowGap {
     NoPublishedOriginals,
+    /// Nobody looked at the window, and nothing is known to be on its way.
     NoPublishedAnalyses,
+    /// Data about the window is there without any analysis of it. Every capture gets one, so it is still to come.
+    DataWithoutAnalysis,
+    /// Nothing about the window is there, and the newest data of the database is older than its end.
+    DataEndsEarlier {
+        until: UtcInstant,
+    },
+    /// The next interval of the query history is about this window, is over and isn't there.
+    HistoryNotArrived {
+        /// The history that is there ends here.
+        until: UtcInstant,
+        /// When the next interval is usually there, by the newest ones of this database. `None` if there are too few.
+        expected_by: Option<UtcInstant>,
+        /// That time had passed when the window was read.
+        is_late: bool,
+    },
     MorePublishedAnalyses,
     /// The window has so many more cases than this page and the ones before it tell.
     MoreCases {
@@ -308,6 +324,22 @@ impl WarehouseWindowGap {
         match self {
             Self::NoPublishedOriginals => culprit_model::t!("window.reader.no_originals"),
             Self::NoPublishedAnalyses => culprit_model::t!("window.reader.no_answers"),
+            Self::DataWithoutAnalysis => culprit_model::t!("window.reader.data_without_analysis"),
+            Self::DataEndsEarlier { until } => {
+                culprit_model::t!("window.reader.data_ends_earlier", until = short_when(until.as_str()))
+            }
+            Self::HistoryNotArrived { until, expected_by, is_late } => {
+                let until = short_when(until.as_str());
+                match expected_by.as_ref().map(|expected| short_when(expected.as_str())) {
+                    None => culprit_model::t!("window.reader.history_missing", until = until),
+                    Some(expected) if *is_late => {
+                        culprit_model::t!("window.reader.history_late", until = until, expected = expected)
+                    }
+                    Some(expected) => {
+                        culprit_model::t!("window.reader.history_expected", until = until, expected = expected)
+                    }
+                }
+            }
             Self::MorePublishedAnalyses => culprit_model::t!("window.reader.more"),
             Self::MoreCases { cases } => {
                 let count = culprit_model::format::count(f64::from(*cases));

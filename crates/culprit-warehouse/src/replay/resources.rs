@@ -11,6 +11,7 @@ use culprit_evidence::analytical::evidence::PublishedResourceContent;
 use culprit_evidence::analytical::evidence::PublishedResourceHint;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::evidence::WindowAnalyses;
+use culprit_evidence::analytical::evidence::WindowArrival;
 use culprit_evidence::analytical::evidence::resource_namespace_id;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
@@ -87,12 +88,12 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         .await
     }
 
-    /// One more warehouse query, bounded to the publications of this database since the start of the window.
-    pub(super) async fn unanalyzed_intervals(&mut self, request: &WarehouseWindowQuery) -> Result<u32> {
+    /// How much of the window has arrived. One warehouse query, whatever the size of the archive.
+    pub(super) async fn window_arrival(&mut self, request: &WarehouseWindowQuery) -> Result<WindowArrival> {
         let selection = PublishedResourceRequest { page_rows: 1, after: None, ..selection_of(request) };
         self.ask(request, selection, PublishedResourceContent::QueryHistory, |service, query, budget| async move {
-            let (intervals, metrics) = service.reader.unanalyzed_intervals(&service.contract, &query, budget).await?;
-            Ok((intervals, SessionUsage { metrics, candidate_rows: 0 }))
+            let (arrival, metrics) = service.reader.window_arrival(&service.contract, &query, budget).await?;
+            Ok((arrival, SessionUsage { metrics, candidate_rows: 0 }))
         })
         .await
     }

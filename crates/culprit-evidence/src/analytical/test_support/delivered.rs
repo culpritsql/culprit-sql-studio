@@ -7,7 +7,7 @@ use crate::analytical::{
     envelope::Envelope,
     evidence::{
         EvidenceDomain, EvidenceReader, FleetResourceQuery, IncidentCandidateSelection, IncidentDiscoveryRequest,
-        PublishedResourceClock, PublishedResourceContent, PublishedResourceQuery,
+        PublishedResourceClock, PublishedResourceQuery,
     },
     indexes::{ExpectedRow, IndexKey, ProjectionIndexWriter},
     projection, publication,
@@ -21,10 +21,7 @@ use async_trait::async_trait;
 use culprit_model::{Result, parse_utc_instant};
 use culprit_protocol::{ExportedRecord, PublishedResourcePosition, PublishedResourceWindow, TelemetryStream};
 use serde_json::{Map, Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 type Values = Map<String, Value>;
 
@@ -192,31 +189,14 @@ impl AnalyticalReadStore for DeliveredRows {
         Ok(super::fleet_candidates(of_the_contract, request))
     }
 
-    async fn unanalyzed_intervals(
+    async fn window_arrival(
         &self,
         contract: &Contract,
         request: &PublishedResourceQuery,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
-        let window = request.selection.window.as_ref().unwrap();
-        let published = self.published(contract, request);
-        let is = |values: &Values, content: PublishedResourceContent| content.accepts_publication(values);
-        let mut analyzed = BTreeSet::new();
-        for (_, values) in published.iter().filter(|(_, values)| is(values, PublishedResourceContent::DerivedDiagnosis))
-        {
-            let inputs = values["SourceDescription"].pointer("/observation/data/inputs").and_then(Value::as_array);
-            let read =
-                inputs.into_iter().flatten().filter_map(|input| input.pointer("/capture/capture/observation_id"));
-            analyzed.extend(read.filter_map(Value::as_str));
-        }
-        let mut hours = BTreeMap::<_, bool>::new();
-        for (_, values) in published.iter().filter(|(_, values)| is(values, PublishedResourceContent::QueryHistory)) {
-            if interval(values).is_some_and(|interval| touch(&interval, window)) {
-                let hour = (values["SourceId"].to_string(), values["IntervalId"].to_string());
-                *hours.entry(hour).or_default() |= analyzed.contains(string(values, "ObservationId"));
-            }
-        }
-        Ok(page(vec![vec![json!(hours.values().filter(|was_read| !**was_read).count())]]))
+        let published: Vec<_> = self.published(contract, request).into_iter().map(|(_, values)| values).collect();
+        Ok(super::window_arrival(&published, request))
     }
 
     async fn incident_candidates(

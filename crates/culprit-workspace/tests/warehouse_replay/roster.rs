@@ -95,13 +95,13 @@ impl AnalyticalReadStore for PublishedFixture {
     ) -> Result<AnalyticalReadPage> {
         self.originals.fleet_candidates(contract, query, limit).await
     }
-    async fn unanalyzed_intervals(
+    async fn window_arrival(
         &self,
-        _: &Contract,
-        _: &PublishedResourceQuery,
-        _: usize,
+        contract: &Contract,
+        query: &PublishedResourceQuery,
+        limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        Ok(AnalyticalReadPage { rows: vec![vec![0.into()]], response_bytes: 5 })
+        self.originals.window_arrival(contract, query, limit).await
     }
     async fn incident_candidates(
         &self,

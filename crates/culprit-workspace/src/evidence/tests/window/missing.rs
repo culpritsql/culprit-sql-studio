@@ -50,7 +50,6 @@ async fn an_answer_whose_originals_wait_for_their_publication_is_not_visible_yet
     culprit_core::prepare_window_report_for_reader(&mut report);
     let [published] = &report.published[..] else { panic!("one answer: {}", report.published.len()) };
     assert!(!published.read_complete);
-    let waits = "Some collected data is not visible in the warehouse yet. Refresh later to see it.".to_owned();
     assert!(published.limitations.contains(&waits), "{:?}", published.limitations);
     assert_eq!(report.qualifications.iter().filter(|text| **text == waits).count(), 1);
     let known = report.incidents.gaps.iter().all(|gap| match gap {
@@ -63,4 +62,42 @@ async fn an_answer_whose_originals_wait_for_their_publication_is_not_visible_yet
     let wrong = [t!("window.reader.unavailable_inputs"), t!("window.reader.incomplete")];
     let said = report.qualifications.iter().chain(&published.limitations);
     assert!(said.clone().all(|text| !wrong.contains(text)), "{:?}", said.collect::<Vec<_>>());
+}
+
+/// Three hours of history were collected at noon, the first one five hours after it had ended.
+#[tokio::test]
+async fn an_hour_that_ended_before_its_history_arrived_says_in_every_view_when_to_look_again() {
+    use crate::capture_fixtures::window::{case, window};
+    let (fixture, mut request) = fixture().await;
+    for hour in [7, 8] {
+        let (source, rows) = case(hour, Some("window-original-epoch"));
+        fixture.append_capture(source, rows, 100_000 + u64::from(hour)).await;
+    }
+    let read = async |request: &WarehouseWindowQuery| {
+        let budget = EvidenceReadBudget::default();
+        let mut report = fixture.service.window(request, budget, &CancellationToken::new()).await.unwrap();
+        culprit_core::prepare_window_report_for_reader(&mut report);
+        report
+    };
+    let (until, expected) = ("Jan 1, 09:00 UTC", "Jan 1, 15:00 UTC");
+    let soon = t!("window.reader.history_expected", until = until, expected = expected);
+    let late = t!("window.reader.history_late", until = until, expected = expected);
+    for view in [
+        WarehouseWindowView::PublishedAnswers,
+        WarehouseWindowView::EarlyWarnings,
+        WarehouseWindowView::QueryHistory,
+        WarehouseWindowView::CompatibleWorkload,
+    ] {
+        request.view = view;
+        (request.window, request.as_of) = (window(9, 10), "2020-01-01T12:30:00Z".into());
+        let report = read(&request).await;
+        assert!(report.qualifications.contains(&soon), "{view:?}: {:?}", report.qualifications);
+        request.as_of = "2020-01-01T15:00:00Z".into();
+        let report = read(&request).await;
+        assert!(report.qualifications.contains(&late), "{view:?}: {:?}", report.qualifications);
+        request.window = window(8, 9);
+        let report = read(&request).await;
+        let is_waiting = |gap: &WarehouseWindowGap| matches!(gap, WarehouseWindowGap::HistoryNotArrived { .. });
+        assert!(!report.gaps.iter().any(is_waiting), "{view:?}: the history of this hour is there");
+    }
 }

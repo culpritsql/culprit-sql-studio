@@ -118,6 +118,13 @@ After an update, the new rules analyze again what the collector still has, so tw
 read. For each check, the answer of this installation's rules counts then. A finding that only the older rules made is
 gone if the new ones judged its check, and it stays if they couldn't. A case that both found counts as one reading.
 
+If you ask for an hour that has just ended, its query history can still be on its way to the warehouse. The answer then
+says up to when the history has arrived and when the next part usually comes. Culprit takes that time from the newest 24
+intervals of this database: nine of ten were there as fast. If that time has passed, the answer calls the part late, and
+it is worth checking the collector if it still doesn't come. ClickHouse doesn't record when a row arrived, so there the
+time is the one of the collection, and the part can come a little later. If there is no analysis of the window at all,
+the answer says whether its data is there without one, or from when the newest data of the database is.
+
 To see what may cause trouble later, ask for several days:
 
 ```sh

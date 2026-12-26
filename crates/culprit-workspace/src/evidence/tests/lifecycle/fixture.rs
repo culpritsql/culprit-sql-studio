@@ -259,13 +259,7 @@ impl AnalyticalReadStore for Store {
     ) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
-        let database = request.database.as_ref().map(|database| database.key());
-        let mut published = self.published();
-        published.retain(|(_, values)| {
-            values["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
-                && values["DatabaseSelector"].as_str() == database
-        });
-        let published: Vec<_> = published.into_iter().map(|(_, values)| values).collect();
+        let published = self.published_for(request);
         let saved = self.rows.lock().unwrap();
         let rows = |batch: &str, stream: TelemetryStream| {
             let schema = self.catalog.get(stream).unwrap();
@@ -285,38 +279,15 @@ impl AnalyticalReadStore for Store {
         let published = published.iter().map(|(row, values)| (row, values.clone()));
         Ok(culprit_evidence::analytical::test_support::fleet_candidates(published, request))
     }
-    async fn unanalyzed_intervals(
+    async fn window_arrival(
         &self,
         contract: &culprit_evidence::delivery::contract::Contract,
         request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
-        use culprit_evidence::analytical::evidence::PublishedResourceContent;
         self.requests.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
-        let mut rows =
-            self.additional_publications.lock().unwrap().values().filter_map(Clone::clone).collect::<Vec<_>>();
-        rows.extend(self.publication.lock().unwrap().iter().cloned());
-        let schema = self.catalog.publication();
-        let rows = rows.iter().map(|row| schema.logical_values(row).unwrap()).collect::<Vec<_>>();
-        let analyses = rows.iter().filter(|row| PublishedResourceContent::DerivedDiagnosis.accepts_publication(row));
-        let inputs =
-            analyses.flat_map(|row| row["SourceDescription"]["observation"]["data"]["inputs"].as_array().unwrap());
-        let analyzed = inputs.map(|input| &input["capture"]["capture"]["observation_id"]).collect::<Vec<_>>();
-        let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).unwrap();
-        let window = request.selection.window.as_ref().unwrap();
-        let mut intervals = BTreeMap::new();
-        for row in rows.iter().filter(|row| {
-            PublishedResourceContent::QueryHistory.accepts_publication(row)
-                && row["DatabaseSelector"].as_str() == request.database.as_ref().map(|database| database.key())
-                && at(row["IntervalFrom"].as_str().unwrap()) < at(&window.until)
-                && at(row["IntervalUntil"].as_str().unwrap()) > at(&window.from)
-        }) {
-            let interval = (row["SourceId"].as_str().unwrap(), row["IntervalId"].as_str().unwrap());
-            *intervals.entry(interval).or_insert(false) |= analyzed.contains(&&row["ObservationId"]);
-        }
-        let rows = vec![vec![Value::from(intervals.values().filter(|analyzed| !**analyzed).count())]];
-        Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
+        Ok(culprit_evidence::analytical::test_support::window_arrival(&self.published_for(request), request))
     }
     async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         self.requests.fetch_add(1, Ordering::SeqCst);
@@ -367,6 +338,19 @@ impl Store {
         rows.extend(self.publication.lock().unwrap().iter().cloned());
         let schema = self.catalog.publication();
         rows.into_iter().map(|row| (row.clone(), schema.logical_values(&row).unwrap())).collect()
+    }
+    /// The publications of the database that a question about a window names.
+    fn published_for(
+        &self,
+        request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+    ) -> Vec<Map<String, Value>> {
+        let database = request.database.as_ref().map(|database| database.key());
+        let mut published: Vec<_> = self.published().into_iter().map(|(_, values)| values).collect();
+        published.retain(|values| {
+            values["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
+                && values["DatabaseSelector"].as_str() == database
+        });
+        published
     }
     pub(in crate::evidence::tests) fn replace_publication(&self, field: &str, value: Value) {
         let schema = self.catalog.publication();

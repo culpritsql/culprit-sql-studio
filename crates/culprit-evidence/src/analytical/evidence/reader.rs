@@ -172,29 +172,26 @@ impl EvidenceReader {
         super::window_analyses::page(rows, page_rows, metrics)
     }
 
-    /// Count collected query-history intervals that no published analysis covers. The number comes from the warehouse
-    /// and isn't authenticated, so it only says that an answer can be incomplete.
-    pub async fn unanalyzed_intervals(
+    /// How much of the window of the request has arrived. The answer comes from the warehouse and isn't authenticated, so it
+    /// only says that an answer can be incomplete.
+    pub async fn window_arrival(
         &self,
         contract: &Contract,
         request: &PublishedResourceQuery,
         budget: EvidenceReadBudget,
-    ) -> Result<(u32, CollectedEvidenceMetrics)> {
+    ) -> Result<(super::WindowArrival, CollectedEvidenceMetrics)> {
         let request = request.within_budget(contract, budget)?;
-        let (counts, metrics) = self
+        let (answers, metrics) = self
             .read_candidates(
                 contract,
                 0,
                 budget,
-                |byte_limit| self.store.unanalyzed_intervals(contract, &request, byte_limit),
-                |_, row| {
-                    let count = row.first().and_then(Value::as_u64).filter(|_| row.len() == 1);
-                    count.and_then(|count| u32::try_from(count).ok()).ok_or_else(|| locate_error!(invalid()))
-                },
+                |byte_limit| self.store.window_arrival(contract, &request, byte_limit),
+                |_, row| super::window_arrival::decode(row),
             )
             .await?;
-        let [count] = counts[..] else { return Err(locate_error!(invalid())) };
-        Ok((count, metrics))
+        let [arrival]: [_; 1] = answers.try_into().map_err(|_| locate_error!(invalid()))?;
+        Ok((arrival, metrics))
     }
 
     /// Bounded one-row-per-resource publication search; every returned candidate is authenticated via recovery proofs.

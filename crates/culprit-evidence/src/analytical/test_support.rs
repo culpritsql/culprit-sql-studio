@@ -6,10 +6,12 @@ mod projection;
 pub mod read_only;
 pub mod retained;
 mod window_analyses;
+mod window_arrival;
 pub use capture::{FixtureDomain, FixtureRecovery, FixtureRow, FixtureSource};
 pub use fleet_candidates::fleet_candidates;
 pub use projection::JsonProjection;
 pub use window_analyses::window_analyses;
+pub use window_arrival::window_arrival;
 
 use crate::{
     analytical::ranked_answers::AnalysisRules,

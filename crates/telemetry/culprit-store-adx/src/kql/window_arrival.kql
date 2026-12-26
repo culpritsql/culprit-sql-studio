@@ -1,0 +1,38 @@
+let Published=$PUBLISHED
+    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database' and DatabaseSelector == pDatabase
+    | where CollectedUntil <= pAsOf
+    | extend ArrivedAt=coalesce(ingestion_time(),CollectedUntil);
+let Since=materialize(Published
+    | where CollectedUntil >= pFrom
+    | extend Observation=parse_json(SourceDescription).observation
+    | extend Kind=tostring(Observation.kind)
+    | project ObservationId,SourceId,IntervalId,IntervalFrom,IntervalUntil,Kind,
+        AboutFrom=coalesce(IntervalFrom,ObservedFrom,ObservedAt,CollectedFrom),AboutUntil=coalesce(IntervalUntil,ObservedUntil,ObservedAt,CollectedUntil),
+        Inputs=iff(Kind == pAnalysis,Observation.data.inputs,dynamic(null)));
+let Analyzed=materialize(Since
+    | where Kind == pAnalysis
+    | mv-expand Input=Inputs
+    | project ObservationId=tostring(Input.capture.capture.observation_id),IsObserved=tostring(Input.role) == pObserved
+    | summarize IsObserved=max(IsObserved),IsInput=true by ObservationId);
+let Unanalyzed=toscalar(Since
+    | where Kind == pHistory and IntervalFrom < pUntil and IntervalUntil > pFrom
+    | join kind=leftouter Analyzed on ObservationId
+    | summarize Inputs=countif(IsInput) by SourceId,IntervalId
+    | where Inputs == 0
+    | count);
+let About=toscalar(Since
+    | where Kind != pAnalysis and AboutFrom < pUntil and (AboutUntil > pFrom or AboutFrom >= pFrom)
+    | distinct ObservationId
+    | count);
+let Awaited=toscalar(Analyzed
+    | where IsObserved
+    | join kind=leftanti Published on ObservationId
+    | count);
+let Newest=toscalar(Published | summarize max(CollectedUntil));
+let Recent=toscalar(Published
+    | where CollectedUntil >= pFrom-$LOOKBACK and CollectedUntil >= IntervalUntil and SourceDescription has pHistory
+    | where tostring(parse_json(SourceDescription).observation.kind) == pHistory
+    | summarize ArrivedAt=min(ArrivedAt) by IntervalFrom,IntervalUntil
+    | top $RECENT by IntervalUntil desc
+    | summarize make_list(tostring(pack_array(tostring(IntervalFrom),tostring(IntervalUntil),tostring(ArrivedAt)))));
+print Unanalyzed=Unanalyzed,Captures=About,Awaited=Awaited,NewestAt=tostring(Newest),History=tostring(Recent)

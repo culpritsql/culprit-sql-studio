@@ -238,7 +238,7 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
 }
 
 #[tokio::test]
-async fn the_count_of_unanalyzed_history_is_one_query_over_the_publications_since_the_window_began() {
+async fn how_much_of_a_window_has_arrived_is_one_query_with_every_value_as_a_parameter() {
     let query = Arc::new(Queries::default());
     let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
     let contract =
@@ -246,17 +246,22 @@ async fn the_count_of_unanalyzed_history_is_one_query_over_the_publications_sinc
             .unwrap();
     let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
     let mut request = request();
-    assert!(reader.unanalyzed_intervals(&contract, &request, budget()).await.is_err(), "one database only");
+    assert!(reader.window_arrival(&contract, &request, budget()).await.is_err(), "one database only");
     let database = culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap();
     request.database = Some(database);
-    query.replies.lock().unwrap().push_back(Reply::Rows(vec![vec![serde_json::json!(3)]]));
-    let (intervals, metrics) = reader.unanalyzed_intervals(&contract, &request, budget()).await.unwrap();
-    assert_eq!((intervals, metrics.queries), (3, 1));
+    let hour = serde_json::json!(["2026-11-22T10:00:00Z", "2026-11-22T11:00:00Z", "2026-11-22T11:05:20Z"]).to_string();
+    let answer = serde_json::json!([3, 7, 0, "2026-11-22T11:58:00Z", serde_json::json!([hour]).to_string()]);
+    let answer = answer.as_array().unwrap().clone();
+    query.replies.lock().unwrap().push_back(Reply::Rows(vec![answer]));
+    let (arrival, metrics) = reader.window_arrival(&contract, &request, budget()).await.unwrap();
+    assert_eq!((arrival.unanalyzed_intervals, arrival.captures, metrics.queries), (3, 7, 1));
+    assert_eq!(arrival.history[0].until.as_str(), "2026-11-22T11:00:00Z");
     let requests = query.requests.lock().unwrap();
     let [sent] = requests.as_slice() else { panic!("one query") };
     assert_eq!(sent.row_limit, 1);
-    for bound in ["CollectedUntil >= pFrom", "CollectedUntil <= pAsOf"] {
-        assert_eq!(sent.text.matches(bound).count(), 2, "history and analyses are both bounded: {bound}");
+    assert_eq!(sent.text.matches("CulpritPublishedRangesV1").count(), 1, "every part reads the bounded publications");
+    for bound in ["CollectedUntil <= pAsOf", "CollectedUntil >= pFrom\n", "CollectedUntil >= pFrom-7d"] {
+        assert_eq!(sent.text.matches(bound).count(), 1, "{bound}");
     }
     assert!(!sent.text.contains(&request.recovery_store_id) && !sent.text.contains("2026-11-22"));
 }

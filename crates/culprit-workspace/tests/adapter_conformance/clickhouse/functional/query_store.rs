@@ -7,7 +7,10 @@ use crate::{
         interval_reads::{IntervalCase, IntervalRead, cases, requested, unidentified},
     },
 };
-use culprit_evidence::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding, QueryHelperPolicy};
+use culprit_evidence::analytical::{
+    query_helpers::{QueryHelperAssets, QueryHelperBinding, QueryHelperPolicy},
+    read_store::AnalyticalReadStore,
+};
 use culprit_protocol::{PublishedResourceWindow, TelemetryStream};
 
 async fn deliver(server: &Server, catalog: &SchemaCatalog, read: IntervalRead) -> CommittedRange {
@@ -180,8 +183,8 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
     };
     let contract = &range.manifest().contract;
     let count = async || {
-        let (count, _) = reader.unanalyzed_intervals(contract, &request, EvidenceReadBudget::default()).await.unwrap();
-        count
+        let (arrival, _) = reader.window_arrival(contract, &request, EvidenceReadBudget::default()).await.unwrap();
+        arrival.unanalyzed_intervals
     };
     assert_eq!(count().await, 9, "every interval with a published read, whatever its reads disagree on");
     // Without the table's name, WHERE reads the replaced RangeId and finds no row to copy.
@@ -190,6 +193,31 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
         range.manifest().range_id
     ));
     assert_eq!(count().await, 8, "an analysis of one read covers the interval");
+    answers_like_the_double(&server, &catalog, contract, &request).await;
+}
+
+/// The other tests of the read ask a warehouse in memory, so that one has to answer like this one.
+async fn answers_like_the_double(
+    server: &Server,
+    catalog: &SchemaCatalog,
+    contract: &culprit_evidence::delivery::contract::Contract,
+    request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+) {
+    let schema = catalog.publication();
+    let columns = schema.verification_columns();
+    let columns: Vec<_> = columns.iter().map(|column| (column.name.as_str(), column.kind.as_str())).collect();
+    let published = format!(
+        "SELECT {} FROM CulpritPublishedRangesV1 WHERE DatabaseSelector={{database:String}}",
+        schema.verification_projection()
+    );
+    let database = request.database.as_ref().unwrap().key().to_owned();
+    let rows = server.values(published, BTreeMap::from([("database".into(), database)]), &columns).await;
+    let published: Vec<_> = rows.iter().map(|row| schema.logical_values(row).unwrap()).collect();
+    let store = culprit_store_clickhouse::evidence::ClickHouseReadStore::new(server.client.clone()).unwrap();
+    let answer = store.window_arrival(contract, request, 1024 * 1024).await.unwrap();
+    assert!(!published.is_empty() && answer.rows[0][1].as_u64().is_some_and(|captures| captures > 0));
+    let double = culprit_evidence::analytical::test_support::window_arrival(&published, request);
+    assert_eq!(answer.rows, double.rows);
 }
 
 /// Five databases, each with 320 runtime and 320 wait rows an hour and six reads of every interval, for 14 days.

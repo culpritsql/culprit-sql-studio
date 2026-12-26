@@ -16,6 +16,7 @@ mod resources;
 mod response_bytes;
 mod types;
 mod window_analyses;
+mod window_arrival;
 
 pub use fleet::{FleetDiscoveryPage, FleetResourceQuery};
 pub use incidents::{
@@ -30,6 +31,7 @@ pub use resources::{
 };
 pub use types::*;
 pub use window_analyses::{CountedWindow, ListedAnalysis, WindowAnalyses};
+pub use window_arrival::{ArrivedInterval, HISTORY_LOOKBACK_DAYS, RECENT_INTERVALS, WindowArrival};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

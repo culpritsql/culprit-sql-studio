@@ -50,11 +50,7 @@ pub(super) async fn answers<D: ArchiveDomain>(
     let counted = (is_first || !page.listed.is_empty()).then_some(page.counted);
     if is_first {
         // The first page speaks for the whole window. The others belong to the same answer.
-        note_who_looked(page.counted, gaps);
-        let intervals = assembly.session.unanalyzed_intervals(request).await?;
-        if intervals > 0 {
-            gaps.push(WarehouseWindowGap::UnanalyzedIntervals { intervals });
-        }
+        note_arrival(assembly, request, Some(page.counted), gaps).await?;
     }
     let analyses = page.listed.into_iter().map(|listed| Listed {
         cases_before: listed.cases_before(),
@@ -99,18 +95,21 @@ pub(super) async fn warnings<D: ArchiveDomain>(
     if request.after.is_none() {
         // No warning is good news only if somebody looked at the window, and if everything that was found has arrived.
         let window = WarehouseWindowQuery { page_rows: 1, ..request.clone() };
-        note_who_looked(assembly.session.window_analyses(&window).await?.0.counted, gaps);
+        let counted = assembly.session.window_analyses(&window).await?.0.counted;
+        note_arrival(assembly, request, Some(counted), gaps).await?;
     }
     Ok(Listing { analyses, has_more: report.next.is_some(), complete, counted: None, selection_key })
 }
 
-fn note_who_looked(counted: CountedWindow, gaps: &mut Vec<WarehouseWindowGap>) {
-    if counted.analyses == 0 {
-        gaps.push(WarehouseWindowGap::NoPublishedAnalyses);
-    }
-    if counted.unread > 0 {
-        gaps.push(WarehouseWindowGap::UnreadAnalyses { analyses: counted.unread });
-    }
+/// What of the window is still on its way. `counted` are its analyses, for a read that answers from them.
+async fn note_arrival<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
+    request: &WarehouseWindowQuery,
+    counted: Option<CountedWindow>,
+    gaps: &mut Vec<WarehouseWindowGap>,
+) -> Result<()> {
+    gaps.extend(assembly.session.window_arrival(request).await?.gaps(request, counted)?);
+    Ok(())
 }
 
 /// False if a publication that the warehouse named isn't there.
@@ -187,6 +186,7 @@ pub(super) async fn discover<D: ArchiveDomain>(
     if assembly.metadata.is_empty() {
         gaps.push(WarehouseWindowGap::NoPublishedOriginals);
     }
+    note_arrival(assembly, request, None, gaps).await?;
     Ok(complete)
 }
 

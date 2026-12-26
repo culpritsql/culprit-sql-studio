@@ -8,6 +8,9 @@ type WindowGap = WarehouseWindowReport["gaps"][number]["kind"];
 const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "no-published-originals": true, // nothing was collected, so nothing shows that a finding is gone
   "no-published-analyses": true,
+  "data-without-analysis": true, // the diagnosis is still to come
+  "data-ends-earlier": true,
+  "history-not-arrived": true, // a check of the query history can still find something
   "more-published-analyses": false, // only says that a next page follows
   "more-cases": false, // the findings of the next pages; the last page has no next one only if all were read
   "unread-analyses": true, // what they found hasn't arrived

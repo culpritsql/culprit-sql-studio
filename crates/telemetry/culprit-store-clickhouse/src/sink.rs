@@ -135,8 +135,8 @@ mod tests {
         });
         let analyses = store.window_analyses(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(analyses.rows.is_empty());
-        let unanalyzed = store.unanalyzed_intervals(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
-        assert!(unanalyzed.rows.is_empty());
+        let arrival = store.window_arrival(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(arrival.rows.is_empty());
 
         let incident_query = IncidentDiscoveryRequest {
             selection: IncidentCandidateSelection::Around {

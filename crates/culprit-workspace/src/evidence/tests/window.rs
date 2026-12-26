@@ -401,7 +401,7 @@ async fn early_warnings_are_read_without_the_other_findings_and_none_is_only_sai
     };
     let none = culprit_model::t!("window.reader.no_warnings");
     let nobody_looked = |report: &WarehouseWindowReport| {
-        report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::NoPublishedAnalyses))
+        report.gaps.iter().any(|gap| matches!(gap, WarehouseWindowGap::DataWithoutAnalysis))
     };
     let (healthy, mut request) = fixture().await;
     request.view = WarehouseWindowView::EarlyWarnings;
@@ -411,6 +411,9 @@ async fn early_warnings_are_read_without_the_other_findings_and_none_is_only_sai
     publish_current_findings(&healthy, 100_001, PublishedCase::Genuine).await;
     let report = read(&healthy, &request).await;
     assert!(report.published.is_empty() && !nobody_looked(&report));
+    assert!(!report.qualifications.contains(&none), "the second hour of this window hasn't arrived");
+    request.window = crate::capture_fixtures::window::window(6, 7);
+    let report = read(&healthy, &request).await;
     assert!(report.qualifications.contains(&none), "{:?}", report.qualifications);
 
     let (warned, mut request) = fixture().await;
