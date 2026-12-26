@@ -405,7 +405,7 @@ async fn impatient(connector: &Connector) -> (culprit_model::Error, SourceShutdo
 
 /// The same for a person, who leaves before the server has answered.
 async fn left(connector: &Connector) -> SourceShutdown {
-    let session = connector.connect_observed(crate::connect::COLLECTOR);
+    let session = connector.connect_settled(crate::connect::INTERACTIVE);
     assert!(tokio::time::timeout(Duration::from_millis(200), session).await.is_err());
     connector.source_shutdown()
 }

@@ -290,6 +290,8 @@ impl Connector {
         Ok(self.connect_observed(limits).await?.into_fixture_client())
     }
 
+    /// A session that nobody settles, for test fixtures only. Whoever drops it doesn't say what may still run on the server.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn connect_observed(&self, limits: SessionLimits) -> Result<ObservedSession> {
         let session = self.dial().await?;
         self.set_up(session.client(), session.login_process().await, limits).await?;

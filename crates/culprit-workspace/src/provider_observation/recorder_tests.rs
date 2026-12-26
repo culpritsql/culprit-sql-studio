@@ -256,7 +256,8 @@ fn recorder_snapshots_feed_provider_acquisition_and_source_overhead_views_immuta
     // Pending ReadConnectionRecorder snapshot remains immutable after dropping live guard.
     let conn_recorder = ReadConnectionRecorder::default();
     let attempt = conn_recorder.begin();
-    let phase = attempt.phase(ReadConnectionStage::Acquire, None);
+    let phases =
+        [ReadConnectionStage::Acquire, ReadConnectionStage::SessionSetup].map(|stage| attempt.phase(stage, None));
     let mut work: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(grammar).snapshot().unwrap().into();
     work.connection_work = conn_recorder.snapshot().map(Box::new);
     assert!(!work.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
@@ -275,9 +276,10 @@ fn recorder_snapshots_feed_provider_acquisition_and_source_overhead_views_immuta
         report.connection_work.unwrap().limitations.contains(&t!("view.source_overhead.connection.limit.unconfirmed"))
     );
     let original = report.evidence.read_metrics.unwrap().connection_work.unwrap();
-    assert_eq!(original.active_phases, 1);
-    drop(phase);
-    assert_eq!(original.active_phases, 1);
+    assert_eq!(original.active_phases, 2);
+    drop(phases);
+    assert_eq!(original.active_phases, 2);
+    // The settings of a session are a statement, so they may still run although nobody waits for them any more.
     assert!(conn_recorder.snapshot().unwrap().has_unconfirmed_work());
 }
 
