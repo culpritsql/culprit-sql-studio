@@ -15,6 +15,7 @@ mod source_reads;
 pub(in crate::collector::fleet::investigations) mod support;
 mod three_servers;
 mod unasked;
+mod unobserved;
 mod unusable;
 
 pub(in crate::collector::fleet::investigations) mod page_task_holders;

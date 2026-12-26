@@ -345,6 +345,13 @@ impl Files {
         }
         let transition =
             super::journal::validate_transition(current.checkpoint.as_ref(), update).map_err(Rejected::Rule)?;
+        // Nobody observed anything, so no sample has to show it. The last state of each incident says all that it needs.
+        let only_ends_observing = |revision: &DiagnosticRevision| {
+            transition.previous(&revision.episode.id).is_some_and(|prior| prior.ends_unobserved_with(revision))
+        };
+        if acknowledged && !update.revisions.is_empty() && update.revisions.iter().all(only_ends_observing) {
+            return diagnostic_originals(update, &transition).map_err(Rejected::Rule);
+        }
         // Without fitting evidence behind the question there is nothing to verify it against. It only ends. An input that
         // changes no incident because it was refused uses nothing of its question or of the poll before it.
         let unproven = diagnosis.refusals.iter().any(DiagnosisRefusal::leaves_question_unproven);

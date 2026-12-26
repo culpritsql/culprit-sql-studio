@@ -88,18 +88,20 @@ impl Archive {
     }
 }
 
-pub(super) async fn has_left(runtime: &Runtime, observation: &str) -> bool {
+pub(in crate::collector::fleet::investigations::tests) async fn has_left(runtime: &Runtime, observation: &str) -> bool {
     runtime.fixture.outbox.delivery().eviction_candidate(observation).await.unwrap().is_none()
 }
 
 /// How many steps still hold what they read. None does once it is over.
-pub(super) async fn still_read(outbox: &Outbox) -> u32 {
+pub(in crate::collector::fleet::investigations::tests) async fn still_read(outbox: &Outbox) -> u32 {
     use crate::collector::outbox::repository::pins;
     outbox.files.run(|| |files| files.journal.with_conn(|conn| pins::count_owners(conn, "reader"))).await.unwrap()
 }
 
 /// The open incidents, in the order in which they began.
-pub(super) async fn open_incidents(outbox: &Outbox) -> Vec<DiagnosticEpisode> {
+pub(in crate::collector::fleet::investigations::tests) async fn open_incidents(
+    outbox: &Outbox,
+) -> Vec<DiagnosticEpisode> {
     let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
     let mut open = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect::<Vec<_>>();
     assert!(open.iter().all(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved));

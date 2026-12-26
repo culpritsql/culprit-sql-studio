@@ -19,6 +19,8 @@ pub(super) enum Piece {
     Upkeep,
     /// The questions about older incidents of any database.
     Search,
+    /// The incidents of one database that nobody reads any more.
+    Unobserved,
 }
 
 impl Piece {
@@ -26,13 +28,14 @@ impl Piece {
         match self {
             Self::Quick | Self::Capture => Stage::Analysis,
             Self::Hour => Stage::Hours,
-            Self::Upkeep => Stage::Upkeep,
+            Self::Upkeep | Self::Unobserved => Stage::Upkeep,
             Self::Questions | Self::Search => Stage::Search,
         }
     }
 }
 
-const ALL: [Piece; 6] = [Piece::Quick, Piece::Questions, Piece::Capture, Piece::Hour, Piece::Upkeep, Piece::Search];
+const ALL: [Piece; 7] =
+    [Piece::Quick, Piece::Questions, Piece::Capture, Piece::Hour, Piece::Upkeep, Piece::Search, Piece::Unobserved];
 /// Nobody knows how long the first piece of its kind takes. Chosen, not measured.
 const UNKNOWN: Duration = Duration::from_secs(5);
 /// How many pieces of a kind tell how long the next one takes.
@@ -141,6 +144,9 @@ impl FleetRunner<'_> {
         for piece in [Piece::Quick, Piece::Capture, Piece::Hour, Piece::Search] {
             self.between.open(piece, now);
         }
+        if self.unobserved.is_due(now) {
+            self.between.open(Piece::Unobserved, now);
+        }
     }
 
     /// The piece that comes before the next read, if there is one.
@@ -154,7 +160,7 @@ impl FleetRunner<'_> {
     fn has_time_for(&self, piece: Piece, takes: Duration, turn: &room::Turn, now: Duration) -> bool {
         let goes_first = match piece {
             Piece::Quick | Piece::Questions => false,
-            Piece::Capture | Piece::Hour | Piece::Upkeep => {
+            Piece::Capture | Piece::Hour | Piece::Upkeep | Piece::Unobserved => {
                 let allowed = |job: &admission_state::FocusedJob| self.investigations.route_available(job);
                 self.scheduler.has_question(now, allowed, |due| turn.fits(due))
             }
@@ -200,6 +206,7 @@ impl FleetRunner<'_> {
             Piece::Hour => self.follow_hour().await?,
             Piece::Upkeep => (false, self.reconcile(cancellation).await?),
             Piece::Search => (false, self.search(cancellation).await?),
+            Piece::Unobserved => self.end_unobserved(cancellation).await?,
         })
     }
 

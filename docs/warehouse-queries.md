@@ -203,8 +203,8 @@ statement: one that only waited has `suffered` and isn't the cause.
 In an existing alert system, use a positive row count as a recorded-incident notification and retain deduplication
 state using `TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Do not reset this key for a
 new interpretation, rule version or revision. This is not proof of a new outage or its onset, and missing publication
-time does not become freshness. Replayed/backfilled old first observations stay old, and resolved/uncertain heads
-remain suppressed. The separate evidence-availability pack calls `StatusNow` and preserves stale, partial,
+time does not become freshness. Replayed/backfilled old first observations stay old, and only active heads
+are reported. The separate evidence-availability pack calls `StatusNow` and preserves stale, partial,
 ambiguous, missing-rule and missing-publication states. A query failure also requires availability handling; no rows
 alone means neither health nor recovery. No alert runtime, acknowledgement store or automatic remediation is added.
 
@@ -309,7 +309,7 @@ CulpritPublishedRangesV1
 ## Alerts over recorded answers
 
 A new-recorded-incident query joins original revision1's collector record time to the latest canonical head. It
-suppresses resolved/uncertain heads, incomplete selected inputs, unavailable incident evaluation and incomplete
+reports only active heads, and it leaves out incomplete selected inputs, unavailable incident evaluation and incomplete
 published output membership. The returned cause/action may therefore be enriched without creating a new alert:
 
 ```kusto

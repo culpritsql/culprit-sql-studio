@@ -418,7 +418,7 @@ Recorded diagnostic history is a separate read-only workflow. Use
 `culprit collect evidence analyze --config FILE --range SHA256 --analysis incident-history`
 to interpret the selected authenticated `OperationalSamples` revisions. The optional local MCP capability accepts
 `analyze_capture` with `analysis: "incident_history"` and the original observation ID. Both use the existing
-capture verifier and retain active, uncertain and resolved revisions, including work that has retired from the
+capture verifier and retain revisions in every state, including work that has retired from the
 controller checkpoint. Missing selected bodies remain partial; a reference does not establish that its payload
 is still available.
 
@@ -2380,7 +2380,7 @@ These hard bounds do not establish production overhead under representative load
 After the native source has settled and its capture is sealed, the same source-independent diagnostic worker runs
 for fleet collection, the standalone monitor and offline recovery. It references original rows by capture, manifest,
 stream and ordinal instead of copying native evidence into an inline incident stream. Episode lifecycle
-(`active`, `uncertain`, `resolved`) is independent of analysis status (`pending`, `deferred`, `collecting`, `partial`,
+(`active`, `uncertain`, `resolved`, `no-longer-observed`) is independent of analysis status (`pending`, `deferred`, `collecting`, `partial`,
 `analyzed`, `unresolved`). Recovery closes an open question about the request itself, because it can't be read any more. Questions about
 recorded work can stay pending. Failed or partial absence cannot clear
 an episode. Absence-based recovery requires the matching native source, epoch, population and measurement scope;
@@ -3310,7 +3310,7 @@ this in its state directory, so a restart doesn't begin with the piece that fail
 | `questions` | one question about an incident, also when its answer is damaged or fits something else | 6 tries. The incident says that Culprit couldn't get an answer. |
 | `asked-questions` | one question that waits for its read or was answered | 6 tries. It leaves the queue, and the incident says so. |
 | `search` | the search for questions | never |
-| `upkeep` | what answered questions leave behind | never |
+| `upkeep` | what answered questions leave behind, or the end of the incidents of one database that nobody reads any more | never |
 | `schedule` | the choice of the next read | never |
 | `synthesis` | the reports about saved samples | never |
 | `health` | the state that `/ready` and `/metrics` show | never |
@@ -3478,8 +3478,18 @@ could leave, or has another range in its place, the outbox has the only copy. It
 couldn't take. `culprit collect outbox discard` deletes it for good, so copy its folder `captures/OBSERVATION` first if
 you need the data. An archive that doesn't answer never leads there.
 
-An uncertain incident from before a server restart or a failover never ends by itself. When the saved state of a
+An uncertain incident from before a server restart or a failover never ends by itself while its database is read. When the saved state of a
 database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
+
+The incidents of a database that no connection of the collector reads any more end as `no-longer-observed`. That happens
+after somebody restored the database under another ID, for example, or took it out of the collector's settings. It doesn't mean that the
+trouble is over: the incident says when the trouble was last seen, and nobody knows what became of it. Its open questions end
+without an answer. If the collector reads this database again and the trouble is still there, it opens a new incident.
+
+- The collector waits for an hour first, so that somebody can still correct the settings. This hour begins anew with each
+  start of the collector.
+- A database that can't be reached is still read. Its incidents stay open, however long that takes.
+- As long as one connection has never shown which database it leads to, no incident ends this way.
 
 A capture in the outbox that turns out to be damaged goes into quarantine, and the event `capture-quarantined` names it.
 It stays there, because nothing else may have a copy of it. Its own diagnosis is lost, and everything that would build on

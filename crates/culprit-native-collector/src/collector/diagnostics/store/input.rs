@@ -903,9 +903,14 @@ impl CaptureStore {
         target: &CollectionTarget,
         version: u32,
     ) -> Result<Option<DiagnosticCheckpoint>> {
-        let key = culprit_protocol::diagnostic_checkpoint_key(target, version)?;
-        let head = self.journal.with_conn(|conn| stored::saved_checkpoint::<DiagnosticEpisode>(conn, &key))?;
+        self.checkpoint_at(&culprit_protocol::diagnostic_checkpoint_key(target, version)?)
+    }
+    pub(super) fn checkpoint_at(&self, key: &str) -> Result<Option<DiagnosticCheckpoint>> {
+        let head = self.journal.with_conn(|conn| stored::saved_checkpoint::<DiagnosticEpisode>(conn, key))?;
         Ok(head.map(|(_, checkpoint)| checkpoint))
+    }
+    pub(super) fn checkpoint_keys(&self, version: u32) -> Result<Vec<String>> {
+        self.journal.with_conn(|conn| stored::checkpoint_keys(conn, version))
     }
     pub(super) fn diagnostic_checkpoints(
         &self,

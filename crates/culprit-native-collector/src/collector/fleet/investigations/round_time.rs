@@ -22,10 +22,10 @@ const ARCHIVE: Duration = Duration::from_secs(12);
 /// its time before it finished anything gets twice as long the next time. An archive that doesn't answer is no reason for
 /// a longer round. And no round gets more time than the polls leave.
 #[derive(Default)]
-pub(super) struct RoundTime(Mutex<Duration>);
+pub(in crate::collector::fleet) struct RoundTime(Mutex<Duration>);
 
 /// What a round that is running knows about its time.
-pub(super) struct Round {
+pub(in crate::collector::fleet) struct Round {
     began: Instant,
     /// How long its own work may take.
     limit: Duration,

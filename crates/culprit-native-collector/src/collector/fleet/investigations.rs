@@ -14,6 +14,7 @@ pub(crate) use culprit_collector::diagnostics::FOCUSED_COOLDOWN_SECONDS;
 pub(super) use execution::failed;
 pub(super) use planning::MAX_PRIMARY_STAGES_PER_EPISODE;
 pub(super) use queue::QueueOwners;
+pub(super) use round_time::RoundTime;
 pub(super) use routes::RouteBindings;
 #[cfg(test)]
 mod tests;

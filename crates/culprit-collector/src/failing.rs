@@ -69,7 +69,7 @@ stages! {
     AskedQuestions, "asked-questions", ALONE;
     /// The search for the questions about one database, or about all older incidents.
     Search, "search", None;
-    /// What answered questions leave behind.
+    /// What answered questions leave behind, or the end of the incidents of one database that nobody reads any more.
     Upkeep, "upkeep", None;
     /// The choice of the next read.
     Schedule, "schedule", None;

@@ -70,7 +70,7 @@ async fn fixture() -> Harness {
     fixture_with_fence(None).await
 }
 
-async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {
+pub(super) async fn fixture_with_fence(fence: Option<&culprit_evidence::delivery::mutations::Fence>) -> Harness {
     let compiler = compiler_admission_investigation_fixture();
     let mut source = compiler.baseline_source;
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };

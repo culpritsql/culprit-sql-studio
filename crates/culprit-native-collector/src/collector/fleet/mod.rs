@@ -22,6 +22,7 @@ mod storage;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "tests/fixture.rs"]
 pub mod test_support;
+mod unobserved;
 mod windows;
 mod work;
 pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
@@ -200,6 +201,7 @@ pub struct FleetRunner<'a> {
     holds: holds::Holds,
     between: between::Between,
     retention: expiring::Retention,
+    unobserved: unobserved::Unobserved,
     /// By connection, what is wrong with it. Each is named once.
     unusable: BTreeMap<String, String>,
 }
@@ -246,6 +248,7 @@ impl<'a> FleetRunner<'a> {
             holds: holds::Holds::default(),
             between: between::Between::default(),
             retention: expiring::Retention::default(),
+            unobserved: unobserved::Unobserved::default(),
             unusable: unusable.into_iter().map(|(connection, error)| (connection, error.message)).collect(),
         })
     }

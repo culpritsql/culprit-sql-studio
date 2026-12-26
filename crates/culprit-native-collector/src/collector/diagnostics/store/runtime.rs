@@ -199,6 +199,20 @@ impl Outbox {
             .await
     }
 
+    /// Which databases have saved incidents, by `diagnostic_checkpoint_key`. This reads none of the incidents.
+    pub(crate) async fn checkpoint_keys(&self) -> Result<Vec<String>> {
+        self.files.run(|| |files| files.checkpoint_keys(DIAGNOSTIC_CONTROLLER_VERSION)).await
+    }
+
+    pub(crate) async fn checkpoint_at(&self, key: &str) -> Result<Option<DiagnosticCheckpoint>> {
+        self.files
+            .run(|| {
+                let key = key.to_owned();
+                move |files| files.checkpoint_at(&key)
+            })
+            .await
+    }
+
     pub async fn diagnostic_checkpoints(
         &self,
         controller_version: u32,

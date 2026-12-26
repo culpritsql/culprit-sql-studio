@@ -295,15 +295,22 @@ fn commit_revision(
     };
     let Some(revision) = revise(episode).map_err(Rejected::Rule)? else { return Ok(()) };
     *episode = revision.episode.clone();
+    commit_revisions(files, input, checkpoint, vec![revision])
+}
+
+/// `checkpoint` has the incidents as these revisions leave them.
+pub(super) fn commit_revisions(
+    files: &mut Files,
+    input: &DiagnosticInput,
+    mut checkpoint: DiagnosticCheckpoint<DiagnosticEpisode>,
+    revisions: Vec<DiagnosticRevision>,
+) -> Judged<()> {
+    let Some(first) = revisions.first() else { return Ok(()) };
     checkpoint.input = input.parent.clone();
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
-    let step_id = capture_digest(&("diagnostic-admission-analysis-v1", &revision.id, &input.parent))?;
-    let update = DiagnosticUpdate {
-        historical_episodes: vec![],
-        step_id,
-        analyzed_at: revision.analyzed_at.clone(),
-        revisions: vec![revision],
-        checkpoint,
-    };
+    let changed = revisions.iter().map(|revision| revision.id.as_str()).collect::<Vec<_>>();
+    let step_id = capture_digest(&("diagnostic-admission-analysis-v2", changed, &input.parent))?;
+    let analyzed_at = first.analyzed_at.clone();
+    let update = DiagnosticUpdate { historical_episodes: vec![], step_id, analyzed_at, revisions, checkpoint };
     files.commit_change(input, update)
 }
