@@ -2,7 +2,7 @@ use super::{
     ActivityObservation, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
     NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, actor, after_fifteen_quiet_minutes, frame_at,
-    lock_wait_actor, observe, waits::waiter,
+    from_changed_source, lock_wait_actor, observe, waits::waiter,
 };
 use crate::telemetry::{
     DiagnosticFocus, MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
@@ -37,28 +37,17 @@ fn local_frame_at(
     partition: SourcePartition,
     rows: Vec<ActivityObservation>,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    let roster = culprit_portable_roster::builtin_roster();
     let qualified = partition.is_qualified();
-    let mut frame = frame_at(minute, sequence, rows, qualified, culprit_portable_roster::engine_ids::MSSQL, 1433);
-    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.0.observation else {
-        panic!()
-    };
-    native.epoch = partition.native_epoch().map(str::to_owned);
-    native.database_writable = Some(true);
-    frame.0.partition = partition;
-    frame.1.source_scope_id = frame.0.captured_range().unwrap().scope_id;
-    for (ordinal, (reference, row)) in frame.2.iter_mut().enumerate() {
-        let exported = ExportedRecord::new_in(
-            &frame.0,
-            &frame.1.capture,
-            TelemetryRecord::from(row.clone()),
-            crate::test_support::engine(&roster, &frame.0.target.engine()),
-        )
-        .unwrap();
-        *reference =
-            DiagnosticEvidenceRef::from_export(&frame.0, &frame.1.manifest_sha256, &exported, ordinal as u32).unwrap();
-    }
-    frame
+    let frame = frame_at(minute, sequence, rows, qualified, culprit_portable_roster::engine_ids::MSSQL, 1433);
+    from_changed_source(frame, |source| {
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
+        native.epoch = partition.native_epoch().map(str::to_owned);
+        native.database_writable = Some(true);
+        source.partition = partition;
+    })
 }
 
 fn output_stage(sequence: u64) -> (DiagnosticEpisode, SourceReadFocus, CollectionDescription, ExportedRecord) {

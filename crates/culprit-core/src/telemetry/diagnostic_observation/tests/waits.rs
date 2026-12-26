@@ -2,7 +2,7 @@ use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, ActivityWait,
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, SourceObservation, actor,
-    after_fifteen_quiet_minutes, frame, frame_for, lock_wait_actor, observe, observe_again,
+    after_fifteen_quiet_minutes, frame, frame_for, from_changed_source, lock_wait_actor, observe, observe_again,
 };
 use crate::telemetry::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivitySessionContext, SessionNativeContext,
@@ -361,10 +361,10 @@ fn nobody_waits_any_more_for_a_session_that_is_gone_from_a_poll_with_everybody_w
 fn an_incident_goes_on_while_somebody_waits_on_another_node_for_a_session_that_the_poll_left_out() {
     use DiagnosticLifecycle::{Active, Resolved, Uncertain};
     let poll = |minute, rows, complete| {
-        let mut poll = frame_for(minute, rows, complete, YUGABYTE, 5433);
-        let SourceObservation::Activity { snapshot, .. } = &mut poll.0.observation else { panic!("a poll") };
-        snapshot.scope = MeasurementScope::Node;
-        poll
+        from_changed_source(frame_for(minute, rows, complete, YUGABYTE, 5433), |source| {
+            let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!("a poll") };
+            snapshot.scope = MeasurementScope::Node;
+        })
     };
     let holder = |waiters| counted(idle("51", ""), waiters, 40_000);
     let named = counted(

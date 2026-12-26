@@ -180,6 +180,25 @@ fn frame_at(
     (source, input, rows)
 }
 
+/// The same poll from another source. Its rows are named by the source, so they get their references again.
+fn from_changed_source(
+    mut frame: (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>),
+    change: impl FnOnce(&mut CollectionDescription),
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let (source, input, rows) = &mut frame;
+    change(source);
+    input.source_scope_id = source.captured_range().unwrap().scope_id;
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = crate::test_support::engine(&roster, &source.target.engine());
+    for (ordinal, (reference, row)) in rows.iter_mut().enumerate() {
+        let exported =
+            ExportedRecord::new_in(source, &input.capture, TelemetryRecord::from(row.clone()), owner).unwrap();
+        *reference =
+            DiagnosticEvidenceRef::from_export(source, &input.manifest_sha256, &exported, ordinal as u32).unwrap();
+    }
+    frame
+}
+
 fn analyze_capture(
     source: &CollectionDescription,
     parent: &DiagnosticCaptureRef,
