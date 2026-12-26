@@ -267,6 +267,12 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
     pub fn capture_manifest_sha256(&self) -> &str {
         &self.capture_manifest_sha256
     }
+    /// The same capture with another manifest, as if somebody had replaced its file. Every fixture has the same one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_another_manifest(mut self) -> Self {
+        self.capture_manifest_sha256 = culprit_model::plan::digest(self.capture_manifest_sha256.as_bytes()).into();
+        self
+    }
     pub fn source(&self) -> &D::Source {
         &self.source
     }

@@ -257,7 +257,8 @@ async fn a_text_that_only_a_capture_in_the_middle_had_stays_whatever_else_is_sti
 /// a capture that can't be right goes.
 #[tokio::test]
 async fn an_earlier_answer_outlives_the_loss_of_its_capture_and_not_what_was_wrong_in_it() {
-    let captures = [hour(1, missing(NotCollected)).await, hour(2, text()).await, hour(2, missing(NotInTime)).await];
+    let replaced = hour(2, missing(NotInTime)).await.with_another_manifest();
+    let captures = [hour(1, missing(NotCollected)).await, hour(2, text()).await, replaced];
     let [first, second, replaced] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
     let versions = versions(&[&first, &second]);
     let read = answered(&[&first, &second], &versions[1], &EarlierAnswers::default());
@@ -333,18 +334,23 @@ async fn an_answer_that_was_not_kept_is_missed_in_the_next_ones() {
 /// An incident can name a row that its capture never had. Nobody but the check of its links would notice.
 #[tokio::test]
 async fn a_link_to_a_row_that_its_capture_never_had_is_refused() {
-    let first = hour(1, text()).await;
-    let first = first.verified_original().unwrap();
-    let local = [&first];
+    let captures = [hour(1, text()).await, hour(2, text()).await];
+    let [first, second] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let local = [&first, &second];
     let explanations = IncidentExplanations::new(&local);
-    let mut episode = versions(&local).remove(0);
+    let mut episode = versions(&local).remove(1);
     let checked = |episode: &DiagnosticEpisode| {
         let links = RevisionEvidence::episode_links(episode).unwrap();
         links.into_iter().try_for_each(|link| explanations.validate_link(episode, link))
     };
     checked(&episode).unwrap();
+    // Every link to the row says the same. Two that contradict each other would be refused without the capture.
     episode.latest.row_ordinal = 100;
-    assert!(episode.latest.is_valid());
+    let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &mut episode.report else {
+        panic!("the row that it is about")
+    };
+    observation.clone_from(&episode.latest);
+    assert!(RevisionEvidence::episode_links(&episode).is_ok());
     assert_eq!(checked(&episode).unwrap_err().detail, DeliveryProblem::Integrity.error().detail);
 }
 
