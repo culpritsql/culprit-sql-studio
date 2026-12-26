@@ -149,7 +149,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         member: Some(resource.clone()),
         epoch: Some("native-tempdb-process-epoch".into()),
     };
-    let mut first = observation("81", "2:1:42", WaitResourceKind::MemoryPage, 42);
+    let mut first = observation("81", "2:1:1", WaitResourceKind::MemoryPage, 1);
     first.request.statement_identity = first.statement_identity.clone();
     first.observed_address.as_mut().unwrap().database_id = 2;
     let scope = PageTargetScope::SharedResource {
