@@ -161,7 +161,14 @@ fn short_runs(runs: u64, is_known: bool) -> Runs {
                 ScheduledCollection::QueryHistory { .. } => {
                     let batch = batches.entry(job.key.clone()).or_default();
                     *batch += 1;
-                    (4, if *batch % 6 == 0 { Outcome::More } else { Outcome::ContinueBatch(NextBatch::TopQueries) })
+                    (
+                        4,
+                        if batch.is_multiple_of(6) {
+                            Outcome::More
+                        } else {
+                            Outcome::ContinueBatch(NextBatch::TopQueries)
+                        },
+                    )
                 }
                 ScheduledCollection::Snapshot { .. } => (6, Outcome::Complete),
                 ScheduledCollection::ResourceHistory { .. } => (2, Outcome::Complete),

@@ -216,7 +216,8 @@ fn a_period_adds_up_the_rows_and_reads_of_every_statement() {
     let never_ran = measured("fourth", 0, &[]);
     assert_eq!(recorded(&[first, second, never_ran]), known);
     let other_unit = measured("fifth", 1, &[(Rows, pages, 1.0), (LogBytes, Count, 1.0)]);
-    assert_eq!((recorded(&[other_unit.clone()]).rows, recorded(&[other_unit]).log_bytes), (None, None));
+    let recorded_in_others = recorded(&[other_unit]);
+    assert_eq!((recorded_in_others.rows, recorded_in_others.log_bytes), (None, None));
 
     let writes = |name, runs, log, pages_written| {
         measured(name, runs, &[(LogBytes, Bytes, log), (TemporaryBlocksWritten, pages, pages_written)])

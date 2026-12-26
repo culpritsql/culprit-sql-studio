@@ -123,7 +123,7 @@ fn a_page_has_only_numbers_that_it_can_explain() {
     assert!(!valid(|page| page.measured.clear()));
     assert!(!valid(|page| page.left_out.get_mut(&LOCKS).unwrap().subjects = 0));
     // The rest needs a measure that was read, too.
-    assert!(!valid(|page| _ = page.left_out.insert(LedgerMeasure::Failures, page.left_out[&LOCKS].clone())));
+    assert!(!valid(|page| _ = page.left_out.insert(LedgerMeasure::Failures, page.left_out[&LOCKS])));
     let unidentified = |part| valid(|page| page.left_out.get_mut(&LOCKS).unwrap().unidentified = part);
     assert!(unidentified(0.0) && !unidentified(1.5) && !unidentified(-1.0) && !unidentified(f64::NAN));
     // The part that somebody caused needs the number that it's a part of.

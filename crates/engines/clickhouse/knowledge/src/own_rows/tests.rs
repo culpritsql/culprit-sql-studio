@@ -50,7 +50,8 @@ fn a_read_of_the_system_tables_holds_only_rows_of_its_own_node_and_tables() {
     let own = last_minute("node");
     assert_eq!(holds(&read_of(&own), &own), RowFits::Yes);
     assert_eq!(holds(&read_of(&own), &last_minute("another node")), RowFits::No);
-    let others: [(&str, fn(&mut SavedRead<Infallible>)); 3] = [
+    type Change = fn(&mut SavedRead<Infallible>);
+    let others: [(&str, Change); 3] = [
         ("a read that followed one request", |read| read.bare = false),
         ("a read of the settings", |read| read.snapshot.dataset = DatasetFields::Settings),
         ("a table that this read never asks", |read| read.snapshot.sources[0].source = "system.settings".into()),
