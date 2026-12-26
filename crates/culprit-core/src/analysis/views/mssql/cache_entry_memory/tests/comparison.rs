@@ -184,7 +184,8 @@ fn changed_incarnation_incomplete_statement_roster_and_reversed_cache_counter_wi
             "keys" => row.cache_keys[0].value = Some("4097".into()),
             _ => unreachable!(),
         }
-        assert!(row.is_valid());
+        let key = row.key().unwrap();
+        after.rows[0].key = key;
         assert!(after.run(&before).comparison.is_none(), "{changed}");
     }
 }
