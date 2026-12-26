@@ -7,7 +7,7 @@ use super::{
     blocking::{activity, idle_transaction, opened, poll_at},
 };
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::EarlierAnalyses;
+use crate::retained_synthesis::{EarlierAnalyses, EarlierAnswers};
 use crate::telemetry::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal};
 use culprit_checks::case::{CasePart, JudgedExplanation};
 use culprit_model::{
@@ -163,7 +163,7 @@ async fn an_answer_begins_with_a_later_poll_only_if_nobody_can_use_the_first_one
     }
 
     // The next version of the incident has only its last poll. It begins like the answer before it.
-    let begun_later = answered(&[&second], &episode, &Default::default());
+    let begun_later = answered(&[&second], &episode, &EarlierAnswers::default());
     let mut next = later(&episode);
     next.latest = third.reference(0).unwrap();
     for (before, expected, poll) in [(whole, (vec![], false), &first), (begun_later, (vec!["64"], true), &second)] {
@@ -173,7 +173,8 @@ async fn an_answer_begins_with_a_later_poll_only_if_nobody_can_use_the_first_one
     }
 }
 
-/// The incident is found by the hour that showed it last. Without that one it has none, and everything else stays.
+/// The incident is found by the hour that showed it last. Without that one it has none, and everything else stays: what the
+/// answer from the hour before had found out too.
 #[tokio::test]
 async fn an_incident_whose_last_hour_can_not_be_used_has_none_and_keeps_the_rest() {
     let hours = [hour(1, text()).await, hour(2, text()).await];
@@ -183,20 +184,26 @@ async fn an_incident_whose_last_hour_can_not_be_used_has_none_and_keeps_the_rest
     assert_eq!((&episode.first.capture, &episode.latest.capture), (first.capture(), last.capture()));
     let roster = culprit_portable_roster::builtin_roster();
     let (both, one) = ([&first, &last], [&first]);
-    let whole = IncidentExplanations::new(&both).explain(episode, &roster, None).unwrap();
+    let nothing = EarlierAnswers::default();
+    let before = saved(answered(&one, &versions[0], &nothing), &versions[0]);
+    let after = || EarlierAnalyses { answers: Some(&before), ..EarlierAnalyses::default() };
+    let whole = IncidentExplanations::new(&both).after(after()).explain(episode, &roster, None).unwrap();
     assert_eq!(whole.interval.as_ref().map(|hour| hour.native_id.as_str()), Some("8"));
 
     let refused = [(last.capture().clone(), DeliveryProblem::Integrity.error())].into();
-    let without = IncidentExplanations::new(&both).refusing(refused);
+    let without = IncidentExplanations::new(&both).after(after()).refusing(refused);
     let mut without = without.explain(episode, &roster, None).unwrap();
     let [reason] = without.refused.as_slice() else { panic!("{:?}", without.refused) };
     assert_eq!(without.interval, None);
     let limits = &mut without.explained.explanation.limitations;
-    let all = limits.len();
-    limits.retain(|limit| *limit != CasePart::SeenLater.missing(reason));
-    assert_eq!(limits.len() + 1, all, "it is named once");
-    let gone = IncidentExplanations::new(&one).explain(episode, &roster, None).unwrap();
-    assert!(!gone.explained.explanation.participants.entries.is_empty());
+    for part in [CasePart::Report, CasePart::SeenLater] {
+        let all = limits.len();
+        limits.retain(|limit| *limit != part.missing(reason));
+        assert_eq!(limits.len() + 1, all, "{part:?} rests on it, and is named once");
+    }
+    let gone = IncidentExplanations::new(&one).after(after()).explain(episode, &roster, None).unwrap();
+    let named = &gone.explained.explanation.participants.entries;
+    assert_eq!(named.len(), 1, "the statement that the answer from the hour before had named: {named:?}");
     assert_eq!(without.explained, gone.explained);
 }
 

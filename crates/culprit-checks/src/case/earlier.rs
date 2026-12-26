@@ -43,8 +43,8 @@ impl CaseExplanation {
 pub enum Originals {
     /// The sentences are said again from what is in there now.
     AllAreHere,
-    /// Nobody can read one of them any more, or not in this version. The earlier answer was judged from it while that was
-    /// possible, so everything that it established still holds.
+    /// Nobody can read one of them any more, or not in this version, or it came later and nobody can use it. The earlier
+    /// answer was judged from what was there then, so everything that it established still holds.
     SomeAreGone,
     /// These are here just as they were read then, and what they say can't be right. Whoever is named because of them isn't
     /// taken over. The others stay, and everything is said again from what is here.

@@ -152,7 +152,8 @@ impl<'a> IncidentExplanations<'a> {
     ///
     /// Two things can be wrong with a capture that the earlier answer had. If nobody can read it any more, what was
     /// established from it stays. If it is still the one that was read then and what it says can't be right, nothing that
-    /// rests on it is taken over.
+    /// rests on it is taken over. One that came later and can't be used says nothing against the earlier answer. That
+    /// one stays then too, because the report about the incident can rest on the later capture alone.
     fn earlier_answer(&self, episode: &DiagnosticEpisode) -> Result<Option<Earlier<'a>>> {
         let Some(answer) = self.last_answer(episode) else { return Ok(None) };
         let rests_on: Vec<_> = answer.case.captures().collect();
@@ -165,14 +166,12 @@ impl<'a> IncidentExplanations<'a> {
             match usable(self.originals.capture(&capture))? {
                 Ok(Some(_)) => linked.push(capture),
                 Ok(None) => is_gone = true,
-                // One that came later says nothing about the earlier answer.
                 Err(reason) => match had.iter().find(|read| read.capture == capture.capture) {
                     Some(read) if self.originals.holds(read) && Refusal::of(&reason).doubts_the_content() => {
                         refused.push(capture.capture);
                         why.push(reason);
                     }
-                    Some(_) => is_gone = true,
-                    None => {}
+                    Some(_) | None => is_gone = true,
                 },
             }
         }
