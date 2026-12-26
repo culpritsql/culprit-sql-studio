@@ -12,6 +12,7 @@ use std::sync::Mutex;
 struct Told {
     unusable: Mutex<Vec<&'static str>>,
     gaps: Mutex<Vec<MonitoringGap>>,
+    outages: Mutex<Vec<Option<Option<String>>>>,
 }
 impl ServiceReporter for Told {
     fn evidence_unusable(&self, evidence: &UnusableEvidence) -> Result<()> {
@@ -30,6 +31,35 @@ impl ServiceReporter for Told {
     }
     fn source_notice(&self, _: &SourceNotice) -> Result<()> {
         Ok(())
+    }
+    fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
+        self.outages.lock().unwrap().push(outage.map(|outage| outage.sign_in));
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_archive_that_lets_nobody_in_any_more_is_told_at_once_and_the_same_outage_every_ten_minutes() {
+    let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
+    let told = Told::default();
+    let observed = ObservedReporter { health: &health, delegate: &told };
+    let mut notice = ArchiveNotice::default();
+    let refused = Some(Some("no token".to_owned()));
+    for (after, now, tells) in [
+        (0, None, false),
+        (5, Some(None), true),
+        (5, Some(None), false),
+        (5, refused.clone(), true),
+        (5, Some(Some("another text of the same refusal".into())), false),
+        (600, refused.clone(), true),
+        (5, Some(None), true),
+        (5, None, true),
+        (5, None, false),
+    ] {
+        tokio::time::advance(Duration::from_secs(after)).await;
+        let outage = now.clone().map(|sign_in| ArchiveOutage { lasted: Duration::ZERO, awaited: None, sign_in });
+        notice.update(&observed, outage).unwrap();
+        assert_eq!(told.outages.lock().unwrap().drain(..).collect::<Vec<_>>(), Vec::from_iter(tells.then_some(now)));
     }
 }
 

@@ -23,22 +23,24 @@ use tokio_util::sync::CancellationToken;
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const REMINDER: Duration = Duration::from_secs(600);
 
-/// Tells the operator when the archive stops answering, once more every ten minutes, and when it answers.
+/// Tells the operator when the archive stops answering, once more every ten minutes, and when it answers. Whether it
+/// is silent or lets nobody in calls for different help, so a change between the two is told at once.
 #[derive(Default)]
 pub(super) struct ArchiveNotice {
-    told: Option<tokio::time::Instant>,
+    told: Option<(tokio::time::Instant, bool)>,
 }
 impl ArchiveNotice {
     pub fn update(&mut self, observed: &ObservedReporter<'_>, outage: Option<ArchiveOutage>) -> Result<()> {
         observed.health.archive(outage.as_ref())?;
-        let known = match self.told {
-            Some(at) => outage.is_some() && at.elapsed() < REMINDER,
+        let is_refused = outage.as_ref().map(|outage| outage.sign_in.is_some());
+        let is_known = match self.told {
+            Some((at, told)) => is_refused == Some(told) && at.elapsed() < REMINDER,
             None => outage.is_none(),
         };
-        if known {
+        if is_known {
             return Ok(());
         }
-        self.told = outage.is_some().then(tokio::time::Instant::now);
+        self.told = is_refused.map(|refused| (tokio::time::Instant::now(), refused));
         observed.delegate.archive(outage)
     }
 }

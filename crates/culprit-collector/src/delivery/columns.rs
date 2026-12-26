@@ -3,6 +3,7 @@
 //! are given up for good.
 use super::driver::DeliveryPolicy;
 use super::operation::retry_delay_ms;
+use super::recovery::unreachable;
 use super::sink::TelemetrySink;
 use super::worker::Report;
 use culprit_evidence::{
@@ -33,7 +34,7 @@ impl Obstacles {
     pub fn unverified_columns(&self) -> Option<String> {
         self.known().unverified.clone()
     }
-    /// Why the last sign-in to the warehouse failed, until the warehouse answers.
+    /// Why the warehouse let nobody in, until it answers or fails in another way.
     pub fn sign_in(&self) -> Option<String> {
         self.known().sign_in.clone()
     }
@@ -49,8 +50,11 @@ impl Obstacles {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
     fn failed(&self, error: &Error) {
-        if SignIn::of(error) == Some(SignIn::Warehouse) {
-            self.known().sign_in = Some(error.message.clone());
+        match SignIn::of(error) {
+            Some(SignIn::Warehouse) => self.known().sign_in = Some(error.message.clone()),
+            // Whoever is no longer refused has got in. What is wrong now is something else.
+            None if unreachable(error) => self.known().sign_in = None,
+            Some(SignIn::Archive) | None => {}
         }
     }
     /// The question about the columns got no answer. What was missing before still is, and a failed sign-in says it all.
@@ -153,4 +157,21 @@ fn columns_missing(missing: &[String]) -> Error {
     let error = Error::new(ErrorCode::QueryFailed, message)
         .with_detail(culprit_model::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema));
     locate_error!(error, "delivery.warehouse.columns_exist")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_sign_in_is_named_only_while_it_is_what_is_wrong() {
+        let obstacles = Obstacles::default();
+        obstacles.failed(&SignIn::Warehouse.failed(Error::internal("no token")));
+        for other in [SignIn::Archive.failed(Error::internal("no key")), DeliveryProblem::Integrity.error()] {
+            obstacles.failed(&other);
+            assert_eq!(obstacles.sign_in().as_deref(), Some("no token"), "that says nothing about the warehouse");
+        }
+        obstacles.failed(&DeliveryProblem::Transport.error());
+        assert_eq!(obstacles.sign_in(), None);
+    }
 }
