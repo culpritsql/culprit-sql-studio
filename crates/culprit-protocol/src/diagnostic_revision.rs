@@ -266,10 +266,9 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             if before == &next {
                 return Ok(None);
             }
-            let number =
-                before.history().revision.checked_next().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
-            next.history_mut().revision = number;
-            next.history_mut().told = before.history().told_after(next.history(), investigation.as_deref());
+            if !next.history_mut().come_after(before.history(), investigation.as_deref()) {
+                return Err(culprit_model::locate_error!(invalid_page()));
+            }
         }
         let mut walk = RevisionEvidence::default();
         walk.visit_episode(&next, investigation.as_deref())

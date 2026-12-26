@@ -154,6 +154,7 @@ impl NativeSynthesis {
             .await?;
             let (primary, output) = match turn {
                 SynthesisTurn::Committed { primary, output, queue_retired: true, .. } => (primary, output),
+                SynthesisTurn::NothingNew { .. } => continue,
                 SynthesisTurn::Idle => {
                     let backlog =
                         case::admitted(cancellation, outbox.delivery().synthesis_backlog(archive.operation(), ()))

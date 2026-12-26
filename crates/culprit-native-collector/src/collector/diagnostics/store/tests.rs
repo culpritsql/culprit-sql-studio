@@ -151,6 +151,11 @@ fn start(input: &DiagnosticInput) -> DiagnosticUpdate {
     .unwrap();
     update(input, vec![episode], "initial")
 }
+/// This state of an incident as the step after `before`.
+fn after(before: &DiagnosticEpisode, mut next: DiagnosticEpisode) -> DiagnosticEpisode {
+    assert!(next.come_after(before, None::<&DiagnosticInvestigationEvent>));
+    next
+}
 fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str) -> DiagnosticUpdate {
     let at = culprit_model::UtcInstant::parse("2026-11-14T08:03:00Z").unwrap();
     let revisions = episodes
@@ -349,11 +354,11 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
     };
     assert!(files.commit_diagnostics(partial.clone(), forged.clone()).is_err());
     assert!(files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_some());
-    let mut resolved = partial.checkpoint.as_ref().unwrap().episodes[0].clone();
-    resolved.revision = "2".parse().unwrap();
+    let open = partial.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let mut resolved = open.clone();
     resolved.lifecycle = DiagnosticLifecycle::Resolved;
     resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: partial.parent.clone() });
-    forged = update(&partial, vec![resolved], "false-recovery");
+    forged = update(&partial, vec![after(&open, resolved)], "false-recovery");
     assert!(files.commit_diagnostics(partial, forged).is_err(), "unknown native visibility cannot prove resolution");
 }
 #[test]
@@ -611,20 +616,20 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
     files.commit_diagnostics(input.clone(), start(&input)).unwrap();
     let empty = baseline(&mut files, vec![], true, 10);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
-    let mut episode = input.checkpoint.as_ref().unwrap().episodes[0].clone();
-    let last_seen = episode.last_seen_at.clone();
-    episode.revision = "2".parse().unwrap();
+    let open = input.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let (mut episode, last_seen) = (open.clone(), open.last_seen_at.clone());
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
-    files.commit_diagnostics(input.clone(), update(&input, vec![episode], "resolved-pending")).unwrap();
+    files.commit_diagnostics(input.clone(), update(&input, vec![after(&open, episode)], "resolved-pending")).unwrap();
     let input = files.diagnostic_input(&empty.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let mut episode = input.checkpoint.as_ref().unwrap().episodes[0].clone();
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     assert_eq!(episode.last_seen_at, last_seen);
-    episode.revision = "3".parse().unwrap();
+    let before = episode.clone();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    let episode = after(&before, episode);
     let closed = files.commit_diagnostics(input.clone(), update(&input, vec![episode], "no-more-evidence")).unwrap();
     // With no row or current episode left, the revision must still protect the inventory
     // that proved the request absent until this particular result has been archived.
@@ -814,10 +819,11 @@ fn a_complete_inventory_cannot_resolve_a_present_actor_whose_required_measuremen
     unknown.blocking_status = ActivityBlockingStatus::Unknown;
     baseline(&mut files, vec![unknown], true, 10);
     let current = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
-    let mut episode = current.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let open = current.checkpoint.as_ref().unwrap().episodes[0].clone();
+    let mut episode = open.clone();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: current.parent.clone() });
-    episode.revision = "2".parse().unwrap();
+    let episode = after(&open, episode);
     assert!(
         files.commit_diagnostics(current.clone(), update(&current, vec![episode], "false-present-recovery")).is_err()
     );

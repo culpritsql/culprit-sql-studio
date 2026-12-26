@@ -225,6 +225,20 @@ mod tests {
     }
 
     #[test]
+    fn a_capture_that_says_nothing_new_is_counted_and_is_no_analysis() {
+        let health = initialized();
+        health.synthesis_registered().unwrap();
+        health.synthesis_backlog(&empty()).unwrap();
+        for _ in 0..2 {
+            health.synthesis(&SynthesisTurn::NothingNew { primary: fixture_reference() }).unwrap();
+        }
+        assert_eq!(reasons(&health), (true, vec![]));
+        let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(body.contains("culprit_collector_synthesis_captures_without_news_total 2"));
+        assert!(body.contains("culprit_collector_synthesis_completed_analyses_total 0"));
+    }
+
+    #[test]
     fn only_settings_that_do_not_match_make_a_deferred_analysis_unready() {
         let health = initialized();
         health.synthesis_registered().unwrap();

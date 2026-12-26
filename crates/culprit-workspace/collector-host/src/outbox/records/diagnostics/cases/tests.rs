@@ -7,6 +7,8 @@ use crate::outbox::{
 
 const VERSION: u32 = 7;
 const DATABASE: &str = "orders";
+/// The capture of an analysis.
+const OUTPUT: &str = "analysis";
 
 type Journal = CaptureJournal<FixtureCaptures>;
 
@@ -23,31 +25,47 @@ fn revision(number: u64) -> EpisodeRevision {
     (1..number).fold(EpisodeRevision::FIRST, |revision, _| revision.checked_next().unwrap())
 }
 
-/// One step of a database: `open` go on, and `over` has ended with this step.
+/// One step of a database that says something new: `open` go on, and `over` has ended with this step.
 fn step(journal: &mut Journal, hour: i64, number: u64, open: &[&str], over: Option<&str>) {
+    step_in(journal, &format!("step {number}"), hour, number, open, over);
+}
+
+/// The capture of a step in which the last news are those of revision `news`.
+fn step_in(journal: &mut Journal, capture: &str, hour: i64, news: u64, open: &[&str], over: Option<&str>) {
     let ids: Vec<_> = open.iter().map(|name| id(name)).collect();
     let ended = over.map(|name| (id(name), format!("{name}, as it ended")));
-    let mut steps: Vec<_> = ids
-        .iter()
-        .map(|incident| CaseStep { incident, revision: revision(number), over: None, server: None })
-        .collect();
+    let mut steps: Vec<_> =
+        ids.iter().map(|incident| CaseStep { incident, news: revision(news), over: None, server: None }).collect();
     steps.extend(ended.iter().map(|(incident, episode)| CaseStep {
         incident,
-        revision: revision(number),
+        news: revision(news),
         over: Some(episode),
         server: None,
     }));
     let open = ids.iter().map(String::as_str).collect();
-    journal.with_tx(|tx| follow_cases(tx, DATABASE, &open, &steps, &at(hour))).unwrap();
+    journal.with_tx(|tx| follow_cases(tx, DATABASE, capture, &open, &steps, &at(hour))).unwrap();
 }
 
 fn answered(journal: &mut Journal, incident: &str, number: u64) {
     let (episode_id, answer) = (&*id(incident), &*encode(&incident).unwrap());
-    journal
-        .with_tx(|tx| {
-            answers::save(tx, &SavedAnswer { episode_id, revision: number, saved_at: 0, is_open: true, answer })
-        })
-        .unwrap();
+    let saved = SavedAnswer { episode_id, revision: number, saved_at: 0, is_open: true, answer, output: OUTPUT };
+    journal.with_tx(|tx| answers::save(tx, &saved)).unwrap();
+}
+
+/// The analysis of this capture is still to be done.
+fn waits_for_analysis(journal: &mut Journal, capture: &str) {
+    let job = "INSERT INTO synthesis_jobs VALUES(?1,'policy','{}',NULL,'2030-05-06T00:00:00Z')";
+    journal.with_tx(|tx| tx.db().execute(job, [capture]).map(drop).map_err(failed_here!())).unwrap();
+}
+
+/// The queue is done with this capture, whatever came of it.
+fn is_analyzed(journal: &mut Journal, capture: &str) {
+    let done = "DELETE FROM synthesis_jobs WHERE primary_id=?1";
+    journal.with_tx(|tx| tx.db().execute(done, [capture]).map(drop).map_err(failed_here!())).unwrap();
+}
+
+fn owed(journal: &Journal, incident: &str, capture: &str) -> bool {
+    journal.with_conn(|conn| is_owed(conn, &id(incident), capture)).unwrap()
 }
 
 /// A read of the history whose own diagnosis is done.
@@ -189,6 +207,48 @@ fn only_the_answer_about_the_last_revision_is_compared() {
     assert_eq!(waiting(&journal), [("wait".to_owned(), None)]);
 }
 
+/// Such a step isn't analyzed. The answer before it still says all that anybody knows.
+#[test]
+fn a_step_that_says_nothing_new_leaves_its_incident_to_the_next_read() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    step(&mut journal, 0, 1, &["wait"], None);
+    answered(&mut journal, "wait", 1);
+    step_in(&mut journal, "silent", 1, 1, &["wait"], None);
+    read(&mut journal, "first", 1);
+    assert_eq!(waiting(&journal), [("wait".to_owned(), None)]);
+}
+
+#[test]
+fn a_step_that_says_nothing_new_goes_out_only_if_the_last_news_reach_nobody() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    assert!(owed(&journal, "wait", "silent"), "nobody knows of it, so nobody knows what was told");
+    step(&mut journal, 0, 1, &["wait"], None);
+    waits_for_analysis(&mut journal, "step 1");
+    step_in(&mut journal, "silent", 1, 1, &["wait"], None);
+    assert!(!owed(&journal, "wait", "silent"), "the news are still to come");
+    assert!(owed(&journal, "wait", "step 1"), "they are in this one");
+
+    is_analyzed(&mut journal, "step 1");
+    assert!(owed(&journal, "wait", "silent"), "their analysis failed");
+    answered(&mut journal, "wait", 1);
+    assert!(!owed(&journal, "wait", "silent"));
+    let answer_only = |tx: &CaptureTx<'_>| answers::make_room(tx, answers::charged_bytes(tx)? - 1);
+    journal.with_tx(answer_only).unwrap();
+    assert!(!owed(&journal, "wait", "silent"), "whoever read it still has it");
+
+    journal.with_tx(|tx| answers::output_is_lost(tx, "another analysis")).unwrap();
+    assert!(!owed(&journal, "wait", "silent"));
+    journal.with_tx(|tx| answers::output_is_lost(tx, OUTPUT)).unwrap();
+    assert!(owed(&journal, "wait", "silent"), "no reader ever got it");
+
+    answered(&mut journal, "wait", 2);
+    assert!(!owed(&journal, "wait", "silent"), "a later step says the same and more");
+    step(&mut journal, 2, 3, &["wait"], None);
+    assert!(owed(&journal, "wait", "later"));
+}
+
 #[test]
 fn an_incident_whose_answer_had_to_make_room_isnt_compared() {
     let root = tempfile::tempdir().unwrap();
@@ -251,9 +311,9 @@ fn an_incident_of_another_database_stays() {
     step(&mut journal, 0, 1, &["wait"], None);
     answered(&mut journal, "wait", 1);
     let other = id("elsewhere");
-    let steps = [CaseStep::<String> { incident: &other, revision: EpisodeRevision::FIRST, over: None, server: None }];
+    let steps = [CaseStep::<String> { incident: &other, news: EpisodeRevision::FIRST, over: None, server: None }];
     let open = BTreeSet::from([other.as_str()]);
-    journal.with_tx(|tx| follow_cases(tx, "archive", &open, &steps, &at(1))).unwrap();
+    journal.with_tx(|tx| follow_cases(tx, "archive", "elsewhere", &open, &steps, &at(1))).unwrap();
     read(&mut journal, "first", 1);
     assert_eq!(waiting(&journal), [("wait".to_owned(), None)]);
 }
@@ -264,8 +324,8 @@ fn a_very_large_incident_isnt_kept_after_its_end() {
     let mut journal = journal(root.path(), 1 << 30);
     step(&mut journal, 0, 1, &["wait"], None);
     let (incident, episode) = (id("wait"), "x".repeat(MAX_EPISODE_BYTES + 1));
-    let steps = [CaseStep { incident: &incident, revision: revision(2), over: Some(&episode), server: None }];
-    journal.with_tx(|tx| follow_cases(tx, DATABASE, &BTreeSet::new(), &steps, &at(1))).unwrap();
+    let steps = [CaseStep { incident: &incident, news: revision(2), over: Some(&episode), server: None }];
+    journal.with_tx(|tx| follow_cases(tx, DATABASE, "step 2", &BTreeSet::new(), &steps, &at(1))).unwrap();
     assert_eq!(ended(&journal, "wait"), None);
 }
 
@@ -279,8 +339,8 @@ fn incidents_that_are_over_go_first_when_there_are_too_many() {
         for number in 0..MAX_CASES - 2 {
             tx.db()
                 .execute(
-                    "INSERT INTO diagnostic_cases(incident,controller_key,changed_at,revision,episode)
-                     VALUES(?1,?2,?3,1,'\"end\"')",
+                    "INSERT INTO diagnostic_cases(incident,controller_key,changed_at,revision,episode,news_in)
+                     VALUES(?1,?2,?3,1,'\"end\"','filler')",
                     params![format!("filler {number}"), DATABASE, millis(&at(4))],
                 )
                 .map_err(failed_here!())?;
@@ -306,15 +366,15 @@ fn the_newest_answers_of_a_database_or_of_its_server_are_found_by_their_time() {
     let answer = |journal: &mut Journal, incident: &str, hour: i64| {
         let (episode_id, answer) = (&*id(incident), &*encode(&incident).unwrap());
         let saved_at = at(hour).datetime().timestamp();
-        let saved = SavedAnswer { episode_id, revision: 1, saved_at, is_open: true, answer };
+        let saved = SavedAnswer { episode_id, revision: 1, saved_at, is_open: true, answer, output: OUTPUT };
         journal.with_tx(|tx| answers::save(tx, &saved)).unwrap();
     };
     let on = |journal: &mut Journal, key: &str, incident: &str, server: &str| {
         let incident = id(incident);
-        let (revision, server) = (EpisodeRevision::FIRST, Some(server.to_owned()));
-        let steps = [CaseStep::<String> { incident: &incident, revision, over: None, server }];
+        let (news, server) = (EpisodeRevision::FIRST, Some(server.to_owned()));
+        let steps = [CaseStep::<String> { incident: &incident, news, over: None, server }];
         let open = BTreeSet::from([incident.as_str()]);
-        journal.with_tx(|tx| follow_cases(tx, key, &open, &steps, &at(0))).unwrap();
+        journal.with_tx(|tx| follow_cases(tx, key, "step 1", &open, &steps, &at(0))).unwrap();
     };
     on(&mut journal, "archive", "in the archive", "one server");
     on(&mut journal, "billing", "in billing", "another server");

@@ -2691,7 +2691,8 @@ After the native source has settled and its capture is sealed, the same source-i
 for fleet collection, the standalone monitor and offline recovery. It references original rows by capture, manifest,
 stream and ordinal instead of copying native evidence into an inline incident stream. Episode lifecycle
 (`active`, `uncertain`, `resolved`, `no-longer-observed`, `not-followed`, `happened`) is independent of analysis status (`pending`,
-`deferred`, `collecting`, `partial`, `analyzed`, `unresolved`). Recovery closes an open question about the request itself, because it can't be read any more. Questions about
+`deferred`, `collecting`, `partial`, `analyzed`, `unresolved`). The first three mean that the question has no answer yet. A
+reader isn't told when it starts to run, so `pending` can stay while it runs. Recovery closes an open question about the request itself, because it can't be read any more. Questions about
 recorded work can stay pending. Failed or partial absence cannot clear
 an episode. Absence-based recovery requires the matching native source, epoch, population and measurement scope;
 an old epoch is not declared healthy when a different source generation is observed.
@@ -3428,6 +3429,11 @@ What an earlier answer established stays when nobody can read the original any m
 or because this version doesn't know its form. It was judged while the original could be read. It's different if the
 original is still the one that was read then, and what it says can't be right. Then the new answer takes over nobody who is
 named because of it, and says everything else again from what is still there.
+
+The journal and the archive keep every step of an incident. A step is analyzed only if it says something that a reader
+doesn't know yet. For example, a question that is tried again while the server is still too busy says nothing new. The event
+`synthesis-without-news` names such a step, and `culprit_collector_synthesis_captures_without_news_total` counts them.
+The first step and the end of an incident are always analyzed. So is a step after one whose analysis failed or was lost.
 
 The log names the incident and each broken rule in `refused`, and
 `culprit_collector_synthesis_incidents_without_a_part_total` counts the incidents. If the analysis of a whole sample

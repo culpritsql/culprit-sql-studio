@@ -90,7 +90,8 @@ pub fn forget_ended_before(tx: &CaptureTx<'_>, saved_at: i64) -> Result<()> {
 pub fn make_room(tx: &CaptureTx<'_>, bytes: u64) -> Result<()> {
     while charged_bytes(tx)? > bytes {
         let query = format!(
-            "UPDATE incident_answers SET answer=NULL,bytes=length(episode_id)+coalesce(length(output),0)+{ROW_BYTES} WHERE episode_id=
+            "UPDATE incident_answers SET answer=NULL,bytes=length(episode_id)+coalesce(length(output),0)+{ROW_BYTES}
+             WHERE episode_id=
              (SELECT episode_id FROM incident_answers WHERE answer IS NOT NULL ORDER BY is_open,saved_at,episode_id LIMIT 1)"
         );
         if tx.db().execute(&query, []).map_err(failed_here!())? > 0 {

@@ -200,7 +200,7 @@ fn raw_revision(
     mut next: DiagnosticEpisode,
     investigation: Option<DiagnosticInvestigationEvent>,
 ) -> DiagnosticRevision {
-    next.revision = before.revision.checked_next().unwrap();
+    assert!(next.come_after(before, investigation.as_ref()));
     let mut inputs = vec![next.latest.clone()];
     if let Some(event) = &investigation
         && !inputs.contains(event.intent.focus.parent())

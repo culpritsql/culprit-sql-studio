@@ -160,12 +160,12 @@ async fn the_original_of_an_incident_stays_until_its_last_revision_is_analyzed()
     let mut fixture = fixture.restarted().await;
     fixture.expect_analysis();
     let (input, cleared) = fixture.native(vec![], 1).await;
-    episode.revision = episode.revision.checked_next().unwrap();
+    let open = episode.clone();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.parent.clone() });
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::NativeContextGone);
-    let ending = update(&input, vec![episode], "ended");
+    let ending = update(&input, vec![after(&open, episode)], "ended");
     assert!(ending.checkpoint.episodes.is_empty());
     let ended = fixture.derive(input, ending, true).await;
     fixture.analysis_ended(&cleared);
@@ -505,9 +505,10 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     fixture.needs_room();
     assert!(fixture.files.evict(&native).unwrap());
     let (empty, empty_native) = fixture.native(vec![], 10).await;
+    let open = episode.clone();
     episode.lifecycle = DiagnosticLifecycle::Resolved;
-    episode.revision = "2".parse().unwrap();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.parent.clone() });
+    let mut episode = after(&open, episode);
     fixture.derive(empty.clone(), update(&empty, vec![episode.clone()], "recovered-deferred"), true).await;
     fixture.needs_room();
     assert!(fixture.files.evict(&empty_native).unwrap());
@@ -536,8 +537,9 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     assert!(current_charge > 0);
     let current =
         fixture.files.diagnostic_input(&empty.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    let over = episode.clone();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
-    episode.revision = "3".parse().unwrap();
+    let episode = after(&over, episode);
     let terminal = fixture.derive(current.clone(), update(&current, vec![episode], "terminal"), false).await;
     assert!(
         fixture.files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).is_ok(),

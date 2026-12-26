@@ -48,8 +48,9 @@ pub struct WaitingCase<A, E> {
     pub over: Option<E>,
 }
 
-/// Belongs to the transaction that replaces the checkpoint. `capture` has these steps. `open` are the incidents that the new one has. One that left
-/// it without an end can't be continued, so nothing is kept of it. Neither is it of one that is too large.
+/// Belongs to the transaction that replaces the checkpoint. `capture` has these steps. `open` are the incidents that the
+/// new one has. One that left it without an end can't be continued, so nothing is kept of it. Neither is it of one that is
+/// too large.
 pub fn follow_cases<E: serde::Serialize>(
     tx: &CaptureTx<'_>,
     controller_key: &str,

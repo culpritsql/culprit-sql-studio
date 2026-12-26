@@ -3,7 +3,10 @@ use super::*;
 use crate::{
     ActivityPopulation, DiagnosticAnalysisStatus as Status, DiagnosticRecoveryProof, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue as Issue,
-    diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, Miss, NotFollowed, TransitionViolation},
+    diagnostic_revision::{
+        DiagnosticInvestigationEvent, DiagnosticRevision, EpisodeHistory, HistoryOf, Miss, NotFollowed,
+        TransitionViolation,
+    },
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use DiagnosticLifecycle::{Active, Happened, NoLongerObserved, Resolved, Uncertain};
@@ -81,8 +84,8 @@ fn an_incident_that_nobody_observed_never_goes_on() {
     let ended = unobserved(&before);
     let next = |change: &dyn Fn(&mut HistoryOf<Episode>), from: &HistoryOf<Episode>| {
         let mut next = from.clone();
-        next.revision = from.revision.checked_next().unwrap();
         change(&mut next);
+        assert!(next.come_after(from, None::<&DiagnosticInvestigationEvent<episode::Intent>>));
         let revision = DiagnosticRevision {
             id: String::new(),
             controller_version: 1,

@@ -467,6 +467,9 @@ impl ServiceReporter for Reporter<'_> {
                     Ok(())
                 }
             }
+            SynthesisTurn::NothingNew { primary } if self.out.format() == Format::Json => {
+                self.out.event(serde_json::json!({"kind": "synthesis-without-news", "primary": primary}))
+            }
             _ => Ok(()),
         }
     }

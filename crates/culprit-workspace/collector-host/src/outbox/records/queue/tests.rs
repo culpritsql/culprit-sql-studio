@@ -134,6 +134,21 @@ fn rules_that_come_back_dont_make_again_what_they_had_written_before_the_queue_k
     assert_eq!(queue.waiting(), [(id(2), one, None)], "one that was only begun is still to be made");
 }
 
+/// It's done with it like with any other capture, although no analysis came of it.
+#[test]
+fn a_capture_that_says_nothing_new_neither_waits_nor_failed_and_isnt_enrolled_again() {
+    let mut queue = Queue::new();
+    queue.installs("one");
+    queue.enrolls(1, "one");
+    let silent = job(1, "one");
+    queue.write(|tx| nothing_new(tx, &silent));
+    queue.enrolls(1, "one");
+    assert!(queue.waiting().is_empty());
+    assert_eq!(queue.held(&job_owner(&id(1))), [""; 0], "it may leave the queue");
+    let backlog = queue.write(|tx| backlog(tx, 1, &|| Ok(())));
+    assert_eq!((backlog.pending, backlog.failed), (0, 0));
+}
+
 /// The numbers of failures are about the rules of today, and each capture counts once, whoever analysed it before.
 #[test]
 fn the_backlog_counts_each_capture_once_however_many_rules_have_failed_at_it() {

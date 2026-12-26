@@ -46,7 +46,7 @@ pub(super) fn in_turn(captures: impl IntoIterator<Item = Saved>) -> Vec<Saved> {
     captures.into_iter().enumerate().map(one_minute_later).collect()
 }
 
-/// One report for each capture, in their order.
+/// One report for each capture that says something new, in their order.
 pub(super) async fn reports(captures: impl IntoIterator<Item = Saved>) -> Vec<DerivedDiagnosis> {
     let reports = Arc::new(Mutex::new(Vec::new()));
     let checks = super::operational_tests::policy();
@@ -64,6 +64,7 @@ pub(super) async fn reports(captures: impl IntoIterator<Item = Saved>) -> Vec<De
         let turn = outbox.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap();
         match turn {
             SynthesisTurn::Committed { queue_retired, .. } => assert!(queue_retired),
+            SynthesisTurn::NothingNew { .. } => {}
             SynthesisTurn::Idle => break,
             other => panic!("{other:?}"),
         }

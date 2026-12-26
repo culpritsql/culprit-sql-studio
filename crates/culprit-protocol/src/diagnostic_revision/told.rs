@@ -76,6 +76,18 @@ where
     Focus: ReadFocus<Answer>,
     Answer: PartialEq,
 {
+    /// Makes this state the next revision after `before`, with what a reader has by then. False after the last number.
+    pub fn come_after<Intent: FocusIntent>(
+        &mut self,
+        before: &Self,
+        event: Option<&DiagnosticInvestigationEvent<Intent>>,
+    ) -> bool {
+        let Some(revision) = before.revision.checked_next() else { return false };
+        self.revision = revision;
+        self.told = before.told_after(self, event);
+        true
+    }
+
     /// What a reader has after the step from this state to the next one.
     pub(super) fn told_after<Intent: FocusIntent>(
         &self,

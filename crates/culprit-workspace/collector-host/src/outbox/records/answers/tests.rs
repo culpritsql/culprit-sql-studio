@@ -7,7 +7,7 @@ use crate::outbox::{
 type Journal = CaptureJournal<FixtureCaptures>;
 
 fn saved<'a>(episode_id: &'a str, revision: u64, saved_at: i64, answer: &'a str) -> SavedAnswer<'a> {
-    SavedAnswer { episode_id, revision, saved_at, is_open: false, answer }
+    SavedAnswer { episode_id, revision, saved_at, is_open: false, answer, output: "analysis" }
 }
 
 fn open<'a>(episode_id: &'a str, saved_at: i64, answer: &'a str) -> SavedAnswer<'a> {

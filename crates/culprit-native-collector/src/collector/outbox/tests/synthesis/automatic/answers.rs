@@ -225,7 +225,7 @@ async fn a_day_of_others(outbox: &Outbox, like: &DerivedIncident) {
                 for hour in 0..A_DAY {
                     let at = format!("2020-01-0{}T{:02}:30:00Z", 1 + (7 + hour) / 24, (7 + hour) % 24);
                     let of_this_hour: Vec<_> = (0..AN_HOUR).map(|n| other(&large, hour, n)).collect();
-                    files.journal.with_tx(|tx| answers::save(tx, &of_this_hour, &at, &limits))?;
+                    files.journal.with_tx(|tx| answers::save(tx, &of_this_hour, "analysis", &at, &limits))?;
                 }
                 Ok(())
             }
