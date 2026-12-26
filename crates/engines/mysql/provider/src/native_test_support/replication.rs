@@ -139,7 +139,7 @@ pub async fn witnessed_show(
         let context = metadata::read(&mut reader, connector.target()).await;
         match context {
             Ok(context) => {
-                assert!(!context.process_wide && !context.database_wide, "minimal monitored scope");
+                assert!(!context.process_wide, "minimal monitored scope");
                 let mut observed = ShowRows { reader: &mut reader, native: vec![] };
                 let rows =
                     replication::read(&mut observed, context.connection.flavor, &context.connection.version).await;

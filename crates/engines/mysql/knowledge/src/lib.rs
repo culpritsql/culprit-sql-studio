@@ -25,6 +25,7 @@ pub mod digest_history;
 pub mod facts;
 pub mod frozen_capture;
 pub mod galera;
+pub mod grants;
 pub mod group_replication;
 pub mod histograms;
 pub mod index_advice;

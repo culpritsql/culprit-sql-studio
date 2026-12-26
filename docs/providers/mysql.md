@@ -47,9 +47,12 @@ GRANT SELECT ON mysql.innodb_index_stats TO 'culprit_reader'@'%';
 
 -- Optional: the triggers and the scheduled events of the schema
 GRANT TRIGGER, EVENT ON `shop`.* TO 'culprit_reader'@'%';
+
+-- Optional, MySQL 8.0.20 and later: the procedures and functions of the schema
+GRANT SHOW_ROUTINE ON *.* TO 'culprit_reader'@'%';
 ```
 
-`SELECT` on a schema doesn't show its triggers and events: the server leaves them out without an error. It has no right that only shows them. `TRIGGER` and `EVENT` also let the login create and drop them, which Culprit never does. Leave out these two if nobody may have that right.
+`SELECT` on a schema doesn't show its triggers, events and procedures: the server leaves them out without an error. Culprit asks for the login's rights once for each connection. If one is missing, the report says that the list can be incomplete and names the right. Only `SHOW_ROUTINE` does nothing but show. `TRIGGER` and `EVENT` also let the login create and drop triggers and events, which Culprit never does. Leave out these two if nobody may have that right. MySQL 5.7 shows its procedures to a login with `SELECT` on `mysql.proc`.
 
 To recover full SQL samples on older setups where digest sample columns are absent or empty, ensure statement-history consumers are enabled:
 

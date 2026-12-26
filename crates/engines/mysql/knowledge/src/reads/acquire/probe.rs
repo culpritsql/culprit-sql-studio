@@ -121,6 +121,7 @@ pub fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
         userstat: (flavor == Flavor::Mariadb).then_some(false),
         read_only: Ok(false),
         unread: Vec::new(),
+        grants: Default::default(),
     }
 }
 

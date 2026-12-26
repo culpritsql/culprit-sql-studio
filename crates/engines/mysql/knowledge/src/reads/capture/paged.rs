@@ -2,6 +2,7 @@
 use super::{profile::CaptureHost, recipes::rights};
 use crate::{
     digest_history::DigestList,
+    grants::Grants,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
         Flavor,
@@ -11,7 +12,7 @@ use crate::{
     },
 };
 use culprit_check_kit::statement_changes::listed_within;
-use culprit_model::{ErrorCode, Result, error::DeclaredRight};
+use culprit_model::{ErrorCode, Result, coverage::HiddenRows, error::DeclaredRight};
 use culprit_protocol::{
     CollectionBudget, SnapshotScope,
     list_parts::{ListLimits, SlowStatement},
@@ -212,6 +213,9 @@ impl Recipe {
             Self::Settings => rights::OPEN,
             Self::Statements | Self::Definitions => rights::INSTRUMENTS,
             Self::Replication => rights::REPLICATION,
+            Self::Catalog(native::catalog::Kind::Triggers) => rights::TRIGGERS,
+            Self::Catalog(native::catalog::Kind::Objects) => rights::ROUTINES,
+            Self::Catalog(native::catalog::Kind::ForeignKeys) => rights::FOREIGN_KEYS,
             Self::Catalog(_) => rights::TABLES,
         }
     }
@@ -227,10 +231,6 @@ impl Recipe {
         matches!(self, Self::Catalog(_) | Self::Operational(_))
     }
 
-    fn complete_scope(self, meta: &Metadata) -> bool {
-        !matches!(self, Self::Catalog(_)) || meta.database_wide
-    }
-
     /// MySQL has kept column histograms since 8.0. A read that asks for them reads the other sources without them.
     fn exists_on(self, flavor: Flavor, version: &str) -> bool {
         !matches!(self, Self::Catalog(native::catalog::Kind::Histograms))
@@ -238,7 +238,7 @@ impl Recipe {
             || culprit_model::version_at_least(version, [8, 0, 0])
     }
 
-    fn scope(self, meta: &Metadata) -> SnapshotScope {
+    fn scope(self, meta: &Metadata, grants: &Grants) -> SnapshotScope {
         let source = self.source().into();
         if !self.exists_on(meta.connection.flavor, &meta.connection.version) {
             SnapshotScope::NotApplicable { source }
@@ -246,15 +246,9 @@ impl Recipe {
         {
             SnapshotScope::Unavailable { source, failure: ErrorCode::Unsupported.into() }
         } else {
-            SnapshotScope::Available {
-                source,
-                complete: self.complete_scope(meta),
-                failure: None,
-                unread_counts: Vec::new(),
-                part: None,
-                unread_texts: None,
-                other_members: None,
-            }
+            let platforms = meta.connection.flavor.platforms();
+            let hidden = HiddenRows::of(self.rights(), platforms, |right| grants.held(right));
+            SnapshotScope::complete(source).without_hidden(hidden)
         }
     }
 }
@@ -272,6 +266,8 @@ pub struct PagedRead {
     kind: MysqlSnapshotKind,
     declared: std::sync::Arc<[Recipe]>,
     metadata: Option<Metadata>,
+    /// Only a read of the catalog asks for them.
+    grants: Grants,
     generation: Option<u64>,
     streams: Option<NativeStreams>,
     layout: Option<native::statements::Layout>,
@@ -321,6 +317,7 @@ impl PagedRead {
             kind,
             declared: kind.recipes(),
             metadata: None,
+            grants: Grants::default(),
             generation: None,
             streams: None,
             layout: None,
@@ -360,6 +357,9 @@ impl PagedRead {
             return Err(native::invalid());
         }
         let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
+        if self.declared.iter().any(|recipe| matches!(recipe, Recipe::Catalog(_))) {
+            self.grants = Grants::read(reader, &meta.connection.database_name).await;
+        }
         if let Some(&recipe) = self.declared.iter().find(|recipe| recipe.reads_digests()) {
             meta.connection.require_performance_schema()?;
             let layout = self.read_layout(reader).await?;

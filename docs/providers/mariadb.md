@@ -38,9 +38,15 @@ GRANT SELECT ON mysql.innodb_index_stats TO 'culprit_reader'@'%';
 
 -- Optional: the triggers and the scheduled events of the schema
 GRANT TRIGGER, EVENT ON `shop`.* TO 'culprit_reader'@'%';
+
+-- Optional: the procedures and functions of the schema
+GRANT SELECT ON mysql.proc TO 'culprit_reader'@'%';
+
+-- Optional: what a delete or an update of a parent row does to the rows of a foreign key
+GRANT SHOW VIEW ON `shop`.* TO 'culprit_reader'@'%';
 ```
 
-`SELECT` on a schema doesn't show its triggers and events: the server leaves them out without an error. It has no right that only shows them. `TRIGGER` and `EVENT` also let the login create and drop them, which Culprit never does. Leave out these two if nobody may have that right.
+`SELECT` on a schema doesn't show its triggers, events and procedures: the server leaves them out without an error. Culprit asks for the login's rights once for each connection. If one is missing, the report says that the list can be incomplete and names the right. `TRIGGER` and `EVENT` also let the login create and drop triggers and events, which Culprit never does. Leave out these two if nobody may have that right.
 
 ### Zero-restart workload setup when `performance_schema` is off
 

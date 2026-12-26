@@ -60,6 +60,7 @@ fn the_scan_reports_the_existing_coverage_names() {
             "error-codes",
             "histograms",
             "triggers",
+            "routines",
             "partitions",
             "file latency",
             "connections",

@@ -92,7 +92,7 @@ fn unconfirmed_shared_reader_discards_provisional_native_points_and_cannot_claim
         let reading = read(&mut reader, target()).await.unwrap();
         let mut base = base().await;
         let (point, coverage) = settle(Ok(reading), reader.finish());
-        replace_coverage(&mut base, coverage);
+        replace_coverage(&mut base, coverage, &Default::default());
         let native = point.unwrap();
         assert!(native.is_valid());
         assert!(native.counters.is_empty());
@@ -131,7 +131,7 @@ fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
         let mut reader = Read::with(vec![Ok(vec![row("Connections", Value::UInt(5))])]);
         let reading = read(&mut reader, target()).await;
         let (point, coverage) = settle(reading, reader.finish());
-        replace_coverage(&mut base, coverage);
+        replace_coverage(&mut base, coverage, &Default::default());
         assert_eq!(point.unwrap().counters[0].counters[0].value.integer(), Some(5));
         let outcome = |fields: &SnapshotBaseFields| {
             fields.sources.iter().find(|source| source.source == sources::CONNECTIONS.name).unwrap().clone()
@@ -140,7 +140,7 @@ fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
         let mut reader = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "native denied"))]);
         let reading = read(&mut reader, target()).await;
         let (point, coverage) = settle(reading, reader.finish());
-        replace_coverage(&mut base, coverage);
+        replace_coverage(&mut base, coverage, &Default::default());
         let current = point.unwrap();
         assert!(current.is_valid());
         assert!(current.counters.is_empty());
@@ -155,7 +155,7 @@ fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
         let recorded_notes = base.notes.len();
 
         let (point, coverage) = settle(Err(CollectionStop::InvalidPage.error()), SourceShutdown::Quiescent);
-        replace_coverage(&mut base, coverage);
+        replace_coverage(&mut base, coverage, &Default::default());
         assert!(point.is_none());
         assert_eq!(outcome(&base).state, SourceState::Unavailable);
         assert!(!is_closed(&base), "this time it was the answer");
@@ -165,7 +165,7 @@ fn a_failed_replacement_cannot_retain_earlier_positive_outcomes() {
         let mut reader = Read::with(vec![Ok(vec![row("Connections", Value::UInt(0))])]);
         let reading = read(&mut reader, target()).await;
         let (point, coverage) = settle(reading, reader.finish());
-        replace_coverage(&mut base, coverage);
+        replace_coverage(&mut base, coverage, &Default::default());
         let current = point.unwrap();
         assert!(current.is_valid());
         assert_eq!(current.source.records, 1);

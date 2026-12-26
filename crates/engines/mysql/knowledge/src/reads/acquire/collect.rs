@@ -7,6 +7,7 @@ use super::{
     probe::probe,
     workload::collect_workload,
 };
+use crate::grants::Grants;
 use crate::innodb_transactions::lists::InnodbLists;
 use crate::probe::{GrantSource, Probe};
 use crate::reads::{
@@ -72,6 +73,7 @@ async fn acquire_with_event_validation(
         Ok(probe) => probe,
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
     };
+    let probe = Probe { grants: Grants::read(&mut reader, &probe.database).await, ..probe };
     let taken_at = match UtcInstant::parse(&probe.now) {
         Ok(taken_at) => taken_at,
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
@@ -238,22 +240,22 @@ async fn acquire_with_event_validation(
         sources: Vec::new(),
         closed: Vec::new(),
     };
-    record_coverage(&mut base, coverage);
+    record_coverage(&mut base, coverage, &probe.grants);
     let readings =
         crate::reads::acquire::signals::collect(&mut reader, &probe, &mut base, workload.as_mut(), identity.into())
             .await;
     let mut innodb = Coverage::default();
     measure_innodb_catalog(&mut reader, &probe, &mut base.tables, &mut base.indexes, &mut innodb).await;
-    record_coverage(&mut base, innodb);
+    record_coverage(&mut base, innodb, &probe.grants);
     let shutdown = reader.settle_session().await;
     if shutdown != SourceShutdown::Quiescent {
         statement_work =
             StatementOutcomeRead::unavailable(ErrorCode::QueryFailed, Some(CollectionStop::CancellationUnconfirmed));
     }
-    let mut originals = readings.settle(&mut base, shutdown);
+    let mut originals = readings.settle(&mut base, shutdown, &probe.grants);
     originals.statement_work = statement_work;
     originals.wait_categories = wait_categories;
-    let mut additional = OptionalReads { host: host.as_ref(), base: &mut base, shutdown };
+    let mut additional = OptionalReads { host: host.as_ref(), base: &mut base, grants: &probe.grants, shutdown };
     originals.error_log = additional
         .read(
             &sources::NATIVE_FAILURES,
@@ -287,6 +289,7 @@ async fn acquire_with_event_validation(
 struct OptionalReads<'a, H> {
     host: &'a H,
     base: &'a mut SnapshotBaseFields,
+    grants: &'a Grants,
     shutdown: SourceShutdown,
 }
 impl<H: SessionHost> OptionalReads<'_, H> {
@@ -300,20 +303,20 @@ impl<H: SessionHost> OptionalReads<'_, H> {
             if requested {
                 let mut coverage = Coverage::default();
                 coverage.source_failed(source, &CollectionStop::CancellationUnconfirmed.error());
-                record_coverage(self.base, coverage);
+                record_coverage(self.base, coverage, self.grants);
             }
             return None;
         }
         let (snapshot, coverage) = acquire.await;
         self.shutdown = self.host.source_shutdown();
-        record_coverage(self.base, coverage);
+        record_coverage(self.base, coverage, self.grants);
         snapshot
     }
 }
 
-pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
+pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage, grants: &Grants) {
     let flavor = Flavor::of_version(&base.server.version);
-    coverage.on_platforms(flavor.platforms()).apply_to(
+    coverage.on_platforms(flavor.platforms()).seen_with(|right| grants.held(right)).apply_to(
         &mut base.server,
         &mut base.notes,
         &mut base.sources,

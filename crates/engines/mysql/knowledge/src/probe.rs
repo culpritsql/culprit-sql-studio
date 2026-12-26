@@ -7,6 +7,7 @@ use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
 use crate::{
     catalog::RESOLVE_SCHEMA,
+    grants::Grants,
     reads::{Flavor, NativeEvidenceRow, ScanRow, capture::recipes::rights},
 };
 use culprit_model::error::DeclaredRight;
@@ -56,6 +57,8 @@ pub struct Probe {
     pub read_only: Result<bool>,
     /// What the probe couldn't read, and why. The scan records each as a gap.
     pub unread: Vec<(Source, Error)>,
+    /// What the login has in this database, which says whether a list that came back is the whole list.
+    pub grants: Grants,
 }
 
 enum TableLogging {
@@ -322,6 +325,7 @@ pub fn decode_probe(
         performance_schema: row.flag("ps"),
         read_only: if row.flag("read_only") { Ok(true) } else { innodb_read_only },
         unread: Vec::new(),
+        grants: Grants::default(),
     }
 }
 
@@ -353,6 +357,7 @@ mod tests {
             userstat: (flavor == Flavor::Mariadb).then_some(false),
             read_only: Ok(false),
             unread: Vec::new(),
+            grants: Grants::default(),
         }
     }
 

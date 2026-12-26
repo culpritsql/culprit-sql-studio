@@ -321,9 +321,7 @@ impl Kind {
             Self::Columns => columns_query(false),
             Self::Indexes | Self::Statistics => indexes_query(flavor, version, false),
             Self::ForeignKeys => foreign_keys_query(),
-            Self::Checks => "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
-                FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY) AND CONSTRAINT_TYPE='CHECK'"
-                .into(),
+            Self::Checks => checks_query(flavor).into(),
             Self::Objects => "SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS routine_type, DATA_TYPE AS data_type,
                 SECURITY_TYPE AS security_type, IS_DETERMINISTIC AS is_deterministic, SQL_DATA_ACCESS AS sql_data_access
                 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=CAST(? AS BINARY)"
@@ -358,17 +356,32 @@ impl Kind {
     }
 }
 
+/// MariaDB shows a table's constraints only to a login that may do more than read the table. Every login that may read it
+/// sees its indexes, so nobody is told that a table lacks the primary key that it has.
 pub fn tables_query() -> String {
     concat!(
         "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
         t.ENGINE AS engine, t.TABLE_TYPE AS table_type,
         CAST(k.exact_name IS NOT NULL AS CHAR) AS has_pk
         FROM information_schema.TABLES t LEFT JOIN ",
-        tables_in!("TABLE_CONSTRAINTS", "TABLE_SCHEMA", "", "CONSTRAINT_TYPE = 'PRIMARY KEY'"),
+        tables_in!("STATISTICS", "TABLE_SCHEMA", "", "INDEX_NAME = 'PRIMARY' AND SEQ_IN_INDEX = 1"),
         " k ON k.exact_name = CAST(t.TABLE_NAME AS BINARY)
         WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'"
     )
     .into()
+}
+/// Only MariaDB says there which table a check belongs to, and to every login that may read the table.
+fn checks_query(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Mysql => {
+            "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
+                FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY) AND CONSTRAINT_TYPE='CHECK'"
+        }
+        Flavor::Mariadb => {
+            "SELECT TABLE_NAME AS table_name, CONSTRAINT_NAME AS name
+                FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=CAST(? AS BINARY)"
+        }
+    }
 }
 pub fn columns_query(defaults: bool) -> String {
     let default = if defaults { "COLUMN_DEFAULT" } else { "NULL" };

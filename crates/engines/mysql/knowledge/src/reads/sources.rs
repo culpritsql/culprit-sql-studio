@@ -112,7 +112,7 @@ pub const FOREIGN_KEYS: Source = Source {
     name: culprit_model::coverage::sources::FOREIGN_KEYS,
     reads: culprit_model::catalog_key!("provider.mysql.source.foreign_keys"),
     delivers: &[],
-    needs: rights::TABLES,
+    needs: rights::FOREIGN_KEYS,
 };
 /// Global variables: the settings checks read.
 pub const SETTINGS: Source = Source {
@@ -219,6 +219,14 @@ pub const TRIGGERS: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.triggers"),
     delivers: &[],
     needs: rights::TRIGGERS,
+};
+/// information_schema.ROUTINES: when each procedure and function was created and altered. No scan reads it, only the list
+/// of changes that the server dates itself.
+pub const ROUTINES: Source = Source {
+    name: "routines",
+    reads: culprit_model::catalog_key!("provider.mysql.source.routines"),
+    delivers: &[],
+    needs: rights::ROUTINES,
 };
 /// information_schema.PARTITIONS: the partitions of each table.
 pub const PARTITIONS: Source = Source {
@@ -331,6 +339,7 @@ pub const ALL: &[Source] = &[
     ERROR_CODES,
     HISTOGRAMS,
     TRIGGERS,
+    ROUTINES,
     PARTITIONS,
     FILE_LATENCY,
     CONNECTIONS,

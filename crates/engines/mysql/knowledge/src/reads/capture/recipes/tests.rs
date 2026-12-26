@@ -387,7 +387,6 @@ impl Session {
             ("observed_at", self.now().into()),
             ("observed_second", 1_577_858_400u64.into()),
             ("uptime", 100u64.into()),
-            ("database_wide", 1u64.into()),
             ("process_wide", u64::from(!self.host.without_process).into()),
             ("native_member", member),
             ("server_uuid", self.host.member().into()),
@@ -779,8 +778,6 @@ const OBJECTS: &[&str] = &[
     "information_schema.columns",
     "information_schema.key_column_usage",
     "information_schema.partitions",
-    "information_schema.referential_constraints",
-    "information_schema.routines",
     "information_schema.statistics",
     "information_schema.table_constraints",
     "information_schema.tables",
@@ -799,6 +796,10 @@ fn needed(sql: &str, flavor: Flavor) -> Vec<&'static str> {
         Flavor::Mysql => "REPLICATION CLIENT",
         Flavor::Mariadb => "REPLICA MONITOR",
     };
+    let (routines, foreign_keys) = match flavor {
+        Flavor::Mysql => (rights::SHOW_ROUTINE, "SELECT"),
+        Flavor::Mariadb => (rights::READ_ROUTINES, rights::SHOW_VIEW),
+    };
     [
         ("performance_schema.", "SELECT ON performance_schema.*"),
         ("information_schema.innodb_", "PROCESS"),
@@ -809,6 +810,8 @@ fn needed(sql: &str, flavor: Flavor) -> Vec<&'static str> {
         (" slave", replication),
         ("information_schema.events", "EVENT"),
         ("information_schema.triggers", "TRIGGER"),
+        ("information_schema.routines", routines),
+        ("information_schema.referential_constraints", foreign_keys),
         ("mysql.innodb_table_stats", "SELECT ON mysql.innodb_table_stats"),
         ("mysql.innodb_index_stats", "SELECT ON mysql.innodb_index_stats"),
     ]
@@ -852,6 +855,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 fn a_scan_names_the_right_that_the_read_of_the_same_facts_names() {
     for (source, id) in [
         (sources::CURRENT_REQUEST_WORK, "mysql.current-request-work"),
+        (sources::FOREIGN_KEYS, "mysql.foreign-keys"),
         (sources::GROUP_REPLICATION, "mysql.group-replication"),
         (sources::NATIVE_FAILURES, "mysql.native-failures"),
         (sources::REPLICATION, "mysql.replication"),

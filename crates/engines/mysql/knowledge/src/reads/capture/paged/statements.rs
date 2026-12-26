@@ -17,6 +17,9 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
     let (recipes, budget) = (kind.recipes(), read.budget());
     let mut statements = vec![instance::connection_context_sql()];
     statements.extend(visibility(read, &recipes, server));
+    if recipes.iter().any(|recipe| matches!(recipe, Recipe::Catalog(_))) {
+        statements.push(crate::grants::SHOW_GRANTS_SQL.into());
+    }
     let layout = Layout::known();
     let mut lists = vec![];
     if let Some(recipe) = recipes.iter().find(|recipe| recipe.reads_digests()) {

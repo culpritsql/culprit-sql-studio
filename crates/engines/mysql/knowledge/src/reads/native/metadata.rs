@@ -85,7 +85,6 @@ impl ConnectionContext {
 #[derive(Clone, Debug)]
 pub struct Metadata {
     pub connection: ConnectionContext,
-    pub database_wide: bool,
     pub process_wide: bool,
     /// Server process lifetime only. Never a reset marker for independently reset digest/table/status counters.
     pub started_second: Option<u64>,
@@ -134,7 +133,6 @@ impl Metadata {
     }
     pub fn same_source(&self, other: &Self) -> bool {
         self.connection.same_source(&other.connection)
-            && self.database_wide == other.database_wide
             && self.process_wide == other.process_wide
             && self.started_second == other.started_second
             && self.member == other.member
@@ -201,17 +199,7 @@ async fn read_identity<R: QueryRead>(reader: &mut R, target: Target<'_>, purpose
     let member = member_projection(&connection, purpose);
     let visibility_query =
         crate::instance::visibility_sql(member, matches!(startup, StartupClock::BetweenBounds { .. }));
-    let visibility = one(
-        reader,
-        &visibility_query,
-        vec![
-            Value::from(grantee.clone()),
-            Value::from(grantee.clone()),
-            Value::from(connection.database_name.clone()),
-            Value::from(grantee),
-        ],
-    )
-    .await?;
+    let visibility = one(reader, &visibility_query, vec![Value::from(grantee)]).await?;
     let started_second = startup.resolve(&connection, &visibility)?;
     let member = if started_second.is_some() || matches!(purpose, IdentityPurpose::Operational) {
         visibility
@@ -223,7 +211,6 @@ async fn read_identity<R: QueryRead>(reader: &mut R, target: Target<'_>, purpose
     };
     Ok(Metadata {
         connection,
-        database_wide: flag(&visibility, "database_wide")?,
         process_wide: flag(&visibility, "process_wide")?,
         started_second: if matches!(purpose, IdentityPurpose::InstanceSnapshot { .. }) && member.is_none() {
             None
@@ -335,7 +322,6 @@ mod role_tests {
             let mut reader = Read::with(vec![Ok(vec![answer(&settings)])]);
             let read = Metadata {
                 connection: crate::reads::testing::complete(connection_context(&mut reader, target)).unwrap(),
-                database_wide: true,
                 process_wide: true,
                 started_second: Some(server::STARTED_SECOND),
                 member: None,

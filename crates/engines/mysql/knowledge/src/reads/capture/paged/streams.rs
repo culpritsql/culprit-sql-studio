@@ -6,6 +6,7 @@ use super::{
     list_limits,
     table_list::{Schema, TableList},
 };
+use crate::grants::Grants;
 use crate::reads::{
     native::{self, metadata::Metadata},
     session::{Rec, ended_at_time_limit, statement_limit},
@@ -91,12 +92,12 @@ pub(super) struct NativeStreams {
     scopes: Vec<SnapshotScope>,
 }
 impl NativeStreams {
-    fn new(recipes: &[Recipe], meta: &Metadata) -> Self {
+    fn new(recipes: &[Recipe], meta: &Metadata, grants: &Grants) -> Self {
         let mut pending = VecDeque::new();
         let scopes = recipes
             .iter()
             .map(|&recipe| {
-                let scope = recipe.scope(meta);
+                let scope = recipe.scope(meta, grants);
                 if matches!(scope, SnapshotScope::Available { .. }) {
                     pending.push_back(recipe);
                 }
@@ -104,6 +105,12 @@ impl NativeStreams {
             })
             .collect();
         Self { pending, current: None, scopes }
+    }
+
+    /// Whether the login sees every row of this source.
+    fn shows_every_row(&self, recipe: Recipe) -> bool {
+        let of_recipe = |scope: &&SnapshotScope| scope.source() == recipe.source();
+        matches!(self.scopes.iter().find(of_recipe), Some(SnapshotScope::Available { complete: true, .. }))
     }
 
     fn active(&mut self) -> Result<&mut Source> {
@@ -163,7 +170,7 @@ impl PagedRead {
         if self.streams.is_some() {
             return Err(native::invalid());
         }
-        self.streams = Some(NativeStreams::new(&self.declared, self.metadata()?));
+        self.streams = Some(NativeStreams::new(&self.declared, self.metadata()?, &self.grants));
         Ok(())
     }
 
@@ -203,7 +210,7 @@ impl PagedRead {
             Recipe::Catalog(_) => source.objects(rows, last, database, &self.budget)?,
             _ => rows.iter().map(|row| recipe.decode(row, meta, &self.budget, grammar)).collect::<Result<_>>()?,
         };
-        let complete_scope = recipe.complete_scope(meta);
+        let complete_scope = self.streams.as_ref().is_some_and(|streams| streams.shows_every_row(recipe));
         let record = |record| SnapshotRecord { source: recipe.source().into(), record, complete_scope };
         Ok(records.into_iter().map(record).collect())
     }
@@ -242,7 +249,8 @@ mod tests {
     }
 
     fn started(recipe: Recipe) -> NativeStreams {
-        let mut streams = NativeStreams::new(&[recipe], &native::activity::test_support::metadata());
+        let mut streams =
+            NativeStreams::new(&[recipe], &native::activity::test_support::metadata(), &Grants::default());
         assert!(streams.begin(&budget()).unwrap().is_some());
         streams
     }

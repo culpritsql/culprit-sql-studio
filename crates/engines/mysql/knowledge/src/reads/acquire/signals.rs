@@ -23,6 +23,7 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionTarget, SourceShutdown};
 
+use crate::grants::Grants;
 use crate::probe::Probe;
 use crate::reads::session::{query, query_with};
 use crate::reads::sources;
@@ -35,11 +36,11 @@ pub struct Readings {
 }
 
 impl Readings {
-    pub fn settle(self, base: &mut SnapshotBaseFields, shutdown: SourceShutdown) -> ScanOriginals {
+    pub fn settle(self, base: &mut SnapshotBaseFields, shutdown: SourceShutdown, grants: &Grants) -> ScanOriginals {
         let (channels, coverage) = replication::settle(self.replication, shutdown);
-        super::collect::record_coverage(base, coverage);
+        super::collect::record_coverage(base, coverage, grants);
         let (connections, coverage) = connection_outcomes::settle(self.connections, shutdown);
-        connection_outcomes::replace_coverage(base, coverage);
+        connection_outcomes::replace_coverage(base, coverage, grants);
         if let Some(channels) = &channels
             && let Some(pressure) = &mut base.pressure
         {
@@ -66,7 +67,7 @@ pub async fn collect(
     let mut coverage = Coverage::default();
     let mariadb = probe.flavor == crate::reads::Flavor::Mariadb;
     let (operations, operations_coverage) = crate::reads::acquire::operations::collect(conn, probe).await;
-    super::collect::record_coverage(base, operations_coverage);
+    super::collect::record_coverage(base, operations_coverage, &probe.grants);
     if !probe.performance_schema {
         for source in [&sources::QUERY_ERRORS, &sources::FILE_LATENCY] {
             let off = culprit_model::message!("provider.mysql.probe.performance_schema_off");
@@ -132,7 +133,7 @@ pub async fn collect(
         page_checksums: crate::settings::page_checksums(&base.settings),
         ..Default::default()
     };
-    super::collect::record_coverage(base, coverage);
+    super::collect::record_coverage(base, coverage, &probe.grants);
     Readings { operations, replication: replicas, connections, posture }
 }
 

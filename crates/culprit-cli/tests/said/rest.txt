@@ -357,6 +357,7 @@ MySQL
   error-codes               the error codes of each statement · adds detail
   histograms                column statistics · adds detail
   triggers                  triggers · adds detail
+  routines                  procedures and functions · adds detail
   partitions                partitions · adds detail
   file latency              file latency · adds detail
   connections               connection counters · adds detail

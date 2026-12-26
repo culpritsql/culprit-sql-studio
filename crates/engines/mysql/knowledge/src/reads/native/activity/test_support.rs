@@ -23,7 +23,6 @@ pub fn metadata() -> Metadata {
             performance_schema: true,
             read_only: false,
         },
-        database_wide: true,
         process_wide: true,
         started_second: Some(1),
         member: None,

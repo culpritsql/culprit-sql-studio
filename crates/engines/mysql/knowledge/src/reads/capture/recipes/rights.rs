@@ -23,11 +23,25 @@ pub const REPLICATION: &[DeclaredRight] = &[
     DeclaredRight::on_platforms("REPLICATION CLIENT", &[MYSQL]),
     DeclaredRight::on_platforms("REPLICA MONITOR", &[MARIADB]),
 ];
-pub const EVENTS: &[DeclaredRight] = &[DeclaredRight::everywhere("EVENT")];
-/// The objects of the database. The server leaves out those that the login may not use.
-pub const TABLES: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT")];
+/// From here on, the server refuses nobody. It leaves out what the login may not see.
+pub const EVENTS: &[DeclaredRight] = &[DeclaredRight::to_every_row("EVENT")];
+pub const TABLES: &[DeclaredRight] = &[DeclaredRight::to_every_row("SELECT")];
 /// Reading a table isn't enough to see its triggers.
-pub const TRIGGERS: &[DeclaredRight] = &[DeclaredRight::everywhere("TRIGGER")];
+pub const TRIGGERS: &[DeclaredRight] = &[DeclaredRight::to_every_row("TRIGGER")];
+/// Nor does it show the procedures and functions beside it. MySQL 5.7 has them in the table of MariaDB.
+pub const ROUTINES: &[DeclaredRight] = &[
+    DeclaredRight::on_platforms(SHOW_ROUTINE, &[MYSQL]).shows_every_row_with(SHOW_ROUTINE),
+    DeclaredRight::on_platforms(READ_ROUTINES, &[MARIADB]).shows_every_row_with(READ_ROUTINES),
+];
+/// What a delete or an update of the parent row does. MariaDB says it only to a login that may do more with the table than
+/// read it. Of all these rights, this one alone changes nothing.
+pub const FOREIGN_KEYS: &[DeclaredRight] = &[
+    DeclaredRight::on_platforms("SELECT", &[MYSQL]).shows_every_row_with("SELECT"),
+    DeclaredRight::on_platforms("SELECT + SHOW VIEW", &[MARIADB]).shows_every_row_with(SHOW_VIEW),
+];
+pub(crate) const SHOW_VIEW: &str = "SHOW VIEW";
+pub(crate) const SHOW_ROUTINE: &str = "SHOW_ROUTINE";
+pub(crate) const READ_ROUTINES: &str = "SELECT ON mysql.proc";
 /// A login is let into a database as soon as it may read something there, whatever other rights it has.
 pub const DATABASE_ACCESS: &[DeclaredRight] = TABLES;
 /// Settings and counters that every login may read.

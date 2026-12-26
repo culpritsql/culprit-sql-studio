@@ -7,13 +7,16 @@ use crate::catalog::{
     RECORDED_TRIGGERS_SQL, SERVER_SETS_SQL, ServerSet, ServerSets, decode_routine_change, decode_setting_change,
     decode_table_change, decode_trigger_change, is_unsure, unknown_settings_reason, unknown_settings_title,
 };
+use crate::grants::Grants;
 use crate::reads::{
     Flavor,
     session::{Rec, VERSION_SQL, Value, query, query_with, read_version},
+    sources,
 };
 use culprit_model::{
-    Bounded, Result,
+    Bounded, Result, Source,
     catalog::{CatalogChangeEvent, CatalogEventKind},
+    coverage::HiddenRows,
     i18n::Message,
     message,
     period::sql_timestamp,
@@ -30,22 +33,50 @@ pub async fn changes(
     // The session runs in UTC, so TIMESTAMP columns compare and print in UTC.
     let Some(since_utc) = sql_timestamp(since) else { return Ok(Vec::new()) };
     let schema_since = || vec![Value::from(database), Value::from(since_utc.as_str())];
+    let version = read_version(&query(conn, VERSION_SQL).await?)?;
+    let flavor = Flavor::of_version(&version);
+    let grants = Grants::read(conn, database).await;
+    let hidden = |source: &Source| {
+        let rows = HiddenRows::of(source.needs, flavor.platforms(), |right| grants.held(right));
+        rows.map(|rows| rows.message(source))
+    };
     let rows = query_with(conn, RECORDED_TABLES_SQL, schema_since()).await?;
     let mut out = newest("tables", rows, decode_table_change, since);
-    let mut dated = |list, rows: Result<Vec<Rec>>, decode, title: Message| match rows {
-        Ok(rows) => out.extend(newest(list, rows, decode, since)),
-        Err(error) => out.push(CatalogChangeEvent::unread(list, since.into(), title, error.message_source())),
+    if let Some(reason) = hidden(&sources::TABLES) {
+        let title = message!("provider.mysql.change.unread.tables");
+        out.push(CatalogChangeEvent::unread("tables", since.into(), title, reason));
+    }
+    let mut dated = |list, rows: Result<Vec<Rec>>, decode, hidden: Option<Message>, title: Message| {
+        let gap = match rows {
+            Ok(rows) => {
+                out.extend(newest(list, rows, decode, since));
+                hidden
+            }
+            Err(error) => Some(error.message_source()),
+        };
+        out.extend(gap.map(|reason| CatalogChangeEvent::unread(list, since.into(), title, reason)));
     };
     let rows = query_with(conn, RECORDED_ROUTINES_SQL, schema_since()).await;
-    dated("routines", rows, decode_routine_change, message!("provider.mysql.change.unread.routines"));
+    dated(
+        "routines",
+        rows,
+        decode_routine_change,
+        hidden(&sources::ROUTINES),
+        message!("provider.mysql.change.unread.routines"),
+    );
     let rows = query_with(conn, RECORDED_TRIGGERS_SQL, schema_since()).await;
-    dated("triggers", rows, decode_trigger_change, message!("provider.mysql.change.unread.triggers"));
+    dated(
+        "triggers",
+        rows,
+        decode_trigger_change,
+        hidden(&sources::TRIGGERS),
+        message!("provider.mysql.change.unread.triggers"),
+    );
     // MySQL 8 dates every runtime SET. In a scan these only date the changes that it saw itself.
-    let version = read_version(&query(conn, VERSION_SQL).await?)?;
-    if Flavor::of_version(&version) == Flavor::Mysql && Flavor::Mysql.version_at_least(&version, [8, 0, 0]) {
+    if flavor == Flavor::Mysql && Flavor::Mysql.version_at_least(&version, [8, 0, 0]) {
         let rows = query_with(conn, RECORDED_SETTINGS_SQL, vec![Value::from(since_utc.as_str()); 2]).await;
         let unsure = rows.iter().flatten().filter(|row| is_unsure(*row)).map(|row| row.string("n")).collect();
-        dated("settings", rows, decode_setting_change, message!("provider.mysql.change.unread.settings"));
+        dated("settings", rows, decode_setting_change, None, message!("provider.mysql.change.unread.settings"));
         date_by_statements(conn, &mut out, unsure, since, &since_utc).await;
     }
     Ok(out)
@@ -124,7 +155,15 @@ mod tests {
         Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "command denied"))
     }
 
+    /// The lists of tables, routines and triggers, the version, and what a server with this version is asked then.
     fn events(replies: Vec<Result<Vec<Rec>>>) -> Vec<ChangeEvent<()>> {
+        events_for("GRANT ALL PRIVILEGES ON *.* TO `small`@`localhost`", replies)
+    }
+
+    fn events_for(grant: &str, mut replies: Vec<Result<Vec<Rec>>>) -> Vec<ChangeEvent<()>> {
+        let version = replies.remove(3);
+        let grants = Rec::from_values(vec![("Grants for small@localhost", grant.into())]);
+        replies.splice(..0, [version, Ok(vec![grants])]);
         let mut reader = Read::with(replies);
         let found = complete(changes(&mut reader, "shop", "2026-10-11T12:00:00Z")).unwrap();
         assert!(reader.replies.is_empty(), "every scripted read is sent");
@@ -181,6 +220,32 @@ mod tests {
         );
         assert!(found.iter().all(|event| event.kind == EventKind::NotCompared && event.action.is_none()));
         assert!(found.iter().all(|event| event.detail.as_ref().is_some_and(|why| why.text() == "command denied")));
+    }
+
+    #[test]
+    fn a_login_that_sees_no_procedures_and_no_triggers_is_told_so_instead_of_that_nothing_changed() {
+        let nothing = || vec![Ok(vec![]), Ok(vec![]), Ok(vec![]), version("11.8.2-MariaDB")];
+        let said = |grant| {
+            let found = events_for(grant, nothing());
+            assert!(
+                found.iter().all(|event| event.kind == EventKind::NotCompared && event.at == "2026-10-11T12:00:00Z")
+            );
+            let said = |event: ChangeEvent<()>| (event.object.unwrap(), event.detail.unwrap().to_string());
+            found.into_iter().map(said).collect::<Vec<_>>()
+        };
+        let lacks = |list: &str, reads, right| {
+            (list.to_owned(), format!("Reading {reads} in full needs {right}, which this login lacks."))
+        };
+        let routines = lacks("routines", "procedures and functions", "SELECT ON mysql.proc");
+        let triggers = lacks("triggers", "triggers", "TRIGGER");
+        assert_eq!(said("GRANT SELECT ON `shop`.* TO `small`@`localhost`"), [routines.clone(), triggers]);
+        let tables = lacks("tables", "tables", "SELECT");
+        assert_eq!(said("GRANT TRIGGER ON `shop`.* TO `small`@`localhost`"), [tables, routines]);
+        assert!(said("GRANT SELECT, TRIGGER ON *.* TO `small`@`localhost`").is_empty());
+
+        let unknown = said("a line that nobody can read");
+        assert_eq!(unknown.len(), 3);
+        assert!(unknown.iter().all(|(_, why)| why.starts_with("Culprit couldn't find out whether this login has ")));
     }
 
     /// Culprit's own sessions set `sql_mode`, and the server dates that like a change for everybody.

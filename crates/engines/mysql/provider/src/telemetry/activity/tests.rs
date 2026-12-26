@@ -47,7 +47,6 @@ pub(in crate::telemetry) fn epoch() -> Result<Vec<Rec>> {
 }
 pub(in crate::telemetry) fn visibility() -> Result<Vec<Rec>> {
     Ok(vec![Rec::from_values(vec![
-        ("database_wide", 1u64.into()),
         ("process_wide", 1u64.into()),
         ("native_member", "f54a461c-0001-4000-8000-000000000001".into()),
     ])])
