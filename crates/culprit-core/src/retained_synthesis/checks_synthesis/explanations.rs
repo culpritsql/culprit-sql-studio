@@ -6,7 +6,7 @@ use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, Prov
 use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
 use culprit_checks::{
     blocking::SeenAt,
-    case::{CaseExplanation, CasePart, JudgedExplanation, Originals, Refusal, of_failed_runs},
+    case::{CaseExplanation, CasePart, Originals, Refusal, of_failed_runs},
     views::retained_failures,
 };
 use culprit_protocol::DeadlockEvent;
@@ -204,7 +204,11 @@ impl<'a> IncidentExplanations<'a> {
 
     /// The answer of an incident whose captures can all be used. Otherwise the reason why the first of them can't.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<JudgedExplanation> {
+    pub fn for_episode_in(
+        &self,
+        episode: &DiagnosticEpisode,
+        roster: &Roster,
+    ) -> Result<culprit_checks::case::JudgedExplanation> {
         for (focus, answer) in episode.source_reads.answers() {
             source_answers::verify_answer(&self.originals, focus, answer)?;
         }
@@ -221,7 +225,7 @@ impl<'a> IncidentExplanations<'a> {
         &self,
         episode: &DiagnosticEpisode,
         roster: &Roster,
-    ) -> Result<(JudgedExplanation, Vec<culprit_model::Error>)> {
+    ) -> Result<(culprit_checks::case::JudgedExplanation, Vec<culprit_model::Error>)> {
         let Answered { explained, refused, .. } = self.explain(episode, roster, None)?;
         Ok((explained, refused))
     }
