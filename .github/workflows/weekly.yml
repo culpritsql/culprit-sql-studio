@@ -74,6 +74,35 @@ jobs:
       - name: Read, archive and deliver what five databases have due at the start
         run: "cargo test --locked -p culprit-workspace --features adapter-conformance --lib -- --ignored first_minutes::"
 
+  # The simulated day takes 65 to 109 minutes, so the shorter simulations don't wait for it.
+  collector-day:
+    name: Collector through a whole day
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - name: Publish everything in spite of refused reads and two hours without a warehouse
+        run: "cargo test --locked -p culprit-workspace --features adapter-conformance --lib -- --ignored simulated_day::a_whole_day"
+
+  collector-outages:
+    name: Collector through long outages
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - name: Come back from a missing archive and from a pool that was full for hours
+        run: "cargo test --locked -p culprit-workspace --features adapter-conformance --lib -- --ignored archive_outage:: simulated_day::a_slow simulated_day::a_pool"
+
   # A report: how many of each package's rules its own tests hold in place.
   rule-packages:
     name: Packages with rules

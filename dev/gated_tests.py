@@ -27,7 +27,7 @@ RUNNER = "dev/smoke-providers.py"
 ITEM = re.compile(r"\bmod\s+(\w+)\s*([;{])|\bfn\s+(\w+)|#\s*!?\s*\[|[;{}]")
 
 # Tests that no workflow runs, and why.
-_MSSQL_HOST, _WORKSPACE, _DAY = "culprit-mssql-host", "culprit-workspace", "source_host::tests::startup::simulated_day::"
+_MSSQL_HOST, _WORKSPACE = "culprit-mssql-host", "culprit-workspace"
 _CHILD = "another test starts it as a process of its own"
 NOT_RUN = {
     ("culprit-workspace", "source_host::tests::startup::real_trouble::a_controlled_wait_is_told_with_the_statement_"
@@ -40,12 +40,6 @@ NOT_RUN = {
      "and_require_real_mars_and_foreign_request_witnesses"): "needs a .NET client that downloads a package",
     (_MSSQL_HOST, "native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_"
      "source"): "dev/measure_investigations.py runs it on a server of its own",
-    (_WORKSPACE, "source_host::tests::startup::archive_outage::the_default_queue_covers_more_than_an_hour_without_"
-     "an_archive"): "collects more than 8,000 captures",
-    (_WORKSPACE, _DAY + "a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_"
-     "everything"): "takes about an hour",
-    (_WORKSPACE, _DAY + "a_slow_and_then_a_missing_archive_needs_no_operator"): "takes more than ten minutes",
-    (_WORKSPACE, _DAY + "a_pool_that_is_full_for_hours_needs_no_operator_and_comes_back"): "takes more than ten minutes",
     (_WORKSPACE, "collected_evidence::vendor_conformance::export_vendor_field_conformance_from_canonical_original_"
      "evidence"): "writes a file for a person who asks for it",
 }
