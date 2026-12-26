@@ -465,7 +465,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         if reached || matches!(kind, OutcomeKind::Pressure) {
             resource.refused_question = !reached;
         }
-        resource.learn(for_pool, load, self.asked(&pending.job), now);
+        resource.learn(kind, load, self.asked(&pending.job), now);
         Ok(FocusCompletion { pending, resource, family })
     }
     pub(super) fn finish_focus(

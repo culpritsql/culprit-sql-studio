@@ -400,6 +400,17 @@ fn a_full_pool_is_asked_once_a_minute_and_its_other_reads_rest_longer_each_time(
     }
 }
 
+fn whole_pool() -> CollectionSubject {
+    CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_model::EngineId::from_static("mssql"),
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("fixture-server"),
+            native: NativeIdentity::new("fixture-pool"),
+        },
+    }
+}
+
 /// A timeout doesn't show that a full pool has room again. A read whose end is unknown holds its pool anyway.
 #[test]
 fn a_timeout_does_not_shorten_the_rest_of_a_full_pool() {
@@ -467,14 +478,7 @@ fn database_and_pool_jobs_share_route_admission_but_have_independent_turns_and_c
     inventory.targets.truncate(1);
     let mut pool = inventory.targets[0].clone();
     pool.id = "pool-owner".into();
-    pool.subject = CollectionSubject::Shared {
-        resource: SharedResourceIdentity {
-            engine: culprit_model::EngineId::from_static("mssql"),
-            kind: SharedResourceKind::Pool,
-            namespace: NativeIdentity::new("fixture-server"),
-            native: NativeIdentity::new("fixture-pool"),
-        },
-    };
+    pool.subject = whole_pool();
     pool.schedules[0].collection = ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 };
     inventory.targets.push(pool);
     let mut scheduler = Scheduler::new(&inventory, "one").unwrap();

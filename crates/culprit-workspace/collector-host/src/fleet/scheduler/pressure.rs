@@ -172,6 +172,14 @@ impl Pressure {
         self.held(read).for_each(|rest| rest.next_try = now.saturating_add(RESOURCE_GAP));
     }
 
+    /// The server had refused even reads that ask for no load, and this one got no answer. That doesn't show that there is
+    /// room again, so whichever database is next waits for its minute.
+    fn unanswered(&mut self, target: &str, now: Duration) {
+        for (_, rest) in self.rests.iter_mut().filter(|((load, _), rest)| rest.holds_all && load.concerns(target)) {
+            rest.next_try = now.saturating_add(RESOURCE_GAP);
+        }
+    }
+
     /// Such a read wasn't a poll, so the others behind it rest as long as after the last refusal.
     fn renewed(&mut self, read: AskedRead<'_>, now: Duration) {
         self.held(read).for_each(|rest| rest.renew(now));
@@ -287,12 +295,19 @@ impl ResourceAdmission {
                 }
             }
             OutcomeKind::Complete => self.pressure.answered(read.target),
-            OutcomeKind::LocalFailure | OutcomeKind::NotReady | OutcomeKind::Stopped if read.has_check => {
+            OutcomeKind::LocalFailure
+            | OutcomeKind::NotReady
+            | OutcomeKind::Stopped
+            | OutcomeKind::Unanswered
+            | OutcomeKind::DatabaseUnavailable
+                if read.has_check =>
+            {
                 self.pressure.tried(read, now);
                 if !read.is_poll {
                     self.pressure.renewed(read, now);
                 }
             }
+            OutcomeKind::Unanswered | OutcomeKind::DatabaseUnavailable => self.pressure.unanswered(read.target, now),
             // Nothing was sent, or the whole pool waits for as long anyway.
             _ => {}
         }

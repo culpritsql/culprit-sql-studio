@@ -171,6 +171,7 @@ fn a_pool_with_one_database_names_nobody_else() {
     // The pool as a whole is read through the same database.
     let mut whole = pool_member(1, "shared");
     whole.connection.clone_from(&fleet.targets[0].connection);
+    whole.subject = whole_pool();
     fleet.targets.push(whole);
     let mut pool = Polled::new(fleet);
     for _ in 0..2 {

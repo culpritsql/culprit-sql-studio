@@ -732,7 +732,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 resource.retry_due = now.saturating_add(early_retry::POOL_GAP);
             }
         }
-        resource.learn(for_pool, load, pending.asked(), now);
+        resource.learn(kind, load, pending.asked(), now);
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }
