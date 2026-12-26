@@ -36,7 +36,7 @@ export function ArchiveCase({ answer, onArtifacts }: { answer: DerivedCase; onAr
       <summary>{t("ui.archives.waits")}</summary>
       <ul>{waits.map((words, index) => <li key={index}>{words}</li>)}</ul>
     </details>}
-    <MachinesLeft title={t("ui.archives.machines")} said={machines} />
+    <MachinesLeft title={t("ui.archives.machines")} said={machines?.said} />
     {claims.length > 0 && <>
       <h4>{t("ui.archives.mechanism")}</h4>
       <ul>{claims.map((claim, index) => <li key={index}>{claimWords(claim)}</li>)}</ul>

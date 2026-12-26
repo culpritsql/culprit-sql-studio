@@ -40,7 +40,7 @@ impl Machines {
     }
 }
 
-fn read_at(source: &CollectionDescription) -> Option<ReadAt<'_>> {
+pub(crate) fn read_at(source: &CollectionDescription) -> Option<ReadAt<'_>> {
     source.observation.envelope().snapshot_or_activity_bounds()
 }
 

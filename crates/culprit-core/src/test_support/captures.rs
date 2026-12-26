@@ -1,5 +1,10 @@
 //! Minimal recorded inputs for Core tests that need private interpretation or admission.
-use crate::telemetry::{CollectionDescription, TelemetryRecord};
+use crate::telemetry::{
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
+
+#[path = "../../../../tests/support/capture_fixtures/yugabyte_nodes.rs"]
+pub(crate) mod yugabyte_nodes;
 
 type Original = (CollectionDescription, Vec<TelemetryRecord>);
 

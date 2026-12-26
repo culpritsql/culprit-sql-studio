@@ -197,7 +197,7 @@ async fn a_newer_capture_without_the_text_does_not_hide_the_one_that_has_it() {
 }
 
 /// The answer to this version of the incident, from these originals and from what was said before.
-fn answered(
+pub(in super::super) fn answered(
     local: &[&NativeProjection<'_>],
     episode: &DiagnosticEpisode,
     earlier: &EarlierAnswers,
@@ -208,14 +208,15 @@ fn answered(
     explanations.for_hour_in(episode, &roster, &checks).unwrap()
 }
 
-fn saved(answer: JudgedExplanation, episode: &DiagnosticEpisode) -> EarlierAnswers {
+pub(in super::super) fn saved(answer: JudgedExplanation, episode: &DiagnosticEpisode) -> EarlierAnswers {
     let JudgedExplanation { explanation, verdict } = answer;
     let mut incident = crate::derived_diagnosis::tests::incident();
     incident.entry.episode_id = episode.id.clone();
     incident.entry.revision = episode.revision;
     incident.entry.reasons = explanation.limitations.into_iter().map(Into::into).collect();
     let claims = explanation.claims.into_iter().map(|(kind, claim)| DerivedClaim { kind, text: claim.into() });
-    incident.case = DerivedCase::new(verdict, claims.collect(), explanation.participants);
+    let case = DerivedCase::new(verdict, claims.collect(), explanation.participants);
+    incident.case = DerivedCase { machines: explanation.machines, ..case };
     EarlierAnswers { kept: vec![incident], ..EarlierAnswers::default() }
 }
 
@@ -250,7 +251,7 @@ async fn a_text_that_only_a_capture_in_the_middle_had_stays_whatever_else_is_sti
 }
 
 /// The next version of an incident that didn't change.
-fn later(episode: &DiagnosticEpisode) -> DiagnosticEpisode {
+pub(in super::super) fn later(episode: &DiagnosticEpisode) -> DiagnosticEpisode {
     let mut next = episode.clone();
     next.revision = next.revision.checked_next().unwrap();
     next

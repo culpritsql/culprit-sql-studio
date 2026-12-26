@@ -255,4 +255,4 @@ fn worst_first(incidents: Vec<DerivedIncident>) -> Vec<DerivedIncident> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

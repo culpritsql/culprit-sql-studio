@@ -58,7 +58,7 @@ pub struct StoppedStatement {
     pub round_trip_ms: Option<f64>,
 }
 
-/// The time that a read of retained history asked for.
+/// From when until when something was read, or what a read of retained history asked for.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

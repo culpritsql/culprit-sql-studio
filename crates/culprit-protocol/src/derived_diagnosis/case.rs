@@ -6,6 +6,7 @@ use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity,
     derived_diagnosis::{DerivedAttributionStatus, DerivedClaimKind},
     dialect::grammar::GrammarProfile,
+    error::ReadInterval,
     finding::Confidence,
     i18n::Message,
     plan::DefinitionPayload,
@@ -80,6 +81,24 @@ pub struct CaseVerdict {
     pub impact: DerivedImpact,
 }
 
+/// What the machines below the server had left when an incident began, or why nobody knows. Who used it up isn't known from
+/// that, so it's no claim about the cause.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct DerivedMachines {
+    /// When the machines were asked. `None` if nobody asked them close enough to the beginning.
+    pub read: Option<ReadInterval>,
+    pub said: Vec<LocalizedText>,
+}
+
+impl DerivedMachines {
+    fn is_valid(&self) -> bool {
+        let is_known = |read: &ReadInterval| valid_derived_utc(&read.from) && valid_derived_utc(&read.until);
+        !self.said.is_empty() && self.read.as_ref().is_none_or(is_known)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model)]
@@ -90,11 +109,10 @@ pub struct DerivedCase {
     pub confidence: DerivedConfidence,
     pub impact: DerivedImpact,
     pub claims: Vec<DerivedClaim>,
-    /// What the machines below the server had left when an incident began, or why nobody knows. Whoever used it up isn't
-    /// known from that, so it's no claim about the cause. Empty for an engine that doesn't measure them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<LocalizedText>>", optional)]
-    pub machines: Vec<LocalizedText>,
+    /// `None` for a finding, and for an engine that doesn't measure the machines below its server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub machines: Option<DerivedMachines>,
     /// Who and what took part, and who waited for whom.
     pub participants: DerivedParticipants,
     /// The captures from which the collector had kept what the case says about them. The analysis didn't read them itself.
@@ -107,8 +125,8 @@ impl DerivedCase {
     pub fn new(verdict: CaseVerdict, claims: Vec<DerivedClaim>, participants: DerivedParticipants) -> Self {
         let CaseVerdict { status, headline, confidence, impact } = verdict;
         let headline = headline.map(LocalizedText::new);
-        let (machines, kept_captures) = (Vec::new(), Vec::new());
-        Self { headline, status, confidence, impact, claims, machines, participants, kept_captures }
+        let kept_captures = Vec::new();
+        Self { headline, status, confidence, impact, claims, machines: None, participants, kept_captures }
     }
 
     /// Names those of the kept captures that the case cites.
@@ -168,17 +186,20 @@ impl DerivedCase {
             && self.participants.allows(self.status)
             && self.impact.is_valid()
             && self.cites_what_it_names_as_kept()
+            && self.machines.as_ref().is_none_or(DerivedMachines::is_valid)
             && self.sentences().all(|text| valid_prose(text) && text.source().is_some() && text.source_matches_text())
     }
 
     fn sentences(&self) -> impl Iterator<Item = &LocalizedText> {
         let claims = self.claims.iter().map(|claim| &claim.text);
-        self.headline.iter().chain(claims).chain(&self.confidence.reasons).chain(&self.machines)
+        let machines = self.machines.iter().flat_map(|machines| &machines.said);
+        self.headline.iter().chain(claims).chain(&self.confidence.reasons).chain(machines)
     }
 
     fn sentences_mut(&mut self) -> impl Iterator<Item = &mut LocalizedText> {
         let claims = self.claims.iter_mut().map(|claim| &mut claim.text);
-        self.headline.iter_mut().chain(claims).chain(&mut self.confidence.reasons).chain(&mut self.machines)
+        let machines = self.machines.iter_mut().flat_map(|machines| &mut machines.said);
+        self.headline.iter_mut().chain(claims).chain(&mut self.confidence.reasons).chain(machines)
     }
 
     /// For everybody who may not see a value of the customer's data. A new field doesn't compile until somebody has decided
@@ -191,6 +212,10 @@ impl DerivedCase {
         let claims = claims.iter_mut().map(|DerivedClaim { kind, text }| {
             public(kind);
             text
+        });
+        let machines = machines.iter_mut().flat_map(|DerivedMachines { read, said }| {
+            public(read);
+            said
         });
         for text in headline.iter_mut().chain(claims).chain(reasons).chain(machines) {
             text.redact(|message| redact_words(message, grammar));

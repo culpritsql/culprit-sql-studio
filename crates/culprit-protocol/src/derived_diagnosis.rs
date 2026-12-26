@@ -34,7 +34,8 @@ pub mod responsibility;
 pub use participants::DerivedParticipants;
 pub mod validation;
 pub use case::{
-    CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
+    CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedMachines,
+    DerivedWaiting,
 };
 pub use changes::DerivedChange;
 pub use description::{DerivedDiagnosisDescription, JUDGED_INPUT};

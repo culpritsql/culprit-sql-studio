@@ -9,7 +9,7 @@ use crate::{
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryEvidence},
 };
 use culprit_model::{
-    EngineId, LocalizedText, Result, TelemetryInterval,
+    EngineId, Result, TelemetryInterval,
     derived_diagnosis::DerivedClaimKind,
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
@@ -26,8 +26,7 @@ pub struct IncidentExplanation {
     pub verify: Option<Message>,
     pub limitations: Vec<Message>,
     pub context_evidence: Vec<IncidentHistoryEvidence>,
-    /// What the machines below the server had left when the incident began. It speaks for no cause.
-    pub machines: Vec<Message>,
+    pub machines: Option<DerivedMachines>,
     /// Who and what took part, and who waited for whom, as this answer shows it.
     pub participants: DerivedParticipants,
     /// How much of all recorded work the statement of the case did, if somebody measured it.
@@ -72,7 +71,7 @@ impl IncidentExplanation {
             verify: said(&messages.verification, &any_verification()),
             limitations: incident.entry.reasons.iter().filter_map(|reason| reason.source().cloned()).collect(),
             participants: incident.case.participants.clone(),
-            machines: incident.case.machines.iter().filter_map(|said| said.source().cloned()).collect(),
+            machines: incident.case.machines.clone(),
             ..Self::default()
         }
     }
@@ -175,7 +174,6 @@ impl IncidentExplanation {
         }
         let claim = |(kind, message): (_, Message)| DerivedClaim { kind, text: message.into() };
         let claims = self.claims.into_iter().map(claim).collect();
-        let machines = self.machines.into_iter().map(LocalizedText::new).collect();
         let messages = DerivedIncidentMessages::for_entry(
             &entry,
             self.victim_summary,
@@ -190,7 +188,7 @@ impl IncidentExplanation {
             revision_reference,
             victim_summary: messages.victim_summary.render(),
             original_interval,
-            case: DerivedCase { machines, ..DerivedCase::new(verdict, claims, self.participants) },
+            case: DerivedCase { machines: self.machines, ..DerivedCase::new(verdict, claims, self.participants) },
             earlier: None,
             developer_action: messages.developer_action.render(),
             verification: messages.verification.render(),

@@ -11,6 +11,7 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::derived_diagnosis::{
+    DerivedMachines,
     explanation::IncidentExplanation,
     participants::{DerivedActor, DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedTransaction},
 };
@@ -27,12 +28,17 @@ fn blocked() -> DerivedParticipants {
     known.participants
 }
 
+fn machines(said: &'static str) -> Option<DerivedMachines> {
+    Some(DerivedMachines { read: None, said: vec![Message::from(said).into()] })
+}
+
 fn first_answer() -> JudgedExplanation {
     let mut answer = CaseExplanation::default();
     let said = IncidentExplanation {
         victim_summary: Some("Session 75 waited.".into()),
         action: Some("Look at session 61.".into()),
         participants: blocked(),
+        machines: machines("Node n1 had 1 GB left."),
         ..IncidentExplanation::default()
     };
     answer.add(said).unwrap();
@@ -58,6 +64,7 @@ fn an_answer_without_its_originals_still_names_who_is_responsible() {
     assert_eq!(next.verdict, first.verdict);
     assert_eq!(next.explanation.participants, first.explanation.participants);
     assert_eq!(next.explanation.claims, first.explanation.claims);
+    assert_eq!(next.explanation.machines, first.explanation.machines);
     let words = |answer: &JudgedExplanation| {
         let said = &answer.explanation;
         [&said.victim_summary, &said.action, &said.verify].map(|text| text.as_ref().map(Message::render))
@@ -117,10 +124,14 @@ fn a_new_answer_adds_who_came_later_and_says_its_own_words() {
         };
         next.add(said).unwrap();
         next.claim(Claim::Observed, waited("80", 9_000.0));
+        for newer in ["Node n1 had 2 GB left.", "Node n1 had 3 GB left."] {
+            next.add(IncidentExplanation { machines: machines(newer), ..IncidentExplanation::default() }).unwrap();
+        }
     });
     let said = &next.explanation;
     assert_eq!(said.victim_summary.as_ref().unwrap().render(), "Session 80 waited, too.");
     assert_eq!(said.action.as_ref().unwrap().render(), "Look at session 61.", "nobody said a newer one");
+    assert_eq!(said.machines, machines("Node n1 had 3 GB left."), "the machines have one answer");
     let claims: Vec<_> = said.claims.iter().map(|(kind, claim)| (*kind, claim.clone())).collect();
     let hypothesis = (Claim::Hypothesis, "It may happen again.".into());
     assert_eq!(
