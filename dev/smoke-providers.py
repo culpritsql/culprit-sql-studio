@@ -169,7 +169,7 @@ MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.
 MSSQL_INVESTIGATION_COST_TEST = (MSSQL_NATIVE_CAPTURES + "investigation_cost::"
-                                 "every_declared_investigation_is_sent_through_its_installed_source")
+                                 "every_declared_read_is_sent_through_its_installed_source")
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 

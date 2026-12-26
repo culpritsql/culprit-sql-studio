@@ -36,8 +36,8 @@ NOT_RUN = {
      "unsupported_without_erasing_native_roles"): "SQL Server 2016 has no container image",
     (_WORKSPACE, "registry::mssql::native_captures::mars_census::owned_census_idle_connections_measure_small_medium_"
      "and_require_real_mars_and_foreign_request_witnesses"): "needs a .NET client that downloads a package",
-    (_WORKSPACE, "registry::mssql::native_captures::investigation_cost::every_declared_investigation_is_sent_through_"
-     "its_installed_source"): "dev/measure_investigations.py runs it on a server of its own",
+    (_WORKSPACE, "registry::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_"
+     "installed_source"): "dev/measure_investigations.py runs it on a server of its own",
     (_WORKSPACE, "source_host::tests::startup::archive_outage::the_default_queue_covers_more_than_an_hour_without_"
      "an_archive"): "collects more than 8,000 captures",
     (_WORKSPACE, _DAY + "a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_"
