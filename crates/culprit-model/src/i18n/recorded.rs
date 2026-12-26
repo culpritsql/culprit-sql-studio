@@ -57,9 +57,10 @@ impl MessageKeyword {
     }
 }
 
-/// A word that can't quote a value from a query: a fixed one, one from a closed list, what a server calls a state,
-/// what a setting is set to or what something is called. Only [`MessageValue::word`], [`MessageValue::one_of`],
-/// [`MessageValue::state_word`], [`MessageValue::name`] and a setting's own value make one.
+/// A text that can't quote a value from a query: a fixed one, one from a closed list, what a server calls a state,
+/// what a setting is set to, what something is called or a statement of our advice. Only [`MessageValue::word`],
+/// [`MessageValue::fixed`], [`MessageValue::one_of`], [`MessageValue::state_word`], [`MessageValue::name`],
+/// [`crate::AdviceSql::in_a_sentence`] and a setting's own value make one.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(transparent)]
 #[derive(crate::EngineOwners)]
@@ -67,7 +68,7 @@ impl MessageKeyword {
 pub struct MessageWord(String);
 
 impl MessageWord {
-    /// What a setting is set to, or the name of something.
+    /// What a setting is set to, the name of something, or a statement whose values are already gone.
     pub(crate) fn setting(value: &str) -> Self {
         Self(value.to_owned())
     }
@@ -402,9 +403,14 @@ impl MessageValue {
         }
     }
 
-    /// A fixed word, such as the name of a state.
+    /// A fixed word, such as the name of a state, or a whole statement that Culprit wrote.
     pub fn word(word: &'static str) -> Self {
-        Self::Word(MessageWord(word.to_owned()))
+        Self::fixed(&[word])
+    }
+
+    /// As [`Self::word`], for a text made of several fixed parts.
+    pub fn fixed(parts: &[&'static str]) -> Self {
+        Self::Word(MessageWord(parts.concat()))
     }
 
     /// What something is called, or the type of a column, for a sentence whose argument doesn't say so by its own name.

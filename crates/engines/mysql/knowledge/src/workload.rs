@@ -239,10 +239,8 @@ pub fn no_plans_words(
     sample_text: bool,
     consumers_off: Option<bool>,
 ) -> (culprit_model::i18n::Message, Option<culprit_model::i18n::Message>) {
-    use culprit_model::i18n::Message;
+    use culprit_model::i18n::MessageValue;
     if !sample_text && consumers_off == Some(true) {
-        let names = ["events_statements_current", "events_statements_history_long"];
-        let settings: Vec<String> = names.iter().map(|n| format!("performance_schema_consumer_{n} = ON")).collect();
         // MySQL 8.0 keeps a sample statement per digest; MariaDB never does.
         let why = match flavor {
             crate::reads::Flavor::Mariadb => culprit_model::message!("provider.mysql.plans.no_text.mariadb"),
@@ -252,13 +250,15 @@ pub fn no_plans_words(
             why,
             Some(culprit_model::message!(
                 "provider.mysql.plans.no_text_fix",
-                sql = format!(
-                    "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME IN ({});",
-                    names
-                        .map(|name| culprit_mysql_portable::quote_string_literal(name).expect("static consumer name"))
-                        .join(", ")
+                sql = MessageValue::word(
+                    "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME IN \
+                     ('events_statements_current', 'events_statements_history_long');"
                 ),
-                config = Message::list(settings.into_iter().map(Message::from).collect())
+                config = culprit_model::message!(
+                    "common.list.pair",
+                    first = MessageValue::word("performance_schema_consumer_events_statements_current = ON"),
+                    last = MessageValue::word("performance_schema_consumer_events_statements_history_long = ON")
+                )
             )),
         );
     }
@@ -273,7 +273,7 @@ pub fn no_plans_words(
             culprit_model::message!(
                 "provider.mysql.plans.history_only_hint",
                 server = flavor.name(),
-                sql = "SET GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE';"
+                sql = MessageValue::word("SET GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE';")
             )
         }),
     )

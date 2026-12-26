@@ -1,6 +1,6 @@
 //! Server identity, flavor, capabilities and source availability queries and interpretation.
 
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail};
 use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, Source, t};
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
@@ -163,7 +163,7 @@ impl Probe {
         let Some(statement) = self.unlock_statement() else {
             return missing.with_fix(self.performance_schema_restart());
         };
-        let Ok(sql) = statement.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()) else {
+        let Ok(sql) = statement.in_a_sentence(PROFILE.dialect(), PROFILE.grammar()) else {
             return missing.with_fix(self.performance_schema_restart());
         };
         let fix = Message::paragraph(vec![
@@ -198,7 +198,7 @@ impl Probe {
                         culprit_model::message!("provider.mysql.probe.no_index_usage.mariadb"),
                         culprit_model::message!(
                             "provider.mysql.probe.no_index_usage.mariadb_fix",
-                            sql = "SET GLOBAL userstat = ON;"
+                            sql = MessageValue::word("SET GLOBAL userstat = ON;")
                         ),
                     ),
                     Flavor::Mysql => (
@@ -426,6 +426,19 @@ mod tests {
             .into_iter()
             .map(|m| (m.capability, m.reason.to_string(), m.fix.as_ref().map(ToString::to_string)))
             .collect()
+    }
+
+    /// Its statements are ours, with nothing of an application or a server in them.
+    #[test]
+    fn a_shared_copy_says_the_same_about_a_locked_capability() {
+        for flavor in [Flavor::Mariadb, Flavor::Mysql] {
+            let missing = fixture(flavor, false).server_info(&PROFILE).missing;
+            for mut fix in missing.into_iter().filter_map(|m| m.fix) {
+                let said = fix.to_string();
+                assert!(fix.share(PROFILE.grammar()));
+                assert_eq!(fix.to_string(), said);
+            }
+        }
     }
 
     // Why a capability is locked and how to unlock it, word for word: its messages come from locales/en.json.

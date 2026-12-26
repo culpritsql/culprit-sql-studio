@@ -25,7 +25,7 @@ pub fn before_an_index_change(server: ServerPolicyInput<'_>, step: IndexStep<'_>
     let lists_builds = version_at_least(server.version, [LISTS_BUILDS, 0, 0]);
     Some(match step {
         IndexStep::Create if lists_builds => {
-            message!("core.engines.postgres.look_before_a_create", sql = RUNNING_BUILDS)
+            message!("core.engines.postgres.look_before_a_create", sql = MessageValue::word(RUNNING_BUILDS))
         }
         IndexStep::DropInvalid { indexes, read_at } => message!(
             "core.engines.postgres.look_for_a_build",
@@ -44,16 +44,17 @@ const RUNNING_BUILDS: &str = "SELECT p.pid, l.relation::regclass AS locked, l.mo
 JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation IS NOT NULL;";
 
 /// Every invalid index of the database, with the locks that the sessions which build something hold on its table. Any
-/// login may ask. It names no index, so that a shared copy, which hides literals, shows it as it is.
-fn look_sql(lists_builds: bool) -> String {
+/// login may ask.
+fn look_sql(lists_builds: bool) -> MessageValue {
     let (view, _) = builders(lists_builds);
-    format!(
+    MessageValue::fixed(&[
         "SELECT x.indexrelid::regclass AS invalid_index, x.indrelid::regclass AS on_table, \
-         (SELECT array_agg(DISTINCT l.mode) FROM {view} p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid \
-         WHERE l.relation = x.indrelid \
+         (SELECT array_agg(DISTINCT l.mode) FROM ",
+        view,
+        " p JOIN pg_locks l ON l.pid = p.pid AND l.database = p.datid WHERE l.relation = x.indrelid \
          OR l.relation IN (SELECT part.inhrelid FROM pg_inherits part WHERE part.inhparent = x.indrelid)) AS build_locks \
-         FROM pg_index x WHERE NOT (x.indisvalid AND x.indisready);"
-    )
+         FROM pg_index x WHERE NOT (x.indisvalid AND x.indisready);",
+    ])
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryMatch, QueryPositions, QueryStat, Workload};
-use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SuggestedSql};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
     Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, WorkloadKind, format, key, t,
 };
@@ -531,8 +531,8 @@ fn force_plan_decision(p: &ForcePlan<'_>) -> Decision<()> {
     d
 }
 
-fn verification_command(sql: AdviceSql) -> Option<String> {
-    sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).ok()
+fn verification_command(sql: AdviceSql) -> Option<culprit_model::i18n::MessageValue> {
+    sql.in_a_sentence(PROFILE.dialect(), PROFILE.grammar()).ok()
 }
 
 fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<AdviceSql>) -> Words {
@@ -589,7 +589,7 @@ fn force_plan_words(p: &ForcePlan<'_>, sql: Option<AdviceSql>, undo: Option<Advi
     });
     f.verify = vec![t!("check.tuning_advice.force.verify", query = number(query_id), plan = number(plan_id))];
     if let Some(sql) = undo.and_then(verification_command) {
-        f.verify.push(t!("check.tuning_advice.force.verify_undo", sql = sql));
+        f.verify.push(culprit_model::message!("check.tuning_advice.force.verify_undo", sql = sql).render());
     }
     f
 }

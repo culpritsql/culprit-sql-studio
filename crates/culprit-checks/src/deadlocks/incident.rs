@@ -30,8 +30,11 @@ fn advice(graph: &Deadlock, owner: Engine) -> Result<Option<Message>> {
         let title = fix.messages.title.clone().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let detail = fix.messages.detail.clone().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let action = Message::sequence(vec![title, detail], ": ");
-        let entry = match sql {
-            Some(sql) if !sql.trim().is_empty() => message!("view.synthesis.action_sql", action = action, sql = sql),
+        let entry = match (&fix.sql, sql) {
+            (Some(advice), Some(sql)) if !sql.trim().is_empty() => {
+                let sql = advice.in_a_sentence(owner.dialect(), owner.grammar())?;
+                message!("view.synthesis.action_sql", action = action, sql = sql)
+            }
             _ => action,
         };
         if !actions.contains(&entry) {

@@ -893,7 +893,12 @@ pub(super) mod tests {
 
     fn no_plans_said(flavor: Flavor, sample_text: bool, consumers_off: Option<bool>) -> (String, Option<String>) {
         let (reason, fix) = no_plans_words(flavor, sample_text, consumers_off);
-        (reason.render(), fix.map(|message| message.render()))
+        let said = |message: Message| {
+            let shown = message.shared(culprit_mysql_portable::PROFILE.grammar()).unwrap();
+            assert_eq!(shown.render(), message.render(), "a shared copy hides nothing of our advice");
+            message.render()
+        };
+        (said(reason), fix.map(said))
     }
 
     #[test]

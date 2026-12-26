@@ -1,7 +1,7 @@
 //! Server identity, capabilities, posture and probe queries owned by PostgreSQL Knowledge.
 use crate::family::{MIN_GENERIC_VERSION, QuotedRelation, elevated_sql, iso_seconds};
 use crate::row_helpers::{flag, number, opt_text, string};
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{Capability, Engine, MissingCapability, Platform, Profile, ServerInfo};
 use culprit_protocol::NativeRow;
 
@@ -202,12 +202,12 @@ impl Probe {
             let create = if self.can_create_extension {
                 culprit_model::message!(
                     "provider.postgres.capability.statements.create",
-                    sql = CREATE_STATEMENTS_EXTENSION
+                    sql = MessageValue::word(CREATE_STATEMENTS_EXTENSION)
                 )
             } else {
                 culprit_model::message!(
                     "provider.postgres.capability.statements.create_as_admin",
-                    sql = CREATE_STATEMENTS_EXTENSION
+                    sql = MessageValue::word(CREATE_STATEMENTS_EXTENSION)
                 )
             };
             return Message::paragraph(vec![
@@ -221,7 +221,7 @@ impl Probe {
         self.platform.and_then(|platform| preload_advice(platform, self.owner.spec())).unwrap_or_else(|| {
             culprit_model::message!(
                 "provider.postgres.capability.statements.restart",
-                sql = CREATE_STATEMENTS_EXTENSION
+                sql = MessageValue::word(CREATE_STATEMENTS_EXTENSION)
             )
         })
     }
@@ -585,6 +585,17 @@ mod tests {
                 )
             );
             assert!(advice.render().contains("CREATE EXTENSION"));
+        }
+    }
+
+    #[test]
+    fn a_shared_copy_keeps_the_statement_that_creates_the_extension() {
+        let mut connection = probe(StatementsAccess::NotInstalled);
+        for (preloaded, can_create_extension) in [(true, true), (true, false), (false, true)] {
+            (connection.preloaded, connection.can_create_extension) = (Some(preloaded), can_create_extension);
+            let fix = connection.statements_fix();
+            assert!(fix.render().contains(CREATE_STATEMENTS_EXTENSION));
+            assert_eq!(fix.shared(connection.owner.spec().grammar()).unwrap().render(), fix.render());
         }
     }
 

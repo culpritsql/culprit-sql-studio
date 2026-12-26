@@ -212,6 +212,26 @@ fn a_fix_without_sql_offers_the_next_one_that_has_it() {
     assert_eq!(offered(vec![order(true), snapshot]), (false, true));
 }
 
+#[test]
+fn a_shared_copy_keeps_the_statement_of_a_fix() {
+    let mut statement = culprit_model::AdviceSql::builder();
+    statement.number(7);
+    let mut graph = graph(AT, &["a", "b"]);
+    graph.fixes = vec![DeadlockFix {
+        messages: DeadlockFixMessages {
+            title: Some(message!("core.deadlock.fix.rcsi.title")),
+            detail: Some(message!("core.deadlock.fix.rcsi.detail")),
+        },
+        sql: Some(statement.build()),
+        ..Default::default()
+    }];
+    let owner = culprit_check_kit::test_support::profile::engine();
+    let receipt = crate::blocking::made_up_engine::event_receipt();
+    let action = incident::retained(graph, owner, &receipt).unwrap().action.unwrap();
+    assert!(action.render().ends_with("\n7"), "{}", action.render());
+    assert_eq!(action.shared(PROFILE.grammar()).unwrap().render(), action.render());
+}
+
 /// Whatever can't be saved with an incident is left out where it is saved, and named there.
 #[test]
 fn a_session_with_a_very_long_statement_stays_in_its_incident() {

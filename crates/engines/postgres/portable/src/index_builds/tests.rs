@@ -11,14 +11,14 @@ fn said(version: &str, step: IndexStep<'_>) -> Option<String> {
         database: "app",
         capabilities: &[],
     };
-    before_an_index_change(server, step).map(|said| said.render())
+    let advice = before_an_index_change(server, step)?;
+    // Somebody can run the statement from a shared copy, too: it's ours, so nothing in it is hidden.
+    assert_eq!(advice.shared(PROFILE.grammar()).unwrap().render(), advice.render());
+    Some(advice.render())
 }
 
-/// A shared copy hides the literals of a statement, and these have to work there too.
 fn statement(said: &str) -> &str {
-    let (_, sql) = said.split_once('\n').unwrap();
-    assert_eq!(culprit_model::sql::redact_sql_for_grammar(sql, PROFILE.grammar()), sql);
-    sql
+    said.split_once('\n').unwrap().1
 }
 
 #[test]

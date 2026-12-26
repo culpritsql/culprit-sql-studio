@@ -15,6 +15,7 @@ use crate::Result;
 use crate::dialect::{Dialect, GrammarProfile, Online, SettingTextLiteral, strip_asc_desc};
 use crate::disclosure::SqlDisclosure;
 use crate::engine::EngineId;
+use crate::i18n::{MessageValue, MessageWord};
 
 /// Maximum UTF-8 byte length accepted for an identifier rendered into product advice SQL.
 pub const MAX_ADVICE_IDENTIFIER_BYTES: usize = 1024;
@@ -1161,6 +1162,13 @@ impl AdviceSql {
         Ok(out)
     }
 
+    /// This statement as an argument of a sentence, without the values that a shared copy hides. What is left are our words
+    /// and names, so a shared copy shows them whole, under any argument.
+    pub fn in_a_sentence(&self, dialect: &dyn Dialect, grammar: &GrammarProfile) -> Result<MessageValue> {
+        let shown = self.render(AdviceDisclosure::Redacted, dialect, grammar)?;
+        Ok(MessageValue::Word(MessageWord::setting(&shown)))
+    }
+
     /// Take the values out of user expressions and the passwords out of shown values, so a shared record holds neither.
     /// A malformed identifier or an unregistered product fragment is refused.
     pub fn redact(
@@ -2210,6 +2218,9 @@ pub(crate) mod tests {
         );
         let shared = advice.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(shared.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(), redacted);
+        let mut argument = advice.in_a_sentence(&QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        crate::redact::redact_recorded_value(&mut argument, &|_| panic!("it isn't a text of the server"));
+        assert_eq!(argument.render_text(), redacted, "a shared sentence hides nothing more of it");
         let wire = serde_json::to_string(&shared).unwrap();
         for canary in ["canary_expr_secret", "pa55"] {
             assert!(!redacted.contains(canary), "redacted advice leaked {canary}: {redacted}");

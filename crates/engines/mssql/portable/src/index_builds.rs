@@ -8,8 +8,7 @@ use culprit_model::{
 };
 
 /// Every index that somebody is building: it has counters already, and no storage yet. A right on the database is enough
-/// to see that. The server keeps some tables of its own that always look like this. It has no literals, so that a shared
-/// copy, which hides those, shows it as it is.
+/// to see that. The server keeps some tables of its own that always look like this.
 const RUNNING_BUILDS: &str = "SELECT OBJECT_NAME(s.object_id) AS on_table, s.index_id \
 FROM sys.dm_db_index_operational_stats(DB_ID(), NULL, NULL, NULL) AS s \
 WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.object_id) AND NOT EXISTS \
@@ -17,7 +16,7 @@ WHERE NOT EXISTS (SELECT * FROM sys.internal_tables AS i WHERE i.object_id = s.o
 
 /// How to see whether somebody is building an index, or rebuilding a disabled one.
 pub fn look_for_a_build() -> Message {
-    message!("core.engines.mssql.look_for_a_build", sql = RUNNING_BUILDS)
+    message!("core.engines.mssql.look_for_a_build", sql = MessageValue::word(RUNNING_BUILDS))
 }
 
 pub fn before_an_index_change(_: ServerPolicyInput<'_>, step: IndexStep<'_>) -> Option<Message> {
