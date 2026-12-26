@@ -2,7 +2,10 @@
 //! its waits, so it needs no report of its own.
 
 use crate::{
-    ID, evidence::YB_SERVERS_METRICS_SOURCE, evidence::YugabyteFact, own_waits, saved_nodes::SavedNodes,
+    ID,
+    evidence::{YB_SERVERS_METRICS_SOURCE, YugabyteFact, rows::FactIn},
+    own_waits,
+    saved_nodes::SavedNodes,
     scan_sources::NODE_RESOURCES,
 };
 use culprit_check_kit::{
@@ -14,6 +17,8 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields,
+    captured_snapshot::CapturedSnapshotRead,
+    own_rows::HostRow,
     own_scan::ScanFacts,
     saved_report::{
         Archive, Keep, LocalReport, OwnRead, ReadSources, ReportPlace, SavedReportDecl, SavedReports, SavedRows,
@@ -44,10 +49,10 @@ impl<Read: 'static, Scan: 'static> OwnReports<Scan> for YugabyteFact<Read> {
     const REPORTS: &'static [ReportDecl<Scan, YugabyteReport>] = &[];
 }
 
-impl<Read: 'static> SavedReports for YugabyteFact<Read> {
+impl<Row: HostRow + 'static> SavedReports for FactIn<Row> {
     type Kind = YugabyteReportKind;
     type Report = YugabyteReport;
-    type Read = Read;
+    type Read = CapturedSnapshotRead<Row::Source, Row>;
     const SAVED: &'static [SavedReportDecl<Self>] = &[SavedReportDecl {
         kind: YugabyteReportKind::NodeResources,
         datasets: &[DatasetFields::Operational],
@@ -64,7 +69,7 @@ impl<Read: 'static> SavedReports for YugabyteFact<Read> {
     fn keep<Scan: ScanFacts<Self>>(
         kind: YugabyteReportKind,
         _: DatasetFields<Self::Dataset>,
-    ) -> Option<Keep<Scan, Read>> {
+    ) -> Option<Keep<Scan, Self::Read>> {
         match kind {
             YugabyteReportKind::NodeResources => None,
         }
