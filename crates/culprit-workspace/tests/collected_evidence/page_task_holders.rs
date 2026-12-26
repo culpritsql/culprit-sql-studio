@@ -227,6 +227,7 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
         assert!(ExportedRecord::new(&changed_source, &capture, record.clone()).is_err(), "{field}");
         if let Some(key) = asked_of_another {
             let TelemetryRecord::Operational(culprit_core::Observation {
+                key: name,
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::PageTaskHolders(row),
@@ -237,6 +238,8 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 panic!()
             };
             row.focus_key = key;
+            // The question is in the row's name too.
+            *name = row.key().unwrap();
             assert!(
                 ExportedRecord::new(&changed_source, &capture, record).is_ok(),
                 "{field}: nothing else than its question refuses the row"

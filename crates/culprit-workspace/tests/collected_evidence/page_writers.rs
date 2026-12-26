@@ -346,6 +346,7 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
         if let Some(key) = asked_of_another {
             let mut record = records[0].clone();
             let TelemetryRecord::Operational(culprit_core::Observation {
+                key: name,
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::PageWaitWriters(row),
@@ -356,6 +357,8 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 panic!()
             };
             row.focus_key = key;
+            // The question is in the row's name too.
+            *name = row.key().unwrap();
             assert!(
                 ExportedRecord::new(&changed, &capture, record).is_ok(),
                 "{change}: nothing else than its question refuses the row"
