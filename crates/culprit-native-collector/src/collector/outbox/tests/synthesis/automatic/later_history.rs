@@ -11,7 +11,7 @@ use crate::collector::{
 };
 use culprit_collector::{delivery::recovery::RecoveryStore as _, failing::Stage};
 use culprit_core::telemetry::{ActivitySessionContext, DIAGNOSTIC_CONTROLLER_VERSION, SessionNativeContext};
-use culprit_model::{derived_diagnosis::DerivedPlanLink, identity::SessionLifecycle};
+use culprit_model::{Counter, derived_diagnosis::DerivedPlanLink, identity::SessionLifecycle};
 use culprit_mssql::{
     activity::session_context::{MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens},
     query_store::definitions::STATEMENT_HANDLE,
