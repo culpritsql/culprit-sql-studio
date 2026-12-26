@@ -135,7 +135,11 @@ pub(super) fn proven_for(
 }
 
 /// Supported for the first look.
-fn supported_by(id: &str, support: DerivedStatementSupport, history: Option<DerivedHistoryMatch>) -> Statement {
+pub(super) fn supported_by(
+    id: &str,
+    support: DerivedStatementSupport,
+    history: Option<DerivedHistoryMatch>,
+) -> Statement {
     let known = DerivedStatement::new(sql("UPDATE a SET b = ?"));
     Statement::Supported {
         statement: DerivedStatement { identity: Some(native(id)), history, ..known },

@@ -1,13 +1,22 @@
 //! SQL Server's declaration spelling and database-level parameterization advice, and what Query Store's hashes and
 //! handles say about a statement.
 
-use crate::query_store::definitions::{BATCH_HANDLE, OBJECT_NAME, STATEMENT_HANDLE};
+use crate::query_store::{
+    definitions::{BATCH_HANDLE, OBJECT_NAME, STATEMENT_HANDLE},
+    matching,
+};
 use culprit_check_kit::{
     Wording,
-    recorded_statement::{CallLevel, RecordedStatements, StatementHash, StatementIdentity, TextKey},
+    recorded_statement::{
+        CallLevel, FoundQueries, RecordedName, RecordedPlan, RecordedStatements, SeenRunning, StatementHash,
+        StatementIdentity, TextKey,
+    },
     workload_family::{FamilyPolicy, SampleSplit},
 };
-use culprit_model::workload::family::{FamilyDifference, RecordedQuery};
+use culprit_model::{
+    NativePlanIdentity,
+    workload::family::{FamilyDifference, RecordedQuery},
+};
 
 pub const POLICY: FamilyPolicy =
     FamilyPolicy { sample_split: |text| Some(sample_split(text)), statement_body, parameterize_database };
@@ -48,6 +57,14 @@ impl RecordedStatements for QueryStoreStatements {
 
     fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
         None
+    }
+
+    fn find(&self, seen: &SeenRunning<'_>, recorded: &[RecordedName<'_>], complete: bool) -> FoundQueries {
+        matching::find(seen, recorded, complete)
+    }
+
+    fn plan_of<'p>(&self, seen: &SeenRunning<'_>, plan: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
+        Some(matching::plan_of(seen, plan))
     }
 }
 

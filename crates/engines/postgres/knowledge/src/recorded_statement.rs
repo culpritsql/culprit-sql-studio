@@ -3,9 +3,11 @@
 //! The same text on two tables with one name, each in its own schema, had two IDs on the releases 14 to 17 and only one on
 //! 18. So a new ID on 18 can stand for statements on different tables, and only its text with all schemas could tell them
 //! apart.
-use crate::family::recorded_statement::identify;
-use culprit_check_kit::recorded_statement::{RecordedStatements, StatementHash, StatementIdentity};
-use culprit_model::workload::family::RecordedQuery;
+use crate::family::recorded_statement::{find, identify};
+use culprit_check_kit::recorded_statement::{
+    FoundQueries, RecordedName, RecordedPlan, RecordedStatements, SeenRunning, StatementHash, StatementIdentity,
+};
+use culprit_model::{NativePlanIdentity, workload::family::RecordedQuery};
 use std::collections::BTreeMap;
 
 pub struct QueryIds;
@@ -23,15 +25,28 @@ pub(crate) fn record_tables_in_id(context: &mut BTreeMap<String, String>, versio
 
 impl RecordedStatements for QueryIds {
     fn identify<'q>(&self, recorded: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
-        identify(recorded, |hash| match recorded.context.get(TABLES_IN_ID).map(String::as_str) {
-            Some(NUMBERS) => StatementHash::OfTables(hash),
-            // The schema in which the server looked up the names isn't recorded.
-            _ => StatementHash::OfText { hash, schema: None },
-        })
+        identify(recorded, |hash| hash_of(hash, recorded.context))
     }
 
     fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
         Some(&crate::statements::HOURS)
+    }
+
+    fn find(&self, seen: &SeenRunning<'_>, recorded: &[RecordedName<'_>], _complete: bool) -> FoundQueries {
+        find(seen, recorded, |one| hash_of(&one.query.query_id, one.context))
+    }
+
+    /// The counters of a statement don't say which plans it had.
+    fn plan_of<'p>(&self, _seen: &SeenRunning<'_>, _plan: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
+        None
+    }
+}
+
+fn hash_of<'q>(hash: &'q str, context: &BTreeMap<String, String>) -> StatementHash<'q> {
+    match context.get(TABLES_IN_ID).map(String::as_str) {
+        Some(NUMBERS) => StatementHash::OfTables(hash),
+        // The schema in which the server looked up the names isn't recorded.
+        _ => StatementHash::OfText { hash, schema: None },
     }
 }
 

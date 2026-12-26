@@ -2,20 +2,20 @@
 //! right, both stay, each with its time.
 use super::{
     Case, DerivedActor, DerivedParticipant, DerivedParticipants, DerivedWaitEdge, ResponsiblePart, Role, Statement,
-    fits_its_roles, heads_waited_for_nobody, invalid, may_be_head, ring, waited_at,
+    fits_its_roles, heads_waited_for_nobody,
+    history::{found_another, strengthen},
+    invalid, may_be_head, ring, waited_at,
 };
 use culprit_model::{
     Result,
-    derived_diagnosis::{DerivedLockBasis, DerivedPlanLink, DerivedWaitBasis},
+    derived_diagnosis::{DerivedLockBasis, DerivedWaitBasis},
     plan::DefinitionPayload,
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef,
     activity::{CodeContent, CodePhase, RequestCode},
     derived_diagnosis::participants::{
-        DerivedHistoryMatch as History, DerivedNarrowing, DerivedPartProof, DerivedRelation, DerivedRolesAt,
-        DerivedSighting, DerivedStatement, DerivedStatementProof, DerivedUnprovenAt, DerivedWaitBlocker, DerivedWhen,
-        ResponsibleStatement,
+        DerivedNarrowing, DerivedPartProof, DerivedRelation, DerivedRolesAt, DerivedSighting, DerivedStatement,
+        DerivedStatementProof, DerivedUnprovenAt, DerivedWaitBlocker, DerivedWhen, ResponsibleStatement,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -458,11 +458,6 @@ fn is_same_code(one: &RequestCode, other: &RequestCode) -> bool {
     one.identity == other.identity && !one.batch().zip(other.batch()).is_some_and(|(one, other)| differ(one, other))
 }
 
-/// Two readings that found it as different queries can't both be right, and neither is dropped.
-fn found_another(one: &History, other: &History) -> bool {
-    matches!((one, other), (History::Exact { query, .. }, History::Exact { query: other, .. }) if query != other)
-}
-
 /// What can't be joined stays apart, so nothing gets lost.
 pub(super) fn add_statement(known: &mut Vec<Statement>, later: Statement) {
     let same = known.iter_mut().find(|known| is_same_statement(known, &later));
@@ -563,32 +558,6 @@ fn fuller_code(known: RequestCode, later: RequestCode) -> RequestCode {
         fuller.phase = other.phase;
     }
     fuller
-}
-
-fn strengthen(known: &mut History, later: History) {
-    let strength = |found: &History| match found {
-        History::NoMatch { .. } => 0,
-        History::Ambiguous { .. } => 1,
-        History::Family { .. } => 2,
-        History::Exact { .. } | History::Recorded { .. } => 3,
-    };
-    if let (History::Exact { plans, evidence, .. }, History::Exact { plans: more, evidence: receipts, .. }) =
-        (&mut *known, &later)
-    {
-        for plan in more {
-            match plans.iter_mut().find(|known| known.identity == plan.identity) {
-                Some(known) if plan.link == DerivedPlanLink::Running => known.link = plan.link,
-                Some(_) => {}
-                None => plans.push(plan.clone()),
-            }
-        }
-        // The same row, read again with the next capture, shows nothing new.
-        let is_new = |row: &DiagnosticEvidenceRef| !evidence.iter().any(|known| known.native_key == row.native_key);
-        let new: Vec<_> = receipts.iter().filter(|row| is_new(row)).cloned().collect();
-        evidence.extend(new);
-    } else if strength(&later) > strength(known) {
-        *known = later;
-    }
 }
 
 /// How it is known doesn't matter: the server can name the blocker of a wait whose two locks were read as well.

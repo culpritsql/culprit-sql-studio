@@ -1,5 +1,6 @@
 use super::*;
-use culprit_model::{NativeQueryIdentity, plan::DefinitionPayload, workload::family::RecordedWork};
+use culprit_check_kit::recorded_statement::{FoundQueries, RecordedName, RecordedPlan, SeenRunning};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, plan::DefinitionPayload, workload::family::RecordedWork};
 
 /// An engine that doesn't exist, so the rule is tested without the names of a real one.
 struct MadeUpEngine {
@@ -38,6 +39,14 @@ impl RecordedStatements for MadeUpEngine {
     }
 
     fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
+    }
+
+    fn find(&self, _: &SeenRunning<'_>, _: &[RecordedName<'_>], _: bool) -> FoundQueries {
+        FoundQueries::Unknown
+    }
+
+    fn plan_of<'p>(&self, _: &SeenRunning<'_>, _: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
         None
     }
 }
@@ -337,6 +346,14 @@ impl RecordedStatements for WithoutHashes {
     }
 
     fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
+    }
+
+    fn find(&self, _: &SeenRunning<'_>, _: &[RecordedName<'_>], _: bool) -> FoundQueries {
+        FoundQueries::Unknown
+    }
+
+    fn plan_of<'p>(&self, _: &SeenRunning<'_>, _: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
         None
     }
 }

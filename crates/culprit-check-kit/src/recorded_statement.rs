@@ -1,5 +1,9 @@
 //! What an engine's hashes and keys say about a recorded query. Only its Knowledge knows their names and meaning.
-use culprit_model::workload::family::{FamilyDifference, RecordedQuery};
+use culprit_model::{
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant,
+    derived_diagnosis::DerivedPlanLink,
+    workload::family::{FamilyDifference, RecordedQuery},
+};
 use culprit_protocol::CountedSource;
 use std::collections::BTreeMap;
 
@@ -10,6 +14,54 @@ pub trait RecordedStatements: Send + Sync {
     /// The read of its counters whose hours can be ranked. `None` for an engine with a history of its own, and for one
     /// whose counters nobody ranks by the hour yet.
     fn counted_source(&self) -> Option<&'static CountedSource>;
+
+    /// Which recorded queries a running statement can be. `complete` says that these are all that the source had then.
+    fn find(&self, seen: &SeenRunning<'_>, recorded: &[RecordedName<'_>], complete: bool) -> FoundQueries;
+
+    /// `None` if nothing says that the statement ever ran with this plan.
+    fn plan_of<'p>(&self, seen: &SeenRunning<'_>, plan: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>>;
+}
+
+/// What a poll saw of a statement while it was running. `None` is unknown and never says that there is none.
+#[derive(Clone, Copy, Debug)]
+pub struct SeenRunning<'s> {
+    pub at: &'s UtcInstant,
+    pub database: &'s str,
+    /// What the engine's own history calls it.
+    pub history_name: Option<&'s NativeIdentity>,
+    /// The code that has it, and its place there.
+    pub code: Option<&'s NativeIdentity>,
+    pub query_hash: Option<&'s str>,
+}
+
+/// One query as its definition names it.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordedName<'q> {
+    pub query: &'q NativeQueryIdentity,
+    /// What else the source recorded with the definition.
+    pub context: &'q BTreeMap<String, String>,
+}
+
+/// The places of the queries that fit, from the strongest match to the weakest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FoundQueries {
+    Exact(usize),
+    /// These have its text. Nothing says which one ran.
+    Several(Vec<usize>),
+    /// These have its hash, or its text with something else that differs or isn't known.
+    Family(Vec<usize>),
+    /// All queries were read, and none is this statement.
+    NoMatch,
+    /// The poll or the history lacks what a match needs.
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordedPlan<'p> {
+    pub link: DerivedPlanLink,
+    pub hash: Option<&'p str>,
+    /// The plan that was compiled last is shown first.
+    pub compiled_at: Option<&'p str>,
 }
 
 pub struct StatementIdentity<'q> {

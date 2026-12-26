@@ -126,6 +126,10 @@ impl DerivedParticipantStatement {
         self.statement_mut().text_from = Some(read);
     }
 
+    pub fn found_in_history(&mut self, found: DerivedHistoryMatch) {
+        self.statement_mut().history = Some(found);
+    }
+
     fn statement_mut(&mut self) -> &mut DerivedStatement {
         match self {
             Self::Suffered { statement }

@@ -1,7 +1,10 @@
 //! What the digest of a statement says about it. The server makes the digest from the text without its values, and keeps
 //! one row for each digest and default database.
-use culprit_check_kit::recorded_statement::{CallLevel, RecordedStatements, StatementHash, StatementIdentity, TextKey};
-use culprit_model::workload::family::RecordedQuery;
+use culprit_check_kit::recorded_statement::{
+    CallLevel, FoundQueries, RecordedName, RecordedPlan, RecordedStatements, SeenRunning, StatementHash,
+    StatementIdentity, TextKey,
+};
+use culprit_model::{NativePlanIdentity, workload::family::RecordedQuery};
 use std::collections::BTreeMap;
 
 pub struct DigestStatements;
@@ -26,12 +29,39 @@ impl RecordedStatements for DigestStatements {
     fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
         None
     }
+
+    fn find(&self, seen: &SeenRunning<'_>, recorded: &[RecordedName<'_>], complete: bool) -> FoundQueries {
+        let Some(digest) = seen.query_hash.filter(|digest| crate::workload::native_digest(digest)) else {
+            return FoundQueries::Unknown;
+        };
+        let places = |fits: &dyn Fn(&RecordedName<'_>) -> bool| -> Vec<usize> {
+            recorded.iter().enumerate().filter(|(_, one)| fits(one)).map(|(place, _)| place).collect()
+        };
+        let schema =
+            |one: &RecordedName<'_>| one.query.qualifiers.get("schema").is_some_and(|own| own == seen.database);
+        let same = places(&|one| one.query.query_id == digest);
+        let own = places(&|one| one.query.query_id == digest && schema(one));
+        // A full digest table counts every further statement in one row without a digest.
+        let has_all = complete && recorded.iter().all(|one| crate::workload::native_digest(&one.query.query_id));
+        match (own.last(), same.is_empty()) {
+            // Several reads can have brought the same row. Their last one counts.
+            (Some(place), _) => FoundQueries::Exact(*place),
+            (None, false) => FoundQueries::Family(same),
+            (None, true) if has_all => FoundQueries::NoMatch,
+            (None, true) => FoundQueries::Unknown,
+        }
+    }
+
+    /// The server doesn't record which plans a digest had.
+    fn plan_of<'p>(&self, _seen: &SeenRunning<'_>, _plan: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{NativeQueryIdentity, workload::family::RecordedWork};
+    use culprit_model::{NativeQueryIdentity, UtcInstant, workload::family::RecordedWork};
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef";
 
@@ -57,5 +87,28 @@ mod tests {
     #[test]
     fn a_row_without_a_digest_is_no_known_statement() {
         assert!(hash("", Some("shop"), |hash| hash.is_none()));
+    }
+
+    #[test]
+    fn a_running_statement_is_the_digest_of_its_own_default_database() {
+        let row = |digest: &str, schema: &str| NativeQueryIdentity {
+            query_id: digest.into(),
+            qualifiers: [("schema".to_owned(), schema.to_owned())].into(),
+        };
+        let (nothing, at) = (BTreeMap::new(), UtcInstant::parse("2030-05-06T10:00:00Z").unwrap());
+        let find = |digest: Option<&str>, rows: &[NativeQueryIdentity], complete: bool| {
+            let seen = SeenRunning { at: &at, database: "shop", history_name: None, code: None, query_hash: digest };
+            let recorded: Vec<_> = rows.iter().map(|query| RecordedName { query, context: &nothing }).collect();
+            DigestStatements.find(&seen, &recorded, complete)
+        };
+        let (own, archived) = (row(DIGEST, "shop"), row(DIGEST, "archive"));
+        let other = row("fedcba9876543210fedcba9876543210", "shop");
+        let both = [archived.clone(), own];
+        assert_eq!(find(Some(DIGEST), &both, false), FoundQueries::Exact(1));
+        assert_eq!(find(None, &both, true), FoundQueries::Unknown, "the poll has no digest");
+        assert_eq!(find(Some(DIGEST), &[archived], true), FoundQueries::Family(vec![0]), "it can mean other tables");
+        assert_eq!(find(Some(DIGEST), std::slice::from_ref(&other), true), FoundQueries::NoMatch);
+        assert_eq!(find(Some(DIGEST), std::slice::from_ref(&other), false), FoundQueries::Unknown);
+        assert_eq!(find(Some(DIGEST), &[other, row("", "shop")], true), FoundQueries::Unknown, "the table was full");
     }
 }

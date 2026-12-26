@@ -204,17 +204,18 @@ pub fn from_record(
 
 #[cfg(test)]
 mod tests {
-    use super::{HistoryInput, NativeRange, ReportPartsBuilder, TelemetryRecord};
+    use super::{HistoryInput, HourSources, NativeRange, ReportPartsBuilder, TelemetryRecord};
     use crate::retained_synthesis::collected_evidence::analyze_in;
     use crate::retained_synthesis::report_parts::ReportInput;
     use crate::test_support::captures::{self, ReadOnlyFixture};
     use culprit_check_kit::recorded_statement::{
-        CallLevel, RecordedStatements, StatementHash, StatementIdentity, TextKey,
+        CallLevel, FoundQueries, RecordedName, RecordedPlan, RecordedStatements, SeenRunning, StatementHash,
+        StatementIdentity, TextKey,
     };
     use culprit_evidence::analytical::evidence::EvidenceFamily;
     use culprit_model::{
-        derived_diagnosis::CollectedAnalysisLimit, finding::QueryRef, runtime_measurement::RuntimeMetricKey,
-        workload::family::RecordedQuery,
+        NativePlanIdentity, derived_diagnosis::CollectedAnalysisLimit, finding::QueryRef,
+        runtime_measurement::RuntimeMetricKey, workload::family::RecordedQuery,
     };
 
     /// The example's own engine can't tell which queries are one statement. Here each text is one.
@@ -233,6 +234,14 @@ mod tests {
         }
 
         fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+            None
+        }
+
+        fn find(&self, _: &SeenRunning<'_>, _: &[RecordedName<'_>], _: bool) -> FoundQueries {
+            FoundQueries::Unknown
+        }
+
+        fn plan_of<'p>(&self, _: &SeenRunning<'_>, _: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
             None
         }
     }

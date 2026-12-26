@@ -1,7 +1,9 @@
 use super::*;
-use culprit_check_kit::recorded_statement::{CallLevel, StatementHash, StatementIdentity, TextKey};
+use culprit_check_kit::recorded_statement::{
+    CallLevel, FoundQueries, RecordedName, RecordedPlan, SeenRunning, StatementHash, StatementIdentity, TextKey,
+};
 use culprit_model::{
-    NativeQueryIdentity, TelemetryInterval, WaitClass,
+    NativePlanIdentity, NativeQueryIdentity, TelemetryInterval, WaitClass,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{RecordedPeriod, RecordedQuery},
@@ -25,6 +27,14 @@ impl RecordedStatements for OneQueryPerStatement {
     }
 
     fn counted_source(&self) -> Option<&'static culprit_protocol::CountedSource> {
+        None
+    }
+
+    fn find(&self, _: &SeenRunning<'_>, _: &[RecordedName<'_>], _: bool) -> FoundQueries {
+        FoundQueries::Unknown
+    }
+
+    fn plan_of<'p>(&self, _: &SeenRunning<'_>, _: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
         None
     }
 }

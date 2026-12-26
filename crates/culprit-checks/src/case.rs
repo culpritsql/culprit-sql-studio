@@ -30,6 +30,7 @@ mod earlier;
 pub use earlier::{Originals, still_holds};
 mod explanation;
 mod finding;
+mod history;
 mod limits;
 pub mod live;
 mod looks;
@@ -43,6 +44,8 @@ pub mod words;
 pub use culprit_check_kit::who;
 pub use explanation::{CaseExplanation, JudgedExplanation};
 pub use finding::{has_room_for, of_finding, of_recorded_work};
+
+pub use history::{find_in_history, with_later_history};
 
 /// One case while its evidence is put together.
 #[derive(Clone, Debug, Default, PartialEq)]
