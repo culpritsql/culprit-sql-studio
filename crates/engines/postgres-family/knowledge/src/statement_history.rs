@@ -24,6 +24,10 @@ const LIMITS: ListLimits = ListLimits {
     remembered_bytes: 8 * 1024 * 1024,
 };
 
+/// How many statements of a read come with their SQL, if a session has shown it. A finding is about one of the first by
+/// time. Each read of the counters is analyzed alone, so each one has their texts.
+const LEADING: &[usize] = &[20, 5, 5, 5, 5];
+
 /// What one read of the statement counters leaves for the next one.
 pub type StatementMemory = statement_changes::StatementMemory<Entry>;
 pub type StatementRead = statement_changes::StatementRead<Work>;
@@ -65,6 +69,10 @@ impl CountedStatements for Work {
 
     fn limits(&self) -> ListLimits {
         LIMITS
+    }
+
+    fn leading_places(&self) -> &'static [usize] {
+        LEADING
     }
 }
 

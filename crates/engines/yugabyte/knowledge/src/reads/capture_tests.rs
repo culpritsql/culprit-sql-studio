@@ -153,7 +153,7 @@ async fn counted(
     replies.extend(context(told.backends[1]));
     let mut reader = scripted(replies);
     let budget = match told.full {
-        true => CollectionBudget { page_rows: 1, max_snapshot_rows: 2, ..Default::default() },
+        true => CollectionBudget { page_rows: 1, max_snapshot_rows: 3, ..Default::default() },
         false => CollectionBudget::default(),
     };
     let mut capture =

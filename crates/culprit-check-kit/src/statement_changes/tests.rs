@@ -51,6 +51,10 @@ impl CountedStatements for Numbered {
     fn limits(&self) -> ListLimits {
         LIMITS
     }
+
+    fn leading_places(&self) -> &'static [usize] {
+        &[2, 0, 1]
+    }
 }
 
 fn count(key: RuntimeMetricKey, value: u64) -> StatementCounter {
@@ -92,6 +96,7 @@ fn epoch(removals: u64) -> CounterEpoch {
 struct Done {
     listed: Vec<(String, u64, Option<EarlierTotals>)>,
     all: Option<StatementPopulation>,
+    leading: Vec<String>,
     memory: Option<Arc<StatementMemory<(u32, bool)>>>,
 }
 
@@ -134,7 +139,8 @@ fn read_in_parts(
             StatementRecord::All(population) => assert!(all.replace(*population).is_none(), "one for each read"),
         }
     }
-    Done { listed, all, memory: read.remembered().map(Arc::new) }
+    let leading = read.leading().map(|identity| identity.query_id.clone()).collect();
+    Done { listed, all, leading, memory: read.remembered().map(Arc::new) }
 }
 
 fn read(
@@ -264,6 +270,38 @@ fn the_statements_that_did_most_are_listed_and_the_others_are_one_sum() {
         assert_eq!(parts.since().unlisted.totals[0], since.unlisted.totals[0]);
         assert_eq!(parts.since().unlisted.highest, since.unlisted.highest);
     }
+}
+
+#[test]
+fn the_statements_that_lead_a_read_did_most_since_the_one_before() {
+    let mut reading = ran(4, 1);
+    reading.totals[2] = count(key("read"), 50);
+    let mut nested = ran(5, 900);
+    nested.identity.qualifiers.insert("caller".into(), "7".into());
+    let rows = [ran(1, 100), ran(2, 90), ran(3, 80), reading, nested, ran(6, 0)];
+    let first = read(None, &epoch(4), &rows);
+    assert_eq!(first.leading, ["1", "2", "4"], "two by time and one by its reads, and the work of 5 is in its caller");
+
+    // Statement 1 stands still, 3 ran most and 2 ran less.
+    let more = |time| {
+        let mut rows = rows.to_vec();
+        (rows[1], rows[2]) = (ran(2, 95), ran(3, 100));
+        at(time, rows)
+    };
+    for (time, listed) in [(LATER, 2), ("2026-10-11T14:00:00Z", 6)] {
+        for part in [1, 2, 500] {
+            let next = read_in_parts(first.memory.as_ref(), &epoch(4), None, &more(time), part);
+            assert_eq!((next.listed.len(), next.leading), (listed, vec!["3".into(), "2".into()]), "{time} {part}");
+        }
+    }
+}
+
+#[test]
+fn a_statement_has_one_place_and_none_for_work_that_it_did_not_do() {
+    let work: [&[f64]; 4] = [&[3.0, 9.0], &[5.0, 0.0], &[0.0, 7.0], &[4.0]];
+    assert_eq!(that_did_most(&[2, 2], &work), [1, 3, 0, 2]);
+    assert_eq!(that_did_most(&[4, 1], &work), [1, 3, 0], "the first one by the second kind has a place already");
+    assert!(that_did_most(&[], &work).is_empty() && that_did_most(&[3], &[]).is_empty());
 }
 
 #[test]

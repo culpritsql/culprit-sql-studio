@@ -12,11 +12,12 @@ pub const OTHER_WORK: usize = 4;
 pub const KINDS_OF_WORK: usize = 1 + OTHER_WORK;
 
 /// How many statements a read with this budget lists. A budget limits the records that the collector takes, and one record
-/// carries up to a hundred statements. One stays free for the sums of all statements.
+/// carries up to a hundred statements. One stays free for the sums of all statements, and one
+/// for the SQL of some.
 pub fn listed_within(budget: &CollectionBudget) -> u32 {
     // Statements of two batches never share a record.
     let records_of_a_batch = budget.page_rows.div_ceil(MAX_BLOCK_STATEMENTS as u32).max(1);
-    let records = budget.max_snapshot_rows.saturating_sub(1);
+    let records = budget.max_snapshot_rows.saturating_sub(2);
     records.saturating_mul(budget.page_rows / records_of_a_batch).min(MAX_LISTED)
 }
 
@@ -38,9 +39,13 @@ mod tests {
             listed_within(&CollectionBudget { max_snapshot_rows, page_rows, ..Default::default() })
         };
         assert_eq!(listed_within(&CollectionBudget::default()), MAX_LISTED, "the standard budget is enough for all");
-        assert_eq!([listed(51, 500), listed(50, 500), listed(3, 500)], [5_000, 4_900, 200]);
-        assert_eq!([listed(3, 100), listed(3, 101), listed(3, 5)], [200, 100, 10], "batches never share a record");
-        assert_eq!([listed(1, 500), listed(0, 500), listed(3, 0)], [0; 3], "one record is for the sums");
+        assert_eq!([listed(52, 500), listed(51, 500), listed(4, 500)], [5_000, 4_900, 200]);
+        assert_eq!([listed(4, 100), listed(4, 101), listed(4, 5)], [200, 100, 10], "batches never share a record");
+        assert_eq!(
+            [listed(2, 500), listed(0, 500), listed(4, 0)],
+            [0; 3],
+            "one record is for the sums, one for the SQL"
+        );
     }
 
     #[test]

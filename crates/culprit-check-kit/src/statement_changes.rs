@@ -38,6 +38,11 @@ pub trait CountedStatements {
     /// How much of each kind of work these counters show. Every statement has the same kinds in the same order.
     fn work(&self, totals: &[StatementCounter]) -> Vec<f64>;
     fn limits(&self) -> ListLimits;
+    /// For each kind of work, how many of the listed statements that did most of it lead the read. For a server that
+    /// counts its statements without their SQL, they are the ones whose SQL goes with the read if somebody knows it.
+    fn leading_places(&self) -> &'static [usize] {
+        &[]
+    }
 }
 
 /// How many statements a read lists between two full ones, and what the next read may keep of it.
@@ -260,6 +265,27 @@ struct Changed<Entry> {
     nested: bool,
 }
 
+/// A listed statement and how much it did, as far as somebody knows it.
+struct Leading {
+    identity: NativeQueryIdentity,
+    work: Vec<f64>,
+}
+
+/// Those that did most of each kind of work, by their places. A statement has one place, and one that did nothing of a
+/// kind gets none for it.
+fn that_did_most(places: &[usize], work: &[&[f64]]) -> Vec<usize> {
+    let mut chosen = vec![];
+    for (kind, places) in places.iter().enumerate() {
+        let amount = |at: usize| work[at].get(kind).copied().unwrap_or(0.0);
+        let mut order: Vec<_> = (0..work.len()).filter(|at| amount(*at) > 0.0).collect();
+        order.sort_by(|a, b| amount(*b).total_cmp(&amount(*a)));
+        order.truncate(*places);
+        order.retain(|at| !chosen.contains(at));
+        chosen.extend(order);
+    }
+    chosen
+}
+
 /// One read of the statements while its rows come in.
 ///
 /// Each row can have its own clock, a little after the one before. The time of the first row holds for the counters of the
@@ -273,6 +299,8 @@ pub struct StatementRead<Engine: CountedStatements> {
     now: Option<StatementMemory<Engine::Entry>>,
     lists_every: bool,
     changed: Vec<Changed<Engine::Entry>>,
+    /// Empty unless the engine has places for them.
+    leading: Vec<Leading>,
     unchanged: u32,
     unlisted: LeftOut<Engine::Statement>,
     nested: LeftOut<Engine::Statement>,
@@ -294,6 +322,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             now: None,
             lists_every: true,
             changed: vec![],
+            leading: vec![],
             unchanged: 0,
             unlisted: LeftOut::none(),
             nested: LeftOut::none(),
@@ -323,11 +352,14 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
                 add(&mut now.totals, &sample.totals)?;
             }
             let Some(before) = &self.before else {
+                self.leading.extend(leading(&self.engine, &sample, None));
                 every.push(sample);
                 continue;
             };
             let earlier = before.earlier(entry, &sample);
             if self.lists_every {
+                let growth = earlier_reading(&earlier, &sample, removed).growth(&sample.totals);
+                self.leading.extend(leading(&self.engine, &sample, growth));
                 compared.push((sample, earlier));
             } else if matches!(&earlier, EarlierTotals::Counted { reset, totals }
                 if *reset == sample.reset && *totals == sample.totals)
@@ -342,6 +374,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             }
         }
         self.leave_out()?;
+        self.keep_leading();
         let blocks =
             StatementCounterBlock::pack(every).into_iter().chain(StatementCounterBlock::pack_changes(compared));
         let mut records: Vec<_> = blocks.map(StatementRecord::Listed).collect();
@@ -370,13 +403,9 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
     /// Only the statements that did most stay. The first ones of a part of the rows include the first ones of all rows, so
     /// this can run after each part, and the read never holds more than one part besides its choice.
     fn leave_out(&mut self) -> Result<()> {
-        let mut listed = vec![false; self.changed.len()];
-        for (kind, places) in self.engine.limits().places.iter().enumerate() {
-            let amount = |at: &usize| self.changed[*at].work.get(kind).copied().unwrap_or(0.0);
-            let mut order: Vec<_> = (0..listed.len()).filter(|at| amount(at) > 0.0).collect();
-            order.sort_by(|a, b| amount(b).total_cmp(&amount(a)));
-            order.into_iter().take(*places).for_each(|at| listed[at] = true);
-        }
+        let work: Vec<_> = self.changed.iter().map(|changed| changed.work.as_slice()).collect();
+        let mut listed = vec![false; work.len()];
+        that_did_most(self.engine.limits().places, &work).into_iter().for_each(|at| listed[at] = true);
         let mut listed = listed.into_iter();
         let (changed, unlisted) =
             std::mem::take(&mut self.changed).into_iter().partition::<Vec<_>, _>(|_| listed.next() == Some(true));
@@ -389,7 +418,25 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
         Ok(())
     }
 
+    fn keep_leading(&mut self) {
+        let work: Vec<_> = self.leading.iter().map(|leading| leading.work.as_slice()).collect();
+        let chosen = that_did_most(self.engine.leading_places(), &work);
+        let mut all: Vec<_> = std::mem::take(&mut self.leading).into_iter().map(Some).collect();
+        self.leading = chosen.into_iter().filter_map(|at| all[at].take()).collect();
+    }
+
+    /// The statements that lead the read, once its last rows have come in.
+    pub fn leading(&self) -> impl Iterator<Item = &NativeQueryIdentity> {
+        self.leading.iter().map(|leading| &leading.identity)
+    }
+
     fn finish(&mut self) -> Result<Vec<StatementRecord>> {
+        if !self.engine.leading_places().is_empty() {
+            let own = self.changed.iter().filter(|changed| !changed.nested);
+            let own = own.map(|own| Leading { identity: own.sample.identity.clone(), work: own.work.clone() });
+            self.leading.extend(own);
+            self.keep_leading();
+        }
         let Some(now) = &self.now else { return Ok(vec![]) };
         let invalid = || CollectionStop::InvalidPage.error();
         let changed = std::mem::take(&mut self.changed).into_iter().map(|changed| (changed.sample, changed.earlier));
@@ -427,6 +474,20 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
         let most = self.engine.limits().remembered_bytes;
         self.now.filter(|now| now.bytes() <= most)
     }
+}
+
+/// None for an engine without places, and for a statement that another one called. `growth` is what it did since the read
+/// before. Without it, nobody knows more than its totals.
+fn leading<Engine: CountedStatements>(
+    engine: &Engine,
+    sample: &StatementCounterSample,
+    growth: Option<CounterGrowth>,
+) -> Option<Leading> {
+    let has_place = !engine.leading_places().is_empty() && !Engine::is_nested(&sample.identity);
+    has_place.then(|| Leading {
+        identity: sample.identity.clone(),
+        work: engine.work(growth.as_ref().map_or(&sample.totals, |growth| &growth.totals)),
+    })
 }
 
 /// A counter as the sums have it. Some servers count time in whole picoseconds, and those of all statements together pass
