@@ -1,5 +1,5 @@
-use super::{CleanupReport, SourceOutcome, explain, explain_parts, native_row};
-use culprit_checks::views::cleanup::consistent_native_source;
+use super::{CleanupReport, SourceOutcome, explain};
+use culprit_checks::views::cleanup::explain_parts;
 use culprit_model::Counter;
 use culprit_model::{
     NativeActivityIdentity,
@@ -186,8 +186,9 @@ fn empty_qualifying_horizon_accepts_both_native_semantic_and_warehouse_row_cover
     };
     native.oldest_unattributed_versioning = Some(Box::new(transaction(false)));
     assert!(row.is_valid());
-    assert!(!consistent_native_source(Some(&source(&row.source, SourceState::Empty)), &[native_row(&row)]));
-    assert!(!consistent_native_source(Some(&source(&row.source, SourceState::Unavailable)), &[native_row(&row)]));
+    for contradicted in [SourceState::Empty, SourceState::Unavailable] {
+        assert!(explain(&[&row], &[source(&row.source, contradicted)]).is_err());
+    }
     let report = native_report(&[&row], &[source(&row.source, SourceState::Partial)]);
     assert_eq!(report.entries[0].mechanisms, [CleanupMechanism::UnattributedVersioning]);
 }
@@ -357,8 +358,6 @@ fn duplicates_incompatible_sources_and_unsupported_native_facts_fail_without_hid
     let row = persistent();
     assert!(explain(&[&row, &row], &[]).is_err());
     assert!(explain(&[&row], &[source(&row.source, SourceState::Unavailable)]).is_err());
-    let empty = horizon();
-    assert!(!consistent_native_source(Some(&source("different source", SourceState::Empty)), &[native_row(&empty)]));
     let counter = NativeCounterSample::gauge(
         "not-a-cleanup-mechanism",
         10,

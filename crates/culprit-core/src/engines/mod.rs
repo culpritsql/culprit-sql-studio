@@ -25,6 +25,7 @@ macro_rules! decline_policies {
 }
 use decline_policies;
 
+pub(crate) mod cleanup;
 pub(crate) mod counter_sets;
 mod inputs;
 #[cfg(test)]
@@ -47,7 +48,7 @@ pub(crate) mod yugabyte;
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use native::{
-    CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCheckEvidence, NativeChecks, NativeCleanup,
+    CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCheckEvidence, NativeChecks,
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
     NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,

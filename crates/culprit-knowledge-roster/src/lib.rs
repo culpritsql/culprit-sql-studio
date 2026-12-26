@@ -412,6 +412,12 @@ macro_rules! each_engine {
             $each($crate::mysql::ID, $($union)+::Mysql),
         ]
     };
+    (cleanup, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
+        ]
+    };
     (failure_files, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),

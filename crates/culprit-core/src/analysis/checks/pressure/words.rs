@@ -450,7 +450,7 @@ fn held_cleanup_words() {
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let supplied = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&supplied).unwrap();
-        let diagnosis = super::held_cleanup::bind(source, scan.base()).unwrap();
+        let diagnosis = super::held_cleanup::bind(source, scan.base());
         let findings = diagnosis
             .decide(&scan)
             .unwrap()

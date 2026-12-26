@@ -1,10 +1,14 @@
-//! Portable cleanup report assembly: source outcome validation, entry ordering, limitations, and summary.
+//! The report on what holds cleanup back: check the rows and how each read ended, and put what the engine says of them in
+//! order, with its limitations.
 
 use culprit_check_kit::{
     maintenance::RetentionDetails,
-    own_cleanup::{CleanupParts, invalid_cleanup},
+    own_cleanup::{
+        CleanupFinding, CleanupParts, CleanupRow, CleanupSample, FoundCleanup, MAX_CLEANUP_ROWS, OwnCleanup,
+        ScannedCleanup, invalid_cleanup,
+    },
 };
-use culprit_model::{i18n::ReportText, message};
+use culprit_model::{cleanup_report::CleanupReference, i18n::ReportText, message};
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
@@ -67,21 +71,62 @@ pub fn assess_reads<'a>(
     NativeCoverage { rejected, unknown_source }
 }
 
-/// Merge extra retention source coverage rows into the caller's selected source outcomes without duplicating source IDs.
-pub fn merge_source_outcomes(
+fn native_row<'a, Own: OwnCleanup + Clone>(row: &'a CleanupSample<'_, Own>) -> NativeRow<'a> {
+    let finding = row.own.cleanup_finding(&row.source);
+    NativeRow { source: &row.source, key: &row.key, empty_horizon: finding == Some(CleanupFinding::NothingHeld) }
+}
+
+/// The report on rows that are checked one by one. `sources` are exactly those of the report, including those that failed
+/// without a row.
+pub fn explain<Own: OwnCleanup + Clone>(
+    rows: &[CleanupSample<'_, Own>],
     sources: &[SourceOutcome],
-    retention_sources: impl IntoIterator<Item = (impl AsRef<str>, SourceState)>,
-) -> Vec<SourceOutcome> {
-    let mut selected = sources.to_vec();
-    for (source, state) in retention_sources {
-        let name = source.as_ref();
-        if !selected.iter().any(|outcome| outcome.source == name)
-            && let Ok(id) = SourceId::parse(name)
-        {
-            selected.push(SourceOutcome { source: id, state, reason: None });
-        }
+) -> Result<CleanupReport> {
+    let invalid = || locate_error!(invalid_cleanup());
+    if rows.len() > MAX_CLEANUP_ROWS || rows.iter().any(|row| !row.is_valid) {
+        return Err(invalid());
     }
-    selected
+    validate_source_outcomes(sources)?;
+    let coverage = assess_reads(sources, [], rows.iter().map(native_row));
+    if !coverage.rejected.is_empty() {
+        return Err(invalid());
+    }
+    let rows = rows.iter().map(|row| {
+        row.own.cleanup_finding(&row.source)?;
+        let reference =
+            CleanupReference { source: row.source.to_string(), observation_key: row.key.to_string(), identity: None };
+        Some(CleanupRow { reference, own: &*row.own })
+    });
+    let rows = rows.collect::<Option<_>>().ok_or_else(invalid)?;
+    build_report(sources.to_vec(), Own::explain_cleanup(rows, sources)?, coverage.unknown_source)
+}
+
+/// The report on what its engine explained without single rows.
+pub fn explain_parts(parts: CleanupParts, sources: &[SourceOutcome]) -> Result<CleanupReport> {
+    validate_source_outcomes(sources)?;
+    build_report(sources.to_vec(), parts, sources.is_empty())
+}
+
+/// The report on a scan, and the sources with something that was left out of it. A source that contradicts its rows costs
+/// only these rows, not the others.
+pub fn explain_scan<Own: OwnCleanup + Clone>(
+    scanned: ScannedCleanup<'_, Own>,
+) -> (Result<CleanupReport>, BTreeSet<String>) {
+    let ScannedCleanup { mut sources, found } = scanned;
+    let (reads, mut refused, mut rows) = match found {
+        FoundCleanup::Whole(parts) => {
+            return (parts.and_then(|parts| explain_parts(parts, &sources)), BTreeSet::new());
+        }
+        FoundCleanup::Rows { reads, refused, rows } => (reads, refused, rows),
+    };
+    let coverage = assess_reads(&sources, reads, rows.iter().map(native_row));
+    rows.retain(|row| !coverage.rejected.contains(&*row.source));
+    refused.extend(coverage.rejected);
+    for source in &refused {
+        let has_rows = rows.iter().any(|row| row.source == *source);
+        withhold_invalid_source(&mut sources, source, has_rows);
+    }
+    (explain(&rows, &sources), refused)
 }
 
 /// Validate cleanup source outcome bounds, control characters, and uniqueness.
@@ -216,157 +261,4 @@ fn limitations(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::cleanup_report::{CleanupExplanation, CleanupReference};
-
-    #[test]
-    fn validate_source_outcomes_rejects_duplicates_and_oversized_lists() {
-        let ok = SourceOutcome { source: SourceId::parse("cleanup").unwrap(), state: SourceState::Empty, reason: None };
-        assert!(validate_source_outcomes(std::slice::from_ref(&ok)).is_ok());
-        assert!(validate_source_outcomes(&[ok.clone(), ok]).is_err());
-        let too_many: Vec<SourceOutcome> = (0..=MAX_CLEANUP_SOURCE_OUTCOMES)
-            .map(|i| SourceOutcome {
-                source: SourceId::parse(&format!("s{i}")).unwrap(),
-                state: SourceState::Empty,
-                reason: None,
-            })
-            .collect();
-        assert!(validate_source_outcomes(&too_many).is_err());
-    }
-
-    #[test]
-    fn build_report_orders_limitations_for_empty_and_partial_sources() {
-        let sources = vec![SourceOutcome {
-            source: SourceId::parse("cleanup").unwrap(),
-            state: SourceState::Partial,
-            reason: None,
-        }];
-        let retained = RetentionDetails { coverage_unknown: true, order_unknown: true, ..Default::default() };
-        let expected = limitations(&sources, true, &retained, true);
-        assert_eq!(expected.len(), 9);
-        let report = build_report(sources, CleanupParts { retained, ..CleanupParts::default() }, true).unwrap();
-        assert!(report.entries.is_empty());
-        assert_eq!(report.limitations.len(), 7);
-        assert_eq!(
-            report.limitations,
-            expected
-                .into_iter()
-                .enumerate()
-                .filter_map(|(i, value)| (!matches!(i, 2 | 3)).then_some(value))
-                .collect::<Vec<_>>()
-        );
-    }
-
-    fn outcome(source: &str, state: SourceState) -> SourceOutcome {
-        SourceOutcome { source: SourceId::parse(source).unwrap(), state, reason: None }
-    }
-
-    fn row<'a>(source: &'a str, key: &'a str, empty_horizon: bool) -> NativeRow<'a> {
-        NativeRow { source, key, empty_horizon }
-    }
-
-    /// A read that found nothing may still say that its horizon is empty.
-    #[test]
-    fn an_empty_read_only_carries_empty_horizons() {
-        let empty = outcome("cleanup", SourceState::Empty);
-        let collected = outcome("cleanup", SourceState::Collected);
-        assert!(consistent_native_source(Some(&empty), &[row("cleanup", "a", true)]));
-        assert!(!consistent_native_source(Some(&empty), &[row("cleanup", "a", false)]));
-        assert!(!consistent_native_source(Some(&empty), &[row("other", "a", true)]));
-        assert!(!consistent_native_source(Some(&empty), &[row("cleanup", "a", true), row("cleanup", "b", false)]));
-        assert!(consistent_native_source(Some(&collected), &[row("cleanup", "a", false)]));
-        assert!(!consistent_native_source(Some(&collected), &[]));
-    }
-
-    /// A source and its row key name one original. Two reads may use the same key.
-    #[test]
-    fn an_original_is_listed_once() {
-        let listed = |originals: &[(&str, &str)]| {
-            let said = || ReportText::display_only("Said.");
-            let entry = |(source, key): &(&str, &str)| CleanupExplanation {
-                reference: CleanupReference {
-                    source: (*source).into(),
-                    observation_key: (*key).into(),
-                    identity: None,
-                },
-                mechanisms: Vec::new(),
-                title: said(),
-                explanation: said(),
-                metrics: Vec::new(),
-                investigation: said(),
-                verify: said(),
-            };
-            let points = originals.iter().map(entry).collect();
-            let report = build_report(Vec::new(), CleanupParts { points, ..CleanupParts::default() }, false).ok()?;
-            let named = |entry: CleanupExplanation| (entry.reference.source, entry.reference.observation_key);
-            Some(report.entries.into_iter().map(named).collect::<Vec<_>>())
-        };
-        let order = |originals: &[(&str, &str)]| {
-            Some(originals.iter().map(|(source, key)| (source.to_string(), key.to_string())).collect::<Vec<_>>())
-        };
-        assert_eq!(listed(&[("b", "2"), ("a", "2"), ("a", "1")]), order(&[("a", "1"), ("a", "2"), ("b", "2")]));
-        assert_eq!(listed(&[("b", "1"), ("a", "1")]), order(&[("a", "1"), ("b", "1")]));
-        assert_eq!(listed(&[("a", "1"), ("b", "1"), ("a", "1")]), None);
-    }
-
-    #[test]
-    fn a_read_is_rejected_for_its_own_rows_only() {
-        let sources = [outcome("first", SourceState::Collected), outcome("second", SourceState::Collected)];
-        let rows = || [row("first", "a", false), row("second", "a", false), row("second", "a", false)];
-        let read = assess_reads(&sources, ["first", "second"], rows());
-        assert_eq!((read.rejected, read.unknown_source), (BTreeSet::from(["second".to_owned()]), false));
-        let read = assess_reads(&sources[..1], ["first", "second"], [row("first", "a", false)]);
-        assert!(read.unknown_source, "nobody said how the second read went");
-        assert!(assess_reads(&[], ["first"], []).unknown_source);
-    }
-
-    #[test]
-    fn a_source_is_merged_once() {
-        let sources = [outcome("first", SourceState::Collected)];
-        let merged = merge_source_outcomes(
-            &sources,
-            [("first", SourceState::Partial), ("second", SourceState::Empty), ("", SourceState::Empty)],
-        );
-        let states: Vec<_> = merged.iter().map(|outcome| (outcome.source.as_str(), outcome.state)).collect();
-        assert_eq!(states, [("first", SourceState::Collected), ("second", SourceState::Empty)]);
-    }
-
-    /// The source that was refused changes, and no other. One that already failed keeps its own reason.
-    #[test]
-    fn a_refused_source_is_marked() {
-        let states = |name: &str, has_rows| {
-            let mut sources = vec![outcome("first", SourceState::Collected), outcome("failed", SourceState::Partial)];
-            withhold_invalid_source(&mut sources, name, has_rows);
-            sources.iter().map(|outcome| (outcome.state, outcome.reason.is_some())).collect::<Vec<_>>()
-        };
-        let failed = (SourceState::Partial, false);
-        assert_eq!(states("first", true), [(SourceState::Partial, true), failed]);
-        assert_eq!(states("first", false), [(SourceState::Unavailable, true), failed]);
-        assert_eq!(states("failed", true), [(SourceState::Collected, false), failed]);
-        assert_eq!(states("new", false)[2], (SourceState::Unavailable, true));
-    }
-
-    #[test]
-    fn a_refused_source_is_noted_once() {
-        let note = |collector: &str, message| CollectorNote {
-            collector: collector.into(),
-            message: culprit_model::LocalizedText::new(message),
-            table: None,
-        };
-        let count = |mut notes: Vec<CollectorNote>| {
-            let refused = BTreeSet::from(["first".to_owned()]);
-            let report = finish_scan(build_report(Vec::new(), CleanupParts::default(), false), &mut notes, refused);
-            assert!(report.unwrap().limitations.contains(&message!("view.cleanup.invalid").into()));
-            notes.len()
-        };
-        let invalid = || message!("view.cleanup.invalid");
-        assert_eq!(count(vec![]), 1);
-        assert_eq!(count(vec![note("first", invalid())]), 1);
-        assert_eq!(count(vec![note("second", invalid())]), 2);
-        assert_eq!(count(vec![note("first", message!("view.cleanup.limit.point"))]), 2);
-        let mut notes = Vec::new();
-        assert!(finish_scan(Err(invalid_cleanup()), &mut notes, BTreeSet::new()).is_none());
-        assert_eq!(notes[0].collector, "cleanup");
-    }
-}
+mod tests;

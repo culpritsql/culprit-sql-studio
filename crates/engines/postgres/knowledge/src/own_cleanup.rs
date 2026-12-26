@@ -1,8 +1,25 @@
 //! PostgreSQL's part of the report on cleanup: the sessions, slots and prepared transactions that hold old rows.
 
-use crate::{cleanup_view::retention_details, facts::PostgresFact};
-use culprit_check_kit::own_cleanup::{CleanupFinding, CleanupParts, CleanupRow, OwnCleanup, invalid_cleanup};
-use culprit_model::{Result, SourceOutcome, locate_error};
+use crate::{
+    cleanup_view::{explain_population, report_sources, retention_details},
+    facts::{
+        PostgresFact,
+        rows::FactIn,
+        scan::{OwnScan, retention},
+    },
+    retention::{cleanup::cleanup_row, diagnosis_holders},
+    synthesis::cleanup::verify_retained_holders,
+};
+use culprit_check_kit::{
+    maintenance::RetainedCleanup,
+    own_cleanup::{
+        CleanupFinding, CleanupParts, CleanupRow, CleanupSample, FoundCleanup, OwnCleanup, ReadsCleanup,
+        ScannedCleanup, invalid_cleanup,
+    },
+};
+use culprit_model::{Result, SourceOutcome, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::{captured_snapshot::OperationalSource, own_scan::RowOf, source_observation::CollectionSource};
+use std::{borrow::Cow, collections::BTreeSet};
 
 impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnCleanup
     for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
@@ -28,6 +45,54 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnCleanup
         }
         let retained = retention_details(None, holders, coverage, sources)?;
         Ok(CleanupParts { retained, ..CleanupParts::default() })
+    }
+}
+
+impl<Scan: OwnScan> ReadsCleanup<Scan> for FactIn<RowOf<Scan>>
+where
+    Self: Clone,
+{
+    fn scanned<'a>(scan: &'a Scan, database: &str, sources: &[SourceOutcome]) -> Option<ScannedCleanup<'a, Self>>
+    where
+        Self: 'a,
+    {
+        let population = retention(scan)?;
+        let sources = report_sources(population, sources);
+        if population.usable_for_cleanup(database, &sources) {
+            let found = FoundCleanup::Whole(explain_population(population, &sources));
+            return Some(ScannedCleanup { sources, found });
+        }
+        // Holders that still hold up are shown one by one. Without the others, none of them is the oldest.
+        let mut refused = BTreeSet::new();
+        let holders = population.recover_holders(database, &mut refused).into_iter();
+        let rows = holders
+            .map(|(key, holder)| CleanupSample {
+                source: holder.source.as_str().into(),
+                key: key.into(),
+                own: Cow::Owned(PostgresFact::Retention(Box::new(holder.clone()))),
+                is_valid: true,
+            })
+            .collect();
+        Some(ScannedCleanup { sources, found: FoundCleanup::Rows { reads: Vec::new(), refused, rows } })
+    }
+
+    fn holders(scan: &Scan) -> Vec<RetainedCleanup> {
+        retention(scan).map(diagnosis_holders).unwrap_or_default()
+    }
+
+    /// Only the read of cleanup itself. It ran in one database and names every place where it looked.
+    fn check_saved<'a>(source: &Scan::Source, rows: impl Iterator<Item = &'a RowOf<Scan>>) -> Result<()>
+    where
+        RowOf<Scan>: 'a,
+    {
+        let (target, partition) = source.target_partition();
+        let read = source.operational_header().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+        verify_retained_holders(target, partition, read, rows.map(cleanup_row))
+    }
+
+    /// Such a capture was read for this report alone.
+    fn reports(_: &str) -> bool {
+        true
     }
 }
 

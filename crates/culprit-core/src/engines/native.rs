@@ -6,7 +6,6 @@ use culprit_model::Engine;
 pub trait NativeEngineSpec: Send + Sync {
     fn cached_plans(&self) -> &dyn NativeCachedPlans;
     fn checks(&self) -> &dyn NativeChecks;
-    fn cleanup(&self) -> &dyn NativeCleanup;
     fn commit_pipeline(&self) -> &dyn NativeCommitPipeline;
     fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs;
 
@@ -36,7 +35,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
 mod cached_plans;
 mod checks;
-mod cleanup;
 mod commit_pipeline;
 mod diagnostic_inputs;
 mod digest;
@@ -57,7 +55,6 @@ mod source_scope;
 mod statements;
 pub use cached_plans::NativeCachedPlans;
 pub use checks::NativeChecks;
-pub use cleanup::NativeCleanup;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
 pub use diagnostic_inputs::NativeDiagnosticInputs;
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
@@ -110,7 +107,6 @@ impl NativeEngineSpec for Portable {
     super::provide_policies! {
         cached_plans: NativeCachedPlans,
         checks: NativeChecks,
-        cleanup: NativeCleanup,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,

@@ -3,7 +3,7 @@
 use super::{EngineFact, ask};
 use crate::{CommitPipelineFact, Observation};
 use culprit_check_kit::{
-    own_cleanup::{CleanupFinding, CleanupParts, CleanupRow, OwnCleanup, invalid_cleanup},
+    own_cleanup::{CleanupFinding, OwnCleanup},
     own_commits::{CommitRow, CommitWords, OwnCommits},
     own_health::OwnHealth,
 };
@@ -11,25 +11,6 @@ use culprit_model::{
     Error, Result, SourceOutcome, cleanup_report::CleanupReference, locate_error, t, time::ResetMarker,
 };
 use culprit_protocol::{own_rows::Lends, reports::commit_pipeline::CommitPipelineOriginal};
-
-/// What `rows` of one scan or one capture say together. Their engine explains them, and it is the same one for all.
-pub(crate) fn cleanup_parts(rows: &[&Observation], sources: &[SourceOutcome]) -> Result<CleanupParts> {
-    fn of<'a, Own: OwnCleanup>(_: &'a Own, rows: &[&'a Observation], sources: &[SourceOutcome]) -> Result<CleanupParts>
-    where
-        EngineFact: Lends<Own>,
-    {
-        let own = |row: &&'a Observation| {
-            let own = row.body.engine_fact().and_then(Lends::<Own>::lend)?;
-            own.cleanup_finding(&row.source)?;
-            Some(CleanupRow { reference: row.cleanup_reference(), own })
-        };
-        let rows = rows.iter().map(own).collect::<Option<_>>().ok_or_else(|| locate_error!(invalid_cleanup()))?;
-        Own::explain_cleanup(rows, sources)
-    }
-    let Some(first) = rows.first() else { return Ok(CleanupParts::default()) };
-    let invalid = || locate_error!(invalid_cleanup());
-    ask!(cleanup, first.body.engine_fact().ok_or_else(invalid)?, |own| of(own, rows, sources), Err(invalid()))
-}
 
 impl EngineFact {
     /// What the fact says about the health of its server, in the words of its engine. `None` if it's about something else.

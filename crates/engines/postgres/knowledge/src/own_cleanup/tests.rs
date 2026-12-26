@@ -1,5 +1,7 @@
 use super::*;
-use crate::retention::{CleanupHorizon, RetentionCoverage, RetentionObservation, read};
+use crate::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionObservation, RetentionSnapshot, RetentionSourceCoverage, read,
+};
 use culprit_model::{SourceId, SourceState, cleanup_report::CleanupReference};
 use culprit_protocol::text_query::Row;
 
@@ -65,4 +67,35 @@ fn a_row_about_something_else_has_no_place_in_the_report() {
     assert!(!holder.explains_an_incident(), "its incident brings the holder along");
     assert_eq!(other.cleanup_finding("read"), None);
     assert!(Fact::explain_cleanup(vec![row(&other)], &[]).is_err());
+}
+
+/// What the scan says about a source wins over what the read itself recorded, and each source is named once.
+#[test]
+fn a_source_of_the_read_is_named_once_and_others_stay_away() {
+    let outcome = |name: &str, state| SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason: None };
+    let recorded = |name: &str, state| RetentionSourceCoverage { source: name.into(), state };
+    let population = RetentionSnapshot {
+        holders: Vec::new(),
+        sources: vec![
+            recorded("first", SourceState::Partial),
+            recorded("second", SourceState::Empty),
+            recorded("", SourceState::Empty),
+        ],
+        coverage: read::coverage(false),
+    };
+    let scanned = [
+        outcome("first", SourceState::Collected),
+        outcome("tables", SourceState::Collected),
+        outcome(RetentionCoverage::SOURCE, SourceState::Partial),
+    ];
+    let sources = report_sources(&population, &scanned);
+    let states: Vec<_> = sources.iter().map(|outcome| (outcome.source.as_str(), outcome.state)).collect();
+    assert_eq!(
+        states,
+        [
+            ("first", SourceState::Collected),
+            (RetentionCoverage::SOURCE, SourceState::Partial),
+            ("second", SourceState::Empty)
+        ]
+    );
 }

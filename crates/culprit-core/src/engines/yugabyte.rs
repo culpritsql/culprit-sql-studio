@@ -12,7 +12,6 @@ impl NativeEngineSpec for Yugabyte {
 
     super::decline_policies! {
         cached_plans: NativeCachedPlans,
-        cleanup: NativeCleanup,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,

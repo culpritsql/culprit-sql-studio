@@ -7,7 +7,6 @@ pub(super) struct Postgres;
 impl NativeEngineSpec for Postgres {
     super::provide_policies! {
         checks: NativeChecks,
-        cleanup: NativeCleanup,
         evidence: NativeCheckEvidence,
         incidents: NativeIncidentReports,
         requests: NativeRequests,
@@ -55,53 +54,6 @@ impl super::NativeIncidentReports for Postgres {
             .enumerate()
             .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
         Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))))
-    }
-}
-
-impl super::NativeCleanup for Postgres {
-    fn check_evidence(
-        &self,
-        source: crate::ResolvedSnapshot<'_>,
-    ) -> culprit_model::error::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
-        let retention = crate::facts::postgres::scan::retention(source.wire());
-        Ok(retention.map(culprit_postgres_knowledge::retention::diagnosis_holders).unwrap_or_default())
-    }
-
-    fn explain_snapshot(
-        &self,
-        snapshot: &mut crate::SnapshotDraft,
-    ) -> Option<culprit_model::cleanup_report::CleanupReport> {
-        crate::analysis::pipeline::postgres_cleanup::explain(snapshot)
-    }
-
-    fn verify_capture(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        rows: &mut dyn Iterator<Item = &crate::Observation>,
-    ) -> culprit_model::Result<()> {
-        if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target
-        {
-            culprit_postgres_knowledge::synthesis::cleanup::verify_retained_holders(
-                &source.target,
-                &source.partition,
-                native,
-                rows.map(culprit_postgres_knowledge::retention::cleanup::cleanup_row),
-            )
-        } else {
-            Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())
-        }
-    }
-
-    fn explains_source(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        _group_source: &str,
-    ) -> bool {
-        native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target
     }
 }
 

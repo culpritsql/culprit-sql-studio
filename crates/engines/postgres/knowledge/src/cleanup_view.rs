@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::retention::{CleanupHorizon, RetentionObservation, RetentionQueryRelationship, RetentionSnapshot};
 use culprit_model::{
-    Metric, Result, SourceOutcome, SourceState,
+    Metric, Result, SourceId, SourceOutcome, SourceState,
     cleanup_report::{CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference},
     format, key,
     resources::CleanupHolder,
@@ -88,6 +88,25 @@ const CANONICAL_SOURCES: [&str; 3] = [OPEN_TRANSACTIONS.name, CLEANUP_SLOTS.name
 
 pub fn is_cleanup_source(source: &str) -> bool {
     source == RetentionCoverage::SOURCE || CANONICAL_SOURCES.contains(&source)
+}
+
+/// The sources of the report: those of this read, those that every read of cleanup asks, and what the read itself
+/// recorded about one that the scan doesn't mention.
+pub(crate) fn report_sources(population: &RetentionSnapshot, scanned: &[SourceOutcome]) -> Vec<SourceOutcome> {
+    let names = population.cleanup_sources().collect::<BTreeSet<_>>();
+    let mut selected = scanned
+        .iter()
+        .filter(|read| names.contains(read.source.as_str()) || is_cleanup_source(&read.source))
+        .cloned()
+        .collect::<Vec<_>>();
+    for read in &population.sources {
+        if !selected.iter().any(|outcome| *outcome.source == *read.source)
+            && let Ok(source) = SourceId::parse(&read.source)
+        {
+            selected.push(SourceOutcome { source, state: read.state, reason: None });
+        }
+    }
+    selected
 }
 
 impl RetentionSnapshot {

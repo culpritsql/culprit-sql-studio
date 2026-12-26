@@ -165,7 +165,7 @@ fn assert_matches_pure_view(mut snapshot: Snapshot) -> CleanupReport {
         Some(population) => {
             assert!(raw.is_empty(), "a scan has the rows of one engine");
             let parts = cleanup_view::explain_population(population, &snapshot.sources).unwrap();
-            cleanup::explain_parts(parts, &snapshot.sources)
+            culprit_checks::views::cleanup::explain_parts(parts, &snapshot.sources)
         }
         None => {
             let rows = raw.iter().flat_map(|read| &read.observations).collect::<Vec<_>>();

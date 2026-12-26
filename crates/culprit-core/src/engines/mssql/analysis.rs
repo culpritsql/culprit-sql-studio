@@ -1,9 +1,7 @@
 //! Scan inputs, checks and evidence for the native analysis pipeline.
 
 use super::Mssql;
-use crate::engines::{
-    NativeCheckEvidence, NativeChecks, NativeCleanup, NativeCommitPipeline, NativePressure, NativeScan,
-};
+use crate::engines::{NativeCheckEvidence, NativeChecks, NativeCommitPipeline, NativePressure, NativeScan};
 use culprit_mssql::facts::scan;
 use culprit_mssql_portable::capture::LabelledSection;
 
@@ -103,42 +101,6 @@ impl NativeCommitPipeline for Mssql {
         observed_at: &str,
     ) -> Option<Box<dyn crate::CommitLogIncreases<'a> + 'a>> {
         crate::analysis::views::mssql::commit_increases::new_collector(context, observed_at)
-    }
-}
-
-impl NativeCleanup for Mssql {
-    fn explain_snapshot(
-        &self,
-        snapshot: &mut crate::SnapshotDraft,
-    ) -> Option<culprit_model::cleanup_report::CleanupReport> {
-        crate::analysis::pipeline::mssql::cleanup::explain(snapshot)
-    }
-
-    fn verify_capture(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        rows: &mut dyn Iterator<Item = &crate::Observation>,
-    ) -> culprit_model::Result<()> {
-        if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target
-        {
-            let error = culprit_model::error_detail::DeliveryProblem::Integrity.error();
-            return Err(culprit_model::locate_error!(error, "mssql.cleanup.partition"));
-        }
-        source.retained_cleanup(rows).map(|_| ())
-    }
-
-    fn explains_source(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        group_source: &str,
-    ) -> bool {
-        use culprit_mssql::operations::reads::cleanup::CleanupFamily;
-        !(native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target)
-            && CleanupFamily::declared(group_source).is_some_and(CleanupFamily::explains_cleanup)
     }
 }
 

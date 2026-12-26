@@ -457,7 +457,6 @@ mod tests;
 
 mod questions;
 mod report_projection;
-pub(crate) use report_projection::cleanup_parts;
 
 impl EngineFact {
     pub(crate) fn recorded_runs(&self) -> culprit_model::Result<jobs::JobRuns<'_>> {
