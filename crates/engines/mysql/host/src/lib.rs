@@ -2,6 +2,7 @@
 mod captures;
 #[cfg(test)]
 mod real_server;
+mod snapshot;
 
 use std::sync::Arc;
 
@@ -108,7 +109,7 @@ impl ProviderReads for MysqlBinding {
         self.0
             .acquire(connection, options, culprit_core::telemetry::check_mysql_event_wire_size)
             .await
-            .map(SnapshotAcquisition::from_mysql)
+            .and_then(snapshot::bind)
     }
     async fn lock_waits(&self) -> Result<Vec<LockWait>> {
         self.0.lock_waits().await.map(|waits| waits.into_iter().map(bind_lock).collect())

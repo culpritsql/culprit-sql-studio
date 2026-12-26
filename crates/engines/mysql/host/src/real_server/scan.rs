@@ -1,4 +1,5 @@
-use culprit_core::{ResolvedSnapshot, SnapshotAcquisition, redact};
+use crate::snapshot;
+use culprit_core::{ResolvedSnapshot, redact};
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_mysql_provider::native_test_support::acquire_scan_fixture;
 use culprit_portable_roster::engine_ids;
@@ -9,7 +10,7 @@ async fn installed_scan_rejects_a_foreign_owner_and_shares_the_upstream_host_and
     let roster = culprit_portable_roster::builtin_roster();
     let options = SnapshotOptions { plans: 0, ..Default::default() };
     let acquisition = || async {
-        SnapshotAcquisition::from_mysql(acquire_scan_fixture(&options, SourceShutdown::Quiescent, true).await.unwrap())
+        snapshot::bind(acquire_scan_fixture(&options, SourceShutdown::Quiescent, true).await.unwrap()).unwrap()
     };
     assert!(acquisition().await.compose(roster.require(&engine_ids::SQLITE).unwrap(), &roster).is_err());
     let owner = roster.require(&engine_ids::MYSQL).unwrap();
@@ -40,7 +41,7 @@ async fn installed_scan_preserves_the_native_table_wait_label() {
     let owner = roster.require(&engine_ids::MYSQL).unwrap();
     let options = SnapshotOptions { plans: 0, top_queries: 7, ..Default::default() };
     let input = acquire_scan_fixture(&options, SourceShutdown::Quiescent, false).await.unwrap();
-    let draft = SnapshotAcquisition::from_mysql(input).compose(owner, &roster).unwrap();
+    let draft = snapshot::bind(input).unwrap().compose(owner, &roster).unwrap();
     assert_eq!(draft.waits[0].category, "Table IO");
     assert_eq!(draft.waits[0].wait_ms, Some(10.0));
     assert_eq!(draft.waits[0].tasks, Some(2.0));

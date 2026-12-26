@@ -4,7 +4,6 @@ use culprit_model::{Engine, ResolvedServer, Roster, error::Result};
 use super::Snapshot;
 
 mod mssql;
-mod mysql;
 mod postgres;
 mod yugabyte;
 
@@ -15,7 +14,6 @@ enum Acquisition {
     Checked(Box<Snapshot>),
     Postgres(Box<postgres::PostgresPending>),
     Yugabyte(Box<yugabyte::YugabytePending>),
-    Mysql(Box<culprit_mysql_knowledge::scan::MysqlAcquisition>),
 }
 
 /// An engine's adapter hands over a snapshot that is finished. It already holds facts of its own engine only.
@@ -37,7 +35,6 @@ impl SnapshotAcquisition {
             Acquisition::Checked(snapshot) => snapshot.base(),
             Acquisition::Postgres(input) => input.base(),
             Acquisition::Yugabyte(input) => input.base(),
-            Acquisition::Mysql(input) => input.base(),
         };
         let server = &base.fields().server;
         ResolvedServer::open(server, owner).map_err(|refused| refused.with_hint(server.engine.to_string()))?;
@@ -45,7 +42,6 @@ impl SnapshotAcquisition {
             Acquisition::Checked(snapshot) => *snapshot,
             Acquisition::Postgres(input) => input.compose()?,
             Acquisition::Yugabyte(input) => input.compose()?,
-            Acquisition::Mysql(input) => Snapshot::try_from(*input)?,
         };
         let draft = snapshot.into_draft()?;
         ResolvedSnapshot::open(&draft, roster, owner)?;
