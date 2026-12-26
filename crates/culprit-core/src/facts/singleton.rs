@@ -55,8 +55,6 @@ pub(crate) fn validate_snapshot_facts(rows: &[Observation]) -> Result<()> {
     Ok(())
 }
 
-pub(super) type Select = fn(&EngineFact) -> bool;
-
 pub(super) fn is_maintenance(fact: &EngineFact) -> bool {
     fact.maintenance_progress().is_some()
 }

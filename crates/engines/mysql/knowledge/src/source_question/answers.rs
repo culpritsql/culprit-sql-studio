@@ -80,6 +80,10 @@ where
     fn is_due(_: &Proof<N, L>, _: &[(&Proof<N, L>, &MysqlAnswer)], _: u32) -> bool {
         true
     }
+
+    fn input_from<'a>(_: &Proof<N, L>, _: &'a MysqlAnswer) -> Option<&'a DiagnosticEvidenceRef> {
+        None
+    }
 }
 
 impl<N, L, Row, Read> MysqlFact<Row, Read, Asked<N, L>>
