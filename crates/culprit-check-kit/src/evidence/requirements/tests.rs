@@ -4,6 +4,7 @@ use culprit_model::catalog::{
 use culprit_model::check_evidence::CheckEvidence;
 use culprit_model::coverage::sources;
 use culprit_model::engine_access::EngineAccess;
+use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::{
     DeadlockReport, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
 };
@@ -23,15 +24,60 @@ use culprit_model::{
 };
 
 use super::{
-    Beside, EvidenceContribution, EvidencePolicy, NeededBy, NoEvidenceContribution, Observation, PostureMeasure,
-    QueryMeasure, Requirement, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
-    index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
-    variance_is_measured,
+    Beside, EvidencePolicy, NeededBy, Observation, PostureMeasure, QueryMeasure, Requirement, ScanEvidenceSource,
+    TableMeasure, assess_in, assess_with, comparable_plans, index_catalog_for_table_with, index_catalog_with,
+    parameter_spread_is_measured, timeline_problem, variance_is_measured,
 };
 use crate::{
     PlansOfDay,
+    own_gaps::{EngineEvidence, GapAnswers, OwnGaps},
     test_support::{ScanFixture, profile},
 };
+
+/// Three made-up engines. The own facts of each say one thing about its scans.
+struct UnknownRole;
+struct Unsharded;
+struct Retries;
+
+impl OwnGaps<SnapshotBase> for UnknownRole {
+    fn settings_problem(_: &SnapshotBase) -> Option<LocalizedText> {
+        Some(LocalizedText::engine("role qualification missing"))
+    }
+    fn index_catalog_problem(_: &SnapshotBase, _: &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText> {
+        None
+    }
+    fn counts_retries(_: &SnapshotBase, _: &str) -> bool {
+        false
+    }
+}
+
+impl OwnGaps<SnapshotBase> for Unsharded {
+    fn settings_problem(_: &SnapshotBase) -> Option<LocalizedText> {
+        None
+    }
+    fn index_catalog_problem(_: &SnapshotBase, judged: &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText> {
+        judged("app", "orders").then(|| LocalizedText::engine("sharding metadata missing"))
+    }
+    fn counts_retries(_: &SnapshotBase, _: &str) -> bool {
+        false
+    }
+}
+
+impl OwnGaps<SnapshotBase> for Retries {
+    fn settings_problem(_: &SnapshotBase) -> Option<LocalizedText> {
+        None
+    }
+    fn index_catalog_problem(_: &SnapshotBase, _: &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText> {
+        None
+    }
+    fn counts_retries(_: &SnapshotBase, query_id: &str) -> bool {
+        query_id == "q1"
+    }
+}
+
+fn with_own<Own: OwnGaps<SnapshotBase>>(policy: EvidencePolicy) -> EngineEvidence<SnapshotBase> {
+    EngineEvidence { policy, own: Some(GapAnswers::of::<Own>()) }
+}
 
 fn fields() -> SnapshotBaseFields {
     SnapshotBaseFields {
@@ -361,20 +407,14 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
         assess_in(&[Requirement::Query(QueryMeasure::Waits(WaitClass::Io))], &base, access),
         CheckEvidence::Insufficient(_)
     ));
-    // Internal retries remain unmeasured unless an engine contribution supplies them.
+    // Internal retries remain unmeasured unless an engine counts them.
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access),
         CheckEvidence::Insufficient(_)
     ));
 
-    struct RetryContribution;
-    impl EvidenceContribution<SnapshotBase> for RetryContribution {
-        fn query_has_internal_retries(&self, _source: &SnapshotBase, query_id: &str) -> bool {
-            query_id == "q1"
-        }
-    }
     assert!(matches!(
-        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &RetryContribution, Beside::default()),
+        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &with_own::<Retries>(EvidencePolicy::default()), Beside::default()),
         CheckEvidence::Queries { ref assessed, reason: None } if assessed == &["q1"]
     ));
 
@@ -430,7 +470,7 @@ fn a_query_with_one_plan_in_its_hour_is_judged_by_the_plans_of_the_day() {
     let assess = |first, second| {
         let day = PlansOfDay::from([("q1".to_owned(), first), ("q2".to_owned(), second)]);
         let beside = Beside { plans_of_day: Some(&day), ..Beside::default() };
-        assess_with(&requirement, &base, access, &NoEvidenceContribution, beside)
+        assess_with(&requirement, &base, access, &EngineEvidence::declared(EvidencePolicy::default()), beside)
     };
     let two = |is_forced| vec![plan("fast", Some(false)), plan("slow", is_forced)];
     let known = || two(Some(false));
@@ -755,7 +795,13 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     };
     let of_server = Beside { whole_server: Some(&server), ..Beside::default() };
     let judge = |base: &SnapshotBase, beside| {
-        assess_with(&[Requirement::Deadlocks], base, access, &NoEvidenceContribution, beside)
+        assess_with(
+            &[Requirement::Deadlocks],
+            base,
+            access,
+            &EngineEvidence::declared(EvidencePolicy::default()),
+            beside,
+        )
     };
     assert!(matches!(judge(&base, of_server), CheckEvidence::Insufficient(_)));
     let mut recorded = fields();
@@ -779,7 +825,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             &observation,
             &base,
             access,
-            &NoEvidenceContribution,
+            &EngineEvidence::declared(EvidencePolicy::default()),
             Beside { observed: Some(base.has_settings()), ..Beside::default() }
         ),
         CheckEvidence::Available
@@ -789,7 +835,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             &observation,
             &base,
             access,
-            &NoEvidenceContribution,
+            &EngineEvidence::declared(EvidencePolicy::default()),
             Beside { observed: Some(false), ..Beside::default() }
         ),
         CheckEvidence::Insufficient(_)
@@ -947,20 +993,15 @@ fn log_volume_needs_its_period_its_share_and_its_rows() {
 /// the statements were judged.
 #[test]
 fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
-    struct Engine(Option<&'static str>);
-    impl EvidenceContribution<SnapshotBase> for Engine {
-        fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { plan_cache_source: self.0, ..Default::default() }
-        }
-    }
-    let judged = |source, state: Option<SourceState>| {
+    let judged = |plan_cache_source, state: Option<SourceState>| {
+        let engine = EngineEvidence::declared(EvidencePolicy { plan_cache_source, ..Default::default() });
         let mut f = fields();
         f.workload = Some(workload(vec![query("q1")]));
         f.sources.push(outcome(sources::QUERY_FAMILIES, SourceState::Empty, None));
         f.sources.extend(state.map(|state| outcome("cache totals", state, None)));
         let requirement = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
         let access = EngineAccess::admitted(profile::engine());
-        match assess_with(&requirement, &assemble(f), access, &Engine(source), Beside::default()) {
+        match assess_with(&requirement, &assemble(f), access, &engine, Beside::default()) {
             CheckEvidence::Queries { reason: None, .. } => true,
             CheckEvidence::AllBut { findings, .. } => {
                 assert_eq!(findings, ["query-family:plan-cache"]);
@@ -1085,22 +1126,15 @@ fn a_timeline_of_kept_runs_shows_no_step() {
 
 #[test]
 fn a_run_that_failed_and_one_that_was_cancelled_are_known_apart() {
-    struct Engine {
-        counts_cancelled_runs: bool,
-    }
-    impl EvidenceContribution<SnapshotBase> for Engine {
-        fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { counts_cancelled_runs: self.counts_cancelled_runs, ..Default::default() }
-        }
-    }
     let measured = |counts_cancelled_runs, failed, aborted| {
+        let engine = EngineEvidence::declared(EvidencePolicy { counts_cancelled_runs, ..Default::default() });
         let costs = QueryCosts { failed, aborted, ..Default::default() };
         let mut f = fields();
         f.workload = Some(workload(vec![QueryStat { costs: Some(costs), ..query("q1") }]));
         let requirement = [Requirement::Query(QueryMeasure::Failures)];
         let access = EngineAccess::admitted(profile::engine());
         matches!(
-            assess_with(&requirement, &assemble(f), access, &Engine { counts_cancelled_runs }, Beside::default()),
+            assess_with(&requirement, &assemble(f), access, &engine, Beside::default()),
             CheckEvidence::Queries { reason: None, .. }
         )
     };
@@ -1135,6 +1169,9 @@ impl ScanEvidenceSource for ScopedSource {
     }
     fn server(&self) -> &ServerInfo {
         self.0.server()
+    }
+    fn identity(&self) -> Option<&DatabaseIdentity> {
+        self.0.identity()
     }
     fn taken_at(&self) -> &str {
         self.0.taken_at()
@@ -1318,7 +1355,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
 
     // Nobody has read how the rows are spread over the nodes.
     assert_eq!(
-        index_catalog_with(&base, sharded_access, &NoEvidenceContribution),
+        index_catalog_with(&base, sharded_access, &EngineEvidence::declared(EvidencePolicy::default())),
         Some(message!("evidence.incomplete_coverage").into())
     );
 
@@ -1327,39 +1364,16 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         reads: culprit_model::catalog_key!("evidence.no_settings"),
         delivers: &[],
     }];
-    struct ShardedContribution {
-        missing_sharding: bool,
-    }
-    impl EvidenceContribution<SnapshotBase> for ShardedContribution {
-        fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { declared: STORAGE, ..Default::default() }
-        }
-        fn index_catalog_problem(
-            &self,
-            _source: &SnapshotBase,
-            judged: &dyn Fn(&str, &str) -> bool,
-        ) -> Option<LocalizedText> {
-            (self.missing_sharding && judged("app", "orders"))
-                .then(|| LocalizedText::engine("sharding metadata missing"))
-        }
-    }
+    let storage = EvidencePolicy { declared: STORAGE, ..Default::default() };
+    let unsharded = with_own::<Unsharded>(storage);
     assert_eq!(
-        index_catalog_with(&base, sharded_access, &ShardedContribution { missing_sharding: true }),
+        index_catalog_with(&base, sharded_access, &unsharded),
         Some(LocalizedText::engine("sharding metadata missing"))
     );
-    assert_eq!(
-        index_catalog_for_table_with(
-            &base,
-            "app",
-            "other",
-            sharded_access,
-            &ShardedContribution { missing_sharding: true }
-        ),
-        None
-    );
-    assert_eq!(index_catalog_with(&base, sharded_access, &ShardedContribution { missing_sharding: false }), None);
+    assert_eq!(index_catalog_for_table_with(&base, "app", "other", sharded_access, &unsharded), None);
+    assert_eq!(index_catalog_with(&base, sharded_access, &EngineEvidence::declared(storage)), None);
 
-    // Engine-owned settings sources and applicability checks come through EvidenceContribution.
+    // Engine-owned settings sources and applicability checks come through EngineEvidence.
     let engine = profile::engine();
     let access = EngineAccess::admitted(engine);
     let mut f = fields();
@@ -1367,19 +1381,8 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     f.sources.push(outcome("engine-extra-settings", SourceState::Unavailable, Some("extra settings denied")));
     let settings_base = assemble(f);
 
-    struct SettingsContribution {
-        sources: &'static [(&'static str, NeededBy)],
-        applicable: bool,
-    }
-    impl EvidenceContribution<SnapshotBase> for SettingsContribution {
-        fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { settings_sources: self.sources, ..Default::default() }
-        }
-        fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<LocalizedText> {
-            (!self.applicable).then(|| LocalizedText::engine("role qualification missing"))
-        }
-    }
-    let every = SettingsContribution { sources: &[("engine-extra-settings", NeededBy::Every)], applicable: false };
+    let needs = |settings_sources| EvidencePolicy { settings_sources, ..Default::default() };
+    let every = with_own::<UnknownRole>(needs(&[("engine-extra-settings", NeededBy::Every)]));
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_with(&[Requirement::Settings], &settings_base, access, &every, Beside::default()),
@@ -1397,8 +1400,13 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     // A source that one setting needs leaves the others judged.
     let configuration = [Requirement::Settings, Requirement::ConfigurationApplicability];
     let judged = |sources| {
-        let contribution = SettingsContribution { sources, applicable: true };
-        assess_with(&configuration, &settings_base, access, &contribution, Beside::default())
+        assess_with(
+            &configuration,
+            &settings_base,
+            access,
+            &EngineEvidence::declared(needs(sources)),
+            Beside::default(),
+        )
     };
     let CheckEvidence::AllBut { findings, reason } =
         judged(&[("engine-extra-settings", NeededBy::Only(&["x"])), ("others", NeededBy::Only(&["y"]))])
@@ -1411,12 +1419,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     assert!(matches!(judged(&[("engine-extra-settings", NeededBy::Every)]), CheckEvidence::Insufficient(_)));
 
     // A source that the engine has must say what became of it. Another engine's name says nothing.
-    struct Declared(&'static [Source]);
-    impl EvidenceContribution<SnapshotBase> for Declared {
-        fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { declared: self.0, ..Default::default() }
-        }
-    }
+    let declares = |declared| EngineEvidence::declared(EvidencePolicy { declared, ..Default::default() });
     const TABLES: Source =
         Source { name: "Tables", reads: culprit_model::catalog_key!("evidence.no_settings"), delivers: &[] };
     const OTHER: Source = Source { name: "other", ..TABLES };
@@ -1426,7 +1429,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         if recorded {
             f.sources.push(outcome(sources::TABLES, SourceState::Empty, None));
         }
-        assess_with(&[Requirement::Settings], &assemble(f), access, &Declared(declared), Beside::default())
+        assess_with(&[Requirement::Settings], &assemble(f), access, &declares(declared), Beside::default())
     };
     assert!(matches!(
         silent(&[OTHER, TABLES], false),
@@ -1439,8 +1442,8 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         let mut f = settings_base.clone().into_fields();
         f.sources = state.into_iter().map(|state| outcome(sources::TABLES, state, Some("denied"))).collect();
         let base = assemble(f);
-        let claim = index_catalog_with(&base, access, &Declared(&[TABLES])).is_none();
-        (assess_with(&[Requirement::IndexCatalog], &base, access, &Declared(&[TABLES]), Beside::default()), claim)
+        let claim = index_catalog_with(&base, access, &declares(&[TABLES])).is_none();
+        (assess_with(&[Requirement::IndexCatalog], &base, access, &declares(&[TABLES]), Beside::default()), claim)
     };
     assert!(matches!(catalog(None), (CheckEvidence::Insufficient(_), false)));
     assert!(matches!(catalog(Some(SourceState::Unavailable)), (CheckEvidence::Unavailable(_), false)));
@@ -1495,14 +1498,15 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         assess_in(&[Requirement::IndexHistory], &scoped, per_node_access),
         CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_week")
     ));
-    struct PerNodeContribution;
-    impl EvidenceContribution<ScopedSource> for PerNodeContribution {
-        fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { per_node_index_usage_source: Some("cluster-index-usage"), ..Default::default() }
-        }
-    }
+    let policy = EvidencePolicy { per_node_index_usage_source: Some("cluster-index-usage"), ..Default::default() };
     assert!(matches!(
-        assess_with(&[Requirement::IndexHistory], &scoped, per_node_access, &PerNodeContribution, Beside::default()),
+        assess_with(
+            &[Requirement::IndexHistory],
+            &scoped,
+            per_node_access,
+            &EngineEvidence::declared(policy),
+            Beside::default()
+        ),
         CheckEvidence::Available
     ));
 }

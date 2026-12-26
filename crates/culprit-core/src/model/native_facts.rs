@@ -81,6 +81,15 @@ where
     }
 }
 
+impl<Own> Lends<Own> for crate::QueryCosts
+where
+    NativeQueryCosts: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        self.own()
+    }
+}
+
 impl<Table, Index> LendsCatalog<Table, Index> for SnapshotDraft
 where
     NativeTableFacts: Lends<Table>,

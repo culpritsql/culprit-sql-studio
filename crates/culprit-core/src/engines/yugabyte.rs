@@ -6,7 +6,6 @@ pub(super) struct Yugabyte;
 impl NativeEngineSpec for Yugabyte {
     super::provide_policies! {
         checks: NativeChecks,
-        evidence: NativeCheckEvidence,
         statements: NativeStatementCounters,
     }
 
@@ -15,6 +14,7 @@ impl NativeEngineSpec for Yugabyte {
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
+        evidence: NativeCheckEvidence,
         history: NativeHistory,
         incidents: NativeIncidentReports,
         pressure: NativePressure,
@@ -50,31 +50,6 @@ impl super::NativeChecks for Yugabyte {
         scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
         crate::analysis::checks::postgres::invalid_index_check(source, scans)
-    }
-}
-
-impl super::NativeCheckEvidence for Yugabyte {
-    fn index_catalog_problem(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        judged: &dyn Fn(&str, &str) -> bool,
-    ) -> Option<culprit_model::LocalizedText> {
-        let missing = snapshot
-            .indexes
-            .iter()
-            .filter(|index| judged(&index.schema, &index.table))
-            .any(|index| index.docdb().is_none());
-        culprit_yugabyte_knowledge::evidence_rules::index_catalog_problem(&snapshot.sources, missing)
-    }
-
-    fn query_has_internal_retries(&self, source: &crate::SnapshotDraft, query_id: &str) -> bool {
-        let recorded = || {
-            let query = source.workload.as_ref()?.query(query_id)?;
-            let (_, counts) =
-                query.costs.as_ref()?.docdb()?.query_retries(&query.id, query.native_identity.as_ref()?)?;
-            counts.total
-        };
-        recorded().is_some()
     }
 }
 

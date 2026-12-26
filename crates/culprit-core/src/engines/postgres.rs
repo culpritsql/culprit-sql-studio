@@ -7,7 +7,6 @@ pub(super) struct Postgres;
 impl NativeEngineSpec for Postgres {
     super::provide_policies! {
         checks: NativeChecks,
-        evidence: NativeCheckEvidence,
         incidents: NativeIncidentReports,
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
@@ -19,6 +18,7 @@ impl NativeEngineSpec for Postgres {
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
+        evidence: NativeCheckEvidence,
         history: NativeHistory,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
@@ -64,15 +64,6 @@ impl super::NativeChecks for Postgres {
         scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
         crate::analysis::checks::postgres::invalid_index_check(source, scans)
-    }
-}
-
-impl super::NativeCheckEvidence for Postgres {
-    fn configuration_applicability_problem(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-    ) -> Option<culprit_model::LocalizedText> {
-        culprit_postgres_knowledge::settings::settings_problem(&snapshot.postgres_configuration()?, &snapshot.sources)
     }
 }
 

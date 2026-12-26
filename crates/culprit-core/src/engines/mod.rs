@@ -27,6 +27,7 @@ use decline_policies;
 
 pub(crate) mod cleanup;
 pub(crate) mod counter_sets;
+pub(crate) mod evidence;
 mod inputs;
 #[cfg(test)]
 mod lookup_observer;
@@ -54,7 +55,7 @@ pub use native::{
     NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
     NativeSourceScope, NativeStatementCounters, PreparedSettings, RetainedJobContext, SharingGap, native_spec,
 };
-pub(crate) use native::{EngineEvidence, native_spec_for_id, recorded_capability_label};
+pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};
 pub(crate) use statement_reports::{RankStatements, RetainedStatements, SavedCounters, statement_report};

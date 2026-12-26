@@ -2,7 +2,7 @@
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
 use crate::SnapshotDraft as Snapshot;
-use crate::engines::EngineEvidence;
+use crate::engines::evidence::evidence_of;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
 use culprit_model::{LocalizedText, check_evidence::CheckEvidence, engine_access::EngineAccess};
 
@@ -18,13 +18,17 @@ pub(super) fn assess_registered(
     engine: EngineAccess,
     beside: Beside<'_>,
 ) -> CheckEvidence {
-    let contribution = EngineEvidence::of(engine.resolved());
-    culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, &contribution, beside)
+    culprit_check_kit::evidence::requirements::assess_with(
+        requirements,
+        s,
+        engine,
+        &evidence_of(engine.resolved()),
+        beside,
+    )
 }
 
 pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<LocalizedText> {
-    let contribution = EngineEvidence::of(engine.resolved());
-    culprit_check_kit::evidence::requirements::index_catalog_with(s, engine, &contribution)
+    culprit_check_kit::evidence::requirements::index_catalog_with(s, engine, &evidence_of(engine.resolved()))
 }
 
 pub fn index_catalog_for_table_in(
@@ -33,8 +37,13 @@ pub fn index_catalog_for_table_in(
     table: &str,
     engine: EngineAccess,
 ) -> Option<LocalizedText> {
-    let contribution = EngineEvidence::of(engine.resolved());
-    culprit_check_kit::evidence::requirements::index_catalog_for_table_with(s, schema, table, engine, &contribution)
+    culprit_check_kit::evidence::requirements::index_catalog_for_table_with(
+        s,
+        schema,
+        table,
+        engine,
+        &evidence_of(engine.resolved()),
+    )
 }
 
 impl ScanEvidenceSource for Snapshot {
@@ -49,6 +58,10 @@ impl ScanEvidenceSource for Snapshot {
 
     fn server(&self) -> &culprit_model::ServerInfo {
         &self.server
+    }
+
+    fn identity(&self) -> Option<&culprit_model::identity::DatabaseIdentity> {
+        self.identity.as_ref()
     }
 
     fn taken_at(&self) -> &str {

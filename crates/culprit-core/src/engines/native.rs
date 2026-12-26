@@ -58,7 +58,6 @@ pub use checks::NativeChecks;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
 pub use diagnostic_inputs::NativeDiagnosticInputs;
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
-pub(crate) use evidence::EngineEvidence;
 pub use evidence::NativeCheckEvidence;
 pub use history::NativeHistory;
 pub use incidents::{NativeIncidentReports, RetainedJobContext};

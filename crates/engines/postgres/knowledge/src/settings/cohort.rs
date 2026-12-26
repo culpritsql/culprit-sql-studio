@@ -376,4 +376,6 @@ mod problem_tests {
 }
 
 #[cfg(test)]
+mod acquisition;
+#[cfg(test)]
 mod observations;

@@ -8,6 +8,7 @@ use culprit_model::check_evidence::{CheckEvidence, PLAN_VARIANT_MIN_RUNS};
 use culprit_model::coverage::{same_source, source_gap, source_outcome, sources};
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::{DeadlockReport, PortablePlan};
 use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
 use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities};
@@ -24,6 +25,7 @@ use culprit_model::{
 
 use crate::{
     ListedCheck, PlansOfDay, SharedCheck,
+    own_gaps::EngineEvidence,
     storage::{StorageCoverage, storage_subject, timing_coverage},
     workload_family::PLAN_CACHE_SUBJECT,
 };
@@ -56,36 +58,6 @@ pub struct EvidencePolicy {
     /// The source of the plan cache's totals, on an engine that also judges those for `QueryMeasure::FamiliesOrPlanCache`.
     pub plan_cache_source: Option<&'static str>,
 }
-
-/// Optional engine-owned evidence checks that inspect engine-native metadata or qualification
-/// rules beyond portable snapshot fields.
-pub trait EvidenceContribution<S: ?Sized = SnapshotBase> {
-    /// Static engine-specific source identifiers participating in portable evidence rules.
-    fn policy(&self) -> EvidencePolicy {
-        EvidencePolicy::default()
-    }
-
-    /// Engine-specific prerequisite for index-catalog completeness on tables matching `judged`.
-    fn index_catalog_problem(&self, _source: &S, _judged: &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText> {
-        None
-    }
-
-    /// Engine-specific configuration applicability check (for example, role-qualified reads).
-    fn configuration_applicability_problem(&self, _source: &S) -> Option<LocalizedText> {
-        None
-    }
-
-    /// Whether statement `query_id` carries engine-native internal-retry measurements.
-    fn query_has_internal_retries(&self, _source: &S, _query_id: &str) -> bool {
-        false
-    }
-}
-
-/// Default contribution for callers without engine-specific native evidence extensions.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoEvidenceContribution;
-
-impl<S: ?Sized> EvidenceContribution<S> for NoEvidenceContribution {}
 
 /// Facts a source can contribute, independent of any check's identifier.
 #[derive(Clone, Copy, Debug)]
@@ -328,6 +300,8 @@ pub trait ScanEvidenceSource {
 
     fn sources(&self) -> &[SourceOutcome];
     fn server(&self) -> &ServerInfo;
+    /// The database that the scan read, if the server could tell it from every other.
+    fn identity(&self) -> Option<&DatabaseIdentity>;
     fn taken_at(&self) -> &str;
     fn workload(&self) -> Option<&EvidenceWorkload<Self>>;
     fn pressure(&self) -> Option<&Pressure>;
@@ -564,9 +538,9 @@ fn storage_evidence<S: ScanEvidenceSource + ?Sized>(s: &S, pressure: &Pressure) 
 pub fn index_catalog_with<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
-    contribution: &dyn EvidenceContribution<S>,
+    own: &EngineEvidence<S>,
 ) -> Option<LocalizedText> {
-    catalog_problem(catalog_of(s, engine, contribution, &|_, _| true))
+    catalog_problem(catalog_of(s, engine, own, &|_, _| true))
 }
 
 pub fn index_catalog_for_table_with<S: ScanEvidenceSource + ?Sized>(
@@ -574,9 +548,9 @@ pub fn index_catalog_for_table_with<S: ScanEvidenceSource + ?Sized>(
     schema: &str,
     table: &str,
     engine: EngineAccess,
-    contribution: &dyn EvidenceContribution<S>,
+    own: &EngineEvidence<S>,
 ) -> Option<LocalizedText> {
-    catalog_problem(catalog_of(s, engine, contribution, &|index_schema, index_table| {
+    catalog_problem(catalog_of(s, engine, own, &|index_schema, index_table| {
         index_schema.eq_ignore_ascii_case(schema) && index_table.eq_ignore_ascii_case(table)
     }))
 }
@@ -592,16 +566,16 @@ const CATALOG_SOURCES: &[&str] =
 fn catalog_of<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
-    contribution: &dyn EvidenceContribution<S>,
+    own: &EngineEvidence<S>,
     judged: &dyn Fn(&str, &str) -> bool,
 ) -> CheckEvidence {
-    if let Some(reason) = contribution.index_catalog_problem(s, judged) {
+    if let Some(reason) = own.index_catalog_problem(s, judged) {
         return CheckEvidence::Unavailable(reason);
     }
-    if engine.profile().requires_sharding_for_index_catalog() && !reads_table_storage(contribution.policy()) {
+    if engine.profile().requires_sharding_for_index_catalog() && !reads_table_storage(own.policy) {
         return CheckEvidence::Unavailable(message!("evidence.incomplete_coverage").into());
     }
-    unread(s, contribution.policy(), CATALOG_SOURCES).unwrap_or(CheckEvidence::Available)
+    unread(s, own.policy, CATALOG_SOURCES).unwrap_or(CheckEvidence::Available)
 }
 
 /// Why a claim about a missing index can't be made.
@@ -617,7 +591,7 @@ pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
 ) -> CheckEvidence {
-    assess_with(requirements, s, engine, &NoEvidenceContribution, Beside::default())
+    assess_with(requirements, s, engine, &EngineEvidence::declared(EvidencePolicy::default()), Beside::default())
 }
 
 /// The check runs as soon as one question has evidence. The first gap says what it couldn't answer.
@@ -666,7 +640,7 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
     requirements: &[Requirement<'_>],
     s: &S,
     engine: EngineAccess,
-    contribution: &dyn EvidenceContribution<S>,
+    own: &EngineEvidence<S>,
     beside: Beside<'_>,
 ) -> CheckEvidence {
     if requirements.is_empty() {
@@ -675,7 +649,7 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
     let mut result = CheckEvidence::Available;
     let mut of_whole_server = None;
     for requirement in requirements {
-        match requirement.assess(s, engine, contribution, beside) {
+        match requirement.assess(s, engine, own, beside) {
             CheckEvidence::OfWholeServer(text) => of_whole_server = Some(text),
             evidence @ CheckEvidence::Unavailable(_) => return evidence,
             evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
@@ -734,29 +708,21 @@ fn has_observation<S: ScanEvidenceSource + ?Sized>(s: &S, observation: Observati
     }
 }
 
-fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(
-    s: &S,
-    profile: &Profile,
-    contribution: &dyn EvidenceContribution<S>,
-) -> bool {
+fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile, own: &EngineEvidence<S>) -> bool {
     crate::settings::watched_long_enough(
         s.server(),
         s.workload(),
         s.pressure().and_then(|p| p.uptime_hours),
         s.taken_at(),
         s.sources(),
-        contribution.policy().per_node_index_usage_source,
+        own.policy.per_node_index_usage_source,
         s.indexes().into_iter().filter(|index| index.reads.is_some()).map(|index| index.counters_since.as_deref()),
         profile,
     )
 }
 
 /// What a check that waits for a week without reads can judge.
-fn index_history<S: ScanEvidenceSource + ?Sized>(
-    s: &S,
-    profile: &Profile,
-    contribution: &dyn EvidenceContribution<S>,
-) -> CheckEvidence {
+fn index_history<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile, own: &EngineEvidence<S>) -> CheckEvidence {
     use crate::index_findings::{justified_by_reads, links::index_subject_key, too_new};
     let mut judged = s.indexes();
     judged.retain(|index| justified_by_reads(index));
@@ -764,7 +730,7 @@ fn index_history<S: ScanEvidenceSource + ?Sized>(
         return CheckEvidence::Available;
     }
     let too_short = || message!("evidence.index_usage_week").into();
-    if !watched_long_enough(s, profile, contribution) {
+    if !watched_long_enough(s, profile, own) {
         return CheckEvidence::Insufficient(too_short());
     }
     judged.retain(|index| index.reads.is_some());
@@ -793,11 +759,7 @@ fn index_history<S: ScanEvidenceSource + ?Sized>(
 }
 
 /// What can be judged about the indexes that nobody read so far.
-fn unread_indexes<S: ScanEvidenceSource + ?Sized>(
-    s: &S,
-    profile: &Profile,
-    contribution: &dyn EvidenceContribution<S>,
-) -> CheckEvidence {
+fn unread_indexes<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile, own: &EngineEvidence<S>) -> CheckEvidence {
     use crate::index_findings::unread_so_far;
     let mut unread = s.indexes();
     let is_counted = unread.iter().any(|index| index.reads.is_some());
@@ -807,7 +769,7 @@ fn unread_indexes<S: ScanEvidenceSource + ?Sized>(
     }
     // Nobody added up the time over the restarts, so only the counters themselves can say it.
     if unread.iter().all(|index| index.unread_days.is_none()) {
-        return index_history(s, profile, contribution);
+        return index_history(s, profile, own);
     }
     let all = unread.len();
     unread.retain(|index| !super::absence_is_supported(index.unread_days));
@@ -855,7 +817,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     measure: QueryMeasure,
     engine: EngineAccess,
-    contribution: &dyn EvidenceContribution<S>,
+    own: &EngineEvidence<S>,
     plans_of_day: Option<&PlansOfDay>,
 ) -> Vec<String> {
     let Some(w) = s.workload() else { return Vec::new() };
@@ -872,7 +834,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                     comparable_plans(q).len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
                 }
                 QueryMeasure::Failures => costs.is_some_and(|costs| {
-                    costs.failed.is_some() && (costs.aborted.is_some() || !contribution.policy().counts_cancelled_runs)
+                    costs.failed.is_some() && (costs.aborted.is_some() || !own.policy.counts_cancelled_runs)
                 }),
                 QueryMeasure::Planning => costs.is_some_and(|costs| costs.plan_ms.is_some()),
                 QueryMeasure::Jit => costs.is_some_and(|costs| costs.jit_ms.is_some()),
@@ -888,7 +850,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 QueryMeasure::ParallelWorkers => costs.is_some_and(|costs| {
                     costs.parallel_workers.as_ref().and_then(|workers| workers.counts()).is_some()
                 }),
-                QueryMeasure::InternalRetries => contribution.query_has_internal_retries(s, &q.id),
+                QueryMeasure::InternalRetries => own.counts_retries(s, &q.id),
                 QueryMeasure::TemporaryWork => {
                     q.temporary_work.as_ref().is_some_and(StatementTemporaryWork::has_measurements)
                 }
@@ -916,12 +878,12 @@ impl Requirement<'_> {
         &self,
         s: &S,
         engine: EngineAccess,
-        contribution: &dyn EvidenceContribution<S>,
+        own: &EngineEvidence<S>,
         beside: Beside<'_>,
     ) -> CheckEvidence {
         use CheckEvidence::*;
         let insufficient = |why: Message| Insufficient(why.into());
-        let policy = contribution.policy();
+        let policy = own.policy;
         match self {
             Self::Observed(observation, sources) => {
                 let sources = match observation {
@@ -930,9 +892,7 @@ impl Requirement<'_> {
                 };
                 assess_observed(s, policy, has_observation(s, *observation), sources)
             }
-            Self::Separate(questions) => {
-                separate(questions.iter().map(|one| one.assess(s, engine, contribution, beside)))
-            }
+            Self::Separate(questions) => separate(questions.iter().map(|one| one.assess(s, engine, own, beside))),
             Self::Additional(sources) => match beside.observed {
                 Some(observed) => assess_observed(s, policy, observed, sources),
                 None => Unavailable(message!("evidence.source_not_recorded").into()),
@@ -941,7 +901,7 @@ impl Requirement<'_> {
             Self::IndexCatalog => {
                 let incomplete =
                     |reason: LocalizedText| message!("evidence.schema_incomplete", reason = &reason).into();
-                match catalog_of(s, engine, contribution, &|_, _| true) {
+                match catalog_of(s, engine, own, &|_, _| true) {
                     Unavailable(reason) => Unavailable(incomplete(reason)),
                     Insufficient(reason) => Insufficient(incomplete(reason)),
                     evidence => evidence,
@@ -965,10 +925,10 @@ impl Requirement<'_> {
             Self::IndexHistory | Self::UnreadIndexes if s.index_usage_scope().is_none() => {
                 insufficient(message!("evidence.index_usage_scope"))
             }
-            Self::IndexHistory => index_history(s, engine.profile(), contribution),
-            Self::UnreadIndexes => unread_indexes(s, engine.profile(), contribution),
+            Self::IndexHistory => index_history(s, engine.profile(), own),
+            Self::UnreadIndexes => unread_indexes(s, engine.profile(), own),
             Self::UnreadIndexSizes => unread_index_sizes(s),
-            Self::Query(measure) => query(*measure, s, engine, contribution, beside.plans_of_day),
+            Self::Query(measure) => query(*measure, s, engine, own, beside.plans_of_day),
             Self::Tables(measure) => tables(*measure, s, policy),
             Self::Posture(measure) => posture_evidence(*measure, s, policy),
             Self::Statistics => {
@@ -1046,7 +1006,7 @@ impl Requirement<'_> {
             },
             Self::RepeatedWaits | Self::SampledHours => Available,
             Self::Deadlocks if s.deadlocks().is_none() => insufficient(message!("evidence.no_deadlocks")),
-            Self::ConfigurationApplicability => match contribution.configuration_applicability_problem(s) {
+            Self::ConfigurationApplicability => match own.settings_problem(s) {
                 Some(problem) => Insufficient(problem),
                 None => settings_in_doubt(s, policy),
             },
@@ -1157,7 +1117,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(
     measure: QueryMeasure,
     s: &S,
     engine: EngineAccess,
-    contribution: &dyn EvidenceContribution<S>,
+    own: &EngineEvidence<S>,
     plans_of_day: Option<&PlansOfDay>,
 ) -> CheckEvidence {
     use CheckEvidence::*;
@@ -1221,7 +1181,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         return Insufficient(reason);
     }
     if matches!(measure, QueryMeasure::FamiliesOrPlanCache)
-        && let Some(source) = contribution.policy().plan_cache_source
+        && let Some(source) = own.policy.plan_cache_source
     {
         let unread = match recorded_source(s, source) {
             Unavailable(reason) | Insufficient(reason) => Some(reason),
@@ -1242,10 +1202,10 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         QueryMeasure::Histograms => &[sources::HISTOGRAMS],
         _ => &[],
     };
-    if let Some(reason) = gap(s, contribution.policy(), detail_sources) {
+    if let Some(reason) = gap(s, own.policy, detail_sources) {
         return Insufficient(reason);
     }
-    let assessed = assessed_query_ids(s, measure, engine, contribution, plans_of_day);
+    let assessed = assessed_query_ids(s, measure, engine, own, plans_of_day);
     if matches!(
         measure,
         QueryMeasure::Work | QueryMeasure::Shares(_) | QueryMeasure::RoundTrips | QueryMeasure::Histograms
@@ -1343,6 +1303,10 @@ impl ScanEvidenceSource for SnapshotBase {
 
     fn server(&self) -> &ServerInfo {
         &self.fields().server
+    }
+
+    fn identity(&self) -> Option<&DatabaseIdentity> {
+        self.fields().identity.as_ref()
     }
 
     fn taken_at(&self) -> &str {

@@ -667,14 +667,9 @@ mod tests {
     /// Whether the maximum is still unset can't be told without the number of processors. Every other setting can.
     #[test]
     fn without_the_processors_only_the_limit_on_them_stays_open() {
-        use culprit_check_kit::{evidence::requirements::*, settings::CONFIGURATION};
+        use culprit_check_kit::{evidence::requirements::*, own_gaps::EngineEvidence, settings::CONFIGURATION};
         use culprit_model::{SourceState, check_evidence::CheckEvidence, engine_access::EngineAccess};
-        struct Declared;
-        impl EvidenceContribution<SnapshotBase> for Declared {
-            fn policy(&self) -> EvidencePolicy {
-                crate::analysis_policy::EVIDENCE_POLICY
-            }
-        }
+        let declared = EngineEvidence::declared(crate::analysis_policy::EVIDENCE_POLICY);
         use crate::sources::{PERFORMANCE_COUNTERS, PLAN_CACHE_USE, PROCESSOR_TOPOLOGY, SETTINGS, STATISTICS, TABLES};
         let without = |unread: &culprit_model::Source| {
             let needed = [SETTINGS, TABLES, STATISTICS, PROCESSOR_TOPOLOGY, PERFORMANCE_COUNTERS, PLAN_CACHE_USE];
@@ -684,7 +679,7 @@ mod tests {
             });
             let fixture = fixture.admit();
             let access = EngineAccess::admitted(fixture.scan().engine());
-            assess_with(CONFIGURATION.requires, fixture.base(), access, &Declared, Beside::default())
+            assess_with(CONFIGURATION.requires, fixture.base(), access, &declared, Beside::default())
         };
         let CheckEvidence::AllBut { findings, .. } = without(&PROCESSOR_TOPOLOGY) else {
             panic!("the limit can't be judged")
@@ -780,14 +775,10 @@ mod tests {
     #[test]
     fn a_group_of_settings_that_was_not_read_leaves_the_others_judged() {
         use crate::sources::{DATABASE_SETTINGS, QUERY_STORE_SETTINGS, SCOPED_SETTINGS, SERVER_SETTINGS};
-        use culprit_check_kit::{evidence::requirements::*, settings::CONFIGURATION};
+        use culprit_check_kit::{evidence::requirements::*, own_gaps::EngineEvidence, settings::CONFIGURATION};
         use culprit_model::{SourceState, check_evidence::CheckEvidence, engine_access::EngineAccess};
-        struct Declared;
-        impl EvidenceContribution<SnapshotBase> for Declared {
-            fn policy(&self) -> EvidencePolicy {
-                EvidencePolicy { declared: &[], ..crate::analysis_policy::EVIDENCE_POLICY }
-            }
-        }
+        let policy = EvidencePolicy { declared: &[], ..crate::analysis_policy::EVIDENCE_POLICY };
+        let declared = EngineEvidence::declared(policy);
         let judged = |requires: &[Requirement<'_>], list, group: Option<&culprit_model::Source>| {
             let fixture = bad_settings(None).source(crate::sources::SETTINGS.name, list);
             let fixture = [DATABASE_SETTINGS, SCOPED_SETTINGS, SERVER_SETTINGS, QUERY_STORE_SETTINGS]
@@ -799,7 +790,7 @@ mod tests {
                 })
                 .admit();
             let access = EngineAccess::admitted(fixture.scan().engine());
-            assess_with(requires, fixture.base(), access, &Declared, Beside::default())
+            assess_with(requires, fixture.base(), access, &declared, Beside::default())
         };
         let configuration = CONFIGURATION.requires;
         for (group, open) in [

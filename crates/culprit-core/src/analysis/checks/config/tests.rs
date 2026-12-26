@@ -780,7 +780,7 @@ fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_perm
 #[test]
 fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintenance_advice() {
     use culprit_postgres_knowledge::settings::cohort::{
-        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit,
+        PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsRead,
     };
     let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut snapshot, "autovacuum", "off");
@@ -807,13 +807,9 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
             reason: PostgresSettingsAcquisitionGap::SourceChanged,
         };
     assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
-    assert!(
-        snapshot
-            .postgres_configuration()
-            .unwrap()
-            .limitations
-            .contains(&PostgresSettingsAdviceLimit::UnqualifiedAcquisition)
-    );
+    let read = crate::facts::postgres::scan::settings(&snapshot);
+    let advice = PostgresSettingsRead::advice(read, snapshot.identity.as_ref());
+    assert!(advice.limitations.contains(&PostgresSettingsAdviceLimit::UnqualifiedAcquisition));
     assert!(matches!(
         {
             let snapshot: &crate::SnapshotDraft = &snapshot;

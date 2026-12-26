@@ -15,7 +15,7 @@ pub mod pipeline;
 mod portable;
 #[cfg(test)]
 #[path = "test_fixtures/postgres_settings_fixture.rs"]
-mod postgres_settings_fixture;
+pub(crate) mod postgres_settings_fixture;
 #[cfg(test)]
 mod provenance_tests;
 mod refine;

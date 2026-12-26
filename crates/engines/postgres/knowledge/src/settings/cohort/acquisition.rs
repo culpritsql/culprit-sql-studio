@@ -1,28 +1,21 @@
-use crate::SnapshotDraft as Snapshot;
+use super::{
+    PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
+    PostgresSettingsRead,
+};
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
-use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
-use culprit_postgres_knowledge::settings::cohort::{
-    PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
-};
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn database() -> DatabaseIdentity {
-    DatabaseIdentity::server(
-        culprit_portable_roster::engine_ids::POSTGRES,
-        "settings-owner",
-        "fixture.invalid",
-        5432,
-        None,
-    )
+    DatabaseIdentity::server(crate::ID, "settings-owner", "fixture.invalid", 5432, None)
 }
 fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {
         target: database().into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_portable_roster::engine_ids::POSTGRES,
+                engine: crate::ID,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("settings-system").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("settings-member").qualified("port", "5432"),
@@ -122,13 +115,7 @@ fn unknown_changed_and_foreign_acquisition_cannot_borrow_the_flat_value_or_a_pri
     let mut missing_context = serde_json::to_value(original(true)).unwrap();
     missing_context.as_object_mut().unwrap().remove("settings_context");
     assert!(serde_json::from_value::<PostgresSettingsRead>(missing_context).is_err());
-    let foreign = DatabaseIdentity::server(
-        culprit_portable_roster::engine_ids::POSTGRES,
-        "another-db",
-        "fixture.invalid",
-        5432,
-        None,
-    );
+    let foreign = DatabaseIdentity::server(crate::ID, "another-db", "fixture.invalid", 5432, None);
     assert!(original(true).configuration(Some(&foreign)).setting("autovacuum").is_none());
     assert!(original(true).configuration(None).setting("autovacuum").is_none());
 }
@@ -170,30 +157,4 @@ fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_e
     read.observations.push(read.observations[0].clone());
     assert!(!read.is_valid());
     assert!(read.configuration(Some(&database())).settings.is_empty());
-}
-
-#[test]
-fn a_shared_scan_keeps_the_settings_it_read_and_no_password() {
-    let mut snapshot: Snapshot =
-        serde_json::from_str(include_str!("../../../../../../../fixtures/postgres-demo.json")).unwrap();
-    snapshot.identity = Some(database());
-    snapshot.server.database = database().database;
-    let mut read = original(true);
-    let mut application = observed("application_name", Some("billing password=hunter2"));
-    application.scope = MeasurementScope::Session;
-    read.observations.push(application);
-    let mut set = |read: &PostgresSettingsRead| {
-        crate::facts::postgres::scan::set_settings(&mut snapshot, Some(Box::new(read.clone()))).unwrap();
-        let shared = crate::test_support::shared(&snapshot);
-        crate::facts::postgres::scan::settings(&shared).unwrap().clone()
-    };
-    let shared = set(&read);
-    assert_eq!(shared.observations[1].value_in_use.as_deref(), Some("billing password=…"));
-    read.observations[1].value_in_use = shared.observations[1].value_in_use.clone();
-    assert_eq!(shared, read);
-
-    // Our reader never asks for this one, but a saved file can hold it.
-    read.observations.push(observed("primary_conninfo", Some("host=db1 password=hunter2")));
-    let value = set(&read).observations[2].value_in_use.clone().unwrap();
-    assert!(value.contains("host=db1") && !value.contains("hunter2"));
 }

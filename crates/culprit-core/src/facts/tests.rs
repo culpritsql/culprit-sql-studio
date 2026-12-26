@@ -21,6 +21,7 @@ use culprit_sqlite_knowledge::file::SqliteFileHealth;
 mod answers;
 mod clickhouse;
 mod own_scan;
+mod postgres;
 
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
