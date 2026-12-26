@@ -70,7 +70,7 @@ impl Recorded {
 }
 
 /// The session that the server named is shown. Nothing says that it, or what it ran, was the cause.
-fn blames_nothing(revision: &Row) -> bool {
+pub(super) fn blames_nothing(revision: &Row) -> bool {
     let participants = parsed(revision, "Participants");
     let blames = |one: &Value| {
         let known = one["statements"].as_array().unwrap().iter().map(|statement| statement["kind"].as_str().unwrap());

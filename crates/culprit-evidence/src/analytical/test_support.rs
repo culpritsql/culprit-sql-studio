@@ -1,5 +1,6 @@
 //! Engine-free transport and analytical projection doubles.
 mod capture;
+pub mod delivered;
 mod projection;
 pub mod read_only;
 pub mod retained;

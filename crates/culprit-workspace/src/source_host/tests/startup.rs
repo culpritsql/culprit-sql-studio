@@ -7,6 +7,8 @@ use culprit_native_collector::collector::{
 use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod acceptance;
 mod archive_outage;
 mod collection;
 mod due_polls;
@@ -29,7 +31,13 @@ mod lost_history;
 mod own_server_hours;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod parallel_tasks;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod product_read;
 mod returning_history;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod scripted_chain;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod scripted_deadlock;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod scripted_server;
 mod server_clock;

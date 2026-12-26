@@ -26,7 +26,7 @@ pub mod scripted {
     pub use culprit_mssql_knowledge::query_store::reads::fixture::{
         closing_hour::ClosingHour,
         history as query_history,
-        recorded_hours::{RecordedHours, Runs},
+        recorded_hours::{self, RecordedHours},
     };
     use culprit_mssql_knowledge::row::NativeRow;
     pub use culprit_mssql_knowledge::row::replace;

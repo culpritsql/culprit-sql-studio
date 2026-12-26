@@ -1,6 +1,8 @@
 //! A whole collector that reads through the installed SQL Server reader. Only the server's rows, the archive and the
 //! warehouse are stand-ins, and a test reads back what they got.
 
+use super::scripted_chain::Chain;
+use super::scripted_deadlock::ScriptedDeadlock;
 use super::shard::{self, Archive, Samples, Warehouse, schedule};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -107,7 +109,7 @@ pub(super) type Stall = Box<dyn Fn(&str, &[SqlParameter], DateTime<Utc>) -> bool
 pub(super) struct Server {
     database: String,
     pub(super) edition: i64,
-    since: DateTime<Utc>,
+    pub(super) since: DateTime<Utc>,
     /// One census each. Later ones find nobody waiting.
     pub(super) waits: Vec<Vec<Wait>>,
     /// What a poll shows of every session, for a test that needs more than the usual columns.
@@ -122,6 +124,10 @@ pub(super) struct Server {
     pub(super) started: i64,
     /// Changes when somebody restores the database.
     pub(super) fork: &'static str,
+    /// Sessions that one poll finds beside the ones that wait.
+    pub(super) chains: Vec<Chain>,
+    /// `None` if nobody set up the event session.
+    pub(super) deadlocks: Option<Vec<ScriptedDeadlock>>,
     /// The first statement that fits runs into its time limit. The server confirms its end.
     pub(super) stalls: Option<Stall>,
     /// The rest of what a follow-up reads about a request that still waits.
@@ -153,6 +159,8 @@ impl Server {
             hours: None,
             started: 100,
             fork: "native-recovery-fork",
+            chains: vec![],
+            deadlocks: None,
             stalls: None,
             followup,
             scripts: vec![],
@@ -283,6 +291,16 @@ impl Server {
         if let Some(rows) = hour.or_else(hours) {
             return rows;
         }
+        let polled = self.chains.iter().filter(|chain| chain.seen_by < self.censuses);
+        if let Some(rows) = polled.last().and_then(|chain| chain.recalled(parameters, now)) {
+            return rows;
+        }
+        let deadlocks = self.deadlocks.as_deref();
+        if let Some(rows) =
+            deadlocks.and_then(|deadlocks| ScriptedDeadlock::answer(deadlocks, &self.database, sql, self.edition, now))
+        {
+            return rows;
+        }
         let context = self.row(&scripted::database_context(self.edition), now);
         match parameters.len() {
             0 if sql.contains("AS started_at_ticks") => vec![scripted::instance_epoch(self.started)],
@@ -297,6 +315,8 @@ impl Server {
                 ];
                 vec![self.row(&with(&context, &rights), now)]
             }
+            // The whole question about a chain begins with the same view as a poll, and by then its sessions are gone.
+            2 if !sql.contains("idle_connection_scope") => vec![self.row(&census_row(NAMED, None, "Sleeping"), now)],
             2 => {
                 if self.hour.is_some() {
                     self.first_census = None;
@@ -304,8 +324,12 @@ impl Server {
                 self.first_census.get_or_insert(now);
                 let waits = self.waits.get(self.censuses).map_or(&[][..], Vec::as_slice);
                 let named = self.row(&census_row(NAMED, None, "Sleeping"), now);
+                let chained = self.chains.iter().filter(|chain| chain.seen_by == self.censuses);
+                let chained = chained.flat_map(|chain| chain.rows(self, now)).collect::<Vec<_>>();
+                let rows = waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).chain(chained);
+                let rows = rows.map(self.as_polled).collect();
                 self.censuses += 1;
-                waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).map(self.as_polled).collect()
+                rows
             }
             3 => {
                 let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };
@@ -362,9 +386,11 @@ type Servers = Arc<Mutex<BTreeMap<String, Server>>>;
 /// Query Store if a server has an hour of it.
 fn installed(servers: &Servers) -> ProviderRegistration {
     let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some() || server.hours.is_some());
+    let deadlocks = servers.lock().unwrap().values().any(|server| server.deadlocks.is_some());
     let polled = move |selector: &RecipeSelector| match selector {
         RecipeSelector::Collection(TelemetryCollection::Activity) => true,
         RecipeSelector::Collection(TelemetryCollection::QueryHistory) => hour,
+        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => deadlocks,
         _ => false,
     };
     let mut declared = culprit_mssql_host::declaration();
@@ -513,6 +539,7 @@ impl Collector {
                 let rows = match batch.stream {
                     TelemetryStream::ActivityObservations => &mut delivered.activity,
                     TelemetryStream::DerivedIncidents => &mut delivered.incidents,
+                    TelemetryStream::DerivedFindings => &mut delivered.findings,
                     TelemetryStream::QueryRuntime => &mut delivered.runtime,
                     TelemetryStream::QueryWaits => &mut delivered.waited,
                     TelemetryStream::PlanDefinitions => &mut delivered.plans,
@@ -541,6 +568,7 @@ impl Collector {
 pub(super) struct Delivered {
     pub(super) activity: Vec<Row>,
     pub(super) incidents: Vec<Row>,
+    pub(super) findings: Vec<Row>,
     pub(super) runtime: Vec<Row>,
     pub(super) waited: Vec<Row>,
     pub(super) plans: Vec<Row>,

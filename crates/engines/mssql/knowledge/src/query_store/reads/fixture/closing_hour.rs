@@ -37,8 +37,8 @@ impl ClosingHour {
     pub fn answer(&self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
         let asks = |what: &str| sql.contains(what);
         let definition = |row: NativeRow| definition(row, sql, parameters);
-        let rows = if asks("AS metadata_from") {
-            vec![NativeRow::of(&[("observed_at", Val::Text(utc(now))), ("metadata_from", Val::Null)])]
+        let rows = if let Some(rows) = about_the_database(sql, *self.plans.last().unwrap(), now) {
+            rows
         } else if asks("runtime_stats_interval_id AS id") {
             let ends = [
                 ("id", Val::Int(1)),
@@ -48,14 +48,6 @@ impl ClosingHour {
                 ("has_newer", Val::Int(1)),
             ];
             if self.ends <= now { vec![NativeRow::of(&ends)] } else { vec![] }
-        } else if asks("sys.database_query_store_options") {
-            vec![options(5, true)]
-        } else if asks("FROM sys.query_store_replicas") {
-            vec![replica_row(1, 1, None)]
-        } else if asks("plan_id FROM sys.query_store_plan ORDER BY plan_id DESC") {
-            vec![NativeRow::of(&[("plan_id", Val::Int(*self.plans.last().unwrap()))])]
-        } else if asks("avg_instance_cpu_percent") {
-            vec![replace(&pressure(), &[("sample_at", Val::Text(utc(now))), ("observed_at", Val::Text(utc(now)))])]
         } else if asks("total_query_wait_time_ms") {
             self.page(self.waits(now), parameters)
         } else if asks("count_executions") {
@@ -75,15 +67,9 @@ impl ClosingHour {
         Some(rows.iter().map(|row| self.dated(row)).collect())
     }
 
-    /// The most rows that the reader takes, from the plan on where its page before this one ended.
     fn page(&self, rows: Vec<NativeRow>, parameters: &[SqlParameter]) -> Vec<NativeRow> {
-        let [SqlParameter::Integer(most), _, rest @ ..] = parameters else { panic!("{parameters:?}") };
-        let first = rest.first().map_or(0, |plan| match plan {
-            SqlParameter::Integer(plan) => *plan,
-            other => panic!("{other:?}"),
-        });
-        let plans = self.plans.iter().filter(|plan| **plan >= first);
-        plans.flat_map(|plan| rows.iter().map(|row| of_plan(row, *plan))).take(*most as usize).collect()
+        let rows = self.plans.iter().flat_map(|plan| rows.iter().map(|row| of_plan(row, *plan)));
+        rows_from(rows.collect(), parameters)
     }
 
     pub fn is_counted_by(sql: &str) -> bool {
@@ -125,6 +111,39 @@ impl ClosingHour {
         });
         NativeRow::of(&columns.collect::<Vec<_>>())
     }
+}
+
+/// What Query Store says about itself, whatever its hours have.
+pub(super) fn about_the_database(sql: &str, newest_plan: i64, now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
+    let asks = |what: &str| sql.contains(what);
+    let row = if asks("AS metadata_from") {
+        NativeRow::of(&[("observed_at", Val::Text(utc(now))), ("metadata_from", Val::Null)])
+    } else if asks("sys.database_query_store_options") {
+        options(5, true)
+    } else if asks("FROM sys.query_store_replicas") {
+        replica_row(1, 1, None)
+    } else if asks("plan_id FROM sys.query_store_plan ORDER BY plan_id DESC") {
+        NativeRow::of(&[("plan_id", Val::Int(newest_plan))])
+    } else if asks("avg_instance_cpu_percent") {
+        replace(&pressure(), &[("sample_at", Val::Text(utc(now))), ("observed_at", Val::Text(utc(now)))])
+    } else {
+        return None;
+    };
+    Some(vec![row])
+}
+
+/// The most rows that the reader takes, from the plan on where its page before this one ended.
+pub(super) fn rows_from(rows: Vec<NativeRow>, parameters: &[SqlParameter]) -> Vec<NativeRow> {
+    let [SqlParameter::Integer(most), _, rest @ ..] = parameters else { panic!("{parameters:?}") };
+    let first = rest.first().map_or(0, |plan| match plan {
+        SqlParameter::Integer(plan) => *plan,
+        other => panic!("{other:?}"),
+    });
+    let plan = |row: &NativeRow| match row.get("plan_id") {
+        Some(Val::Int(plan)) => *plan,
+        other => panic!("{other:?}"),
+    };
+    rows.into_iter().filter(|row| plan(row) >= first).take(*most as usize).collect()
 }
 
 /// The reader asks for the sizes first, and then names the most that it takes.

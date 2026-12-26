@@ -305,7 +305,7 @@ impl ReadOnlyStore {
 }
 
 // The query result contains physical cells, not the logical input used to compute its immutable projection digest.
-fn physical_values(schema: &JsonProjection, projected: &[Value]) -> Vec<Value> {
+pub(super) fn physical_values(schema: &dyn RowProjection, projected: &[Value]) -> Vec<Value> {
     let object: Map<String, Value> = serde_json::from_slice(&schema.encode(projected).unwrap()).unwrap();
     schema.columns().iter().map(|column| object[&column.name].clone()).collect()
 }

@@ -6,28 +6,42 @@ use super::shard::{self, Accepted, Samples};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_collector::clock;
-use culprit_mssql_provider::native_test_support::scripted::{RecordedHours, Runs};
+use culprit_mssql_provider::native_test_support::scripted::{
+    RecordedHours,
+    recorded_hours::{Query, Work},
+};
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SHOP: &str = "shop";
 const SLOW: i64 = 3;
 const FAILS: i64 = 4;
-const QUERIES: &[(i64, &str)] = &[
-    (SLOW, "SELECT total FROM dbo.orders WHERE region=@region"),
-    (FAILS, "UPDATE dbo.basket SET items=items/@packs WHERE id=@id"),
-    (5, "SELECT name FROM dbo.customers WHERE id=@id"),
+const USUAL: i64 = 5;
+const QUERIES: [Query; 3] = [
+    query(SLOW, "0000000000000003", "SELECT total FROM dbo.orders WHERE region=@region"),
+    query(FAILS, "0000000000000004", "UPDATE dbo.basket SET items=items/@packs WHERE id=@id"),
+    query(USUAL, "0000000000000005", "SELECT name FROM dbo.customers WHERE id=@id"),
 ];
+
+const fn query(id: i64, hash: &'static str, sql: &'static str) -> Query {
+    Query { id, plan: id, hash, sql }
+}
+
+/// `has_older`: Query Store has recorded for longer than these hours.
+fn recorded(first_ends: DateTime<Utc>, has_older: bool) -> RecordedHours {
+    let queries = QUERIES.to_vec();
+    RecordedHours { on_own_server: true, has_older, queries, first_ends, hours: hours(), shows_plans: true }
+}
 
 /// The hours that end before the first restart, before the second one, and after the restore. The first three show what
 /// is normal.
-fn hours() -> Vec<Vec<Runs>> {
-    let runs = |query, executions, each_ms| Runs { query, failed: false, executions, each_ms };
-    let usual = || runs(5, 100, 6_000);
+fn hours() -> Vec<Vec<Work>> {
+    let runs = |query, runs, each_ms| Work { query, failed: false, runs, elapsed_ms: runs * each_ms, lock_ms: 0 };
+    let usual = || runs(USUAL, 100, 6_000);
     let quiet = || vec![runs(SLOW, 10, 1_000), usual()];
     let heavy = || vec![runs(SLOW, 100, 30_000), usual()];
     let mut failing = quiet();
-    failing.push(Runs { query: FAILS, failed: true, executions: 2, each_ms: 10 });
+    failing.push(Work { failed: true, ..runs(FAILS, 2, 10) });
     vec![quiet(), quiet(), failing, heavy(), heavy(), heavy()]
 }
 
@@ -74,7 +88,7 @@ fn incidents(delivered: &Delivered) -> BTreeMap<String, Row> {
 
 /// The one incident that names the text of this query.
 fn about(incidents: &BTreeMap<String, Row>, query: i64) -> (&String, &Row) {
-    let (_, text) = QUERIES.iter().find(|(id, _)| *id == query).unwrap();
+    let text = QUERIES.iter().find(|known| known.id == query).unwrap().sql;
     let table = text.split("dbo.").nth(1).unwrap().split(' ').next().unwrap();
     let names = |row: &Row| string(row, "Participants").contains(table);
     let mut found = incidents.iter().filter(|(_, row)| names(row));
@@ -100,8 +114,7 @@ async fn hours_of_a_server_of_its_own_open_incidents_that_outlive_a_restart_and_
     let hour = 3_600 - began.timestamp().rem_euclid(3_600);
     let next_hour = DateTime::from_timestamp(began.timestamp() + hour, 0).unwrap();
     let after = |hours: i64, minutes: i64| next_hour + TimeDelta::minutes(60 * hours + minutes);
-    let collector =
-        with(RecordedHours { first_ends: after(-2, 0), hours: hours(), queries: QUERIES, has_older: true }).await;
+    let collector = with(recorded(after(-2, 0), true)).await;
     let log = Log::default();
     let until = async |at: DateTime<Utc>| tokio::time::sleep((at - clock::now()).to_std().unwrap()).await;
     let run = async |script: std::pin::Pin<Box<dyn Future<Output = ()> + '_>>| {
@@ -151,8 +164,7 @@ async fn hours_of_a_server_of_its_own_open_incidents_that_outlive_a_restart_and_
 async fn the_first_hour_of_a_query_store_that_has_just_begun_doesnt_say_what_is_normal() {
     let next_hour = clock::now().timestamp().div_euclid(3_600) * 3_600 + 3_600;
     let after = |minutes: i64| DateTime::from_timestamp(next_hour + minutes * 60, 0).unwrap();
-    let hours = RecordedHours { first_ends: after(-120), hours: hours(), queries: QUERIES, has_older: false };
-    let collector = with(hours).await;
+    let collector = with(recorded(after(-120), false)).await;
     let log = Log::default();
     let script = Box::pin(async { tokio::time::sleep((after(80) - clock::now()).to_std().unwrap()).await });
     shard::during(&collector.runtime, &collector.config, &log, script).await;
