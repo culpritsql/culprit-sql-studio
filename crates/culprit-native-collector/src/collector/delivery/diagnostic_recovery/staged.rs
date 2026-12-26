@@ -5,7 +5,8 @@ use culprit_core::evidence::{NativeRange, RangeManifest};
 use culprit_model::{error_detail::DeliveryProblem, locate_error, plan::digest};
 use culprit_protocol::{
     CollectionTarget, DiagnosisRefusal, DiagnosticAncestryReference, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES,
-    TelemetryStream, diagnostic_revision::RevisionEvidence,
+    TelemetryStream,
+    diagnostic_revision::{RevisionEpisode, RevisionEvidence},
 };
 
 use crate::collector::delivery::recovery::{is_lost, is_unusable, load_side_by_side};
