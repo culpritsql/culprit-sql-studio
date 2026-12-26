@@ -53,9 +53,12 @@ impl State {
         since: Instant,
         cause: Option<UnreadCause>,
     ) -> UnreadDatabase {
-        let after = since.saturating_duration_since(self.started).as_millis() as i64;
-        let since_ms = self.began_ms.saturating_add(after);
+        let since_ms = self.on_the_clock(since);
         UnreadDatabase { target: target.to_owned(), connection: connection.to_owned(), since_ms, cause }
+    }
+
+    fn on_the_clock(&self, moment: Instant) -> i64 {
+        self.began_ms.saturating_add(moment.saturating_duration_since(self.started).as_millis() as i64)
     }
 
     /// What keeps every read away comes before what the last one met.
@@ -70,11 +73,15 @@ impl State {
             return Some(UnreadCause::OutboxFull);
         }
         let last = schedules.iter().max_by_key(|schedule| schedule.last_attempt)?;
+        let tried = last.last_attempt?;
         if let Some(refusal) = &last.refused {
             return Some(UnreadCause::Refused(refusal.clone()));
         }
-        let stop = last.stopped.filter(|stop| *stop != CollectionStop::SourceNotReady)?;
-        Some(UnreadCause::Stopped { stop, failure: last.failure })
+        match last.stopped? {
+            CollectionStop::SourceNotReady => None,
+            CollectionStop::NoConnection => Some(UnreadCause::NoConnection { tried_ms: self.on_the_clock(tried) }),
+            stop => Some(UnreadCause::Stopped { stop, failure: last.failure }),
+        }
     }
 }
 
@@ -100,6 +107,7 @@ fn word(cause: Option<&UnreadCause>) -> &'static str {
         Some(UnreadCause::Unusable) => "unusable",
         Some(UnreadCause::Refused(_)) => "refused",
         Some(UnreadCause::OutboxFull) => "room",
+        Some(UnreadCause::NoConnection { .. }) => "no-connection",
         Some(UnreadCause::Stopped { stop, failure }) => match (stop, failure) {
             (CollectionStop::SourceChanged, _) => "changed",
             (CollectionStop::CancellationUnconfirmed, _) => "held",
@@ -123,6 +131,10 @@ fn sentence(database: &UnreadDatabase, now_ms: i64) -> String {
     };
     let reason = match cause {
         Some(UnreadCause::Refused(refusal)) => refusal.message().render(),
+        Some(UnreadCause::NoConnection { tried_ms }) => {
+            let tried = MessageValue::Timestamp(format::iso_from_epoch(*tried_ms as f64 / 1_000.0));
+            message!("collector.ready.no_connection", tried = tried).render()
+        }
         cause => {
             message!("collector.ready.unread_reason", reason = MessageValue::keyword(word(cause.as_ref()))).render()
         }

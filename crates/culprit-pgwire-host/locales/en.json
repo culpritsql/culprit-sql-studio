@@ -16,8 +16,6 @@
   "provider.pgwire.connect.refused": "Connection refused by {host}:{port}",
   "provider.pgwire.connect.refused_hint": "Check that the database server is running and reachable on that host and port.",
   "provider.pgwire.connect.rejected_password_hint": "The server rejected the user name or password; set it again with `culprit conn set-password <name>`.",
-  "provider.pgwire.connect.timed_out": "Timed out connecting to {host}:{port}",
-  "provider.pgwire.connect.timed_out_hint": "Check the host, the port, and any firewall or VPN in between.",
   "provider.pgwire.connect.tls_failed": "TLS negotiation failed",
   "provider.pgwire.connect.tls_failed_hint": "TLS negotiation failed. Check `sslmode` (disable, prefer, require, verify-ca, verify-full).",
   "provider.pgwire.connect.tls_setup_failed": "TLS setup failed",

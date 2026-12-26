@@ -92,6 +92,27 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
     }
     assert_eq!(reason(&two_pools()), "unknown", "nobody has tried");
 
+    // A server that lets nobody in says nothing itself, so the time of the last try is told as well.
+    let health = two_pools();
+    let no_connection = |health: &CollectorHealth| {
+        attempt(health, "poll", stopped(CollectionStop::NoConnection), None);
+        crate::clock::now().timestamp_millis()
+    };
+    let tried_at = no_connection(&health);
+    assert_eq!(reason(&health), "no-connection");
+    let Some(UnreadCause::NoConnection { tried_ms }) = health.unread().unwrap()[0].cause else { panic!("no cause") };
+    assert!(tried_ms.abs_diff(tried_at) < 30_000, "{tried_ms} {tried_at}");
+    let said = &lines(&health)[0];
+    let tried = format::iso_from_epoch(tried_ms as f64 / 1_000.0);
+    let expected = format!(
+        "Nothing has been read from poll for 16 min. Its server doesn't accept a connection, last tried at {tried}. Either \
+         it can't be reached, or it is too busy or too full to answer.\n"
+    );
+    assert_eq!(*said, expected);
+    no_connection(&health);
+    let Some(UnreadCause::NoConnection { tried_ms: later }) = health.unread().unwrap()[0].cause else { panic!() };
+    assert!(later >= tried_ms + 15 * MINUTE, "it is the last try that counts");
+
     // What a server refuses is told in its own words, also after a timeout in between.
     let health = two_pools();
     let refusal = SourceRefusal::ReadOnly;

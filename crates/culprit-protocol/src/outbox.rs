@@ -214,6 +214,12 @@ pub enum UnreadCause {
     Refused(SourceRefusal),
     /// The outbox has no room for what a read would bring.
     OutboxFull,
+    /// The server accepted no connection when the last read was tried.
+    NoConnection {
+        /// On the clock of the collector's machine.
+        #[ts(type = "number")]
+        tried_ms: i64,
+    },
     /// Why no read may start, or why the last one ended early.
     Stopped {
         stop: CollectionStop,

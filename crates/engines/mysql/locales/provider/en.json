@@ -26,8 +26,6 @@
   "provider.mysql.connect.no_iam_token_hint": "Sign in with the AWS CLI (aws sso login or aws configure), then try again.",
   "provider.mysql.connect.nothing_listening": "Nothing is listening on {host}:{port}",
   "provider.mysql.connect.nothing_listening_hint": "Check the host and port, and that the MySQL or MariaDB server is running.",
-  "provider.mysql.connect.timed_out": "Timed out connecting to {host}:{port}",
-  "provider.mysql.connect.timed_out_hint": "Check the host, the port, and any firewall or VPN in between.",
   "provider.mysql.connect.tls_failed_hint": "TLS failed. Check `ssl-mode` (DISABLED, PREFERRED, REQUIRED, VERIFY_CA, VERIFY_IDENTITY) and `ssl-ca`.",
   "provider.mysql.connect.unresolved_host": "Cannot resolve host `{host}`",
   "provider.mysql.connect.unresolved_host_hint": "Check the host name.",

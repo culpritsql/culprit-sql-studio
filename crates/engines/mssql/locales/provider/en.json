@@ -69,7 +69,6 @@
   "provider.mssql.connect.redirect_invalid_target": "Refusing a SQL Server redirect to an invalid target host",
   "provider.mssql.connect.redirect_refused": "Refusing a redirect from an Azure SQL gateway to a host outside Azure SQL",
   "provider.mssql.connect.redirect_requires_readonly": "Refusing a SQL Server redirect because this connection did not request read-only intent",
-  "provider.mssql.connect.timed_out": "timed out connecting to {address}",
   "provider.mssql.connect.user_required": "SQL Server password authentication needs a user name",
   "provider.mssql.deadlocks.configured_file_recent": "Read from configured system_health event files; the retained history may be incomplete.",
   "provider.mssql.deadlocks.configured_file_unavailable": "Culprit couldn't read the event file of SQL Server's system_health session. It needs one file that the session names by its file name alone or by its full path.",
