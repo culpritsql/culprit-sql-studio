@@ -13,8 +13,9 @@ fn rejected_arguments_hide_input_and_keep_the_command_syntax_and_catalog_guidanc
         (&["--format", PRIVATE, "scan", "x"], &["--format", "sarif"]),
         (&["top", PRIVATE, "-n", PRIVATE], &["--limit"]),
         (&["scan", PRIVATE, "--window"], &["--window"]),
-        (&["scan", PRIVATE, "--window", PRIVATE], &["--window", "90m"]),
-        (&["scan", PRIVATE, "--window-days", PRIVATE], &["--window-days", "90m"]),
+        // A time span is no secret, and somebody who mistyped it wants to see it.
+        (&["scan", PRIVATE, "--window", "soon"], &["--window", "90m", "\"soon\""]),
+        (&["scan", PRIVATE, "--window-days", "soon"], &["--window-days", "6h", "\"soon\""]),
         (&["changes", PRIVATE, "--recent", "soon"], &["--recent", "24h", "`soon`"]),
         (&["explain", PRIVATE, "--file", PRIVATE, "--sql", PRIVATE], &["--file", "--sql"]),
     ];

@@ -1,6 +1,6 @@
 use super::super::{
-    CaseExplanation, JudgedExplanation, Originals, Role, Status,
-    tests::{FIRST, OWN_TRANSACTION, affected, case, edge, head, native, responsible, seen, with},
+    Case, CaseExplanation, JudgedExplanation, Originals, Role, Status,
+    tests::{FIRST, OWN_TRANSACTION, affected, edge, head, native, responsible, seen, with},
 };
 use super::*;
 use crate::blocking::made_up_engine::ANYBODY;
@@ -13,9 +13,9 @@ const WARNING: &str = "The statement may not have the lock.";
 const ADVICE: &str = "Commit right after the statement.";
 
 fn waiting_for(end: DerivedParticipant) -> DerivedParticipants {
-    let to = end.id().to_owned();
-    let mut known = case([end, affected("75")]);
-    known.connect(edge("75", &to, 4_000)).unwrap();
+    let mut known = Case::default();
+    let [to, from] = [end, affected("75")].map(|one| known.add(one).unwrap());
+    known.connect(edge(&from, &to, 4_000)).unwrap();
     known.participants
 }
 

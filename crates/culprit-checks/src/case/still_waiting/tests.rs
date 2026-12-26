@@ -1,6 +1,6 @@
 use super::super::{
-    CaseExplanation, Role, Status,
-    tests::{FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, native, responsible, seen, with},
+    Case, CaseExplanation, Role, Status,
+    tests::{FIRST, LATER, OWN_TRANSACTION, affected, edge, head, native, responsible, seen, with},
 };
 use crate::blocking::made_up_engine::ANYBODY;
 use culprit_model::{Counter, i18n::Message};
@@ -13,8 +13,8 @@ use culprit_protocol::derived_diagnosis::{
 const FIVE_MINUTES: u64 = 300_000;
 
 fn waiting(at: &str, end: DerivedParticipant, waiter: DerivedParticipant, elapsed_ms: u64) -> DerivedParticipants {
-    let (from, to) = (waiter.id().to_owned(), end.id().to_owned());
-    let mut found = case([end, waiter]);
+    let mut found = Case::default();
+    let [to, from] = [end, waiter].map(|one| found.add(one).unwrap());
     found.connect(DerivedWaitEdge { observed_at: at.into(), ..edge(&from, &to, elapsed_ms) }).unwrap();
     found.participants
 }
