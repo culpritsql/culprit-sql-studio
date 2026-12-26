@@ -89,7 +89,7 @@ fn each_deadlock_is_an_incident_and_the_third_of_a_day_is_one_finding_that_links
     // Whoever reads the same one again makes no fourth of it.
     let [again] = <[_; 1]>::try_from(found(&reads[2], &mut kept)).ok().unwrap();
     assert_eq!(again.finding.facts.incidents, told);
-    assert_eq!(incident(&reads[0], &kept).1.contains("The same deadlock happened"), false, "it was the first one");
+    assert!(!incident(&reads[0], &kept).1.contains("The same deadlock happened"), "it was the first one");
 }
 
 #[test]
