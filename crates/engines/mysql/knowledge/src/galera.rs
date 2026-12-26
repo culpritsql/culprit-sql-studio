@@ -120,10 +120,12 @@ impl ClusterHealth {
         [self.ready, self.connected, self.primary_component].contains(&Some(false))
     }
 
-    /// Any one of them can be what is wrong, so finding nothing proves nothing until all are known.
+    /// Any one of them can be what is wrong, so finding nothing proves nothing until all are known. One that is wrong is
+    /// enough to say so.
     pub fn is_known(&self) -> bool {
         let node = [self.ready, self.connected, self.primary_component].iter().all(Option::is_some);
-        self.absent_members.is_some() || node && (self.flow_control_paused.is_some() || self.recent_pause.is_some())
+        let all = node && (self.flow_control_paused.is_some() || self.recent_pause.is_some());
+        self.absent_members.is_some() || self.out_of_service() || all
     }
 }
 

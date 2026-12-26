@@ -3,7 +3,7 @@ use culprit_checks::ledger::Taken;
 use culprit_core::{
     Observation, ObservationBody,
     analysis::Pipeline,
-    facts::{EngineFact, MssqlFact},
+    facts::{EngineFact, MssqlFact, MysqlFact},
     retained_synthesis::collected_evidence::{captures_of, is_shared, supplied},
     telemetry::*,
 };
@@ -794,6 +794,19 @@ async fn a_saved_deadlock_counter_is_reported_with_its_own_row() {
     assert!(row.finding.summary.contains("The counter names no statement."), "{}", row.finding.summary);
 }
 
+/// A node whose counters began again.
+fn restarted(case: crate::capture_fixtures::galera::GaleraCase) -> Capture {
+    let (source, mut rows) = crate::capture_fixtures::galera::galera_evidence(case);
+    for row in &mut rows {
+        let TelemetryRecord::Operational(row) = row else { panic!("a node") };
+        let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MariadbGalera(point))) = &mut row.body else {
+            panic!("a node")
+        };
+        point.paused_nanoseconds = Some(Counter::new(0));
+    }
+    (source, rows)
+}
+
 #[tokio::test]
 async fn a_cluster_is_reported_only_when_two_captures_in_a_row_show_the_same_trouble() {
     use crate::capture_fixtures::{
@@ -805,10 +818,15 @@ async fn a_cluster_is_reported_only_when_two_captures_in_a_row_show_the_same_tro
     let healthy = (vec![], CheckStatus::Assessed, String::new());
 
     let node = galera_evidence;
-    assert_eq!(judged(None, node(GaleraCase::Disconnected)).await, unconfirmed);
-    assert_eq!(judged(Some(node(GaleraCase::Queued)), node(GaleraCase::Disconnected)).await, unconfirmed);
+    // One look at a node that can't serve says nothing else about it, so there is nothing to judge.
+    let unknown = (vec![], CheckStatus::Unavailable, t!("check.cluster_health.unconfirmed"));
+    assert_eq!(judged(None, node(GaleraCase::Disconnected)).await, unknown);
+    assert_eq!(judged(Some(node(GaleraCase::Queued)), node(GaleraCase::Disconnected)).await, unknown);
     assert_eq!(judged(Some(node(GaleraCase::Disconnected)), node(GaleraCase::Queued)).await, healthy);
     let (found, status, _) = judged(Some(node(GaleraCase::Disconnected)), node(GaleraCase::NonPrimary)).await;
+    assert_eq!((found.len(), status), (1, CheckStatus::Findings));
+    // The node started again between the captures. Nobody can say how long its writes paused, but it still can't serve.
+    let (found, status, _) = judged(Some(node(GaleraCase::Disconnected)), restarted(GaleraCase::NonPrimary)).await;
     assert_eq!((found.len(), status), (1, CheckStatus::Findings));
     // Nothing is missing on a server without a cluster.
     let (found, status, _) = judged(None, node(GaleraCase::Disabled)).await;

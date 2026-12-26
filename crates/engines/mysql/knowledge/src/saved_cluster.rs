@@ -102,6 +102,9 @@ mod tests {
         }
         let lasting = of_node(&down("12:00"), Some(&down("11:45")));
         assert_eq!(lasting.health.unwrap().ready, Some(false));
+        // It started again in between, so its counters did too. It still can't serve.
+        let restarted = of_node(&down("12:00"), Some(&node("11:45", 5_000, false)));
+        assert!(restarted.unconfirmed && restarted.health.unwrap().is_known());
         let back = of_node(&up("12:00"), Some(&down("11:45")));
         assert!(!back.health.unwrap().out_of_service() && !back.unconfirmed);
     }
