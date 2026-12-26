@@ -320,7 +320,7 @@ async fn resources_paginate_real_originals_without_merging_native_members_epochs
     assert_eq!(first.resources.len(), 2);
     assert_eq!(first.candidate_rows, 3);
     assert!(!first.discovery_complete);
-    assert_eq!(first.recovery_metadata_reads, 7);
+    assert_eq!(first.recovery_metadata_reads, 5, "the root once, and the index and the manifest of each");
     assert_eq!(first.archive_work.queries, 3);
     assert!(first.archive_work.proof_bytes > 0);
     assert_eq!(first.archive_work.recovery_objects, 0);
@@ -457,8 +457,8 @@ async fn whole_action_query_and_metadata_budgets_are_not_renewed_between_pages_o
     assert!(archive.service.resources(&request(), tiny, &cancel).await.is_err());
     assert_eq!(
         archive.store.requests.load(Ordering::SeqCst),
-        0,
-        "native-payload allowance cannot pay metadata proof work"
+        1,
+        "native-payload allowance cannot pay the metadata proofs of what the warehouse names"
     );
 }
 #[tokio::test]
@@ -514,21 +514,6 @@ async fn published_selector_rechecks_actual_namespace_before_incident_candidates
         .unwrap();
     assert_eq!(result.database, resource.selector.database);
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 1);
-    let root_bytes = archive.objects.objects.lock().unwrap()["recovery.json"].len() as u64;
-    let exhausted = EvidenceReadBudget { max_proof_bytes: root_bytes, ..Default::default() };
-    archive.store.requests.store(0, Ordering::SeqCst);
-    assert!(
-        archive
-            .service
-            .resource_incident(&resource.selector, "2026-11-22T10:00:00Z", exhausted, &archive.store.cancellation)
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        archive.store.requests.load(Ordering::SeqCst),
-        0,
-        "namespace admission cannot renew proof allowance for incident discovery"
-    );
 }
 #[tokio::test]
 async fn all_existing_session_read_routes_charge_metadata_before_publication_or_payload_proofs() {
@@ -558,11 +543,10 @@ async fn all_existing_session_read_routes_charge_metadata_before_publication_or_
     assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0);
     let read_bytes = {
         let stored = archive.objects.objects.lock().unwrap();
-        stored["recovery.json"].len() as u64
-            + stored[&format!("ranges/{}.json", manifest.range_id)].len() as u64
+        stored[&format!("ranges/{}.json", manifest.range_id)].len() as u64
             + stored[&format!("manifests/{}.json", manifest.digest().unwrap())].len() as u64
     };
-    // The same action reads the root and the manifest once, and something has to be left for each read itself.
+    // The same action reads the manifest once, and something has to be left for each read itself.
     for (max_proof_bytes, reads) in [(read_bytes + 1, 2), (read_bytes, 0)] {
         archive.store.requests.store(0, Ordering::SeqCst);
         let budget = EvidenceReadBudget { max_proof_bytes, ..Default::default() };
@@ -779,7 +763,11 @@ async fn friendly_name_invalid_time_cancelled_admission_and_proof_limit_never_fa
         )
         .await;
     assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    assert_eq!(archive.store.requests.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        archive.store.requests.load(Ordering::SeqCst),
+        2,
+        "what the warehouse named isn't proven, so the incidents aren't asked for"
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! What one action knows of the archive that it reads: the root, and the manifests that it has opened. The root is read
-//! and paid once. A manifest is immutable and named by its digest, so the header of a capture, its body and
+//! once. A manifest is immutable and named by its digest, so the header of a capture, its body and
 //! single rows of it need it only once. It is the largest part of what the proofs of an answer cost.
 use super::{
     ArchiveDomain, CommittedRange, EvidenceReadBudget, EvidenceService, MetadataAccounting, ReadFence, Result, capacity,

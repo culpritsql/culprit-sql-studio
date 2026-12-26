@@ -15,7 +15,8 @@ use std::ops::Bound::{Excluded, Included};
 
 /// New captures wait at this many rows. An outage of the warehouse makes one, and so does each range that was set aside.
 pub const MAX_UNPUBLISHED_ROWS: usize = 20_000;
-const MAX_UNDIAGNOSED: usize = 20_000;
+/// So many captures may wait for their first diagnosis.
+pub const MAX_UNDIAGNOSED: usize = 20_000;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -277,21 +278,6 @@ mod tests {
         pending.retire(next);
         let detail = pending.insert(next + 1).unwrap_err().detail;
         assert_eq!(detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-    }
-
-    #[test]
-    fn as_many_captures_as_may_wait_leave_most_of_the_root_free() {
-        use crate::delivery::object_store::state::MAX_ROOT_BYTES;
-        let most = MAX_UNDIAGNOSED.max(MAX_UNPUBLISHED_ROWS) as u64;
-        // Each wait is a row of its own, and the numbers are as long as those of an archive with a billion commits.
-        let orders = (1..=most).map(|order| 1_000_000_000 + 2 * order);
-        let pending = PendingRanges {
-            unpublished: orders.clone().map(|order| (order, order)).collect(),
-            undiagnosed: orders.map(|order| (order, digest(&order.to_le_bytes()))).collect(),
-        };
-        pending.validate().unwrap();
-        let bytes = serde_json::to_vec(&pending).unwrap().len();
-        assert!(bytes < MAX_ROOT_BYTES / 3, "each commit writes these {bytes} bytes");
     }
 
     #[test]

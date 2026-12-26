@@ -1,5 +1,9 @@
 use super::{Arc, MetadataAccounting, ObjectReadTransport, ReadFence, Result};
-use culprit_evidence::delivery::object_store::{read_bytes, transport::ObjectRead};
+use culprit_evidence::delivery::object_store::{
+    read_bytes,
+    state::{MAX_ROOT_BYTES, ROOT_KEY},
+    transport::ObjectRead,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 fn fence() -> ReadFence {
     ReadFence {
@@ -21,6 +25,25 @@ impl ObjectReadTransport for Objects {
         }))
     }
 }
+/// What a collector may write, a reader has to be able to read.
+#[tokio::test]
+async fn the_largest_root_leaves_an_answer_all_its_proofs() {
+    struct Largest;
+    #[async_trait::async_trait]
+    impl ObjectReadTransport for Largest {
+        async fn get(&self, _: &str) -> Result<Option<ObjectRead>> {
+            let bytes = MAX_ROOT_BYTES as u64;
+            Ok(Some(ObjectRead { etag: "stable".into(), bytes, body: Box::pin(std::io::Cursor::new(vec![])) }))
+        }
+    }
+    let budget = culprit_evidence::analytical::evidence::EvidenceReadBudget::default();
+    assert!(budget.max_proof_bytes < MAX_ROOT_BYTES as u64);
+    let accounting = MetadataAccounting::new(Arc::new(Largest), budget.max_queries, budget.max_proof_bytes, fence());
+    assert!(accounting.get(ROOT_KEY).await.unwrap().is_some());
+    let work = accounting.work().unwrap();
+    assert_eq!((work.reads, work.bytes), (1, 0), "it counts as a read, but not as a proof");
+    assert!(accounting.get("manifests/large.json").await.is_err(), "nothing else may be so large");
+}
 #[tokio::test]
 async fn missing_metadata_reads_are_bounded_and_payload_bytes_do_not_consume_the_proof_allowance_twice() {
     let transport = Arc::new(Objects { gets: AtomicUsize::new(0) });
@@ -29,7 +52,7 @@ async fn missing_metadata_reads_are_bounded_and_payload_bytes_do_not_consume_the
     assert_eq!(read_bytes(payload, 3).await.unwrap(), vec![1, 2, 3]);
     assert_eq!(accounting.work().unwrap().reads, 0);
     assert_eq!(accounting.work().unwrap().bytes, 0);
-    let object = accounting.get("recovery.json").await.unwrap().unwrap();
+    let object = accounting.get("ranges/exact.json").await.unwrap().unwrap();
     assert_eq!(read_bytes(object, 3).await.unwrap(), vec![1, 2, 3]);
     for _ in 0..3 {
         assert!(accounting.get("missing.json").await.unwrap().is_none());

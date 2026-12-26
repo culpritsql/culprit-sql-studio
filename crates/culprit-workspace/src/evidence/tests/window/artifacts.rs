@@ -344,7 +344,7 @@ async fn a_missing_original_stays_partial_and_manifest_tampering_never_publishes
     );
     assert_eq!(report.archive_work.selected_rows, 0);
     assert_eq!(report.archive_work.recovery_objects, 0);
-    assert!(report.archive_work.proof_bytes > 0, "absence still authenticates the same current root");
+    assert!(report.archive_work.root.is_some(), "absence still authenticates the same current root");
     assert_eq!(fixture.store.requests.load(Ordering::SeqCst), queries, "no neighboring warehouse row is requested");
     assert!(
         fixture.objects.reads.lock().unwrap()[read_start..].iter().all(|key| !key.starts_with("payloads/")),

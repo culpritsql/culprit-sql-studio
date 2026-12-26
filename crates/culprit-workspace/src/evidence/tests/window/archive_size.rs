@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::evidence::NamedWindowQuery;
-use culprit_evidence::delivery::object_store::state::ROOT_KEY;
+use culprit_evidence::delivery::object_store::state::{MAX_ROOT_BYTES, ROOT_KEY};
 use culprit_protocol::{CollectedEvidenceMetrics, CollectionTarget, TelemetryStream, derived_diagnosis::RankedAnswer};
 
 const DATABASES: u32 = 50;
@@ -123,8 +123,10 @@ async fn one_database_of_fifty_costs_the_same_when_the_archive_is_twice_as_large
     assert!(small.queries <= 16, "{small:?}");
 }
 
-/// So many captures wait for their first diagnosis, all of them newer than what is published. Returns the size of the root.
-fn let_captures_wait(fixture: &Fixture, captures: u64) -> u64 {
+/// Everything that a root may hold: 20,000 captures that wait for their first diagnosis, and read positions of so many
+/// databases that a collector can't write more. Returns its size.
+fn fill_the_root(fixture: &Fixture) -> u64 {
+    let captures = 20_000;
     fixture.objects.rewrite(ROOT_KEY, |root| {
         let first = root["head"]["order"].as_u64().unwrap() + 1;
         let waiting = (first..first + captures).map(|order| {
@@ -134,28 +136,32 @@ fn let_captures_wait(fixture: &Fixture, captures: u64) -> u64 {
         root["pending"]["undiagnosed"] = serde_json::Value::Object(waiting.collect());
         root["head"]["order"] = (first + captures).into();
         root["indexed_order"] = (first + captures - 1).into();
+        let position = "2020-01-01T06:00:00Z".repeat(10);
+        let (used, each) = (root.to_string().len(), position.len() + 70);
+        for database in 0..(MAX_ROOT_BYTES - used) / each {
+            let stream = culprit_model::plan::digest(&database.to_le_bytes());
+            root["checkpoints"][stream] = position.as_str().into();
+        }
     })
 }
 
 #[tokio::test]
-async fn what_waits_in_the_archive_costs_an_answer_once_however_many_captures_it_opens() {
+async fn an_answer_comes_from_the_largest_archive_that_a_collector_may_write() {
     let (fixture, request) = fleet(4).await;
     let before = named(&fixture, ASKED, &request).await.unwrap();
-    let bytes = let_captures_wait(&fixture, 20_000);
-    let max_proof_bytes = EvidenceReadBudget::default().max_proof_bytes;
-    assert!(
-        bytes < max_proof_bytes && 4 * bytes > max_proof_bytes,
-        "paid for each original, it would use up the limit"
-    );
+    let bytes = fill_the_root(&fixture);
+    let budget = EvidenceReadBudget::default();
+    assert!((MAX_ROOT_BYTES as u64 - 1024..=MAX_ROOT_BYTES as u64).contains(&bytes), "{bytes}");
+    assert!(bytes > budget.max_proof_bytes, "as a part of the proofs it would leave no answer at all");
     fixture.objects.reads.lock().unwrap().clear();
     let report = named(&fixture, ASKED, &request).await.unwrap();
     assert!(report.next.is_none() && report.discovery_complete, "{:?}", report.gaps);
     let said = |report: &WarehouseWindowReport| serde_json::to_value((&report.answers, &report.published)).unwrap();
     assert_eq!(said(&report), said(&before));
+    assert_eq!(report.archive_work.proof_bytes, before.archive_work.proof_bytes);
 
-    let [root, small] = [&report, &before].map(|report| report.archive_work.root.clone().unwrap());
+    let root = report.archive_work.root.unwrap();
     assert_eq!(root.bytes, bytes);
-    assert_eq!(report.archive_work.proof_bytes - before.archive_work.proof_bytes, bytes - small.bytes);
     assert!(culprit_model::parse_utc_instant(&root.at).is_ok(), "the answer says as of when it knows the archive");
     let reads = fixture.objects.reads.lock().unwrap();
     let [roots, manifests] =

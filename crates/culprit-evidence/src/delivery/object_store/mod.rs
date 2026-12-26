@@ -286,7 +286,7 @@ pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> 
         // The collector writes nothing of this kind that is larger.
         return Err(locate_error!(integrity(), "evidence.recovery_object.size"));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(value.bytes as usize);
     (&mut value.body)
         .take(value.bytes + 1)
         .read_to_end(&mut bytes)

@@ -531,9 +531,11 @@ gaps. It cannot repair missing warehouse rows, publication or proof indexes, nor
 when only one row needs reconstruction. All required batches must fit before any payload body is opened; otherwise
 the read fails with a capacity error. Payload bytes, EOF, native row identities and original receipts are verified before reconstructed records
 are returned. Recovery objects and bytes are reported alongside warehouse queries, responses and proof bytes.
-An answer reads the archive's root, `recovery.json`, once, and the proof bytes have it once, however many captures the
-answer opens. `archive_work.root` says when it was read and how large it was. A capture that the archive got after that
-can be missing in the answer. If the answer needs one, it reads the root again.
+An answer reads the archive's root, `recovery.json`, once, however many captures it opens. The root grows with the
+databases and with what waits in the archive, and not with the question. So it isn't part of the proof bytes, and an
+answer reads as much of it as a collector may write, 8 MiB. `archive_work.root` says when it was read and how large it
+was. A capture that the archive got after that can be missing in the answer. If the answer needs one, it reads the root
+again.
 The existing caller deadline and cancellation own these read-only bodies; no source connection or archive writer
 is opened.
 

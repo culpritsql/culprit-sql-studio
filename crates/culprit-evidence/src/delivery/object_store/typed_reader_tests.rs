@@ -1,19 +1,24 @@
 use super::{
-    KnownRoot, TypedRecoveryReader,
-    state::{CommitIndex, ROOT_KEY, Root},
+    KnownRoot, TypedRecoveryReader, encode,
+    state::{CommitIndex, MAX_ROOT_BYTES, ROOT_KEY, Root},
     transport::{ObjectRead, ObjectReadTransport},
 };
 use crate::delivery::{
     contract::Contract,
     evidence::{StreamAdvance, range_id_for},
+    heads::{DiagnosticCompletion, capture_reference},
+    pending::{MAX_UNDIAGNOSED, MAX_UNPUBLISHED_ROWS},
     range::{RangeDomain, RangeManifest},
     recovery::{CommittedRange, RangeProof, RecoveryRead as _},
 };
 use async_trait::async_trait;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, ErrorDetail, Result, error_detail::DeliveryProblem, plan::digest,
+    CaptureIdentity, CaptureRevision, EngineId, ErrorDetail, Result, error_detail::DeliveryProblem,
+    identity::DatabaseIdentity, plan::digest,
 };
-use culprit_protocol::{CapturedRange, ReferenceCoverage, TelemetryRange, TelemetryStream};
+use culprit_protocol::{
+    CapturedRange, CollectionTarget, MAX_DIAGNOSTIC_EPISODES, ReferenceCoverage, TelemetryRange, TelemetryStream,
+};
 use std::{
     collections::BTreeMap,
     io::Cursor,
@@ -248,4 +253,48 @@ async fn an_answer_reads_the_root_once_and_again_only_for_a_range_that_is_newer(
         always_newest.load(&first).await.unwrap();
     }
     assert_eq!(roots(), before + 2, "a collector asks for each range in the root of that moment");
+}
+
+/// The root of a collector that has as many databases, and as many captures that wait, as it may have.
+#[test]
+fn an_archive_at_each_of_its_limits_still_takes_the_next_capture() {
+    let mut root = Root::new(contract()).unwrap();
+    // The numbers are as long as after a billion commits.
+    let newest = range(contract(), 1_000_000_000);
+    // A database has one entry, however many incidents it has.
+    for database in 0..MAX_DIAGNOSTIC_EPISODES {
+        let host = format!("orders-production-{database}.database.example.test");
+        let target = DatabaseIdentity::server(EngineId::from_static("fixture"), "orders-production", &host, 1433, None);
+        let completion = DiagnosticCompletion {
+            controller_version: 1,
+            target: CollectionTarget::Database(target),
+            parent: &capture_reference(&newest).unwrap(),
+        };
+        root.diagnostic_heads.observe(&newest, &"1".repeat(64), Some(completion)).unwrap();
+    }
+    let databases = serde_json::to_vec(&root.diagnostic_heads).unwrap().len();
+    // Each range that waits is a row of its own.
+    let orders = |most: usize| (1..=most as u64).map(|order| 1_000_000_000 + 2 * order);
+    let unpublished = orders(MAX_UNPUBLISHED_ROWS).map(|order| (order, order)).collect::<BTreeMap<_, _>>();
+    let undiagnosed =
+        orders(MAX_UNDIAGNOSED).map(|order| (order, digest(&order.to_le_bytes()))).collect::<BTreeMap<_, _>>();
+    let pending = serde_json::json!({ "unpublished": unpublished, "undiagnosed": undiagnosed });
+    root.pending = serde_json::from_value(pending).unwrap();
+    let head = CommitIndex {
+        store_id: root.store_id.clone(),
+        order: 2_000_000_000,
+        range_id: newest.range_id.clone(),
+        manifest_digest: newest.digest().unwrap(),
+        high_sequence: 2_000_000_000,
+        previous: Some("3".repeat(64)),
+    };
+    (root.epoch, root.token) = (1, Some("owner".into()));
+    (root.indexed_order, root.high_sequence, root.head) = (head.order, head.high_sequence, Some(head));
+    root.validate(&contract()).unwrap();
+
+    let bytes = serde_json::to_vec(&root).unwrap().len();
+    println!("{databases} bytes for {MAX_DIAGNOSTIC_EPISODES} databases, {bytes} with everything that waits");
+    assert!(encode(&root, MAX_ROOT_BYTES).is_ok(), "{bytes} bytes");
+    let proofs = crate::analytical::evidence::EvidenceReadBudget::default().max_proof_bytes;
+    assert!(bytes as u64 > proofs, "{bytes} bytes: a reader can't pay the root from the proofs of its answer");
 }

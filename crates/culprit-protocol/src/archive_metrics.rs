@@ -56,7 +56,8 @@ pub struct CollectedEvidenceMetrics {
     pub root: Option<ArchiveRootRead>,
 }
 
-/// The object that says what the archive has. An answer reads it once and keeps to it, and `proof_bytes` has it once.
+/// The object that says what the archive has. An answer reads it once and keeps to it. `proof_bytes`
+/// doesn't have it, because it isn't the proof of anything that the answer shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ArchiveRootRead {

@@ -29,7 +29,7 @@ fn policy() -> QueryHelperPolicy {
     }
 }
 #[tokio::test]
-async fn configured_helpers_use_the_real_root_and_same_action_proof_allowance_without_source_or_payload_reads() {
+async fn configured_helpers_use_the_real_root_without_proof_source_or_payload_reads() {
     let (service, fixture) = service().await;
     let root = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
     let token = CancellationToken::new();
@@ -37,7 +37,8 @@ async fn configured_helpers_use_the_real_root_and_same_action_proof_allowance_wi
     let bound = session.query_helper_binding(policy()).await.unwrap();
     assert_eq!(bound.recovery_store_id, root.id());
     assert_eq!(bound.contract_id, fixture.contract.id().unwrap());
-    assert!(session.completed_metrics().proof_bytes > 0);
+    assert!(session.completed_metrics().root.is_some());
+    assert_eq!(session.completed_metrics().proof_bytes, 0);
     assert_eq!(session.completed_metrics().queries, 0);
     assert_eq!(session.completed_metrics().selected_rows, 0);
     assert_eq!(session.completed_metrics().recovery_objects, 0);
@@ -69,11 +70,9 @@ async fn missing_foreign_or_tampered_root_never_yields_a_query_binding_and_faile
     }
 }
 #[tokio::test]
-async fn cancelled_or_exhausted_metadata_budget_does_not_return_even_an_offline_binding() {
+async fn a_cancelled_action_does_not_return_even_an_offline_binding() {
     let (service, _) = service().await;
     let token = CancellationToken::new();
     token.cancel();
     assert!(service.query_helper_binding(policy(), EvidenceReadBudget::default(), &token).await.is_err());
-    let budget = EvidenceReadBudget { max_proof_bytes: 1, ..Default::default() };
-    assert!(service.query_helper_binding(policy(), budget, &CancellationToken::new()).await.is_err());
 }

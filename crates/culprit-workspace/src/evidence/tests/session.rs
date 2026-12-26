@@ -97,10 +97,7 @@ async fn warehouse_queries_complete_responses_and_projection_proofs_share_one_ac
     assert!(used.proof_bytes > captured.metrics().proof_bytes, "the action also pays authenticated metadata reads");
     calibration.read(&fixture.request.range_id, &fixture.request.families).await.unwrap();
     let twice = calibration.completed_metrics().clone();
-    assert!(
-        twice.proof_bytes < used.proof_bytes * 2,
-        "one action opens the root and the manifest of a range only once"
-    );
+    assert!(twice.proof_bytes < used.proof_bytes * 2, "one action opens the manifest of a range only once");
     let largest_row = u64::from(fixture.largest_row_response_bytes);
     assert!(largest_row > 0);
     let original_history = fixture.objects.snapshot();
@@ -385,8 +382,8 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
         session.lookup_metadata_reference(&original).await.unwrap(),
         crate::evidence::EvidenceMetadataLookup::NotCommitted
     ));
-    let paid_missing = session.completed_metrics().proof_bytes;
-    assert!(paid_missing > 0, "the current root/index lookup bytes are charged even without a warehouse query");
+    let missing = session.completed_metrics().clone();
+    assert!(missing.root.is_some() && missing.proof_bytes == 0, "only the current root says that it isn't there");
     assert_eq!(io_counts(&fixture).1, before.1);
     let crate::evidence::EvidenceMetadataLookup::Available(metadata) =
         session.lookup_metadata_reference(&next_reference).await.unwrap()
@@ -394,18 +391,20 @@ async fn an_original_not_committed_in_a_valid_root_is_a_paid_lookup_value_and_do
         panic!("this actual original is committed")
     };
     assert_eq!(metadata.capture(), &next_reference.capture);
-    assert!(session.completed_metrics().proof_bytes > paid_missing);
+    let proof_bytes = session.completed_metrics().proof_bytes;
+    assert!(proof_bytes > 0);
     assert_eq!(session.completed_metrics().queries, 1);
     let mut limited = fixture
         .service
-        .session(EvidenceReadBudget { max_proof_bytes: paid_missing - 1, ..fixture.request.budget }, &token)
+        .session(EvidenceReadBudget { max_proof_bytes: proof_bytes - 1, ..fixture.request.budget }, &token)
         .unwrap();
+    assert!(limited.lookup_metadata_reference(&original).await.is_ok());
     assert_eq!(
-        limited.lookup_metadata_reference(&original).await.unwrap_err().detail,
+        limited.lookup_metadata_reference(&next_reference).await.unwrap_err().detail,
         Some(ErrorDetail::Delivery(DeliveryProblem::Capacity))
     );
     let stopped = io_counts(&fixture);
-    assert!(limited.lookup_metadata_reference(&next_reference).await.is_err());
+    assert!(limited.lookup_metadata_reference(&original).await.is_err());
     assert_eq!(
         io_counts(&fixture),
         stopped,

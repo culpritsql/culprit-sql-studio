@@ -1,6 +1,9 @@
 //! Metadata transport accounting wraps the existing verifier; it neither loads nor interprets an original.
 use super::ReadFence;
-use culprit_evidence::delivery::object_store::transport::{ObjectRead, ObjectReadTransport};
+use culprit_evidence::delivery::object_store::{
+    state::ROOT_KEY,
+    transport::{ObjectRead, ObjectReadTransport},
+};
 use culprit_model::{Error, Result, error_detail::DeliveryProblem};
 use std::sync::{Arc, Mutex};
 
@@ -48,6 +51,8 @@ impl ObjectReadTransport for MetadataAccounting {
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         // Native payload EOF/length/digest and bytes already have their separate explicit recovery allowance.
         // Projection indexes are read by ProjectionIndexes, not this metadata transport.
+        // The root is no proof of a single capture. It grows with the databases and with what waits in the archive, not with
+        // the question, and its reader takes as much of it as a collector may write.
         self.fence.check()?;
         if key.starts_with("payloads/") {
             let result = self.transport.get(key).await?;
@@ -57,7 +62,7 @@ impl ObjectReadTransport for MetadataAccounting {
         self.admit()?;
         let value = self.transport.get(key).await?;
         self.fence.check()?;
-        if let Some(value) = &value {
+        if let Some(value) = value.as_ref().filter(|_| key != ROOT_KEY) {
             self.charge(value.bytes)?;
         }
         // The existing read_bytes owner checks actual length and EOF before success. A rejected/failed action
