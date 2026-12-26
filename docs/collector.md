@@ -2071,8 +2071,10 @@ server had two processors, and the computer was busy with other work:
 | 20,000 | MariaDB 10.11 | 3.9 s, at most 4.4 s | 8.4 s, at most 8.6 s | 2.7 s, at most 2.9 s | 6.0 s, at most 6.3 s |
 | 20,000 | MariaDB 10.6 and 11.8 | 8.0 to 8.9 s, at most 10.4 s | 18 to 20 s, at most 25 s | 3.9 s, at most 4.2 s | 9.2 to 9.5 s, at most 9.6 s |
 
-These runs had no limit for the whole read. So a slow MariaDB with 20,000 tables can need more than the 15 seconds, and its
-list of tables then ends before its last one.
+These runs had no limit for the whole read. With the 15 seconds, and with the computer several times as busy, MariaDB 11.8
+still read all 20,000 tables in each of ten lists, in 6 to 9 seconds. MariaDB 10.6 reached the last table in only two of ten
+lists. The others ended after 12,250 to 19,500 tables. So expect that a slow MariaDB 10.6 with more than about 12,000 tables
+gets no advice about its tables and indexes.
 
 A configuration of your own that sets `max_snapshot_rows` to 10,000 keeps that limit. The shipped one allows 100,000.
 
