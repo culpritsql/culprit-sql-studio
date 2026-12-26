@@ -214,22 +214,37 @@ pub const CATALOG_SOURCE: Source = Source {
     name: CATALOG,
     reads: culprit_model::catalog_key!("provider.sqlite.source.catalog"),
     delivers: &[culprit_model::Capability::TableStats],
+    needs: &[],
 };
 pub const STATISTICS_SOURCE: Source = Source {
     name: STATISTICS,
     reads: culprit_model::catalog_key!("provider.sqlite.source.planner_statistics"),
     delivers: &[culprit_model::Capability::Statistics],
+    needs: &[],
 };
-pub const SIZES_SOURCE: Source =
-    Source { name: SIZES, reads: culprit_model::catalog_key!("provider.sqlite.source.sizes"), delivers: &[] };
-pub const SETTINGS_SOURCE: Source =
-    Source { name: SETTINGS, reads: culprit_model::catalog_key!("provider.sqlite.source.settings"), delivers: &[] };
-pub const WAL_SOURCE: Source =
-    Source { name: WAL_FILE, reads: culprit_model::catalog_key!("provider.sqlite.source.wal_file"), delivers: &[] };
+pub const SIZES_SOURCE: Source = Source {
+    name: SIZES,
+    reads: culprit_model::catalog_key!("provider.sqlite.source.sizes"),
+    delivers: &[],
+    needs: &[],
+};
+pub const SETTINGS_SOURCE: Source = Source {
+    name: SETTINGS,
+    reads: culprit_model::catalog_key!("provider.sqlite.source.settings"),
+    delivers: &[],
+    needs: &[],
+};
+pub const WAL_SOURCE: Source = Source {
+    name: WAL_FILE,
+    reads: culprit_model::catalog_key!("provider.sqlite.source.wal_file"),
+    delivers: &[],
+    needs: &[],
+};
 pub const FOREIGN_KEY_CHECK_SOURCE: Source = Source {
     name: FOREIGN_KEY_CHECK,
     reads: culprit_model::catalog_key!("provider.sqlite.source.foreign_key_check"),
     delivers: &[],
+    needs: &[],
 };
 
 pub const SOURCES: &[Source] = &[

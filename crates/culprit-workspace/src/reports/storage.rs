@@ -50,6 +50,9 @@ fn retained_snapshot(snapshot: &culprit_core::SnapshotDraft) -> serde_json::Resu
             reason.clear_rendered();
         }
     }
+    for closed in snapshot.closed.iter_mut().flat_map(|closed| &mut closed.sources) {
+        closed.reads.clear_rendered();
+    }
     serde_json::to_value(snapshot)
 }
 

@@ -689,5 +689,8 @@ fn denied_clickhouse_table_statistics_name_the_native_table() {
     let (_, missing, _) = coverage.finish();
     let [lock] = missing.as_slice() else { panic!("expected one locked capability") };
     assert_eq!(lock.capability, culprit_model::Capability::TableStats);
-    assert_eq!(lock.reason.text(), "This login lacks the permission to read table statistics (system.tables).");
+    assert_eq!(
+        lock.reason.text(),
+        "Reading table statistics (system.tables) in full needs SELECT ON system.tables, which this login lacks."
+    );
 }

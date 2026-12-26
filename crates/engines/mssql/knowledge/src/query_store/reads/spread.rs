@@ -51,7 +51,7 @@ async fn attach_other_parameters<R: SqlServerSession>(
         Ok(definitions) => definitions,
         Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
         Err(error) => {
-            coverage.partial(&crate::sources::QUERY_STORE, error.message_source());
+            coverage.partly_failed(&crate::sources::QUERY_STORE, &error, crate::sources::QUERY_STORE.needs);
             return Ok(());
         }
     };

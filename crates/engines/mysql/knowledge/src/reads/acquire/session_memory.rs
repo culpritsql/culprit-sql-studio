@@ -212,7 +212,7 @@ async fn collect_from(
                     culprit_model::message!("provider.mysql.session_memory.tracking_disabled"),
                 );
             } else if let Some(error) = &captured.context_failure {
-                coverage.partial(&sources::SESSION_MEMORY, error.message_source());
+                coverage.partly_failed(&sources::SESSION_MEMORY, error, sources::SESSION_MEMORY.needs);
             } else if !captured.contexts_available {
                 coverage.partial(
                     &sources::SESSION_MEMORY,

@@ -103,6 +103,7 @@ impl ScanFixture {
             scan_request: None,
             notes: Vec::new(),
             sources: Vec::new(),
+            closed: Vec::new(),
         };
         Self { engine, fields, outcomes: BTreeMap::new(), unread: Vec::new() }
     }
@@ -486,7 +487,7 @@ fn read_rows(fields: &SnapshotBaseFields) -> [(&'static str, usize); 15] {
 }
 
 fn source(name: &'static str) -> Source {
-    Source { name, reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] }
+    Source { name, reads: catalog_key!("engine.query_log.source.reads"), delivers: &[], needs: &[] }
 }
 
 fn workload() -> Workload {

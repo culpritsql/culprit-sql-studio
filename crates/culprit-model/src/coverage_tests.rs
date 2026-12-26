@@ -12,6 +12,7 @@ mod tests {
         name: "indexes",
         reads: "index statistics",
         delivers: &[Capability::IndexUsage, Capability::TableStats],
+        needs: &[],
     };
 
     #[test]
@@ -202,8 +203,10 @@ mod tests {
         workload.delivered(Capability::IntervalHistory);
         let mut schema = Coverage::default();
         let denied = Error::new(ErrorCode::PermissionDenied, "VIEW DATABASE STATE permission denied");
-        let indexes = Source { name: "index-usage", reads: "index usage", delivers: &[Capability::IndexUsage] };
-        let history = Source { name: "query-store", reads: "query store", delivers: &[Capability::IntervalHistory] };
+        let indexes =
+            Source { name: "index-usage", reads: "index usage", delivers: &[Capability::IndexUsage], needs: &[] };
+        let history =
+            Source { name: "query-store", reads: "query store", delivers: &[Capability::IntervalHistory], needs: &[] };
         schema.source_failed(&indexes, &denied.with_hint("GRANT VIEW DATABASE STATE TO app;"));
         schema.source_failed(&history, &Error::internal("timeout"));
         workload.merge(schema);
@@ -213,7 +216,7 @@ mod tests {
         assert_eq!(missing[0].capability, Capability::IndexUsage);
         assert_eq!(missing[0].reason.text(), "This login lacks the permission to read index usage.");
         assert_eq!(missing[0].fix.as_ref().map(LocalizedText::text), Some("GRANT VIEW DATABASE STATE TO app;"));
-        assert_eq!(notes.len(), 2);
+        assert_eq!(notes.len(), 1, "a refusal is said with its right");
     }
 
     /// A row that a full read doesn't have is gone. One that a cut read doesn't have may still be there.
@@ -252,7 +255,7 @@ mod tests {
 
     #[test]
     fn mixed_native_and_catalog_reasons_merge_without_losing_authority_or_changing_state() {
-        let source = Source { name: "mixed-test", reads: "test", delivers: &[] };
+        let source = Source { name: "mixed-test", reads: "test", delivers: &[], needs: &[] };
         let message = crate::message!("view.indexed_views.invalid");
         let mut coverage = Coverage::default();
         coverage.recorded(&source, SourceState::Collected, Some("native <raw> context".into()));

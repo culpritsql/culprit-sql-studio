@@ -1130,12 +1130,18 @@ Each read also records a typed `SourceOutcome` in `Snapshot.sources`: `Collected
 `Unavailable`, or `NotApplicable`, with a reason where needed. `Coverage::read_rows` distinguishes a successful empty
 catalog from a failed read. Composite readers call `completed` after decoding, `partial` when some evidence could not
 be read, and `not_applicable` only after establishing that a source does not apply. Concurrent parts merge
-conservatively: one successful part cannot erase a failure. Detail collectors use `Coverage::apply_to`; top-level
-collectors retain `outcomes()` before consuming the original `finish()` tuple. Informational `note`s do not change
+conservatively: one successful part cannot erase a failure. Collectors hand their coverage to the snapshot with
+`Coverage::apply_to`. Informational `note`s do not change
 outcomes, and are never read as one. A source a scan didn't record has neither a problem nor a clean result: the checks
 that need it stay unassessed, and what they found still stands. An engine lists its sources in
 `EvidencePolicy::declared`, so a shared rule doesn't wait for a source of another engine. A scan that skips a read
 records `Unavailable` with the reason, or `NotApplicable` when there is nothing to read.
+
+One missing right can keep a login from many sources. So `Source::needs` declares the right of each source, with its name
+on each platform, and `Coverage::on_platforms` says which server it is. A refusal then goes into
+[`Snapshot.closed`](../crates/culprit-model/src/coverage/closed.rs), one entry for each right with everything that can't be
+read in full without it, and not into a note for each source. The app, the CLI, the Markdown report and the tools for agents
+show that sentence. An error counts as such a refusal by its type (`Error::is_about_a_right`), never by its text.
 
 Each source either delivers a `Capability` or doesn't. A provider keeps that account in a `culprit_model::Coverage`,
 starting from what its probe found: `delivered`, `lacking` (with the reason and the fix), `lost` (the probe expected it,

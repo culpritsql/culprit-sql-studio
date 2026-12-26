@@ -62,7 +62,7 @@ impl SharedScan {
     }
 
     fn apply_coverage(&mut self, coverage: Coverage) {
-        coverage.apply_to(&mut self.base.server, &mut self.base.notes, &mut self.base.sources);
+        coverage.apply_to(&mut self.base.server, &mut self.base.notes, &mut self.base.sources, &mut self.base.closed);
     }
 
     fn apply_workload(&mut self, read: WorkloadRead, options: &SnapshotOptions) -> Result<()> {

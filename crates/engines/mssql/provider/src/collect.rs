@@ -6,7 +6,7 @@ use culprit_mssql_knowledge::scan::{MssqlAcquisition, acquisition::ScanRequest};
 
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::scan::coverage::{
-    index_usage_unreadable, plan_cache_unreadable, query_store_account, server_state_unreadable, unparsed_plans,
+    index_usage_unreadable, not_asked, query_store_account, server_state_unreadable, unparsed_plans,
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::{
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].capability, culprit_model::Capability::ResourceUsage);
         assert_eq!(missing[0].fix.as_ref().map(culprit_model::LocalizedText::text), Some(grant));
-        assert_eq!(notes.len(), 2);
+        assert!(notes.is_empty(), "the refusal is said with its right");
     }
 }
 

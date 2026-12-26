@@ -74,6 +74,8 @@ pub struct SnapshotBaseFields {
     pub scan_request: Option<ScanRequestSummary>,
     pub notes: Vec<CollectorNote>,
     pub sources: Vec<SourceOutcome>,
+    /// What the login may not read, by the right that it lacks.
+    pub closed: Vec<crate::ClosedSources>,
 }
 
 #[derive(Clone, Debug, crate::EngineOwners)]
@@ -94,7 +96,7 @@ impl SnapshotBase {
             return Err(crate::invalid_source());
         }
         if !coverage.is_empty() {
-            coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources);
+            coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources, &mut fields.closed);
         }
         Ok(Self { fields })
     }

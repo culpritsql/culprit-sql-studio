@@ -8,7 +8,28 @@
 //! The names come from the documentation. SQL Server 2022 and 2025 refused single views for the right that stands here,
 //! but no whole read has run yet with a login that has exactly its declared right. On Managed Instance, on Azure SQL
 //! Database and in elastic pools nothing has been tried.
+use crate::platform::{PlatformCapabilities, ServiceObjective};
 use culprit_model::error::DeclaredRight;
+
+/// What the declarations call the server that a scan reads, the most exact name first. None if the server didn't say enough.
+pub(crate) fn platforms(server: PlatformCapabilities) -> &'static [&'static str] {
+    match server.edition {
+        edition if edition.is_azure_database() => match server.objective {
+            Some(ServiceObjective::ElasticPool) => &[ELASTIC_POOL, AZURE],
+            Some(ServiceObjective::Basic) => &[BASIC, AZURE],
+            Some(ServiceObjective::S0) => &[S0, AZURE],
+            Some(ServiceObjective::S1) => &[S1, AZURE],
+            Some(ServiceObjective::Single) => &[AZURE],
+            None => &[],
+        },
+        edition if edition.is_managed_instance() => &[MANAGED_INSTANCE],
+        _ => match server.major {
+            Some(16..) => &[SINCE_2022],
+            Some(_) => &[BEFORE_2022],
+            None => &[],
+        },
+    }
+}
 
 // Its tests go through the capture recipes.
 #[cfg(test)]
@@ -18,7 +39,11 @@ pub(crate) const SINCE_2022: &str = "SQL Server 2022+";
 pub(crate) const BEFORE_2022: &str = "SQL Server 2012-2019";
 pub(crate) const MANAGED_INSTANCE: &str = "Azure SQL Managed Instance";
 pub(crate) const AZURE: &str = "Azure SQL Database";
-pub(crate) const POOLED: &[&str] = &["Azure SQL elastic pool", "Basic", "S0", "S1"];
+const ELASTIC_POOL: &str = "Azure SQL elastic pool";
+const BASIC: &str = "Basic";
+const S0: &str = "S0";
+const S1: &str = "S1";
+pub(crate) const POOLED: &[&str] = &[ELASTIC_POOL, BASIC, S0, S1];
 
 /// The right to see the state of a server on each of these platforms, with what the read needs beside it.
 macro_rules! rights {
@@ -48,6 +73,12 @@ pub const DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere("VIEW DEFIN
 pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
 /// Sessions, requests and their locks, and what one database has used.
 pub const STATE: &[DeclaredRight] = rights!([boxed_2022 older_or_managed azure] "");
+/// What the views of one database say about it alone: its tables, its indexes and its Query Store. Here a right on the
+/// database is enough on every platform.
+pub const DATABASE_STATE: &[DeclaredRight] = &[
+    DeclaredRight { right: "VIEW DATABASE PERFORMANCE STATE", on: &[SINCE_2022] },
+    DeclaredRight { right: "VIEW DATABASE STATE", on: &[BEFORE_2022, MANAGED_INSTANCE, AZURE] },
+];
 /// Query Store with its hours, its statement texts and its plans.
 pub const QUERY_STORE: &[DeclaredRight] = STATE;
 /// Workers, tasks and the plan cache.

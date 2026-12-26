@@ -96,7 +96,7 @@ impl ServerRead {
                 out.partial(&sources::QUERY_FAMILIES, reason);
             }
             if let Some(error) = read.cache_failure {
-                out.partial(&sources::QUERY_FAMILIES, error.message_source());
+                out.partly_failed(&sources::QUERY_FAMILIES, &error, sources::QUERY_FAMILIES.needs);
             }
             self.query_families = read.families;
         }

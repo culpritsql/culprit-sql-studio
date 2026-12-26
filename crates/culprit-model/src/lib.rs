@@ -162,8 +162,8 @@ pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
 pub use coverage::{
-    Bounded, CollectorNote, Coverage, MissingRight, Source, SourceFailure, SourceOutcome, SourceState,
-    StateSourceCoverage, UnplacedAnswer,
+    Bounded, ClosedSource, ClosedSources, CollectorNote, Coverage, MissingRight, Source, SourceFailure, SourceOutcome,
+    SourceState, StateSourceCoverage, UnplacedAnswer,
 };
 pub use dialect::*;
 pub use engine::{Engine, EngineId};

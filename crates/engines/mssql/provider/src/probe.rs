@@ -12,6 +12,7 @@ pub(crate) fn observed(
         major,
         deployment: Deployment::from_observation(edition, None, rds, None),
         database_writable: None,
+        objective: None,
     }
 }
 

@@ -254,6 +254,7 @@ mod tests {
                     }),
                     notes: Vec::new(),
                     sources: Vec::new(),
+                    closed: Vec::new(),
                 },
                 coverage.clone(),
             )

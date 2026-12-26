@@ -271,7 +271,7 @@ pub async fn attach_table_metadata(
         .collect();
     let result = crate::catalog::reads::triggers::application(client).await;
     if let Err(error) = &result {
-        coverage.partial(&sources::TABLES, error.message_source());
+        coverage.partly_failed(&sources::TABLES, error, sources::TRIGGERS.needs);
     }
     if let Some(triggers) = coverage.read_rows(&sources::TRIGGERS, result) {
         let mut incomplete = false;
@@ -289,13 +289,13 @@ pub async fn attach_table_metadata(
         }
         if incomplete {
             let error = crate::catalog::visibility::unavailable();
-            coverage.partial(&sources::TRIGGERS, error.message_source());
-            coverage.partial(&sources::TABLES, error.message_source());
+            coverage.partly_failed(&sources::TRIGGERS, &error, sources::TRIGGERS.needs);
+            coverage.partly_failed(&sources::TABLES, &error, sources::TRIGGERS.needs);
         }
     }
     let result = crate::catalog::reads::partitions::application(client).await;
     if let Err(error) = &result {
-        coverage.partial(&sources::TABLES, error.message_source());
+        coverage.partly_failed(&sources::TABLES, error, sources::PARTITIONS.needs);
     }
     let Some(boundaries) = coverage.read_rows(&sources::PARTITIONS, result) else { return };
     let mut incomplete = false;
@@ -310,8 +310,8 @@ pub async fn attach_table_metadata(
     }
     if incomplete {
         let error = crate::catalog::visibility::unavailable();
-        coverage.partial(&sources::PARTITIONS, error.message_source());
-        coverage.partial(&sources::TABLES, error.message_source());
+        coverage.partly_failed(&sources::PARTITIONS, &error, sources::PARTITIONS.needs);
+        coverage.partly_failed(&sources::TABLES, &error, sources::PARTITIONS.needs);
     }
 }
 

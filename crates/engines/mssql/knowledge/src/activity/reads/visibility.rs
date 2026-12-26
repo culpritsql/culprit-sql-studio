@@ -47,6 +47,12 @@ pub const SERVER_STATE: &str = r#"CASE WHEN CAST(SERVERPROPERTY('EngineEdition')
   THEN CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END
  ELSE CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 THEN 1 ELSE 0 END END"#;
 
+/// The same question for what one database says about itself. There a right on the database is enough everywhere.
+pub const DATABASE_STATE: &str = "CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int) NOT IN(5,8)
+  AND CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int)>=16
+  THEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE PERFORMANCE STATE')
+  ELSE HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DATABASE STATE') END";
+
 /// Only these native instance views document the unfiltered request and connection population needed
 /// to identify an idle session. Azure SQL Database's public request contract is connection-scoped;
 /// neither an Azure role, service tier nor a successful permission call proves the stronger population.

@@ -9,6 +9,8 @@ pub(crate) const MARIADB: &str = "MariaDB";
 pub const PROCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("PROCESS")];
 /// What the server measures itself.
 pub const INSTRUMENTS: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT ON performance_schema.*")];
+/// Slow statements, where the server writes them into a table.
+pub const SLOW_LOG: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT ON mysql.slow_log")];
 /// Who is connected and what runs. Any login sees only its own sessions.
 pub const EVERY_SESSION: &[DeclaredRight] = &[DeclaredRight::everywhere("PROCESS + SELECT ON performance_schema.*")];
 pub const COUNTERS: &[DeclaredRight] = EVERY_SESSION;

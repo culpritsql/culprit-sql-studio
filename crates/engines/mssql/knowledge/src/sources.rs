@@ -3,447 +3,198 @@
 //! locked with why (a permission error says so, with the grant this login needs). A source without capabilities adds
 //! detail some checks use; without it those checks say less, never something wrong.
 
-use crate::read_sources;
+use crate::{read_sources, rights};
 use culprit_model::{Capability, Coverage, Error, ErrorCode, Source, i18n::Message};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
-pub const MANAGED_INSTANCE_RESOURCES: Source = Source {
-    name: read_sources::resources::MANAGED_INSTANCE_RESOURCES.id,
-    reads: read_sources::resources::MANAGED_INSTANCE_RESOURCES.reads,
-    delivers: &[],
-};
-pub const BACKUP_HISTORY: Source = Source {
-    name: read_sources::resources::BACKUP_HISTORY.id,
-    reads: read_sources::resources::BACKUP_HISTORY.reads,
-    delivers: &[],
-};
-pub const TABLE_MEMORY: Source = Source {
-    name: read_sources::resources::TABLE_MEMORY.id,
-    reads: read_sources::resources::TABLE_MEMORY.reads,
-    delivers: &[],
-};
+pub const MANAGED_INSTANCE_RESOURCES: Source = read_sources::resources::MANAGED_INSTANCE_RESOURCES.delivering(&[]);
+pub const BACKUP_HISTORY: Source = read_sources::resources::BACKUP_HISTORY.delivering(&[]);
+pub const TABLE_MEMORY: Source = read_sources::resources::TABLE_MEMORY.delivering(&[]);
 
-pub const COLUMNSTORE_ROWGROUPS: Source = Source {
-    name: read_sources::catalog::COLUMNSTORE_ROWGROUPS.id,
-    reads: read_sources::catalog::COLUMNSTORE_ROWGROUPS.reads,
-    delivers: &[],
-};
+pub const COLUMNSTORE_ROWGROUPS: Source = read_sources::catalog::COLUMNSTORE_ROWGROUPS.delivering(&[]);
 
-pub const FULL_TEXT_POPULATIONS: Source = Source {
-    name: read_sources::resources::FULL_TEXT_POPULATIONS.id,
-    reads: read_sources::resources::FULL_TEXT_POPULATIONS.reads,
-    delivers: &[],
-};
+pub const FULL_TEXT_POPULATIONS: Source = read_sources::resources::FULL_TEXT_POPULATIONS.delivering(&[]);
 
 pub const CHANGE_FEED_AVAILABILITY: Source = Source {
     name: crate::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
     reads: culprit_model::key!("view.change_feed.source.availability"),
     delivers: &[],
+    needs: rights::OPEN,
 };
-pub const CHANGE_FEED_SCANS: Source = Source {
-    name: read_sources::resources::CHANGE_FEED_SCANS.id,
-    reads: read_sources::resources::CHANGE_FEED_SCANS.reads,
-    delivers: &[],
-};
-pub const CHANGE_FEED_ERRORS: Source = Source {
-    name: read_sources::resources::CHANGE_FEED_ERRORS.id,
-    reads: read_sources::resources::CHANGE_FEED_ERRORS.reads,
-    delivers: &[],
-};
-pub const CDC_STATUS: Source = Source {
-    name: read_sources::resources::CDC_STATUS.id,
-    reads: read_sources::resources::CDC_STATUS.reads,
-    delivers: &[],
-};
-pub const CDC_SCANS: Source = Source {
-    name: read_sources::resources::CDC_SCANS.id,
-    reads: read_sources::resources::CDC_SCANS.reads,
-    delivers: &[],
-};
-pub const CDC_ERRORS: Source = Source {
-    name: read_sources::resources::CDC_ERRORS.id,
-    reads: read_sources::resources::CDC_ERRORS.reads,
-    delivers: &[],
-};
-pub const AGENT_JOBS: Source =
-    Source { name: read_sources::agent_jobs::JOBS.id, reads: read_sources::agent_jobs::JOBS.reads, delivers: &[] };
-pub const AGENT_STEPS: Source =
-    Source { name: read_sources::agent_jobs::STEPS.id, reads: read_sources::agent_jobs::STEPS.reads, delivers: &[] };
-pub const AGENT_HISTORY: Source = Source {
-    name: read_sources::agent_jobs::HISTORY.id,
-    reads: read_sources::agent_jobs::HISTORY.reads,
-    delivers: &[],
-};
-pub const AGENT_CONTEXT: Source = Source {
-    name: read_sources::agent_jobs::CONTEXT.id,
-    reads: read_sources::agent_jobs::CONTEXT.reads,
-    delivers: &[],
-};
+pub const CHANGE_FEED_SCANS: Source = read_sources::resources::CHANGE_FEED_SCANS.delivering(&[]);
+pub const CHANGE_FEED_ERRORS: Source = read_sources::resources::CHANGE_FEED_ERRORS.delivering(&[]);
+pub const CDC_STATUS: Source = read_sources::resources::CDC_STATUS.delivering(&[]);
+pub const CDC_SCANS: Source = read_sources::resources::CDC_SCANS.delivering(&[]);
+pub const CDC_ERRORS: Source = read_sources::resources::CDC_ERRORS.delivering(&[]);
+pub const AGENT_JOBS: Source = read_sources::agent_jobs::JOBS.delivering(&[]);
+pub const AGENT_STEPS: Source = read_sources::agent_jobs::STEPS.delivering(&[]);
+pub const AGENT_HISTORY: Source = read_sources::agent_jobs::HISTORY.delivering(&[]);
+pub const AGENT_CONTEXT: Source = read_sources::agent_jobs::CONTEXT.delivering(&[]);
 pub const SUSPECT_PAGES: Source = {
     let source = crate::suspect_pages::READ.source;
-    Source { name: source.name, reads: source.reads, delivers: source.delivers }
+    Source { name: source.name, reads: source.reads, delivers: source.delivers, needs: source.needs }
 };
-pub const HYPERSCALE_LOG_COMPONENTS: Source = Source {
-    name: read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id,
-    reads: read_sources::resources::HYPERSCALE_LOG_COMPONENTS.reads,
-    delivers: &[],
-};
-pub const CONFIGURED_LOG_RATES: Source = Source {
-    name: read_sources::resources::CONFIGURED_LOG_RATES.id,
-    reads: read_sources::resources::CONFIGURED_LOG_RATES.reads,
-    delivers: &[],
-};
+pub const HYPERSCALE_LOG_COMPONENTS: Source = read_sources::resources::HYPERSCALE_LOG_COMPONENTS.delivering(&[]);
+pub const CONFIGURED_LOG_RATES: Source = read_sources::resources::CONFIGURED_LOG_RATES.delivering(&[]);
 pub use crate::operations::storage::{FILE_CAPACITY, LOG_CAPACITY};
-pub const TEMP_CAPACITY: Source = Source {
-    name: read_sources::resources::TEMP_CAPACITY.id,
-    reads: read_sources::resources::TEMP_CAPACITY.reads,
-    delivers: &[],
-};
-pub const SEQUENCE_CAPACITY: Source = Source {
-    name: read_sources::catalog::SEQUENCE_CAPACITY.id,
-    reads: read_sources::catalog::SEQUENCE_CAPACITY.reads,
-    delivers: &[],
-};
+pub const TEMP_CAPACITY: Source = read_sources::resources::TEMP_CAPACITY.delivering(&[]);
+pub const SEQUENCE_CAPACITY: Source = read_sources::catalog::SEQUENCE_CAPACITY.delivering(&[]);
 
 /// Query Store's runtime statistics, plans and waits per query, by interval.
 pub use crate::query_store::{QUERY_STORE, QUERY_STORE_TIMELINE};
 /// When the server started, which is when the counters in its views began.
-pub const SERVER_START: Source = Source {
-    name: read_sources::catalog::SERVER_START.id,
-    reads: read_sources::catalog::SERVER_START.reads,
-    delivers: &[],
-};
+pub const SERVER_START: Source = read_sources::catalog::SERVER_START.delivering(&[]);
 /// Query Store wait categories over the selected workload window, including known zeroes.
-pub const QUERY_WAITS: Source = Source {
-    name: read_sources::query_store::QUERY_WAITS.id,
-    reads: read_sources::query_store::QUERY_WAITS.reads,
-    delivers: &[],
-};
+pub const QUERY_WAITS: Source = read_sources::query_store::QUERY_WAITS.delivering(&[]);
 /// sys.dm_exec_query_stats: totals per cached plan, where Query Store is off.
-pub const PLAN_CACHE: Source = Source {
-    name: read_sources::query_store::PLAN_CACHE.id,
-    reads: read_sources::query_store::PLAN_CACHE.reads,
-    delivers: &[Capability::PlanCache],
-};
+pub const PLAN_CACHE: Source = read_sources::query_store::PLAN_CACHE.delivering(&[Capability::PlanCache]);
 /// Object generations and native creation/alteration dates; no removal history is inferred.
-pub const OBJECTS: Source =
-    Source { name: read_sources::catalog::OBJECTS.id, reads: read_sources::catalog::OBJECTS.reads, delivers: &[] };
-pub const TRIGGERS: Source =
-    Source { name: read_sources::catalog::TRIGGERS.id, reads: read_sources::catalog::TRIGGERS.reads, delivers: &[] };
-pub const PARTITIONS: Source = Source {
-    name: read_sources::catalog::PARTITIONS.id,
-    reads: read_sources::catalog::PARTITIONS.reads,
-    delivers: &[],
-};
+pub const OBJECTS: Source = read_sources::catalog::OBJECTS.delivering(&[]);
+pub const TRIGGERS: Source = read_sources::catalog::TRIGGERS.delivering(&[]);
+pub const PARTITIONS: Source = read_sources::catalog::PARTITIONS.delivering(&[]);
 pub const RETAINED_PLANS: Source = Source {
     name: crate::plan_capture::cache::RETAINED_PLANS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.retained_plans"),
     delivers: &[],
+    needs: rights::SERVER_STATE,
 };
 /// Row counts, sizes and heap or clustered storage per table.
-pub const TABLES: Source = Source {
-    name: read_sources::catalog::TABLES.id,
-    reads: read_sources::catalog::TABLES.reads,
-    delivers: &[Capability::TableStats],
-};
+pub const TABLES: Source = read_sources::catalog::TABLES.delivering(&[Capability::TableStats]);
 /// Keys, sizes and sys.dm_db_index_usage_stats per index.
-pub const INDEXES: Source = Source {
-    name: read_sources::catalog::INDEXES.id,
-    reads: read_sources::catalog::INDEXES.reads,
-    delivers: &[Capability::IndexUsage],
-};
-pub const COLUMNS: Source =
-    Source { name: read_sources::catalog::COLUMNS.id, reads: read_sources::catalog::COLUMNS.reads, delivers: &[] };
+pub const INDEXES: Source = read_sources::catalog::INDEXES.delivering(&[Capability::IndexUsage]);
+/// The counters among them, which need a right of their own. A scan has one source for both.
+pub const fn index_usage() -> Source {
+    read_sources::catalog::INDEX_USAGE.delivering(&[Capability::IndexUsage])
+}
+pub const COLUMNS: Source = read_sources::catalog::COLUMNS.delivering(&[]);
 pub const DATABASE_PROPERTIES: Source = Source {
     name: crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
     reads: culprit_model::key!("view.database_properties.source"),
     delivers: &[],
+    needs: rights::OPEN,
 };
 /// sys.dm_exec_connections: the sessions of this database that nothing encrypts.
 pub const UNENCRYPTED_SESSIONS: Source = Source {
     name: "unencrypted-sessions",
     reads: culprit_model::key!("provider.mssql.source.unencrypted_sessions"),
     delivers: &[],
+    needs: rights::STATE,
 };
-pub const FOREIGN_KEYS: Source = Source {
-    name: read_sources::catalog::FOREIGN_KEYS.id,
-    reads: read_sources::catalog::FOREIGN_KEYS.reads,
-    delivers: &[],
-};
+pub const FOREIGN_KEYS: Source = read_sources::catalog::FOREIGN_KEYS.delivering(&[]);
 /// Statistics objects: when each was updated and how many rows changed since.
-pub const STATISTICS: Source = Source {
-    name: read_sources::catalog::STATISTICS.id,
-    reads: read_sources::catalog::STATISTICS.reads,
-    delivers: &[Capability::Statistics],
-};
+pub const STATISTICS: Source = read_sources::catalog::STATISTICS.delivering(&[Capability::Statistics]);
 /// The optimizer's missing-index requests.
-pub const MISSING_INDEXES: Source = Source {
-    name: read_sources::catalog::MISSING_INDEXES.id,
-    reads: read_sources::catalog::MISSING_INDEXES.reads,
-    delivers: &[Capability::MissingIndexes],
-};
+pub const MISSING_INDEXES: Source = read_sources::catalog::MISSING_INDEXES.delivering(&[Capability::MissingIndexes]);
 /// Wait totals: this database's (Azure SQL Database) or the instance's.
-pub const WAITS: Source = Source {
-    name: read_sources::activity::WAITS.id,
-    reads: read_sources::activity::WAITS.reads,
-    delivers: &[Capability::WaitStats],
-};
+pub const WAITS: Source = read_sources::activity::WAITS.delivering(&[Capability::WaitStats]);
 /// sys.dm_db_resource_stats on Azure SQL Database: CPU, I/O, log and workers against the tier's limits.
-pub const RESOURCES: Source = Source {
-    name: read_sources::resources::RESOURCES.id,
-    reads: read_sources::resources::RESOURCES.reads,
-    delivers: &[Capability::ResourceUsage],
-};
-pub const POOL_RESOURCES: Source = Source {
-    name: read_sources::resources::POOL_RESOURCES.id,
-    reads: read_sources::resources::POOL_RESOURCES.reads,
-    delivers: &[],
-};
-pub const INSTANCE_RESOURCES: Source = Source {
-    name: read_sources::resources::INSTANCE_RESOURCES.id,
-    reads: read_sources::resources::INSTANCE_RESOURCES.reads,
-    delivers: &[],
-};
-pub const TEMPDB_METADATA_MEMORY: Source = Source {
-    name: read_sources::resources::TEMPDB_METADATA_MEMORY.id,
-    reads: read_sources::resources::TEMPDB_METADATA_MEMORY.reads,
-    delivers: &[],
-};
-pub const MEMORY_CLERKS: Source = Source {
-    name: read_sources::resources::MEMORY_CLERKS.id,
-    reads: read_sources::resources::MEMORY_CLERKS.reads,
-    delivers: &[],
-};
-pub const MEMORY_FAILURES: Source = Source {
-    name: read_sources::resources::MEMORY_FAILURES.id,
-    reads: read_sources::resources::MEMORY_FAILURES.reads,
-    delivers: &[],
-};
-pub const NATIVE_FAILURES: Source = Source {
-    name: read_sources::native_failures::NATIVE_FAILURES.id,
-    reads: read_sources::native_failures::NATIVE_FAILURES.reads,
-    delivers: &[],
-};
+pub const RESOURCES: Source = read_sources::resources::RESOURCES.delivering(&[Capability::ResourceUsage]);
+pub const POOL_RESOURCES: Source = read_sources::resources::POOL_RESOURCES.delivering(&[]);
+pub const INSTANCE_RESOURCES: Source = read_sources::resources::INSTANCE_RESOURCES.delivering(&[]);
+pub const TEMPDB_METADATA_MEMORY: Source = read_sources::resources::TEMPDB_METADATA_MEMORY.delivering(&[]);
+pub const MEMORY_CLERKS: Source = read_sources::resources::MEMORY_CLERKS.delivering(&[]);
+pub const MEMORY_FAILURES: Source = read_sources::resources::MEMORY_FAILURES.delivering(&[]);
+pub const NATIVE_FAILURES: Source = read_sources::native_failures::NATIVE_FAILURES.delivering(&[]);
 /// Manual node-profile sources do not expand ordinary snapshot acquisition.
 pub const CPU_NODES: Source = Source {
     name: crate::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE,
     reads: culprit_model::key!("view.numa_nodes.source.cpu"),
     delivers: &[],
+    needs: rights::INSTANCE_STATE,
 };
 pub const MEMORY_NODES: Source = Source {
     name: crate::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE,
     reads: culprit_model::key!("view.numa_nodes.source.memory"),
     delivers: &[],
+    needs: rights::INSTANCE_STATE,
 };
 
-pub const SCHEDULERS: Source = Source {
-    name: read_sources::resources::SCHEDULERS.id,
-    reads: read_sources::resources::SCHEDULERS.reads,
-    delivers: &[],
-};
+pub const SCHEDULERS: Source = read_sources::resources::SCHEDULERS.delivering(&[]);
 /// Heaps' forwarded fetches, for the index advisor.
-pub const FORWARDED_FETCHES: Source = Source {
-    name: read_sources::catalog::FORWARDED_FETCHES.id,
-    reads: read_sources::catalog::FORWARDED_FETCHES.reads,
-    delivers: &[],
-};
+pub const FORWARDED_FETCHES: Source = read_sources::catalog::FORWARDED_FETCHES.delivering(&[]);
 /// Statements that differ only in their literals.
-pub const QUERY_FAMILIES: Source = Source {
-    name: read_sources::query_store::QUERY_FAMILIES.id,
-    reads: read_sources::query_store::QUERY_FAMILIES.reads,
-    delivers: &[],
-};
+pub const QUERY_FAMILIES: Source = read_sources::query_store::QUERY_FAMILIES.delivering(&[]);
 /// How much of the plan cache single-use plans take.
-pub const PLAN_CACHE_USE: Source = Source {
-    name: read_sources::query_store::PLAN_CACHE_USE.id,
-    reads: read_sources::query_store::PLAN_CACHE_USE.reads,
-    delivers: &[],
-};
+pub const PLAN_CACHE_USE: Source = read_sources::query_store::PLAN_CACHE_USE.delivering(&[]);
 /// Automatic tuning's recommendations and forced plans.
 pub use crate::workload_advice::capture::TUNING;
 /// Database, scoped and server settings.
-pub const SETTINGS: Source =
-    Source { name: read_sources::catalog::SETTINGS.id, reads: read_sources::catalog::SETTINGS.reads, delivers: &[] };
-pub const DATABASE_SETTINGS: Source = Source {
-    name: read_sources::catalog::DATABASE_SETTINGS.id,
-    reads: read_sources::catalog::DATABASE_SETTINGS.reads,
-    delivers: &[],
-};
-pub const SCOPED_SETTINGS: Source = Source {
-    name: read_sources::catalog::SCOPED_SETTINGS.id,
-    reads: read_sources::catalog::SCOPED_SETTINGS.reads,
-    delivers: &[],
-};
-pub const SERVER_SETTINGS: Source = Source {
-    name: read_sources::catalog::SERVER_SETTINGS.id,
-    reads: read_sources::catalog::SERVER_SETTINGS.reads,
-    delivers: &[],
-};
+pub const SETTINGS: Source = read_sources::catalog::SETTINGS.delivering(&[]);
+pub const DATABASE_SETTINGS: Source = read_sources::catalog::DATABASE_SETTINGS.delivering(&[]);
+pub const SCOPED_SETTINGS: Source = read_sources::catalog::SCOPED_SETTINGS.delivering(&[]);
+pub const SERVER_SETTINGS: Source = read_sources::catalog::SERVER_SETTINGS.delivering(&[]);
 pub const POOL_GOVERNANCE_SETTINGS: Source = Source {
     name: crate::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.pool_governance_settings"),
     delivers: &[],
+    needs: rights::AZURE_STATE,
 };
-pub const QUERY_STORE_SETTINGS: Source = Source {
-    name: read_sources::query_store::QUERY_STORE_SETTINGS.id,
-    reads: read_sources::query_store::QUERY_STORE_SETTINGS.reads,
-    delivers: &[],
-};
+pub const QUERY_STORE_SETTINGS: Source = read_sources::query_store::QUERY_STORE_SETTINGS.delivering(&[]);
 pub const PROCESSOR_TOPOLOGY: Source = Source {
     name: crate::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.processor_topology"),
     delivers: &[],
+    needs: rights::BOXED_STATE,
 };
-pub const COMPILATION_GATEWAYS: Source = Source {
-    name: read_sources::query_store::COMPILATION_GATEWAYS.id,
-    reads: read_sources::query_store::COMPILATION_GATEWAYS.reads,
-    delivers: &[],
-};
-pub const COMPILATION_QUEUE: Source = Source {
-    name: read_sources::query_store::COMPILATION_QUEUE.id,
-    reads: read_sources::query_store::COMPILATION_QUEUE.reads,
-    delivers: &[],
-};
+pub const COMPILATION_GATEWAYS: Source = read_sources::query_store::COMPILATION_GATEWAYS.delivering(&[]);
+pub const COMPILATION_QUEUE: Source = read_sources::query_store::COMPILATION_QUEUE.delivering(&[]);
 /// Performance counters: batches, compiles, page life.
-pub const PERFORMANCE_COUNTERS: Source = Source {
-    name: read_sources::resources::PERFORMANCE_COUNTERS.id,
-    reads: read_sources::resources::PERFORMANCE_COUNTERS.reads,
-    delivers: &[],
-};
+pub const PERFORMANCE_COUNTERS: Source = read_sources::resources::PERFORMANCE_COUNTERS.delivering(&[]);
 /// The last hour's resource use on Azure SQL Database, for the health signals.
-pub const RESOURCE_USE: Source = Source {
-    name: read_sources::resources::RESOURCE_USE.id,
-    reads: read_sources::resources::RESOURCE_USE.reads,
-    delivers: &[],
-};
+pub const RESOURCE_USE: Source = read_sources::resources::RESOURCE_USE.delivering(&[]);
 /// Queries waiting for a memory grant now.
-pub const PENDING_GRANTS: Source = Source {
-    name: read_sources::activity::PENDING_GRANTS.id,
-    reads: read_sources::activity::PENDING_GRANTS.reads,
-    delivers: &[],
-};
-pub const CURRENT_REQUEST_WORK: Source = Source {
-    name: read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id,
-    reads: read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.reads,
-    delivers: &[],
-};
+pub const PENDING_GRANTS: Source = read_sources::activity::PENDING_GRANTS.delivering(&[]);
+/// Who is connected and what runs. The live view asks for it, a scan doesn't.
+pub const fn sessions() -> Source {
+    read_sources::activity::SESSIONS.delivering(&[Capability::Sessions])
+}
+pub const CURRENT_REQUEST_WORK: Source = read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.delivering(&[]);
 pub const CURRENT_REQUEST_MEMORY: Source = Source {
     name: culprit_model::Source::CURRENT_REQUEST_MEMORY.name,
     reads: culprit_model::key!("provider.mssql.source.current_request_memory"),
     delivers: &[],
+    needs: rights::STATE,
 };
-pub const CACHE_ENTRY_MEMORY: Source = Source {
-    name: read_sources::query_store::CACHE_ENTRY_MEMORY.id,
-    reads: read_sources::query_store::CACHE_ENTRY_MEMORY.reads,
-    delivers: &[],
-};
-pub const PAGE_WAIT_TARGETS: Source = Source {
-    name: read_sources::activity::PAGE_WAIT_TARGETS.id,
-    reads: read_sources::activity::PAGE_WAIT_TARGETS.reads,
-    delivers: &[],
-};
-pub const TASK_SPACE: Source = Source {
-    name: read_sources::activity::TASK_SPACE.id,
-    reads: read_sources::activity::TASK_SPACE.reads,
-    delivers: &[],
-};
-pub const WORKER_QUEUE: Source = Source {
-    name: read_sources::activity::WORKER_QUEUE.id,
-    reads: read_sources::activity::WORKER_QUEUE.reads,
-    delivers: &[],
-};
-pub const VERSION_STORE: Source = Source {
-    name: read_sources::resources::VERSION_STORE.id,
-    reads: read_sources::resources::VERSION_STORE.reads,
-    delivers: &[],
-};
-pub const PERSISTENT_VERSION_STORE: Source = Source {
-    name: read_sources::resources::PERSISTENT_VERSION_STORE.id,
-    reads: read_sources::resources::PERSISTENT_VERSION_STORE.reads,
-    delivers: &[],
-};
+pub const CACHE_ENTRY_MEMORY: Source = read_sources::query_store::CACHE_ENTRY_MEMORY.delivering(&[]);
+pub const PAGE_WAIT_TARGETS: Source = read_sources::activity::PAGE_WAIT_TARGETS.delivering(&[]);
+pub const TASK_SPACE: Source = read_sources::activity::TASK_SPACE.delivering(&[]);
+pub const WORKER_QUEUE: Source = read_sources::activity::WORKER_QUEUE.delivering(&[]);
+pub const VERSION_STORE: Source = read_sources::resources::VERSION_STORE.delivering(&[]);
+pub const PERSISTENT_VERSION_STORE: Source = read_sources::resources::PERSISTENT_VERSION_STORE.delivering(&[]);
 
 /// Signal, thread pool and memory waits, for the health signals.
-pub const WAIT_TOTALS: Source = Source {
-    name: read_sources::activity::WAIT_TOTALS.id,
-    reads: read_sources::activity::WAIT_TOTALS.reads,
-    delivers: &[],
-};
+pub const WAIT_TOTALS: Source = read_sources::activity::WAIT_TOTALS.delivering(&[]);
 pub use crate::workload_advice::capture::FORCED_PLANS;
 pub use crate::workload_advice::capture::QUERY_HINTS;
 pub use crate::workload_advice::capture::TUNING_OPTIONS;
 pub use crate::workload_advice::capture::TUNING_RECOMMENDATIONS;
 /// Memory granted and used per cached query.
-pub const GRANTS: Source = Source {
-    name: read_sources::activity::STATEMENT_GRANTS.id,
-    reads: read_sources::activity::STATEMENT_GRANTS.reads,
-    delivers: &[],
-};
+pub const GRANTS: Source = read_sources::activity::STATEMENT_GRANTS.delivering(&[]);
 /// The oldest open transaction, and what it holds back.
-pub const OPEN_TRANSACTIONS: Source = Source {
-    name: read_sources::activity::OPEN_TRANSACTIONS.id,
-    reads: read_sources::activity::OPEN_TRANSACTIONS.reads,
-    delivers: &[],
-};
+pub const OPEN_TRANSACTIONS: Source = read_sources::activity::OPEN_TRANSACTIONS.delivering(&[]);
 
 /// CPU, reads and waits per query beyond time (Query Store's runtime statistics).
-pub const QUERY_COSTS: Source = Source {
-    name: read_sources::query_store::QUERY_COSTS.id,
-    reads: read_sources::query_store::QUERY_COSTS.reads,
-    delivers: &[],
-};
+pub const QUERY_COSTS: Source = read_sources::query_store::QUERY_COSTS.delivering(&[]);
 /// This database's compilation counts and timings for retained Query Store entries.
-pub const QUERY_COMPILATION: Source = Source {
-    name: read_sources::query_store::QUERY_COMPILATION.id,
-    reads: read_sources::query_store::QUERY_COMPILATION.reads,
-    delivers: &[],
-};
+pub const QUERY_COMPILATION: Source = read_sources::query_store::QUERY_COMPILATION.delivering(&[]);
 /// Row and page lock waits, latch waits and escalations per index.
 pub const INDEX_OPERATIONS: Source = Source {
     name: crate::catalog::capture::INDEX_OPERATIONS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.index_operations"),
     delivers: &[],
+    needs: rights::DATABASE_STATE,
 };
 
-pub const INDEX_CONTENTION: Source = Source {
-    name: read_sources::catalog::INDEX_CONTENTION.id,
-    reads: read_sources::catalog::INDEX_CONTENTION.reads,
-    delivers: &[],
-};
+pub const INDEX_CONTENTION: Source = read_sources::catalog::INDEX_CONTENTION.delivering(&[]);
 /// Foreign keys and CHECK constraints not trusted.
-pub const CONSTRAINTS: Source = Source {
-    name: read_sources::catalog::CONSTRAINTS.id,
-    reads: read_sources::catalog::CONSTRAINTS.reads,
-    delivers: &[],
-};
-pub const CHECK_CONSTRAINTS: Source = Source {
-    name: read_sources::catalog::CHECK_CONSTRAINTS.id,
-    reads: read_sources::catalog::CHECK_CONSTRAINTS.reads,
-    delivers: &[],
-};
+pub const CONSTRAINTS: Source = read_sources::catalog::CONSTRAINTS.delivering(&[]);
+pub const CHECK_CONSTRAINTS: Source = read_sources::catalog::CHECK_CONSTRAINTS.delivering(&[]);
 /// sys.dm_io_virtual_file_stats: read and write latency per file.
-pub const FILE_LATENCY: Source = Source {
-    name: read_sources::resources::FILE_LATENCY.id,
-    reads: read_sources::resources::FILE_LATENCY.reads,
-    delivers: &[],
-};
+pub const FILE_LATENCY: Source = read_sources::resources::FILE_LATENCY.delivering(&[]);
 /// Logins and connection resets, for connection churn.
-pub const LOGINS: Source =
-    Source { name: read_sources::resources::LOGINS.id, reads: read_sources::resources::LOGINS.reads, delivers: &[] };
-pub const REPLICATION: Source = Source {
-    name: read_sources::replication::REPLICATION.id,
-    reads: read_sources::replication::REPLICATION.reads,
-    delivers: &[],
-};
-pub const AVAILABILITY_GROUP_STATE: Source = Source {
-    name: read_sources::replication::AVAILABILITY_GROUP_STATE.id,
-    reads: read_sources::replication::AVAILABILITY_GROUP_STATE.reads,
-    delivers: &[],
-};
-pub const GEO_REPLICATION_LINKS: Source = Source {
-    name: read_sources::replication::GEO_REPLICATION_LINKS.id,
-    reads: read_sources::replication::GEO_REPLICATION_LINKS.reads,
-    delivers: &[],
-};
+pub const LOGINS: Source = read_sources::resources::LOGINS.delivering(&[]);
+pub const REPLICATION: Source = read_sources::replication::REPLICATION.delivering(&[]);
+pub const AVAILABILITY_GROUP_STATE: Source = read_sources::replication::AVAILABILITY_GROUP_STATE.delivering(&[]);
+pub const GEO_REPLICATION_LINKS: Source = read_sources::replication::GEO_REPLICATION_LINKS.delivering(&[]);
 
 pub const SCHEMA: &[Source] = &[TABLES, INDEXES, COLUMNS, FOREIGN_KEYS, STATISTICS, CONSTRAINTS, MISSING_INDEXES];
 
@@ -576,11 +327,13 @@ pub const CPU_POOLS: Source = Source {
     name: crate::resources::processor::MSSQL_CPU_POOLS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.cpu_pools"),
     delivers: &[],
+    needs: rights::BOXED_STATE,
 };
 pub const CPU_HISTORY: Source = Source {
     name: crate::resources::processor::MSSQL_CPU_HISTORY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.cpu_history"),
     delivers: &[],
+    needs: rights::BOXED_STATE,
 };
 
 /// The availability and geo-replication reports carry independent coverage.

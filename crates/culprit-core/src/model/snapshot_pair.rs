@@ -250,6 +250,7 @@ impl TryFrom<SnapshotDraft> for Snapshot {
                 scan_request: request.scan_request,
                 notes: draft.notes,
                 sources: draft.sources,
+                closed: draft.closed,
             },
             culprit_model::Coverage::default(),
         )?;
@@ -303,6 +304,7 @@ impl Snapshot {
             evictions_before: base.evictions_before,
             sizes_before: base.sizes_before,
             sources: base.sources,
+            closed: base.closed,
         })
     }
 }

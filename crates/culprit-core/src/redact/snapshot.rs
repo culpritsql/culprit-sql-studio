@@ -92,6 +92,9 @@ impl<'a> SnapshotShare<'a> {
         for source in &mut shared.sources {
             self.labels.outcome(source);
         }
+        for closed in shared.closed.iter_mut().flat_map(|closed| &mut closed.sources) {
+            self.labels.reason(&mut closed.reads);
+        }
     }
 }
 

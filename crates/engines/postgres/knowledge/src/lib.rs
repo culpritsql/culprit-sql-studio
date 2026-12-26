@@ -77,7 +77,7 @@ pub mod xid_age;
 use culprit_model::Source;
 
 macro_rules! reads {
-    ($($kind:ident => ($name:expr, $description:expr, $capabilities:expr)),+ $(,)?) => {
+    ($($kind:ident => ($name:expr, $description:expr, $capabilities:expr, $needs:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
         #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
         #[serde(rename_all = "kebab-case")]
@@ -88,7 +88,7 @@ macro_rules! reads {
 
             pub const fn source(self) -> Source {
                 match self {
-                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
+                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities, needs: $needs }),+
                 }
             }
         }
@@ -98,18 +98,18 @@ macro_rules! reads {
 use culprit_model::catalog_key;
 
 reads! {
-    HeapStorage => (culprit_model::coverage::sources::TABLE_STORAGE, catalog_key!("provider.postgres.source.table_storage"), &[]),
-    Freeze => ("multixacts", catalog_key!("provider.postgres.source.multixacts"), &[]),
-    Wal => (culprit_model::coverage::sources::FILE_LATENCY, catalog_key!("provider.postgres.source.file_latency"), &[]),
-    Checkpoints => ("checkpoints", catalog_key!("provider.postgres.source.checkpoints"), &[]),
-    Archiver => ("archiver", catalog_key!("provider.postgres.source.archiver"), &[]),
-    Replication => (culprit_model::coverage::sources::REPLICATION, catalog_key!("provider.postgres.source.replication"), &[]),
-    Autovacuum => (culprit_model::coverage::sources::OPEN_TRANSACTIONS, catalog_key!("provider.postgres.source.open_transactions"), &[]),
-    CronJobs => ("pg-cron-jobs", catalog_key!("provider.postgres.source.jobs"), &[]),
-    ContinuousAggregates => (timescale::jobs::CONTINUOUS_AGGREGATES.name, timescale::jobs::CONTINUOUS_AGGREGATES.reads, &[]),
-    Hypertables => ("timescale-hypertables", catalog_key!("provider.postgres.source.hypertables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics, culprit_model::Capability::IndexUsage]),
-    Chunks => ("timescale-chunks", catalog_key!("provider.postgres.source.chunks"), &[]),
-    HypertableIndexes => ("timescale-indexes", catalog_key!("provider.postgres.source.hypertable_indexes"), &[]),
+    HeapStorage => (culprit_model::coverage::sources::TABLE_STORAGE, catalog_key!("provider.postgres.source.table_storage"), &[], family::rights::OPEN),
+    Freeze => ("multixacts", catalog_key!("provider.postgres.source.multixacts"), &[], family::rights::OPEN),
+    Wal => (culprit_model::coverage::sources::FILE_LATENCY, catalog_key!("provider.postgres.source.file_latency"), &[], family::rights::OPEN),
+    Checkpoints => ("checkpoints", catalog_key!("provider.postgres.source.checkpoints"), &[], family::rights::OPEN),
+    Archiver => ("archiver", catalog_key!("provider.postgres.source.archiver"), &[], family::rights::OPEN),
+    Replication => (culprit_model::coverage::sources::REPLICATION, catalog_key!("provider.postgres.source.replication"), &[], family::rights::ALL_STATS),
+    Autovacuum => (culprit_model::coverage::sources::OPEN_TRANSACTIONS, catalog_key!("provider.postgres.source.open_transactions"), &[], family::rights::ALL_STATS),
+    CronJobs => ("pg-cron-jobs", catalog_key!("provider.postgres.source.jobs"), &[], family::rights::OPEN),
+    ContinuousAggregates => (timescale::jobs::CONTINUOUS_AGGREGATES.name, timescale::jobs::CONTINUOUS_AGGREGATES.reads, &[], timescale::jobs::CONTINUOUS_AGGREGATES.needs),
+    Hypertables => ("timescale-hypertables", catalog_key!("provider.postgres.source.hypertables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics, culprit_model::Capability::IndexUsage], family::rights::OPEN),
+    Chunks => ("timescale-chunks", catalog_key!("provider.postgres.source.chunks"), &[], family::rights::OPEN),
+    HypertableIndexes => ("timescale-indexes", catalog_key!("provider.postgres.source.hypertable_indexes"), &[], family::rights::OPEN),
 }
 
 pub fn sources() -> impl Iterator<Item = Source> {

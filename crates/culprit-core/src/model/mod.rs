@@ -202,6 +202,9 @@ mod telemetry_model {
                 // recorded: nothing is concluded from it, neither a problem nor a clean result.
                 #[serde(default, skip_serializing_if = "Vec::is_empty")]
                 pub sources: Vec<culprit_model::coverage::SourceOutcome>,
+                // What the login may not read, once for each right that it lacks.
+                #[serde(default, skip_serializing_if = "Vec::is_empty")]
+                pub closed: Vec<culprit_model::coverage::ClosedSources>,
                 // Endpoint identity captured with the scan, never borrowed from today's connection.
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 pub identity: Option<culprit_model::identity::DatabaseIdentity>,
@@ -270,6 +273,9 @@ mod telemetry_model {
             }
             for source in &mut self.sources {
                 source.refresh_language();
+            }
+            for closed in &mut self.closed {
+                closed.refresh_language();
             }
         }
 

@@ -88,10 +88,12 @@ impl Workloads {
         Ok(context.identity(host, port))
     }
 
-    pub fn into_readings(self) -> crate::scan::PopulationWorkloads {
+    /// `platforms` say which server the reads come from.
+    pub fn into_readings(self, platforms: &'static [&'static str]) -> crate::scan::PopulationWorkloads {
+        let populations = self.populations.into_iter();
         crate::scan::PopulationWorkloads {
-            requested: self.requested.into_read(),
-            populations: self.populations.into_iter().map(|(selector, part)| (selector, part.into_read())).collect(),
+            requested: self.requested.into_read(platforms),
+            populations: populations.map(|(selector, part)| (selector, part.into_read(platforms))).collect(),
             catalog: self.catalog,
         }
     }
@@ -144,9 +146,11 @@ impl WorkloadPart {
             .collect()
     }
 
-    fn into_read(self) -> crate::scan::WorkloadRead {
-        crate::scan::WorkloadRead { workload: self.workload, waits: self.waits, coverage: self.outcome }
+    fn into_read(self, platforms: &'static [&'static str]) -> crate::scan::WorkloadRead {
+        let coverage = self.outcome.on_platforms(platforms);
+        crate::scan::WorkloadRead { workload: self.workload, waits: self.waits, coverage }
     }
+
     pub(super) fn finish_window(
         &mut self,
         window: &window_sql::FrozenWindow,

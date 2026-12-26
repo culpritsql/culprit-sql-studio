@@ -286,12 +286,12 @@ fn what_a_login_can_read() {
     let (_, missing) = crate::probe::expected_capabilities(&probe());
     assert_eq!(
         reasons(&missing),
-        "IntervalHistory: This login cannot read Query Store views. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-TableStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-IndexUsage: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-MissingIndexes: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-WaitStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-Sessions: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+        "IntervalHistory: Reading Query Store in full needs VIEW DATABASE PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+TableStats: Reading table statistics in full needs VIEW DATABASE PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+IndexUsage: Reading index usage counters in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+MissingIndexes: Reading missing-index requests in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+WaitStats: Reading wait statistics in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+Sessions: Reading the connected sessions and what they run in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
 EstimatedPlans: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader];"
     );
     let off = Probe {
@@ -359,16 +359,27 @@ IntervalHistory: Query Store is off on this database, so workload history is lim
     assert_eq!(unparsed_plans(3).render(), "3 Query Store plans could not be parsed");
     assert_eq!(unparsed_plans(1).render(), "1 Query Store plan could not be parsed");
     let mut c = Coverage::default();
-    plan_cache_unreadable(&mut c, &probe());
+    server_state_unreadable(&mut c, &probe());
+    let read = c.outcomes().len();
+    let closed = c.on_platforms(&["SQL Server 2022+"]).closed();
+    let words: Vec<_> = closed.iter().map(|closed| closed.message().render()).collect();
+    assert_eq!(closed.iter().map(|closed| closed.sources.len()).sum::<usize>(), read);
+    let [server, database] = &words[..] else { panic!("one sentence for each right: {words:?}") };
+    assert!(server.starts_with("This login lacks VIEW SERVER PERFORMANCE STATE. Without it, these can't be read"));
+    assert!(database.starts_with("This login lacks VIEW DATABASE PERFORMANCE STATE. Without it, these can't be read"));
+
+    let mut c = Coverage::default();
+    not_asked(&mut c, &probe(), &culprit_mssql_knowledge::sources::PLAN_CACHE);
     index_usage_unreadable(&mut c, &probe());
     server_state_unreadable(&mut c, &probe());
-    assert_eq!(c.outcomes()[0].reason_text(), Some("This login cannot read plan cache statistics."));
+    let reason = "Reading plan cache statistics in full needs VIEW SERVER PERFORMANCE STATE (SQL Server 2022+)";
+    assert!(c.outcomes()[0].reason_text().unwrap().starts_with(reason), "this part doesn't know its server");
     assert_eq!(
-        reasons(&c.finish().1),
-        "PlanCache: This login cannot read plan cache statistics. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-IndexUsage: Index usage counters are not readable with this login, so unused-index checks are off. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-MissingIndexes: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
-WaitStats: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];"
+        reasons(&c.on_platforms(&["SQL Server 2022+"]).finish().1),
+        "PlanCache: Reading plan cache statistics in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+IndexUsage: Reading index usage counters in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+MissingIndexes: Reading missing-index requests in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];
+WaitStats: Reading wait statistics in full needs VIEW SERVER PERFORMANCE STATE, which this login lacks. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];"
     );
     assert_eq!(
         crate::workload::waits_grant(),

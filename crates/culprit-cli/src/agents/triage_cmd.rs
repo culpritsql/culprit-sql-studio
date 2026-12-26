@@ -305,6 +305,7 @@ fn load_or_empty_snapshot(
         evictions_before: None,
         sizes_before: None,
         sources: Vec::new(),
+        closed: Vec::new(),
         identity: None,
     })
 }

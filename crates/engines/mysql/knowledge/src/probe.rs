@@ -7,8 +7,9 @@ use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
 use crate::{
     catalog::RESOLVE_SCHEMA,
-    reads::{Flavor, NativeEvidenceRow, ScanRow},
+    reads::{Flavor, NativeEvidenceRow, ScanRow, capture::recipes::rights},
 };
+use culprit_model::error::DeclaredRight;
 
 /// Single-row server identity, clock, and logging configuration probe. Bind the requested database name.
 pub fn probe_sql() -> String {
@@ -88,6 +89,15 @@ impl TableLogging {
 pub(crate) enum GrantSource {
     PerformanceSchema,
     SlowLog,
+}
+
+impl GrantSource {
+    pub(crate) fn needs(&self) -> &'static [DeclaredRight] {
+        match self {
+            Self::PerformanceSchema => rights::INSTRUMENTS,
+            Self::SlowLog => rights::SLOW_LOG,
+        }
+    }
 }
 
 impl Probe {

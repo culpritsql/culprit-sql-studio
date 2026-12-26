@@ -934,6 +934,10 @@ impl Out {
             );
             self.line(format_args!("\n{}", self.paint(DIM, &coverage)));
         }
+        for closed in &report.snapshot.closed {
+            self.line("");
+            self.line(format_args!("{} {}", self.paint(YELLOW, "!"), closed.message().render()));
+        }
         if !report.locked.is_empty() {
             self.line("");
             let names: Vec<String> = report.locked.iter().map(|l| l.check.title.clone()).collect();
@@ -1129,6 +1133,9 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
     }
     if let Some(more) = unlisted_findings(&report.assessments) {
         out.push_str(&format!("\n{more}\n"));
+    }
+    for closed in &report.snapshot.closed {
+        out.push_str(&format!("\n{}\n", closed.message().render()));
     }
     out.push_str(&culprit_workspace::presentation::native::scan_markdown(&report.sections));
     for section in ReportSections::prepared(&report.sections).iter() {

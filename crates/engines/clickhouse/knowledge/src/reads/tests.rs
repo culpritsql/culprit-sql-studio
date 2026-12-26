@@ -194,11 +194,24 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
     assert_eq!(RecordedExecution::READ.target, Target::RecordedRequest);
 }
 
+fn right_to_read(statements: &[&str]) -> String {
+    let words = statements
+        .iter()
+        .flat_map(|sql| sql.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter))));
+    // A column can follow its table.
+    let tables: BTreeSet<_> = words.filter_map(|word| word.strip_prefix("system.")?.split('.').next()).collect();
+    format!("SELECT ON system.{}", tables.into_iter().collect::<Vec<_>>().join(" + "))
+}
+
 #[test]
-fn a_recipe_names_the_tables_that_its_statements_read() {
+fn a_source_and_a_recipe_name_the_tables_that_their_statements_read() {
+    for read in READS.iter().chain([&Activity::READ]) {
+        let [right] = read.source.needs else { panic!("{} names {:?}", read.source.name, read.source.needs) };
+        assert_eq!(right.right, right_to_read(read.statements), "{}", read.source.name);
+    }
     for recipe in recipes() {
         let [right] = recipe.rights else { panic!("{} names {:?}", recipe.id, recipe.rights) };
-        assert_eq!(right.right, recipes::rights::to_read(&recipe.templates().collect::<Vec<_>>()), "{}", recipe.id);
+        assert_eq!(right.right, right_to_read(&recipe.templates().collect::<Vec<_>>()), "{}", recipe.id);
     }
 }
 

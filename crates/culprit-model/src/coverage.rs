@@ -6,10 +6,14 @@ use ts_rs::TS;
 
 use crate::{
     Capability, Error, ErrorCode, LocalizedText, MissingCapability, ServerInfo, UtcInstant,
-    error::{RefusedAnswer, SourceRefusal},
+    error::{DeclaredRight, RefusedAnswer, SourceRefusal},
     error_detail::CollectionStop,
     ids::SourceId,
 };
+
+mod closed;
+pub use closed::{ClosedSource, ClosedSources};
+use closed::{Refused, RefusedRight};
 
 pub const CATALOG_SOURCE: &str = "catalog";
 
@@ -156,6 +160,8 @@ pub struct Source {
     pub reads: crate::i18n::CatalogKey<'static>,
     /// What the checks get from it: the capabilities a failure locks. Empty for a source that only adds detail.
     pub delivers: &'static [Capability],
+    /// What a login needs to read it, so that a refusal can name it. Empty if every login may read it.
+    pub needs: &'static [DeclaredRight],
 }
 
 impl Source {
@@ -164,29 +170,42 @@ impl Source {
         name: "query log",
         reads: crate::catalog_key!("engine.query_log.source.reads"),
         delivers: &[Capability::QueryLog],
+        needs: &[],
     };
     pub const SHARED_RESOURCE_DETAILS: Self = Self {
         name: "shared-resource-details",
         reads: crate::catalog_key!("provider.shared_resources.details"),
         delivers: &[],
+        needs: &[],
     };
     pub const CURRENT_REQUEST_MEMORY: Self = Self {
         name: "current request memory",
         reads: crate::catalog_key!("provider.request_memory.details"),
         delivers: &[],
+        needs: &[],
     };
     pub fn description(&self) -> String {
         crate::i18n::t(self.reads, &[])
+    }
+
+    fn reads_message(&self) -> crate::i18n::Message {
+        crate::i18n::Message::catalog(self.reads, &[])
+    }
+
+    /// What this login lacks to read it, on a server that the declarations call by one of these names.
+    pub fn closed_message(&self, platforms: &[&str]) -> crate::i18n::Message {
+        Refused { source: *self, right: RefusedRight::Declared(self.needs) }.reason(platforms)
     }
 }
 
 impl Serialize for Source {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut source = serializer.serialize_struct("Source", 3)?;
+        let mut source = serializer.serialize_struct("Source", 4)?;
         source.serialize_field("name", self.name)?;
         source.serialize_field("reads", &self.description())?;
         source.serialize_field("delivers", self.delivers)?;
+        source.serialize_field("needs", &self.needs.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         source.end()
     }
 }
@@ -238,9 +257,23 @@ pub struct Coverage {
     missing: Vec<MissingCapability>,
     notes: Vec<CollectorNote>,
     sources: Vec<SourceOutcome>,
+    refused: Vec<Refused>,
+    /// What the declarations of the rights call this server.
+    platforms: &'static [&'static str],
 }
 
 impl Coverage {
+    /// A right can have another name on each platform. With this, a refusal names only the one of this server.
+    pub fn on_platforms(mut self, platforms: &'static [&'static str]) -> Self {
+        self.platforms = platforms;
+        self
+    }
+
+    /// What this login couldn't read for want of a right: one entry for each right.
+    pub fn closed(&self) -> Vec<ClosedSources> {
+        closed::grouped(&self.refused, self.platforms)
+    }
+
     /// A requested profile with no native implementation is unavailable, never healthy absence or a failed scan.
     pub fn shared_resource_details_unavailable_in(&mut self, engine_label: &str) {
         self.source_failed(
@@ -307,6 +340,16 @@ impl Coverage {
         self.recorded(source, SourceState::Partial, reason);
     }
 
+    /// The source delivered useful data, and this error kept the rest of it. `needs` is what a login needs for that rest.
+    pub fn partly_failed(&mut self, source: &Source, error: &Error, needs: &'static [DeclaredRight]) {
+        match RefusedRight::of(needs, error) {
+            Some(right) if right.has_a_name() => {
+                self.source_closed(source, SourceState::Partial, right);
+            }
+            _ => self.partial(source, error.message_source()),
+        }
+    }
+
     /// The engine or configuration does not have this source. This is different from an unreadable source.
     pub fn not_applicable(&mut self, source: &Source, reason: impl Into<crate::i18n::Message>) {
         let reason = reason.into();
@@ -323,11 +366,34 @@ impl Coverage {
 
     /// Source outcomes, including successful reads. `finish` retains its original public tuple contract.
     pub fn outcomes(&self) -> Vec<SourceOutcome> {
-        self.sources.clone()
+        let mut outcomes = self.sources.clone();
+        self.name_the_rights(outcomes.iter_mut().filter_map(|outcome| outcome.reason.as_mut()));
+        outcomes
+    }
+
+    /// A part of a scan doesn't know its server, so it named the right with all its names.
+    fn name_the_rights<'a>(&self, reasons: impl Iterator<Item = &'a mut LocalizedText>) {
+        let named: Vec<_> =
+            self.refused.iter().map(|refused| (refused.reason(&[]), refused.reason(self.platforms))).collect();
+        for reason in reasons {
+            for (said, then) in named.iter().filter(|(said, then)| said != then) {
+                let known = reason.message();
+                if let Some(now) = known.clone().saying_instead(said, Some(then)).filter(|now| *now != known) {
+                    *reason = now.into();
+                }
+            }
+        }
     }
 
     /// Attach a later collector's evidence and capability changes without losing the main collector's account.
-    pub fn apply_to(self, server: &mut ServerInfo, notes: &mut Vec<CollectorNote>, sources: &mut Vec<SourceOutcome>) {
+    pub fn apply_to(
+        self,
+        server: &mut ServerInfo,
+        notes: &mut Vec<CollectorNote>,
+        sources: &mut Vec<SourceOutcome>,
+        closed: &mut Vec<ClosedSources>,
+    ) {
+        closed::merge(closed, self.closed());
         let (have, missing, added_notes, outcomes) = self.into_parts();
         for outcome in outcomes {
             merge_outcome(sources, outcome);
@@ -473,6 +539,10 @@ impl Coverage {
 
     /// Preserve a permission repair as structured SQL throughout the source failure path.
     pub fn source_failed_with_action(&mut self, source: &Source, error: &Error, action: Option<crate::AdviceSql>) {
+        if let Some(right) = RefusedRight::of(source.needs, error) {
+            let reason = self.source_closed(source, SourceState::Unavailable, right);
+            return self.lost_with(source, reason, error.hint_source(), action);
+        }
         let message = error.message_source();
         let message = match error.refused_answer().map(RefusedAnswer::message) {
             // It says more than the stop, which is the same for every column.
@@ -483,26 +553,44 @@ impl Coverage {
         };
         self.recorded(source, SourceState::Unavailable, message.clone());
         self.note(source.name, message.clone());
-        let reason = if error.code == ErrorCode::PermissionDenied {
-            crate::message!(
-                "model.source.no_permission_to_read",
-                reads = crate::i18n::Message::catalog(source.reads, &[])
-            )
-        } else {
-            crate::message!(
-                "model.source.reading_failed",
-                reads = crate::i18n::Message::catalog(source.reads, &[]),
-                error = message
-            )
-        };
+        let reason = crate::message!("model.source.reading_failed", reads = source.reads_message(), error = message);
+        self.lost_with(source, reason, error.hint_source(), None);
+    }
+
+    /// The login may not see this part of a source, while the rest of it was read. The source keeps its state.
+    pub fn part_closed(&mut self, part: &Source, action: Option<crate::AdviceSql>) {
+        let reason = self.refuse(part, RefusedRight::Declared(part.needs));
+        self.lost_with(part, reason, None, action);
+    }
+
+    /// The login may not read it. That is said once for each right, so there is no note about this source alone.
+    fn source_closed(&mut self, source: &Source, state: SourceState, right: RefusedRight) -> crate::i18n::Message {
+        let reason = self.refuse(source, right);
+        self.recorded(source, state, reason.clone());
+        reason
+    }
+
+    fn refuse(&mut self, source: &Source, right: RefusedRight) -> crate::i18n::Message {
+        let refused = Refused { source: *source, right };
+        let reason = refused.reason(&[]);
+        self.refused.push(refused);
+        reason
+    }
+
+    fn lost_with(
+        &mut self,
+        source: &Source,
+        reason: crate::i18n::Message,
+        hint: Option<crate::i18n::Message>,
+        action: Option<crate::AdviceSql>,
+    ) {
         for capability in source.delivers {
-            let mut missing = MissingCapability::new(*capability, reason.clone());
-            if let Some(grant) = action.as_ref().filter(|_| error.code == ErrorCode::PermissionDenied) {
-                missing = missing.with_action(grant.clone(), None);
-            } else if let Some(hint) = error.hint_source() {
-                missing = missing.with_fix(hint);
-            }
-            self.lost_capability(missing);
+            let missing = MissingCapability::new(*capability, reason.clone());
+            self.lost_capability(match (&action, &hint) {
+                (Some(grant), _) => missing.with_action(grant.clone(), None),
+                (None, Some(hint)) => missing.with_fix(hint.clone()),
+                (None, None) => missing,
+            });
         }
     }
 
@@ -525,6 +613,10 @@ impl Coverage {
             self.missing_capability(m);
         }
         self.notes.extend(other.notes);
+        self.refused.extend(other.refused);
+        if self.platforms.is_empty() {
+            self.platforms = other.platforms;
+        }
     }
 
     pub fn has(&self, capability: Capability) -> bool {
@@ -540,9 +632,12 @@ impl Coverage {
 
     /// The complete snapshot projection, including the outcome of every recorded source.
     pub fn into_parts(mut self) -> (Vec<Capability>, Vec<MissingCapability>, Vec<CollectorNote>, Vec<SourceOutcome>) {
-        self.missing.retain(|m| !self.have.contains(&m.capability));
+        let sources = self.outcomes();
+        let mut missing = std::mem::take(&mut self.missing);
+        missing.retain(|m| !self.have.contains(&m.capability));
+        self.name_the_rights(missing.iter_mut().map(|missing| &mut missing.reason));
         self.have.sort();
-        (self.have, self.missing, self.notes, self.sources)
+        (self.have, missing, self.notes, sources)
     }
 }
 
@@ -931,6 +1026,23 @@ impl MissingRight {
             [] => Self::NotKnown,
             rights => Self::Named { rights: rights.iter().map(ToString::to_string).collect() },
         }
+    }
+
+    /// What the right is called on a server with these names. All its names if nobody said which server it is, or if the
+    /// declaration has none for this one.
+    fn here(rights: &[DeclaredRight], platforms: &[&str]) -> Self {
+        let named_for = |platform: &&str| rights.iter().find(|declared| declared.on.contains(platform));
+        match platforms.iter().find_map(named_for) {
+            Some(here) => Self::named(&[here.right]),
+            None => Self::named(rights),
+        }
+    }
+
+    /// One of them is enough. `None` if the right isn't known.
+    pub fn names(&self) -> Option<crate::i18n::Message> {
+        let Self::Named { rights } = self else { return None };
+        let rights: Vec<_> = rights.iter().map(crate::i18n::Message::from).collect();
+        Some(crate::i18n::Message::joined_list(&rights, crate::catalog_key!("common.list.pair_or")))
     }
 
     /// `None` if the right isn't known. Whoever shows the source has words for that.
@@ -1801,7 +1913,7 @@ mod tests {
     }
 
     const PRIMARY: Source =
-        Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats] };
+        Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats], needs: &[] };
     const SECONDARY: Source = Source { name: "Custom_stats", ..PRIMARY };
 
     #[test]

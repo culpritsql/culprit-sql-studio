@@ -118,6 +118,7 @@ impl CatalogContext {
             &mut snapshot.server,
             &mut snapshot.notes,
             &mut snapshot.sources,
+            &mut snapshot.closed,
         );
         install_rows(snapshot, self.rows);
         self.provenance

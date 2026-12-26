@@ -521,6 +521,11 @@ pub fn scan(report: &Published<'_>) -> Result<Value> {
     });
     record = Value::Object(keep(record, FIELDS));
     record["headline"] = json!(report.summary.headline);
+    // What is missing from the scan belongs to its head: without it an empty list reads like good news.
+    let closed: Vec<_> = snapshot.closed.iter().map(|closed| closed.message().render()).collect();
+    if !closed.is_empty() {
+        record["closed"] = json!(closed);
+    }
     Ok(record)
 }
 

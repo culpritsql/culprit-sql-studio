@@ -59,7 +59,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
         assert_eq!(probe.capabilities.deployment, crate::platform::Deployment::Boxed);
         let (_, expected_missing) = crate::probe::reads::expected_capabilities(&probe);
         let mut coverage = Coverage::default();
-        crate::scan::coverage::plan_cache_unreadable(&mut coverage, &probe);
+        crate::scan::coverage::not_asked(&mut coverage, &probe, &sources::PLAN_CACHE);
         crate::scan::coverage::index_usage_unreadable(&mut coverage, &probe);
         crate::scan::coverage::server_state_unreadable(&mut coverage, &probe);
         let (_, scan_missing, _) = coverage.finish();

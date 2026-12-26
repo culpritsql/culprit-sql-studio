@@ -86,9 +86,9 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
         name: SOURCE,
         reads: culprit_model::catalog_key!("provider.mssql.source.suspect_pages"),
         delivers: &[],
+        needs: crate::rights::SUSPECT_PAGES,
     },
     query: QUERY,
-    rights: crate::rights::SUSPECT_PAGES,
     scan: ScanPolicy::Always,
     available,
     recipe: CaptureRecipe {

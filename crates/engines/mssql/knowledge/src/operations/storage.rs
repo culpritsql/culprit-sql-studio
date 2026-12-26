@@ -152,11 +152,13 @@ pub const LOG_CAPACITY: Source = Source {
     name: crate::pressure_checks::allocation::LOG_CAPACITY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.log_capacity"),
     delivers: &[],
+    needs: crate::rights::STATE,
 };
 pub const FILE_CAPACITY: Source = Source {
     name: crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.file_capacity"),
     delivers: &[],
+    needs: crate::rights::OPEN,
 };
 
 /// One query family after its connection has settled. Failures still own their source coverage.

@@ -767,7 +767,7 @@ pub const DECLARED: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: super::SUSPECT_EDITIONS,
         sources: &[suspect_pages::READ.source.name],
-        rights: suspect_pages::READ.rights,
+        rights: suspect_pages::READ.source.needs,
         limit: CaptureLimit::Inclusive(limits::suspect_pages),
         uses: Uses::UNMEASURED,
         builtin_safety: false,

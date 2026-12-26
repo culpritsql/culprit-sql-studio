@@ -139,32 +139,13 @@ pub const TUNING: Source = Source {
     name: crate::workload_advice::tuning::SOURCE,
     reads: culprit_model::key!("provider.mssql.source.tuning"),
     delivers: &[],
+    needs: crate::rights::DATABASE_STATE,
 };
 
-pub const TUNING_OPTIONS: Source = Source {
-    name: crate::read_sources::query_store::TUNING_OPTIONS.id,
-    reads: crate::read_sources::query_store::TUNING_OPTIONS.reads,
-    delivers: &[],
-};
-
-pub const TUNING_RECOMMENDATIONS: Source = Source {
-    name: crate::read_sources::query_store::TUNING_RECOMMENDATIONS.id,
-    reads: crate::read_sources::query_store::TUNING_RECOMMENDATIONS.reads,
-    delivers: &[],
-};
-
-pub const FORCED_PLANS: Source = Source {
-    name: crate::read_sources::query_store::FORCED_PLANS.id,
-    reads: crate::read_sources::query_store::FORCED_PLANS.reads,
-    delivers: &[],
-};
-
-pub const QUERY_HINTS: Source = Source {
-    name: crate::read_sources::query_store::QUERY_HINTS.id,
-    reads: crate::read_sources::query_store::QUERY_HINTS.reads,
-    delivers: &[],
-};
-
+pub const TUNING_OPTIONS: Source = crate::read_sources::query_store::TUNING_OPTIONS.delivering(&[]);
+pub const TUNING_RECOMMENDATIONS: Source = crate::read_sources::query_store::TUNING_RECOMMENDATIONS.delivering(&[]);
+pub const FORCED_PLANS: Source = crate::read_sources::query_store::FORCED_PLANS.delivering(&[]);
+pub const QUERY_HINTS: Source = crate::read_sources::query_store::QUERY_HINTS.delivering(&[]);
 #[cfg(test)]
 mod tests {
     use super::*;

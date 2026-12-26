@@ -161,6 +161,7 @@ pub async fn observe(
             scan_request: None,
             notes: Vec::new(),
             sources: Vec::new(),
+            closed: Vec::new(),
         },
         coverage,
     )?;

@@ -127,7 +127,7 @@ pub fn limited_population_fields(shared: &SnapshotBaseFields) -> SnapshotBaseFie
         .collect();
     let mut coverage = Coverage::default();
     coverage.source_failed(&crate::query_store::QUERY_STORE, &CollectionStop::ByteLimit.error());
-    coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources);
+    coverage.apply_to(&mut fields.server, &mut fields.notes, &mut fields.sources, &mut fields.closed);
     fields
 }
 
@@ -220,6 +220,7 @@ pub fn database_fields(
         scan_request: None,
         notes: Vec::new(),
         sources: Vec::new(),
+        closed: Vec::new(),
     }
 }
 

@@ -9,14 +9,15 @@ use super::{
 };
 use crate::probe::{GrantSource, Probe};
 use crate::reads::{
+    Flavor,
     capture::recipes::rights::INSTRUMENTS,
     session::{QueryRead, Scope, SessionHost},
     sources,
 };
 use crate::scan::{MysqlAcquisition, pressure::date_metadata_locks, statement_outcomes::StatementOutcomeRead};
 use culprit_model::{
-    Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceFailure,
-    SourceState, UtcInstant,
+    Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, Source,
+    SourceFailure, SourceState, UtcInstant,
     catalog::Setting,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
 };
@@ -201,11 +202,6 @@ async fn acquire_with_event_validation(
         culprit_model::waits::NamedWait::split(waits_out.into_iter().map(Into::into))
     };
 
-    let sources = coverage.outcomes();
-    let (have, missing, notes) = coverage.finish();
-    server.capabilities = have;
-    server.missing = missing;
-
     let identity = DatabaseIdentity::server(crate::ID, &server.database, host.target().host, host.target().port, None);
     let mut base = SnapshotBaseFields {
         id: probe.now.replace(['-', ':'], ""),
@@ -234,9 +230,11 @@ async fn acquire_with_event_validation(
         evictions_before: None,
         sizes_before: None,
         scan_request: Some(options.summary()),
-        notes,
-        sources,
+        notes: Vec::new(),
+        sources: Vec::new(),
+        closed: Vec::new(),
     };
+    record_coverage(&mut base, coverage);
     let readings =
         crate::reads::acquire::signals::collect(&mut reader, &probe, &mut base, workload.as_mut(), identity.into())
             .await;
@@ -309,7 +307,13 @@ impl<H: SessionHost> OptionalReads<'_, H> {
 }
 
 pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
-    coverage.apply_to(&mut base.server, &mut base.notes, &mut base.sources);
+    let flavor = Flavor::of_version(&base.server.version);
+    coverage.on_platforms(flavor.platforms()).apply_to(
+        &mut base.server,
+        &mut base.notes,
+        &mut base.sources,
+        &mut base.closed,
+    );
 }
 
 /// A slow-log failure belongs to that source, not the disabled Performance Schema counter source.
@@ -329,7 +333,8 @@ fn record_statement_failure(
     } else {
         GrantSource::SlowLog
     };
-    coverage.source_failed_with_action(&sources::STATEMENTS, error, probe.read_grant(source, error));
+    let statements = Source { needs: source.needs(), ..sources::STATEMENTS };
+    coverage.source_failed_with_action(&statements, error, probe.read_grant(source, error));
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -340,7 +345,7 @@ mod tests {
     use super::*;
 
     use super::scan_fixture::{ScanReader, fixture_route};
-    use crate::reads::{Flavor, acquire::probe::fixture};
+    use crate::reads::acquire::probe::fixture;
     use culprit_model::{AdviceDisclosure, MissingRight};
     use culprit_mysql_portable::PROFILE;
 
@@ -566,7 +571,11 @@ mod tests {
             let outcome =
                 coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
             assert_eq!(outcome.state, SourceState::Unavailable);
-            assert_eq!(outcome.reason_text(), Some("native permission denied"));
+            let reason = outcome.reason_text().unwrap();
+            assert!(
+                reason.ends_with(&format!(" in full needs SELECT ON {privilege}, which this login lacks.")),
+                "{reason}"
+            );
             let (context, source, points) = counters.into_parts();
             assert_eq!(source.source, crate::reads::native::statements::SOURCE);
             assert_eq!(

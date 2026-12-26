@@ -80,7 +80,7 @@ pub trait CoverageExt {
 
 impl CoverageExt for Coverage {
     fn append_to(self, snapshot: &mut crate::SnapshotDraft) {
-        self.apply_to(&mut snapshot.server, &mut snapshot.notes, &mut snapshot.sources);
+        self.apply_to(&mut snapshot.server, &mut snapshot.notes, &mut snapshot.sources, &mut snapshot.closed);
     }
 }
 
@@ -156,6 +156,7 @@ mod tests {
         name: "indexes",
         reads: "index statistics",
         delivers: &[Capability::IndexUsage, Capability::TableStats],
+        needs: &[],
     };
 
     #[test]

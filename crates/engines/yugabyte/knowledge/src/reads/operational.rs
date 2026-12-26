@@ -6,7 +6,7 @@ use super::native::{
 };
 use super::recipes::Registration;
 use crate::docdb::{self, Population, Visibility, Window};
-use crate::family::rights::{ALL_STATS, OPEN};
+use crate::family::rights::ALL_STATS;
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
 use culprit_model::{ErrorCode, Result, SourceFailure};
 use culprit_protocol::{CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead};
@@ -67,7 +67,7 @@ impl OperationalCapture {
         for &kind in Kind::ALL {
             let source = kind.source();
             let notices = reader.notices();
-            let own_only = kind.needs_all_stats() && meta.probe.statement_role.is_some();
+            let own_only = kind.needs() == ALL_STATS && meta.probe.statement_role.is_some();
             match operational::read(kind, reader, meta, &self.budget).await {
                 Ok((records, complete)) => {
                     let complete = complete && !own_only && reader.notices() == notices;
@@ -91,8 +91,7 @@ impl OperationalCapture {
                         ErrorCode::PermissionDenied | ErrorCode::Unsupported | ErrorCode::QueryFailed
                     ) && error.detail.is_none() =>
                 {
-                    let rights = if kind.needs_all_stats() { ALL_STATS } else { OPEN };
-                    let failure = SourceFailure::of(&error, rights);
+                    let failure = SourceFailure::of(&error, kind.needs());
                     self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
                 Err(error) => return Err(error),

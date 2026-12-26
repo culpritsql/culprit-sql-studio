@@ -91,6 +91,7 @@ mod sql_server {
                 edition: EngineEdition::from_native(5).unwrap(),
                 major: None,
                 database_writable: Some(true),
+                objective: None,
             },
             edition: "fixture".into(),
             database: "sample".into(),

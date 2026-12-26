@@ -17,8 +17,12 @@ use crate::{
     test_support::{ScanFixture, profile},
 };
 
-const SOURCE: Source =
-    Source { name: "fixture statistics", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
+const SOURCE: Source = Source {
+    name: "fixture statistics",
+    reads: catalog_key!("engine.query_log.source.reads"),
+    delivers: &[],
+    needs: &[],
+};
 const SIDE_SOURCE: Source = Source { name: "fixture supplement", ..SOURCE };
 
 /// Every section of these tests describes the same scan.

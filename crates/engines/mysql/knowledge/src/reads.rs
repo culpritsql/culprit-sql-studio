@@ -4,6 +4,7 @@ use culprit_model::{EngineOwners, Result, version_at_least};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use self::capture::recipes::rights;
 use crate::invalid;
 
 pub mod acquire;
@@ -41,6 +42,14 @@ impl Flavor {
 
     pub fn name(self) -> &'static str {
         self.product().label
+    }
+
+    /// What the declarations of the rights call this server.
+    pub(crate) fn platforms(self) -> &'static [&'static str] {
+        match self {
+            Flavor::Mysql => &[rights::MYSQL],
+            Flavor::Mariadb => &[rights::MARIADB],
+        }
     }
 
     pub fn version_at_least(self, version: &str, minimum: [u32; 3]) -> bool {

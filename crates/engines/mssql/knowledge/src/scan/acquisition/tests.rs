@@ -102,7 +102,7 @@ async fn a_login_without_server_state_records_every_source_that_it_cannot_ask() 
     for edition in [3, 5] {
         let asked = recorded(edition, Val::Int(1)).await;
         for (right, why) in [
-            (Val::Int(0), "This login lacks VIEW DATABASE STATE / VIEW SERVER STATE."),
+            (Val::Int(0), ", which this login lacks."),
             (
                 Val::Null,
                 "SQL Server could not establish the effective VIEW DATABASE STATE / VIEW SERVER STATE permission.",
@@ -114,9 +114,11 @@ async fn a_login_without_server_state_records_every_source_that_it_cannot_ask() 
             };
             assert_eq!(names(&asked, &found), [""; 0], "edition {edition} says nothing about them");
             assert_eq!(names(&found, &asked), [""; 0], "edition {edition} never asks them");
-            let unasked = (SourceState::Unavailable, Some(why.to_owned()));
-            assert_eq!(found[sources::FILE_LATENCY.name], unasked);
-            assert_eq!(found[sources::MISSING_INDEXES.name], unasked);
+            for source in [sources::FILE_LATENCY, sources::MISSING_INDEXES] {
+                let (state, reason) = &found[source.name];
+                assert_eq!(*state, SourceState::Unavailable);
+                assert!(reason.as_ref().unwrap().ends_with(why), "{reason:?}");
+            }
         }
     }
 }

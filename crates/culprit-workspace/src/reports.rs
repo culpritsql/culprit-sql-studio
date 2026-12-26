@@ -508,6 +508,7 @@ impl CounterBaselineSnapshot {
             runtime_populations: None,
             identity: self.identity,
             sources: Vec::new(),
+            closed: Vec::new(),
             format: self.format,
             id: self.id,
             connection: self.connection,

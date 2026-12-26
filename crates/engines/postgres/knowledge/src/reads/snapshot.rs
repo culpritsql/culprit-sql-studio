@@ -306,13 +306,12 @@ impl Scan<'_> {
         } else {
             coverage.delivered(Capability::WaitStats);
         }
-        let (have, missing, mut notes, mut sources) = coverage.into_parts();
-        server.capabilities = have;
-        server.missing = missing;
+        let (mut notes, mut sources, mut closed) = (Vec::new(), Vec::new(), Vec::new());
+        coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
 
         let (mut operational, operations_coverage) =
             operations::collect(primary, probe.version_num, &server.database).await;
-        operations_coverage.apply_to(&mut server, &mut notes, &mut sources);
+        operations_coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
         let signal_coverage = signals::collect(
             primary,
             &probe,
@@ -322,10 +321,10 @@ impl Scan<'_> {
             &mut evidence.pressure,
         )
         .await;
-        signal_coverage.apply_to(&mut server, &mut notes, &mut sources);
+        signal_coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
         let timescale_coverage =
             timescale::collect(primary, &probe, &mut catalog, &mut operational, &mut workload).await;
-        timescale_coverage.apply_to(&mut server, &mut notes, &mut sources);
+        timescale_coverage.apply_to(&mut server, &mut notes, &mut sources, &mut closed);
         let jobs = if options.collect_native_failures { Some(jobs.await) } else { None };
         let identity = culprit_model::DatabaseIdentity::server(ID, &server.database, host, port, None);
         let (pressure, native_pressure) =
@@ -360,6 +359,7 @@ impl Scan<'_> {
                 scan_request: None,
                 notes,
                 sources,
+                closed,
             },
             Coverage::default(),
         )?;

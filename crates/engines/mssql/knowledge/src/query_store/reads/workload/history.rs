@@ -233,7 +233,7 @@ impl WaitEvidence {
             }
             Err(error) if stops_remaining_reads(&error) => return Err(error),
             Err(error) => {
-                coverage.partial(&crate::sources::QUERY_WAITS, error.message_source());
+                coverage.partly_failed(&crate::sources::QUERY_WAITS, &error, crate::sources::QUERY_WAITS.needs);
                 Vec::new()
             }
         };

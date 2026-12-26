@@ -304,6 +304,33 @@ pub struct PlatformCapabilities {
     pub edition: EngineEdition,
     pub major: Option<u32>,
     pub database_writable: Option<bool>,
+    /// Only a database of Azure SQL Database has one. `None` there means that the server didn't say.
+    pub objective: Option<ServiceObjective>,
+}
+
+/// What a database of Azure SQL Database runs on, as far as it decides who may see the state of its server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceObjective {
+    ElasticPool,
+    Basic,
+    S0,
+    S1,
+    /// Every other one. There the database has its server's resources for itself.
+    Single,
+}
+
+impl ServiceObjective {
+    fn from_native(name: &str) -> Option<Self> {
+        match name {
+            // `master` belongs to no objective that a person chose.
+            "" | "System" => None,
+            "ElasticPool" => Some(Self::ElasticPool),
+            "Basic" => Some(Self::Basic),
+            "S0" => Some(Self::S0),
+            "S1" => Some(Self::S1),
+            _ => Some(Self::Single),
+        }
+    }
 }
 
 impl PlatformCapabilities {
@@ -328,6 +355,8 @@ impl PlatformCapabilities {
             edition,
             major,
             database_writable,
+            objective: optional_probe_text(row, "service_objective")
+                .and_then(|name| ServiceObjective::from_native(&name)),
         })
     }
 

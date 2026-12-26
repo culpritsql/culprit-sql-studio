@@ -935,6 +935,7 @@ mod tests {
             scan_request: None,
             notes: Vec::new(),
             sources: Vec::new(),
+            closed: Vec::new(),
         };
         let base_non_io = SnapshotBase::assemble(fields.clone(), culprit_model::Coverage::default()).unwrap();
         let non_io_case = decide(&base_non_io, None)

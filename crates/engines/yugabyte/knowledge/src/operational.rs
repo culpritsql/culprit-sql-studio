@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use crate::{
     docdb::NodeResourceRow,
     evidence::{YsqlTerminationObservation, unavailable_node},
+    family::rights::{ALL_STATS, OPEN},
     row::{Columns, invalid},
 };
 use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, ResetMarker, Result, UtcInstant,
+    error::DeclaredRight,
     native_counters::{
         CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, counter_number,
     },
@@ -49,9 +51,13 @@ impl OperationalRead {
         }
     }
 
-    /// Without `pg_read_all_stats` a login finds only what its own role ran.
-    pub fn needs_all_stats(self) -> bool {
-        matches!(self, Self::Activity | Self::Terminations)
+    /// What a login needs to read all of it. Without `ALL_STATS` it finds only what its own role ran.
+    pub fn needs(self) -> &'static [DeclaredRight] {
+        match self {
+            Self::Database => OPEN,
+            Self::Resources => crate::CLUSTER,
+            Self::Activity | Self::Terminations => ALL_STATS,
+        }
     }
 }
 

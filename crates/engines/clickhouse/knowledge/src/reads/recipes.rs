@@ -137,7 +137,7 @@ impl Availability {
         (shutdown == SourceShutdown::Quiescent
             && error.detail.is_none()
             && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported))
-        .then(|| Self::Refused(SourceFailure::of(error, &[rights::to_read(read.statements)])))
+        .then(|| Self::Refused(SourceFailure::of(error, read.source.needs)))
     }
 
     pub fn coverage(&self, read: &Read) -> StateSourceCoverage {

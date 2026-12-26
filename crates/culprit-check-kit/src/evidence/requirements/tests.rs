@@ -122,6 +122,7 @@ fn fields() -> SnapshotBaseFields {
         scan_request: None,
         notes: Vec::new(),
         sources: Vec::new(),
+        closed: Vec::new(),
     }
 }
 
@@ -1363,6 +1364,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         name: sources::TABLE_STORAGE,
         reads: culprit_model::catalog_key!("evidence.no_settings"),
         delivers: &[],
+        needs: &[],
     }];
     let storage = EvidencePolicy { declared: STORAGE, ..Default::default() };
     let unsharded = with_own::<Unsharded>(storage);
@@ -1420,8 +1422,12 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
 
     // A source that the engine has must say what became of it. Another engine's name says nothing.
     let declares = |declared| EngineEvidence::declared(EvidencePolicy { declared, ..Default::default() });
-    const TABLES: Source =
-        Source { name: "Tables", reads: culprit_model::catalog_key!("evidence.no_settings"), delivers: &[] };
+    const TABLES: Source = Source {
+        name: "Tables",
+        reads: culprit_model::catalog_key!("evidence.no_settings"),
+        delivers: &[],
+        needs: &[],
+    };
     const OTHER: Source = Source { name: "other", ..TABLES };
     let silent = |declared, recorded: bool| {
         let mut f = settings_base.clone().into_fields();

@@ -99,6 +99,7 @@ pub async fn acquire(
             sizes_before: None,
             notes: vec![],
             sources: vec![],
+            closed: vec![],
         },
         coverage,
     )?;
