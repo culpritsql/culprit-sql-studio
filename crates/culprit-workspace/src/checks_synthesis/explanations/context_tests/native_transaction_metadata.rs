@@ -434,6 +434,8 @@ async fn build_basis_episode(
     if let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut basis_src.observation {
         frame.native_rows = 1;
         frame.observations = 1;
+        // The server counted all of its sessions, and here is only one of them.
+        frame.counted = Default::default();
         frame.coverage = StateSourceCoverage::collected(basis_src.source.clone(), 1);
     }
     let mut actor = focus_obs.clone();
