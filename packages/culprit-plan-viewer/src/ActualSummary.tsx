@@ -2,7 +2,7 @@ import { Clock, Cpu, Database, Gauge, HardDrive, Scale, TriangleAlert, Users } f
 import type { ReactNode } from "react";
 import { useViewer } from "./host.js";
 import type { Translate } from "./messages.js";
-import { actualFacts, estRowsForRuns } from "./plan.js";
+import { actualFacts, estRowsForRuns, measuredRunWords } from "./plan.js";
 import type { ViewerPlan } from "./viewer-plan.js";
 
 function where(t: Translate, node: { op: string; object: string | null }): string {
@@ -29,8 +29,9 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
   const { count, dataSize, duration, percent, rowCount, t, tx, when } = useViewer();
   const f = actualFacts(plan);
   if (!f) return null;
+  const words = measuredRunWords(plan.engine);
   const memory = f.grantedKb != null && f.grantedKb > 0 && f.usedKb != null ? { granted: f.grantedKb, used: f.usedKb } : null;
-  const callouts: { key: string; tone: "hot" | "warn" | "info"; icon: ReactNode; text: ReactNode; node?: number; title: string }[] = [];
+  const callouts: { key: string; tone: "hot" | "warn" | "info"; icon: ReactNode; text: ReactNode; node?: number; title?: string }[] = [];
   if (f.slowest && f.slowest.share >= 0.2) {
     callouts.push({
       key: "slowest",
@@ -77,7 +78,7 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
       tone: "warn",
       icon: <HardDrive size={13} />,
       text: f.spillPages > 0 ? t("ui.actual_summary.spill_pages", { n: f.spillPages, pages: count(f.spillPages) }) : t("ui.actual_summary.spill"),
-      title: t("ui.actual_summary.spill_hint"),
+      title: words.spill ? t(words.spill) : undefined,
     });
   }
   return (
@@ -107,7 +108,7 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
               icon={<Database size={12} />}
               value={count(f.logicalReads)}
               label={f.physicalReads ? t("ui.actual_summary.reads_from_disk", { disk: count(f.physicalReads) }) : t("ui.actual_summary.reads")}
-              title={t("ui.actual_summary.reads_hint")}
+              title={words.reads ? t(words.reads) : undefined}
             />
           )}
           {f.rows != null && <Stat icon={null} value={count(f.rows)} label={t("ui.actual_summary.rows", { n: f.rows })} />}

@@ -789,7 +789,14 @@ pub struct EvidenceValues {
     pub generic_plan_context: &'static str,
     pub statistics_freshness: StatisticsFreshness,
     pub statistics_absence_known: bool,
-    pub workload_windowed_by_default: bool,
+    /// The history in which a scan reads one period of the workload. `None` where it reads totals.
+    pub windowed_history: Option<&'static str>,
+    /// What it means when a sort or a hash of a measured run didn't fit in its memory.
+    pub spill_hint: Option<&'static str>,
+    /// What a measured run counts as a read.
+    pub reads_hint: Option<&'static str>,
+    /// Where values are kept that are too large for their row.
+    pub large_values_hint: Option<&'static str>,
     pub deadlock_source: &'static str,
     pub wait_history: &'static str,
     pub deadlock_time_window: bool,
@@ -798,13 +805,17 @@ pub struct EvidenceValues {
 
 impl EvidenceValues {
     fn to_wire(&self) -> EvidencePresentation {
+        let key = |key: Option<&'static str>| key.map(str::to_owned);
         EvidencePresentation {
             storage_about: self.storage_about.to_owned(),
             health_empty: self.health_empty.to_owned(),
             generic_plan_context: self.generic_plan_context.to_owned(),
             statistics_freshness: self.statistics_freshness,
             statistics_absence_known: self.statistics_absence_known,
-            workload_windowed_by_default: self.workload_windowed_by_default,
+            windowed_history: key(self.windowed_history),
+            spill_hint: key(self.spill_hint),
+            reads_hint: key(self.reads_hint),
+            large_values_hint: key(self.large_values_hint),
             deadlock_source: self.deadlock_source.to_owned(),
             wait_history: self.wait_history.to_owned(),
             deadlock_time_window: self.deadlock_time_window,

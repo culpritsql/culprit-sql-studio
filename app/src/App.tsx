@@ -167,7 +167,8 @@ function TopBar() {
   const selectedPopulation = useStore((s) => s.workloadPopulation);
   // A native population catalog keeps the source's window control available even when the default has no workload.
   // An application's log covers its own period.
-  const windowed = w ? w.windowed && w.log == null : engine != null && evidencePresentation(engine).workload_windowed_by_default && (!report || populations !== null);
+  const history = engine != null && (!report || populations !== null) ? evidencePresentation(engine).windowed_history : null;
+  const windowedSource = w ? (w.windowed && w.log == null ? workloadSource(w) : null) : history && t(history);
   const noHistory = report ? queryHistoryEmptyState(report.report) : null;
   const showsWorkload = view === "dashboard" || view === "overview" || view === "queries" || view === "schema";
   if (view === "plans") {
@@ -184,7 +185,7 @@ function TopBar() {
     <header className="topbar" data-tauri-drag-region>
       <h1>{viewTitle(view)}</h1>
       {showsWorkload && <PopulationPicker connection={active} catalog={populations} selected={selectedPopulation} actual={w?.population ?? null} />}
-      {showsWorkload && windowed && <WindowPicker coveredHours={w?.window_hours ?? null} source={w ? workloadSource(w) : null} />}
+      {showsWorkload && windowedSource && <WindowPicker coveredHours={w?.window_hours ?? null} source={windowedSource} />}
       {showsWorkload && w?.log != null && (
         <span
           className="context"
@@ -206,7 +207,7 @@ function TopBar() {
           {noHistory?.kind === "choose-group" ? noHistory.detail : t("ui.app.no_query_history")}
         </span>
       )}
-      {showsWorkload && !windowed && w && w.log == null && (
+      {showsWorkload && !windowedSource && w && w.log == null && (
         <span
           className="context"
           title={

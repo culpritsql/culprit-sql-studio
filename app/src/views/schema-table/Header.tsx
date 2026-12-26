@@ -32,9 +32,9 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
   // SQL Server keeps statistics per object, not per table: show the stalest one Culprit read for this table.
   const stats = snapshot.statistics.filter((s) => s.schema === table.schema && s.table === table.name && s.last_updated);
   const stalest = stats.reduce<string | null>((oldest, s) => (oldest == null || (s.last_updated ?? "") < oldest ? s.last_updated : oldest), null);
-  const freshness = evidencePresentation(snapshot.server.engine).statistics_freshness;
+  const { statistics_freshness: freshness, statistics_absence_known, large_values_hint: largeValues } = evidencePresentation(snapshot.server.engine);
   const analyzed = freshness === "per-object" ? stalest : table.last_analyze;
-  const knowsStats = evidencePresentation(snapshot.server.engine).statistics_absence_known || stats.length > 0 || table.last_analyze != null;
+  const knowsStats = statistics_absence_known || stats.length > 0 || table.last_analyze != null;
   // As with the size: a counter nobody read is named in the detail, and leaves nothing to add up.
   const counters = [table.inserts, table.updates, table.deletes];
   const known = counters.filter((counter) => counter != null);
@@ -106,7 +106,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
             label={t("ui.table_header.average_row")}
             value={bytes(averageRow)}
             warn={tableSignalWarning(report, table, (f) => f.facts?.cause === "large-rows")}
-            detail={<span title={t("ui.table_header.large_values_title")}>{t("ui.table_header.large_values", { percent: percent(large / own) })}</span>}
+            detail={<span title={largeValues ? t(largeValues) : undefined}>{t("ui.table_header.large_values", { percent: percent(large / own) })}</span>}
           />
         )}
         {knowsStats && (

@@ -27,6 +27,9 @@ ENGLISH_JSON = INPUTS.path("viewer", "english")
 CARDINALS_JSON = INPUTS.path("viewer", "cardinals")
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
 
+# What an engine says in its own words, as the names of the fields that hold the message keys.
+ENGINE_WORDS = ("generic_plan_context", "spill_hint", "reads_hint")
+
 TS_GEN_EXPORT = re.compile(
     r'export\s+type\s+\{\s*([A-Za-z_][A-Za-z_0-9]*(?:\s+as\s+[A-Za-z_][A-Za-z_0-9]*)?)\s*\}\s+from\s+"((?:\.\./)+app/src/gen)/([A-Za-z_][A-Za-z_0-9]*)";'
 )
@@ -107,9 +110,8 @@ def collect_message_keys(modules: tuple[Path, ...]) -> list[str]:
             keys.add(match.group(1))
     engines = json.loads(ENGINES_JSON.read_text())
     for spec in engines.values():
-        ctx = spec.get("evidence_presentation", {}).get("generic_plan_context")
-        if ctx:
-            keys.add(ctx)
+        words = spec.get("evidence_presentation", {})
+        keys.update(words[field] for field in ENGINE_WORDS if words.get(field))
     english = json.loads(ENGLISH_JSON.read_text())
     missing = sorted(k for k in keys if k not in english)
     if missing:
@@ -125,9 +127,7 @@ def render_standalone_defaults(message_keys: list[str]) -> str:
             "page_size_kb": spec.get("page_size_kb"),
             "abilities": {"plan_estimates": bool(spec["abilities"]["plan_estimates"])},
             "products": [{"id": p["id"], "label": p["label"], "prefix": p["prefix"]} for p in spec["products"]],
-            "evidence_presentation": {
-                "generic_plan_context": spec["evidence_presentation"]["generic_plan_context"]
-            },
+            "evidence_presentation": {field: spec["evidence_presentation"][field] for field in ENGINE_WORDS},
         }
         for key, spec in sorted(engines_raw.items())
     }
@@ -150,7 +150,7 @@ def render_standalone_defaults(message_keys: list[str]) -> str:
             "  page_size_kb: number | null;",
             "  abilities: { plan_estimates: boolean };",
             "  products: { id: string; label: string; prefix: string | null }[];",
-            "  evidence_presentation: { generic_plan_context: string };",
+            "  evidence_presentation: { generic_plan_context: string; spill_hint: string | null; reads_hint: string | null };",
             "};",
             "",
             "export type ViewerLocaleMeta = {",

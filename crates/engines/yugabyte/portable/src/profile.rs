@@ -349,14 +349,20 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
 pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     query_log_status: None,
     index_write_accounting: IndexWriteAccounting::Changes,
-    uuid_storage: Some(UuidStorage { data_type: "uuid", cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.yugabyte") }),
+    uuid_storage: Some(UuidStorage {
+        data_type: "uuid",
+        cost: catalog_key!("check.unindexed_fk.summary.uuid_text_cost.yugabyte"),
+    }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::Unavailable,
         statistics_absence_known: false,
-        workload_windowed_by_default: false,
+        windowed_history: None,
+        spill_hint: Some(key!("ui.measured_run.spill.postgres_family")),
+        reads_hint: Some(key!("ui.measured_run.reads.postgres_family")),
+        large_values_hint: None,
         deadlock_source: key!("ui.deadlocks.source.yugabyte"),
         wait_history: key!("ui.waits_panel.no_history.yugabyte"),
         deadlock_time_window: false,

@@ -34,6 +34,8 @@
   "provider.postgres.sessions.left_out": "Shows {shown} of this database's {all} sessions. Those that wait for a lock come first, then those that left a transaction open, then those that run something.",
   "queries.bulk_insert.postgres": "a multi-row VALUES, arrays unnested into rows, or COPY",
   "queries.many_keys.postgres": "an {verb} over an array of keys (`= ANY($1)`), or joined to a VALUES list",
+  "ui.measured_run.reads.postgres_family": "Buffers read, from memory or disk",
+  "ui.measured_run.spill.postgres_family": "A sort or hash didn't fit in work_mem and used temporary files instead",
   "view.commit_pipeline.context.maintenance": "A native maintenance-progress observation is retained as context, not as proof that it produced this log or caused the wait.",
   "view.replication.postgres.acknowledgements": "Standby acknowledgments",
   "view.replication.postgres.active": "Slot active",

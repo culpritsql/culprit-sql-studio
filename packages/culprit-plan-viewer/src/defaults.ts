@@ -8,7 +8,7 @@ export type ViewerEngineSpec = {
   page_size_kb: number | null;
   abilities: { plan_estimates: boolean };
   products: { id: string; label: string; prefix: string | null }[];
-  evidence_presentation: { generic_plan_context: string };
+  evidence_presentation: { generic_plan_context: string; spill_hint: string | null; reads_hint: string | null };
 };
 
 export type ViewerLocaleMeta = {
@@ -32,7 +32,11 @@ export const DEFAULT_ENGINES: Record<Engine, ViewerEngineSpec> = Object.fromEntr
       page_size_kb: spec.page_size_kb ?? null,
       abilities: { plan_estimates: Boolean(spec.abilities.plan_estimates) },
       products: spec.products.map((p) => ({ id: p.id, label: p.label, prefix: p.prefix })),
-      evidence_presentation: { generic_plan_context: spec.evidence_presentation.generic_plan_context },
+      evidence_presentation: {
+        generic_plan_context: spec.evidence_presentation.generic_plan_context,
+        spill_hint: spec.evidence_presentation.spill_hint,
+        reads_hint: spec.evidence_presentation.reads_hint,
+      },
     },
   ]),
 ) as Record<Engine, ViewerEngineSpec>;

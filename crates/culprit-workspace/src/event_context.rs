@@ -93,7 +93,8 @@ impl Timeline<'_> {
                 culprit_model::engine_access::EngineAccess::admitted(engine).refused(culprit_model::Ability::Periods)
             );
         }
-        let windowed = context.windowed.unwrap_or(engine.spec().evidence_presentation().workload_windowed_by_default);
+        let windowed =
+            context.windowed.unwrap_or_else(|| engine.spec().evidence_presentation().windowed_history.is_some());
         if windowed {
             let (baseline, recent) = changes::resolve(request, (context.since.unwrap_or(now - 86_400.0), now))?;
             let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;

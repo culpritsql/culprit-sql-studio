@@ -22,7 +22,7 @@ const profile = {
   evidence_presentation: {
     storage_about: "ui.indexes.none",
     health_empty: "ui.queries.no_history_detail", generic_plan_context: "ui.plan_objects.none",
-    statistics_freshness: "unavailable", statistics_absence_known: false, workload_windowed_by_default: false,
+    statistics_freshness: "unavailable", statistics_absence_known: false, windowed_history: null, spill_hint: null, reads_hint: null, large_values_hint: null,
     deadlock_source: "evidence.no_history", wait_history: "evidence.no_history",
     deadlock_time_window: false, retained_actual_plans: false,
   },

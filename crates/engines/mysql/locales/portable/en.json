@@ -104,6 +104,8 @@
   "support.lock_holder.log.mysql": "the slow query log, with its lock time",
   "support.since.userstat": "since userstat was turned on or its statistics last flushed",
   "ui.deadlocks.source.mysql": "Culprit reads InnoDB's latest deadlock report (SHOW ENGINE INNODB STATUS).",
+  "ui.measured_run.reads.mysql": "InnoDB pages read, from the buffer pool or disk",
+  "ui.measured_run.spill.mysql": "A sort didn't fit in sort_buffer_size and used temporary files instead",
   "ui.waits_panel.no_history.mariadb": "MariaDB's performance_schema isn't timing the waits (its wait instruments and consumers are off), or the login can't read them. A live sample still works.",
   "ui.waits_panel.no_history.mysql": "performance_schema isn't timing the waits (its wait instruments and consumers are off), or the login can't read them. A live sample still works.",
   "view.dashboard.storage.no_performance_schema": "{family} times no file I/O while performance_schema is off."

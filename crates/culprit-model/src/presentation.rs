@@ -43,7 +43,11 @@ pub struct EvidencePresentation {
     pub generic_plan_context: String,
     pub statistics_freshness: StatisticsFreshness,
     pub statistics_absence_known: bool,
-    pub workload_windowed_by_default: bool,
+    /// The history in which a scan reads one period of the workload.
+    pub windowed_history: Option<String>,
+    pub spill_hint: Option<String>,
+    pub reads_hint: Option<String>,
+    pub large_values_hint: Option<String>,
     pub deadlock_source: String,
     pub wait_history: String,
     pub deadlock_time_window: bool,

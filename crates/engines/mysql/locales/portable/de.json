@@ -105,6 +105,8 @@
       "support.lock_holder.log.mysql": "a219c979a79ae611c62a9643f5038156d32f59fe4088833e81168fb228f2965f",
       "support.since.userstat": "d158713620eee167e8014a958441767442547ab3cbb06bfb3b1d8ac3ced1951a",
       "ui.deadlocks.source.mysql": "2590eebd018ef5bfbc427eabee6126f581f820d8e645992e830e170100db4758",
+      "ui.measured_run.reads.mysql": "242150a218d298a5b5303577c16dfc7b0ef34c563f1f085aa410a61db0bd528e",
+      "ui.measured_run.spill.mysql": "729f0aa916eeea9baa9de8c1c86a98961e60a15c9ea773971c88e36f880534e8",
       "ui.waits_panel.no_history.mariadb": "3e3925f58b0337b7e3dcad9ba90901e52ee2e4e09aa5b0a54860b584b8aad1bd",
       "ui.waits_panel.no_history.mysql": "a047bbe06b9d3947b5ddc8a5afc8fef0c51da2a26bb8db497c9d7c6e9b8ec944",
       "view.dashboard.storage.no_performance_schema": "1a3eea27edb915d961522b1cdcd617611582dbb2f6bcac9dcb15354560f62a4d"
@@ -214,6 +216,8 @@
   "support.lock_holder.log.mysql": "das Slow Query Log, mit der Sperrzeit",
   "support.since.userstat": "seit userstat aktiviert wurde oder seine Statistiken zuletzt geleert wurden",
   "ui.deadlocks.source.mysql": "Culprit liest den neuesten Deadlock-Bericht von InnoDB (SHOW ENGINE INNODB STATUS).",
+  "ui.measured_run.reads.mysql": "Gelesene InnoDB-Seiten, aus dem Pufferpool oder vom Datenträger",
+  "ui.measured_run.spill.mysql": "Eine Sortierung passte nicht in sort_buffer_size und hat stattdessen temporäre Dateien verwendet",
   "ui.waits_panel.no_history.mariadb": "Das performance_schema von MariaDB misst die Wartezeiten nicht (seine Warte-Instrumente und Consumer sind deaktiviert), oder das Login kann sie nicht lesen. Eine Live-Stichprobe funktioniert trotzdem.",
   "ui.waits_panel.no_history.mysql": "performance_schema misst die Wartezeiten nicht (seine Warte-Instrumente und Consumer sind deaktiviert), oder das Login kann sie nicht lesen. Eine Live-Stichprobe funktioniert trotzdem.",
   "view.dashboard.storage.no_performance_schema": "{family} misst keine Datei-I/O, solange performance_schema deaktiviert ist."
