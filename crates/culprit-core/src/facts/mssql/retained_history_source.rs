@@ -3,7 +3,6 @@
 use super::resource_history::{bind_resource_header, bind_resource_sample};
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::deadlock_history::DeadlockHistoryHeader;
 use culprit_mssql::resources::history::{ResourceHistoryHeader, ResourceHistorySample};
 use culprit_protocol::{CollectionReadFields, DeadlockEvent, HistoryBinding, TelemetryStream};
@@ -68,13 +67,12 @@ impl HistoryBinding<BuiltinCaptureFiles, DeadlockHistoryHeader, DeadlockEvent, b
     }
 
     fn describe(&self, header: DeadlockHistoryHeader) -> Result<CollectionDescription> {
-        let description = CollectionDescription {
-            target: header.target,
-            partition: header.partition,
-            source: culprit_model::coverage::sources::DEADLOCKS.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::event_history(header.history),
-        };
+        let description = CollectionDescription::of_read(
+            header.target,
+            header.partition,
+            culprit_model::coverage::sources::DEADLOCKS,
+            SourceObservation::event_history(header.history),
+        );
         description
             .matches_request(&self.request)
             .map_err(|error| culprit_mssql::row::invalid_data().with_diagnostic_from(&error))?;

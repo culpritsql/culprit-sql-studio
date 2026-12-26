@@ -8,7 +8,7 @@ use crate::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::{
     row::invalid_data,
     source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow, RecordedQuery},
@@ -60,13 +60,12 @@ impl PageBinding<BuiltinCaptureFiles, LogicalHeader, LogicalRow> for LogicalBind
             (None, None) => SourceObservation::paged(snapshot),
             _ => return Err(invalid_data()),
         };
-        Ok(CollectionDescription {
-            target: header.target.clone(),
-            partition: header.partition.clone(),
-            source: self.read.name().into(),
-            continuity: SourceContinuity::Unverified,
+        Ok(CollectionDescription::of_read(
+            header.target.clone(),
+            header.partition.clone(),
+            self.read.name(),
             observation,
-        })
+        ))
     }
     fn record(&self, row: LogicalRow, _: &LogicalHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let source = self.read.source();

@@ -6,7 +6,6 @@ use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 
 use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::{
     operations::change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily},
     row::invalid_data,
@@ -38,18 +37,17 @@ fn bind_frame(frame: ChangeCaptureFrame) -> Result<FrozenObservation> {
             Ok(TelemetryRecord::Operational(Observation::engine_sample(source, key, super::EngineFact::Mssql(fact))))
         })
         .collect::<Result<Vec<_>>>()?;
-    let description = CollectionDescription {
-        target: frame.context.target,
-        partition: frame.context.partition,
-        source: frame.family.source().into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+    let description = CollectionDescription::of_read(
+        frame.context.target,
+        frame.context.partition,
+        frame.family.source(),
+        SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(frame.family.dataset())),
             observed_from: frame.context.observed_from,
             observed_until: frame.context.observed_until,
             records: records.len().try_into().map_err(|_| invalid_data())?,
             sources: frame.sources,
         }),
-    };
+    );
     Ok(FrozenObservation { description, records })
 }

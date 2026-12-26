@@ -69,7 +69,6 @@ impl CaptureBinding for CleanupRequest {
 
 fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
     use crate::telemetry::*;
-    use culprit_model::time::SourceContinuity;
     use culprit_protocol::SourcePartition;
     let context = read.context;
     let snapshot = StateSnapshotDescription {
@@ -87,13 +86,8 @@ fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
             context.database_writable.ok_or_else(culprit_mssql::row::invalid_data)?,
         )
     };
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: CLEANUP_CAPTURE_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation,
-    };
+    let description =
+        CollectionDescription::of_read(context.target, context.partition, CLEANUP_CAPTURE_SOURCE, observation);
     let records = read.observations.into_iter().map(bind_cleanup_row).map(TelemetryRecord::Operational).collect();
     Ok(FrozenObservation { description, records })
 }

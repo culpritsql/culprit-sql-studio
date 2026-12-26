@@ -4,7 +4,6 @@ use super::capture_binding::{CaptureBinding, requested};
 use crate::telemetry::NativeDataset;
 use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
 
 impl CaptureBinding for CounterRead {
@@ -56,13 +55,8 @@ fn bind_frame(frame: CounterFrame, request: &CollectionRequest) -> Result<Frozen
         ),
         None => SourceObservation::plain_snapshot(snapshot),
     };
-    let description = CollectionDescription {
-        target: frame.context.target,
-        partition: frame.context.partition,
-        source: source.into(),
-        observation,
-        continuity: SourceContinuity::Unverified,
-    };
+    let description =
+        CollectionDescription::of_read(frame.context.target, frame.context.partition, source, observation);
     mssql_pool_current_authority(&description)?;
     Ok(FrozenObservation { records, description })
 }

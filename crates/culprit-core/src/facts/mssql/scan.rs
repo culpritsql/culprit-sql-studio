@@ -59,19 +59,18 @@ pub fn bind_statement_grants(
     let context = read.context;
     StatementGrantSnapshot {
         capture: read.capture,
-        description: CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source: read.coverage.source.clone(),
-            continuity: culprit_model::SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+        description: CollectionDescription::of_read(
+            context.target,
+            context.partition,
+            read.coverage.source.clone(),
+            SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: read.coverage.records,
                 sources: vec![read.coverage],
             }),
-        },
+        ),
         observations: read.observations,
     }
 }

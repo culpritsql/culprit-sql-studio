@@ -6,7 +6,6 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRow},
     settings::cohort::PostgresSettingsContext,
@@ -26,13 +25,12 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for PostgresPageBindi
             ),
             None => SourceObservation::paged(snapshot),
         };
-        Ok(CollectionDescription {
-            target: header.target().clone(),
-            partition: header.partition().clone(),
-            source: header.source().into(),
-            continuity: SourceContinuity::Unverified,
+        Ok(CollectionDescription::of_read(
+            header.target().clone(),
+            header.partition().clone(),
+            header.source(),
             observation,
-        })
+        ))
     }
 
     fn record(&self, row: PageRow, header: &PageHeader, description: &CollectionDescription) -> Result<SnapshotRecord> {

@@ -6,7 +6,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::local_point::{LocalPoint, LocalPointFrame, LocalPointSample};
 
 impl CaptureBinding for LocalPoint {
@@ -58,12 +57,11 @@ fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<Fro
     };
     Ok(FrozenObservation {
         records,
-        description: CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source: source.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(snapshot, scope),
-        },
+        description: CollectionDescription::of_read(
+            context.target,
+            context.partition,
+            source,
+            SourceObservation::engine_snapshot(snapshot, scope),
+        ),
     })
 }

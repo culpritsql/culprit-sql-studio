@@ -7,8 +7,9 @@ use culprit_mssql::activity::live::{LiveReading, LiveSessionInput, project_valid
 pub fn bind_live(read: LiveReading) -> Result<LiveState> {
     let frame = read.census;
     let taken_at = frame.snapshot.at.clone();
-    let description = CollectionDescription::held_activity(
-        &frame.context,
+    let description = CollectionDescription::of_read(
+        frame.context.target.clone(),
+        frame.context.partition.clone(),
         crate::source_id::SESSIONS,
         SourceObservation::plain_activity(frame.snapshot),
     );

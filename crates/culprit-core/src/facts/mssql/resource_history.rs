@@ -30,13 +30,7 @@ pub fn bind_resource_header(
             readable_resource_observation(*history),
         ),
     };
-    CollectionDescription {
-        partition: culprit_protocol::SourcePartition::Target,
-        target: header.target,
-        source: source.into(),
-        observation,
-        continuity: culprit_model::time::SourceContinuity::Unverified,
-    }
+    CollectionDescription::of_read(header.target, culprit_protocol::SourcePartition::Target, source, observation)
 }
 
 pub fn bind_resource_discovery(

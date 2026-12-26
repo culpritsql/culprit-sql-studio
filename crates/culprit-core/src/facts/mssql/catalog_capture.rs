@@ -11,7 +11,7 @@ use crate::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::catalog::capture::{CatalogHeader, CatalogRead, CatalogRow};
 pub const fn catalog_dataset(read: CatalogRead) -> SnapshotDataset {
     read.dataset(NativeDataset::Mssql(MssqlDataset::IndexOperations))
@@ -32,17 +32,16 @@ pub fn prepare_catalog_capture(request: &CollectionRequest, read: CatalogRead) -
 }
 impl PageBinding<BuiltinCaptureFiles, CatalogHeader, CatalogRow> for CatalogBinding {
     fn description(&self, header: &CatalogHeader) -> Result<CollectionDescription> {
-        Ok(CollectionDescription {
-            target: header.target.clone(),
-            partition: header.partition.clone(),
-            source: header.read.name().into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::paged(PagedSnapshotDescription {
+        Ok(CollectionDescription::of_read(
+            header.target.clone(),
+            header.partition.clone(),
+            header.read.name(),
+            SourceObservation::paged(PagedSnapshotDescription {
                 dataset: catalog_dataset(header.read),
                 observed_from: header.observed_from.clone(),
                 sources: vec![header.read.source().into()],
             }),
-        })
+        ))
     }
     fn record(&self, row: CatalogRow, header: &CatalogHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let complete_scope = row.complete_scope();

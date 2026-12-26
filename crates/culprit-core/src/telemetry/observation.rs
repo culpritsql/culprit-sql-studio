@@ -68,6 +68,16 @@ pub struct CollectionDescription {
     pub continuity: SourceContinuity,
 }
 impl CollectionDescription {
+    /// The header of what one read saw. Nothing proves what happened between two reads, and every capture says so.
+    pub fn of_read(
+        target: CollectionTarget,
+        partition: SourcePartition,
+        source: impl Into<String>,
+        observation: SourceObservation,
+    ) -> Self {
+        Self { target, partition, source: source.into(), observation, continuity: SourceContinuity::Unverified }
+    }
+
     pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         if self != frame.source() {
             return false;

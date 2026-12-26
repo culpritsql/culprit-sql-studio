@@ -11,7 +11,7 @@ use culprit_core::{
     read_adapter::{FrozenObservation, PageBinding, SnapshotRecord},
     telemetry::*,
 };
-use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_protocol::{ObservedSourceId, SourcePartition, StatementPopulation, activity::ActivityFrame};
 use culprit_yugabyte_knowledge::paged_capture::{PageHeader, PageRow};
 
@@ -19,13 +19,12 @@ pub struct YugabytePageBinding;
 
 impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBinding {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
-        Ok(CollectionDescription {
-            partition: header.partition().clone(),
-            target: header.target().clone().into(),
-            source: header.source(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::paged(header.snapshot()),
-        })
+        Ok(CollectionDescription::of_read(
+            header.target().clone().into(),
+            header.partition().clone(),
+            header.source(),
+            SourceObservation::paged(header.snapshot()),
+        ))
     }
 
     fn record(&self, row: PageRow, header: &PageHeader, description: &CollectionDescription) -> Result<SnapshotRecord> {
@@ -109,17 +108,16 @@ impl PageBinding<BuiltinCaptureFiles, OperationalHeader, culprit_protocol::Snaps
     for YugabyteOperationalBinding
 {
     fn description(&self, header: &OperationalHeader) -> Result<CollectionDescription> {
-        Ok(CollectionDescription {
-            target: header.target.clone().into(),
-            partition: SourcePartition::Target,
-            source: ysql_operational_source(&header.node),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::paged(PagedSnapshotDescription {
+        Ok(CollectionDescription::of_read(
+            header.target.clone().into(),
+            SourcePartition::Target,
+            ysql_operational_source(&header.node),
+            SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: header.observed_from.clone(),
                 sources: OperationalRead::ALL.iter().map(|kind| kind.source().into()).collect(),
             }),
-        })
+        ))
     }
     fn record(
         &self,

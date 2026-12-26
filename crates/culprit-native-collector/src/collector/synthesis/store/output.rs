@@ -12,7 +12,6 @@ use culprit_model::serialization::{JsonSizeError, json_size};
 use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,
-    time::SourceContinuity,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
@@ -105,13 +104,12 @@ impl Files {
             crate::collector::outbox::saved_binding::for_capture(&reservation.entry),
         )?;
         let DerivedDiagnosis { description, incidents, findings, changes } = diagnosis;
-        files.describe(CollectionDescription {
-            target: input.primary().source().target.clone(),
-            partition: SourcePartition::Target,
-            source: DERIVED_DIAGNOSIS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::DerivedDiagnosis(Box::new(description)),
-        })?;
+        files.describe(CollectionDescription::of_read(
+            input.primary().source().target.clone(),
+            SourcePartition::Target,
+            DERIVED_DIAGNOSIS_SOURCE,
+            SourceObservation::DerivedDiagnosis(Box::new(description)),
+        ))?;
         let streams = [
             incidents.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>(),
             findings.into_iter().map(TelemetryRecord::from).collect(),

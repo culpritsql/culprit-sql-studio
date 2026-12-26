@@ -6,7 +6,6 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use super::{CaptureBinding, MssqlFact, bind_activity_point};
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::{
     activity::reads::held::telemetry::resources::TaskSpaceRequest, request_work::task_space::TaskSpaceRead,
     row::invalid_data,
@@ -56,16 +55,12 @@ impl CaptureBinding for TaskSpaceRequest {
                 input: None,
             } => {
                 let header = StateSnapshotDescription::single_source(*dataset, &context, coverage)?;
-                CollectionDescription {
-                    target: context.target,
-                    partition: context.partition,
-                    source: snapshot.source,
-                    continuity: SourceContinuity::Unverified,
-                    observation: SourceObservation::local_resource(
-                        header,
-                        context.database_writable.ok_or_else(invalid_data)?,
-                    ),
-                }
+                CollectionDescription::of_read(
+                    context.target,
+                    context.partition,
+                    snapshot.source,
+                    SourceObservation::local_resource(header, context.database_writable.ok_or_else(invalid_data)?),
+                )
             }
             _ => return Err(invalid_data()),
         };

@@ -19,12 +19,11 @@ pub(super) fn scoped_snapshot(
     scope: super::MssqlFact,
 ) -> Result<CollectionDescription> {
     let dataset = scope.snapshot_dataset().ok_or_else(culprit_mssql::row::invalid_data)?;
-    Ok(CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: coverage.source.clone(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
+    Ok(CollectionDescription::of_read(
+        context.target,
+        context.partition,
+        coverage.source.clone(),
+        SourceObservation::engine_snapshot(
             StateSnapshotDescription {
                 dataset,
                 observed_from: context.observed_from,
@@ -34,7 +33,7 @@ pub(super) fn scoped_snapshot(
             },
             scope,
         ),
-    })
+    ))
 }
 
 impl CaptureBinding for OperationalRequest {
@@ -84,12 +83,7 @@ fn bind_frame(frame: OperationalFrame) -> Result<FrozenObservation> {
         }
         None => SourceObservation::snapshot_with_role(snapshot, writable),
     };
-    let description = CollectionDescription {
-        target: frame.context.target,
-        partition: frame.context.partition,
-        source: source.into(),
-        observation,
-        continuity: SourceContinuity::Unverified,
-    };
+    let description =
+        CollectionDescription::of_read(frame.context.target, frame.context.partition, source, observation);
     Ok(FrozenObservation { records: observations.into_iter().map(TelemetryRecord::Operational).collect(), description })
 }

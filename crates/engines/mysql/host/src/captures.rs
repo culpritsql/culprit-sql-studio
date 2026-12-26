@@ -10,7 +10,7 @@ use culprit_core::{
         StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
     },
 };
-use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mysql_knowledge::{
     blocking_capture::BlockingCapture,
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
@@ -143,13 +143,12 @@ impl PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<MysqlSnap
             ),
             None => SourceObservation::paged(snapshot),
         };
-        Ok(CollectionDescription {
-            target: header.database().clone().into(),
-            partition: header.partition(),
-            source: header.capture_source()?,
-            continuity: SourceContinuity::Unverified,
+        Ok(CollectionDescription::of_read(
+            header.database().clone().into(),
+            header.partition(),
+            header.capture_source()?,
             observation,
-        })
+        ))
     }
 
     fn record(
@@ -329,12 +328,11 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             let bound = bind_event_acquisition(*acquisition)?;
             bound.check_complete_wire(&request.budget)?;
             let records = bound.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
-            let description = CollectionDescription {
-                target: bound.context.target,
-                partition: bound.context.partition,
-                source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::engine_snapshot(
+            let description = CollectionDescription::of_read(
+                bound.context.target,
+                bound.context.partition,
+                MYSQL_SCHEDULED_EVENTS_SOURCE,
+                SourceObservation::engine_snapshot(
                     StateSnapshotDescription {
                         dataset: SnapshotDataset::Jobs,
                         observed_from: bound.context.observed_from,
@@ -344,7 +342,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                     },
                     MysqlFact::MysqlEventsScope { metadata: Box::new(bound.metadata) },
                 ),
-            };
+            );
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::RuntimeDistributions { database, observed_from, observed_until, points, coverage } => {
@@ -358,19 +356,18 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                     )))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let description = CollectionDescription {
-                target: database.into(),
-                partition: SourcePartition::Target,
-                source: "mysql-runtime-distributions".into(),
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            let description = CollectionDescription::of_read(
+                database.into(),
+                SourcePartition::Target,
+                "mysql-runtime-distributions",
+                SourceObservation::plain_snapshot(StateSnapshotDescription {
                     dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
                     observed_from,
                     observed_until,
                     records: records.len() as u32,
                     sources: coverage,
                 }),
-            };
+            );
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::Activity(frame) => culprit_core::adapter_capture::activity_frame(
@@ -389,13 +386,12 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             Ok(culprit_core::adapter_capture::current_work_frame(snapshot))
         }
         FrozenCapture::Deadlocks { database, history, events } => {
-            let description = CollectionDescription {
-                target: database.into(),
-                partition: SourcePartition::Target,
-                source: "innodb-latest-deadlock".into(),
-                continuity: SourceContinuity::Unverified,
-                observation: SourceObservation::event_history(history),
-            };
+            let description = CollectionDescription::of_read(
+                database.into(),
+                SourcePartition::Target,
+                "innodb-latest-deadlock",
+                SourceObservation::event_history(history),
+            );
             let records = events.into_iter().map(TelemetryRecord::Deadlock).collect();
             Ok(FrozenObservation { description, records })
         }
@@ -403,16 +399,15 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
 }
 
 fn instance_description(header: InstanceHeader<NativeDataset>, scope: Option<MysqlFact>) -> CollectionDescription {
-    CollectionDescription {
-        target: header.target,
-        partition: header.partition,
-        source: header.source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: match scope {
+    CollectionDescription::of_read(
+        header.target,
+        header.partition,
+        header.source,
+        match scope {
             Some(scope) => SourceObservation::engine_snapshot(header.snapshot, scope),
             None => SourceObservation::plain_snapshot(header.snapshot),
         },
-    }
+    )
 }
 
 fn bind_instance_rows(

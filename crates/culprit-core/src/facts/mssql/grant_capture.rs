@@ -8,7 +8,7 @@ use crate::{
     telemetry::{NativeDataset, SnapshotInput, *},
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::{
     activity::reads::held::telemetry::resources::GrantRequest,
     request_work::memory::capture::{GrantLookup, GrantRead},
@@ -66,13 +66,12 @@ impl CaptureBinding for GrantRequest {
                     }
                     _ => return Err(invalid()),
                 };
-                CollectionDescription {
-                    target: context.target,
-                    partition: context.partition,
-                    source: crate::source_id::CURRENT_REQUEST_MEMORY.into(),
-                    continuity: SourceContinuity::Unverified,
+                CollectionDescription::of_read(
+                    context.target,
+                    context.partition,
+                    crate::source_id::CURRENT_REQUEST_MEMORY,
                     observation,
-                }
+                )
             }
             CollectionSelection::SourceRead { .. } => {
                 let focus = request.selection.captured_read(&context)?;

@@ -7,7 +7,7 @@ use crate::{
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::plan_capture::cache::{CacheFocus, CacheHeader, CacheRead, CacheRow};
 use culprit_protocol::SourcePartition;
 pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
@@ -58,13 +58,7 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
             }
             _ => (read.partition.clone(), SourceObservation::paged(snapshot)),
         };
-        Ok(CollectionDescription {
-            target: read.target.clone(),
-            partition,
-            observation,
-            source: header.read.name().into(),
-            continuity: SourceContinuity::Unverified,
-        })
+        Ok(CollectionDescription::of_read(read.target.clone(), partition, header.read.name(), observation))
     }
     fn record(&self, row: CacheRow, header: &CacheHeader, source: &CollectionDescription) -> Result<SnapshotRecord> {
         let name = header.read.source();

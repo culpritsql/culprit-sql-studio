@@ -7,7 +7,6 @@ use super::capture_binding::{CaptureBinding, require_snapshot};
 use super::{EngineFact, MssqlFact};
 use crate::{Observation, ObservationBody, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::{
     catalog::{
         missing_indexes::{MISSING_INDEX_CAPTURE_SOURCE, MissingIndexFrame},
@@ -42,13 +41,12 @@ fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
     let observation = SourceObservation::snapshot_with_role(snapshot, local_database_writable);
     Ok(FrozenObservation {
         records,
-        description: CollectionDescription {
-            target: frame.target,
-            partition: frame.partition,
-            source: MISSING_INDEX_CAPTURE_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
+        description: CollectionDescription::of_read(
+            frame.target,
+            frame.partition,
+            MISSING_INDEX_CAPTURE_SOURCE,
             observation,
-        },
+        ),
     })
 }
 impl CaptureBinding for MissingIndexesRequest {

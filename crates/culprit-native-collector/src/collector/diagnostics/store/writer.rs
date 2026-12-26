@@ -4,7 +4,6 @@ use culprit_model::{
     CaptureIdentity,
     error_detail::{DeliveryProblem, OutboxProblem},
     serialization::json_size,
-    time::SourceContinuity,
     valid_digest,
 };
 use culprit_protocol::{
@@ -234,12 +233,11 @@ impl Files {
                     .filter_map(|revision| revision.investigation.as_ref()?.attempt.as_ref())
                     .all(|attempt| attempt.manifest_sha256.is_some())
             });
-        let source = CollectionDescription {
-            partition: culprit_protocol::SourcePartition::Target,
-            target: controller_target,
-            source: DIAGNOSTICS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+        let source = CollectionDescription::of_read(
+            controller_target,
+            culprit_protocol::SourcePartition::Target,
+            DIAGNOSTICS_SOURCE,
+            SourceObservation::Diagnostics(DiagnosticCaptureDescription {
                 parent: input.parent.clone(),
                 controller_version: input.controller_version,
                 step_id: update.step_id.clone(),
@@ -256,7 +254,7 @@ impl Files {
                     .collect::<Result<_>>()?,
                 refusals: diagnosis.refusals.clone(),
             }),
-        };
+        );
         let encoded_update = encode(update)?;
         let before = input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.as_ref());
         let ended: Vec<_> = update.checkpoint.watch.iter().flat_map(|after| ended_runs(before, after)).collect();

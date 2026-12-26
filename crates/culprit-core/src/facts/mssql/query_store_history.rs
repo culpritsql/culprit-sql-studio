@@ -1,18 +1,16 @@
 //! Bind the observed Query Store namespace, acquisition owner and execution groups to their capture.
 
 use crate::telemetry::*;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::query_store::history::{HistoryMetadata, HistoryRecheck};
 use culprit_protocol::SourcePartition;
 
 pub(super) fn bind_query_store_source(metadata: &HistoryMetadata) -> CollectionDescription {
-    CollectionDescription {
-        target: metadata.owner.target.clone(),
-        partition: SourcePartition::Target,
-        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
-        observation: SourceObservation::QueryHistory(metadata.query_history_description()),
-        continuity: SourceContinuity::Unverified,
-    }
+    CollectionDescription::of_read(
+        metadata.owner.target.clone(),
+        SourcePartition::Target,
+        culprit_mssql::read_sources::query_store::QUERY_STORE.id,
+        SourceObservation::QueryHistory(metadata.query_history_description()),
+    )
 }
 
 pub(super) fn bind_query_store_completion(

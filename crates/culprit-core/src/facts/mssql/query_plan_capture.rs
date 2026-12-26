@@ -5,7 +5,6 @@ use super::{bind_cache_summary, bind_tuning_row};
 use crate::telemetry::NativeDataset;
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::query_store::snapshot::{QueryPlanFrame, QueryPlanPoint, QueryPlanRows};
 
 fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -28,13 +27,12 @@ fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<Froz
     };
     Ok(FrozenObservation {
         records,
-        description: CollectionDescription {
-            target: frame.target,
-            partition: frame.partition,
-            source: point.name().into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(snapshot),
-        },
+        description: CollectionDescription::of_read(
+            frame.target,
+            frame.partition,
+            point.name(),
+            SourceObservation::plain_snapshot(snapshot),
+        ),
     })
 }
 

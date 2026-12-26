@@ -3,7 +3,6 @@
 use super::capture_binding::{CaptureBinding, require_snapshot};
 use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::native_failures::reads::NativeFailuresRequest;
 use culprit_mssql::{
     native_failures::extended_events::ExtendedEventsFrame, read_sources::native_failures::NATIVE_FAILURES,
@@ -13,19 +12,18 @@ use culprit_mssql::{
 pub fn bind_extended_events(frame: ExtendedEventsFrame) -> Result<FrozenObservation> {
     let source = frame.source_id()?;
     let coverage = frame.coverage();
-    let description = CollectionDescription {
-        partition: frame.partition,
-        target: frame.target,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+    let description = CollectionDescription::of_read(
+        frame.target,
+        frame.partition,
+        source,
+        SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::NativeFailures,
             observed_from: frame.observed_from,
             observed_until: frame.observed_until,
             records: coverage.records,
             sources: vec![coverage],
         }),
-    };
+    );
     let records = frame
         .observations
         .into_iter()

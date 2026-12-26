@@ -4,24 +4,8 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, CollectionDescription, CollectionRequest, SourceObservation,
     TelemetryRecord,
 };
-use culprit_model::{EngineId, Result, SourceContinuity, error_detail::CollectionStop};
+use culprit_model::{EngineId, Result, error_detail::CollectionStop};
 use culprit_protocol::{NativeReadContext, activity::ActivityFrame};
-
-impl CollectionDescription {
-    pub(crate) fn held_activity(
-        context: &NativeReadContext,
-        source: impl Into<String>,
-        observation: SourceObservation,
-    ) -> Self {
-        Self {
-            target: context.target.clone(),
-            partition: context.partition.clone(),
-            source: source.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        }
-    }
-}
 
 /// Everything that one poll saw. `bind` turns the engine's row into Core's.
 pub fn activity_frame<Row>(
@@ -30,9 +14,14 @@ pub fn activity_frame<Row>(
     source: impl Into<String>,
     bind: fn(Row) -> ActivityObservation,
 ) -> Result<FrozenObservation> {
-    let description =
-        CollectionDescription::held_activity(&frame.context, source, SourceObservation::plain_activity(frame.snapshot));
-    activity_rows(description, &frame.context, owner, frame.rows.into_iter().map(bind), None)
+    let context = frame.context;
+    let description = CollectionDescription::of_read(
+        context.target.clone(),
+        context.partition.clone(),
+        source,
+        SourceObservation::plain_activity(frame.snapshot),
+    );
+    activity_rows(description, &context, owner, frame.rows.into_iter().map(bind), None)
 }
 
 /// The sessions around one wait, for the request that asked about it.
@@ -44,7 +33,8 @@ pub fn blocking_frame(
     observation: SourceObservation,
     rows: impl Iterator<Item = ActivityObservation>,
 ) -> Result<FrozenObservation> {
-    let description = CollectionDescription::held_activity(&context, source, observation);
+    let description =
+        CollectionDescription::of_read(context.target.clone(), context.partition.clone(), source, observation);
     activity_rows(description, &context, owner, rows, Some(request))
 }
 

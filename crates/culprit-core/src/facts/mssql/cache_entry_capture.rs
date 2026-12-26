@@ -7,7 +7,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use super::{EngineFact, MssqlFact};
 use crate::{Observation, ObservationBody, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::{
     plan_cache::memory::{CacheEntryFrame, CacheEntryMemoryFocus},
     read_sources::query_store::CACHE_ENTRY_MEMORY,
@@ -50,16 +50,15 @@ fn bind_frame(frame: CacheEntryFrame, request: &CollectionRequest) -> Result<Fro
     };
     Ok(FrozenObservation {
         records,
-        description: CollectionDescription {
-            target: frame.target,
-            partition: frame.partition,
-            source: source.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
+        description: CollectionDescription::of_read(
+            frame.target,
+            frame.partition,
+            source,
+            SourceObservation::engine_snapshot(
                 snapshot,
                 MssqlFact::CacheEntryMemoryScope { focus: Box::new(frame.focus) },
             ),
-        },
+        ),
     })
 }
 impl CaptureBinding for CacheEntryMemoryFocus {

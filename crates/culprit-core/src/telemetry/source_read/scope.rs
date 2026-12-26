@@ -1,7 +1,7 @@
 //! The composed source decides which acquisition context is authoritative.
 use super::{CollectionDescription, NativeReadContext, Result, SourceReadFocus, SourceReadQuestion, invalid};
 use crate::telemetry::SourceObservation;
-use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_model::StateSourceCoverage;
 use culprit_protocol::{SourcePartition, source_read::QuestionDefinition};
 
 pub type SourceReadExecutionScope = culprit_protocol::source_read::SourceReadExecutionScope<
@@ -27,13 +27,7 @@ impl SourceReadFocus {
         if observation.source_read_question() != Some(native) {
             return Err(invalid());
         }
-        Ok(CollectionDescription {
-            target,
-            partition: SourcePartition::Target,
-            source,
-            continuity: SourceContinuity::Unverified,
-            observation,
-        })
+        Ok(CollectionDescription::of_read(target, SourcePartition::Target, source, observation))
     }
 }
 

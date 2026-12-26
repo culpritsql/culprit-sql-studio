@@ -1,6 +1,6 @@
 //! Attach the admitted recipe and capture custody to the driver's native results.
 
-use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, time::SourceContinuity};
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
 use culprit_protocol::{CollectionSubject, ResourceDiscoveryRequest, SourceShutdown};
 use std::sync::Arc;
 
@@ -155,13 +155,7 @@ fn operational(
         sources: captured.sources,
     };
     let observation = operational_observation(snapshot, focus);
-    let description = CollectionDescription {
-        partition: captured.partition,
-        target: captured.target,
-        source: captured.source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation,
-    };
+    let description = CollectionDescription::of_read(captured.target, captured.partition, captured.source, observation);
     let roster = Roster::new([owner.spec()], &[&owner.id()]).expect("the admitted source has one profile");
     check_operational_capture(&description, &records, &roster)?;
     Ok(FrozenObservation { description, records })

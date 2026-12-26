@@ -20,17 +20,16 @@ impl crate::read_adapter::PageBinding<BuiltinCaptureFiles, selected::SelectedHea
 {
     fn description(&self, header: &selected::SelectedHeader) -> Result<CollectionDescription> {
         header.read.require_file(&header.database, header.read.source)?;
-        Ok(CollectionDescription {
-            partition: culprit_protocol::SourcePartition::Target,
-            target: header.database.clone().into(),
-            source: header.read.source.into(),
-            continuity: culprit_model::time::SourceContinuity::Unverified,
-            observation: SourceObservation::paged(crate::telemetry::PagedSnapshotDescription {
+        Ok(CollectionDescription::of_read(
+            header.database.clone().into(),
+            culprit_protocol::SourcePartition::Target,
+            header.read.source,
+            SourceObservation::paged(crate::telemetry::PagedSnapshotDescription {
                 dataset: header.read.dataset.recorded(),
                 observed_from: header.observed_from.as_str().into(),
                 sources: vec![header.read.source.into()],
             }),
-        })
+        ))
     }
 
     fn record(

@@ -5,7 +5,7 @@ use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
     FocusedRequestResult, FocusedSnapshotHeader, SourceObservation, TelemetryRecord,
 };
-use culprit_model::{Result, SourceContinuity, error_detail::CollectionStop};
+use culprit_model::{Result, error_detail::CollectionStop};
 use culprit_protocol::{ObservedSourceId, request_work::FocusedRequestRead};
 
 type BoundRequestRead = FocusedRequestRead<Observation, FocusedRequestResult>;
@@ -42,18 +42,17 @@ pub fn request_frame(source: impl Into<String>, read: BoundRequestRead) -> Froze
 
 fn frame(source: String, profile: Option<CurrentRequestWorkProfile>, read: BoundRequestRead) -> FrozenObservation {
     let header = FocusedSnapshotHeader { profile, result: Box::new(read.outcome) };
-    let description = CollectionDescription {
-        target: read.context.target,
-        partition: read.context.partition,
+    let description = CollectionDescription::of_read(
+        read.context.target,
+        read.context.partition,
         source,
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::from_request_read(
+        SourceObservation::from_request_read(
             header,
             read.context.observed_from,
             read.context.observed_until,
             read.coverage,
         ),
-    };
+    );
     let records = read.observations.into_iter().map(TelemetryRecord::Operational).collect();
     FrozenObservation { description, records }
 }

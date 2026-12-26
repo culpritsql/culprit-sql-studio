@@ -3,7 +3,6 @@
 use super::capture_binding::{CaptureBinding, require_snapshot};
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::catalog::reads::settings::capture::SettingsRequest;
 use culprit_mssql::catalog::settings::{SETTINGS_CAPTURE_SOURCE, SettingsFrame};
 
@@ -47,12 +46,6 @@ fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {
     };
     Ok(FrozenObservation {
         records,
-        description: CollectionDescription {
-            target,
-            partition,
-            source: SETTINGS_CAPTURE_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        },
+        description: CollectionDescription::of_read(target, partition, SETTINGS_CAPTURE_SOURCE, observation),
     })
 }

@@ -5,7 +5,6 @@ use crate::telemetry::NativeDataset;
 
 use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::processor_capture::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
 
 impl CaptureBinding for ProcessorRead {
@@ -44,12 +43,11 @@ fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<Froz
     };
     Ok(FrozenObservation {
         records,
-        description: CollectionDescription {
-            target: frame.context.target,
-            partition: frame.context.partition,
-            source: point.source().into(),
-            observation: SourceObservation::plain_snapshot(snapshot),
-            continuity: SourceContinuity::Unverified,
-        },
+        description: CollectionDescription::of_read(
+            frame.context.target,
+            frame.context.partition,
+            point.source(),
+            SourceObservation::plain_snapshot(snapshot),
+        ),
     })
 }

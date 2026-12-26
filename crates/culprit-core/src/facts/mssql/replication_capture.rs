@@ -6,7 +6,6 @@ use culprit_mssql::replication::reads::capture::ReplicationRequest;
 
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::time::SourceContinuity;
 use culprit_mssql::{replication::ReplicationFrame, row::invalid_data};
 pub fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservation> {
     let context = frame.context;
@@ -28,13 +27,8 @@ pub fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservati
         ),
         None => SourceObservation::plain_snapshot(snapshot),
     };
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: MSSQL_REPLICATION_STATE_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation,
-    };
+    let description =
+        CollectionDescription::of_read(context.target, context.partition, MSSQL_REPLICATION_STATE_SOURCE, observation);
     Ok(FrozenObservation { description, records })
 }
 impl CaptureBinding for ReplicationRequest {

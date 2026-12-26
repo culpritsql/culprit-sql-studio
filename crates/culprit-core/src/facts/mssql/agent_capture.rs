@@ -2,7 +2,7 @@
 use super::MssqlFact;
 use super::capture_binding::{CaptureBinding, require_snapshot};
 use crate::{Observation, read_adapter::FrozenObservation, telemetry::*};
-use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mssql::agent_jobs::reads::inventory::AgentJobsRequest;
 use culprit_mssql::agent_jobs::{AgentRow, capture::AgentInventory};
 
@@ -43,12 +43,11 @@ impl CaptureBinding for AgentJobsRequest {
 
 fn bind_agent_read(read: AgentInventory, request: &CollectionRequest) -> Result<FrozenObservation> {
     let read = bind_agent_inventory(read);
-    let description = CollectionDescription {
-        target: read.context.target,
-        partition: read.context.partition,
-        source: culprit_mssql::agent_jobs::JOBS.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
+    let description = CollectionDescription::of_read(
+        read.context.target,
+        read.context.partition,
+        culprit_mssql::agent_jobs::JOBS,
+        SourceObservation::engine_snapshot(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: read.context.observed_from,
@@ -58,7 +57,7 @@ fn bind_agent_read(read: AgentInventory, request: &CollectionRequest) -> Result<
             },
             MssqlFact::MssqlAgentJobsScope { metadata: Box::new(read.metadata) },
         ),
-    };
+    );
     if let Err(mismatch) = description.matches_request(request) {
         return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }

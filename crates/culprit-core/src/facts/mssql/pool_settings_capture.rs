@@ -5,7 +5,7 @@ use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
 use super::capture_binding::CaptureBinding;
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::resources::pool::settings::PoolSettingsFrame;
 use culprit_mssql::resources::reads::history::pool::settings::capture::PoolSettingsRequest;
 use culprit_protocol::SourcePartition;
@@ -40,15 +40,14 @@ fn bind_frame(frame: PoolSettingsFrame) -> Result<FrozenObservation> {
     }
     Ok(FrozenObservation {
         records,
-        description: CollectionDescription {
-            target: frame.target,
-            partition: SourcePartition::Target,
-            source: MSSQL_POOL_SETTINGS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
+        description: CollectionDescription::of_read(
+            frame.target,
+            SourcePartition::Target,
+            MSSQL_POOL_SETTINGS_SOURCE,
+            SourceObservation::engine_snapshot(
                 snapshot,
                 super::MssqlFact::MssqlPoolSettingsScope { membership: Box::new(frame.membership) },
             ),
-        },
+        ),
     })
 }
