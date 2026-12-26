@@ -175,3 +175,6 @@ fn point_issue<Row>(point: &PageTaskHolderObservation<Row>) -> Option<Issue> {
         .any(|point| point.holder.relation != PageTaskHolderRelation::QualifiedRequest)
         .then_some(Issue::MissingNativeIdentity { part: MissingIdentity::Holder })
 }
+
+#[cfg(test)]
+mod tests;

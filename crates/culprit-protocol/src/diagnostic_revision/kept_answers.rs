@@ -53,6 +53,7 @@ pub struct KeptAnswer {
 }
 
 /// What one follow-up says, before the case decides whether it keeps it.
+#[derive(Debug, PartialEq)]
 pub struct NewAnswer {
     capture: DiagnosticCaptureRef,
     says: Vec<AnsweredSession>,

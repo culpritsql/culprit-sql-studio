@@ -163,6 +163,29 @@ fn a_signal_names_its_request_and_its_statement() {
     assert!(!lock.is_valid(), "a lock is no page");
 }
 
+/// What a page belonged to after the wait doesn't tell who wrote to it before. So the next wait for it is asked about.
+#[test]
+fn only_a_page_that_was_found_in_time_leads_to_its_writers() {
+    use crate::{diagnostic_report::MssqlDiagnosticReport, focused_recipe::MssqlFocusedRecipeKind as Recipe};
+    use culprit_protocol::diagnostic_revision::NativeAnswer as _;
+    let page = page_waits::observation();
+    let mut request = page.request.clone();
+    request.wait.as_mut().unwrap().identified_resources = vec![page.resource.clone()];
+    let signal = Signal::pages(&request).next().unwrap();
+    let key = NativeRecordIdentity::Operational { source: page.source.clone(), key: page.key().unwrap() };
+    let observation = page_waits::reference(key, 0);
+    let [in_time, late] = [false, true].map(|after_wait| MssqlDiagnosticReport::PageWait {
+        observation: observation.clone(),
+        blocking_contexts: vec![],
+        after_wait,
+    });
+    assert_eq!(signal.primary_questions(None), [Some(Recipe::PageWait), None]);
+    assert_eq!(signal.primary_questions(Some(&in_time)), [Some(Recipe::PageWaitWriters), Some(Recipe::PageWait)]);
+    assert_eq!(signal.primary_questions(Some(&late)), [Some(Recipe::PageWait), None]);
+    assert_eq!((in_time.found_page(), late.found_page()), (Some(&observation), None));
+    assert!(in_time.came_in_time() && !late.came_in_time());
+}
+
 /// A task address is used again, so the page that was read with the task tells which wait it was.
 #[test]
 fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {

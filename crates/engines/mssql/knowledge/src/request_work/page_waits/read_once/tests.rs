@@ -52,9 +52,14 @@ fn only_a_check_that_found_no_wait_ends_it() {
         let row = alone(request, wait, Some(table("orders")));
         assert!(row.is_valid(), "{request:?} {wait:?}");
         assert_eq!(row.wait_is_over(), over, "{request:?} {wait:?}");
+        assert_eq!(row.came_after_wait(), over, "{request:?} {wait:?}");
     }
     let unchecked = NativePageWait { before_check: None, after_check: None, ..observation() };
     assert!(!unchecked.wait_is_over());
+    let mut found = observation();
+    let last = found.after_check.as_mut().unwrap();
+    (last.request, last.wait) = (Missing, Unqualified);
+    assert!(found.wait_is_over() && !found.came_after_wait(), "its page was found while the request still waited");
 }
 
 #[test]

@@ -4,6 +4,7 @@ use super::kept_answers::{NewAnswer, keep};
 use crate::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_model::identity::FocusedRequestBinding;
 
+#[derive(Debug, PartialEq)]
 pub struct FocusResult<Report> {
     analysis: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
