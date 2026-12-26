@@ -1,6 +1,7 @@
 //! YSQL observation policy over one borrowed session. The driver owns connection lifetime,
 //! cancellation, wall-clock scheduling and execution of user statements.
 pub mod activity;
+pub mod approval;
 pub mod ash;
 #[cfg(test)]
 mod capture_tests;

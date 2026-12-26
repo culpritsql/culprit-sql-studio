@@ -1,5 +1,17 @@
 use super::*;
 use culprit_protocol::text_query::{ArrayParameter, MeteredQuery, QueryRead, Row};
+use culprit_yugabyte_portable::ID;
+
+fn context() -> NativeReadContext {
+    let at = "2026-01-01T00:00:00Z";
+    NativeReadContext {
+        target: culprit_model::DatabaseIdentity::server(ID, "shop", "fixture.invalid", 5433, None).into(),
+        partition: culprit_protocol::SourcePartition::Target,
+        observed_from: at.into(),
+        observed_until: at.into(),
+        database_writable: None,
+    }
+}
 
 /// A session after its last question.
 struct After(Option<u64>);
@@ -56,12 +68,13 @@ async fn a_poll_stays_verified_if_its_last_question_cost_the_connection_and_only
             host: "fixture.invalid".into(),
             port: 5433,
             budget: CollectionBudget::default(),
+            approval: ReadApproval::default(),
             last: LastBlockers::default(),
             seen: None,
             observed: None,
         };
         assert!(!reader.verify().await.unwrap(), "nothing was read yet");
-        reader.observed = Some(Observed { generation: Some(1), ended });
+        reader.observed = Some(Observed { context: context(), generation: Some(1), ended });
         assert_eq!(reader.verify().await.unwrap(), verified, "connection {now:?}, ended by the last question: {ended}");
     }
 }

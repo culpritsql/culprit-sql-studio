@@ -10,10 +10,11 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_provider_contract::{
-    Provider, ProviderConstructionPolicy, ProviderDeclaration, ProviderReadContext, ProviderReads, TelemetryProvider,
-    TelemetryRequest,
+    BuiltinSafety, Provider, ProviderConstructionPolicy, ProviderDeclaration, ProviderReadContext, ProviderReads,
+    TelemetryProvider, TelemetryRequest,
 };
 use culprit_yugabyte_provider::{YugabyteProvider, component_version, recipes::DECLARED_READS};
+use std::sync::Arc;
 
 pub fn declaration() -> ProviderDeclaration {
     ProviderDeclaration {
@@ -22,9 +23,11 @@ pub fn declaration() -> ProviderDeclaration {
         construction: ProviderConstructionPolicy::DeferredNativeWork,
         open: |spec, owner, context| Ok(Box::new(YugabyteBinding::open(spec, owner, context)?)),
         recipes: recipes::declarations(),
-        // None of its reads is approved to run on its own, so none belongs to the default schedule either.
-        builtin_safety: None,
-        profile_selectors: Vec::new(),
+        builtin_safety: Some(BuiltinSafety {
+            component: component_version(),
+            verifier: Arc::new(builtin_safety::verify),
+        }),
+        profile_selectors: recipes::profile_selectors(),
         cost_qualification: None,
     }
 }
@@ -102,6 +105,7 @@ impl Provider for YugabyteBinding {
     }
 }
 
+mod builtin_safety;
 mod captures;
 mod interactive;
 mod recipes;
@@ -122,8 +126,10 @@ impl TelemetryProvider for YugabyteBinding {
         self.0.lost_read(sessions).await
     }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        let request = input.require_ordinary()?;
-        recipes::open(&self.0, request)
+        match input {
+            TelemetryRequest::Ordinary(request) => recipes::open(&self.0, request),
+            TelemetryRequest::Profiled { request, profile } => recipes::open_approved(&self.0, request, profile),
+        }
     }
 }
 

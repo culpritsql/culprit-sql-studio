@@ -1,28 +1,53 @@
 use super::*;
+use crate::probe::Identity;
 use crate::reads::probe::{self, Probe};
 use culprit_model::{DatabaseIdentity, plan::digest, time::canonical_time};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
-pub struct Metadata {
-    pub probe: Probe,
+use std::borrow::Borrow;
+/// The server and the session that a capture reads on. A poll knows only the identity of its server.
+pub struct Metadata<Server = Probe> {
+    pub probe: Server,
     pub node: String,
     pub backend: u64,
     pub database: DatabaseIdentity,
 }
-impl Metadata {
+impl<Server: Borrow<Identity>> Metadata<Server> {
+    fn server(&self) -> &Identity {
+        self.probe.borrow()
+    }
     pub fn activity_epoch(&self) -> Option<String> {
-        let started = self.probe.started.as_deref()?;
+        let started = self.server().started.as_deref()?;
         canonical_time(started).ok()?;
-        Some(digest(format!("{}|{}|{}|ysql-activity-v1", self.node, self.probe.oid, started).as_bytes()))
+        Some(digest(format!("{}|{}|{}|ysql-activity-v1", self.node, self.server().oid, started).as_bytes()))
     }
     pub fn same_activity_source(&self, other: &Self) -> bool {
         self.database == other.database
             && self.node == other.node
             && self.backend == other.backend
-            && self.probe.oid == other.probe.oid
-            && self.probe.started == other.probe.started
-            && self.probe.version == other.probe.version
-            && self.probe.compatibility == other.probe.compatibility
+            && self.server().oid == other.server().oid
+            && self.server().started == other.server().started
+            && self.server().version == other.server().version
+            && self.server().compatibility == other.server().compatibility
     }
+    pub fn completed_action_context(&self, after: &Self) -> Option<NativeReadContext> {
+        if !self.same_activity_source(after) || self.node.bytes().all(|byte| byte == b'0') {
+            return None;
+        }
+        let context = NativeReadContext {
+            target: self.database.clone().into(),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(crate::statements::node_member(&self.node)?),
+                epoch: Some(self.activity_epoch()?),
+            },
+            observed_from: canonical_time(&self.server().now).ok()?,
+            observed_until: canonical_time(&after.server().now).ok()?,
+            // Every node of a primary cluster writes, and one of a read replica doesn't. Nothing here says which it is.
+            database_writable: None,
+        };
+        context.has_qualified_local_owner().then_some(context)
+    }
+}
+impl Metadata {
     pub fn same_source(&self, other: &Self) -> bool {
         self.same_statement_counters(other)
             && self.backend == other.backend
@@ -45,38 +70,39 @@ impl Metadata {
             && self.probe.rpc_metrics == other.probe.rpc_metrics
     }
 }
+/// Which server a poll reads, asked with one statement. It says less than `read`, and it costs less, too.
+pub async fn activity(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata<Identity>> {
+    let row = one(reader, &crate::probe::identity_sql()).await?;
+    let server = crate::probe::decode_identity(&row)?;
+    let node = known_node(&server, crate::probe::decode_local_node(&row))?;
+    of_session(server, node, &row, host, port)
+}
 pub async fn read(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata> {
     let probe = probe::read_from(reader).await?;
     from_probe(reader, host, port, probe).await
 }
 pub async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u16, probe: Probe) -> Result<Metadata> {
-    let node = probe.node.clone().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-    canonical_time(probe.started.as_deref().ok_or_else(invalid)?)?;
+    let node = known_node(&probe, probe.node.clone())?;
     let row = one(reader, crate::probe::BACKEND_PID_SQL).await?;
-    let backend = crate::probe::decode_backend_pid(&row)?;
-    Ok(Metadata {
-        database: DatabaseIdentity::server(culprit_yugabyte_portable::ID, &probe.database, host, port, None),
-        probe,
-        node,
-        backend,
-    })
+    of_session(probe, node, &row, host, port)
 }
 
-impl Metadata {
-    pub fn completed_action_context(&self, after: &Self) -> Option<NativeReadContext> {
-        if !self.same_activity_source(after) || self.node.bytes().all(|byte| byte == b'0') {
-            return None;
-        }
-        let context = NativeReadContext {
-            target: self.database.clone().into(),
-            partition: SourcePartition::InstanceLocal {
-                member: Some(crate::statements::node_member(&self.node)?),
-                epoch: Some(self.activity_epoch()?),
-            },
-            observed_from: canonical_time(&self.probe.now).ok()?,
-            observed_until: canonical_time(&after.probe.now).ok()?,
-            database_writable: None,
-        };
-        context.has_qualified_local_owner().then_some(context)
-    }
+/// A capture needs a node with a name and a start. Without them nobody could tell its next capture from another node's.
+fn known_node(server: &Identity, node: Option<String>) -> Result<String> {
+    let node = node.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+    canonical_time(server.started.as_deref().ok_or_else(invalid)?)?;
+    Ok(node)
+}
+
+fn of_session<Server: Borrow<Identity>>(
+    probe: Server,
+    node: String,
+    session: &Row,
+    host: &str,
+    port: u16,
+) -> Result<Metadata<Server>> {
+    let backend = crate::probe::decode_backend_pid(session)?;
+    let database = &probe.borrow().database;
+    let database = DatabaseIdentity::server(culprit_yugabyte_portable::ID, database, host, port, None);
+    Ok(Metadata { probe, node, backend, database })
 }

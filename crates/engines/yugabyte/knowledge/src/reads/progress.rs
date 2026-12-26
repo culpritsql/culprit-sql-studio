@@ -65,7 +65,8 @@ impl<'a> Request<'a> {
             )
             .await
             .and_then(optional_row)?;
-        let mut progress = YsqlProgress { session: id.into(), taken_at: p.now, ..Default::default() };
+        let database = p.oid;
+        let mut progress = YsqlProgress { session: id.into(), taken_at: p.identity.now, ..Default::default() };
         progress.note = Some(message!("provider.yugabyte.progress.note").into());
         let Some(row) = activity else {
             progress.note = Some(message!("provider.yugabyte.progress.backend_gone").into());
@@ -116,10 +117,10 @@ impl<'a> Request<'a> {
                     request: Some(NativeActivityIdentity { id: "statement".into(), generation: query_start.clone() }),
                     transaction: None,
                 };
-                let (query, params) = index::sql(p.oid, &node, &actor)?;
+                let (query, params) = index::sql(database, &node, &actor)?;
                 session.query_array_rows(&query, ArrayParameter::Text(params), 2).await.and_then(optional_row)
             } else {
-                let phase_sql = progress_phase_sql(command, p.global, p.oid, pid);
+                let phase_sql = progress_phase_sql(command, p.global, database, pid);
                 session
                     .query_array_rows(&phase_sql, ArrayParameter::Text(vec![started, query_start, node]), 2)
                     .await

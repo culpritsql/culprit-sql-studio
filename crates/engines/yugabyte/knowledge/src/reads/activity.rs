@@ -5,6 +5,7 @@ mod lock_waits;
 pub use blockers::{LastAnswer, Polled};
 
 use super::{
+    approval::Approval,
     native::{self, metadata},
     recipes::Registration,
 };
@@ -21,12 +22,17 @@ use crate::{
     probe::Probe,
 };
 
-/// Three metadata reads at either bound, one local frame, the session's own setup, and then the lock view with the session
-/// history or one question for the SQL of new statements, within a short deadline.
+/// The session's own setup, one question about the server at either bound, one local frame, and then the lock view with the
+/// session history or one question for the SQL of new statements, within a short deadline.
+///
+/// Measured on 2026.1.2 with two processors. What counts is that each poll has a new session, because the first use of a
+/// catalog fetches it from the cluster's master: 340 ms of CPU for the sessions, and 450 to 750 ms with the locks. In a
+/// session that stays open they take 10 and 20 to 75 ms. 280 idle sessions cost about as much as none. A node without a
+/// free processor doesn't always answer within the second, and then the poll fails.
 pub(super) const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: 500,
     page_rows: 500,
-    max_queries: 10,
+    max_queries: 6,
     statement_timeout_ms: 1_000,
     total_timeout_ms: 5_000,
     ..CollectionBudget::upper_limits()
@@ -46,8 +52,11 @@ pub async fn capture<R: NoticeRead>(
     host: &str,
     port: u16,
     budget: &CollectionBudget,
+    approval: Approval<'_>,
 ) -> Result<Polled> {
-    let before = metadata::read(reader, host, port).await?;
+    approval.ensure_active()?;
+    let before = metadata::activity(reader, host, port).await?;
+    approval.admit(reader, &before)?;
     let notices = reader.notices();
     let sql = crate::activity::selected_query(before.probe.compatibility, budget.max_snapshot_rows as usize + 1);
     let read_session = &mut *reader;
@@ -58,10 +67,21 @@ pub async fn capture<R: NoticeRead>(
         |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
-    let after = metadata::read(reader, host, port).await?;
+    let after = metadata::activity(reader, host, port).await?;
     if !before.same_activity_source(&after) {
         return Err(CollectionStop::SourceChanged.error());
     }
+    let context = match before.completed_action_context(&after) {
+        Some(node) => node,
+        None => NativeReadContext {
+            target: before.database.clone().into(),
+            partition: SourcePartition::Target,
+            database_writable: None,
+            observed_from: canonical_time(&before.probe.now)?,
+            observed_until: canonical_time(&after.probe.now)?,
+        },
+    };
+    approval.complete(reader, &context)?;
     let visible = before.probe.statement_role.is_none() && after.probe.statement_role.is_none() && read.fully_visible;
     let complete = visible && !read.limited && reader.notices() == notices;
     let source = format!("ysql-activity-{}", before.node);
@@ -75,15 +95,8 @@ pub async fn capture<R: NoticeRead>(
     } else if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
-    let context = NativeReadContext {
-        target: before.database.clone().into(),
-        partition: SourcePartition::Target,
-        database_writable: None,
-        observed_from: canonical_time(&before.probe.now)?,
-        observed_until: canonical_time(&after.probe.now)?,
-    };
     let snapshot = ActivitySnapshotDescription {
-        database_writable: None,
+        database_writable: context.database_writable,
         epoch: Some(before.activity_epoch().ok_or_else(native::invalid)?),
         observed_from: context.observed_from.clone(),
         observed_until: context.observed_until.clone(),

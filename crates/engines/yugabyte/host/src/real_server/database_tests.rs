@@ -481,7 +481,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     assert!(native::read_terminations(&session, &probe, &options, 1).await.unwrap().partial);
     session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
     let mut global_probe = native::read_probe(session.fixture_client()).await.unwrap();
-    global_probe.now = probe.now.clone();
+    global_probe.identity.now = probe.now.clone();
     let global = native::read_terminations(&session, &global_probe, &options, 1000).await.unwrap();
     assert_eq!(global.events, local.events);
     assert_eq!(global.scope, culprit_model::workload::CounterScope::Cluster);
@@ -724,7 +724,7 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
     assert!(short.period.partial && short.period.observations == 1.0);
     session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
     let mut global_probe = native::read_probe(session.fixture_client()).await.unwrap();
-    global_probe.now = probe.now.clone(); // Compare the same closed range, despite work since the first read.
+    global_probe.identity.now = probe.now.clone(); // Compare the same closed range, despite work since the first read.
     let global = native::read_activity_history(&session, &global_probe, &options, 10_000).await.unwrap();
     assert_eq!(global.period.scope, culprit_model::workload::CounterScope::Cluster);
     assert!(global.events.iter().all(|e| e.node == probe.node));

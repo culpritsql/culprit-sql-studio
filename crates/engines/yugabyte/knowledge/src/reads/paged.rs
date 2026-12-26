@@ -283,7 +283,7 @@ impl PageCapture {
         let execution = if unchanged { execution(self.recipe, &before.metadata, &after)? } else { None };
         Ok(SnapshotRecheck {
             unchanged,
-            observed_until: after.probe.now,
+            observed_until: after.probe.identity.now,
             settings_context: None,
             execution: execution.map(Box::new),
             scopes: vec![SnapshotScope::Available {

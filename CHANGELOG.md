@@ -36,6 +36,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Crowded servers.** If there are more sessions, statements, settings or tables than a read can take, it keeps the most important ones and says that there are more. Until now, it often kept nothing.
 - **SQL of PostgreSQL's and YugabyteDB's statements.** The collector learns it from the sessions that run them. It doesn't read the text file of `pg_stat_statements` for that.
 - **PostgreSQL 14 to 17.** Their statement counters are read as well.
+- **YugabyteDB's sessions.** On YugabyteDB 2026.1, the collector now looks at the sessions of a node every minute by itself, and names who waits and who blocks them. Until now, it did so only after somebody had approved that read. Other versions still need such an approval. A poll that ends on another node than it began, or after a restart, is thrown away.
 - **Unattended databases.** `/ready`, `/metrics` and `culprit collect outbox status` name each database that nobody has read for 15 minutes, with the reason. `culprit_collector_starts_within_an_hour` and `culprit_collector_last_end` show a collector that keeps restarting, and why.
 - **Refused credentials.** If Azure Data Explorer, ClickHouse, Azure Blob Storage or S3 refuses the collector's credentials, `/ready` and the log say so. Until now, it looked as if the store didn't answer.
 - **A dropped column.** If the warehouse loses a column while the collector runs, sending pauses and `/ready` names the column. Once it's back, sending goes on by itself.

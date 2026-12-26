@@ -1305,7 +1305,7 @@ unqualified, retired, conflicting or unavailable profiles remain coverage gaps; 
 cap never promotes one. The same policy applies to every provider, including injected registrations.
 
 The current built-in Standard baselines include Activity and Settings on MySQL 8.4 and MariaDB 11.8, and on the
-releases of PostgreSQL in the table below. A read that the collector starts by itself goes only to the releases that it
+releases of PostgreSQL in the table below. On YugabyteDB they include Activity. A read that the collector starts by itself goes only to the releases that it
 was run on: it was complete there, it named the same rows as on the others, and its cost was measured. A server of
 another release is refused, and the refusal names these:
 
@@ -1340,6 +1340,17 @@ back between two reads, so its work in between is at least the difference.
 
 Earlier versions of MariaDB 10.6 and 10.11 don't have `server_uid`, which tells one server from another, so they are
 refused.
+
+| Read | YugabyteDB 2026.1 |
+|---|---|
+| `yugabyte.activity` | yes |
+
+`yugabyte.activity` reads the sessions of one node and asks who waits for whom. It needs a node that names itself
+(`yb_get_local_tserver_uuid`). A poll that ends on another node, or after a restart, is thrown away. Any node of a
+primary cluster may be written to, and one of a read replica cluster may not. The poll doesn't know which one it read,
+so its capture says that this isn't known. On a node with two processors a poll took 0.3 to 0.75 seconds of CPU. Most
+of it is the new session, for which YugabyteDB fetches its catalog from the master. A node without a free processor
+doesn't always answer within the second that a statement may take, and then the poll fails and the next one asks again.
 
 MySQL/MariaDB Settings admission requires a writable native role.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
@@ -2573,7 +2584,7 @@ for the current native identity gates and remaining source restrictions.
 
 Baseline sources preserve stricter caller budgets and cap retained rows at 500 and statement time at one second. The
 total native time is capped at 15 seconds for SQL Server and at five seconds for the other engines. Their native phase
-ceilings are eight for SQL Server, six for PostgreSQL, twenty for MySQL/MariaDB and eight for YugabyteDB. Setup and
+ceilings are eight for SQL Server, six for PostgreSQL, twenty for MySQL/MariaDB and six for YugabyteDB. Setup and
 prepared-statement phases count toward those limits; the counts are not a claim about server work per SQL statement.
 These hard bounds do not establish production overhead under representative load.
 

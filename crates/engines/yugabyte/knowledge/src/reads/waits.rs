@@ -112,7 +112,7 @@ impl WaitWindow {
         let seconds = MessageValue::Digits(seconds.to_string());
         Ok(WaitSample {
             engine: culprit_yugabyte_portable::ID,
-            taken_at: p.now,
+            taken_at: p.identity.now,
             seconds: elapsed,
             method: if p.global {
                 message!("provider.yugabyte.waits.method_cluster", seconds = seconds).into()

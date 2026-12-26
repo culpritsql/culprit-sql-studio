@@ -10,6 +10,7 @@ use crate::{
     paged_capture::PageRead,
     probe::{AshRequests, decode_probe, nodes_sql},
     reads::{
+        approval::Approval,
         fixture::{BACKEND, NODE, NOW, REQUEST, probe, row},
         fixture_owner,
         operational::OperationalCapture,
@@ -18,7 +19,7 @@ use crate::{
     statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL, known_columns},
 };
 use culprit_check_kit::statement_changes::MAX_LISTED;
-use culprit_model::{DatabaseIdentity, SourceFailure};
+use culprit_model::{DatabaseIdentity, SourceFailure, error::SourceRefusal};
 use culprit_protocol::{
     CollectionTarget, SnapshotScope, SourcePartition,
     query_definitions::seen::{SeenStatement, SeenStatements},
@@ -79,6 +80,7 @@ impl Session {
             TRUSTED_EXTENSION_FUNCTION_SQL => one("trusted", "t"),
             RELATION_COLUMNS_SQL => known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect(),
             _ if sql == probe_sql() => vec![self.probe.clone()],
+            _ if sql == identity_sql() => vec![named(&self.probe)],
             _ if sql.starts_with("WITH k AS ") => vec![survey(self.crowded)],
             _ if sql == nodes_sql() => one("node", NODE),
             _ if sql == clock_sql() => one("at", NOW),
@@ -93,6 +95,13 @@ impl Session {
             _ => vec![],
         }
     }
+}
+
+/// The same server, asked in one question who it is and who we are there.
+fn named(probe: &Row) -> Row {
+    let asked = ["version", "compatibility", "database", "oid", "now", "started", "role_oid", "all_stats"];
+    let known = asked.map(|name| (name, probe.value(name).flatten()));
+    row(&[&known[..], &[("node", Some(NODE)), ("backend", Some("777"))]].concat())
 }
 
 /// The amounts are whole numbers, so only digits differ from the statement that the row declares.
@@ -159,7 +168,7 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
             // The second poll sees the wait end. The third one has nothing to ask about it, and wants to know the SQL.
             for calm in [false, true, true] {
                 session.calm = calm;
-                let poll = activity::capture(session, HOST, PORT, &budget).await?;
+                let poll = activity::capture(session, HOST, PORT, &budget, Approval::default()).await?;
                 let (frame, answer) = poll.with_last_question(session, last.as_ref(), Some(&Forgetful)).await?;
                 let coverage = frame.snapshot.coverage;
                 assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
@@ -278,9 +287,46 @@ fn only_activity_and_progress_use_short_telemetry_deadlines() {
             }
         };
         read.limit.validate().unwrap();
-        assert_eq!(read.limit.max_queries, 10);
+        // A poll asks once who the server is, and not which views it has.
+        let queries = if matches!(read.route, Route::Activity) { 6 } else { 10 };
+        assert_eq!(read.limit.max_queries, queries);
         assert_eq!((read.limit.statement_timeout_ms, read.limit.total_timeout_ms), (1_000, 5_000));
     }
+}
+
+#[test]
+fn an_approval_covers_all_builds_of_its_release_and_no_other_one() {
+    let approved = approved("yugabyte.activity");
+    assert!(check_release(None, "2025.2.0.0-b0").is_ok());
+    for version in ["2026.1.2.0-b0", "2026.1.10.1-b7", "2026.1"] {
+        assert!(check_release(Some(approved), version).is_ok(), "{version}");
+    }
+    for (version, found) in [("2025.2.0.0-b0", "2025.2"), ("2026.10.0.0-b1", "2026.10"), ("2.20.1.0-b0", "2.20")] {
+        let refused = check_release(Some(approved), version).unwrap_err();
+        let expected = SourceRefusal::unapproved_release(&format!("YugabyteDB {found}"), &["YugabyteDB 2026.1"]);
+        assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+    }
+    for read in ["yugabyte.operational", "yugabyte.unknown"] {
+        assert!(super::approved(read).is_empty(), "{read}");
+    }
+}
+
+/// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
+#[test]
+fn the_docs_name_the_releases_that_each_read_is_approved_for() {
+    let reads: Vec<_> = REGISTRATIONS.iter().filter(|read| read.is_guarded()).collect();
+    let releases: BTreeSet<_> = reads.iter().flat_map(|read| read.approved).map(|release| release.series).collect();
+    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+    let named = releases.iter().map(|series| format!("YugabyteDB {series}"));
+    let mut table = line(std::iter::once("Read".to_owned()).chain(named).collect());
+    table.push_str(&format!("|---|{}\n", "---|".repeat(releases.len())));
+    for read in reads {
+        let covers = |series: &&str| read.approved.iter().any(|release| release.series == *series);
+        let cells = releases.iter().map(|series| if covers(series) { "yes" } else { "no" }.to_owned());
+        table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(cells).collect()));
+    }
+    let docs = include_str!("../../../../../../../docs/collector.md");
+    assert!(docs.contains(&table), "docs/collector.md needs this table:\n{table}");
 }
 
 #[tokio::test]
@@ -326,7 +372,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
         let probes = servers().map(|server| decode_probe(&server, Some(NODE.into())).unwrap());
         let mut sent: Vec<_> = probes.iter().filter_map(|probe| read.statements(probe).ok()).flatten().collect();
         // It asks which views the server has and reads none of them.
-        sent.retain(|sql| *sql != probe_sql());
+        sent.retain(|sql| *sql != probe_sql() && *sql != identity_sql());
         let of_family = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten();
         let of_server = OWN.iter().filter(|(name, _)| sent.iter().any(|sql| sql.contains(name)));
         let needed: BTreeSet<_> =

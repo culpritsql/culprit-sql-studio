@@ -204,7 +204,12 @@ mod tests {
         let window = row(&[("start", Some("2020-01-01T05:00:00Z")), ("end", Some(NOW)), ("allowed", Some("t"))]);
         let replies = [nodes(before), Ok(ended_on.iter().map(ended).collect()), nodes(after), Ok(vec![window])];
         let mut session = Reader { replies: replies.into(), ..Reader::default() };
-        let probe = Probe { now: NOW.into(), node: Some(NODE.into()), global: true, ..probe() };
+        let probe = Probe {
+            identity: crate::probe::Identity { now: NOW.into(), ..probe().identity },
+            node: Some(NODE.into()),
+            global: true,
+            ..probe()
+        };
         read_from(&mut session, &probe, &SnapshotOptions::default(), 10).await.unwrap()
     }
 
@@ -225,12 +230,15 @@ mod tests {
 
     fn probe() -> Probe {
         Probe {
-            now: "2026-11-15T10:00:00Z".into(),
-            started: None,
-            version: "2.20.0.0".into(),
-            compatibility: 110_200,
-            database: "app".into(),
-            oid: 1,
+            identity: crate::probe::Identity {
+                now: "2026-11-15T10:00:00Z".into(),
+                started: None,
+                version: "2.20.0.0".into(),
+                compatibility: 110_200,
+                database: "app".into(),
+                oid: 1,
+                statement_role: None,
+            },
             node: None,
             cluster: false,
             global: false,
@@ -240,7 +248,6 @@ mod tests {
             metrics: false,
             rpc_metrics: false,
             ash_requests: crate::probe::AshRequests::Unknown,
-            statement_role: None,
         }
     }
 

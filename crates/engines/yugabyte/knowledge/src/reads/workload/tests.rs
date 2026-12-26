@@ -13,13 +13,16 @@ fn row(fields: &[(&str, Option<&str>)]) -> Row {
 
 fn probe() -> Probe {
     Probe {
+        identity: crate::probe::Identity {
+            now: "2026-11-16T10:00:00Z".into(),
+            started: Some(STARTED.into()),
+            version: "2025.2.0.0".into(),
+            compatibility: 150002,
+            database: "shop".into(),
+            oid: 16384,
+            statement_role: None,
+        },
         ash_requests: crate::probe::AshRequests::WithSession,
-        now: "2026-11-16T10:00:00Z".into(),
-        started: Some(STARTED.into()),
-        version: "2025.2.0.0".into(),
-        compatibility: 150002,
-        database: "shop".into(),
-        oid: 16384,
         node: Some(NODE.into()),
         cluster: false,
         global: false,
@@ -28,7 +31,6 @@ fn probe() -> Probe {
         statement_info: true,
         metrics: false,
         rpc_metrics: false,
-        statement_role: None,
     }
 }
 
@@ -169,7 +171,7 @@ async fn multiple_contexts_unknown_or_changed_members_processes_and_partial_read
                 ])])
             }
             "missing-member" => probe.node = None,
-            "missing-process" => probe.started = None,
+            "missing-process" => probe.identity.started = None,
             "member" => reader.replies[3] = Ok(epoch("11111111111111111111111111111111", STARTED)),
             "process" => reader.replies[3] = Ok(epoch(NODE, "2026-11-16T09:00:00Z")),
             _ => reader.notice_on = Some(3),
@@ -227,8 +229,8 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
         probe.statement_info = false;
         let mut reader = reader(statement(&[]));
         if legacy {
-            probe.version = "2024.2.0.0".into();
-            probe.compatibility = 110002;
+            probe.identity.version = "2024.2.0.0".into();
+            probe.identity.compatibility = 110002;
             let native_columns = columns()
                 .into_iter()
                 .filter_map(|column| {

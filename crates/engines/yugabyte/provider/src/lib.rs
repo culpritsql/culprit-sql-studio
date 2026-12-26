@@ -1,4 +1,5 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
+mod approval;
 mod collect;
 #[cfg(test)]
 mod interactive_tests;
@@ -13,6 +14,7 @@ mod progress;
 mod read;
 #[cfg(test)]
 mod row;
+pub mod safety;
 mod sessions;
 pub use culprit_yugabyte_knowledge::scan_sources as sources;
 mod telemetry;
@@ -252,6 +254,7 @@ impl YugabyteProvider {
     }
 }
 
+pub use approval::ReadApproval;
 pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
 pub use culprit_yugabyte_knowledge::reads::recipes;
 pub use paged::PageReader;
@@ -262,8 +265,9 @@ impl YugabyteProvider {
     pub fn read_page_stream(&self, read: PageRead, budget: &culprit_protocol::CollectionBudget) -> PageReader {
         PageReader::new(self.connector.clone(), read, budget, self.last_statements.clone(), self.seen.get())
     }
-    pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget) -> ActivityReader {
-        ActivityReader::new(self.connector.clone(), budget, self.last_blockers.clone(), self.seen.get())
+    pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget, approval: ReadApproval) -> ActivityReader {
+        let last = self.last_blockers.clone();
+        ActivityReader::new(self.connector.clone(), budget, approval, last, self.seen.get())
     }
     pub fn read_progress(
         &self,

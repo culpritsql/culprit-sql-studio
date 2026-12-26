@@ -116,7 +116,7 @@ impl OperationalCapture {
             settings_context: None,
             execution: None,
             unchanged: before.same_source(&after),
-            observed_until: after.probe.now,
+            observed_until: after.probe.identity.now,
             scopes: std::mem::take(&mut self.scopes),
         })
     }

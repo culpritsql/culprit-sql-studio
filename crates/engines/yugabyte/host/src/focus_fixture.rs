@@ -80,9 +80,14 @@ pub(crate) struct Reader {
     pub closed: bool,
     pub unconfirmed: bool,
     pub notices: u64,
+    /// The connection that the session holds. Only a read under an approval asks.
+    pub generation: Option<u64>,
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
+    fn connection_generation(&self) -> Option<u64> {
+        self.generation
+    }
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         assert!(!self.closed);
         self.calls.push(sql.into());

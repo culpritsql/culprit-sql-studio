@@ -38,7 +38,7 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
 }
 
 #[test]
-fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cost_qualification() {
+fn every_public_declaration_has_one_actual_offline_constructor_and_only_the_approval_of_its_row() {
     let declarations = declarations();
     assert!(recipe_catalog_is_valid(&declarations));
     assert_eq!(declarations.len(), REGISTRATIONS.len());
@@ -46,7 +46,9 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
     for (registration, descriptor) in REGISTRATIONS.iter().zip(declarations) {
         let request = request(registration, CollectionBudget::default());
         assert_eq!(descriptor, bind_descriptor(registration));
-        assert_eq!(descriptor.admission, RecipeAdmission::Unqualified);
+        let approved = matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_));
+        assert_eq!(approved, registration.is_guarded(), "{}", descriptor.id);
+        assert!(approved || descriptor.admission == RecipeAdmission::Unqualified, "nobody measured this read");
         assert!(descriptor.accepts(&request));
         assert_eq!(REGISTRATIONS.iter().filter(|route| accepts(route, &request)).count(), 1);
         let source = open(&driver, &request).unwrap();
@@ -108,7 +110,7 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
         let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
-            assert_eq!(bounded.budget.max_queries, 10);
+            assert_eq!(bounded.budget.max_queries, 6);
             assert_eq!(bounded.budget.max_snapshot_rows, 500);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);

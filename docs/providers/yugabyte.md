@@ -97,7 +97,7 @@ Catalog inspection covers tables, logical row estimates, columns, defaults, fore
 | Plan capture budgets | Capped at `20s` and `8 MiB` across estimated and retained `yb_pg_stat_plans` bodies (`--plans 0` skips bodies); uncalibrated YSQL optimizer costs never trigger findings without measured work |
 | One address for several nodes | Each node has settings of its own, so the collector compares the settings only between two captures of the same node. If the address of a connection leads to another node each time, a change shows up only when two captures in a row come from the same one. Give the collector the address of a single node to see every change |
 | Multi-node comparisons | Saved-scan deltas (`culprit changes`) require identical contributing node sets and uninterrupted per-node reset timestamps; skipped or restarted nodes mark comparisons partial |
-| Background telemetry | `culprit collect` ships **16 dedicated `yugabyte.*` recipes** (workload counters, QPM metadata, ASH, terminations, node resources, DocDB locks and catalog fingerprints) over the owned wire reader; see [collector source coverage](../collector.md#other-provider-source-coverage) and [evidence rules](coverage.md) |
+| Background telemetry | `culprit collect` ships **16 dedicated `yugabyte.*` recipes** (workload counters, QPM metadata, ASH, terminations, node resources, DocDB locks and catalog fingerprints) over the owned wire reader. By itself it starts only the poll of the sessions, and only on [the releases that it was measured on](../collector.md#configure-and-validate); the others need a measured approval. See [collector source coverage](../collector.md#other-provider-source-coverage) and [evidence rules](coverage.md) |
 
 ## Verification
 

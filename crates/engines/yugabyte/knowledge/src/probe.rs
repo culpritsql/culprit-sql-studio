@@ -87,23 +87,41 @@ fn history_has(columns: &[&str]) -> String {
     )
 }
 
+/// Which server this is, and what our login may see there.
+fn identity_columns() -> String {
+    format!(
+        "version() AS version, current_setting('server_version_num') AS compatibility,
+        current_database() AS database, (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS oid,
+        {} AS now, {} AS started,
+        (SELECT oid::text FROM pg_roles WHERE rolname=current_user) AS role_oid,
+        {ALL_STATS} AS all_stats",
+        timestamp("clock_timestamp()"),
+        timestamp("pg_postmaster_start_time()"),
+    )
+}
+
+/// All that a poll of the sessions has to know about its server, in one question. The probe also asks which views and
+/// extensions there are. In a new session, and a poll always has a new one, that costs more than the poll itself, because
+/// each catalog is read for the first time.
+pub fn identity_sql() -> String {
+    format!(
+        "SELECT {}, yb_get_local_tserver_uuid()::text AS node, pg_catalog.pg_backend_pid()::text AS backend",
+        identity_columns()
+    )
+}
+
 /// The initial probe is deliberately independent of all PostgreSQL/DocDB size and heap APIs.
 pub fn probe_sql() -> String {
     format!(
-        "SELECT version() AS version, current_setting('server_version_num') AS compatibility,
-        current_database() AS database, (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS oid,
-        {} AS now, {} AS started, current_setting('yb_enable_global_views',true) AS global_views,
+        "SELECT {}, current_setting('yb_enable_global_views',true) AS global_views,
         (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
           WHERE e.extname='pg_stat_statements') AS statement_schema,
         {STATEMENT_INFO} AS statement_info,
         {} AS ash_request_ids,{} AS ash_sessions,
         to_regclass('pg_catalog.\"gv$pg_stat_statements\"') IS NOT NULL AS cluster_statements,
         current_setting('yb_enable_pg_stat_statements_docdb_metrics',true) AS metrics,
-        current_setting('yb_enable_pg_stat_statements_rpc_stats',true) AS rpc_metrics,
-        (SELECT oid::text FROM pg_roles WHERE rolname=current_user) AS role_oid,
-        {ALL_STATS} AS all_stats",
-        timestamp("clock_timestamp()"),
-        timestamp("pg_postmaster_start_time()"),
+        current_setting('yb_enable_pg_stat_statements_rpc_stats',true) AS rpc_metrics",
+        identity_columns(),
         history_has(&["root_request_id", "top_level_node_id"]),
         history_has(&["pid"])
     )
@@ -129,14 +147,23 @@ pub enum AshRequests {
     WithSession,
 }
 
+/// Which server answered, and when.
 #[derive(Clone)]
-pub struct Probe {
+pub struct Identity {
     pub now: String,
     pub started: Option<String>,
     pub version: String,
     pub compatibility: u32,
     pub database: String,
     pub oid: u32,
+    /// The login, if it sees only its own work.
+    pub statement_role: Option<u32>,
+}
+
+/// The server, and which of the instruments that Culprit reads it has.
+#[derive(Clone)]
+pub struct Probe {
+    pub identity: Identity,
     pub node: Option<String>,
     pub cluster: bool,
     pub global: bool,
@@ -146,7 +173,19 @@ pub struct Probe {
     pub metrics: bool,
     pub rpc_metrics: bool,
     pub ash_requests: AshRequests,
-    pub statement_role: Option<u32>,
+}
+
+impl std::borrow::Borrow<Identity> for Probe {
+    fn borrow(&self) -> &Identity {
+        &self.identity
+    }
+}
+
+impl std::ops::Deref for Probe {
+    type Target = Identity;
+    fn deref(&self) -> &Identity {
+        &self.identity
+    }
 }
 
 impl Probe {
@@ -180,11 +219,30 @@ fn string(row: &impl NativeRow, name: &str) -> String {
     text(row, name).unwrap_or_default()
 }
 
-pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe> {
+pub fn decode_identity(row: &impl NativeRow) -> Result<Identity> {
     let raw_version = string(row, "version");
     let version = crate::family::require_member(crate::family::FamilyMember::Yugabyte, &raw_version)?
         .expect("YugabyteDB classification yields a version")
         .to_string();
+    Ok(Identity {
+        now: string(row, "now"),
+        started: text(row, "started"),
+        version,
+        compatibility: string(row, "compatibility")
+            .parse()
+            .map_err(|_| Error::invalid(t!("provider.yugabyte.error.invalid_compatibility")))?,
+        database: string(row, "database"),
+        oid: string(row, "oid").parse().map_err(|_| Error::invalid(t!("provider.yugabyte.error.invalid_oid")))?,
+        statement_role: if flag(row, "all_stats") {
+            None
+        } else {
+            Some(string(row, "role_oid").parse().map_err(|_| Error::invalid(t!("provider.yugabyte.error.no_role")))?)
+        },
+    })
+}
+
+pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe> {
+    let identity = decode_identity(row)?;
     let statement_info = decode_statement_info(row)?;
     let statement_schema = text(row, "statement_schema");
     let global = flag(row, "global_views");
@@ -194,14 +252,7 @@ pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe>
             (true, false) => AshRequests::Named,
             (true, true) => AshRequests::WithSession,
         },
-        now: string(row, "now"),
-        started: text(row, "started"),
-        version,
-        compatibility: string(row, "compatibility")
-            .parse()
-            .map_err(|_| Error::invalid(t!("provider.yugabyte.error.invalid_compatibility")))?,
-        database: string(row, "database"),
-        oid: string(row, "oid").parse().map_err(|_| Error::invalid(t!("provider.yugabyte.error.invalid_oid")))?,
+        identity,
         node,
         cluster: global && flag(row, "cluster_statements"),
         global,
@@ -210,11 +261,6 @@ pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe>
         statement_info,
         metrics: flag(row, "metrics"),
         rpc_metrics: flag(row, "rpc_metrics"),
-        statement_role: if flag(row, "all_stats") {
-            None
-        } else {
-            Some(string(row, "role_oid").parse().map_err(|_| Error::invalid(t!("provider.yugabyte.error.no_role")))?)
-        },
     })
 }
 

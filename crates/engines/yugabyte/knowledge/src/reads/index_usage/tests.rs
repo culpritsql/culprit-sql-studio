@@ -50,12 +50,15 @@ fn indexes() -> Vec<IndexStat> {
 }
 fn probe(global: bool) -> Probe {
     Probe {
-        now: "2026-10-11T00:00:00Z".into(),
-        started: Some("2020-01-01T00:00:00Z".into()),
-        version: "2025.2.0.0".into(),
-        compatibility: 150002,
-        database: "fixture".into(),
-        oid: 42,
+        identity: crate::probe::Identity {
+            now: "2026-10-11T00:00:00Z".into(),
+            started: Some("2020-01-01T00:00:00Z".into()),
+            version: "2025.2.0.0".into(),
+            compatibility: 150002,
+            database: "fixture".into(),
+            oid: 42,
+            statement_role: None,
+        },
         node: Some(FIRST.into()),
         cluster: global,
         global,
@@ -65,7 +68,6 @@ fn probe(global: bool) -> Probe {
         metrics: false,
         rpc_metrics: false,
         ash_requests: crate::probe::AshRequests::Unknown,
-        statement_role: None,
     }
 }
 fn reader(indexes: &[IndexStat]) -> Reader {
