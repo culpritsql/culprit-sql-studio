@@ -104,6 +104,7 @@ async fn an_incident_keeps_its_sql_after_its_first_original_is_gone_and_the_coll
         let seen = SeenIncidents::default();
         let analysis = real_analysis(&seen);
         install(&mut outbox, &analysis).await;
+        restored_diagnostics::earlier_poll(&mut outbox, slow_update(), SourcePartition::Target).await;
         let first = eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(slow_update())).await;
         diagnose(&mut outbox, "opens").await;
         analyze_all(&outbox, &analysis).await;
