@@ -42,9 +42,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::CacheEntryMemory => cases::cache_entry_memory::cache_entry_memory_evidence(
             cases::cache_entry_memory::CacheEntryMemoryCase::Complete,
         ),
-        Analysis::RuntimeDistributions => {
-            crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(0)
-        }
         Analysis::CachedPlans => object_definition_evidence_cases().remove(0),
         Analysis::Compilation => query_compilation_evidence(),
         Analysis::CompilerAdmission => cases::investigations::compiler_admission::compiler_admission_evidence(),
@@ -86,6 +83,9 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "group-replication" => group_replication_evidence(GroupReplicationCase::Queued),
             "galera" => galera_evidence(GaleraCase::Queued),
             "session-memory" => session_memory_original(),
+            "runtime-distributions" => {
+                crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(0)
+            }
             other => panic!("choose an original for {other}"),
         },
         Analysis::Section(section) => match section.name {

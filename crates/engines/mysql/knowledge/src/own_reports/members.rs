@@ -278,7 +278,9 @@ pub(super) fn local<Row, Read, Focus>(
     let view = match report {
         MysqlReport::GroupReplication(reports) => only(reports)?.view(),
         MysqlReport::Galera(reports) => only(reports)?.view(),
-        MysqlReport::SessionMemory(_) => return Err(locate_error!(DeliveryProblem::Integrity.error())),
+        MysqlReport::SessionMemory(_) | MysqlReport::RuntimeDistributions(_) => {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
     };
     let mut value = value(&view, policy);
     if let Some(entries) = value["entries"].as_array_mut() {

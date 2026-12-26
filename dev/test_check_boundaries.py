@@ -5446,6 +5446,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             ("analysis/pipeline/anywhere.rs",
              'fn overflow() { message!("view.galera.presentation_limited"); }', "report interpretation"),
             ("reports/memory.rs", 'fn who() { t!("view.session_memory.title"); }', "report interpretation"),
+            ("reports/runtimes.rs", 'fn title() { t!("view.runtime_distributions.title"); }', "report interpretation"),
         ):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()

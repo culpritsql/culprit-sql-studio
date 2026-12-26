@@ -42,8 +42,8 @@ pub(crate) use views::{advisor, brief};
 pub use views::{
     cache_entry_memory, cleanup, compilation, connection_outcomes, current_request_work, focused_blocking,
     history_diff, jobs, labelled, maintenance, maintenance_blocking, maintenance_progress, native_failures, page_waits,
-    query_runtime_fragments, query_wait_fragments, replication, request_memory, runtime_distributions, session_census,
-    source_overhead, statement_grants, statement_work, table_catalog, wait_counters,
+    query_runtime_fragments, query_wait_fragments, replication, request_memory, session_census, source_overhead,
+    statement_grants, statement_work, table_catalog, wait_counters,
 };
 
 use std::sync::Arc;

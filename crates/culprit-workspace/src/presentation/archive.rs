@@ -81,7 +81,6 @@ fn present_selected(
         Some(Analysis::PageServerReads) => view.page_server_reads(captures.definitions.as_ref()),
         Some(Analysis::StatementGrants) => view.statement_grants(),
         Some(Analysis::CacheEntryMemory) => view.cache_entry_memory(captures.baseline.as_ref()),
-        Some(Analysis::RuntimeDistributions) => view.runtime_distributions(),
         Some(Analysis::CachedPlans) => view.cached_plans(),
         Some(Analysis::Compilation) => view.compilation(captures.baseline.as_ref(), captures.definitions.as_ref()),
         Some(Analysis::CompilerAdmission) => view.compiler_admission(),

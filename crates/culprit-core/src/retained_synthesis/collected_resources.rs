@@ -9,7 +9,6 @@ use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_model::{coverage::SourceOutcome, locate_error};
 mod incident_history;
 mod mssql;
-mod mysql;
 pub use incident_history::{incident_history, incident_history_in};
 mod source_overhead;
 pub use source_overhead::{source_overhead, source_overhead_in};
@@ -61,7 +60,6 @@ pub use query_wait_fragments::{query_wait_fragments, query_wait_fragments_in};
 mod query_runtime_fragments;
 pub use mssql::page_followup::{page_task_holders, page_task_holders_in, page_wait_writers};
 pub use mssql::statement_grants::{statement_grants, statement_grants_in};
-pub use mysql::runtime_distributions::{runtime_distributions, runtime_distributions_in};
 pub use query_runtime_fragments::{query_runtime_fragments, query_runtime_fragments_in};
 
 /// Catalog details from the same verified original used for historical analysis.

@@ -1,6 +1,9 @@
 use super::fixture::Fixture;
 use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
-use culprit_core::telemetry::*;
+use culprit_core::{
+    EngineReport, EngineReportKind, collected_resource_analysis::CollectedResourceAnalysis, evidence::EvidenceCapture,
+    telemetry::*,
+};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::{
@@ -14,8 +17,22 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
-use culprit_protocol::{CollectionTarget, TelemetryStream};
+use culprit_mysql_knowledge::{
+    own_reports::{MysqlReport, MysqlReportKind},
+    runtime_distribution_report::{self, RecordedDistribution},
+};
+use culprit_mysql_portable::reports::RuntimeDistributionReport;
+use culprit_protocol::{CollectionTarget, ObservedSample, TelemetryStream};
 use culprit_workspace::collected_resources;
+
+fn runtime_distributions(
+    capture: &EvidenceCapture,
+) -> culprit_model::Result<CollectedResourceAnalysis<RuntimeDistributionReport>> {
+    let kind = EngineReportKind::Mysql(MysqlReportKind::RuntimeDistributions);
+    let read = collected_resources::engine_report_in(capture, &culprit_portable_roster::builtin_roster(), kind)?;
+    let EngineReport::Mysql(MysqlReport::RuntimeDistributions(report)) = read.report else { panic!("another report") };
+    Ok(CollectedResourceAnalysis { context: read.context, report: *report })
+}
 
 #[tokio::test]
 async fn authenticated_distributions_reuse_the_pure_view_with_exact_native_populations_retained_once() {
@@ -36,14 +53,15 @@ async fn authenticated_distributions_reuse_the_pure_view_with_exact_native_popul
             .iter()
             .map(|row| {
                 let TelemetryRecord::Operational(row) = row else { panic!() };
-                row
+                let culprit_core::ObservationBody::RuntimeDistribution(point) = &row.body else { panic!() };
+                RecordedDistribution { sample: ObservedSample::plain(&row.source, &row.key, row.scope), point }
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::runtime_distributions::explain(&observations, &outcomes).unwrap();
+        let expected = runtime_distribution_report::explain(&observations, &outcomes).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let result = collected_resources::runtime_distributions(&capture).unwrap();
+        let result = runtime_distributions(&capture).unwrap();
         assert_eq!(serde_json::to_value(&result.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), rows.len());
@@ -64,7 +82,7 @@ async fn native_summary_and_later_histogram_keep_different_counts_clocks_and_unk
     let (source, rows) = runtime_distribution_evidence_cases().remove(0);
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::runtime_distributions(&capture).unwrap();
+    let result = runtime_distributions(&capture).unwrap();
     assert_eq!(result.report.entries.len(), 2);
     let mut clocks = std::collections::BTreeSet::new();
     for entry in &result.report.entries {
@@ -107,7 +125,7 @@ async fn source_unavailability_and_exact_empty_capture_remain_distinct_without_h
         let expected = source.observation.snapshot().unwrap().sources[0].state;
         let fixture = Fixture::new(source, rows).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let result = collected_resources::runtime_distributions(&capture).unwrap();
+        let result = runtime_distributions(&capture).unwrap();
         assert!(result.report.entries.is_empty());
         assert_eq!(result.report.sources[0].state, expected);
         assert!(result.report.summary.contains("does not establish"));
@@ -121,13 +139,13 @@ async fn missing_rows_and_missing_publication_stay_store_gaps_without_rewriting_
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::runtime_distributions(&capture).unwrap();
+    let result = runtime_distributions(&capture).unwrap();
     assert_eq!(result.report.entries.len(), 1);
     assert!(result.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     assert!(result.report.sources.iter().all(|source| source.state == SourceState::Partial));
     fixture.unpublish();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::runtime_distributions(&capture).unwrap();
+    let result = runtime_distributions(&capture).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.context.read_gaps[0].reason, EvidenceGapReason::NotPublished);
 }
@@ -157,7 +175,7 @@ async fn warehouse_gaps_preserve_each_native_sources_unavailability_or_inapplica
             }
             let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
             assert!(!capture.is_read_complete());
-            let result = collected_resources::runtime_distributions(&capture).unwrap();
+            let result = runtime_distributions(&capture).unwrap();
             assert!(result.report.entries.is_empty());
             assert_eq!(
                 result.report.sources.iter().find(|source| source.source == "native-histogram").unwrap().state,
@@ -276,7 +294,7 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
             )
             .await
         };
-        let error = collected_resources::runtime_distributions(&capture).unwrap_err();
+        let error = runtime_distributions(&capture).unwrap_err();
         let expected = if matches!(shape, "scope" | "clock") {
             DeliveryProblem::Integrity
         } else {

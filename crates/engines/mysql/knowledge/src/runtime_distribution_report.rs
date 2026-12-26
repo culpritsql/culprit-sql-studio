@@ -1,4 +1,5 @@
 //! Report each admitted statement population separately. Native histograms stay in the evidence.
+use culprit_check_kit::sections::SectionTitle;
 use culprit_model::{
     Error, MeasurementScope, Metric, Result,
     coverage::{SourceOutcome, SourceState},
@@ -9,6 +10,7 @@ use culprit_mysql_portable::reports::{RuntimeDistributionExplanation, RuntimeDis
 use culprit_protocol::ObservedSample;
 use std::collections::BTreeMap;
 
+pub const REPORT_TITLE: SectionTitle = SectionTitle::new(key!("view.runtime_distributions.title"));
 const MAX_OBSERVATIONS: usize = 256;
 const MAX_SOURCES: usize = 128;
 
@@ -28,8 +30,8 @@ impl RecordedDistribution<'_> {
 }
 
 /// Admit every declaration, coordinate and population before producing any explanation.
-pub fn explain<'a>(
-    observations: impl ExactSizeIterator<Item = Option<RecordedDistribution<'a>>>,
+pub fn explain(
+    observations: &[RecordedDistribution<'_>],
     sources: &[SourceOutcome],
 ) -> Result<RuntimeDistributionReport> {
     if observations.len() > MAX_OBSERVATIONS || sources.is_empty() || sources.len() > MAX_SOURCES {
@@ -43,7 +45,6 @@ pub fn explain<'a>(
     }
     let mut points = BTreeMap::new();
     for row in observations {
-        let row = row.ok_or_else(|| locate_error!(invalid()))?;
         let (_, observed) = declared.get_mut(row.sample.source.as_str()).ok_or_else(|| locate_error!(invalid()))?;
         if !row.is_valid() || points.insert(row.sample.key, row.point).is_some() {
             return Err(locate_error!(invalid()));
@@ -74,7 +75,7 @@ pub fn explain<'a>(
     }
     Ok(RuntimeDistributionReport {
         sources,
-        title: t!("view.runtime_distributions.title"),
+        title: REPORT_TITLE.display(),
         summary: if entries.is_empty() {
             t!("view.runtime_distributions.summary.empty")
         } else {
@@ -138,3 +139,6 @@ fn explanation(key: &str, point: &StatementRuntimeDistribution) -> Result<Runtim
         verify: t!("view.runtime_distributions.verify"),
     })
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

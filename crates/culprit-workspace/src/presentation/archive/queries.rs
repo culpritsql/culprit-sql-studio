@@ -65,11 +65,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         self.output.emit(&analysis, || native::cache_entry_memory(&analysis.report))
     }
 
-    pub(super) fn runtime_distributions(&mut self) -> Result<()> {
-        let analysis = resources::runtime_distributions_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::runtime_distributions(&analysis.report))
-    }
-
     pub(super) fn cached_plans(&mut self) -> Result<()> {
         let analysis = resources::cached_plans_in(self.capture, self.roster)?;
         self.output.emit(&analysis, || native::cached_plans(&analysis.report))

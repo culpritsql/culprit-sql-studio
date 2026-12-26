@@ -1,18 +1,15 @@
-use super::explain;
+use super::*;
 use culprit_model::{
-    MeasurementScope,
-    coverage::{SourceOutcome, SourceState},
-};
-use culprit_model::{
+    SourceId, UtcInstant,
     identity::NativeIdentity,
     time::ResetMarker,
     workload::{
-        DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
-        RuntimeHistogramBucket, RuntimeQuantile, StatementRuntimeDistribution,
+        DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket,
     },
 };
+use culprit_protocol::ObservedSourceId;
 
-fn row(source: &str, histogram: bool) -> crate::Observation {
+pub(crate) fn population(source: &str, histogram: bool) -> StatementRuntimeDistribution {
     let distribution = if histogram {
         RuntimeDistribution::native_histogram(
             source,
@@ -37,33 +34,46 @@ fn row(source: &str, histogram: bool) -> crate::Observation {
             issue: None,
         }
     };
-    let point = StatementRuntimeDistribution {
+    StatementRuntimeDistribution {
         identity: NativeIdentity::new("digest"),
         scope: MeasurementScope::Database,
-        observed_at: culprit_model::UtcInstant::parse(if histogram {
-            "2020-01-01T00:00:00.2Z"
-        } else {
-            "2020-01-01T00:00:00.1Z"
-        })
-        .unwrap(),
+        observed_at: UtcInstant::parse(if histogram { "2020-01-01T00:00:00.2Z" } else { "2020-01-01T00:00:00.1Z" })
+            .unwrap(),
         reset: ResetMarker::Unknown,
         distribution,
-    };
-    crate::Observation::sample(
-        source,
-        point.key().unwrap(),
-        crate::ObservationBody::RuntimeDistribution(Box::new(point)),
-    )
+    }
 }
+
+/// A population as it stands in a capture.
+struct Row {
+    source: ObservedSourceId,
+    key: String,
+    measured: MeasurementScope,
+    point: StatementRuntimeDistribution,
+}
+
+fn row(source: &str, histogram: bool) -> Row {
+    let point = population(source, histogram);
+    Row { source: ObservedSourceId::new(source), key: point.key().unwrap(), measured: point.scope, point }
+}
+
+fn explained(rows: &[&Row], sources: &[SourceOutcome]) -> Result<RuntimeDistributionReport> {
+    let recorded = rows.iter().map(|row| RecordedDistribution {
+        sample: ObservedSample::plain(&row.source, &row.key, row.measured),
+        point: &row.point,
+    });
+    explain(&recorded.collect::<Vec<_>>(), sources)
+}
+
 fn outcome(source: &str, state: SourceState) -> SourceOutcome {
-    SourceOutcome { source: culprit_model::SourceId::parse(source).unwrap(), state, reason: None }
+    SourceOutcome { source: SourceId::parse(source).unwrap(), state, reason: None }
 }
 
 #[test]
 fn independent_sources_remain_separate_and_exact_population_counts_do_not_borrow_summary_work() {
     let summary = row("summary", false);
     let histogram = row("histogram", true);
-    let report = explain(
+    let report = explained(
         &[&summary, &histogram],
         &[outcome("summary", SourceState::Partial), outcome("histogram", SourceState::Collected)],
     )
@@ -81,7 +91,7 @@ fn independent_sources_remain_separate_and_exact_population_counts_do_not_borrow
 #[test]
 fn empty_and_unavailable_sources_never_imply_a_healthy_distribution_or_parameter_cause() {
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::Partial] {
-        let report = explain(&[], &[outcome("source", state)]).unwrap();
+        let report = explained(&[], &[outcome("source", state)]).unwrap();
         assert!(report.entries.is_empty());
         assert_eq!(report.sources[0].state, state);
         assert!(report.summary.contains("does not establish"));
@@ -93,36 +103,24 @@ fn a_late_runtime_point_cannot_contradict_the_scope_of_its_recorded_envelope() {
     let first = row("summary", false);
     let mut second = row("histogram", true);
     let sources = [outcome("summary", SourceState::Collected), outcome("histogram", SourceState::Collected)];
-    let report = explain(&[&first, &second], &sources).unwrap();
+    let report = explained(&[&first, &second], &sources).unwrap();
     assert_eq!(report.entries.len(), 2);
-    second.scope = MeasurementScope::Server;
+    second.measured = MeasurementScope::Server;
     for observations in [[&first, &second], [&second, &first]] {
-        assert!(explain(&observations, &sources).is_err());
+        assert!(explained(&observations, &sources).is_err());
     }
 }
 
 #[test]
 fn duplicate_unowned_or_undeclared_points_and_contradictory_coverage_are_rejected() {
     let row = row("source", true);
-    assert!(explain(&[&row, &row], &[outcome("source", SourceState::Partial)]).is_err());
-    assert!(explain(&[&row], &[outcome("other-source", SourceState::Partial)]).is_err());
-    assert!(explain(&[&row], &[outcome("source", SourceState::Unavailable)]).is_err());
-    assert!(explain(&[], &[outcome("source", SourceState::Collected)]).is_err());
+    assert!(explained(&[&row, &row], &[outcome("source", SourceState::Partial)]).is_err());
+    assert!(explained(&[&row], &[outcome("other-source", SourceState::Partial)]).is_err());
+    assert!(explained(&[&row], &[outcome("source", SourceState::Unavailable)]).is_err());
+    assert!(explained(&[], &[outcome("source", SourceState::Collected)]).is_err());
     let mut unowned = row;
-    let crate::ObservationBody::RuntimeDistribution(point) = &mut unowned.body else { panic!() };
-    point.scope = MeasurementScope::Server;
-    unowned.key = point.key().unwrap();
-    assert!(explain(&[&unowned], &[outcome("source", SourceState::Partial)]).is_err());
-}
-
-#[test]
-fn the_distribution_envelope_must_follow_the_point_scope_even_with_a_fresh_key() {
-    let mut observation = row("source", true);
-    let crate::ObservationBody::RuntimeDistribution(point) = &mut observation.body else { unreachable!() };
-    point.scope = MeasurementScope::Server;
-    observation.key = point.key().unwrap();
-    assert!(!observation.is_valid_sample());
-    let rebuilt = crate::Observation::sample(observation.source, observation.key, observation.body);
-    assert_eq!(rebuilt.scope, MeasurementScope::Server);
-    assert!(rebuilt.is_valid_sample());
+    unowned.point.scope = MeasurementScope::Server;
+    unowned.measured = MeasurementScope::Server;
+    unowned.key = unowned.point.key().unwrap();
+    assert!(explained(&[&unowned], &[outcome("source", SourceState::Partial)]).is_err());
 }

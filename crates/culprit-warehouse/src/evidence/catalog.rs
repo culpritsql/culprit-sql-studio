@@ -138,7 +138,6 @@ catalog! {
     RuntimeFragments => "runtime-fragments", Originals(EvidenceFamily::QueryRuntime);
     StatementGrants => "statement-grants", Originals(EvidenceFamily::OperationalSamples);
     CacheEntryMemory => "cache-entry-memory", Related(WarehousePrimary::CacheEntryMemory);
-    RuntimeDistributions => "runtime-distributions", Originals(EvidenceFamily::OperationalSamples);
     CachedPlans => "cached-plans", Scoped(EvidenceFamily::ObjectDefinitions);
     Compilation => "compilation", Related(WarehousePrimary::QueryCompilation);
     CompilerAdmission => "compiler-admission", Originals(EvidenceFamily::OperationalSamples);

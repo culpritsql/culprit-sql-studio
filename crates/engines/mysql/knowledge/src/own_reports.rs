@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod captures;
 mod members;
+mod runtime_distributions;
 mod session_memory;
 
 use crate::{
@@ -17,6 +18,7 @@ use culprit_check_kit::{
     presentation::memory_participants::participants,
 };
 use culprit_model::{SharedResourceKind, reports::memory_participants::MemoryParticipantsReport};
+use culprit_mysql_portable::reports::RuntimeDistributionReport;
 use culprit_protocol::{
     DatasetFields, WindowMemoryGrantKind,
     capture_history::SavedCapture,
@@ -49,6 +51,12 @@ culprit_check_kit::own_reports! {
             header: report_sections::session_memory,
             text: participants,
             shown: session_memory::shown,
+        },
+        runtime_distributions => RuntimeDistributions(Box<RuntimeDistributionReport>) {
+            own_screen: "each entry is a population of its own, with the time of its read and its own reset",
+            header: report_sections::runtime_distributions,
+            text: runtime_distributions::text,
+            shown: runtime_distributions::shown,
         },
     }
 }
@@ -116,13 +124,23 @@ where
             }),
             explain: session_memory::saved,
         },
+        SavedReportDecl {
+            kind: MysqlReportKind::RuntimeDistributions,
+            datasets: &[DatasetFields::Native(MysqlCaptureDataset::RuntimeDistributions)],
+            place: ReportPlace::Database,
+            sources: ReadSources::All,
+            archive: Archive::Original("runtime-distributions"),
+            local: None,
+            window: None,
+            explain: runtime_distributions::saved,
+        },
     ];
 
     fn keep<Scan: ScanFacts<Self>>(kind: MysqlReportKind) -> Option<Keep<Scan, Read>> {
         match kind {
             MysqlReportKind::GroupReplication => Some(members::keep::<GroupReplicationReport, Row, Read, Focus, Scan>),
             MysqlReportKind::Galera => Some(members::keep::<GaleraReport, Row, Read, Focus, Scan>),
-            MysqlReportKind::SessionMemory => None,
+            MysqlReportKind::SessionMemory | MysqlReportKind::RuntimeDistributions => None,
         }
     }
 }

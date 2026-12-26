@@ -34,3 +34,12 @@ pub fn session_memory(
         sources.record(crate::reads::sources::SESSION_MEMORY.name, item.source_state, item.source_reason.as_ref())
     })
 }
+
+pub fn runtime_distributions(
+    item: &culprit_mysql_portable::reports::RuntimeDistributionReport,
+    section: DetailSection<'_>,
+) -> Result<SectionHeader> {
+    section.report(crate::runtime_distribution_report::REPORT_TITLE, &item.title, |sources| {
+        sources.outcomes(&item.sources)
+    })
+}

@@ -19,7 +19,6 @@ pub mod maintenance;
 pub mod maintenance_blocking;
 pub mod maintenance_progress;
 pub(crate) mod mssql;
-pub(crate) mod mysql;
 pub mod native_failures;
 pub mod provider_acquisition;
 pub mod readable_secondary_recovery;
@@ -35,4 +34,3 @@ pub use mssql::{
     cache_entry_memory, compilation, labelled, output_grant_retention, page_waits, query_runtime_fragments,
     query_wait_fragments, request_memory, statement_grants, table_catalog, tuning,
 };
-pub use mysql::runtime_distributions;

@@ -1,6 +1,6 @@
 //! Explanations reference exact captured populations; native bucket rows remain in the evidence once.
 
-use culprit_model::{Metric, NativeIdentity, ResetMarker, SourceOutcome};
+use culprit_model::{Metric, NativeIdentity, ResetMarker, SourceOutcome, i18n::ReportText};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -8,7 +8,7 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct RuntimeDistributionReport {
     pub sources: Vec<SourceOutcome>,
-    pub title: String,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<RuntimeDistributionExplanation>,

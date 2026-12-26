@@ -4,7 +4,6 @@ use culprit_core::{
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
 };
 use culprit_model::{derived_diagnosis::CollectedQueryPopulation, format, t};
-use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
 #[cfg(test)]
 mod compilation_tests;
@@ -631,18 +630,6 @@ fn render_explanations<'a>(
     })
 }
 
-pub fn runtime_distributions(report: &RuntimeDistributionReport) -> String {
-    render(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Multiple(&report.sources),
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| entry.title.as_str()),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use culprit_check_kit::own_reports::OwnReport;
@@ -655,7 +642,6 @@ mod tests {
         derived_diagnosis::CollectedQueryPopulation,
         format, t,
     };
-    use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
     use super::*;
     use crate::reports::mssql::PageWaitReport;
@@ -1003,57 +989,6 @@ mod tests {
         report.limitations = vec![ReportText::display_only("Retained evidence has its own lifetime.")];
         let text = cached_plans(&report);
         assert!(text.contains("Retained evidence has its own lifetime."));
-    }
-
-    #[test]
-    fn distribution_output_keeps_independent_source_coverage_and_bounds_details() {
-        let mut report = RuntimeDistributionReport {
-            sources: vec![
-                SourceOutcome {
-                    source: culprit_model::SourceId::parse("native-summary").expect("a valid source identifier"),
-                    state: SourceState::Collected,
-                    reason: None,
-                },
-                SourceOutcome {
-                    source: culprit_model::SourceId::parse("native-histogram").expect("a valid source identifier"),
-                    state: SourceState::Unavailable,
-                    reason: Some(culprit_model::LocalizedText::engine("Histogram visibility was not established.")),
-                },
-            ],
-            title: "Recorded distributions".into(),
-            summary: "The summary and histogram have separate populations.".into(),
-            limitations: vec!["These points establish neither a complete history nor a cause.".into()],
-            entries: (0..8)
-                .map(|index| culprit_mysql_portable::reports::RuntimeDistributionExplanation {
-                    observation_key: format!("private-record-{index}"),
-                    identity: culprit_model::identity::NativeIdentity::new("private-native-identity"),
-                    observed_at: "2026-11-14T00:00:00Z".into(),
-                    reset: culprit_model::time::ResetMarker::Unknown,
-                    title: "x".repeat(1000),
-                    explanation: "private detailed evidence".into(),
-                    metrics: vec![],
-                    investigation: "private investigation details".into(),
-                    verify: "private verification details".into(),
-                })
-                .collect(),
-        };
-        let text = runtime_distributions(&report);
-        assert!(text.contains(&culprit_model::i18n::t(
-            "evidence.cli.native_source.collected",
-            &[("source", "native-summary".into())]
-        )));
-        assert!(text.contains(&culprit_model::i18n::t(
-            "evidence.cli.native_source.unavailable",
-            &[("source", "native-histogram".into())]
-        )));
-        assert!(text.contains(report.sources[1].reason_text().unwrap()));
-        assert!(text.contains(&report.limitations[0]));
-        assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
-        assert!(!text.contains("private-"));
-        assert!(!text.contains("private detailed"));
-
-        report.sources.clear();
-        assert!(runtime_distributions(&report).contains(&t!("evidence.cli.source_unknown")));
     }
 
     #[test]
