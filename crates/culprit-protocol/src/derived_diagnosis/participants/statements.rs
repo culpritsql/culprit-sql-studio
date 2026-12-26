@@ -7,9 +7,7 @@ use super::{
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{ActivitySession, CodeContent, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint},
-    derived_diagnosis::validation::{
-        has_its_definition, leave_long_sql_in_original, valid_receipts, valid_sql_payload,
-    },
+    derived_diagnosis::validation::{has_its_definition, valid_receipts},
 };
 use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result,
@@ -256,6 +254,10 @@ impl DerivedStatement {
         keep_name(object, grammar);
     }
 
+    pub(super) fn texts(&self) -> impl Iterator<Item = &DefinitionPayload> {
+        std::iter::once(&self.sql).chain(self.code.as_ref().and_then(RequestCode::batch))
+    }
+
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
         let batch = self.code.as_mut().and_then(|code| match &mut code.content {
             CodeContent::Batch { text } => Some(text),
@@ -266,10 +268,10 @@ impl DerivedStatement {
 
     fn is_valid(&self) -> bool {
         self.identity.as_ref().is_none_or(DerivedStatementIdentity::is_valid)
-            && self.code.as_ref().is_none_or(|code| code.is_valid() && code.batch().is_none_or(valid_sql_payload))
+            && self.code.as_ref().is_none_or(|code| code.is_valid())
             && [&self.query_hash, &self.object].into_iter().flatten().all(|value| bounded(value))
             && self.history_name.as_ref().is_none_or(NativeIdentity::is_valid)
-            && valid_sql_payload(&self.sql)
+            && self.sql.is_valid()
             && self.observed_at.as_deref().is_none_or(super::utc)
             && self.history.as_ref().is_none_or(DerivedHistoryMatch::is_valid)
             && self.text_from.as_ref().is_none_or(|read| read.capture.is_valid() && super::utc(&read.read_at))
@@ -702,8 +704,7 @@ impl ResponsibleStatement {
         proof: DerivedStatementProof,
         evidence: Vec<DiagnosticEvidenceRef>,
     ) -> Result<Self> {
-        let mut statement = DerivedStatement { identity: Some(identity), ..statement };
-        statement.texts_mut().for_each(leave_long_sql_in_original);
+        let statement = DerivedStatement { identity: Some(identity), ..statement };
         Self { statement, relations, proof, evidence }.checked()
     }
 

@@ -683,32 +683,40 @@ fn a_case_has_a_fixed_size() {
 }
 
 #[test]
-fn a_text_that_is_too_long_stays_in_its_row_and_costs_nobody_the_case() {
-    let limit = crate::derived_diagnosis::MAX_DERIVED_SQL_BYTES;
-    let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
-    for (length, stays) in [(limit, true), (limit + 1, false)] {
-        let text = sql(&"x".repeat(length));
-        let kept = if stays { text.clone() } else { gone.clone() };
-        let batch = in_code(CodeContent::Batch { text: text.clone() });
-        let code = batch.entries[0].statements[0].statement().code.clone().unwrap();
-        assert_eq!(code.batch(), Some(&kept));
-        let ran = case([DerivedParticipant::from_activity(
-            &Row { statement: text.clone(), ..row("61") },
-            [Role::Affected],
-            FIRST,
-            Some(true),
-            receipt("61"),
-        )]);
-        assert_eq!(ran.entries[0].statements[0].statement().sql, kept);
-        let proof = DerivedStatementProof::RunningTask;
-        let statement = DerivedStatement::new(text.clone());
-        let proven = ResponsibleStatement::new(native("s"), statement, at_first(), proof, vec![receipt("61")]).unwrap();
-        assert_eq!(DerivedParticipantStatement::Responsible { statement: proven }.statement().sql, kept);
-        // A stored row that is longer was never written by this version.
-        let mut stored = batch;
-        *stored.entries[0].statements[0].texts_mut().last().unwrap() = text.clone();
-        assert_eq!(stored.is_valid(), stays);
+fn a_stored_case_has_no_text_over_64_kb() {
+    assert_eq!(crate::derived_diagnosis::MAX_DERIVED_SQL_BYTES, 65_536);
+    let ran = |text: DefinitionPayload| {
+        let row = Row { statement: text, ..row("61") };
+        DerivedParticipant::from_activity(&row, [Role::Affected], FIRST, Some(true), receipt("61"))
+    };
+    let proven = |text: DefinitionPayload| {
+        let (proof, evidence) = (DerivedStatementProof::RunningTask, vec![receipt("61")]);
+        let statement = DerivedStatement::new(text);
+        let statement = ResponsibleStatement::new(native("s"), statement, at_first(), proof, evidence).unwrap();
+        DerivedParticipant { statements: vec![DerivedParticipantStatement::Responsible { statement }], ..head("61") }
+    };
+    let possible = |text: DefinitionPayload| {
+        let mut possible = narrowing(1);
+        possible.statements[0].sql = text;
+        DerivedParticipant { narrowed: vec![possible], ..head("61") }
+    };
+    // Bytes count, not characters.
+    for (text, is_stored) in [
+        ("a".repeat(65_536), true),
+        ("a".repeat(65_537), false),
+        ("é".repeat(32_768), true),
+        ("é".repeat(32_769), false),
+        ("表".repeat(21_846), false),
+    ] {
+        let text = sql(&text);
+        assert_eq!(has_room_for_text(&text), is_stored);
+        for entry in [ran(text.clone()), proven(text.clone()), possible(text.clone())] {
+            assert_eq!(case([entry]).is_valid(), is_stored);
+        }
+        assert_eq!(in_code(CodeContent::Batch { text }).is_valid(), is_stored);
     }
+    let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Encrypted };
+    assert!(has_room_for_text(&missing) && case([ran(missing)]).is_valid());
 }
 
 fn narrowing(statements: usize) -> DerivedNarrowing {

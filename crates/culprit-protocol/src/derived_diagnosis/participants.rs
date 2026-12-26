@@ -6,10 +6,7 @@
 //!
 //! Every engine uses these types. Its owner decides when its evidence is one of the proofs, and `culprit-checks` decides
 //! who has which role, what two readings amount to and what is confirmed. Nothing here does.
-use super::{
-    valid_derived_utc as utc,
-    validation::{leave_long_sql_in_original, valid_receipts},
-};
+use super::{valid_derived_utc as utc, validation::valid_receipts};
 use crate::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, UnknownWaitOwner,
     activity::{ActivitySession as _, CountedWaiters, NativeSessionDetails, RequestPoint},
@@ -40,7 +37,10 @@ mod statements;
 #[cfg(test)]
 mod tests;
 
-pub use limits::{MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES};
+pub use limits::{
+    MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+    has_room_for_text,
+};
 pub use parts::{DerivedPartProof, ResponsiblePart};
 pub use relations::{DerivedRelation, DerivedRolesAt, DerivedWhen, ShownFor};
 pub use resources::DerivedWaitResource;
@@ -649,9 +649,8 @@ impl DerivedParticipants {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
-    /// Adds a participant under an ID of its own, which the edges use. A text that is too long stays in its row.
+    /// Adds a participant under an ID of its own, which the edges use.
     pub fn add(&mut self, mut participant: DerivedParticipant) -> Result<String> {
-        participant.texts_mut().for_each(leave_long_sql_in_original);
         if !participant.is_valid() {
             return Err(invalid());
         }

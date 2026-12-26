@@ -1111,6 +1111,40 @@ fn long_statements_go_back_to_their_rows_before_anyone_is_left_out() {
 }
 
 #[test]
+fn a_text_that_is_too_long_stays_in_its_row_and_costs_nobody_the_case() {
+    let texts = |case: &Case| {
+        let mut entries = case.participants.entries.clone();
+        entries.iter_mut().flat_map(DerivedParticipant::texts_mut).map(|text| text.clone()).collect::<Vec<_>>()
+    };
+    for (length, stays) in [(65_536, true), (65_537, false)] {
+        let text = sql(&"x".repeat(length));
+        let ran = Point { statement: text.clone(), ..row("61") };
+        let (proof, evidence) = (DerivedStatementProof::RunningTask, vec![receipt("61")]);
+        let statement = DerivedStatement::new(text.clone());
+        let statement = ResponsibleStatement::new(native("s"), statement, vec![look(FIRST)], proof, evidence).unwrap();
+        let mut possible = narrowed(head("61"), &["a"], 4);
+        possible.narrowed[0].statements[0].sql = text.clone();
+        for mut case in [
+            case([from_row(&ran, Role::Affected, FIRST, Some(true))]),
+            case([with(head("61"), Statement::Responsible { statement })]),
+            case([possible]),
+            in_code(CodeContent::Batch { text: text.clone() }),
+        ] {
+            assert!(texts(&case).contains(&text));
+            assert!(case.limit().is_empty(), "the text itself says where it is");
+            let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+            assert_eq!((texts(&case).contains(&text), texts(&case).contains(&gone)), (stays, !stays));
+            assert!(case.participants.is_valid());
+        }
+    }
+    // What nobody could read keeps its own reason.
+    let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Encrypted };
+    let mut unread = case([from_row(&Point { statement: missing.clone(), ..row("61") }, Role::Affected, FIRST, None)]);
+    unread.limit();
+    assert_eq!(texts(&unread), [missing]);
+}
+
+#[test]
 fn what_a_blocker_runs_now_goes_before_the_few_statements_that_can_have_the_lock() {
     let mut entry =
         from_row(&Point { statement: sql(&"x".repeat(60_000)), ..row("61") }, Role::HeadBlocker, FIRST, Some(false));

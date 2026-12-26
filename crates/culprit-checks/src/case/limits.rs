@@ -7,9 +7,8 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     serialization::json_size,
 };
-use culprit_protocol::derived_diagnosis::{
-    participants::{DerivedStatement, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES},
-    validation::leave_long_sql_in_original,
+use culprit_protocol::derived_diagnosis::participants::{
+    DerivedStatement, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES, has_room_for_text,
 };
 use std::cmp::Reverse;
 
@@ -38,7 +37,7 @@ impl Case {
         self.forget_rows(&rows);
         self.list_rows_once();
         let texts = self.participants.entries.iter_mut().flat_map(DerivedParticipant::texts_mut);
-        texts.for_each(leave_long_sql_in_original);
+        texts.filter(|sql| !has_room_for_text(sql)).for_each(leave_in_original);
         while !self.fits() && self.shorten(&order) {}
         while !self.fits() && order.len() > 1 {
             let fewer = order.len() - 1;
@@ -157,9 +156,14 @@ impl Case {
             }
         }
         let Some((_, sql)) = texts.into_iter().max_by_key(|(rank, _)| *rank) else { return false };
-        *sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
+        leave_in_original(sql);
         true
     }
+}
+
+/// The text stays in the row that is linked beside it, and what is saved says so. Refusing it would cost the whole case.
+fn leave_in_original(sql: &mut DefinitionPayload) {
+    *sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::KeptInOriginal };
 }
 
 fn add(count: u32, more: usize) -> u32 {
