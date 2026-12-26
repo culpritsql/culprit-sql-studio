@@ -118,13 +118,12 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
             | MssqlDiagnosticFocus::PageWaitTasks { .. } => identities(4),
         },
         // What it found is in the rows of the capture. Only the statements stand in the answer again, each with its row.
-        DiagnosticFocus::SourceRead { focus } => match &focus.prerequisite {
-            // Of a statement that keeps too much of tempdb there is only one.
-            SourceReadPrerequisite::Mssql(MssqlPrerequisite::AnsweredStatements { statements, .. }) => {
-                written(statements) + identities(5 + 2 * statements.len())
-            }
-            _ => identities(4),
-        },
+        DiagnosticFocus::SourceRead { focus } => {
+            let SourceReadPrerequisite::Mssql(earlier) = &focus.prerequisite else { return identities(4) };
+            earlier
+                .statements()
+                .map_or(identities(4), |statements| written(&statements) + identities(5 + 2 * statements.len()))
+        }
     }
 }
 
@@ -294,7 +293,7 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         observed_until: participant.original_observed_at.clone(),
         exchange_wait: Some(MssqlParallelExchangeWait::Consumer),
     });
-    assert_eq!(requests_taken_along(&earlier), 1, "no other earlier answer is larger");
+    assert_eq!(requests_taken_along(&earlier), 1, "no other earlier answer takes more along");
     let source_read = |question, earlier| {
         let focus = SourceReadFocus {
             basis: Box::new(participant.parent.clone()),
@@ -319,6 +318,7 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
     };
     let had = StatementShare::QueryMemory { holding: share.clone(), waiting: share };
     let statement = NamedStatement { locator: statement, had };
+    let ended = MssqlPrerequisite::ObservedEndedRequest { request: request(), statement: Box::new(statement.clone()) };
     let statements = asked_after_answer(vec![statement; MAX_SELECTED_STATEMENTS]);
     let questions = [
         DiagnosticFocus::Blocking { focus: of_any_engine(), chain: everybody.clone() },
@@ -338,6 +338,7 @@ async fn the_largest_question_of_every_kind_fits_into_the_file_of_its_capture() 
         }),
         source_read(MssqlQuestion::CurrentExecutionProfile, earlier),
         source_read(MssqlQuestion::StatementDefinitions, statements),
+        source_read(MssqlQuestion::StatementDefinitions, ended),
     ];
     let left = questions.iter().map(|question| {
         let answer = largest_answer(question);
