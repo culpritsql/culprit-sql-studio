@@ -9,11 +9,6 @@ pub(crate) type QueryStoreStatementExplanation =
         culprit_protocol::DiagnosticEvidenceRef,
     >;
 
-pub(crate) type StorageReport = culprit_mssql_portable::reports::storage::StorageReport<
-    culprit_protocol::CollectionTarget,
-    culprit_protocol::ObservationReadContext,
->;
-
 pub(crate) type CompletedSpillReport = culprit_mssql_portable::reports::statements::CompletedSpillReport<
     culprit_protocol::DiagnosticEvidenceRef,
     culprit_protocol::NativeReadContext,

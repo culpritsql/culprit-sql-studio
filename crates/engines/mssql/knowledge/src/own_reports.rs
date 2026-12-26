@@ -19,7 +19,7 @@ pub mod page_waits;
 mod performance_counters;
 pub mod query_compilation;
 mod request_memory;
-pub mod storage;
+mod storage;
 mod table_catalog;
 pub mod table_full_text;
 pub mod table_memory;
@@ -45,12 +45,14 @@ use crate::{
         cdc::CdcReport, change_feed::ChangeFeedReport, full_text_populations::FullTextPopulationReport,
         table_memory::TableMemoryReport,
     },
+    pressure_checks::allocation::CAPACITY_SOURCES,
     read_sources::resources::PERFORMANCE_COUNTERS,
     report_sections,
     resources::{
         instance::report::{InstanceResourceReport, original::SOURCES as OF_THE_INSTANCE},
         managed_instance::MssqlManagedInstanceResourceSample,
         performance::report::PerformanceCounterReport,
+        space::report::StorageReport,
     },
 };
 use culprit_check_kit::{
@@ -185,6 +187,12 @@ culprit_check_kit::own_reports! {
             text: participants,
             shown: request_memory::shown,
         },
+        storage => Storage(Box<StorageReport>) {
+            own_screen: "a second block counts the files, with its own source and its own limits",
+            header: report_sections::storage,
+            text: storage::text,
+            shown: storage::shown,
+        },
         table_full_text => TableFullText(Box<TableFullTextReport>) {
             own_screen: "each entry is a tag on its table",
             header: report_sections::table_full_text,
@@ -240,6 +248,7 @@ where
         ReportDecl { slot: slot::NUMA_NODES, explain: instance_resources::scanned_nodes },
         ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
         ReportDecl { slot: slot::REQUEST_MEMORY, explain: request_memory::scanned },
+        ReportDecl { slot: slot::STORAGE, explain: storage::scanned },
         ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
         ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
         ReportDecl { slot: slot::TABLE_TEMPORAL, explain: table_temporal::scanned },
@@ -444,6 +453,16 @@ where
             explain: request_memory::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::Storage,
+            datasets: &[DatasetFields::Operational],
+            place: OF_THE_SERVER,
+            sources: ReadSources::Only(&CAPACITY_SOURCES),
+            archive: Archive::Original("storage"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Refused, json: storage::local }),
+            window: None,
+            explain: storage::saved,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::TableFullText,
             datasets: &[DatasetFields::Tables],
             place: ReportPlace::Database,
@@ -531,6 +550,7 @@ where
             | MssqlReportKind::ManagedInstanceResources
             | MssqlReportKind::MemoryFailures
             | MssqlReportKind::RequestMemory
+            | MssqlReportKind::Storage
             | MssqlReportKind::TaskSpace
             | MssqlReportKind::Tuning => None,
         }

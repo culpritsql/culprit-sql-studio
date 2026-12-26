@@ -55,7 +55,6 @@ pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDis
         | Kind::CurrentRequestWork
         | Kind::StatementWork
         | Kind::MaintenanceProgress
-        | Kind::Storage
         | Kind::SessionCensus
         | Kind::WaitCounters => false,
         Kind::Mssql(kind) => mssql::allows_analysis(kind),

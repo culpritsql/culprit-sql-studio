@@ -87,7 +87,16 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         panic!("the pool's part of its instance")
     };
     assert_eq!(instance.schedulers.unwrap().entries.len(), 1);
-    let storage = culprit_mssql::resources::space::report::explain_captured(&original).unwrap();
+    let report = culprit_core::retained_synthesis::operational_reports::explain_rows(
+        culprit_core::EngineReportKind::Mssql(MssqlReportKind::Storage),
+        &original.description,
+        &original.observations,
+        true,
+    )
+    .unwrap();
+    let culprit_core::EngineReport::Mssql(MssqlReport::Storage(storage)) = report else {
+        panic!("the space of the pool")
+    };
     assert_eq!(storage.target, original.description.target);
     assert_eq!(storage.native_rows, 1);
     assert_eq!(storage.observed_rows, 1);
@@ -118,7 +127,6 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     authority.native.as_mut().unwrap().after = "f".repeat(64);
     assert!(!tampered.is_valid());
     assert!(explain_captured(LabelledSection::MemoryClerks, &tampered).is_err());
-    assert!(culprit_mssql::resources::space::report::explain_captured(&tampered).is_err());
 }
 
 #[tokio::test]

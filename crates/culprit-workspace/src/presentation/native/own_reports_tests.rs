@@ -14,6 +14,7 @@ mod index_configuration;
 mod indexed_views;
 mod instance_resources;
 mod performance_counters;
+mod storage;
 mod table_full_text;
 mod table_memory;
 mod table_temporal;

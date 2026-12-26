@@ -89,10 +89,6 @@ fn report_value(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>)
             super::requires_query_grant(policy)?;
             maintenance_progress(analysis, report)
         }
-        LocalSnapshotReport::Storage(report) => {
-            super::requires_query_grant(policy)?;
-            storage(analysis, report)
-        }
         _ => return native_snapshot_with(analysis, policy),
     })
 }
@@ -209,33 +205,6 @@ fn maintenance_progress(analysis: &LocalSnapshotAnalysis, report: &culprit_core:
     value["binding"] = json!(report.binding);
     value["membership"] = json!(report.membership);
     value["original_participant_context"] = json!(focused_original(&analysis.original().read().description));
-
-    value
-}
-
-fn storage(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::StorageReport) -> Value {
-    let mut value = summary(
-        &report.title,
-        &report.summary,
-        Some(report.source_state),
-        None,
-        &report.limitations,
-        report.entries.len(),
-        report
-            .entries
-            .iter()
-            .take(ENTRY_LIMIT)
-            .map(|entry| {
-                json!({
-                    "reference":reference(analysis,&entry.observation_key),"scope":entry.scope,
-                    "title":entry.title,"explanation":entry.explanation,"fields":entry.fields,
-                })
-            })
-            .collect(),
-    );
-    value["file_summary"] = json!(report.file_summary);
-    value["backend_presented_rows"] = json!(report.presented_rows);
-    value["entries_limited"] = json!(report.entries_limited || report.entries.len() > ENTRY_LIMIT);
 
     value
 }

@@ -1,7 +1,5 @@
 //! Offline analysis choices describe the original captures they accept. Native reports belong to their engine.
 
-use culprit_mssql::resources::space::report::StorageReport;
-
 use crate::*;
 use culprit_protocol::reports::{
     connection_outcome_report::ConnectionOutcomeReport, current_request_work_report::CurrentRequestWorkReport,
@@ -83,7 +81,6 @@ pub enum LocalCaptureAnalysisKind {
     CurrentRequestWork,
     StatementWork,
     MaintenanceProgress,
-    Storage,
     CatalogObjects,
     CatalogMeasurements,
     Blocking,
@@ -109,7 +106,6 @@ impl LocalCaptureAnalysisKind {
             Self::CurrentRequestWork,
             Self::StatementWork,
             Self::MaintenanceProgress,
-            Self::Storage,
             Self::CatalogObjects,
             Self::CatalogMeasurements,
             Self::Blocking,
@@ -134,7 +130,6 @@ impl LocalCaptureAnalysisKind {
             Self::CurrentRequestWork => Plan::Snapshot(&[Dataset::CurrentRequestWork]),
             Self::StatementWork => Plan::Snapshot(&[Dataset::StatementCounters]),
             Self::MaintenanceProgress => Plan::Snapshot(&[Dataset::MaintenanceProgress]),
-            Self::Storage => Plan::Snapshot(&[Dataset::Operational]),
             Self::CatalogObjects => Plan::Snapshot(&[Dataset::Objects, Dataset::Triggers]),
             Self::CatalogMeasurements => Plan::Snapshot(&[Dataset::Statistics, Dataset::Sequences]),
             Self::Blocking => Plan::Blocking,
@@ -171,7 +166,6 @@ pub enum LocalSnapshotReport {
     CurrentRequestWork(Box<CurrentRequestWorkReport>),
     StatementWork(Box<StatementWorkReport>),
     MaintenanceProgress(Box<MaintenanceProgressReport>),
-    Storage(Box<StorageReport>),
     Mssql(MssqlSnapshotReport),
     Engine(EngineReport),
 }
@@ -183,7 +177,6 @@ impl LocalSnapshotReport {
             Self::CurrentRequestWork(_) => LocalCaptureAnalysisKind::CurrentRequestWork,
             Self::StatementWork(_) => LocalCaptureAnalysisKind::StatementWork,
             Self::MaintenanceProgress(_) => LocalCaptureAnalysisKind::MaintenanceProgress,
-            Self::Storage(_) => LocalCaptureAnalysisKind::Storage,
             Self::Mssql(report) => LocalCaptureAnalysisKind::Mssql(report.kind()),
             Self::Engine(report) => LocalCaptureAnalysisKind::Engine(report.kind()),
         }

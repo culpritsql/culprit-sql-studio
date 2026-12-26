@@ -23,7 +23,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::PAGE_WAITS.bind(|report| report.scanned(own::page_waits::scanned, NativeDetail::PageWaits)),
     slot::QUERY_COMPILATION
         .bind(|report| report.scanned(own::query_compilation::scanned, NativeDetail::QueryCompilation)),
-    slot::STORAGE.bind(|report| report.scanned(own::storage::scanned, NativeDetail::Storage)),
     slot::PAGE_SERVER_READS
         .bind(|report| report.scanned(own::page_server_reads::scanned, NativeDetail::PageServerReads)),
     slot::COMPLETED_SPILLS.bind(|report| report.scanned(own::completed_spills::scanned, NativeDetail::CompletedSpills)),

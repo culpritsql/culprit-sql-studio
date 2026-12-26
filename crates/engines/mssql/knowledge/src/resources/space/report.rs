@@ -1,25 +1,20 @@
 //! Exact allocation and catalog-file evidence is informational; unlike populations are never added together.
 use culprit_model::Counter;
 use culprit_model::{
-    Result, SourceOutcome, SourceState, StateSourceCoverage,
-    error_detail::DeliveryProblem,
-    format,
+    Result, SourceOutcome, SourceState, StateSourceCoverage, format,
     i18n::LocalizedText,
     locate_error,
     resources::FileScope,
     storage_summary::{StorageField, StorageFileSummary},
     t,
 };
-use culprit_protocol::{
-    CollectionStop, CollectionTarget, DatasetFields, ObservationReadContext, captured_snapshot::CapturedSnapshotRead,
-};
+use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext};
 
 use super::{
     OperationalSpace, SpaceAllocationKind, StoragePopulation,
-    allocations::{tempdb_log_explanation, tempdb_log_free_bytes},
+    allocations::{fullness, tempdb_log_explanation, tempdb_log_free_bytes},
 };
 use crate::{
-    facts::snapshot::OwnSource,
     resources::files::{MssqlDatabaseFile, StorageFileSizeBasis},
     storage_file_census,
 };
@@ -36,32 +31,25 @@ pub type StorageReport = culprit_mssql_portable::reports::storage::StorageReport
     culprit_protocol::ObservationReadContext,
 >;
 
+use super::read::StorageRead;
 pub use super::read::{StorageObservationRow, StorageRow};
-use super::read::{StorageRead, StorageSource};
-
-/// The files and spaces of one saved capture. A capture without a source of either is another kind of read.
-pub fn explain_captured<Source: OwnSource + StorageSource>(
-    read: &CapturedSnapshotRead<Source, Source::Row>,
-) -> Result<StorageReport> {
-    if read.description.operational_header().is_none_or(|header| {
-        header.dataset != DatasetFields::Operational
-            || !header.sources.iter().any(|source| StorageRead::recognizes(&source.source))
-    }) {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
-    if !read.is_valid() {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    explain(&StorageRead::from_source(&read.description, &read.observations, read.read_complete)?)
-}
 
 pub fn explain(read: &StorageRead) -> Result<StorageReport> {
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let rows: Vec<_> = read.observations.iter().map(|row| row.storage_row()).collect();
+    let mut rows: Vec<_> = read.observations.iter().map(|row| row.storage_row()).collect();
+    fullest_first(&mut rows);
     let file_summary = read.file_census().and_then(|census| storage_file_census::explain(&census));
     render(read.target.clone(), read.context.clone(), &read.sources, &rows, read.read_complete, file_summary)
+}
+
+/// A report names a part of a long list, so it starts where room runs out. Rows that nobody can compare keep their order.
+fn fullest_first(rows: &mut [StorageObservationRow<'_>]) {
+    rows.sort_by(|one, other| {
+        let ((room, allocated), (other_room, other_allocated)) = (fullness(one.row), fullness(other.row));
+        other_room.total_cmp(&room).then(other_allocated.total_cmp(&allocated))
+    });
 }
 
 fn render(

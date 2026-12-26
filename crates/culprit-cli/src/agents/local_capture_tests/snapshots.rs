@@ -577,7 +577,7 @@ async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
         let (error, value) =
-            analyze(&server, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Storage).await;
+            analyze(&server, &fixture.manifest.capture.observation_id, own(MssqlReportKind::Storage)).await;
         assert!(!error, "{case:?}: {value}");
         assert_eq!(value["storage"]["file_summary"], serde_json::to_value(&expected.file_summary).unwrap());
         assert!(value["storage"]["entries"].as_array().unwrap().len() <= 5);

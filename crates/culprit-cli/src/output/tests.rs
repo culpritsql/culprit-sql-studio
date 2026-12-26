@@ -1140,7 +1140,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     )));
 
     // Tier 2: host, server, database, pool, object, session identities across report sections.
-    r.put_native_fixture(culprit_core::NativeDetail::Storage(Box::new(StorageReport {
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::Storage(Box::new(StorageReport {
         target: CollectionTarget::Database(DatabaseIdentity::server(
             engine_ids::MSSQL,
             "canary-storage-db",

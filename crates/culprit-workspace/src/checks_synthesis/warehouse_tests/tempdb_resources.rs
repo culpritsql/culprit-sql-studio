@@ -10,6 +10,7 @@ use culprit_mssql::request_work::{memory::ExecutionGrantState, task_space::TaskR
 use super::*;
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
+    own_reports,
     page_waits::shared_page_wait_evidence_cases,
     request_memory::{
         maintenance_memory_evidence_cases, request_memory_evidence_cases, reservation_demand_evidence_cases,
@@ -497,8 +498,9 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
         "2020-01-01T12:00:01Z",
     )
     .await;
-    let storage = crate::collected_resources::storage(&log_cap).unwrap();
-    let temp_log = storage.report.entries.iter().find(|e| e.source == source_id::LOG_CAPACITY).unwrap();
+    let storage = own_reports::storage::replayed(&log_cap).report;
+    let temp_log =
+        own_reports::storage::only(&storage).entries.iter().find(|e| e.source == source_id::LOG_CAPACITY).unwrap();
     assert!(temp_log.explanation.contains(&t!("view.storage.temp_log.active")));
     assert!(!temp_log.explanation.to_ascii_lowercase().contains("backup log"));
 

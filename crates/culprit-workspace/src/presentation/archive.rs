@@ -88,7 +88,6 @@ fn present_selected(
         Some(Analysis::Replication) => view.replication(),
         Some(Analysis::WaitCounters) => view.wait_counters(),
         Some(Analysis::Cleanup) => view.cleanup(),
-        Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
         Some(Analysis::Section(asked)) => view.section(asked),
         Some(Analysis::Report(asked)) => view.engine_report(asked),

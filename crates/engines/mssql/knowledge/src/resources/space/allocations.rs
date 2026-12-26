@@ -6,9 +6,12 @@ use culprit_protocol::CollectionStop;
 
 use super::{
     OperationalSpace, chart_bytes,
-    read::{StoragePoint, StorageRead},
+    read::{StoragePoint, StorageRead, StorageRow},
 };
-use crate::pressure_checks::allocation::{AllocationBytes, AllocationMeasurement, AllocationReading};
+use crate::{
+    pressure_checks::allocation::{AllocationBytes, AllocationMeasurement, AllocationReading},
+    resources::files::{MssqlDatabaseFile, StorageFileSizeBasis},
+};
 
 /// An unlinked chart remains a chart. An attached origin requires the original quantities.
 pub struct AllocationEvidence<'a> {
@@ -87,12 +90,48 @@ fn original_bytes(native: &OperationalSpace, chart: &SpaceUsage) -> Option<Alloc
     {
         return None;
     }
+    bytes_of_space(native)
+}
+
+fn bytes_of_space(space: &OperationalSpace) -> Option<AllocationBytes<Counter>> {
     Some(AllocationBytes {
-        total_bytes: native.total_bytes?,
-        used_bytes: native.used_bytes?,
-        limit_bytes: native.limit_bytes,
-        growth_enabled: native.growth_enabled,
+        total_bytes: space.total_bytes?,
+        used_bytes: space.used_bytes?,
+        limit_bytes: space.limit_bytes,
+        growth_enabled: space.growth_enabled,
     })
+}
+
+/// The size of a FILESTREAM container is what it holds, and that of a snapshot's file is what it may hold at most. Neither
+/// has a share that is used.
+fn bytes_of_file(file: &MssqlDatabaseFile) -> Option<AllocationBytes<Counter>> {
+    if file.size_basis != StorageFileSizeBasis::Allocated {
+        return None;
+    }
+    let bytes = |pages: u64| pages.checked_mul(file.page_size_bytes.into()).map(Counter::new);
+    // -1 lets a file grow until the disk is full, and 0 lets it never grow.
+    let limit = file.maximum_size_pages.parse::<u64>().ok();
+    Some(AllocationBytes {
+        total_bytes: bytes(file.size_pages.get())?,
+        used_bytes: bytes(file.used_pages?.get())?,
+        limit_bytes: limit.filter(|pages| *pages > 0).and_then(bytes),
+        growth_enabled: Some(file.growth.get() > 0 && limit != Some(0)),
+    })
+}
+
+/// How full the space of a row is: first of what it can grow to, then of what it has now. A share that nobody can know is
+/// below every other one.
+pub(super) fn fullness(row: StorageRow<'_>) -> (f64, f64) {
+    const UNKNOWN: f64 = -1.0;
+    let bytes = match row {
+        StorageRow::DatabaseFile(file) => bytes_of_file(file),
+        StorageRow::OperationalSpace(space) => bytes_of_space(space),
+    };
+    let Some(bytes) = bytes else { return (UNKNOWN, UNKNOWN) };
+    let share = |used: f64, of: f64| if of > 0.0 && used <= of { used / of } else { UNKNOWN };
+    let allocated = share(bytes.used_bytes.get() as f64, bytes.total_bytes.get() as f64);
+    let room = AllocationMeasurement::Exact(bytes).of_room().map_or(UNKNOWN, |(used, room)| share(used, room));
+    (room, allocated)
 }
 
 /// Shared tempdb log points stay independent of data-file allocations, application SQL and transaction owners.

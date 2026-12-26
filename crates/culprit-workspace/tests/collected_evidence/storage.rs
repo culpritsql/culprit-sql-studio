@@ -1,7 +1,7 @@
 use super::fixture::Fixture;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
-use crate::capture_fixtures::storage::StorageCase;
+use crate::capture_fixtures::{own_reports, storage::StorageCase};
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -17,25 +17,20 @@ async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_
         let (source, rows) = crate::capture_fixtures::storage::storage_evidence(case);
         let fixture = Fixture::new(source.clone(), rows).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let analysis = culprit_workspace::collected_resources::storage(&capture).unwrap();
+        let analysis = own_reports::storage::replayed(&capture);
+        let report = own_reports::storage::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert!(matches!(analysis.report.target, CollectionTarget::Shared(_)));
-        assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_model::resources::FileScope::Server));
-        let data = analysis
-            .report
-            .entries
-            .iter()
-            .find(|entry| entry.source == culprit_core::source_id::TEMP_CAPACITY)
-            .unwrap();
+        assert!(matches!(report.target, CollectionTarget::Shared(_)));
+        assert!(report.entries.iter().all(|entry| entry.scope == culprit_model::resources::FileScope::Server));
+        let data = report.entries.iter().find(|entry| entry.source == culprit_core::source_id::TEMP_CAPACITY).unwrap();
         assert_eq!(data.fields.iter().find(|field| field.key == "used_bytes").unwrap().value.as_deref(), Some("4096"));
         assert!(!data.fields.iter().any(|field| field.key == "allocated_free_bytes"));
-        let log = analysis.report.entries.iter().find(|entry| entry.source == culprit_core::source_id::LOG_CAPACITY);
+        let log = report.entries.iter().find(|entry| entry.source == culprit_core::source_id::LOG_CAPACITY);
         if case == StorageCase::SharedTempdbLogDenied {
             assert!(log.is_none());
-            assert_eq!(analysis.report.source_state, SourceState::Partial);
+            assert_eq!(report.source_state, SourceState::Partial);
             assert_eq!(
-                analysis
-                    .report
+                report
                     .native_sources
                     .iter()
                     .find(|source| source.source == culprit_core::source_id::LOG_CAPACITY)
@@ -53,7 +48,7 @@ async fn original_shared_tempdb_log_replay_preserves_data_separation_exact_free_
                 assert!(log.explanation.contains(&culprit_model::t!("view.storage.temp_log.active")));
             }
             if case == StorageCase::SharedTempdbLogPartial {
-                assert_eq!(analysis.report.source_state, SourceState::Partial);
+                assert_eq!(report.source_state, SourceState::Partial);
             }
         }
     }
@@ -67,7 +62,8 @@ async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meani
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
-        let analysis = culprit_workspace::collected_resources::storage(&capture).unwrap();
+        let analysis = own_reports::storage::replayed(&capture);
+        let report = own_reports::storage::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
         let read = StorageRead::from_source(
             &source,
@@ -79,8 +75,8 @@ async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meani
         )
         .unwrap();
         let expected = culprit_mssql::resources::space::report::explain(&read).unwrap();
-        crate::capture_fixtures::storage::file_summary::assert_storage_file_summary(&analysis.report, case);
-        assert_eq!(serde_json::to_value(analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
+        crate::capture_fixtures::storage::file_summary::assert_storage_file_summary(report, case);
+        assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
 }
@@ -93,10 +89,11 @@ async fn missing_file_body_preserves_original_count_with_no_recovery_hydration_o
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = culprit_workspace::collected_resources::storage(&capture).unwrap();
-    assert_eq!(analysis.report.native_rows, 2);
-    assert_eq!(analysis.report.observed_rows, 1);
-    assert_eq!(analysis.report.source_state, SourceState::Partial);
+    let analysis = own_reports::storage::replayed(&capture);
+    let report = own_reports::storage::only(&analysis.report);
+    assert_eq!(report.native_rows, 2);
+    assert_eq!(report.observed_rows, 1);
+    assert_eq!(report.source_state, SourceState::Partial);
     assert_eq!(analysis.context.source, source);
     assert_eq!(fixture.recovery_object_reads(), opened);
 }
@@ -108,7 +105,8 @@ async fn saved_and_shared_storage_keep_the_original_census() {
     let (source, rows) = crate::capture_fixtures::storage::storage_evidence(StorageCase::FileCensus);
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let expected = culprit_workspace::collected_resources::storage(&capture).unwrap();
+    let expected = own_reports::storage::replayed(&capture);
+    let expected = serde_json::to_value(own_reports::storage::only(&expected.report)).unwrap();
     let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -137,14 +135,9 @@ async fn saved_and_shared_storage_keep_the_original_census() {
         Some(culprit_model::EngineRefusal::InvalidSource),
     );
     restored.identity.as_mut().unwrap().database = "later-scan-database".into();
-    let report = culprit_core::analysis::analyze_admitted(restored.clone(), &[], &roster, owner)
-        .unwrap()
-        .sections
-        .storage()
-        .cloned()
-        .map(Box::new)
-        .expect("the actual saved-report pipeline reuses the original read");
-    assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected.report).unwrap());
+    let analyzed = culprit_core::analysis::analyze_admitted(restored.clone(), &[], &roster, owner).unwrap();
+    let report = own_reports::storage::section(&analyzed.sections).expect("the scan reuses the original read");
+    assert_eq!(serde_json::to_value(report).unwrap(), expected);
     assert_eq!(report.target, source.target);
     let shared = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&restored, &roster, owner).unwrap(),
@@ -152,5 +145,6 @@ async fn saved_and_shared_storage_keep_the_original_census() {
     .unwrap();
     assert_eq!(culprit_mssql::facts::scan::storage_read(&shared), culprit_mssql::facts::scan::storage_read(&restored));
     let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    assert_eq!(serde_json::to_value(shared.sections.storage()).unwrap(), serde_json::to_value(&report).unwrap());
+    let shared = own_reports::storage::section(&shared.sections);
+    assert_eq!(serde_json::to_value(shared).unwrap(), expected);
 }

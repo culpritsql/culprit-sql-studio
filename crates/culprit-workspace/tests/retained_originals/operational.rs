@@ -643,9 +643,7 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
 
 #[tokio::test]
 async fn roster_admitted_resource_readers_refuse_excluded_engines() {
-    use culprit_core::retained_synthesis::collected_resources::{
-        cleanup_in, completed_spills_in, labelled_section_in, storage_in,
-    };
+    use culprit_core::retained_synthesis::collected_resources::{cleanup_in, completed_spills_in, labelled_section_in};
     let full = culprit_portable_roster::builtin_roster();
     let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     let mssql_id = culprit_portable_roster::engine_ids::MSSQL;
@@ -674,8 +672,9 @@ async fn roster_admitted_resource_readers_refuse_excluded_engines() {
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    assert!(storage_in(&storage_cap, &full).is_ok());
-    assert_owner_refusal(storage_in(&storage_cap, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
+    let storage = |roster: &Roster| engine_report_in(&storage_cap, roster, own_reports::storage::KIND);
+    assert!(storage(&full).is_ok());
+    assert_owner_refusal(storage(&sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
 
     let (clerk_src, clerk_rows) = crate::capture_fixtures::memory_clerks::memory_clerk_evidence(
         crate::capture_fixtures::memory_clerks::MemoryClerkCase::SharedInstance,

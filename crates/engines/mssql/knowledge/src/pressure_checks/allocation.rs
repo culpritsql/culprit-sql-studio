@@ -47,7 +47,7 @@ pub struct AllocationBytes<N> {
 impl AllocationMeasurement {
     /// What is used of what these files can hold. `None` if they can grow until the disk is full, because nobody knows
     /// how large that is.
-    pub(super) fn of_room(&self) -> Option<(f64, f64)> {
+    pub(crate) fn of_room(&self) -> Option<(f64, f64)> {
         let (total, used, limit, grows) = match self {
             Self::Exact(bytes) => (
                 bytes.total_bytes.get() as f64,

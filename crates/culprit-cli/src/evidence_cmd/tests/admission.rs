@@ -425,7 +425,11 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
     );
     let owner = source.target.engine();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
-    for (analysis, format) in [(None, Format::Text), (Some(Analysis::Storage), Format::Json)] {
+    let storage = Analysis::Report(culprit_workspace::evidence::ArchivedReport {
+        name: "storage",
+        family: EvidenceFamily::OperationalSamples,
+    });
+    for (analysis, format) in [(None, Format::Text), (Some(storage), Format::Json)] {
         let plan = ReadPlan {
             families: vec![EvidenceFamily::OperationalSamples],
             analysis,

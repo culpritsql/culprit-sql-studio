@@ -4,7 +4,7 @@ use super::{OperationalSpace, StoragePopulation};
 use crate::{
     facts::{
         MssqlFact,
-        snapshot::{OwnRow, SnapshotSample},
+        snapshot::{FactRow, SnapshotSample},
     },
     pressure_checks::allocation::CAPACITY_SOURCES,
     resources::files::MssqlDatabaseFile,
@@ -14,7 +14,9 @@ use culprit_model::{
     Result,
     resources::{SpaceUsage, StoragePointRef},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext, saved_report::SavedRead,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -25,7 +27,7 @@ pub trait StorageEvidence: SnapshotSample {
     fn storage_row(&self) -> Option<StorageObservationRow<'_>>;
 }
 
-impl<Row: OwnRow> StorageEvidence for Row {
+impl<Row: FactRow> StorageEvidence for Row {
     fn storage_row(&self) -> Option<StorageObservationRow<'_>> {
         let row = match self.native_fact()? {
             MssqlFact::OperationalSpace(space) => StorageRow::OperationalSpace(space),
@@ -47,6 +49,17 @@ pub trait StorageSource {
     /// An acquisition page can prove a lower clock bound, but never a complete read.
     fn opening_storage_window(&self) -> Option<(&CollectionTarget, &str)>;
     fn storage_capture(&self) -> Result<StorageCapture<'_>>;
+}
+
+/// A saved report gets only captures that ended.
+impl<Fact, Dataset> StorageSource for SavedRead<'_, Fact, Dataset> {
+    fn opening_storage_window(&self) -> Option<(&CollectionTarget, &str)> {
+        None
+    }
+
+    fn storage_capture(&self) -> Result<StorageCapture<'_>> {
+        Ok(StorageCapture { target: &self.context.target, context: self.context.clone(), sources: self.declared })
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

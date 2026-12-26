@@ -9,12 +9,12 @@ test("Rust storage evidence stays folded and exposes exact native values without
   await waitForReport(page);
   await page.evaluate(
     async ({ storePath, fixturePath }) => {
-      const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
+      const { getState, setState, setOwn } = await import(storePath) as typeof import("./report-store");
       const { storageReport } = await import(fixturePath);
       const state = getState();
       if (state.report.status !== "ready") throw new Error("A settled report is required");
       const report = structuredClone(state.report.report);
-      setNative(report, { kind: "storage", body: storageReport("exact") });
+      setOwn(report, { engine: "mssql", report: { kind: "storage", body: storageReport("exact") } });
       setState({ report: { ...state.report, report } });
     },
     { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/storage.ts" },

@@ -244,9 +244,7 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
             "{kind:?}"
         );
     }
-    assert!(
-        analyze(&reader, &fixture.manifest.capture.observation_id, LocalCaptureAnalysisKind::Storage).await.is_ok()
-    );
+    assert!(analyze(&reader, &fixture.manifest.capture.observation_id, own_reports::storage::ANALYSIS).await.is_ok());
 }
 
 #[tokio::test]
@@ -333,7 +331,7 @@ async fn selected_database_counters_reuse_one_original_local_reader_and_keep_the
         assert!(result.original().read().is_valid());
         assert_eq!(fixture.manifest.source_queries, 0);
         for other in [
-            LocalCaptureAnalysisKind::Storage,
+            own_reports::storage::ANALYSIS,
             own_reports::database_properties::ANALYSIS,
             LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
         ] {
@@ -363,12 +361,12 @@ async fn local_storage_file_summary_reuses_one_original_and_keeps_independent_lo
         let result = analyze(
             &reader(&fixture, CompletedCaptureBudget { max_bytes: bytes, ..Default::default() }),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Storage,
+            own_reports::storage::ANALYSIS,
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Storage(report) = result.report() else { unreachable!() };
-        assert_storage_file_summary(report, case);
+        let LocalSnapshotReport::Engine(report) = result.report() else { unreachable!() };
+        assert_storage_file_summary(own_reports::storage::only(report), case);
         assert_eq!(result.original().bytes_read(), bytes);
         assert_eq!(result.original().read().description, source);
         assert_eq!(fixture.manifest.source_queries, 0);

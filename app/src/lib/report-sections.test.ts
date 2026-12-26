@@ -85,7 +85,7 @@ test("section lookup keeps measured empty details separate from missing and gene
   }
   expect(ownReport(report, "mssql", "numa_nodes")).toEqual([]);
   expect(sectionBody(report, "shared", "source_acquisitions")).toEqual([]);
-  expect(sectionBody(report, "native", "storage")).toBeUndefined();
+  expect(ownReport(report, "mssql", "storage")).toBeUndefined();
   expect(sectionBody(report, "shared", "provider_acquisition")).toBeUndefined();
 });
 

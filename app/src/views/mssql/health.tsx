@@ -44,7 +44,7 @@ export function mssqlHealthState(report: Report) {
   const compilerAdmission = compilerAdmissionRead(report.snapshot);
   const compilerAdmissionReport = ownReport(report, "mssql", "compiler_admission");
   const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);
-  const storage = sectionBody(report, "native", "storage");
+  const storage = ownReport(report, "mssql", "storage");
   const storageRead = storageReadOf(report.snapshot);
   const storageIssue = observationReadIssue(SOURCE_IDS.FILE_CAPACITY, sources, Boolean(storageRead));
   const databaseProperties = ownReport(report, "mssql", "database_properties");

@@ -1,12 +1,13 @@
 use crate::retained_synthesis::collected_resources::engine_report_in;
 use crate::{
-    EngineReportKind, WindowMemoryClerkPoint, WindowStoragePoint,
+    EngineReport, EngineReportKind, WindowMemoryClerkPoint, WindowStoragePoint,
     telemetry::{SnapshotDataset, StorageRead},
 };
 use crate::{WindowTelemetry, evidence::EvidenceCapture, warehouse_projection::BuiltinWarehouseProjection};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::error::Result;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
+use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_protocol::{
     DiagnosticCaptureRef, WarehouseWindowGap, WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowNativeClock,
 };
@@ -39,14 +40,16 @@ impl WindowCapture<'_> {
             match snap.dataset {
                 SnapshotDataset::Operational => {
                     let holds_storage = snap.sources.iter().any(|read| StorageRead::recognizes(&read.source));
-                    let read = holds_storage
-                        .then(|| crate::retained_synthesis::collected_resources::storage_in(capture, roster));
-                    if let Some(analysis) = self.explained(read, gaps)? {
+                    let kind = EngineReportKind::Mssql(MssqlReportKind::Storage);
+                    let read = holds_storage.then(|| engine_report_in(capture, roster, kind));
+                    if let Some(analysis) = self.explained(read, gaps)?
+                        && let EngineReport::Mssql(MssqlReport::Storage(report)) = analysis.report
+                    {
                         telemetry.storage.push(WindowStoragePoint {
                             original: self.reference()?,
                             native_clock: self.native_clock.clone(),
                             read_complete: capture.is_read_complete(),
-                            report: *analysis.report,
+                            report: *report,
                         });
                     }
                     if let Some(analysis) = self.explained(self.memory_clerks(&snap.sources), gaps)? {

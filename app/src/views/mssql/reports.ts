@@ -14,7 +14,7 @@ export type IndexConfigurationReport = OwnBody<"index_configuration">[number];
 export type IndexedViewsReport = OwnBody<"indexed_views">[number];
 export type PageServerReadReport = NativeBody<"page_server_reads">;
 export type PageServerReadEntry = PageServerReadReport["entries"][number];
-export type StorageReport = NativeBody<"storage">;
+export type StorageReport = OwnBody<"storage">;
 export type TableMemoryReport = OwnBody<"table_memory">[number];
 
 export type InstanceResourceReport = OwnBody<"instance_resources">;

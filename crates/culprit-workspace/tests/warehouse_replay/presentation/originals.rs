@@ -54,7 +54,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::CurrentRequestWork => current_request_work_evidence_cases().remove(0),
         Analysis::Replication => replication_original(),
         Analysis::ConnectionOutcomes => connection_outcome_original(),
-        Analysis::Storage => storage_evidence(StorageCase::Exact),
         Analysis::WaitCounters => wait_counter_evidence(WaitCounterCase::Exact),
         Analysis::Cleanup => cases::cleanup::cleanup_evidence(cases::cleanup::CleanupCase::PersistentVersions),
         Analysis::Report(report) => match report.name {
@@ -73,6 +72,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "instance-resources" => instance_resource_evidence(InstanceResourceCase::Exact),
             "numa-nodes" => cases::numa_nodes::numa_node_evidence(cases::numa_nodes::NumaNodeCase::Exact),
             "performance-counters" => performance_counter_evidence(PerformanceCounterCase::Exact),
+            "storage" => storage_evidence(StorageCase::Exact),
             "table-full-text" => table_full_text_evidence(TableFullTextCase::Enabled),
             "table-temporal" => table_temporal_evidence(TableTemporalCase::Ordinary),
             "table-memory" => table_memory_evidence(TableMemoryCase::Exact),
