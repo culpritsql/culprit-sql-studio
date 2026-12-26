@@ -153,7 +153,7 @@ impl RuntimeMetricUnit {
         (milliseconds.is_finite() && (value == 0.0 || milliseconds > 0.0)).then_some(milliseconds)
     }
 
-    pub(super) fn is_time(self) -> bool {
+    pub fn is_time(self) -> bool {
         matches!(self, Self::Picoseconds | Self::Nanoseconds | Self::Microseconds | Self::Milliseconds | Self::Seconds)
     }
 }

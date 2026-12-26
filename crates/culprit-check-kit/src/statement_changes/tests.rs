@@ -258,6 +258,69 @@ fn the_highest_number_of_each_counter_can_be_from_another_statement() {
     assert_eq!((&unlisted.totals[2], &unlisted.highest[2]), (&count(key("read"), 97), &count(key("read"), 90)));
 }
 
+/// With the time in whole picoseconds, as some servers count it.
+fn ran_for(id: u32, calls: u64, picoseconds: u64) -> StatementCounterSample {
+    let mut sample = ran(id, calls);
+    sample.totals[1].unit = RuntimeMetricUnit::Picoseconds;
+    sample.totals[1].total = MeasurementValue::count(picoseconds);
+    sample
+}
+
+#[test]
+fn the_time_of_all_statements_together_can_pass_64_bits() {
+    const HALF: u64 = u64::MAX / 2 + 1;
+    let time = |totals: &[StatementCounter]| totals[1].total.clone();
+    let rows = |more: u64| (0..100).map(|id| ran_for(id, 1 + more, HALF + more)).collect::<Vec<_>>();
+    let first = read(None, &epoch(4), &rows(0));
+    let sum = MeasurementValue::Real(100.0 * HALF as f64);
+    assert_eq!(time(&first.all.as_ref().unwrap().totals), sum);
+    // Each one ran for another second, and forty of them have no place.
+    const SECOND: u64 = 1_000_000_000_000;
+    let next = read(first.memory.as_ref(), &epoch(4), &at(LATER, rows(SECOND)));
+    let since = next.since();
+    assert_eq!(time(&since.totals), sum);
+    assert_eq!((since.unlisted.statements, time(&since.unlisted.totals)), (40, MeasurementValue::Real(4e13)));
+    assert_eq!(time(&since.unlisted.highest), MeasurementValue::Real(1e12));
+    let Some(Some(EarlierTotals::Counted { totals, .. })) = next.listed.first().map(|(_, _, earlier)| earlier) else {
+        panic!("a listed statement brings its totals of the read before")
+    };
+    assert_eq!(time(totals), MeasurementValue::count(HALF), "a single statement stays exact");
+}
+
+/// A real number has no place for the last digit of these totals.
+#[test]
+fn a_statement_counts_exactly_and_is_compared_before_it_is_added_up() {
+    const LARGE: u64 = 1 << 53;
+    let rows = |more: u64| (0..100).map(|id| ran_for(id, LARGE + more, LARGE + more)).collect::<Vec<_>>();
+    let first = read(None, &epoch(4), &rows(0));
+    let next = read(first.memory.as_ref(), &epoch(4), &at(LATER, rows(1)));
+    let since = next.since();
+    assert_eq!((since.unchanged, next.listed.len()), (0, PLACES_BY_TIME), "one more picosecond is work");
+    for (_, _, earlier) in &next.listed {
+        let Some(EarlierTotals::Counted { totals, .. }) = earlier else { panic!("the read before had each of them") };
+        let grown = EarlierReading::Continued(totals).growth(&rows(1)[0].totals).unwrap();
+        assert_eq!(grown.totals[1].total, MeasurementValue::count(1));
+    }
+    assert_eq!(since.unlisted.totals[1].total, MeasurementValue::Real(40.0));
+    assert_eq!(since.unlisted.highest[1].total, MeasurementValue::Real(1.0));
+}
+
+#[test]
+fn a_sum_of_times_is_a_real_number_whoever_adds_it_up_and_a_sum_of_calls_stays_whole() {
+    let small = [ran_for(1, 5, 70)];
+    let by_the_collector = read(None, &epoch(4), &small).all.unwrap().totals;
+    let survey = SurveyedStatements { statements: 1, totals: small[0].totals.clone() };
+    let by_the_server = read_in_parts(None, &epoch(4), Some(survey), &small, 500).all.unwrap().totals;
+    assert_eq!(by_the_collector, by_the_server);
+    assert_eq!(by_the_server[0].total, MeasurementValue::count(5));
+    assert_eq!(by_the_server[1].total, MeasurementValue::Real(70.0));
+    let too_many = [ran(1, u64::MAX), ran(2, 1)];
+    let refused = StatementRead::new(Numbered, MeasurementScope::Database, None, None)
+        .records(epoch(4), too_many.to_vec(), true)
+        .is_err();
+    assert!(refused, "no server has run this many statements");
+}
+
 #[test]
 fn each_kind_of_work_has_places_of_its_own() {
     let first = read(None, &epoch(4), &(0..200).map(|id| ran(id, 1)).collect::<Vec<_>>());

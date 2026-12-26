@@ -295,7 +295,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             listed_every_at: since.map_or(&observed_at, |before| &before.listed_every_at).clone(),
             observed_at,
             epoch,
-            totals: self.surveyed.as_ref().map(|all| all.totals.clone()).unwrap_or_default(),
+            totals: self.surveyed.as_ref().map(|all| all.totals.iter().map(in_a_sum).collect()).unwrap_or_default(),
             complete: self.surveyed.is_none(),
             names: vec![],
             statements: HashMap::new(),
@@ -365,6 +365,17 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
     }
 }
 
+/// A counter as the sums have it. Some servers count time in whole picoseconds, and those of all statements together pass
+/// 64 bits after 213 days of work. A sum of times is therefore a real number, whatever its size, so that two reads can
+/// always be compared.
+fn in_a_sum(counter: &StatementCounter) -> StatementCounter {
+    let total = match &counter.total {
+        MeasurementValue::Integer(time) if counter.unit.is_time() => MeasurementValue::Real(time.get() as f64),
+        total => total.clone(),
+    };
+    StatementCounter { key: counter.key.clone(), unit: counter.unit, total }
+}
+
 /// Adds the counters of a statement to a sum. One that a statement doesn't have adds nothing.
 fn add(sum: &mut Vec<StatementCounter>, totals: &[StatementCounter]) -> Result<()> {
     combine(sum, totals, u64::checked_add, |sum, more| sum + more)
@@ -382,10 +393,10 @@ fn combine(
     amounts: impl Fn(f64, f64) -> f64,
 ) -> Result<()> {
     let invalid = || CollectionStop::InvalidPage.error();
-    for counter in totals {
+    for counter in totals.iter().map(in_a_sum) {
         let Some(known) = known.iter_mut().find(|known| (&known.key, known.unit) == (&counter.key, counter.unit))
         else {
-            known.push(counter.clone());
+            known.push(counter);
             continue;
         };
         known.total = match (&known.total, &counter.total) {
