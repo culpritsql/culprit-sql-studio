@@ -81,7 +81,10 @@ pub(super) async fn follow_failing_hour(outbox: &mut Outbox, inventory: &FleetIn
     let save = move |files: &mut Files| files.journal.with_accounted_tx(|tx| save_hour(tx, &sample, &hour));
     outbox.files.run(|| save).await.unwrap();
     let policies = DiagnosticPolicies::from_inventory(inventory, "one").unwrap();
-    assert!(follow_hour(outbox, &std::sync::Arc::new(policies)).await.unwrap());
+    let is_followed = follow_hour(outbox, &std::sync::Arc::new(policies)).await.unwrap();
+    // It waits for the diagnosis of its capture. If that rests after an error, only this names the error.
+    let (failing, undiagnosed) = (outbox.records().failing(), outbox.returning().undiagnosed());
+    assert!(is_followed, "nobody follows the hour: {failing:?}, without a diagnosis: {undiagnosed:?}");
 }
 
 /// The only incident, which is about the failures of a statement.
