@@ -8,7 +8,7 @@ use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
 use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticSourceKind,
-    OriginalObservationVerdict, ProviderIncident, counter_history,
+    EngineIncident, OriginalObservationVerdict, ProviderIncident, counter_history,
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
 use culprit_checks::blocking::was_recorded_before;
