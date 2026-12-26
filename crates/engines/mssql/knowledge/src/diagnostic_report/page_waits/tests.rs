@@ -71,18 +71,19 @@ fn only_a_page_that_was_read_after_its_wait_leaves_the_question_open() {
     }
 }
 
-/// All of them rest on the same row here, so the row alone can't tell which one is about a page.
+/// All of them rest on the same row here, so the row alone can't tell which one is about a page. What a page belonged to
+/// after the wait doesn't tell who wrote to it before.
 #[test]
-fn only_a_page_that_was_found_leads_on_to_its_writers() {
+fn only_a_page_that_was_found_in_time_leads_on_to_its_writers() {
     let (writers, ..) = writer();
     let row = || writers.page.clone();
     let boxed = || Box::new(row());
-    for after_wait in [false, true] {
-        let found = MssqlDiagnosticReport::PageWait { observation: row(), blocking_contexts: vec![], after_wait };
-        assert_eq!(found.leads_on_from(), Some(&row()));
-    }
+    let found =
+        |after_wait| MssqlDiagnosticReport::PageWait { observation: row(), blocking_contexts: vec![], after_wait };
+    assert_eq!(found(false).leads_on_from(), Some(&row()));
     let admission = CompilationAdmissionReport { observation: row(), gateways: vec![] };
     for last in [
+        found(true),
         MssqlDiagnosticReport::PageWaitWriters {
             observation: row(),
             page: boxed(),

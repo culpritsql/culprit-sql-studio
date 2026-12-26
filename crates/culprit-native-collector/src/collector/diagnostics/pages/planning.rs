@@ -6,7 +6,6 @@ use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::PageInvestigation;
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::own_focus::OwnAnswer;
 use std::collections::BTreeSet;
 
 pub(in crate::collector::diagnostics) fn qualify(
@@ -51,8 +50,7 @@ fn qualify_writer_question(
             && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
     });
     for episode in &mut update.checkpoint.episodes {
-        if episode.analysis.needs_work()
-            && matches!(&episode.report, Some(DiagnosticReport::Native(found)) if found.leads_on_from().is_some_and(|row| row.capture_ref() == input.parent))
+        if episode.analysis.needs_work() && episode.leads_on_from().is_some_and(|row| row.capture_ref() == input.parent)
         {
             episode.analysis = DiagnosticAnalysisStatus::Deferred;
             episode.issue = Some(declared_issue(recipe));

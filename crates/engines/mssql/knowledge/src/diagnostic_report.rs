@@ -48,12 +48,6 @@ pub enum MssqlDiagnosticReport {
         report: Box<CompilationAdmissionReport>,
     },
 }
-impl MssqlDiagnosticReport {
-    /// The read that found the page while somebody waited for it. Its writers can be looked for.
-    pub fn found_page(&self) -> Option<&DiagnosticEvidenceRef> {
-        if let Self::PageWait { observation, after_wait: false, .. } = self { Some(observation) } else { None }
-    }
-}
 
 impl OwnAnswer for MssqlDiagnosticReport {
     type Signal = Signal;
@@ -68,9 +62,9 @@ impl OwnAnswer for MssqlDiagnosticReport {
         )
     }
 
-    /// Whoever writes to the page is looked for next.
+    /// Whoever writes to a page is looked for next, if the read found it while somebody waited for it.
     fn leads_on_from(&self) -> Option<&DiagnosticEvidenceRef> {
-        if let Self::PageWait { observation, .. } = self { Some(observation) } else { None }
+        if let Self::PageWait { observation, after_wait: false, .. } = self { Some(observation) } else { None }
     }
 }
 

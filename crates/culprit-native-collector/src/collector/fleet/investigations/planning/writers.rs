@@ -54,7 +54,7 @@ impl EvidencePlanner<'_> {
         reference: &DiagnosticEvidenceRef,
     ) -> Planned<Box<DiagnosticFocus>> {
         let (source, row) = self.original(outbox, target, reference).await?;
-        let Some(original) = source.focused_wait_participant() else {
+        let Some(original) = source.focus() else {
             return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());
         };
         // Recover the exact original Activity capture through its existing bounded cache owner before borrowing it.

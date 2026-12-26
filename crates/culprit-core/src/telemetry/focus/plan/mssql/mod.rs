@@ -7,7 +7,6 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, EngineSignal, MssqlDiagnosticFocus,
     MssqlDiagnosticSignal, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord,
 };
-use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::activity::RequestWork;
 use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
 use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
@@ -166,7 +165,7 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let Some(observation) = self.native_report().and_then(MssqlDiagnosticReport::found_page) else {
+        let Some(observation) = self.leads_on_from() else {
             return Ok(DiagnosticFocusPlan::NotRequired);
         };
         if observation != reference || !self.matches_page_wait_focus(original) {
@@ -203,7 +202,7 @@ impl DiagnosticEpisode {
         if let Some(point) = self.signal.task_point() {
             return Some(PairedFocusRequirement::PairedOriginal { primary: point.page, activity_parent: point.parent });
         }
-        if let Some(observation) = self.native_report().and_then(MssqlDiagnosticReport::found_page) {
+        if let Some(observation) = self.leads_on_from() {
             return Some(PairedFocusRequirement::FocusedFollowup { observation });
         }
         None

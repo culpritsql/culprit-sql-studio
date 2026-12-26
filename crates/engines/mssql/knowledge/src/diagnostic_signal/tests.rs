@@ -195,7 +195,7 @@ fn a_signal_names_its_request_and_its_statement() {
 #[test]
 fn only_a_page_that_was_found_in_time_leads_to_its_writers() {
     use crate::{diagnostic_report::MssqlDiagnosticReport, focused_recipe::MssqlFocusedRecipeKind as Recipe};
-    use culprit_protocol::diagnostic_revision::NativeAnswer as _;
+    use culprit_protocol::{diagnostic_revision::NativeAnswer as _, own_focus::OwnAnswer as _};
     let page = page_waits::observation();
     let mut request = page.request.clone();
     request.wait.as_mut().unwrap().identified_resources = vec![page.resource.clone()];
@@ -210,7 +210,7 @@ fn only_a_page_that_was_found_in_time_leads_to_its_writers() {
     assert_eq!(signal.primary_questions(None), [Some(Recipe::PageWait), None]);
     assert_eq!(signal.primary_questions(Some(&in_time)), [Some(Recipe::PageWaitWriters), Some(Recipe::PageWait)]);
     assert_eq!(signal.primary_questions(Some(&late)), [Some(Recipe::PageWait), None]);
-    assert_eq!((in_time.found_page(), late.found_page()), (Some(&observation), None));
+    assert_eq!((in_time.leads_on_from(), late.leads_on_from()), (Some(&observation), None));
     assert!(in_time.came_in_time() && !late.came_in_time());
 }
 

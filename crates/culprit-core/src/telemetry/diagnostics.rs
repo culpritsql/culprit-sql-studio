@@ -75,11 +75,6 @@ pub type PageFocusPrerequisite<'a> = culprit_protocol::PagePrerequisite<
 
 pub type DiagnosticScope = culprit_protocol::diagnostic_scope::DiagnosticScope<DiagnosticSourceKind>;
 impl CollectionDescription {
-    /// The request that a follow-up read asked about, because it waited.
-    pub fn focused_wait_participant(&self) -> Option<&ActivityRequestFocus> {
-        self.focused_page_wait().map(|result| &result.focus.participant)
-    }
-
     pub fn diagnostic_scope(&self) -> Result<DiagnosticScope> {
         if !self.partition_is_consistent() {
             return Err(culprit_model::locate_error!(invalid()));

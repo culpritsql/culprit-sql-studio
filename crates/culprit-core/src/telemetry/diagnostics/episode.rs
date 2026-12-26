@@ -163,6 +163,12 @@ impl DiagnosticEpisode {
         answer.into()
     }
 
+    /// The row that a further question starts from, if what an engine's own question found calls for one.
+    pub fn leads_on_from(&self) -> Option<&DiagnosticEvidenceRef> {
+        let DiagnosticReport::Native(answer) = self.report.as_ref()? else { return None };
+        answer.leads_on_from()
+    }
+
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
         match focus {
             DiagnosticFocus::RecordedExecution { focus } => {

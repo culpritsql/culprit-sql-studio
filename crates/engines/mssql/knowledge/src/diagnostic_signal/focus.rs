@@ -11,6 +11,7 @@ use culprit_protocol::{
     activity::{ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession},
     collector_fleet::MissingIdentity,
     diagnostic_revision::FocusPlan,
+    own_focus::OwnAnswer,
 };
 
 /// A task waits for a page only for moments, while the work of the whole request goes on. So the tasks come before the
@@ -27,7 +28,7 @@ impl MssqlDiagnosticSignal {
             Self::PageTaskWait { .. } => [Some(Recipe::PageTaskHolders), None],
             Self::RequestMemory { .. } => [Some(Recipe::RequestMemory), None],
             Self::CompilationAdmission { .. } => [Some(Recipe::CompilationAdmission), None],
-            Self::PageWait { .. } if report.is_some_and(|report| report.found_page().is_some()) => {
+            Self::PageWait { .. } if report.is_some_and(|report| report.leads_on_from().is_some()) => {
                 [Some(Recipe::PageWaitWriters), Some(Recipe::PageWait)]
             }
             Self::PageWait { .. } => [Some(Recipe::PageWait), None],
