@@ -179,14 +179,14 @@ fn a_question_about_a_statement_says_who_had_what() {
     assert!(!askable(&[named(0, 1024, 0), named(0, 0, 1024)]), "one statement twice");
 }
 
-/// The incident can begin with a poll or with the runtime counters, never with a plan.
+/// The answer before it names the statements of a request, and only a poll sees a request.
 #[test]
-fn a_question_follows_a_poll_or_the_counters() {
+fn a_question_follows_the_poll_that_saw_the_request() {
     let question = asked(&[0]);
     let target = context().target;
     let poll = receipts(SourceState::Empty).basis;
     let counters = reference(NativeRecordIdentity::Operational { source: "any".into(), key: "any".into() }, 0);
-    assert!(question.accepts_basis(&poll, &target) && question.accepts_basis(&counters, &target));
+    assert!(question.accepts_basis(&poll, &target) && !question.accepts_basis(&counters, &target));
     assert!(!question.accepts_basis(&rows(&[plan(0, 0)])[0].0, &target));
     assert!(question.is_valid_for(MssqlQuestion::StatementDefinitions));
     assert!(!question.is_valid_for(MssqlQuestion::RelationalInputContext));
