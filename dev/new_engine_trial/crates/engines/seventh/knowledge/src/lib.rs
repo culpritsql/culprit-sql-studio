@@ -15,7 +15,8 @@ mod own_scans;
 pub use culprit_seventh_portable::ID;
 
 pub const CACHE_FILE: &str = "seventh-cache-file";
-pub const SOURCES: &[Source] = &[Source { name: CACHE_FILE, reads: catalog_key!("common.metric.size"), delivers: &[] }];
+pub const SOURCES: &[Source] =
+    &[Source { name: CACHE_FILE, reads: catalog_key!("common.metric.size"), delivers: &[], needs: &[] }];
 /// The one read is a file, and a file has no login.
 pub const DECLARED_READS: DeclaredReads =
     DeclaredReads { sources: SOURCES, rights: |_| &[], questions: Questions::NONE };
