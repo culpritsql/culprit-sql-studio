@@ -37,6 +37,8 @@ impl Node {
         let statement = [("queryid", "7"), ("dbid", "42"), ("userid", "10")];
         let counted = [("calls", &*calls), ("rows", &*calls), ("total_exec_time", &*busy_ms)];
         let docdb = [("docdb_rows_scanned", &*scanned), ("docdb_rows_returned", &*calls)];
+        let on_disk = ["temp_blks_read", "temp_blks_written", "temp_blk_read_time", "temp_blk_write_time"];
+        let on_disk = on_disk.map(|counter| (counter, "0"));
         match sql {
             sql if sql.contains("AS compatibility") => row(&[
                 ("version", "PostgreSQL 15.2-YB-2025.2.0.0-b0"),
@@ -58,7 +60,7 @@ impl Node {
             sql if sql.contains("AS backend") => row(&[("backend", "777")]),
             sql if sql.contains("AS trusted") => row(&[("trusted", "true")]),
             sql if sql.contains("AS attname") => {
-                let columns = statement.iter().chain(&counted).chain(&docdb).map(|(name, _)| *name);
+                let columns = statement.iter().chain(&counted).chain(&docdb).chain(&on_disk).map(|(name, _)| *name);
                 let columns = columns.chain(["query", "toplevel"]).map(|name| vec![name.to_owned()]);
                 Reply::Rows(vec!["attname"], columns.collect())
             }
@@ -69,14 +71,17 @@ impl Node {
                     [("planid", "70"), ("mean_ms", "1"), ("max_ms", "2"), ("plan_bytes", &*size), ("plan", self.plan)];
                 row(&[&statement[..], &[("calls", &*calls)], &used, &plan].concat())
             }
-            sql if sql.contains("AS statements") => row(&[&[("statements", "1")], &counted[..], &docdb].concat()),
+            sql if sql.contains("AS statements") => {
+                row(&[&[("statements", "1")], &counted[..], &docdb, &on_disk].concat())
+            }
             sql if sql.contains("AS source_text_bytes") => {
                 let text = "SELECT line_total FROM public.invoice_lines WHERE invoice_id = $1";
                 row(&[&statement[..], &[("sql", text), ("source_text_bytes", &text.len().to_string())]].concat())
             }
             sql if sql.contains("AS observed_at") => {
                 let epoch = [("observed_at", &*now), ("all_reset", "2020-01-01T05:10:00Z"), ("removals", "0")];
-                row(&[&statement[..], &[("toplevel", "true")], &counted, &docdb, &epoch].concat())
+                let block = [("toplevel", "true"), ("temp_block_bytes", "8192")];
+                row(&[&statement[..], &block, &counted, &docdb, &on_disk, &epoch].concat())
             }
             _ => Reply::Empty,
         }
