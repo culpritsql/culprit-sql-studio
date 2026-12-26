@@ -2,7 +2,7 @@ use crate::capture_fixtures::{ReadOnlyFixture, own_reports};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::collected_resources::engine_report_in;
-use culprit_core::{EngineReportKind, source_id, telemetry::*};
+use culprit_core::{source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{EngineId, Roster, coverage::SourceState};
