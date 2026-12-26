@@ -184,8 +184,6 @@ pub struct WindowTelemetry {
     pub deadlocks: Vec<culprit_model::deadlock::Deadlock>,
     pub replication: Vec<WindowReplicationPoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub node_resources: Vec<culprit_yugabyte_portable::reports::NodeResources>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub storage: Vec<WindowStoragePoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_clerks: Vec<WindowMemoryClerkPoint>,
@@ -208,7 +206,6 @@ impl WindowTelemetry {
             && self.activity.is_empty()
             && self.deadlocks.is_empty()
             && self.replication.is_empty()
-            && self.node_resources.is_empty()
             && self.storage.is_empty()
             && self.memory_clerks.is_empty()
             && self.memory_grants.is_empty()
