@@ -21,7 +21,7 @@ impl<'a> ScopedHistory<'a> {
                 from == &history.from
                     && until == &history.until
                     && observed_at == &history.observed_at
-                    && coverage == &history.coverage
+                    && **coverage == history.coverage
             }
             _ => false,
         }

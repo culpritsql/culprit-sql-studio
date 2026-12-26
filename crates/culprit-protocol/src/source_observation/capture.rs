@@ -190,7 +190,7 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         scope: impl Into<Fact>,
     ) -> Self {
         Self::SampleHistory {
-            header: SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
+            header: SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage: Box::new(coverage) },
             scope: Some(scope.into()),
         }
     }

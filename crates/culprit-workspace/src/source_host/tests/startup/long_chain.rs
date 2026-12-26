@@ -129,7 +129,8 @@ async fn an_incident_with_twenty_callers_names_the_statement_and_the_procedure()
     assert_eq!(episodes.collect::<std::collections::BTreeSet<_>>().len(), 1, "one incident for one cause");
     let details = parsed(last, "Details");
     let everybody = details["participants"]["entries"].as_array().unwrap();
-    let blocker = everybody.iter().find(|one| one["id"] == NAMED.to_string()).unwrap();
+    let named = NAMED.to_string();
+    let blocker = everybody.iter().find(|one| one["id"] == named).unwrap();
     let [ran] = blocker["statements"].as_array().unwrap().as_slice() else { panic!("{blocker:#}") };
     assert_eq!(ran["kind"], "supported", "one of its statements took the lock, and nobody knows which: {blocker:#}");
     assert!(ran.to_string().contains("ALTER PROCEDURE"), "{ran:#}");
