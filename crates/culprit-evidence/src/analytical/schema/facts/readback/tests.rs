@@ -114,7 +114,8 @@ fn a_deadlock_comes_back_from_its_row_unless_the_row_has_only_a_part_of_it() {
     assert_eq!(*found, short);
 
     let named = |name: String| DeadlockResource { object: Some(name), ..resource.clone() };
-    for part in [event("x".repeat(200_000), vec![resource.clone()]), event("x".into(), vec![named("x".repeat(200_000))])]
+    for part in
+        [event("x".repeat(200_000), vec![resource.clone()]), event("x".into(), vec![named("x".repeat(200_000))])]
     {
         assert!(matches!(read(&part), Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)));
     }
