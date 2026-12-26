@@ -211,7 +211,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ReadQueryMetrics ReadStopCount StatementTiming
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
     CollectionTarget CollectionSubject NativeReadContext ObservationReadContext SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase DeliveryTimes QuarantineCounts
-    FailedPiece FailedStage OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
+    FailedPiece FailedStage OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState UnreadCause UnreadDatabase
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset protocol/DeclaredDataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     DeadlockEvent EventHistoryDescription ExportedRecord

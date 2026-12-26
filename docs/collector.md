@@ -3318,6 +3318,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `group-held` | 200 | An earlier read of this group may still run. The other groups go on, and the hold is likely to end by itself. |
 | `reads-failing` | 200 | The reads of some databases fail. The text says how many and since when. |
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
+| `database-unread` | 200 | Nothing was read from this database for 15 minutes, or for longer if its reads are less frequent. The text says for how long and why. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer, or the collector can't sign in to it. The text says which of the two, and why the sign-in failed. Reads go on while the outbox has room. |
 | `warehouse-sign-in` | 200 | The collector can't sign in to the warehouse, so nothing is sent. The text says why. Reads and the archive go on. |
@@ -3332,6 +3333,26 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
 | `restarts-often` | 200 | The collector has started four times or more within an hour. The text says how its last run ended. |
+
+`database-unread` has one line for each database, up to 20 of them. It only tells what is missing and never makes the
+collector unready. These are its reasons, and the last column says what does:
+
+| Reason | Meaning | 503 |
+|---|---|---|
+| `busy` | The server or its pool is at the limit for reads, so the collector waits on purpose. | Never |
+| `load-unknown` | Nobody can tell how busy the server is, so the collector waits as well. | `every-read-failing`, if no database can be read |
+| `room` | The outbox is full. | Never |
+| `refused` | The login lacks a right, or the server has another release or setting than the read needs. The text names it. | `every-read-failing`, if no database can be read |
+| `denied`, `unreachable`, `late`, `failed` | The last read met this. | `every-read-failing`, if no database can be read |
+| `held` | An earlier read may still run on the server. | `group-needs-operator` or `every-group-held` |
+| `changed` | The connection leads to another database than before. | `database-changed` |
+| `unusable` | The saved connection has to be corrected. | Never |
+| `unknown` | The collector knows no reason. | `reads-stopped`, if it reads nothing at all |
+
+A database that waits for its last diagnosis is read all the same, so it isn't in this list. `diagnosis-returning` counts
+those. A read that is allowed again only later, as the server's last answer said, doesn't count as missing.
+`culprit_collector_database_unread_seconds{connection,target,reason}` has every such database, without the limit of 20.
+The time counts from the last answer, or from the start of the collector if there was none since.
 
 ### What ends the collector, and what only fails
 
@@ -3713,7 +3734,9 @@ the rule and the time. The `outbox-full` event and `culprit collect outbox statu
 
 `culprit collect outbox status` also says in which stages work on the captures of this outbox failed lately, with the
 sentences of `/ready`, and it works beside a running collector. The stages `archive`, `eviction` and `delivery` have
-their own journal, so only `/ready` and `/metrics` show those.
+their own journal, so only `/ready` and `/metrics` show those. It also names the databases that the collector hadn't read
+for a while when it looked last, with the time and the reason of `database-unread`. A collector that was just started
+names none of them for its first 15 minutes.
 
 After reopening, `culprit collect outbox status` shows the rule beside each quarantined capture on its page and counts
 across the whole Outbox. `culprit collect outbox recover` shows the counts and rules of captures it quarantined during

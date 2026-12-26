@@ -50,6 +50,9 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
         store: "ADX",
     };
     let health = CollectorHealth::for_assignments(&super::super::startup_tests::inventory(), "alpha").unwrap();
+    // Nobody has read its database since.
+    health.initialized().unwrap();
+    tokio::time::advance(Duration::from_secs(16 * 60)).await;
     let told = Told::default();
     let observed = ObservedReporter { health: &health, delegate: &told };
     let names_it = || health.readiness().unwrap().1.iter().any(|reason| reason.starts_with("outbox-full: "));
@@ -68,6 +71,11 @@ async fn the_next_look_names_a_full_outbox_and_what_the_warehouse_lacks_in_the_h
     };
     tokio::join!(sources.refresh(&observed, &stop), watch).0.unwrap();
     assert_eq!(*told.unusable.lock().unwrap(), ["oversized-item"]);
+    // Whoever asks beside the collector gets the same list.
+    let unread = outbox.status(1, None).await.unwrap().unread;
+    let targets = unread.iter().map(|database| (database.target.as_str(), database.connection.as_str()));
+    assert_eq!(targets.collect::<Vec<_>>(), [("configured-target", "different-current-alias")]);
+    assert_eq!(unread, health.unread().unwrap());
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let counted = "culprit_collector_evidence_unusable_total{connection=\"orders\",reason=\"oversized-item\"} 1";
     assert!(metrics.lines().any(|line| line == counted));

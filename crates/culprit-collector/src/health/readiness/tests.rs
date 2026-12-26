@@ -8,12 +8,12 @@ pub fn reasons(health: &CollectorHealth) -> (bool, Vec<String>) {
     let word = |line: &String| line.split_once(": ").unwrap().0.to_owned();
     (ready, lines.iter().map(word).collect())
 }
-fn is(health: &CollectorHealth, ready: bool, words: &[&str], why: &str) {
+pub(in crate::health) fn is(health: &CollectorHealth, ready: bool, words: &[&str], why: &str) {
     assert_eq!(reasons(health), (ready, words.iter().map(|word| (*word).to_owned()).collect()), "{why}");
 }
 
 /// A poll every minute in one pool, and a catalog every ten minutes in another.
-fn two_pools() -> CollectorHealth {
+pub(in crate::health) fn two_pools() -> CollectorHealth {
     let health = CollectorHealth::new(&Inventory(&[("poll", "pool"), ("catalog", "other")]), "alpha").unwrap();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
@@ -25,23 +25,33 @@ fn two_pools() -> CollectorHealth {
         .unwrap();
     health
 }
-fn attempt(health: &CollectorHealth, database: &str, status: CollectionStatus, rest: Option<u32>) {
+pub(in crate::health) fn attempt(
+    health: &CollectorHealth,
+    database: &str,
+    status: CollectionStatus,
+    rest: Option<u32>,
+) {
     let next_allowed_seconds = rest;
     let (target, connection) = (database.to_owned(), database.to_owned());
     health.collection(&FleetCollectionEvent { target, connection, next_allowed_seconds, ..event(status) }).unwrap();
 }
 /// Nothing happens for a while, but the outbox can be read all the time.
-fn pass(health: &CollectorHealth, minutes: u64) {
+pub(in crate::health) fn pass(health: &CollectorHealth, minutes: u64) {
     let earlier = Duration::from_secs(60 * minutes);
     health
         .with(|state| {
             state.started -= earlier;
-            for at in [&mut state.last_attempt, &mut state.room_refused, &mut state.rests_until].into_iter().flatten() {
+            state.began_ms -= earlier.as_millis() as i64;
+            let State { initialized, last_attempt, room_refused, rests_until, .. } = state;
+            for at in [initialized, last_attempt, room_refused, rests_until].into_iter().flatten() {
                 *at -= earlier;
             }
             for schedule in state.schedules.values_mut() {
-                let Schedule { last_attempt, last_complete, failed_at, restored_due, rests_until, .. } = schedule;
-                for at in [last_attempt, last_complete, failed_at, restored_due, rests_until].into_iter().flatten() {
+                let Schedule { last_attempt, last_complete, last_answer, failed_at, .. } = schedule;
+                for at in [last_attempt, last_complete, last_answer, failed_at].into_iter().flatten() {
+                    *at -= earlier;
+                }
+                for at in [&mut schedule.restored_due, &mut schedule.rests_until].into_iter().flatten() {
                     *at -= earlier;
                 }
             }
@@ -96,17 +106,18 @@ fn failing_reads_are_named_and_answer_503_once_no_database_can_be_read() {
     is(&health, true, &["reads-failing"], "the poll has had no complete read for longer than it allows");
     let (_, lines) = health.readiness().unwrap();
     assert!(lines[0].contains("1 of 2") && lines[0].contains("5 min"), "{lines:?}");
-    for minutes in [9, 9, 9] {
-        is(&health, true, &["reads-failing"], "the other database has had a complete read not long ago");
-        pass(&health, minutes);
+    for words in [&["reads-failing"][..], &["reads-failing"], &["reads-failing", "database-unread"]] {
+        is(&health, true, words, "the other database has had a complete read not long ago");
+        pass(&health, 9);
         attempt(&health, "poll", refused(), Some(900));
         attempt(&health, "catalog", refused(), Some(900));
     }
-    is(&health, false, &["every-read-failing"], "nothing can be read any more");
+    let both_unread = ["every-read-failing", "database-unread", "database-unread"];
+    is(&health, false, &both_unread, "nothing can be read any more");
     let (_, lines) = health.readiness().unwrap();
     assert!(lines[0].contains("32 min"), "since the last complete read of any database: {lines:?}");
     attempt(&health, "catalog", CollectionStatus::Complete, None);
-    is(&health, true, &["reads-failing"], "one of them can be read again");
+    is(&health, true, &["reads-failing", "database-unread"], "one of them can be read again");
     attempt(&health, "poll", CollectionStatus::Complete, None);
     is(&health, true, &[], "both can be read again");
 }
@@ -118,7 +129,8 @@ fn a_collector_that_never_had_a_complete_read_counts_from_its_start() {
     for database in ["poll", "catalog"] {
         attempt(&health, database, CollectionStatus::Incomplete(CollectionStop::TimedOut), Some(900));
     }
-    is(&health, false, &["every-read-failing"], "both have failed since the start");
+    let both_unread = ["every-read-failing", "database-unread", "database-unread"];
+    is(&health, false, &both_unread, "both have failed since the start");
     health.source_disabled().unwrap();
     is(&health, true, &[], "it only delivers now");
 }
@@ -134,7 +146,9 @@ fn a_database_can_be_read_while_one_of_its_reads_is_refused_idle_or_waits_for_ca
         for database in ["poll", "catalog"] {
             attempt(&health, database, CollectionStatus::Incomplete(stop), Some(900));
         }
-        is(&health, true, &[], "{stop:?} is no failure");
+        // The source that isn't ready has said so itself.
+        let unread = if stop == CollectionStop::SourceNotReady { 0 } else { 2 };
+        is(&health, true, &["database-unread"; 2][..unread], "{stop:?} is no failure");
     }
     let health = two_pools();
     health
@@ -164,16 +178,16 @@ fn reads_that_wait_for_room_or_behind_a_hold_do_not_fail() {
         attempt(&health, database, failed(), None);
     }
     health.outbox_refusal(Some(&OutboxProblem::CapturesFull.error())).unwrap();
-    is(&health, true, &["outbox-full"], "only the outbox is named");
+    is(&health, true, &["database-unread", "database-unread", "outbox-full"], "nothing has failed");
     let health = two_pools();
     attempt(&health, "poll", CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed), None);
     let held = wait("pool", 1, None);
     health.group_wait(&held).unwrap();
     pass(&health, 30);
     attempt(&health, "catalog", CollectionStatus::Complete, None);
-    is(&health, true, &["group-held"], "the hold says it all");
+    is(&health, true, &["group-held", "database-unread"], "a read that is held hasn't failed");
     health.group_wait(&GroupWait { next: None, ..held }).unwrap();
-    is(&health, true, &[], "after the hold it gets its next try");
+    is(&health, true, &["database-unread"], "after the hold it gets its next try");
 }
 
 #[test]
@@ -183,9 +197,10 @@ fn a_rest_that_was_announced_is_not_a_late_read() {
     attempt(&health, "poll", refused, Some(900));
     pass(&health, 16);
     let why = "the poll waits a quarter of an hour after a failure, and is due since a minute";
-    is(&health, true, &["reads-failing"], why);
+    is(&health, true, &["reads-failing", "database-unread"], why);
     pass(&health, 5);
-    is(&health, false, &["reads-stopped", "reads-failing"], "but its rest doesn't last forever");
+    let stopped = ["reads-stopped", "reads-failing", "database-unread"];
+    is(&health, false, &stopped, "but its rest doesn't last forever");
     // A pool at its limit rests as a whole, also when a follow-up met the limit.
     let health = two_pools();
     let mut followup = event(CollectionStatus::Incomplete(CollectionStop::Pressure));
@@ -193,7 +208,7 @@ fn a_rest_that_was_announced_is_not_a_late_read() {
     followup.next_allowed_seconds = Some(900);
     health.collection(&followup).unwrap();
     pass(&health, 16);
-    is(&health, true, &[], "the poll of the same pool waits too");
+    is(&health, true, &["database-unread"], "the poll of the same pool waits too");
 }
 
 #[test]
@@ -201,9 +216,9 @@ fn a_fleet_that_decided_to_wait_has_stopped_only_when_nothing_happens_after_its_
     let health = two_pools();
     health.resting(Duration::from_secs(900)).unwrap();
     pass(&health, 16);
-    is(&health, true, &["reads-late"], "nothing could start for a quarter of an hour");
+    is(&health, true, &["reads-late", "database-unread"], "nothing could start for a quarter of an hour");
     pass(&health, 5);
-    is(&health, false, &["reads-stopped"], "its wait is over, and it reads nothing");
+    is(&health, false, &["reads-stopped", "database-unread"], "its wait is over, and it reads nothing");
 }
 
 #[test]
@@ -277,10 +292,11 @@ fn a_held_group_and_a_diagnosis_that_goes_stale_are_both_named_and_only_the_othe
     pass(&health, 5);
     is(&health, true, &["group-held", "diagnosis-stale"], "the poll belongs to the held group, so it isn't late");
     pass(&health, 40);
-    is(&health, false, &["reads-stopped", "group-held", "diagnosis-stale"], "the other pool should have been read");
+    let words = ["reads-stopped", "group-held", "database-unread", "database-unread", "diagnosis-stale"];
+    is(&health, false, &words, "the other pool should have been read");
     attempt(&health, "catalog", CollectionStatus::Complete, None);
     health.group_wait(&GroupWait { next: None, ..held }).unwrap();
-    is(&health, true, &["diagnosis-stale"], "the poll gets its usual time after the hold");
+    is(&health, true, &["database-unread", "diagnosis-stale"], "the poll gets its usual time after the hold");
 }
 
 pub(in crate::health) fn changed(connection: &str) -> DatabaseChange {

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 const ARCHIVE_BEHIND: Duration = Duration::from_secs(10 * 60);
 
 /// The longest rest after a failure. By then every database was tried again.
-const NOTHING_READ: Duration = Duration::from_secs(15 * 60);
+pub(super) const NOTHING_READ: Duration = Duration::from_secs(15 * 60);
 
 /// Each reason once, with the word that `/ready`, `/metrics` and the docs use for it. The ones that answer 503 come
 /// first.
@@ -52,6 +52,7 @@ reason_codes! {
     GroupHeld, "group-held", false;
     ReadsFailing, "reads-failing", false;
     ReadsLate, "reads-late", false;
+    DatabaseUnread, "database-unread", false;
     OutboxFull, "outbox-full", false;
     ArchiveSilent, "archive-silent", false;
     WarehouseSignIn, "warehouse-sign-in", false;
@@ -115,7 +116,7 @@ impl State {
                 let code = if awaited { ReasonCode::ArchiveAwaited } else { ReasonCode::ArchiveSilent };
                 reasons.push(Reason::new(code, outage.sentence()));
             }
-            None if self.initialized => {}
+            None if self.initialized.is_some() => {}
             None => reasons.push(Reason::new(ReasonCode::Starting, t!("collector.ready.starting"))),
         }
         if self.returning > 0 {
@@ -132,6 +133,8 @@ impl State {
         reasons.extend(self.changed.values().map(|change| Reason::new(ReasonCode::DatabaseChanged, change.text())));
         reasons.extend(self.failing_reads(now));
         reasons.extend(self.late_reads(now));
+        let unread = super::unread::sentences(&self.unread(now), crate::clock::now().timestamp_millis());
+        reasons.extend(unread.into_iter().map(|text| Reason::new(ReasonCode::DatabaseUnread, text)));
         if self.stale_input.is_some() {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
         }
@@ -164,7 +167,7 @@ impl State {
         let recent = |outbox: &&OutboxHealth| now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE;
         let Some(OutboxHealth { sample, .. }) = self.outbox.as_ref().filter(recent) else {
             // Nobody reads it while the collector is starting.
-            let unread = self.initialized || self.outbox.is_some();
+            let unread = self.initialized.is_some() || self.outbox.is_some();
             return Vec::from_iter(
                 unread.then(|| Reason::new(ReasonCode::OutboxUnread, t!("collector.ready.outbox_unread"))),
             );

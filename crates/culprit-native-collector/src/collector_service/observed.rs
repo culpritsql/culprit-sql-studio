@@ -15,7 +15,7 @@ use culprit_collector::{
 use culprit_model::{ErrorDetail, Result, error::NamedRule};
 use culprit_protocol::{
     DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
-    MonitoringEnrollmentSummary, MonitoringGap,
+    MonitoringEnrollmentSummary, MonitoringGap, UnreadDatabase,
 };
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -179,6 +179,11 @@ impl HealthSources {
         }
         health.outbox(&status)?;
         health.returning(self.outbox.returning().databases())?;
+        let unread = health.unread()?;
+        if told.unread.as_ref() != Some(&unread) {
+            self.outbox.records().unread(&unread).await?;
+            told.unread = Some(unread);
+        }
         health.stale_input(self.outbox.stale_input().await?)?;
         for ((connection, _), refused) in self.outbox.refused_diagnoses() {
             health.refused_diagnosis(&connection, &refused.newest, refused.samples)?;
@@ -199,6 +204,8 @@ struct Told {
     lost: LostAnswers,
     unconfirmed: u32,
     dropped: BTreeMap<String, u32>,
+    /// None until the first look, because the saved list is of the run before.
+    unread: Option<Vec<UnreadDatabase>>,
     refusal: Option<((Option<ErrorDetail>, HeldCaptures), tokio::time::Instant)>,
 }
 

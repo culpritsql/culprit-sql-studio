@@ -7,6 +7,7 @@ mod synthesis;
 #[doc(hidden)]
 pub mod tests;
 mod undelivered;
+mod unread;
 use crate::delivery::recovery::EvidenceProblem;
 use crate::runs::Runs;
 use crate::service::{ArchiveOutage, DatabaseChange, GroupWait, SourceNotice, WaitReason};
@@ -15,14 +16,14 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::{
     Error, Result,
-    error::{ErrorDiagnostic, FailureClass, SourceRefusal, StorageCode},
+    error::{DatabaseFailure, ErrorDiagnostic, FailureClass, SourceRefusal, StorageCode},
     parse_utc_instant, without_secrets,
 };
 use culprit_model::{MeasurementScope, SourceState};
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
     FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, OutboxHealthStatus,
-    QuarantineCounts, RefusalCause, StaleInput, TelemetryRange, collector_fleet::MissingIdentity,
+    QuarantineCounts, RefusalCause, StaleInput, TelemetryRange, UnreadDatabase, collector_fleet::MissingIdentity,
 };
 pub use http::HealthServer;
 use std::{
@@ -32,8 +33,10 @@ use std::{
 };
 use tokio::time::Instant;
 use undelivered::Undelivered;
+pub use unread::sentences as unread_sentences;
 
-// The maximum inventory has 32,768 schedules, and each can have fourteen lines with its names in them.
+// The maximum inventory has 32,768 schedules, and each can have fourteen lines with its names in them. A
+// database has one more.
 const MAX_METRICS_BYTES: usize = 128 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
@@ -49,7 +52,8 @@ struct State {
     started: Instant,
     began_ms: i64,
     runs: Runs,
-    initialized: bool,
+    /// Since then the databases are read.
+    initialized: Option<Instant>,
     schedules: BTreeMap<(String, String), Schedule>,
     /// By target and recipe. A recipe isn't a schedule of its own.
     followups: BTreeMap<(String, String), Followup>,
@@ -125,9 +129,13 @@ struct Schedule {
     rests_until: Option<Instant>,
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
+    /// When its server last answered it, also if there was nothing to read yet or only a part came.
+    last_answer: Option<Instant>,
     last_failed: bool,
     /// Why the last attempt ended early. None once an attempt is complete.
     stopped: Option<CollectionStop>,
+    /// What went wrong in the database then, if somebody could tell.
+    failure: Option<DatabaseFailure>,
     /// Why the server doesn't answer this read. It answers other ones.
     refused: Option<SourceRefusal>,
     /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
@@ -153,6 +161,10 @@ impl Schedule {
         self.attempts = self.attempts.saturating_add(1);
         self.rests_until = self.rests_until.max(rest_after(event, now));
         self.resting_definitions = event.resting_definitions.or(self.resting_definitions);
+        if was_answered(event) {
+            self.last_answer = Some(now);
+        }
+        self.failure = unread::failure(event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.class));
         if event.work == FleetWork::Capture {
             self.native_coverage = event.native_coverage;
             // A poll that didn't finish doesn't show that sessions can be followed again.
@@ -213,6 +225,17 @@ impl Schedule {
         now.saturating_duration_since(since) > self.maximum_silence
     }
 }
+/// What the archive already has isn't read again, so it says nothing about the database.
+fn was_answered(event: &FleetCollectionEvent) -> bool {
+    match (event.native_coverage, &event.status) {
+        (Some(SourceState::Unavailable), _) => false,
+        (Some(SourceState::Collected | SourceState::Empty | SourceState::Partial), _) => true,
+        (Some(SourceState::NotApplicable) | None, CollectionStatus::Complete) => event.work != FleetWork::SkipCommitted,
+        (Some(SourceState::NotApplicable) | None, CollectionStatus::Incomplete(stop)) => {
+            *stop == CollectionStop::SourceNotReady
+        }
+    }
+}
 /// The end of the rest that a read announced, which can be much longer than the interval of its schedule.
 fn rest_after(event: &FleetCollectionEvent, now: Instant) -> Option<Instant> {
     now.checked_add(Duration::from_secs(event.next_allowed_seconds?.into()))
@@ -271,8 +294,10 @@ impl CollectorHealth {
                     rests_until: None,
                     last_attempt: None,
                     last_complete: None,
+                    last_answer: None,
                     last_failed: false,
                     stopped: None,
+                    failure: None,
                     refused: None,
                     failed_at: None,
                     native_coverage: None,
@@ -293,7 +318,7 @@ impl CollectorHealth {
                 started: Instant::now(),
                 began_ms: crate::clock::now().timestamp_millis(),
                 runs: Runs::default(),
-                initialized: false,
+                initialized: None,
                 schedules,
                 followups: BTreeMap::new(),
                 stops: BTreeMap::new(),
@@ -344,7 +369,7 @@ impl CollectorHealth {
             None => BTreeMap::new(),
         };
         let mut state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
-        if state.initialized {
+        if state.initialized.is_some() {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         state.schedules = schedules;
@@ -352,7 +377,7 @@ impl CollectorHealth {
         Ok(())
     }
     pub fn initialized(&self) -> Result<()> {
-        self.with(|state| state.initialized = true)
+        self.with(|state| state.initialized = Some(Instant::now()))
     }
     pub fn group_wait(&self, wait: &GroupWait) -> Result<()> {
         let id = match &wait.reason {
@@ -410,6 +435,11 @@ impl CollectorHealth {
                 schedule.restored_due = Some(schedule.restored_due.map_or(due, |saved| saved.min(due)));
             }
         })
+    }
+    /// The databases that nobody has read for a while, for whoever asks beside the collector.
+    pub fn unread(&self) -> Result<Vec<UnreadDatabase>> {
+        let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+        Ok(state.unread(Instant::now()))
     }
     pub fn resting(&self, rest: Duration) -> Result<()> {
         self.with(|state| state.rests_until = Instant::now().checked_add(rest))
@@ -742,6 +772,8 @@ impl CollectorHealth {
         }
         let silent = state.archive_outage.as_ref().map_or(0, |(since, _)| now.duration_since(*since).as_secs().max(1));
         writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
+            .map_err(|_| locate_error!(metric_error()))?;
+        unread::write_metrics(&mut body, &state.unread(now), crate::clock::now().timestamp_millis())
             .map_err(|_| locate_error!(metric_error()))?;
         state.failed_work.write_metrics(&mut body)?;
         let starts = state.runs.starts_within_an_hour(crate::clock::now().timestamp_millis());

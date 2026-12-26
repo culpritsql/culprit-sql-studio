@@ -158,3 +158,35 @@ fn the_status_says_in_one_line_what_failed_in_each_stage() {
     let line = failed_work_sentence(&FailedStage { broken: Some("test.other".into()), ..failed }).unwrap();
     assert!(line.contains("`analysis` fails at test.other"), "{line}");
 }
+
+/// The command only sees the outbox, so the collector has left the list there.
+#[test]
+fn the_status_names_the_databases_that_the_collector_has_not_read() {
+    let unread = culprit_protocol::UnreadDatabase {
+        target: "orders".into(),
+        connection: "orders".into(),
+        since_ms: 0,
+        cause: Some(culprit_protocol::UnreadCause::OutboxFull),
+    };
+    let status = OutboxStatus::<()> {
+        outbox_id: "outbox".into(),
+        limits: OutboxLimits::default(),
+        captures: 0,
+        ready: 0,
+        unarchived: 0,
+        oldest_unarchived_ms: None,
+        quarantine_rules: QuarantineCounts::default(),
+        source_debts: 0,
+        unconfirmed_sources: 0,
+        unfinished: 0,
+        connection_controls_pending: 0,
+        charged_bytes: 0,
+        dropped_context: Default::default(),
+        failed_work: Vec::new(),
+        unread: vec![unread],
+        entries: Vec::new(),
+        next_cursor: None,
+    };
+    let expected = "Nothing has been read from orders for 2 h. The outbox is full, so the reads wait for room.";
+    assert_eq!(status_lines(&status, 2 * 3_600_000).collect::<Vec<_>>(), [expected]);
+}

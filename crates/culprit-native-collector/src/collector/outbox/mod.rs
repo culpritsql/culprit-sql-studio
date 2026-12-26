@@ -63,7 +63,7 @@ pub(crate) use runtime::OutboxBeside;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) use runtime::{RefusedDiagnoses, RefusedSamples};
 mod service_records;
-pub use culprit_collector::failing::sentence as failed_work_sentence;
+pub use culprit_collector::{failing::sentence as failed_work_sentence, health::unread_sentences};
 pub use service_records::ServiceRecords;
 #[cfg(test)]
 pub(crate) use service_records::pass;
@@ -76,7 +76,8 @@ pub use culprit_collector::capture_binding::is_capture_binding_mismatch;
 pub(crate) mod tests;
 
 fn status(journal: &repository::Journal, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
-    Ok(domain::status(journal.status(limit, cursor)?, service_records::failed_work(journal)?))
+    let records = (service_records::failed_work(journal)?, service_records::unread(journal)?);
+    Ok(domain::status(journal.status(limit, cursor)?, records))
 }
 
 use crate::collector::capture::CaptureAdmission;

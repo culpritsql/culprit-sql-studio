@@ -9,10 +9,11 @@ use culprit_collector::{
     service::FailedWork,
 };
 use culprit_model::{Error, Result};
-use culprit_protocol::FailedStage;
+use culprit_protocol::{FailedStage, UnreadDatabase};
 
 const FAILING: &str = "failing";
 const RUNS: &str = "runs";
+const UNREAD: &str = "unread";
 /// More failures than this between two reports are the same thing again.
 const MAX_UNTOLD: usize = 256;
 
@@ -57,6 +58,13 @@ pub(super) fn failed_work(journal: &Journal) -> Result<Vec<FailedStage>> {
     let mut failed = stages(&[failing], culprit_collector::clock::now().timestamp_millis());
     failed.retain(|stage| stage.broken.is_some() || stage.example.is_some());
     Ok(failed)
+}
+
+/// The databases that the collector hadn't read for a while when it looked last.
+pub(super) fn unread(journal: &Journal) -> Result<Vec<UnreadDatabase>> {
+    let saved = journal.with_conn(|conn| service::read(conn, UNREAD))?;
+    // A damaged value is written again by the next change.
+    Ok(saved.and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default())
 }
 
 impl ServiceRecords {
@@ -132,6 +140,11 @@ impl ServiceRecords {
 
     pub async fn ends<T>(&self, result: &std::result::Result<T, Ended>) -> Result<()> {
         self.change_runs(|runs| runs.ends(End::of(result))).await
+    }
+
+    /// For a command that asks beside the collector, which can't see how the reads go.
+    pub async fn unread(&self, databases: &[UnreadDatabase]) -> Result<()> {
+        self.save(UNREAD, serde_json::to_string(databases).unwrap_or_default()).await
     }
 
     pub fn known_runs(&self) -> Runs {

@@ -4,10 +4,10 @@ use culprit_model::error::Result;
 use culprit_native_collector::collector::delivery::recovery::ONLY_COPY;
 use culprit_native_collector::collector::{
     fleet::settle_outbox,
-    outbox::{Outbox, failed_work_sentence},
+    outbox::{Outbox, failed_work_sentence, unread_sentences},
 };
 use culprit_protocol::{
-    DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, QuarantineCounts,
+    DiscardedQuarantine, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery, OutboxStatus, QuarantineCounts,
     SourceWorkState,
 };
 use culprit_workspace::Workspace;
@@ -88,13 +88,7 @@ pub(crate) async fn run(
                 quarantined = format::count(f64::from(status.held().quarantined)),
                 debts = format::count(status.source_debts as f64)
             );
-            let lines = status
-                .entries
-                .iter()
-                .flat_map(held_lines)
-                .chain(quarantine_counts_lines(&status.quarantine_rules))
-                .chain(status.failed_work.iter().filter_map(failed_work_sentence));
-            (encode(&status)?, join_lines(message, lines))
+            (encode(&status)?, join_lines(message, status_lines(&status, chrono::Utc::now().timestamp_millis())))
         }
         OutboxCommand::Recover { directory } => {
             let mut outbox = Outbox::open(roster.clone(), &directory)?;
@@ -156,6 +150,16 @@ pub(crate) fn rule_text(rule: Option<&culprit_model::error::NamedRule>) -> Strin
 
 pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
     culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+}
+
+/// What waits for somebody, one line for each.
+fn status_lines<Request>(status: &OutboxStatus<Request>, now_ms: i64) -> impl Iterator<Item = String> {
+    let entries = status.entries.iter().flat_map(held_lines);
+    let failed = status.failed_work.iter().filter_map(failed_work_sentence);
+    entries
+        .chain(quarantine_counts_lines(&status.quarantine_rules))
+        .chain(failed)
+        .chain(unread_sentences(&status.unread, now_ms))
 }
 
 /// Why this capture waits for an operator.

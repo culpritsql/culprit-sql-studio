@@ -1,5 +1,9 @@
 //! Portable outbox limits, lifecycle, replay and recovery status.
-use culprit_model::CaptureIdentity;
+use culprit_model::{
+    CaptureIdentity,
+    error::{DatabaseFailure, SourceRefusal},
+    error_detail::CollectionStop,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -130,6 +134,8 @@ pub struct OutboxStatus<Req> {
     pub dropped_context: BTreeMap<String, u32>,
     /// The stages of the collector whose work on these captures failed.
     pub failed_work: Vec<FailedStage>,
+    /// The databases that the collector hadn't read for a while when it looked last, the longest first.
+    pub unread: Vec<UnreadDatabase>,
     pub entries: Vec<OutboxEntry<Req>>,
     pub next_cursor: Option<String>,
 }
@@ -166,6 +172,38 @@ pub struct FailedPiece {
     pub piece: String,
     /// The place in the code at which it failed last.
     pub rule: String,
+}
+
+/// A database that the collector watches and hasn't read for at least 15 minutes, although it should have.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct UnreadDatabase {
+    /// A database and the pool that it is in can use one connection, each with a target of its own.
+    pub target: String,
+    pub connection: String,
+    /// When it was last read, or when the collector began to, on the clock of its machine.
+    #[ts(type = "number")]
+    pub since_ms: i64,
+    /// None if nobody knows a reason.
+    pub cause: Option<UnreadCause>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum UnreadCause {
+    /// Its saved settings are wrong, so no server is asked.
+    Unusable,
+    /// Its server refuses the read.
+    Refused(SourceRefusal),
+    /// The outbox has no room for what a read would bring.
+    OutboxFull,
+    /// Why no read may start, or why the last one ended early.
+    Stopped {
+        stop: CollectionStop,
+        /// What went wrong in the database, if somebody could tell.
+        failure: Option<DatabaseFailure>,
+    },
 }
 
 /// A quarantined capture that an operator gave up.

@@ -768,6 +768,8 @@ fn export_protocol_declarations() {
     crate::custody::EvidenceOrigin::export(&config).unwrap();
     crate::outbox::FailedPiece::export(&config).unwrap();
     crate::outbox::FailedStage::export(&config).unwrap();
+    crate::outbox::UnreadCause::export(&config).unwrap();
+    crate::outbox::UnreadDatabase::export(&config).unwrap();
     crate::incident_read::IncidentInterpretation::export(&config).unwrap();
     crate::incident_read::OtherInterpretation::export(&config).unwrap();
     derived_diagnosis::DerivedInputReference::export(&config).unwrap();
