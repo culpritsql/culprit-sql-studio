@@ -242,9 +242,13 @@ where
         parts.pressure.get_or_insert_default().keep_files(used.into_iter().map(|(_, file)| file).collect());
     }
     if let Some(read) = sources.iter().find(|read| read.source == SEQUENCE_CAPACITY.id) {
-        let rows = capture.rows().filter(|row| row.sample().source.as_str() == SEQUENCE_CAPACITY.id);
-        let sequences = rows.map(|row| row.sequence().cloned().ok_or_else(|| locate_error!(invalid())));
-        let sequences = sequences.collect::<Result<Vec<_>>>()?;
+        let rows = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == SEQUENCE_CAPACITY.id);
+        let sequences = rows.map(|(position, row)| {
+            let sequence = row.sequence().cloned().ok_or_else(|| locate_error!(invalid()))?;
+            Ok(((sequence.name.clone(), *position), sequence))
+        });
+        let (about, sequences): (Vec<_>, Vec<_>) = sequences.collect::<Result<Vec<_>>>()?.into_iter().unzip();
+        parts.about.extend(about);
         outcomes.push(read_outcome(read, sequences.len(), capture.complete)?);
         parts.sequences = Some(sequences);
     }

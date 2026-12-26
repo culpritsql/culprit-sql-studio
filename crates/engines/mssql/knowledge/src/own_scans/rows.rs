@@ -4,6 +4,7 @@ use crate::{
     MssqlCheck,
     capture_recipes::{CaptureRead, DECLARED, Selects},
     dataset::MssqlDataset,
+    read_sources::resources,
     replication::{hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE},
     resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
     sources,
@@ -29,6 +30,8 @@ const TUNING: RowUse = Judged(&[MssqlCheck::TuningAdvice.name()]);
 /// Only the captures with more than one source are here. One source has the answer of its dataset.
 const DECIDED: &[(&str, RowUse)] = &[
     (sources::RESOURCES.name, LIMITS),
+    (resources::POOL_RESOURCES.id, LIMITS),
+    (resources::MANAGED_INSTANCE_RESOURCES.id, LIMITS),
     (MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, LIMITS),
     (sources::DATABASE_PROPERTIES.name, Judged(&[SharedCheck::IntegrityCheckOverdue.name()])),
     (sources::LOG_CAPACITY.name, STORAGE),
