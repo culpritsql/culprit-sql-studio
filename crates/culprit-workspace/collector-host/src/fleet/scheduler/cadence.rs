@@ -2,7 +2,7 @@
 //! Unfinished work always reserves the full start, timeout, shutdown and failure delay.
 use super::{CollectionBudget, Duration, FleetSchedule, RESOURCE_GAP, ScheduledCollection};
 
-use culprit_protocol::read_metrics::ReadCost;
+use culprit_protocol::{RestReason, read_metrics::ReadCost};
 
 const MIN_HEALTHY_GAP: Duration = Duration::from_secs(2);
 const EXPECTED_STEP: Duration = Duration::from_secs(2);
@@ -78,29 +78,37 @@ impl ScheduleClass {
 
 pub(super) struct Spacing {
     pub batch: Duration,
+    /// What the length of `batch` comes from.
+    pub reason: RestReason,
     pub focus: Duration,
     pub heavy: Duration,
 }
 
 impl Spacing {
     pub fn periodic<N>(schedule: &FleetSchedule<N>, elapsed: Duration, cost: ReadCost) -> Self {
-        let batch = measured_rest(&schedule.budget, elapsed, cost);
+        let (batch, reason) = measured_rest(&schedule.budget, elapsed, cost);
         let heavy = batch.max(ScheduleClass::for_schedule(schedule).after_focus());
-        Self { batch, focus: batch, heavy }
+        Self { batch, reason, focus: batch, heavy }
     }
 
     pub fn focused(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> Self {
-        Self { batch: measured_rest(budget, elapsed, cost), focus: RESOURCE_GAP, heavy: RESOURCE_GAP }
+        let (batch, reason) = measured_rest(budget, elapsed, cost);
+        Self { batch, reason, focus: RESOURCE_GAP, heavy: RESOURCE_GAP }
     }
 }
 
-fn measured_rest(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> Duration {
+/// The longest rest that a read asks for, and what asks for it.
+fn measured_rest(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> (Duration, RestReason) {
     let delay =
         |amount: Option<u64>, rate| amount.map_or(Duration::ZERO, |amount| Duration::from_secs(amount.div_ceil(rate)));
-    elapsed
-        .max(STATEMENT_CHARGE.saturating_mul(cost.statements))
-        .max(delay(cost.bytes, BYTES_PER_SECOND_OF_REST))
-        .max(delay(cost.cpu_ms, CPU_MS_PER_SECOND_OF_REST))
-        .max(delay(cost.logical_reads, LOGICAL_READS_PER_SECOND_OF_REST))
-        .clamp(ScheduleClass::minimum_rest(budget), RESOURCE_GAP)
+    let asked = [
+        (elapsed, RestReason::Duration),
+        (STATEMENT_CHARGE.saturating_mul(cost.statements), RestReason::Statements),
+        (delay(cost.bytes, BYTES_PER_SECOND_OF_REST), RestReason::Bytes),
+        (delay(cost.cpu_ms, CPU_MS_PER_SECOND_OF_REST), RestReason::Cpu),
+        (delay(cost.logical_reads, LOGICAL_READS_PER_SECOND_OF_REST), RestReason::LogicalReads),
+    ];
+    let least = (ScheduleClass::minimum_rest(budget), RestReason::Pause);
+    let (rest, reason) = asked.into_iter().fold(least, |most, next| if next.0 > most.0 { next } else { most });
+    (rest.min(RESOURCE_GAP), reason)
 }

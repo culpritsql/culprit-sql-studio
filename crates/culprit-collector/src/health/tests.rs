@@ -6,7 +6,7 @@ use culprit_protocol::FleetHealthSchedule;
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 #[cfg(test)]
 use culprit_protocol::{
-    OutboxLimits, WorkTimes,
+    OutboxLimits, PoolRest, RestReason, WorkTimes,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 
@@ -1000,6 +1000,7 @@ fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_
 fn the_time_of_all_work_is_added_up_by_its_parts() {
     let health = health();
     let reached = WorkTimes {
+        rested: Some(PoolRest { ms: 13_000, reason: RestReason::Cpu }),
         waited_ms: 100,
         analysis_ms: 20,
         prepared_ms: 3,
@@ -1007,7 +1008,7 @@ fn the_time_of_all_work_is_added_up_by_its_parts() {
         source_ms: Some(1_000),
         stored_ms: Some(0),
     };
-    let refused = WorkTimes { started_ms: None, source_ms: None, stored_ms: None, ..reached };
+    let refused = WorkTimes { rested: None, started_ms: None, source_ms: None, stored_ms: None, ..reached };
     for times in [reached, refused] {
         health.collection(&FleetCollectionEvent { times, ..event(CollectionStatus::Complete) }).unwrap();
     }
@@ -1021,7 +1022,15 @@ fn the_time_of_all_work_is_added_up_by_its_parts() {
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let lines = metrics.lines().filter_map(|line| line.strip_prefix("culprit_collector_work_milliseconds_total"));
     let line = |(part, sum)| format!("{{connection=\"private-connection-canary\",part=\"{part}\"}} {sum}");
-    let parts = [("analysis", 40), ("prepared", 6), ("source", 1_000), ("started", 4), ("stored", 0), ("waited", 200)];
+    let parts = [
+        ("analysis", 40),
+        ("prepared", 6),
+        ("rested", 13_000),
+        ("source", 1_000),
+        ("started", 4),
+        ("stored", 0),
+        ("waited", 200),
+    ];
     assert_eq!(lines.collect::<Vec<_>>(), parts.map(line));
 }
 

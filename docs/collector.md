@@ -3552,7 +3552,11 @@ collector's own disk isn't among them, because the five seconds begin again afte
 `culprit_collector_work_milliseconds_total{connection,part}` adds up where the time of all scheduled work went. The JSON
 event of each piece of work has the same numbers in `times`:
 
-- `waited`: from when it was due until its turn.
+- `rested`: from when it was due until its pool had rested after an earlier read. It's left out if the pool didn't have
+  to rest any more. The event says in `reason` what made the rest this long: `pause` for the fixed pause, or `duration`,
+  `statements`, `bytes`, `cpu` or `logical-reads` for what that read used most of. After a cold start of the server, a
+  poll can use so much CPU time that the first question waits for several seconds.
+- `waited`: from when it could have started until its turn.
 - `analysis`: what the collector did before that turn, since the last read: the analysis of earlier captures and the
   search for follow-up questions.
 - `prepared`: until its admission was saved. The evidence of a follow-up is read here.

@@ -116,7 +116,11 @@ pub struct FleetCollectionEvent {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
 pub struct WorkTimes {
-    /// From when it was due until its turn.
+    /// From when it was due until its pool had rested. Left out if the pool didn't rest any more by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rested: Option<PoolRest>,
+    /// From when it could have started until its turn.
     #[ts(type = "number")]
     pub waited_ms: u64,
     /// What the collector did between the work before this one and its turn: the analysis of what came in, and the search
@@ -144,6 +148,7 @@ impl WorkTimes {
     /// Every part that the work reached, with the name that the metrics have for it.
     pub fn parts(&self) -> impl Iterator<Item = (&'static str, u64)> {
         [
+            ("rested", self.rested.map(|rest| rest.ms)),
             ("waited", Some(self.waited_ms)),
             ("analysis", Some(self.analysis_ms)),
             ("prepared", Some(self.prepared_ms)),
@@ -154,6 +159,32 @@ impl WorkTimes {
         .into_iter()
         .filter_map(|(part, milliseconds)| Some((part, milliseconds?)))
     }
+}
+
+/// How long the pool still had to rest after an earlier read.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct PoolRest {
+    #[ts(type = "number")]
+    pub ms: u64,
+    pub reason: RestReason,
+}
+
+/// What made a pool rest after a read for as long as it did.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum RestReason {
+    /// The fixed pause: two seconds after most reads, and a minute after a question, a failure or a heavy read.
+    #[default]
+    Pause,
+    /// The read itself took this long.
+    Duration,
+    Statements,
+    Bytes,
+    /// The CPU time that the read used on the server.
+    Cpu,
+    LogicalReads,
 }
 
 /// Why no session of an activity poll can be followed to the next one.

@@ -343,22 +343,30 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending.live().is_some() && pool.is_none_or(|pool| !pool.pressure.is_high(&pending.job.target))
     }
     pub(super) fn focus_ready_at(&self, pending: &FocusedAdmission) -> Duration {
+        self.question_held_until(pending).max(self.pool_ready_for_question(pending))
+    }
+    /// Without the rest of its pool.
+    fn question_held_until(&self, pending: &FocusedAdmission) -> Duration {
         let first = self.may_hurry(pending);
+        let pool = self.resources.get(&pending.job.resource);
+        let family = self.focused_families.get(&pending.job.family);
         pending
             .due
-            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
-                match ScheduleClass::bounded(&pending.job.budget) {
-                    true if first => state.batch_due,
-                    true => state.focus_due,
-                    false => state.due,
-                }
-                .max(state.pressure.rests_until(&pending.job.target))
-            }))
-            .max(
-                self.focused_families
-                    .get(&pending.job.family)
-                    .map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }),
-            )
+            .max(pool.map_or(Duration::ZERO, |state| state.pressure.rests_until(&pending.job.target)))
+            .max(family.map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }))
+    }
+    fn pool_ready_for_question(&self, pending: &FocusedAdmission) -> Duration {
+        self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
+            match ScheduleClass::bounded(&pending.job.budget) {
+                true if self.may_hurry(pending) => state.batch_due,
+                true => state.focus_due,
+                false => state.due,
+            }
+        })
+    }
+    pub(super) fn rest_before_question(&self, pending: &FocusedAdmission) -> Option<PoolRest> {
+        let pool = self.resources.get(&pending.job.resource)?;
+        pool.rest_between(self.question_held_until(pending), self.pool_ready_for_question(pending))
     }
     pub(super) fn focus_completion(
         &self,

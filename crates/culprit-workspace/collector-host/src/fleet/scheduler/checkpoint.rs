@@ -37,6 +37,7 @@ fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Ut
         heavy: resource.due,
         focus: resource.focus_due,
         batch: resource.batch_due,
+        batch_reason: resource.batch_reason,
         poll: resource.poll_due,
         retry: resource.retry_due,
     };

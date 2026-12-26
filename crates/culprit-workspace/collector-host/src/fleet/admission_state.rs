@@ -3,7 +3,7 @@
 use chrono::{DateTime, Datelike, Utc};
 use culprit_model::{CaptureIdentity, Result, locate_error, plan::digest, valid_digest};
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, SourceWorkState,
+    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, RestReason, SourceWorkState,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 use serde::{Deserialize, Serialize};
@@ -306,6 +306,7 @@ pub struct ResourceDelays {
     observed_at: DateTime<Utc>,
     poll_ms: u64,
     batch_ms: u64,
+    batch_reason: RestReason,
     focus_ms: u64,
     heavy_ms: u64,
     retry_ms: u64,
@@ -315,6 +316,8 @@ pub struct ResourceDeadlines {
     pub heavy: Duration,
     pub focus: Duration,
     pub batch: Duration,
+    /// What the pool rests for until `batch`.
+    pub batch_reason: RestReason,
     pub poll: Duration,
     /// Before then no failed read of this pool gets an early retry.
     pub retry: Duration,
@@ -326,6 +329,7 @@ impl ResourceDeadlines {
             observed_at: wall,
             poll_ms: Delay::remaining_ms(self.poll, now)?,
             batch_ms: Delay::remaining_ms(self.batch, now)?,
+            batch_reason: self.batch_reason,
             focus_ms: Delay::remaining_ms(self.focus, now)?,
             heavy_ms: Delay::remaining_ms(self.heavy, now)?,
             retry_ms: Delay::remaining_ms(self.retry, now)?,
@@ -342,7 +346,7 @@ impl ResourceState {
         pending: bool,
         maximum: Duration,
     ) -> Result<ResourceDeadlines> {
-        let ResourceDelays { observed_at, poll_ms, batch_ms, focus_ms, heavy_ms, retry_ms } = self.delays;
+        let ResourceDelays { observed_at, poll_ms, batch_ms, batch_reason, focus_ms, heavy_ms, retry_ms } = self.delays;
         if poll_ms > batch_ms || batch_ms > focus_ms || focus_ms > heavy_ms || (pending && poll_ms != heavy_ms) {
             return Err(locate_error!(state_failed()));
         }
@@ -351,6 +355,7 @@ impl ResourceState {
             heavy: restore(heavy_ms)?,
             focus: restore(focus_ms)?,
             batch: restore(batch_ms)?,
+            batch_reason,
             poll: restore(poll_ms)?,
             retry: restore(retry_ms)?,
         })

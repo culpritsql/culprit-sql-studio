@@ -1007,6 +1007,7 @@ mod live_requests;
 mod lock_waits;
 mod poll_gaps;
 mod pressure;
+mod rest_before;
 mod restarts;
 
 #[test]

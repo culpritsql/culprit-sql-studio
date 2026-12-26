@@ -271,6 +271,7 @@ fn restore_resources<N>(
                     due: deadlines.heavy,
                     focus_due: deadlines.focus,
                     batch_due: deadlines.batch,
+                    batch_reason: deadlines.batch_reason,
                     poll_due: deadlines.poll,
                     retry_due: deadlines.retry,
                     pressure: Pressure::restore(&saved.rests, now, |remaining_ms, maximum| {

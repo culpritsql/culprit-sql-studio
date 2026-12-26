@@ -405,6 +405,7 @@ impl<'a> FleetRunner<'a> {
             };
             let (started, selected) = (culprit_collector::clock::now(), tokio::time::Instant::now());
             let mut times = work::Times {
+                rested: self.scheduler.rested(),
                 waited: self.scheduler.waited(),
                 analysis: self.between.spent(),
                 selected,

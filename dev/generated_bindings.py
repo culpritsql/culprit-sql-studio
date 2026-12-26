@@ -232,7 +232,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     IncidentAnalysisContext IncidentDatabaseSelector IncidentEvidenceAvailability IncidentEvidenceRelationship IncidentReadGap IncidentReadReport
     IncidentInterpretation OtherInterpretation
     CollectionManifest
-    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup UntrackedSessions WorkTimes
+    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup UntrackedSessions WorkTimes PoolRest RestReason
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityMonitorEvent ActivityMonitorOptions ActivityMonitorSummary
     IncidentHistoryEntry IncidentHistoryEvidence IncidentHistoryProvenance IncidentHistoryReport

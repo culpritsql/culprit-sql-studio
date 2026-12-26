@@ -16,7 +16,7 @@ use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
 use culprit_protocol::{
-    ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState,
+    ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, PoolRest, SourceWorkState,
     TelemetryRange, UntrackedSessions, WorkTimes,
 };
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,7 @@ impl WorkResult {
 }
 /// When one piece of work passed each of its steps.
 pub(super) struct Times {
+    pub rested: Option<PoolRest>,
     pub waited: Duration,
     pub analysis: Duration,
     pub selected: Instant,
@@ -100,6 +101,7 @@ impl Times {
         let (admitted, sent, ended) = (at(ReadStage::Admitted), at(ReadStage::Dispatched), at(ReadStage::Ended));
         let between = |from: Option<Instant>, until: Option<Instant>| Some(millis(until? - from?));
         WorkTimes {
+            rested: self.rested,
             waited_ms: millis(self.waited),
             analysis_ms: millis(self.analysis),
             prepared_ms: millis(admitted.unwrap_or(now) - self.selected),

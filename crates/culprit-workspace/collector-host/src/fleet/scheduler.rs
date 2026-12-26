@@ -3,7 +3,7 @@
 use culprit_model::{CaptureIdentity, ErrorCode, Result, error_detail::CollectionStop, locate_error, plan::digest};
 use culprit_protocol::read_metrics::ReadCost;
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, SourceWorkState,
+    CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, PoolRest, RestReason, SourceWorkState,
     collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
 use std::{
@@ -286,6 +286,8 @@ impl Outcome {
 struct ResourceAdmission {
     due: Duration,
     batch_due: Duration,
+    /// What it rests for until `batch_due`.
+    batch_reason: RestReason,
     focus_due: Duration,
     poll_due: Duration,
     /// No early retry of a failed read starts before.
@@ -304,6 +306,8 @@ pub enum Due<'a, N> {
 }
 struct Admission {
     key: WorkKey,
+    /// How long only its pool's rest kept it from starting.
+    rested: Option<PoolRest>,
     /// Since when it could have started.
     ready: Duration,
     started: Duration,
@@ -542,19 +546,22 @@ impl<N: Clone + Eq> Scheduler<N> {
             .map(|(index, _)| index);
         let follow_up = follow_up.filter(|_| scheduled.is_none()).map(|(key, _)| key.clone());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
-        let (ready, work) = if let Some(key) = follow_up {
-            let ready = self.focused.get(&key).map_or(now, |pending| self.focus_ready_at(pending));
+        let (rested, ready, work) = if let Some(key) = follow_up {
+            let question = self.focused.get(&key);
+            let ready = question.map_or(now, |pending| self.focus_ready_at(pending));
+            let rested = question.and_then(|pending| self.rest_before_question(pending));
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
             if pending.job.live.as_ref().is_some_and(|live| live.before_polls) {
                 self.asked_before_polls.insert(pending.job.target.clone(), now);
             }
-            (ready, Work::Focused(pending.job.clone()))
+            (rested, ready, Work::Focused(pending.job.clone()))
         } else {
             let Some(index) = scheduled else { return Ok(None) };
             self.jobs[index].turn = self.sequence;
-            (self.periodic_ready_at(&self.jobs[index]), Work::Scheduled(self.jobs[index].job.clone()))
+            let pending = &self.jobs[index];
+            (self.rest_before(pending), self.periodic_ready_at(pending), Work::Scheduled(pending.job.clone()))
         };
         self.sequence = next_sequence;
         let waiting_focus = self
@@ -570,7 +577,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
-        self.active = Some(Admission { key: work.key(), ready, started: now, waiting_focus });
+        self.active = Some(Admission { key: work.key(), rested, ready, started: now, waiting_focus });
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
@@ -611,6 +618,10 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// How long the work that was just taken had to wait for its turn, although it could have started.
     pub fn waited(&self) -> Duration {
         self.active.as_ref().map_or(Duration::ZERO, |work| work.started.saturating_sub(work.ready))
+    }
+    /// How long the pool of the work that was just taken still had to rest, when nothing else kept that work waiting.
+    pub fn rested(&self) -> Option<PoolRest> {
+        self.active.as_ref()?.rested
     }
     /// The seconds that the work which has just finished has to wait at least, for itself and for its resource.
     pub fn rest(&self, now: Duration) -> Option<u32> {
@@ -801,24 +812,48 @@ impl<N: Clone + Eq> Scheduler<N> {
             let delay = focus_delay.max(spacing.heavy);
             let due = now.checked_add(delay).ok_or_else(|| locate_error!(state_failed()))?;
             resource.due = resource.due.max(due);
-            resource.batch_due =
-                resource.batch_due.max(now.checked_add(batch_delay).ok_or_else(|| locate_error!(state_failed()))?);
+            let batch_due = now.checked_add(batch_delay).ok_or_else(|| locate_error!(state_failed()))?;
+            if batch_due > resource.batch_due {
+                let is_measured = spacing.batch > poll_delay.max(slow_server);
+                resource.batch_reason = if is_measured { spacing.reason } else { RestReason::Pause };
+                resource.batch_due = batch_due;
+            }
         }
         Ok(resource)
     }
     fn periodic_ready_at(&self, pending: &ScheduledJob<N>) -> Duration {
+        self.held_until(pending).max(self.pool_ready_for(pending))
+    }
+    /// Without the rest of its pool.
+    fn held_until(&self, pending: &ScheduledJob<N>) -> Duration {
         pending
             .due
-            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
-                match ScheduleClass::for_schedule(&pending.job.schedule) {
-                    ScheduleClass::Incident => state.poll_due,
-                    ScheduleClass::Background if ScheduleClass::short_batch(&pending.job.schedule) => state.batch_due,
-                    ScheduleClass::Background => state.due,
-                }
-            }))
             .max(self.families.get(&pending.job.family).copied().unwrap_or_default())
             .max(self.early_turn(pending))
             .max(self.load_allows_at(pending))
+    }
+    fn pool_ready_for(&self, pending: &ScheduledJob<N>) -> Duration {
+        self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
+            match ScheduleClass::for_schedule(&pending.job.schedule) {
+                ScheduleClass::Incident => state.poll_due,
+                ScheduleClass::Background if ScheduleClass::short_batch(&pending.job.schedule) => state.batch_due,
+                ScheduleClass::Background => state.due,
+            }
+        })
+    }
+    fn rest_before(&self, pending: &ScheduledJob<N>) -> Option<PoolRest> {
+        let pool = self.resources.get(&pending.job.resource)?;
+        pool.rest_between(self.held_until(pending), self.pool_ready_for(pending))
+    }
+}
+
+impl ResourceAdmission {
+    /// The rest that work found in this pool which could have started without it.
+    fn rest_between(&self, held_until: Duration, rests_until: Duration) -> Option<PoolRest> {
+        let rest = rests_until.checked_sub(held_until).filter(|rest| !rest.is_zero())?;
+        // The other deadlines are later only because of a fixed pause.
+        let reason = if rests_until == self.batch_due { self.batch_reason } else { RestReason::Pause };
+        Some(PoolRest { ms: u64::try_from(rest.as_millis()).unwrap_or(u64::MAX), reason })
     }
 }
 
