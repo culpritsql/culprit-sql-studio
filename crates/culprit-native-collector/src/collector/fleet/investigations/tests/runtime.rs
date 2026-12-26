@@ -1,4 +1,4 @@
-use super::super::{Investigations, QueueOwners};
+use super::super::{Investigations, QueueOwners, RoundTime};
 use super::support::Harness;
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::diagnostics::DiagnosticPolicies;
@@ -28,7 +28,7 @@ use culprit_protocol::{
     FleetCollectionEvent, FleetWork, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use std::{path::Path, sync::atomic::Ordering};
+use std::{path::Path, sync::atomic::Ordering, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -101,7 +101,11 @@ impl Runtime {
         let started = Instant::now();
         let state = scheduler.initial_state(started.elapsed(), chrono::Utc::now()).unwrap();
         scheduler.persisted(fixture.journal.initialize_scheduler(state).await.unwrap()).unwrap();
-        let investigations = Investigations::new(&fixture.inventory, "one");
+        let mut investigations = Investigations::new(&fixture.inventory, "one");
+        let bindings = &mut investigations.bindings;
+        for time in [&mut bindings.planning_time, &mut bindings.search_time] {
+            *time = RoundTime::of(Duration::from_secs(120));
+        }
         Self { fixture, investigations, scheduler, started, crowded: false }
     }
 

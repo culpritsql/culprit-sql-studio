@@ -21,8 +21,17 @@ const ARCHIVE: Duration = Duration::from_secs(12);
 /// the same time, work that takes longer than that on a slow disk would never be done. So a round whose own work took all
 /// its time before it finished anything gets twice as long the next time. An archive that doesn't answer is no reason for
 /// a longer round. And no round gets more time than the polls leave.
-#[derive(Default)]
-pub(in crate::collector::fleet) struct RoundTime(Mutex<Duration>);
+pub(in crate::collector::fleet) struct RoundTime {
+    usual: Duration,
+    /// What the last round needed.
+    needs: Mutex<Duration>,
+}
+
+impl Default for RoundTime {
+    fn default() -> Self {
+        Self { usual: USUAL, needs: Mutex::default() }
+    }
+}
 
 /// What a round that is running knows about its time.
 pub(in crate::collector::fleet) struct Round {
@@ -114,8 +123,14 @@ impl ArchiveWait for Round {
 }
 
 impl RoundTime {
+    /// For a test whose rounds have to get everything done, also on a computer that is busy with something else.
+    #[cfg(test)]
+    pub fn of(usual: Duration) -> Self {
+        Self { usual, ..Self::default() }
+    }
+
     fn limit(&self) -> Duration {
-        USUAL.max(*self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        self.usual.max(*self.needs.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// `at_most` is what the polls leave.
@@ -164,7 +179,7 @@ impl RoundTime {
             None => None,
         };
         if let Some(needs) = needs {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = needs;
+            *self.needs.lock().unwrap_or_else(PoisonError::into_inner) = needs;
         }
         result
     }
