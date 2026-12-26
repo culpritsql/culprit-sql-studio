@@ -1,8 +1,6 @@
 use super::SourceReadPrerequisite;
 use culprit_protocol::DiagnosticEvidenceRef;
 
-mod answers;
-mod followups;
 mod preference;
 
 pub type CurrentExecutionPrerequisite =

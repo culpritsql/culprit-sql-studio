@@ -14,6 +14,7 @@ use culprit_protocol::{
 mod answers;
 pub mod current_work;
 pub mod execution_profile;
+mod followups;
 pub mod log_rate;
 pub mod logical;
 mod operational;
