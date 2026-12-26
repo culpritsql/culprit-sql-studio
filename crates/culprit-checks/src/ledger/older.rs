@@ -36,6 +36,9 @@ pub fn read_earlier<'a>(
                 for measure in read_whole(&page) {
                     of_source.read.entry(measure).or_default().insert(page.hour);
                 }
+                for key in page.large_so_far.iter().filter_map(|key| page.followed_key(key)) {
+                    of_source.large_so_far.entry(key).or_default().insert(page.hour);
+                }
             }
         }
         let mut days = saved.days(scope, DaysBefore { before: hour.in_day().0, days: DAYS_KEPT })?;
@@ -90,6 +93,7 @@ impl Older<'_> {
             epoch: epoch.into(),
             amounts: BTreeMap::new(),
             read: BTreeMap::new(),
+            large_so_far: BTreeMap::new(),
             statements: BTreeMap::new(),
         });
         for (key, hour, amount) in amounts.filter(|(key, _, amount)| key.has_busiest_hours() && *amount > 0.0) {

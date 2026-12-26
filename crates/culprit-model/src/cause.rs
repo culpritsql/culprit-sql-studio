@@ -50,6 +50,10 @@ pub enum CauseSubject {
 }
 
 impl CauseSubject {
+    pub fn statement(&self) -> Option<&StatementId> {
+        if let Self::Statement { id } = self { Some(id) } else { None }
+    }
+
     pub fn is_valid(&self) -> bool {
         let named = |names: &[&str]| names.iter().all(|name| !name.is_empty());
         match self {

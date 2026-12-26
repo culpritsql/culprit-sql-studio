@@ -110,6 +110,7 @@ fn new_pages(
                 entries: BTreeMap::new(),
                 left_out: BTreeMap::new(),
                 partly_listed: Default::default(),
+                large_so_far: Default::default(),
                 matching_calls: BTreeMap::new(),
                 followed: BTreeMap::new(),
             });

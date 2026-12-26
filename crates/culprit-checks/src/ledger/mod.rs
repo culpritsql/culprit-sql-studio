@@ -28,12 +28,15 @@ mod room;
 mod schedule;
 mod seen_run;
 
-pub use compared::compare;
+pub use compared::{ComparedHour, compare};
 pub(crate) use compared::{call_pattern_of, of_window};
 pub use failing_hour::{failures_over_since, judge_failures};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
-pub use incident::{AfterHour, COMES_BACK_WITHIN, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening};
+pub use incident::{
+    AfterHour, COMES_BACK_WITHIN, OpenIncident, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening,
+    whole_hour,
+};
 pub use limits::{SeenLimits, hours_for_limits, see_limits};
 pub use long_run::{KNOWN_RUN_LEAST_MS, usual_run};
 pub use older::read_earlier;
@@ -106,6 +109,7 @@ struct OlderAmounts {
     amounts: BTreeMap<LedgerKey, Vec<(UtcHour, f64)>>,
     /// The hours in which everything without an amount had nothing.
     read: BTreeMap<LedgerMeasure, BTreeSet<UtcHour>>,
+    large_so_far: BTreeMap<LedgerKey, BTreeSet<UtcHour>>,
 }
 
 impl Ledger {
@@ -158,6 +162,14 @@ impl Ledger {
             };
             (hour, reading::together(sources.iter().map(of_source)))
         })
+    }
+
+    /// Whether it had a large part of the hour at some time while that went on.
+    fn was_large_in(&self, key: &LedgerKey, hour: UtcHour) -> bool {
+        let is_it =
+            |page: &HourPage| page.large_so_far.iter().any(|named| page.followed_key(named).as_ref() == Some(key));
+        self.older.large_so_far.get(key).is_some_and(|hours| hours.contains(&hour))
+            || self.pages.values().filter_map(|pages| pages.get(&hour)).any(is_it)
     }
 
     /// Which part of an hour the sources of this measure have read. A sum over a part of the hour doesn't say what

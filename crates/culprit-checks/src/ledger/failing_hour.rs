@@ -40,7 +40,8 @@ pub fn failures_over_since(ledger: &Ledger, statement: &StatementId, hours: Rang
     let (failed, runs) = failed_and_runs(statement);
     let mut quiet = QuietHours::default();
     let mut read = ledger.hours(&failed).zip(ledger.hours(&runs)).filter(|((hour, _), _)| hours.contains(hour));
-    read.find_map(|((hour, failed), (_, runs))| quiet.are_over(LIMIT, hour, &LIMIT.weigh(failed, runs)))
+    let over = read.find_map(|((hour, failed), (_, runs))| quiet.enough(LIMIT, hour, &LIMIT.weigh(failed, runs)));
+    over.map(|quiet| quiet.start)
 }
 
 fn failed_and_runs(statement: &StatementId) -> (LedgerKey, LedgerKey) {

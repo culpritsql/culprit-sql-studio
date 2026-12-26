@@ -39,7 +39,7 @@ impl Growth {
         } else {
             HourCompared::Usual
         };
-        Some(EarlierHours { compared, hours, read, in_incident: 0, highest, last: None })
+        Some(EarlierHours { compared, hours, read, in_incident: 0, so_far: None, highest, last: None })
     }
 
     fn is_far_above(self, now: f64, earlier: f64) -> bool {

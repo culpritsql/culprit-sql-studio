@@ -68,12 +68,14 @@ fn add(page: &mut HourPage, part: HourPage, later: bool) {
     let followed = followed_in_both(page, &part);
     let partly_listed = merge((&mut page.entries, &mut page.left_out), (part.entries, part.left_out), later);
     page.partly_listed.extend(partly_listed.into_iter().chain(part.partly_listed));
+    page.large_so_far.extend(part.large_so_far);
     page.follow(followed);
     // What only one of them measured isn't known for both.
     page.measured = page.measured.intersection(&part.measured).copied().collect();
     page.entries.retain(|key, _| page.measured.contains(&key.measure));
     page.left_out.retain(|measure, _| page.measured.contains(measure));
     page.partly_listed.retain(|key| page.measured.contains(&key.measure));
+    page.large_so_far.retain(|key| page.measured.contains(&key.measure));
     keep_counted_matches(page);
     page.covered.add(&part.covered);
     page.skipped |= part.skipped;

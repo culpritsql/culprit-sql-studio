@@ -54,6 +54,7 @@ impl Synthesizer for HourAnalysis {
             entries: [(database(), LedgerValue::Sum { amount: 300.0, extent: WorkExtent::Exact })].into(),
             left_out: BTreeMap::new(),
             partly_listed: Default::default(),
+            large_so_far: Default::default(),
             matching_calls: BTreeMap::new(),
             followed: BTreeMap::new(),
         };
@@ -61,8 +62,9 @@ impl Synthesizer for HourAnalysis {
             history: CollectedQueryPopulation::Unpartitioned,
             hour: page.hour.start().unwrap(),
             heavy: vec![],
+            finished: vec![],
         };
-        let hour = AnalyzedHour { page, recorded: Some(recorded) };
+        let hour = AnalyzedHour { page, next: None, recorded: Some(recorded) };
         Ok(Synthesis { hours: vec![hour], ..self.queue.synthesize(input)? })
     }
 }

@@ -8,6 +8,7 @@ use crate::{
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Digest, EngineId, MeasurementScope, NativeIdentity,
     derived_diagnosis::CollectedQueryPopulation,
+    workload::{family::WorkExtent, heavy::HeavyWork, share::WorkMeasure},
 };
 
 type History = EpisodeHistory<(), (), (), ()>;
@@ -70,6 +71,7 @@ fn open() -> History {
         recovery: None,
         recurrence: None,
         statements: None,
+        whole_hour: Vec::new(),
         earlier_texts: None,
         can_be_named_later: false,
         investigation_event: None,
@@ -122,6 +124,26 @@ fn each_pause_is_counted_and_the_last_ones_are_kept() {
         assert_eq!((counted, kept.len()), (times, MAX_PAUSES.min(times as usize)));
         assert_eq!(kept.last().unwrap().until, at(i64::from(times) * 6));
     }
+}
+
+#[test]
+fn the_final_numbers_of_an_hour_can_come_later_and_never_go() {
+    let with = |own_seconds| {
+        let work = HeavyWork {
+            measure: WorkMeasure::Elapsed,
+            own_seconds,
+            whole_seconds: 4_000,
+            extent: WorkExtent::Exact,
+            highest_before_seconds: 0,
+            hours_read: 24,
+            last: None,
+            is_unusual: true,
+        };
+        History { whole_hour: vec![work], ..open() }
+    };
+    assert_eq!(open().check_successor(&with(400)), Ok(()));
+    assert_eq!(with(400).check_successor(&with(500)), Ok(()), "its end was read again");
+    assert_eq!(with(400).check_successor(&open()), Err(TransitionViolation::WholeHour));
 }
 
 #[test]

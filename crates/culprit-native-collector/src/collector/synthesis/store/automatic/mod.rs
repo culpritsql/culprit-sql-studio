@@ -130,7 +130,8 @@ impl OutboxDelivery {
                         for recorded in kept.hours.iter().filter_map(|hour| hour.recorded.as_ref()) {
                             waiting::save_hour(tx, &job.primary.capture.observation_id, recorded)?;
                         }
-                        ledger::save(tx, kept.hours.into_iter().map(|hour| hour.page).collect(), &limits)?;
+                        let pages = kept.hours.into_iter().flat_map(|hour| std::iter::once(hour.page).chain(hour.next));
+                        ledger::save(tx, pages.collect(), &limits)?;
                         answers::save(tx, &kept.answers, &kept.recorded_at, &limits)
                     });
                     // Later analyses say what they miss. It doesn't stop the queue.

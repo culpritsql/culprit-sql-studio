@@ -210,7 +210,7 @@ fn what_is_left_out_keeps_the_work_that_others_have_too_apart() {
 }
 
 fn earlier(compared: HourCompared) -> EarlierHours {
-    EarlierHours { compared, hours: 24, read: 20, in_incident: 0, highest: 70.0, last: None }
+    EarlierHours { compared, hours: 24, read: 20, in_incident: 0, so_far: None, highest: 70.0, last: None }
 }
 
 #[test]

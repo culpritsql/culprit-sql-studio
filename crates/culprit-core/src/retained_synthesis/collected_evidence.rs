@@ -213,9 +213,9 @@ fn finish_population(
     let mut hour = hour_of(capture, &population, workload.as_ref())?;
     let ranked = workload.as_mut().and_then(|workload| workload.contributors.as_mut());
     if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, &mut hour, policy.earlier) {
-        let heavy = ledger::compare(ranked, &mut hour.page, earlier)?;
+        let ledger::ComparedHour { heavy, finished } = ledger::compare(ranked, &mut hour.page, earlier)?;
         if let Some(recorded) = &mut hour.recorded {
-            recorded.heavy = heavy;
+            (recorded.heavy, recorded.finished) = (heavy, finished);
         }
     }
     let mut snapshot = snapshot(capture, &capture.source().target, workload, partial, policy, engine)?;
@@ -272,8 +272,9 @@ fn hour_of(
     };
     let Some(page) = ledger::page_of(read, ranked)? else { return Ok(None) };
     let Some(hour) = page.hour.start() else { return Ok(None) };
-    let recorded = RecordedHour { history: population.clone(), hour, heavy: Vec::new() };
-    Ok(Some(AnalyzedHour { page, recorded: Some(recorded) }))
+    let recorded = RecordedHour { history: population.clone(), hour, heavy: Vec::new(), finished: Vec::new() };
+    let next = ledger::next_page_of(&page, &history.interval);
+    Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
 }
 
 fn snapshot(

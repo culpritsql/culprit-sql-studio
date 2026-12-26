@@ -53,6 +53,7 @@ pub(super) fn page(minute: u32, covered: Covered, entries: &[(LedgerKey, LedgerV
         entries: entries.iter().cloned().collect(),
         left_out: BTreeMap::new(),
         partly_listed: Default::default(),
+        large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
@@ -167,6 +168,7 @@ fn the_hours_before_the_window_are_only_known_as_far_as_they_were_read() {
     let older = OlderAmounts {
         amounts: [(key("a", LOCKS), vec![(UtcHour(97), 4.0), (UtcHour(95), 3.0), (UtcHour(40), 9.0)])].into(),
         read: [(LOCKS, [UtcHour(98), UtcHour(95), UtcHour(94)].into())].into(),
+        ..OlderAmounts::default()
     };
     let ledger = open(vec![hour(99, 5.0)], window).with_older(older);
     let found: Vec<_> = ledger.hours_with_older(&key("a", LOCKS)).map(|(hour, reading)| (hour.0, reading)).collect();

@@ -18,6 +18,18 @@ pub struct RecordedHour {
     pub hour: UtcInstant,
     /// The statements that needed a large part of it, also if that is normal for them.
     pub heavy: Vec<HeavyStatement>,
+    /// The hour is over with this capture. These had a large part of it at some time before that.
+    pub finished: Vec<FinishedHour>,
+}
+
+/// What a statement had of an hour in the end.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FinishedHour {
+    pub statement: StatementId,
+    pub text_rules: TextRules,
+    /// The largest part first.
+    pub work: Vec<HeavyWork>,
 }
 
 /// What one statement did in one hour, as far as it was a large part of all work.
@@ -30,10 +42,23 @@ pub struct HeavyStatement {
     pub text_rules: TextRules,
     /// When the hour started.
     pub hour: UtcInstant,
-    /// Its queries in this hour, the ones with the most time first.
+    /// The part of the hour that had been read by then. `None` if the hour was over.
+    pub so_far: Option<ReadPart>,
+    /// Its queries in this capture, the ones with the most time first.
     pub queries: Vec<NativeQueryIdentity>,
     /// The largest part first.
     pub work: Vec<HeavyWork>,
+}
+
+/// How much of an hour a source has read.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct ReadPart {
+    pub from: UtcInstant,
+    pub until: UtcInstant,
+    /// Fewer than there are between the two if some of them weren't read.
+    pub seconds: u32,
 }
 
 /// One kind of time that the statement needed, in whole seconds.
@@ -83,16 +108,40 @@ fn seconds(ms: f64) -> u32 {
 
 impl HeavyStatement {
     pub fn is_valid(&self) -> bool {
-        let measures: BTreeSet<_> = self.work.iter().map(|work| work.measure).collect();
         (1..=MAX_FAMILY_MEMBERS).contains(&self.queries.len())
             && self.queries.iter().all(NativeQueryIdentity::is_valid)
-            && !self.work.is_empty()
-            && measures.len() == self.work.len()
-            && self
-                .work
-                .iter()
-                .all(|work| work.measure.unit() == Unit::Ms && (1..=work.whole_seconds).contains(&work.own_seconds))
+            && self.so_far.as_ref().is_none_or(|part| part.is_of(&self.hour))
+            && are_valid(&self.work)
     }
+}
+
+impl FinishedHour {
+    pub fn is_valid(&self) -> bool {
+        are_valid(&self.work)
+    }
+}
+
+impl ReadPart {
+    fn is_of(&self, hour: &UtcInstant) -> bool {
+        let seconds = |from: &UtcInstant, until: &UtcInstant| (until.datetime() - from.datetime()).num_seconds();
+        *hour <= self.from
+            && (1..=seconds(&self.from, &self.until)).contains(&i64::from(self.seconds))
+            && seconds(hour, &self.until) < 3_600
+    }
+
+    /// Some minutes between the first and the last one weren't read.
+    pub fn has_gaps(&self) -> bool {
+        i64::from(self.seconds) < (self.until.datetime() - self.from.datetime()).num_seconds()
+    }
+}
+
+fn are_valid(work: &[HeavyWork]) -> bool {
+    let measures: BTreeSet<_> = work.iter().map(|work| work.measure).collect();
+    !work.is_empty()
+        && measures.len() == work.len()
+        && work
+            .iter()
+            .all(|work| work.measure.unit() == Unit::Ms && (1..=work.whole_seconds).contains(&work.own_seconds))
 }
 
 #[cfg(test)]

@@ -108,8 +108,10 @@ impl DiagnosticEpisode {
             Some(Recurrence::Runs(_)) => self.signal.is_only_slow(),
             None => true,
         };
+        let had_part = || self.signal.heavy_statement().is_some_and(|opened| opened.so_far.is_some());
         self.signal.is_valid()
             && is_about_signal
+            && (self.whole_hour.is_empty() || had_part())
             && self.observations_are_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent()

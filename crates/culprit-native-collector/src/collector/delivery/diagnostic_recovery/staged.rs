@@ -660,6 +660,9 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
         TransitionViolation::Recovery => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_recovery_preserved")
         }
+        TransitionViolation::WholeHour => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_whole_hour_stays")
+        }
         TransitionViolation::Recurrence => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_recurrence_goes_on")
         }

@@ -76,6 +76,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),
         partly_listed: BTreeSet::new(),
+        large_so_far: BTreeSet::new(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     };
@@ -133,6 +134,7 @@ pub fn next_page_of(page: &HourPage, interval: &TelemetryInterval) -> Option<Hou
         entries: BTreeMap::new(),
         left_out: BTreeMap::new(),
         partly_listed: BTreeSet::new(),
+        large_so_far: BTreeSet::new(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
         ..page.clone()

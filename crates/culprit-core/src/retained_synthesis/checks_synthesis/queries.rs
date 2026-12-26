@@ -247,6 +247,7 @@ mod tests {
             statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
             text_rules: culprit_checks::query_family::recorded::TEXT_RULES,
             hour: UtcInstant::parse("2020-01-01T11:00:00Z").unwrap(),
+            so_far: None,
             queries: vec![query],
             work: vec![work],
         };

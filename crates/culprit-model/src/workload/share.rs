@@ -123,6 +123,8 @@ pub struct EarlierHours {
     pub read: u16,
     /// So many more were left out, because an incident of the statement was open in them.
     pub in_incident: u16,
+    /// What was compared with them, if the hour isn't over yet: everything that it has done in it so far.
+    pub so_far: Option<f64>,
     /// The most that it can have done in one of the hours that it was compared with.
     pub highest: f64,
     /// When it last did about as much before this time, or when its schedule last did. `None` if nobody saw that.
@@ -152,7 +154,8 @@ impl EarlierHours {
             HourCompared::Scheduled | HourCompared::Daily => self.last.is_some(),
             HourCompared::Usual | HourCompared::TooFewHours => self.last.is_none(),
         };
-        self.read <= self.hours && self.highest.is_finite() && self.highest >= 0.0 && is_dated
+        let amounts = self.so_far.into_iter().chain([self.highest]);
+        self.read <= self.hours && amounts.into_iter().all(|amount| amount.is_finite() && amount >= 0.0) && is_dated
     }
 }
 

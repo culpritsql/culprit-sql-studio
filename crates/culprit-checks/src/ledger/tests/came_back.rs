@@ -2,9 +2,10 @@
 use super::*;
 use culprit_model::{
     NativeQueryIdentity, TelemetryInterval,
+    derived_diagnosis::CollectedQueryPopulation,
     workload::{
         family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily},
-        heavy::HeavyStatement,
+        heavy::{HeavyStatement, HeavyWork, RecordedHour},
         share::{EarlierHours, HourCompared, RankedStatements},
     },
 };
@@ -23,8 +24,10 @@ use Said::{CameBack, Opened, Over};
 
 struct Incident {
     opened: HeavyStatement,
-    started: UtcHour,
+    since: UtcInstant,
+    last_seen_at: UtcInstant,
     quiet_since: Option<UtcHour>,
+    whole_hour: Vec<HeavyWork>,
 }
 
 /// What a collector saves, and what it says about each hour.
@@ -34,26 +37,38 @@ struct Replayed {
     days: Vec<DayPage>,
     incident: Option<Incident>,
     said: Vec<((i64, i64), Said)>,
-    /// Of each hour in which the statement ran.
+    /// Of each read in which the statement ran.
     compared: BTreeMap<(i64, i64), EarlierHours>,
 }
 
 /// `minutes` is what the statement needed in an hour of a day. Nothing else ran.
 fn replay(days: i64, minutes: impl Fn(i64, i64) -> f64) -> Replayed {
+    replay_in_parts(1, days, minutes)
+}
+
+/// The source is read so many times an hour. The statement runs from the start of an hour on.
+fn replay_in_parts(parts: i64, days: i64, minutes: impl Fn(i64, i64) -> f64) -> Replayed {
     let mut replayed = Replayed::default();
-    for day in 0..days {
-        for hour in 0..24 {
-            replayed.read((day, hour), minutes(day, hour));
+    let length = 60 / parts;
+    for (day, hour) in (0..days).flat_map(|day| (0..24).map(move |hour| (day, hour))) {
+        for from in (0..60).step_by(length as usize) {
+            let own = (minutes(day, hour) - from as f64).clamp(0.0, length as f64);
+            replayed.read((day, hour), (from, from + length), own);
         }
     }
     replayed
 }
 
 impl Replayed {
-    fn read(&mut self, at: (i64, i64), minutes: f64) {
+    fn read(&mut self, at: (i64, i64), (from, until): (i64, i64), minutes: f64) {
         let hour = UtcHour((MONDAY + at.0) * 24 + at.1);
         self.close_days(hour);
-        let (from, until) = (hour.start().unwrap(), hour.earlier(-1).start().unwrap());
+        let time = |minute: i64| match u16::try_from(minute * 60).unwrap() {
+            0 => hour.start().unwrap(),
+            3_600 => hour.earlier(-1).start().unwrap(),
+            seconds => part(0, seconds).part_of(hour).unwrap().until,
+        };
+        let (from, until) = (time(from), time(until));
         let interval =
             TelemetryInterval { native_id: hour.0.to_string(), from: from.to_string(), until: until.to_string() };
         let mut ranked = RankedStatements::without_work(interval.clone());
@@ -62,27 +77,36 @@ impl Replayed {
             ranked.whole[0].work.add(&work);
             ranked.statements.push(statement_with(RecordedPeriod::one(interval.clone(), work)));
         }
-        let input = Digest::sha256(&hour.0.to_le_bytes());
         let read = ReadInterval {
             scope: "database-1".into(),
             source: "history".into(),
             query_ids: QueryIdGeneration::InTarget,
             recording: IntervalRecording::Throughout,
-            read_at: until,
-            input,
+            read_at: until.clone(),
+            input: Digest::sha256(until.as_str().as_bytes()),
         };
         let mut page = page_of(read, &ranked).unwrap().unwrap();
-        let mut heavy = Vec::new();
-        if minutes > 0.0 {
+        let mut recorded = RecordedHour {
+            history: CollectedQueryPopulation::Unpartitioned,
+            hour: hour.start().unwrap(),
+            heavy: vec![],
+            finished: vec![],
+        };
+        let was_large = || self.hours.last().is_some_and(|page| page.hour == hour && !page.large_so_far.is_empty());
+        if minutes > 0.0 || was_large() {
             let saved = Saved(self.hours.clone(), self.days.clone());
             let earlier = read_earlier(&saved, ["database-1"], &interval).unwrap();
-            heavy = compare(&mut ranked, &mut page, &earlier).unwrap();
+            let said = compare(&mut ranked, &mut page, &earlier).unwrap();
+            (recorded.heavy, recorded.finished) = (said.heavy, said.finished);
             assert!(ranked.is_valid());
             let elapsed = ranked.compared.into_iter().find(|one| one.measure == WorkMeasure::Elapsed);
             self.compared.extend(elapsed.map(|one| (at, one.earlier)));
         }
-        self.hours.push(page);
-        let said = self.follow(hour, &heavy);
+        match self.hours.last_mut().filter(|page| page.hour == hour) {
+            Some(saved) => assert_eq!(take(saved, page), Taken::Added),
+            None => self.hours.push(page),
+        }
+        let said = self.follow(hour, &recorded, &until);
         self.said.extend(said.map(|said| (at, said)));
     }
 
@@ -94,24 +118,33 @@ impl Replayed {
     }
 
     /// Core does this with the saved incidents.
-    fn follow(&mut self, hour: UtcHour, heavy: &[HeavyStatement]) -> Option<Said> {
+    fn follow(&mut self, hour: UtcHour, read: &RecordedHour, until: &UtcInstant) -> Option<Said> {
         let ledger = || open(self.hours.clone(), hours_to_follow(hour));
         if let Some(incident) = self.incident.as_mut().filter(|incident| incident.quiet_since.is_none()) {
-            let AfterHour::Over { since } = after_hour(&incident.opened, incident.started, hour, heavy, &ledger())
-            else {
-                return None;
+            let Incident { opened, since, last_seen_at, whole_hour: finished, .. } = incident;
+            finished.extend(whole_hour(opened, read));
+            return match after_hour(OpenIncident { opened, since, last_seen_at }, read, &ledger()) {
+                AfterHour::Over { quiet } => {
+                    incident.quiet_since = Some(quiet.start);
+                    Some(Over)
+                }
+                AfterHour::GoesOn => {
+                    last_seen_at.clone_from(until);
+                    None
+                }
+                AfterHour::Known | AfterHour::Undecided => None,
+                AfterHour::Lost => panic!("the rules are the same"),
             };
-            incident.quiet_since = Some(since);
-            return Some(Over);
         }
-        let now = opening(heavy.first()?, &ledger())?;
+        let now = opening(read.heavy.first()?, &ledger())?;
         match &mut self.incident {
             Some(ended) if comes_back(&ended.opened, ended.quiet_since.unwrap(), &now) => {
-                (ended.started, ended.quiet_since) = (hour, None);
+                (ended.since, ended.last_seen_at, ended.quiet_since) = (now.hour, until.clone(), None);
                 Some(CameBack)
             }
             other => {
-                *other = Some(Incident { opened: now, started: hour, quiet_since: None });
+                let (since, last_seen_at) = (now.hour.clone(), until.clone());
+                *other = Some(Incident { opened: now, since, last_seen_at, quiet_since: None, whole_hour: vec![] });
                 Some(Opened)
             }
         }
@@ -246,4 +279,39 @@ fn for_a_job_on_working_days_the_week_before_decides_on_monday() {
     // On Tuesday it's an hour late. Monday alone wouldn't be enough.
     let tuesday = working_days((9, 0));
     assert_eq!((&tuesday.said[..], tuesday.verdict(9, 0)), (&[][..], HourCompared::Scheduled));
+}
+
+/// A source that is read every few minutes opens the same incidents in the same hours, only earlier in the hour.
+#[test]
+fn an_hour_read_in_parts_opens_and_ends_the_same_incidents() {
+    type Minutes = fn(i64, i64) -> f64;
+    let patterns: [(i64, i64, Minutes); 5] = [
+        (4, 12, |day, hour| if day == 2 && (10..12).contains(&hour) || (day, hour) == (2, 16) { 40.0 } else { 0.0 }),
+        (3, 12, |day, hour| if (day, hour) == (2, 10) { 40.0 } else { 5.0 }),
+        (3, 12, |day, hour| if (day, hour) == (2, 10) { 9.9 } else { 5.0 }),
+        (8, 4, |day, hour| if day >= 2 && hour == 23 { 40.0 } else { 0.0 }),
+        (13, 4, |day, hour| match (day, hour) {
+            (12, 0) => 20.0,
+            (11, 23) => 0.0,
+            (_, 23) => 20.0,
+            _ => 0.0,
+        }),
+    ];
+    let said = |parts, days, minutes: Minutes| replay_in_parts(parts, days, minutes).said;
+    let whole: Vec<_> = patterns.iter().map(|&(days, _, minutes)| said(1, days, minutes)).collect();
+    assert_eq!(whole.iter().map(Vec::len).collect::<Vec<_>>(), [4, 2, 0, 4, 0]);
+    for (&(days, parts, minutes), whole) in patterns.iter().zip(whole) {
+        assert_eq!(said(parts, days, minutes), whole);
+    }
+}
+
+#[test]
+fn an_incident_that_opened_after_minutes_gets_the_numbers_of_the_whole_hour() {
+    let read = replay_in_parts(12, 3, |day, hour| if (day, hour) == (2, 10) { 40.0 } else { 0.0 });
+    let incident = read.incident.unwrap();
+    let part = incident.opened.so_far.as_ref().unwrap();
+    // Six minutes are enough, and the second read is the first one that has them.
+    assert_eq!((part.seconds, incident.opened.work[0].own_seconds), (600, 600));
+    let [whole] = &incident.whole_hour[..] else { panic!("once: {:?}", incident.whole_hour) };
+    assert_eq!((whole.own_seconds, whole.whole_seconds, whole.extent), (2_400, 2_400, WorkExtent::Exact));
 }

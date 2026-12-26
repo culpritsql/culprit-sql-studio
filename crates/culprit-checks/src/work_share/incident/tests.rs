@@ -21,6 +21,7 @@ fn opened(work: Vec<HeavyWork>) -> HeavyStatement {
         statement: StatementId::HashOnly { hash: "0A".into(), schema: None },
         text_rules: TEXT_RULES,
         hour: UtcInstant::parse("2030-05-06T04:00:00Z").unwrap(),
+        so_far: None,
         queries: vec![NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() }],
         work,
     }
@@ -129,4 +130,36 @@ fn an_incident_of_a_restored_database_says_why_it_cannot_go_on() {
     let said = english(&replaced(&UtcInstant::parse("2030-05-06T04:00:00Z").unwrap()));
     assert!(said.starts_with("The database was restored or created again before 2030-05-06"), "{said}");
     assert!(said.ends_with("Its queries have new IDs since then, so this incident can't go on."), "{said}");
+}
+
+fn read(until: &str, seconds: u32) -> Option<ReadPart> {
+    let at = |time: &str| UtcInstant::parse(&format!("2030-05-06T{time}:00Z")).unwrap();
+    Some(ReadPart { from: at("04:00"), until: at(until), seconds })
+}
+
+#[test]
+fn an_incident_of_a_running_hour_says_what_was_counted_and_until_when() {
+    let locks = work(WorkMeasure::Wait { class: WaitClass::Lock }, 360, 1_000, 60);
+    let opened = HeavyStatement { so_far: read("04:20", 1_200), ..opened(vec![locks]) };
+    let said = |opened: &HeavyStatement| details(opened).iter().map(english).collect::<Vec<_>>();
+    assert_eq!(english(&title(&opened).unwrap()), "One statement had 36% of all recorded lock waits within 20 minutes");
+    let [hour, _, so_far] = &said(&opened)[..] else { panic!("{:#?}", said(&opened)) };
+    assert!(hour.contains("it had 36% of all recorded lock waits so far (6"), "{hour}");
+    assert!(so_far.starts_with("The hour wasn't over yet.") && so_far.contains("04:20"), "{so_far}");
+    let with_gap = said(&HeavyStatement { so_far: read("04:20", 900), ..opened });
+    assert_eq!(with_gap.len(), 4);
+    assert!(with_gap[3].starts_with("Culprit couldn't read some of the minutes in between"), "{}", with_gap[3]);
+}
+
+#[test]
+fn the_final_share_is_said_also_if_it_is_too_small_for_an_incident() {
+    let said =
+        |own, whole| whole_hour(&[work(WorkMeasure::Elapsed, own, whole, 60)]).iter().map(english).collect::<Vec<_>>();
+    let large = said(1_000, 4_000);
+    assert_eq!(large.len(), 1);
+    assert!(large[0].starts_with("When this hour was over, it had 25% of all recorded run time"), "{}", large[0]);
+    let small = said(400, 4_000);
+    assert!(small[0].contains("10% of all recorded run time"), "{}", small[0]);
+    assert!(small[1].starts_with("That's less than 25%") && small[1].contains("still an incident"), "{}", small[1]);
+    assert!(whole_hour(&[]).is_empty());
 }

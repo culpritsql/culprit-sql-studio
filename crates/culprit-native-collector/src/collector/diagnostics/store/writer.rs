@@ -437,6 +437,12 @@ impl Files {
                     }
                 }
             }
+            let known_hours = prior.map_or(&[][..], |episode| &episode.whole_hour);
+            if revision.episode.whole_hour != known_hours
+                && !original_source.as_ref().is_some_and(|original| original.confirms_whole_hour(&revision.episode))
+            {
+                return Err(rule_broken!());
+            }
             // Each revision of this update is checked here, and the incidents of the last one were.
             let known = current.checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
             let known = known.chain(update.revisions.iter().map(|revision| &revision.episode));

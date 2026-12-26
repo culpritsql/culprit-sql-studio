@@ -26,6 +26,7 @@ struct WorkedHour {
     hour: UtcHour,
     own: Reading,
     whole: Reading,
+    was_large: bool,
     in_incident: bool,
 }
 
@@ -33,8 +34,11 @@ impl Past {
     /// `own` is the number of the statement, and `whole` is what it's a part of.
     pub fn of(limit: HeavyHour, ledger: &Ledger, own: &LedgerKey, whole: &LedgerKey) -> Self {
         let read = ledger.hours_with_older(own).zip(ledger.hours_with_older(whole));
-        let hours: Vec<_> =
-            read.map(|((hour, own), (_, whole))| WorkedHour { hour, own, whole, in_incident: false }).collect();
+        let hours = read.map(|((hour, amount), (_, whole))| {
+            let was_large = ledger.was_large_in(own, hour);
+            WorkedHour { hour, own: amount, whole, was_large, in_incident: false }
+        });
+        let hours: Vec<_> = hours.collect();
         let older = ledger.older.amounts.get(own).into_iter().flatten().copied();
         let proven = hours.iter().filter_map(|worked| Some((worked.hour, worked.own.proven()?)));
         let amounts = older.chain(proven).filter(|(_, amount)| *amount > 0.0).collect();
@@ -50,11 +54,11 @@ impl Past {
     fn find_incidents(&mut self) {
         let mut open: Option<(usize, QuietHours)> = None;
         for index in 0..self.hours.len().saturating_sub(1) {
-            let WorkedHour { hour, own, whole, .. } = self.hours[index];
-            let weight = self.limit.weigh(own, whole);
+            let WorkedHour { hour, own, whole, was_large, .. } = self.hours[index];
+            let weight = self.limit.weigh_closed(own, whole, was_large);
             match (&mut open, &weight) {
                 (Some((last, quiet)), _) => {
-                    if quiet.are_over(self.limit, hour, &weight).is_some() {
+                    if quiet.enough(self.limit, hour, &weight).is_some() {
                         open = None;
                     } else if matches!(weight, Weight::Heavy(_)) {
                         self.hours[*last + 1..=index].iter_mut().for_each(|hour| hour.in_incident = true);

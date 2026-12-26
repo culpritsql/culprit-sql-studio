@@ -3,8 +3,9 @@ use crate::ledger::HEAVY_HOUR_MS;
 use culprit_model::{
     NativeQueryIdentity, WaitClass,
     cause::CauseSubject,
+    derived_diagnosis::CollectedQueryPopulation,
     ledger::{Covered, LedgerKey, LedgerMeasure, TextRules},
-    workload::{family::WorkExtent, share::WorkMeasure},
+    workload::{family::WorkExtent, heavy::FinishedHour, share::WorkMeasure},
 };
 
 const WAIT: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
@@ -14,6 +15,7 @@ fn heavy(hour: i64, measure: WorkMeasure, is_unusual: bool) -> HeavyStatement {
         statement: with_text("SELECT 1"),
         text_rules: TEXT_RULES,
         hour: UtcHour(hour).start().unwrap(),
+        so_far: None,
         queries: vec![NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() }],
         work: vec![HeavyWork {
             measure,
@@ -35,8 +37,31 @@ fn quiet(hours: impl IntoIterator<Item = i64>) -> Ledger {
     Ledger::of(hours.into_iter().map(quiet), hours_to_follow(UtcHour(104)))
 }
 
+fn read(hour: i64, heavy: &[HeavyStatement]) -> RecordedHour {
+    let hour = UtcHour(hour).start().unwrap();
+    RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour, heavy: heavy.to_vec(), finished: vec![] }
+}
+
+/// The incident opened or came back in the hour `since`, and was last seen when that was over.
+fn after_since(opened: &HeavyStatement, since: i64, hour: &RecordedHour, ledger: &Ledger) -> AfterHour {
+    let [since, last_seen_at] = [since, since + 1].map(|hour| UtcHour(hour).start().unwrap());
+    after_hour(OpenIncident { opened, since: &since, last_seen_at: &last_seen_at }, hour, ledger)
+}
+
 fn after(opened: &HeavyStatement, hour: i64, now: &[HeavyStatement], ledger: &Ledger) -> AfterHour {
-    after_hour(opened, UtcHour(100), UtcHour(hour), now, ledger)
+    after_since(opened, 100, &read(hour, now), ledger)
+}
+
+/// So many minutes after the hour began.
+fn time(hour: i64, minutes: i64) -> UtcInstant {
+    let covered = Covered::part(0, minutes as u16 * 60).unwrap();
+    covered.part_of(UtcHour(hour)).unwrap().until
+}
+
+/// The first minutes of the hour.
+fn so_far(minutes: i64, heavy: HeavyStatement) -> HeavyStatement {
+    let part = Covered::part(0, minutes as u16 * 60).unwrap().part_of(UtcHour::containing(&heavy.hour));
+    HeavyStatement { so_far: part, ..heavy }
 }
 
 #[test]
@@ -62,7 +87,8 @@ fn it_goes_on_while_the_statement_needs_as_much_of_the_same() {
     let still = [heavy(101, WAIT, false)];
     assert_eq!(after(&opened, 101, &still, &quiet([])), AfterHour::GoesOn);
     // The same hour again, another kind of work and another statement say nothing about it.
-    assert_eq!(after(&opened, 100, &still, &quiet([])), AfterHour::Undecided);
+    assert_eq!(after(&opened, 100, &[heavy(100, WAIT, true)], &quiet([])), AfterHour::Known);
+    assert_eq!(after(&opened, 99, &[heavy(99, WAIT, true)], &quiet([])), AfterHour::Undecided);
     assert_eq!(after(&opened, 101, &[heavy(101, WorkMeasure::Elapsed, true)], &quiet([])), AfterHour::Undecided);
     let other = HeavyStatement { statement: with_text("SELECT 2"), ..still[0].clone() };
     assert_eq!(after(&opened, 101, &[other], &quiet([])), AfterHour::Undecided);
@@ -72,7 +98,10 @@ fn it_goes_on_while_the_statement_needs_as_much_of_the_same() {
 fn it_is_over_after_three_quiet_hours_that_were_read() {
     let opened = heavy(100, WAIT, true);
     assert_eq!(after(&opened, 102, &[], &quiet([101, 102])), AfterHour::Undecided);
-    assert_eq!(after(&opened, 103, &[], &quiet([101, 102, 103])), AfterHour::Over { since: UtcHour(101) });
+    assert_eq!(
+        after(&opened, 103, &[], &quiet([101, 102, 103])),
+        AfterHour::Over { quiet: UtcHour(101)..UtcHour(104) }
+    );
     assert_eq!(after(&opened, 104, &[], &quiet([101, 102])), AfterHour::Undecided);
     // The hours before it was opened don't count.
     assert_eq!(after(&opened, 101, &[], &quiet([98, 99, 100, 101])), AfterHour::Undecided);
@@ -109,10 +138,46 @@ fn only_the_same_work_of_the_same_statement_comes_back() {
 fn a_pause_that_is_over_does_not_end_it_again() {
     let opened = heavy(100, WAIT, true);
     let ledger = quiet([101, 102, 103, 106]);
-    let after = |started, hour| after_hour(&opened, UtcHour(started), UtcHour(hour), &[], &ledger);
-    assert_eq!(after(100, 106), AfterHour::Over { since: UtcHour(101) });
+    let after = |started, hour| after_since(&opened, started, &read(hour, &[]), &ledger);
+    assert_eq!(after(100, 106), AfterHour::Over { quiet: UtcHour(101)..UtcHour(104) });
     assert_eq!(after(105, 106), AfterHour::Undecided, "it came back in the hour before");
     let ledger = quiet([101, 102, 103, 106, 107, 108]);
-    let over = after_hour(&opened, UtcHour(105), UtcHour(108), &[], &ledger);
-    assert_eq!(over, AfterHour::Over { since: UtcHour(106) });
+    let over = after_since(&opened, 105, &read(108, &[]), &ledger);
+    assert_eq!(over, AfterHour::Over { quiet: UtcHour(106)..UtcHour(109) });
+}
+
+#[test]
+fn an_hour_that_goes_on_is_seen_once_and_again_at_its_end() {
+    let opened = so_far(20, heavy(100, WAIT, true));
+    let seen = |last_seen_at: UtcInstant, now: HeavyStatement| {
+        let incident = OpenIncident { opened: &opened, since: &opened.hour, last_seen_at: &last_seen_at };
+        after_hour(incident, &read(UtcHour::containing(&now.hour).0, &[now]), &quiet([]))
+    };
+    let start = |hour| UtcHour(hour).start().unwrap();
+    // The hour that opened it. It was last seen 20 minutes after its start.
+    assert_eq!(seen(time(100, 20), so_far(25, heavy(100, WAIT, true))), AfterHour::Known);
+    assert_eq!(seen(time(100, 20), heavy(100, WAIT, true)), AfterHour::GoesOn, "it's over now");
+    assert_eq!(seen(start(101), heavy(100, WAIT, true)), AfterHour::Known);
+    // The next one.
+    assert_eq!(seen(start(101), so_far(5, heavy(101, WAIT, false))), AfterHour::GoesOn);
+    assert_eq!(seen(time(101, 5), so_far(10, heavy(101, WAIT, false))), AfterHour::Known);
+    assert_eq!(seen(time(101, 5), heavy(101, WAIT, false)), AfterHour::GoesOn);
+}
+
+#[test]
+fn only_the_end_of_the_hour_that_opened_it_gives_the_final_numbers() {
+    let opened = so_far(20, heavy(100, WAIT, true));
+    let final_work = |measure| HeavyWork { whole_seconds: 4_000, ..heavy(100, measure, true).work.remove(0) };
+    let ended = |change: fn(&mut RecordedHour)| {
+        let HeavyStatement { statement, text_rules, .. } = opened.clone();
+        let work = vec![final_work(WAIT), final_work(WorkMeasure::Elapsed)];
+        let mut read = RecordedHour { finished: vec![FinishedHour { statement, text_rules, work }], ..read(100, &[]) };
+        change(&mut read);
+        read
+    };
+    assert_eq!(whole_hour(&opened, &ended(|_| ())), [final_work(WAIT)], "it isn't about the run time");
+    assert!(whole_hour(&opened, &ended(|read| read.hour = UtcHour(101).start().unwrap())).is_empty());
+    assert!(whole_hour(&opened, &ended(|read| read.finished[0].statement = with_text("SELECT 2"))).is_empty());
+    assert!(whole_hour(&opened, &ended(|read| read.finished[0].text_rules.comparison += 1)).is_empty());
+    assert!(whole_hour(&heavy(100, WAIT, true), &ended(|_| ())).is_empty(), "it had all of the hour already");
 }

@@ -9,7 +9,7 @@ use culprit_model::{
     message,
     workload::{
         family::WorkExtent,
-        heavy::{HeavyStatement, HeavyWork},
+        heavy::{HeavyStatement, HeavyWork, ReadPart},
         share::WorkMeasure,
     },
 };
@@ -18,20 +18,51 @@ use culprit_protocol::{derived_diagnosis::explanation::IncidentExplanation, diag
 /// The first kind of work is the one with the largest share.
 pub fn title(opened: &HeavyStatement) -> Option<Message> {
     let work = opened.work.first()?;
-    Some(message!(
-        "check.work_share.incident.title",
-        share = MessageValue::Percent(work.ratio()),
-        of = of(work.measure)
-    ))
+    let (share, of) = (MessageValue::Percent(work.ratio()), of(work.measure));
+    Some(match &opened.so_far {
+        Some(part) => {
+            let minutes = MessageValue::Count(f64::from(part.seconds.div_ceil(60)));
+            message!("check.work_share.incident.title_so_far", share = share, of = of, minutes = minutes)
+        }
+        None => message!("check.work_share.incident.title", share = share, of = of),
+    })
 }
 
-/// What it had of each kind of work, whether that is normal for it, and when it was last like this.
+/// What it had of each kind of work, whether that is normal for it, and when it was last like this. If the hour wasn't
+/// over yet, also how much of it was read by then.
 pub fn details(opened: &HeavyStatement) -> Vec<Message> {
     let details =
         |work: &HeavyWork| [hour(opened, work), before(work)].into_iter().chain(work.last.as_ref().map(last_like_it));
-    let is_part = opened.work.iter().any(|work| work.extent == WorkExtent::AtLeast);
-    let part = is_part.then(|| message!("check.work_share.incident.part"));
-    opened.work.iter().flat_map(details).chain(part).collect()
+    let read = opened.so_far.iter().flat_map(read_so_far);
+    opened.work.iter().flat_map(details).chain(read).chain(lost_part(&opened.work)).collect()
+}
+
+fn read_so_far(part: &ReadPart) -> impl Iterator<Item = Message> + use<> {
+    let [from, until] = [&part.from, &part.until].map(|at| MessageValue::Timestamp(at.to_string()));
+    let so_far = message!("check.work_share.incident.so_far", from = from, until = until);
+    std::iter::once(so_far).chain(part.has_gaps().then(|| message!("check.work_share.incident.gaps")))
+}
+
+fn lost_part(work: &[HeavyWork]) -> Option<Message> {
+    let is_part = work.iter().any(|work| work.extent == WorkExtent::AtLeast);
+    is_part.then(|| message!("check.work_share.incident.part"))
+}
+
+/// What the hour that opened it was in the end. By then, its share can be too small for an incident.
+pub fn whole_hour(work: &[HeavyWork]) -> Vec<Message> {
+    let limit = HeavyHour::LIMIT.share;
+    let said = work.iter().flat_map(|work| {
+        let whole = message!(
+            "check.work_share.incident.finished",
+            share = MessageValue::Percent(work.ratio()),
+            of = of(work.measure),
+            own = seconds(work.own_seconds),
+            whole = seconds(work.whole_seconds)
+        );
+        let small = || message!("check.work_share.incident.finished_small", limit = MessageValue::Percent(limit));
+        std::iter::once(whole).chain((work.ratio() < limit).then(small))
+    });
+    said.chain(lost_part(work)).collect()
 }
 
 /// The last pause of an incident that came back, and the one that was over before it began.
@@ -92,14 +123,22 @@ pub fn explanation(opened: &HeavyStatement) -> IncidentExplanation {
 }
 
 fn hour(opened: &HeavyStatement, work: &HeavyWork) -> Message {
-    message!(
-        "check.work_share.incident.hour",
-        time = MessageValue::Timestamp(opened.hour.to_string()),
-        share = MessageValue::Percent(work.ratio()),
-        of = of(work.measure),
-        own = seconds(work.own_seconds),
-        whole = seconds(work.whole_seconds)
-    )
+    let time = MessageValue::Timestamp(opened.hour.to_string());
+    let (share, of) = (MessageValue::Percent(work.ratio()), of(work.measure));
+    let (own, whole) = (seconds(work.own_seconds), seconds(work.whole_seconds));
+    match opened.so_far {
+        Some(_) => message!(
+            "check.work_share.incident.hour_so_far",
+            time = time,
+            share = share,
+            of = of,
+            own = own,
+            whole = whole
+        ),
+        None => {
+            message!("check.work_share.incident.hour", time = time, share = share, of = of, own = own, whole = whole)
+        }
+    }
 }
 
 fn before(work: &HeavyWork) -> Message {

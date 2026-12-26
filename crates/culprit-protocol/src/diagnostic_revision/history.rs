@@ -10,7 +10,10 @@ use crate::{
     diagnostic_scope::DiagnosticSource,
     replication_pressure::{ReplicationMeasurement, ReplicationPressureTrigger},
 };
-use culprit_model::{UtcInstant, valid_digest, workload::family::StatementId};
+use culprit_model::{
+    UtcInstant, valid_digest,
+    workload::{family::StatementId, heavy::HeavyWork},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -25,6 +28,7 @@ pub enum TransitionViolation {
     LastSeen,
     Recovery,
     Recurrence,
+    WholeHour,
     SourceRead,
     Investigation,
 }
@@ -58,6 +62,11 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recurrence: Option<Recurrence>,
+    /// What a statement had of the hour that opened this, once that hour was over. Empty if it was over from the start, or
+    /// if nobody has read its end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<HeavyWork>>", optional)]
+    pub whole_hour: Vec<HeavyWork>,
     /// The follow-up that read the statements of the poll by their names. It can have them without a row, because the
     /// sessions were gone by then.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,6 +158,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             latest: evidence,
             recovery: None,
             recurrence: None,
+            whole_hour: Vec::new(),
             statements: None,
             earlier_texts: None,
             can_be_named_later: false,
@@ -404,6 +414,10 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         }
         let seen_again = self.latest != next.latest;
         let came_back = self.quiet_hours().is_some() && next.lifecycle == DiagnosticLifecycle::Active;
+        // The end of an hour can be read again, but nobody can take it back.
+        if next.whole_hour.is_empty() && !self.whole_hour.is_empty() {
+            return Err(TransitionViolation::WholeHour);
+        }
         let recurrence_follows = match (&self.recurrence, &next.recurrence) {
             _ if came_back => self.came_back_as(next),
             (Some(Recurrence::Wait(before)), Some(Recurrence::Wait(after))) => before.may_become(after, seen_again),
@@ -502,6 +516,7 @@ mod tests {
             latest: evidence.clone(),
             recovery: None,
             recurrence: None,
+            whole_hour: Vec::new(),
             statements: None,
             earlier_texts: None,
             can_be_named_later: false,

@@ -1,6 +1,6 @@
 use super::{HeavyStatementEvidence, MOST_ROWS, can_change_incidents};
 use crate::telemetry::{
-    CollectionDescription, DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalRow,
+    CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticOriginalRow,
     DiagnosticRecoveryProof, DiagnosticReport, ExportedRecord, OriginalEvidence, SourceObservation, TelemetryRecord,
     read_context,
 };
@@ -21,7 +21,7 @@ use culprit_model::{
     workload::{
         RuntimePopulationMembership,
         family::{StatementId, WorkExtent},
-        heavy::{HeavyStatement, HeavyWork, RecordedHour},
+        heavy::{FinishedHour, HeavyStatement, HeavyWork, ReadPart, RecordedHour},
         share::WorkMeasure,
     },
 };
@@ -42,6 +42,11 @@ fn hour_of_day(number: i64) -> UtcHour {
     UtcHour(UtcHour::containing(&UtcInstant::parse("2020-01-01T00:00:00Z").unwrap()).0 + number)
 }
 
+fn minute(number: i64, minute: i64) -> UtcInstant {
+    let start = hour_of_day(number).start().unwrap().datetime();
+    UtcInstant::parse(&(start + chrono::TimeDelta::minutes(minute)).to_rfc3339()).unwrap()
+}
+
 fn query(id: &str, hash: &str) -> NativeQueryIdentity {
     let qualifiers = [
         ("context_settings_id".into(), "5".into()),
@@ -57,6 +62,7 @@ fn heavy(number: i64, hash: &str, queries: &[&str], is_unusual: bool) -> HeavySt
         statement: StatementId::HashOnly { hash: hash.into(), schema: None },
         text_rules: TEXT_RULES,
         hour: hour_of_day(number).start().unwrap(),
+        so_far: None,
         queries: queries.iter().map(|id| query(id, hash)).collect(),
         work: vec![HeavyWork {
             measure: WorkMeasure::Elapsed,
@@ -90,6 +96,17 @@ fn captured_from(
     rows: &[(NativeQueryIdentity, f64)],
     heavy: Vec<HeavyStatement>,
 ) -> Captured {
+    captured_part(query_ids, number, (0, 60), rows, heavy)
+}
+
+/// From one minute of the hour to another.
+fn captured_part(
+    query_ids: QueryIdGeneration,
+    number: i64,
+    (from, until): (i64, i64),
+    rows: &[(NativeQueryIdentity, f64)],
+    heavy: Vec<HeavyStatement>,
+) -> Captured {
     let mut owner = read_context();
     let CollectionTarget::Database(database) = &mut owner.target else { panic!("a database") };
     database.incarnation = (query_ids == QueryIdGeneration::InTarget).then(|| "shop-incarnation".into());
@@ -104,8 +121,8 @@ fn captured_from(
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             interval: TelemetryInterval {
                 native_id: number.to_string(),
-                from: at(number).to_string(),
-                until: at(number + 1).to_string(),
+                from: minute(number, from).to_string(),
+                until: minute(number, until).to_string(),
             },
             recording: culprit_protocol::IntervalRecording::Throughout,
             query_ids,
@@ -123,12 +140,12 @@ fn captured_from(
             native_properties: Default::default(),
         }),
     };
-    let sequence = (number + 1).to_string();
+    let sequence = (number * 60 + until).to_string();
     let revision = Some(CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence });
-    let capture = CaptureIdentity { observation_id: format!("hour-{number}"), revision };
+    let capture = CaptureIdentity { observation_id: format!("hour-{number}-{until}"), revision };
     let input = DiagnosticCaptureRef {
         capture: capture.clone(),
-        manifest_sha256: Digest::sha256(&number.to_le_bytes()).into_string(),
+        manifest_sha256: Digest::sha256(format!("{number} {until}").as_bytes()).into_string(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
     let roster = culprit_portable_roster::builtin_roster();
@@ -163,7 +180,8 @@ fn captured_from(
         (reference, record)
     });
     let rows = rows.collect();
-    let recorded = RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour: at(number), heavy };
+    let recorded =
+        RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour: at(number), heavy, finished: vec![] };
     Captured { source, input, rows, recorded }
 }
 
@@ -201,6 +219,7 @@ fn quiet_in(hours: Vec<i64>, last: UtcHour) -> Ledger {
         entries: [(whole.clone(), LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
         left_out: BTreeMap::new(),
         partly_listed: Default::default(),
+        large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     };
@@ -232,7 +251,7 @@ fn the_hour_opens_one_incident_with_the_rows_of_the_statement() {
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Recorded);
     let evidence = hour.evidence().unwrap();
     assert!(evidence.starts_episode(episode).unwrap() && evidence.matches_episode(episode));
-    assert!(episode.was_seen_in_hour_of(&hour.source));
+    assert!(episode.was_last_seen_in(&hour.source));
 }
 
 #[test]
@@ -265,7 +284,7 @@ fn the_same_incident_goes_on_and_ends_after_three_quiet_hours() {
     assert_eq!(ended.checkpoint.episodes, std::slice::from_ref(&revision.episode), "it can still come back");
     assert!(last.evidence().unwrap().confirms_recovery(&revision.episode, proof));
     assert!(!quiet(3).evidence().unwrap().confirms_recovery(&revision.episode, proof), "another hour");
-    assert!(!revision.episode.was_seen_in_hour_of(&last.source));
+    assert!(!revision.episode.was_last_seen_in(&last.source));
 }
 
 #[test]
@@ -518,4 +537,103 @@ fn only_the_costliest_rows_are_named() {
     let named = &hour.evidence().unwrap().rows[0];
     let costliest: Vec<_> = hour.rows.iter().rev().take(MOST_ROWS).map(|(reference, _)| reference.clone()).collect();
     assert_eq!(*named, costliest);
+}
+
+/// The statement of the orders is large in this part of the hour, which began with the hour.
+fn running(number: i64, until: i64, is_unusual: bool) -> Captured {
+    let seconds = until as u32 * 60;
+    let so_far = Some(ReadPart { from: minute(number, 0), until: minute(number, until), seconds });
+    let heavy = HeavyStatement { so_far, ..heavy(number, ORDERS, &["4"], is_unusual) };
+    let rows = [(query("4", ORDERS), 60_000.0)];
+    captured_part(QueryIdGeneration::InTarget, number, (until - 5, until), &rows, vec![heavy])
+}
+
+/// The last minutes of the hour, in which the statement of the orders didn't run. It had 600 of 3,000 seconds in the end.
+fn end_of(number: i64) -> Captured {
+    let rows = [(query("5", STOCK), 90_000.0)];
+    let mut hour = captured_part(QueryIdGeneration::InTarget, number, (55, 60), &rows, vec![]);
+    let HeavyStatement { statement, text_rules, work, .. } = heavy(number, ORDERS, &["4"], true);
+    let work = work.into_iter().map(|work| HeavyWork { whole_seconds: 3_000, ..work }).collect();
+    hour.recorded.finished = vec![FinishedHour { statement, text_rules, work }];
+    hour
+}
+
+#[test]
+fn an_incident_opens_while_its_hour_goes_on_and_gets_the_final_numbers_at_its_end() {
+    let first = running(0, 20, true).observe(None).unwrap();
+    let opened = &first.revisions[0].episode;
+    assert_eq!((&opened.first_seen_at, &opened.last_seen_at), (&minute(0, 20), &minute(0, 20)));
+    assert!(running(0, 20, true).evidence().unwrap().starts_episode(opened).unwrap());
+    assert!(!running(0, 25, true).evidence().unwrap().starts_episode(opened).unwrap());
+    // The next reads of this hour say nothing new.
+    let checkpoint = reopened(&first.checkpoint);
+    assert!(running(0, 25, true).observe(Some(&checkpoint)).is_none());
+
+    let end = end_of(0);
+    let last = end.observe(Some(&checkpoint)).unwrap();
+    let [revision] = last.revisions.as_slice() else { panic!("one incident") };
+    let episode = &revision.episode;
+    assert_eq!((&episode.id, &episode.first, &episode.signal), (&opened.id, &opened.first, &opened.signal));
+    assert_eq!((episode.lifecycle, &episode.last_seen_at), (DiagnosticLifecycle::Active, &minute(0, 20)));
+    assert_eq!((episode.whole_hour[0].own_seconds, episode.whole_hour[0].whole_seconds), (600, 3_000));
+    assert!(episode.is_valid() && revision.check_predecessor(Some(opened)).is_ok());
+    let evidence = end.evidence().unwrap();
+    assert!(evidence.confirms_whole_hour(episode) && !evidence.confirms_whole_hour(opened));
+    let mut other = episode.clone();
+    other.whole_hour[0].own_seconds = 601;
+    assert!(!evidence.confirms_whole_hour(&other));
+    assert!(!end_of(1).evidence().unwrap().confirms_whole_hour(episode));
+    // Read again, it changes nothing.
+    assert!(end_of(0).observe(Some(&last.checkpoint)).is_none());
+}
+
+#[test]
+fn an_incident_that_is_still_large_at_the_end_of_its_hour_was_seen_until_then() {
+    let first = running(0, 20, true).observe(None).unwrap();
+    let rows = [(query("4", ORDERS), 60_000.0)];
+    let heavy = heavy(0, ORDERS, &["4"], true);
+    let mut end = captured_part(QueryIdGeneration::InTarget, 0, (55, 60), &rows, vec![heavy.clone()]);
+    let HeavyStatement { statement, text_rules, work, .. } = heavy;
+    end.recorded.finished = vec![FinishedHour { statement, text_rules, work }];
+    let last = end.observe(Some(&first.checkpoint)).unwrap();
+    let [revision] = last.revisions.as_slice() else { panic!("one incident") };
+    assert_eq!((revision.episode.last_seen_at.clone(), revision.episode.whole_hour.len()), (minute(0, 60), 1));
+    assert!(
+        end.evidence().unwrap().matches_episode(&revision.episode) && revision.episode.was_last_seen_in(&end.source)
+    );
+    // In the next hour, the first read that shows it is the one that counts.
+    let next = running(1, 10, false).observe(Some(&last.checkpoint)).unwrap();
+    assert_eq!(next.revisions[0].episode.last_seen_at, minute(1, 10));
+    assert!(running(1, 15, false).observe(Some(&next.checkpoint)).is_none());
+}
+
+#[test]
+fn only_an_incident_of_a_running_hour_has_final_numbers() {
+    let whole = &opened().observe(None).unwrap().revisions[0].episode;
+    let running = &running(0, 20, true).observe(None).unwrap().revisions[0].episode;
+    let with_final = |episode: &DiagnosticEpisode| {
+        let mut changed = episode.clone();
+        changed.whole_hour = heavy(0, ORDERS, &["4"], true).work;
+        changed.is_valid()
+    };
+    assert!(with_final(running) && !with_final(whole));
+}
+
+/// The fifth hour was the last quiet one, but only a read in the sixth found that out. So the statement can come back in
+/// the sixth.
+#[test]
+fn the_pause_ends_with_the_last_quiet_hour_and_not_with_the_read_that_found_it() {
+    let first = opened().observe(None).unwrap();
+    let read = captured_part(QueryIdGeneration::InTarget, 5, (0, 10), &[(query("5", STOCK), 90_000.0)], vec![]);
+    let hours = (2..5).map(|hour| hour_of_day(hour).0).collect();
+    let ended = read.evidence().unwrap().observe(Some(&first.checkpoint), &quiet_in(hours, hour_of_day(5)), NOW);
+    let ended = ended.unwrap().unwrap();
+    let episode = &ended.revisions[0].episode;
+    let quiet = episode.quiet_hours().unwrap();
+    assert_eq!((quiet.from, quiet.until), (minute(2, 0), minute(5, 0)));
+    assert!(read.evidence().unwrap().confirms_recovery(episode, episode.recovery.as_ref().unwrap()));
+    let back = running(5, 30, true);
+    let back = back.evidence().unwrap().observe(Some(&ended.checkpoint), &quiet_in(vec![], hour_of_day(5)), NOW);
+    let [revision] = &back.unwrap().unwrap().revisions[..] else { panic!("one incident") };
+    assert_eq!((&revision.episode.id, revision.episode.came_back_at()), (&episode.id, Some(&minute(5, 0))));
 }

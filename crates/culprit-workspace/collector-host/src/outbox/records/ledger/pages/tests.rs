@@ -87,6 +87,7 @@ fn hour() -> HourPage {
         ]
         .into(),
         partly_listed: [key("shop", None, work(WorkMeasure::Calls)), LedgerKey::calls_of(statement())].into(),
+        large_so_far: [LedgerKey::calls_of(statement())].into(),
         matching_calls: [(statement(), [(Digest::sha256(b"one"), 9_391.0), (Digest::sha256(b"two"), 9_389.0)].into())]
             .into(),
         // Neither of the other two has a number here.

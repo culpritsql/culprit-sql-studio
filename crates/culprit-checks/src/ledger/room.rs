@@ -40,7 +40,8 @@ pub fn subjects(page: &HourPage) -> usize {
     page.entries.keys().map(|key| &key.subject).collect::<BTreeSet<_>>().len()
 }
 
-/// Keeps the subjects with the largest part of any measure and says how much the others had.
+/// Keeps the subjects with the largest part of any measure and says how much the others had. One that had a large part of
+/// the hour at some time comes first.
 pub fn thin(page: &mut HourPage, keep: usize) {
     let mut whole = BTreeMap::<LedgerMeasure, f64>::new();
     let alone = || page.entries.iter().filter(|(key, _)| key.by.is_none());
@@ -52,6 +53,9 @@ pub fn thin(page: &mut HourPage, keep: usize) {
         let part = if whole[&key.measure] > 0.0 { value.size() / whole[&key.measure] } else { 0.0 };
         let largest = parts.entry(&key.subject).or_default();
         *largest = largest.max(part);
+    }
+    for key in &page.large_so_far {
+        parts.insert(&key.subject, f64::INFINITY);
     }
     let mut ranked: Vec<_> = parts.into_iter().collect();
     ranked.sort_by(|(one, first), (other, second)| second.total_cmp(first).then_with(|| one.cmp(other)));
@@ -66,6 +70,7 @@ pub fn thin(page: &mut HourPage, keep: usize) {
     }
     let entries = &page.entries;
     page.partly_listed.retain(|key| entries.contains_key(key));
+    page.large_so_far.retain(|key| entries.contains_key(key));
     keep_counted_matches(page);
 }
 

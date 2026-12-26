@@ -7,6 +7,7 @@ fn work(measure: WorkMeasure, own_ms: f64, whole_ms: f64) -> HeavyWork {
         hours: 24,
         read: 20,
         in_incident: 0,
+        so_far: None,
         highest: 61_999.0,
         last: None,
     };
@@ -18,6 +19,7 @@ fn statement() -> HeavyStatement {
         statement: StatementId::HashOnly { hash: "0x01".into(), schema: None },
         text_rules: TextRules { redaction: 1, comparison: 1 },
         hour: UtcInstant::parse("2030-05-06T04:00:00Z").unwrap(),
+        so_far: None,
         queries: vec![NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() }],
         work: vec![work(WorkMeasure::Elapsed, 400_000.0, 800_999.0)],
     }
@@ -31,8 +33,15 @@ fn times_are_kept_in_whole_seconds() {
         (400, 800, 61, 20)
     );
     assert_eq!((work.ratio(), work.is_unusual), (0.5, true));
-    let usual =
-        EarlierHours { compared: HourCompared::Usual, hours: 24, read: 20, in_incident: 0, highest: 0.0, last: None };
+    let usual = EarlierHours {
+        compared: HourCompared::Usual,
+        hours: 24,
+        read: 20,
+        in_incident: 0,
+        so_far: None,
+        highest: 0.0,
+        last: None,
+    };
     assert!(!HeavyWork::new(WorkMeasure::Elapsed, 1_000.0, 1_000.0, WorkExtent::Exact, usual.clone()).is_unusual);
     let last = UtcInstant::parse("2030-04-29T04:00:00Z").ok();
     let planned = EarlierHours { compared: HourCompared::Scheduled, last: last.clone(), ..usual };
@@ -65,4 +74,19 @@ fn it_needs_a_query_and_at_least_one_kind_of_time() {
     let mut two = statement();
     two.work.push(work(WorkMeasure::Wait { class: WaitClass::Lock }, 360_000.0, 360_000.0));
     assert!(two.is_valid());
+}
+
+fn part(from: &str, until: &str, seconds: u32) -> ReadPart {
+    let at = |time: &str| UtcInstant::parse(&format!("2030-05-06T{time}:00Z")).unwrap();
+    ReadPart { from: at(from), until: at(until), seconds }
+}
+
+#[test]
+fn a_part_of_an_hour_lies_in_it_and_ends_before_it() {
+    let is_valid = |part| HeavyStatement { so_far: Some(part), ..statement() }.is_valid();
+    assert!(is_valid(part("04:00", "04:20", 1_200)) && is_valid(part("04:10", "04:59", 60)));
+    assert!(!is_valid(part("04:00", "05:00", 3_600)), "then the hour is over");
+    assert!(!is_valid(part("03:59", "04:20", 60)));
+    assert!(!is_valid(part("04:00", "04:20", 1_201)) && !is_valid(part("04:00", "04:20", 0)));
+    assert!(!part("04:00", "04:20", 1_200).has_gaps() && part("04:00", "04:20", 900).has_gaps());
 }

@@ -154,6 +154,13 @@ where
         self.record(next)
     }
 
+    /// This input says something new about an incident without having seen it again.
+    pub fn amend(&mut self, episode: &Episode, change: impl FnOnce(&mut Episode)) -> Result<()> {
+        let mut next = episode.clone();
+        change(&mut next);
+        self.record(next)
+    }
+
     fn observed(
         &self,
         before: Option<&Episode>,

@@ -91,14 +91,15 @@ impl HeavyHour {
     }
 
     /// Whether so much is normal for the statement. That can be said of every kind of work, also of one that never
-    /// opens an incident alone. `None` unless the whole hour was read, which is the last one of the ledger's window. If a
-    /// part of it is lost, only that it's far more is certain.
+    /// opens an incident alone. The hour is the last one of the ledger's window. If a part of it is lost or still to come,
+    /// only that it's far more is certain.
     pub fn compare(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Option<ComparedStatement> {
-        let Reading::Read { rest, .. } = last_hour(ledger, &own_key(statement, measure))? else { return None };
+        let Reading::Read { least, rest, .. } = last_hour(ledger, &own_key(statement, measure))? else { return None };
         let earlier = Past::of(self, ledger, &own_key(statement, measure), &whole_key(measure)).earlier()?;
-        if rest == Rest::ToCome || (rest == Rest::Lost && earlier.compared != HourCompared::Unusual) {
+        if rest != Rest::Nothing && earlier.compared != HourCompared::Unusual {
             return None;
         }
+        let earlier = EarlierHours { so_far: (rest == Rest::ToCome).then(|| least.size()), ..earlier };
         let can_open = incident_measures().any(|one| one == measure);
         let is_heavy = || matches!(self.weigh_last(ledger, statement, measure), Weight::Heavy(_));
         let is_incident = can_open && earlier.compared == HourCompared::Unusual && is_heavy();
@@ -114,41 +115,111 @@ impl HeavyHour {
             }
             HeavyHourState::Light | HeavyHourState::Unknown => None,
         });
-        let mut heavy: Vec<_> = heavy.collect();
-        heavy.sort_by(|one, other| other.ratio().total_cmp(&one.ratio()));
-        heavy
+        largest_first(heavy.collect())
     }
 
-    /// The first of the quiet hours that ended an incident with these kinds of work. The work that stays high for days is
+    /// What the statement had of the ledger's last hour in the end, of everything that it once had a large part of. The
+    /// hour is over.
+    pub(super) fn finished_work(self, ledger: &Ledger, statement: &StatementId) -> Vec<HeavyWork> {
+        let Some(hour) = ledger.window.iter().next_back() else { return Vec::new() };
+        let was_large = |&measure: &WorkMeasure| ledger.was_large_in(&own_key(statement, measure), hour);
+        let finished = incident_measures().filter(was_large).filter_map(|measure| {
+            let readings = [own_key(statement, measure), whole_key(measure)].map(|key| last_hour(ledger, &key));
+            let [Some(own), Some(whole)] = readings else { return None };
+            let is_all = own.is_whole() && whole.is_whole();
+            let extent = if is_all { WorkExtent::Exact } else { WorkExtent::AtLeast };
+            let earlier = Past::of(self, ledger, &own_key(statement, measure), &whole_key(measure)).earlier()?;
+            Some(HeavyWork::new(measure, own.proven()?, whole.proven()?, extent, earlier))
+        });
+        largest_first(finished.collect())
+    }
+
+    /// Whether it has a large part of an hour that goes on, of everything that was recorded in it so far.
+    pub(super) fn is_large_so_far(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> bool {
+        let readings = [own_key(statement, measure), whole_key(measure)].map(|key| last_hour(ledger, &key));
+        let [Some(Reading::Read { least: own, rest: Rest::ToCome, .. }), Some(whole)] = readings else { return false };
+        whole.proven().is_some_and(|whole| whole > 0.0 && own.size() >= self.share * whole)
+    }
+
+    /// The quiet hours that ended an incident with these kinds of work. The work that stays high for days is
     /// still the same incident, although it doesn't grow any more. An hour that nobody read says neither that it goes on
     /// nor that it is over. `hours` starts after the hour that opened it.
-    pub(super) fn over_since(
+    pub(super) fn quiet_after(
         self,
         ledger: &Ledger,
         statement: &StatementId,
         measures: impl Iterator<Item = WorkMeasure>,
         hours: Range<UtcHour>,
-    ) -> Option<UtcHour> {
+    ) -> Option<Range<UtcHour>> {
         let mut weights = BTreeMap::<UtcHour, Vec<Weight>>::new();
         for measure in measures {
-            let (own, whole) = (own_key(statement, measure), whole_key(measure));
-            let read = ledger.hours(&own).zip(ledger.hours(&whole));
+            let (own_key, whole_key) = (own_key(statement, measure), whole_key(measure));
+            let read = ledger.hours(&own_key).zip(ledger.hours(&whole_key));
             for ((hour, own), (_, whole)) in read.filter(|((hour, _), _)| hours.contains(hour)) {
-                weights.entry(hour).or_default().push(self.weigh(own, whole));
+                let was_large = ledger.was_large_in(&own_key, hour);
+                weights.entry(hour).or_default().push(self.weigh_closed(own, whole, was_large));
             }
         }
         let mut quiet = QuietHours::default();
-        weights.into_iter().find_map(|(hour, weights)| quiet.are_over(self, hour, &heaviest(weights)))
+        weights.into_iter().find_map(|(hour, weights)| quiet.enough(self, hour, &heaviest(weights)))
     }
 
     fn weigh_last(self, ledger: &Ledger, statement: &StatementId, measure: WorkMeasure) -> Weight {
         let (own, whole) = (last_hour(ledger, &own_key(statement, measure)), last_hour(ledger, &whole_key(measure)));
-        own.zip(whole).map_or(Weight::Unknown, |(own, whole)| self.weigh(own, whole))
+        let Some((own, whole)) = own.zip(whole) else { return Weight::Unknown };
+        match self.weigh(own, whole) {
+            Weight::Unknown => self.weigh_so_far(ledger, measure, own, whole),
+            known => known,
+        }
     }
 
-    /// Both numbers belong to the same hour. A share of a part of an hour can be very different, so nobody judges it as
-    /// long as the rest can come. If the rest is lost, what was recorded is enough to call the hour heavy, but never to
-    /// call it quiet.
+    /// An hour that goes on. What the statement has done can only grow, but its share can still fall. In the first
+    /// minutes of a busy hour, a little work is a large share. So it's a share of what an hour of the database usually
+    /// has, until this one has more. It's never light, because the rest is to come.
+    fn weigh_so_far(self, ledger: &Ledger, measure: WorkMeasure, own: Reading, whole: Reading) -> Weight {
+        let (Reading::Read { least, rest, .. }, Reading::Read { least: whole, most: at_most, rest: other_rest }) =
+            (own, whole)
+        else {
+            return Weight::Unknown;
+        };
+        let (own_ms, whole_ms) = (least.size(), whole.size());
+        let is_known = rest.max(other_rest) == Rest::ToCome && at_most <= whole_ms;
+        let is_heavy = |usual_ms: f64| own_ms >= self.least_ms && own_ms >= self.share * whole_ms.max(usual_ms);
+        if !is_known || !self.usual_hour(ledger, measure).is_some_and(is_heavy) {
+            return Weight::Unknown;
+        }
+        let is_lost = has_gap(ledger, LedgerMeasure::Work(measure)) || least.is_at_least() || whole.is_at_least();
+        let extent = if is_lost { WorkExtent::AtLeast } else { WorkExtent::Exact };
+        Weight::Heavy(HourOfWork { own_ms, whole_ms, extent })
+    }
+
+    /// The median of the hours before that were read as a whole. `None` if there are too few of them to say it.
+    fn usual_hour(self, ledger: &Ledger, measure: WorkMeasure) -> Option<f64> {
+        let key = whole_key(measure);
+        let before = ledger.hours(&key).rev().skip(1).take(self.compared_hours.into());
+        let mut read: Vec<_> = before.filter_map(|(_, reading)| Some(reading.exact()?.size())).collect();
+        if read.len() < usize::from(self.growth.earlier_hours) {
+            return None;
+        }
+        read.sort_by(f64::total_cmp);
+        Some(f64::midpoint(read[(read.len() - 1) / 2], read[read.len() / 2]))
+    }
+
+    /// An hour before the last one. If the statement had a large part of it at some time, an incident can have opened
+    /// then, whatever else ran later in that hour.
+    pub(super) fn weigh_closed(self, own: Reading, whole: Reading, was_large: bool) -> Weight {
+        match self.weigh(own, whole) {
+            Weight::Light | Weight::Unknown if was_large => {
+                let (own_ms, whole_ms) = (own.proven().unwrap_or(0.0), whole.proven().unwrap_or(0.0));
+                Weight::Heavy(HourOfWork { own_ms, whole_ms, extent: WorkExtent::AtLeast })
+            }
+            weight => weight,
+        }
+    }
+
+    /// Both numbers belong to the same hour. A share of a part of an hour can be very different, so this one doesn't
+    /// judge it as long as the rest can come. If the rest is lost, what was recorded is enough to call the hour heavy, but
+    /// never to call it quiet.
     pub(super) fn weigh(self, own: Reading, whole: Reading) -> Weight {
         let (Reading::Read { least, most, rest }, Reading::Read { least: whole, most: at_most, rest: other_rest }) =
             (own, whole)
@@ -167,6 +238,11 @@ impl HeavyHour {
             _ => Weight::Unknown,
         }
     }
+}
+
+fn largest_first(mut work: Vec<HeavyWork>) -> Vec<HeavyWork> {
+    work.sort_by(|one, other| other.ratio().total_cmp(&one.ratio()));
+    work
 }
 
 pub(super) enum Weight {
@@ -194,8 +270,8 @@ pub(super) struct QuietHours {
 }
 
 impl QuietHours {
-    /// The first quiet hour, once there were enough of them. The hours come one after the other.
-    pub fn are_over(&mut self, limit: HeavyHour, hour: UtcHour, weight: &Weight) -> Option<UtcHour> {
+    /// From the first quiet hour to the last one, once there were enough of them. The hours come one after the other.
+    pub fn enough(&mut self, limit: HeavyHour, hour: UtcHour, weight: &Weight) -> Option<Range<UtcHour>> {
         match weight {
             Weight::Heavy(_) => *self = Self::default(),
             Weight::Light => {
@@ -204,7 +280,7 @@ impl QuietHours {
             }
             Weight::Unknown => {}
         }
-        self.since.filter(|_| self.count >= limit.quiet_hours)
+        self.since.filter(|_| self.count >= limit.quiet_hours).map(|since| since..UtcHour(hour.0 + 1))
     }
 }
 
@@ -222,6 +298,13 @@ pub(super) fn whole_key(measure: WorkMeasure) -> LedgerKey {
 
 fn last_hour(ledger: &Ledger, key: &LedgerKey) -> Option<Reading> {
     ledger.hours(key).next_back().map(|(_, reading)| reading)
+}
+
+/// Whether somebody read the end of the ledger's last hour, but not everything before it, so that the rest won't come any
+/// more. Another source can have read the hour for something else.
+fn has_gap(ledger: &Ledger, measure: LedgerMeasure) -> bool {
+    let Some(last) = ledger.window.iter().next_back() else { return false };
+    ledger.covered(measure, last).any(|(_, covered)| covered.reaches_the_end() && !covered.is_whole())
 }
 
 #[cfg(test)]

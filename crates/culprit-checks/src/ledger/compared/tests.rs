@@ -2,7 +2,10 @@ use super::{super::ranked::tests::*, *};
 use culprit_model::{
     cause::CauseSubject,
     ledger::{Covered, LedgerMeasure, OlderHours},
-    workload::share::{HourCompared, WorkMeasure},
+    workload::{
+        family::WorkExtent,
+        share::{HourCompared, WorkMeasure},
+    },
 };
 
 const MINUTE: f64 = 60_000.0;
@@ -82,31 +85,84 @@ fn pages_of_another_history_or_source_say_nothing_about_it() {
     assert_eq!(other(|page| page.source = "polls".into()), (HourCompared::TooFewHours, 2, false));
 }
 
+/// Only this part of the hour.
+fn in_part(from: &str, until: &str, mut ranked: RankedStatements) -> RankedStatements {
+    let interval = |interval: &mut TelemetryInterval| (interval.from, interval.until) = (from.into(), until.into());
+    ranked.whole.iter_mut().for_each(|period| interval(&mut period.interval));
+    let members = ranked.statements.iter_mut().flat_map(|statement| &mut statement.members);
+    members.flat_map(|member| &mut member.periods).for_each(|period| interval(&mut period.interval));
+    ranked
+}
+
+/// What the comparison says about it, with the statements and the page as they are afterwards.
+fn compared_part(mut ranked: RankedStatements, saved: &[HourPage]) -> (ComparedHour, RankedStatements, HourPage) {
+    let mut page = page(&ranked).unwrap();
+    let said = compare(&mut ranked, &mut page, &earlier(saved)).unwrap();
+    assert!(ranked.is_valid() && page.is_valid());
+    (said, ranked, HourPage { input: culprit_model::Digest::sha256(format!("{:?}", page.covered).as_bytes()), ..page })
+}
+
+const HALF: &str = "2030-05-06T04:30:00Z";
+
 #[test]
-fn a_part_of_an_hour_is_compared_once_the_rest_was_read() {
-    let halves = |until: &str, from: &str| {
-        let half = |from: &str, until: &str, minutes: f64| {
-            let mut ranked = waited(minutes);
-            let interval = |interval: &mut TelemetryInterval| {
-                (interval.from, interval.until) = (from.into(), until.into());
-            };
-            ranked.whole.iter_mut().for_each(|period| interval(&mut period.interval));
-            let members = ranked.statements[0].members.iter_mut();
-            members.flat_map(|member| &mut member.periods).for_each(|period| interval(&mut period.interval));
-            ranked
-        };
-        (half(FROM, until, 5.0), half(from, UNTIL, 1.0))
-    };
-    let (first, mut second) = halves("2030-05-06T04:30:00Z", "2030-05-06T04:30:00Z");
+fn a_part_of_an_hour_says_only_what_is_unusual_already() {
     let three = vec![before(1), before(2), before(3)];
-    let mut early = first.clone();
-    compare(&mut early, &mut page(&first).unwrap(), &earlier(&three)).unwrap();
-    assert_eq!(early.compared, []);
-    let mut saved = three;
-    saved.push(HourPage { input: culprit_model::Digest::sha256(b"first half"), ..page(&first).unwrap() });
-    let mut late = page(&second).unwrap();
-    compare(&mut second, &mut late, &earlier(&saved)).unwrap();
-    assert_eq!(verdict(&second, WAIT), Some((HourCompared::Unusual, 3, true)), "six minutes in the whole hour");
+    let so_far = |ranked: &RankedStatements| {
+        let compared = ranked.compared.iter().find(|one| one.measure == WAIT)?;
+        Some((compared.earlier.so_far, compared.is_incident))
+    };
+    let (_, usual, _) = compared_part(in_part(FROM, HALF, waited(1.9)), &three);
+    assert_eq!(so_far(&usual), None, "the rest of the hour can still make it unusual");
+    let (_, early, first) = compared_part(in_part(FROM, HALF, waited(5.0)), &three);
+    assert_eq!(so_far(&early), Some((Some(5.0 * MINUTE), false)));
+    let (_, whole, _) = compared_part(in_part(HALF, UNTIL, waited(1.0)), &[three, vec![first]].concat());
+    assert_eq!(verdict(&whole, WAIT), Some((HourCompared::Unusual, 3, true)), "six minutes in the whole hour");
+    assert_eq!(so_far(&whole), Some((None, true)));
+}
+
+/// A job that ran for some minutes. Later in the hour it's gone, and others wait much more.
+#[test]
+fn an_hour_that_goes_on_names_the_statement_and_later_says_what_it_had_in_the_end() {
+    let three = vec![before(1), before(2), before(3)];
+    let (said, _, first) = compared_part(in_part(FROM, HALF, waited(6.0)), &three);
+    let [statement] = &said.heavy[..] else { panic!("one statement") };
+    let part = statement.so_far.as_ref().unwrap();
+    assert_eq!((part.from.as_str(), part.until.as_str(), part.seconds), (FROM, HALF, 1_800));
+    assert_eq!((statement.work[0].own_seconds, statement.work[0].is_unusual, said.finished.len()), (360, true, 0));
+    assert_eq!(first.large_so_far, [own_key(&statement.statement, WAIT)].into());
+
+    let others = |from, until, minutes| {
+        let mut ranked = in_part(from, until, waited(minutes));
+        ranked.statements[0].id = StatementId::HashOnly { hash: "0B".into(), schema: None };
+        ranked
+    };
+    const LATER: &str = "2030-05-06T04:50:00Z";
+    let (said, _, second) = compared_part(others(HALF, LATER, 5.0), &[three.clone(), vec![first.clone()]].concat());
+    assert!(said.finished.is_empty() && second.large_so_far.is_empty(), "the hour isn't over");
+    let mut read = first;
+    take(&mut read, second);
+    let (said, _, last) = compared_part(others(LATER, UNTIL, 25.0), &[three, vec![read]].concat());
+    let [finished] = &said.finished[..] else { panic!("{said:?}") };
+    assert_eq!((&finished.statement, finished.work.len()), (&statement.statement, 1));
+    let work = &finished.work[0];
+    assert_eq!(
+        (work.measure, work.own_seconds, work.whole_seconds, work.extent),
+        (WAIT, 360, 2_160, WorkExtent::Exact)
+    );
+    assert!(said.heavy.iter().all(|heavy| heavy.statement != statement.statement && heavy.so_far.is_none()));
+    assert!(last.large_so_far.is_empty(), "the hour was read as a whole");
+}
+
+#[test]
+fn an_hour_that_is_over_with_a_gap_is_no_running_one() {
+    let three = vec![before(1), before(2), before(3)];
+    let (_, _, first) = compared_part(in_part(FROM, "2030-05-06T04:10:00Z", waited(6.0)), &three);
+    let (said, _, last) = compared_part(in_part(HALF, UNTIL, waited(6.0)), &[three, vec![first]].concat());
+    let [statement] = &said.heavy[..] else { panic!("one statement") };
+    assert_eq!((&statement.so_far, statement.work[0].extent), (&None, WorkExtent::AtLeast));
+    assert_eq!(said.finished[0].work[0].extent, WorkExtent::AtLeast);
+    // Nobody will read it as a whole, so its page has to keep the mark.
+    assert_eq!(last.large_so_far, [own_key(&statement.statement, WAIT)].into());
 }
 
 #[test]
@@ -117,7 +173,15 @@ fn only_the_weeks_of_the_same_history_say_when_it_was_last_like_this() {
         let amounts = page.entries.keys().map(|key| (key.clone(), vec![(page.hour, 6.0 * MINUTE)])).collect();
         let statements = page.statements();
         let HourPage { scope, source, epoch, .. } = page;
-        let mut older = OlderHours { scope, source, epoch, amounts, read: Default::default(), statements };
+        let mut older = OlderHours {
+            scope,
+            source,
+            epoch,
+            amounts,
+            read: Default::default(),
+            large_so_far: Default::default(),
+            statements,
+        };
         change(&mut older);
         let saved = EarlierPages { older: vec![older], ..earlier(&three) };
         verdict(&compared_with(6.0, &saved), WAIT)
@@ -211,7 +275,7 @@ fn a_statement_with_a_large_part_of_the_hour_is_named_with_its_queries() {
     let heavy = |minutes| {
         let mut ranked = waited(minutes);
         let mut page = page(&ranked).unwrap();
-        compare(&mut ranked, &mut page, &earlier(&three)).unwrap()
+        compare(&mut ranked, &mut page, &earlier(&three)).unwrap().heavy
     };
     let [statement] = &heavy(6.0)[..] else { panic!("one statement") };
     let queries: Vec<_> = statement.queries.iter().map(|query| query.query_id.as_str()).collect();

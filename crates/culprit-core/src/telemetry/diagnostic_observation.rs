@@ -38,6 +38,8 @@ pub trait OriginalEvidence {
     /// Whether the report of the incident is what this capture says about it.
     fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool;
     fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool;
+    /// Whether this capture says that about the end of the hour that opened the incident.
+    fn confirms_whole_hour(&self, episode: &DiagnosticEpisode) -> bool;
 }
 
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;

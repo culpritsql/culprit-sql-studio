@@ -95,11 +95,127 @@ fn without_three_earlier_hours_nobody_knows_what_is_normal() {
     assert!(opened(judge(with(75), 99)));
 }
 
+/// Three hours of so many minutes each, in which the statement needed half a minute. Then the first `seconds` of this one.
+fn running(usual: f64, seconds: u16, own: f64, whole: f64) -> HeavyHourState {
+    let last = HourPage { covered: part(0, seconds), ..work(99, own, whole) };
+    judge(vec![work(96, 0.5, usual), work(97, 0.5, usual), work(98, 0.5, usual), last], 99)
+}
+
+/// On a quiet database, a job is seen while it still runs. In the first minutes of a busy hour, the same work is a large
+/// share too, but it won't be one in the end.
 #[test]
-fn a_part_of_an_hour_opens_nothing() {
-    let half = HourPage { covered: part(0, 1800), ..work(99, 60.0, 60.0) };
-    assert_eq!(after_quiet_hours(half), HeavyHourState::Unknown);
-    assert_eq!(judge(vec![work(98, 1.0, 1.0)], 99), HeavyHourState::Unknown);
+fn a_running_hour_needs_a_quarter_of_what_an_hour_usually_has() {
+    let expected = HourOfWork { own_ms: 6.0 * MINUTE, whole_ms: 16.0 * MINUTE, extent: WorkExtent::Exact };
+    let quiet = running(20.0, 300, 6.0, 16.0);
+    assert_eq!(compared(quiet.clone()), (expected, HourCompared::Unusual, 3));
+    assert!(opened(quiet));
+    assert_eq!(running(120.0, 300, 6.0, 16.0), HeavyHourState::Unknown);
+    assert!(opened(running(120.0, 1_500, 30.0, 80.0)));
+}
+
+#[test]
+fn a_running_hour_opens_at_each_limit_and_not_below_it() {
+    assert!(opened(running(24.0, 600, 6.0, 10.0)) && !opened(running(24.1, 600, 6.0, 10.0)), "of a usual hour");
+    assert!(opened(running(10.0, 600, 6.0, 24.0)) && !opened(running(10.0, 600, 6.0, 24.1)), "of this one so far");
+    assert!(!opened(running(10.0, 600, 5.9, 10.0)), "six minutes");
+    let state = |highest| {
+        let last = HourPage { covered: part(0, 600), ..work(99, 9.0, 9.0) };
+        judge(vec![work(96, highest, 9.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), last], 99)
+    };
+    assert!(opened(state(4.5)) && !opened(state(4.6)), "twice as much as before");
+}
+
+#[test]
+fn a_running_hour_is_never_quiet_and_needs_three_whole_hours_before_it() {
+    assert_eq!(running(10.0, 3_300, 0.0, 10.0), HeavyHourState::Unknown);
+    let last = HourPage { covered: part(0, 600), ..work(99, 60.0, 60.0) };
+    let after = |hours: Vec<HourPage>| judge([hours, vec![last.clone()]].concat(), 99);
+    let two = vec![work(97, 1.0, 9.0), work(98, 1.0, 9.0)];
+    assert_eq!(after(two.clone()), HeavyHourState::Unknown);
+    let of_half = |hour| HourPage { covered: part(0, 1_800), ..work(hour, 1.0, 9.0) };
+    assert_eq!(after([vec![of_half(96)], two.clone()].concat()), HeavyHourState::Unknown);
+    assert!(opened(after([vec![work(96, 1.0, 9.0)], two].concat())));
+}
+
+#[test]
+fn a_usual_hour_is_the_one_in_the_middle() {
+    let of = |totals: &[f64]| {
+        let hours = (99 - totals.len() as i64..).zip(totals).map(|(hour, &total)| work(hour, 0.0, total));
+        let pages = hours.chain([work(99, 1.0, 1.0)]).collect();
+        HeavyHour::LIMIT.usual_hour(&open(pages, HeavyHour::LIMIT.window(UtcHour(99))), WAIT).map(|ms| ms / MINUTE)
+    };
+    assert_eq!(of(&[10.0, 20.0]), None);
+    assert_eq!(of(&[1_000.0, 10.0, 20.0]), Some(20.0));
+    assert_eq!(of(&[1_000.0, 40.0, 10.0, 20.0]), Some(30.0));
+}
+
+/// Nobody read some minutes of it, but its end was read. So nothing more will come.
+#[test]
+fn an_hour_with_a_gap_says_at_least_so_much_once_it_is_over() {
+    let extent = |until| {
+        let mut covered = part(0, 600);
+        covered.add(&part(1_200, until));
+        let last = HourPage { covered, ..work(99, 30.0, 60.0) };
+        let state = judge(vec![work(96, 1.0, 9.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), last], 99);
+        compared(state).0.extent
+    };
+    assert_eq!((extent(3_000), extent(3_600)), (WorkExtent::Exact, WorkExtent::AtLeast));
+}
+
+/// The history of the limits has pages of its own for the same hour. That it was read up to the end says nothing about the
+/// statements.
+#[test]
+fn what_another_source_read_of_the_hour_does_not_end_it() {
+    let mut covered = part(0, 600);
+    covered.add(&part(1_200, 3_600));
+    let limits = HourPage {
+        source: "limits".into(),
+        text_rules: None,
+        measured: [LedgerMeasure::SecondsRead].into(),
+        ..at(99, page(1, covered, &[]))
+    };
+    let last = HourPage { covered: part(0, 600), ..work(99, 30.0, 60.0) };
+    let state = judge(vec![work(96, 1.0, 9.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), last, limits], 99);
+    assert_eq!(compared(state).0.extent, WorkExtent::Exact);
+}
+
+/// The share can only fall below the limit if the hour gets more than a usual one and more than four times the work of the
+/// statement. Then the incident stays, and the hour still counts as one of its hours.
+#[test]
+fn how_often_a_share_falls_below_the_limit_after_it_opened_an_incident() {
+    let (usual, mut below) = (40.0, vec![]);
+    let mut opened_early = 0;
+    for own in [6.0, 9.0, 10.0, 15.0, 20.0] {
+        for whole in [20.0, 40.0, 60.0, 80.0, 100.0] {
+            if !opened(running(usual, 900, own, own)) {
+                assert!(own < usual / 4.0, "{own}");
+                continue;
+            }
+            opened_early += 1;
+            let last =
+                judge(vec![work(96, 0.5, usual), work(97, 0.5, usual), work(98, 0.5, usual), work(99, own, whole)], 99);
+            if !opened(last) {
+                assert!(whole > usual && whole > 4.0 * own, "{own} of {whole}");
+                below.push((own, whole));
+            }
+        }
+    }
+    assert_eq!((opened_early, below.len()), (15, 6));
+}
+
+#[test]
+fn an_hour_that_opened_an_incident_while_it_ran_is_not_a_quiet_one() {
+    let quiet = |hour| work(hour, 1.0, 100.0);
+    let marked = |hour| HourPage { large_so_far: [own_key(&id(), WAIT)].into(), ..work(hour, 10.0, 100.0) };
+    assert_eq!(over(vec![quiet(100), quiet(101), quiet(102)], 100..=102), Some(UtcHour(100)));
+    assert_eq!(over(vec![quiet(100), quiet(101), marked(102)], 100..=102), None);
+    // It doesn't make the next hours normal either.
+    let after = |hour: HourPage| {
+        let last = work(99, 15.0, 60.0);
+        compared(judge(vec![work(94, 1.0, 9.0), work(95, 1.0, 9.0), work(96, 1.0, 9.0), hour, last], 99)).1
+    };
+    assert_eq!(after(work(97, 10.0, 100.0)), HourCompared::Usual);
+    assert_eq!(after(marked(97)), HourCompared::Unusual);
 }
 
 #[test]
@@ -133,13 +249,14 @@ fn of_an_hour_that_lost_a_part_only_far_more_than_before_is_certain() {
     assert_eq!(says(7.0, |_| ()), Some((HourCompared::Usual, false)));
     assert_eq!(says(30.0, |page| page.skipped = true), Some((HourCompared::Unusual, true)));
     assert_eq!(says(7.0, |page| page.skipped = true), None);
-    assert_eq!(says(30.0, |page| page.covered = part(0, 1800)), None);
+    assert_eq!(says(30.0, |page| page.covered = part(0, 1800)), Some((HourCompared::Unusual, true)));
+    assert_eq!(says(7.0, |page| page.covered = part(0, 1800)), None);
 }
 
 fn over(pages: Vec<HourPage>, hours: std::ops::RangeInclusive<i64>) -> Option<UtcHour> {
     let window = HoursBefore { before: UtcHour(hours.end() + 1), hours: (hours.end() - hours.start() + 1) as u16 };
     let counted = UtcHour(*hours.start())..window.before;
-    HeavyHour::LIMIT.over_since(&open(pages, window), &id(), std::iter::once(WAIT), counted)
+    HeavyHour::LIMIT.quiet_after(&open(pages, window), &id(), std::iter::once(WAIT), counted).map(|quiet| quiet.start)
 }
 
 #[test]
@@ -154,7 +271,7 @@ fn three_quiet_hours_end_it() {
     // Only the given hours count, whatever else the ledger has.
     let window = HoursBefore { before: UtcHour(106), hours: 6 };
     let ledger = open([interrupted, vec![quiet(105)]].concat(), window);
-    let over = |hours| HeavyHour::LIMIT.over_since(&ledger, &id(), std::iter::once(WAIT), hours);
+    let over = |hours| HeavyHour::LIMIT.quiet_after(&ledger, &id(), std::iter::once(WAIT), hours);
     assert_eq!(over(UtcHour(104)..UtcHour(106)), None);
 }
 
@@ -268,14 +385,14 @@ fn an_incident_with_two_kinds_of_work_ends_when_both_are_quiet() {
     let ended = |elapsed: [f64; 3]| {
         let pages: Vec<_> = (100..).zip(elapsed).map(|(hour, elapsed)| both(hour, 1.0, elapsed)).collect();
         let window = HoursBefore { before: UtcHour(103), hours: 3 };
-        HeavyHour::LIMIT.over_since(
+        HeavyHour::LIMIT.quiet_after(
             &open(pages, window),
             &id(),
             [WAIT, WorkMeasure::Elapsed].into_iter(),
             UtcHour(100)..UtcHour(103),
         )
     };
-    assert_eq!(ended([1.0, 1.0, 1.0]), Some(UtcHour(100)));
+    assert_eq!(ended([1.0, 1.0, 1.0]), Some(UtcHour(100)..UtcHour(103)));
     assert_eq!(ended([1.0, 30.0, 1.0]), None);
 }
 

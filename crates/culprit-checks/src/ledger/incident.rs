@@ -2,9 +2,11 @@
 use super::{DAYS_WITH_HOURS, HeavyHour, HoursBefore, Ledger, first_open_hour};
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
+    UtcInstant,
     ledger::UtcHour,
-    workload::heavy::{HeavyStatement, HeavyWork},
+    workload::heavy::{HeavyStatement, HeavyWork, RecordedHour},
 };
+use std::ops::Range;
 
 /// An old hour can be read later than the ones after it. So many of them can show that it's over already.
 const HOURS_AFTER: u16 = 24;
@@ -31,16 +33,28 @@ pub fn opening(heavy: &HeavyStatement, ledger: &Ledger) -> Option<HeavyStatement
     let hour = UtcHour::containing(&heavy.hour);
     let later = UtcHour(hour.0 + 1)..UtcHour(hour.0 + 1 + i64::from(HOURS_AFTER));
     let measures = work.iter().map(|work| work.measure);
-    let is_over = HeavyHour::LIMIT.over_since(ledger, &heavy.statement, measures, later).is_some();
+    let is_over = HeavyHour::LIMIT.quiet_after(ledger, &heavy.statement, measures, later).is_some();
     (!is_over).then(|| HeavyStatement { work, ..heavy.clone() })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An incident that isn't over.
+#[derive(Clone, Copy)]
+pub struct OpenIncident<'a> {
+    pub opened: &'a HeavyStatement,
+    /// The hour in which it opened, or in which it last came back: a pause before that can't end it again.
+    pub since: &'a UtcInstant,
+    /// How far the statement was read when it last needed that much.
+    pub last_seen_at: &'a UtcInstant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AfterHour {
     GoesOn,
-    /// This is the first of the quiet hours.
+    /// It goes on, and an earlier read of this hour has said so already.
+    Known,
+    /// It ended with these hours.
     Over {
-        since: UtcHour,
+        quiet: Range<UtcHour>,
     },
     /// Its ID was made with other rules, so nobody can tell any more which statement it is.
     Lost,
@@ -48,28 +62,38 @@ pub enum AfterHour {
     Undecided,
 }
 
-/// `heavy` are the statements with a large part of this hour. The hour itself is already in the ledger. `started` is the
-/// hour in which the incident opened, or in which it last came back: a pause before that can't end it again.
-pub fn after_hour(
-    opened: &HeavyStatement,
-    started: UtcHour,
-    hour: UtcHour,
-    heavy: &[HeavyStatement],
-    ledger: &Ledger,
-) -> AfterHour {
+/// `read` is an hour, or the part of it that was read so far. It's already in the ledger.
+pub fn after_hour(incident: OpenIncident<'_>, read: &RecordedHour, ledger: &Ledger) -> AfterHour {
+    let OpenIncident { opened, since, last_seen_at } = incident;
     if opened.text_rules != TEXT_RULES {
         return AfterHour::Lost;
     }
-    if hour <= started {
+    let (since, hour) = (UtcHour::containing(since), UtcHour::containing(&read.hour));
+    if hour < since {
         return AfterHour::Undecided;
     }
-    if heavy.iter().any(|now| is_same_work(opened, now)) {
-        return AfterHour::GoesOn;
+    if let Some(now) = read.heavy.iter().find(|now| is_same_work(opened, now)) {
+        let is_known = match now.so_far {
+            Some(_) => *last_seen_at > read.hour,
+            None => hour == since && UtcHour::containing(last_seen_at) > hour,
+        };
+        return if is_known { AfterHour::Known } else { AfterHour::GoesOn };
     }
     let measures = opened.work.iter().map(|work| work.measure);
-    let since_then = UtcHour(started.0 + 1)..UtcHour(hour.0 + 1);
-    let over = HeavyHour::LIMIT.over_since(ledger, &opened.statement, measures, since_then);
-    over.map_or(AfterHour::Undecided, |since| AfterHour::Over { since })
+    let since_then = UtcHour(since.0 + 1)..UtcHour(hour.0 + 1);
+    let quiet = HeavyHour::LIMIT.quiet_after(ledger, &opened.statement, measures, since_then);
+    quiet.map_or(AfterHour::Undecided, |quiet| AfterHour::Over { quiet })
+}
+
+/// What the hour that opened an incident was in the end, if it wasn't over by then. Empty if this read isn't the end of
+/// that hour. The share can be below the limit by now, but the incident stays: the statement still did far more than usual.
+pub fn whole_hour(opened: &HeavyStatement, read: &RecordedHour) -> Vec<HeavyWork> {
+    let is_it = opened.hour == read.hour && opened.so_far.is_some();
+    let mut finished = read.finished.iter().filter(|_| is_it);
+    let of_statement =
+        finished.find(|other| other.statement == opened.statement && other.text_rules == opened.text_rules);
+    let work = of_statement.into_iter().flat_map(|finished| &finished.work);
+    work.filter(|work| is_measured(opened, work)).cloned().collect()
 }
 
 /// Whether an incident that is over goes on with this hour. `quiet_since` is the first of the hours that ended it, and
@@ -87,8 +111,11 @@ pub fn is_normal_by_now(started: UtcHour, now: UtcHour) -> bool {
 
 /// The same statement with at least one kind of work that the incident is about.
 fn is_same_work(opened: &HeavyStatement, now: &HeavyStatement) -> bool {
-    let is_measured = |work: &HeavyWork| opened.work.iter().any(|other| other.measure == work.measure);
-    opened.statement == now.statement && now.work.iter().any(is_measured)
+    opened.statement == now.statement && now.work.iter().any(|work| is_measured(opened, work))
+}
+
+fn is_measured(opened: &HeavyStatement, work: &HeavyWork) -> bool {
+    opened.work.iter().any(|other| other.measure == work.measure)
 }
 
 #[cfg(test)]

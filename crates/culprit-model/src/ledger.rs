@@ -6,7 +6,7 @@ use crate::{
     t,
     workload::{
         family::{FollowedAs, StatementId, WorkExtent},
-        heavy::RecordedHour,
+        heavy::{ReadPart, RecordedHour},
         share::WorkMeasure,
     },
 };
@@ -29,7 +29,12 @@ impl UtcHour {
 
     /// `None` outside the years that can be written as a time.
     pub fn start(self) -> Option<UtcInstant> {
-        let seconds = self.0.checked_mul(3600)?;
+        self.second(0)
+    }
+
+    /// A time in this hour, or its end.
+    fn second(self, second: u16) -> Option<UtcInstant> {
+        let seconds = self.0.checked_mul(3600)?.checked_add(second.into())?;
         UtcInstant::from_datetime(chrono::DateTime::from_timestamp(seconds, 0)?).ok()
     }
 
@@ -131,6 +136,18 @@ impl Covered {
 
     pub fn is_whole(&self) -> bool {
         self.0 == [(0, Self::HOUR)]
+    }
+
+    /// `None` if it's the whole hour, or nothing of it.
+    pub fn part_of(&self, hour: UtcHour) -> Option<ReadPart> {
+        let ((from, _), (_, until)) = self.0.first().zip(self.0.last()).filter(|_| !self.is_whole())?;
+        let seconds = self.0.iter().map(|(from, until)| u32::from(until - from)).sum();
+        Some(ReadPart { from: hour.second(*from)?, until: hour.second(*until)?, seconds })
+    }
+
+    /// The last second was read. A part before that can still be missing.
+    pub fn reaches_the_end(&self) -> bool {
+        self.0.last().is_some_and(|&(_, until)| until == Self::HOUR)
     }
 
     pub fn contains(&self, other: &Self) -> bool {
@@ -337,6 +354,8 @@ pub struct HourPage {
     pub left_out: BTreeMap<LedgerMeasure, LeftOut>,
     /// Sums whose subject isn't in every part of the hour. A part without it can have left it out.
     pub partly_listed: BTreeSet<LedgerKey>,
+    /// What had a large part of the hour at some time while it went on, even if it hadn't in the end.
+    pub large_so_far: BTreeSet<LedgerKey>,
     /// For a statement with several queries, the ones that ran as often as all the others together, and how often. A
     /// query is named by [`crate::NativeQueryIdentity::digest`].
     pub matching_calls: BTreeMap<StatementId, BTreeMap<Digest, f64>>,
@@ -389,7 +408,7 @@ impl HourPage {
 
     /// The source has read its last second. A part before that can still be missing.
     pub fn is_over(&self) -> bool {
-        self.covered.parts().last().is_some_and(|&(_, until)| until == Covered::HOUR)
+        self.covered.reaches_the_end()
     }
 
     /// Once the whole hour is covered, no later read brings what was skipped.
@@ -405,6 +424,9 @@ impl HourPage {
         let fits = |measure: &LedgerMeasure, value: &LedgerValue| {
             self.measured.contains(measure) && measure.combined() == value.combined() && value.is_valid()
         };
+        let is_sum = |key: &LedgerKey| {
+            key.by.is_none() && key.measure.combined() == Combined::Sum && self.entries.contains_key(key)
+        };
         [&self.scope, &self.source, &self.epoch].into_iter().all(|name| !name.is_empty())
             && !self.covered.parts().is_empty()
             && self.entries.iter().all(|(key, value)| {
@@ -415,12 +437,8 @@ impl HourPage {
                     })
             })
             && self.left_out.iter().all(|(measure, left)| left.is_valid() && fits(measure, &left.value))
-            && self.partly_listed.iter().all(|key| {
-                key.by.is_none()
-                    && key.measure.combined() == Combined::Sum
-                    && self.entries.contains_key(key)
-                    && self.left_out.contains_key(&key.measure)
-            })
+            && self.partly_listed.iter().all(|key| is_sum(key) && self.left_out.contains_key(&key.measure))
+            && self.large_so_far.iter().all(is_sum)
             && self.matching_calls.iter().all(|(id, queries)| {
                 let calls = self.entries.get(&LedgerKey::calls_of(id.clone())).map(|calls| calls.size());
                 !queries.is_empty() && queries.values().all(|&own| calls.is_some_and(|all| (0.0..=all).contains(&own)))
@@ -433,6 +451,8 @@ impl HourPage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnalyzedHour {
     pub page: HourPage,
+    /// The page of the next hour, if the original has the first minutes of it too.
+    pub next: Option<HourPage>,
     /// `None` if the original isn't a history of statements.
     pub recorded: Option<RecordedHour>,
 }
@@ -528,6 +548,8 @@ pub struct OlderHours {
     /// The hours that were read as a whole. In these, everything without an amount had nothing. Of a day whose hours are
     /// gone, only the amounts are known.
     pub read: BTreeMap<LedgerMeasure, BTreeSet<UtcHour>>,
+    /// The hours that a number had a large part of at some time while they went on. A day doesn't keep that.
+    pub large_so_far: BTreeMap<LedgerKey, BTreeSet<UtcHour>>,
     /// The statements that these hours named, and how the last of them followed each one.
     pub statements: BTreeMap<StatementId, FollowedAs>,
 }

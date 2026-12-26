@@ -191,6 +191,11 @@ impl OriginalEvidence for DiagnosticOriginalEvidence {
     fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
         self.recovery_proof(episode).as_ref() == Some(proof)
     }
+
+    /// One observation isn't about an hour.
+    fn confirms_whole_hour(&self, _: &DiagnosticEpisode) -> bool {
+        false
+    }
 }
 
 /// Reconcile original observation groups inside the existing bounded checkpoint. Repeated slots or native

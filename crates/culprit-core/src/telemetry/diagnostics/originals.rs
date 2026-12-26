@@ -377,6 +377,12 @@ impl CollectionDescription {
     pub(in crate::telemetry) fn recorded_hour(&self) -> Option<UtcHour> {
         hour_of(&self.query_history()?.interval)
     }
+
+    /// How far that hour was read.
+    pub(in crate::telemetry) fn recorded_until(&self) -> Option<UtcInstant> {
+        let end = UtcHour(self.recorded_hour()?.0 + 1).start()?;
+        Some(UtcInstant::parse(&self.query_history()?.interval.until).ok()?.min(end))
+    }
 }
 impl DiagnosticSignal {
     /// What opened the incident of a statement.

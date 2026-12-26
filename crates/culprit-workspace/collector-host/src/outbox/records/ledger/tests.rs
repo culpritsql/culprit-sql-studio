@@ -5,7 +5,7 @@ use crate::outbox::{
 };
 use culprit_model::{
     Digest, UtcInstant, WaitClass,
-    ledger::{BusiestHours, Combined, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue},
+    ledger::{BusiestHours, Combined, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut},
     workload::{
         family::{StatementId, WorkExtent},
         share::WorkMeasure,
@@ -44,6 +44,7 @@ fn page(scope: &str, hour: i64, entries: Vec<(LedgerKey, f64)>) -> HourPage {
         entries: entries.into_iter().map(|(key, amount)| (key.clone(), value(key.measure, amount))).collect(),
         left_out: BTreeMap::new(),
         partly_listed: Default::default(),
+        large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
@@ -68,7 +69,7 @@ fn day_of(page: &HourPage) -> DayPage {
             .filter(|(key, _)| key.has_busiest_hours())
             .map(|(key, value)| (key.clone(), busiest(value.size())))
             .collect(),
-        left_out: BTreeMap::new(),
+        left_out: page.left_out.clone(),
         followed: page.followed.clone(),
     }
 }
@@ -233,7 +234,8 @@ fn the_counted_size_is_that_of_everything_that_is_saved() {
 }
 
 /// Eleven days of hours and 24 more days, each with 32 statements that did every kind of work and also failed, and
-/// another statement in the list every hour.
+/// another statement in the list every hour. Others were left out in each hour, and parts of it left out the listed ones
+/// too.
 #[test]
 fn a_full_ledger_of_one_database_fits_its_room() {
     let root = tempfile::tempdir().unwrap();
@@ -255,7 +257,16 @@ fn a_full_ledger_of_one_database_fits_its_room() {
                 (LedgerKey { measure, ..elapsed(statement(at)) }, amount)
             })
         };
-        page("database-1", hour, (0..31).chain([1_000 + first]).flat_map(of).collect())
+        let mut page = page("database-1", hour, (0..31).chain([1_000 + first]).flat_map(of).collect());
+        let sums = page.entries.keys().filter(|key| key.measure.combined() == Combined::Sum);
+        page.partly_listed = sums.cloned().collect();
+        page.large_so_far = page.entries.keys().take(2).cloned().collect();
+        let of_first = page.entries.iter().take(measures.len());
+        let left_out = of_first.map(|(key, &value)| {
+            (key.measure, LeftOut { subjects: 5_000, value, highest: value.size(), unidentified: value })
+        });
+        page.left_out = left_out.collect();
+        page
     };
     journal
         .with_tx(|tx| {

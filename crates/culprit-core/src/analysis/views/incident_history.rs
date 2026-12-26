@@ -80,6 +80,7 @@ impl ReportedEpisode for DiagnosticEpisode {
         if let Some(task) = self.signal.task_point() {
             guidance.signal_reasons.extend(task.missing_right(self.issue.as_ref()));
         }
+        guidance.signal_reasons.extend(incident::whole_hour(&self.whole_hour));
         if let Some(Recurrence::Statement(returned)) = &self.recurrence {
             guidance.signal_reasons.extend(incident::came_back(returned));
         }

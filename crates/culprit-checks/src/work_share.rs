@@ -405,7 +405,8 @@ fn earlier_hours(share: &RecordedShare) -> Option<String> {
     };
     let left_out = (in_incident > 0).then(|| t!("check.work_share.summary.in_incident", n = in_incident));
     let last = earlier.last.as_ref().map(|last| last_like_it(last).render());
-    Some(std::iter::once(compared).chain(left_out).chain(last).collect::<Vec<_>>().join(" "))
+    let so_far = earlier.so_far.map(|own| t!("check.work_share.summary.so_far", own = amount(share.measure, own)));
+    Some(so_far.into_iter().chain([compared]).chain(left_out).chain(last).collect::<Vec<_>>().join(" "))
 }
 
 /// When it had about as much before the hours that it was compared with.

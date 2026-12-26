@@ -1,7 +1,7 @@
 //! What the hours before say about the main statements of an hour.
 use super::{
-    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, next_page_of, older::known, over_day::share_over_day,
-    page_of, take,
+    HeavyHour, HoursBefore, Ledger, OlderAmounts, ReadInterval, heavy_hour::own_key, next_page_of, older::known,
+    over_day::share_over_day, page_of, take,
 };
 use crate::{
     query_family::{
@@ -17,7 +17,7 @@ use culprit_model::{
     ledger::{EarlierPages, HourPage, LedgerKey, OlderHours, Reading, UtcHour},
     workload::{
         family::{FollowedAs, StatementFamily, StatementId},
-        heavy::HeavyStatement,
+        heavy::{FinishedHour, HeavyStatement, ReadPart},
         share::{CallPattern, ComparedStatement, FollowedStatement, RankedStatements},
     },
 };
@@ -87,13 +87,17 @@ pub(crate) fn of_window(intervals: &[RankedStatements]) -> Result<Ledger> {
     Ok(Ledger::of(pages.into_values(), hours.unwrap_or(HoursBefore { before: UtcHour(0), hours: 0 })))
 }
 
+/// What the ledger says about the statements of an interval and its hour.
+#[derive(Debug, Default, PartialEq)]
+pub struct ComparedHour {
+    /// The ones that needed a large part of the hour, or have done so by now if it isn't over.
+    pub heavy: Vec<HeavyStatement>,
+    /// If the hour is over with this interval: what the ones had in the end that needed a large part of it before.
+    pub finished: Vec<FinishedHour>,
+}
+
 /// `page` has the numbers of these statements. Afterwards both also say how each statement goes on from the hours before.
-/// The result has the statements that needed a large part of the hour.
-pub fn compare(
-    ranked: &mut RankedStatements,
-    page: &mut HourPage,
-    saved: &EarlierPages,
-) -> Result<Vec<HeavyStatement>> {
+pub fn compare(ranked: &mut RankedStatements, page: &mut HourPage, saved: &EarlierPages) -> Result<ComparedHour> {
     let limit = HeavyHour::LIMIT;
     let is_same = |scope: &str, source: &str| *scope == page.scope && *source == page.source;
     let mut pages: Vec<_> = saved.hours.iter().filter(|other| is_same(&other.scope, &other.source)).cloned().collect();
@@ -108,24 +112,36 @@ pub fn compare(
         FollowedAs::OneOfSeveral => None,
     });
     let goes_on: Vec<_> = goes_on.collect();
-    let subjects = goes_on.iter().map(|(_, id)| CauseSubject::Statement { id: id.clone() });
+    let hour = match pages.iter().position(|other| other.hour == page.hour) {
+        Some(at) => {
+            let mut hour = pages.swap_remove(at);
+            take(&mut hour, page.clone());
+            hour
+        }
+        None => page.clone(),
+    };
+    let (is_whole, is_over) = (hour.covered.is_whole(), hour.is_over());
+    let so_far = hour.covered.part_of(hour.hour).filter(|_| !is_over);
+    let was_large = hour.large_so_far.iter().filter(|_| is_over);
+    let was_large = was_large.filter_map(|key| hour.followed_key(key)?.subject.statement().cloned());
+    let was_large: BTreeSet<_> = was_large.collect();
+    pages.push(hour);
+    let subjects = goes_on.iter().map(|(_, id)| id).chain(&was_large);
+    let subjects = subjects.map(|id| CauseSubject::Statement { id: id.clone() });
     let subjects: BTreeSet<_> = subjects.chain([CauseSubject::Database]).collect();
     // A scope has one entry for each source and epoch.
     let older = older.first().map(|other| {
         let amounts = other.amounts.iter().filter(|(key, _)| subjects.contains(&key.subject));
         let amounts = amounts.map(|(key, amounts)| (key.clone(), amounts.clone())).collect();
-        OlderAmounts { amounts, read: other.read.clone() }
+        OlderAmounts { amounts, read: other.read.clone(), large_so_far: other.large_so_far.clone() }
     });
-    match pages.iter_mut().find(|other| other.hour == page.hour) {
-        Some(part) => {
-            take(part, page.clone());
-        }
-        None => pages.push(page.clone()),
-    }
     let ledger = Ledger::of(pages, limit.window(page.hour)).with_older(older.unwrap_or_default());
     let (mut compared, mut call_patterns, mut heavy) = (Vec::new(), Vec::new(), Vec::new());
     for (statement, id) in &goes_on {
-        let is_large = |measure| ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share);
+        let is_large = |measure| {
+            ranked.share(statement, measure).is_some_and(|share| share.ratio() >= limit.share)
+                || limit.is_large_so_far(&ledger, id, measure)
+        };
         for &measure in work_share::MEASURES.iter().filter(|&&measure| is_large(measure)) {
             let hours_before = limit.compare(&ledger, id, measure);
             compared.extend(hours_before.map(|one| ComparedStatement {
@@ -135,13 +151,26 @@ pub fn compare(
             }));
         }
         call_patterns.extend(call_pattern_of(&ledger, statement, id)?);
-        heavy.extend(heavy_statement(&ledger, statement, id, page.hour));
+        heavy.extend(heavy_statement(&ledger, statement, id, page.hour, so_far.clone()));
+    }
+    let finished = was_large.into_iter().map(|id| FinishedHour {
+        work: limit.finished_work(&ledger, &id),
+        statement: id,
+        text_rules: TEXT_RULES,
+    });
+    let finished = finished.filter(FinishedHour::is_valid).collect();
+    if !is_whole {
+        for (statement, id) in &goes_on {
+            let large = heavy.iter().filter(|heavy| heavy.statement == *id).flat_map(|heavy| &heavy.work);
+            let large = large.map(|work| own_key(&statement.id, work.measure));
+            page.large_so_far.extend(large.filter(|key| page.entries.contains_key(key)));
+        }
     }
     (ranked.compared, ranked.call_patterns) = (compared, call_patterns);
     let followed = ranked.statements.iter().map(|StatementFamily { id, .. }| (id.clone(), page.followed_as(id)));
     let followed = followed.filter(|(id, followed)| !followed.is(id));
     ranked.followed = followed.map(|(statement, followed)| FollowedStatement { statement, followed }).collect();
-    Ok(heavy)
+    Ok(ComparedHour { heavy, finished })
 }
 
 fn known_before(hours: &[HourPage], older: &[&OlderHours]) -> KnownStatements {
@@ -157,11 +186,13 @@ fn heavy_statement(
     statement: &StatementFamily,
     goes_on_as: &StatementId,
     hour: UtcHour,
+    so_far: Option<ReadPart>,
 ) -> Option<HeavyStatement> {
     let heavy = HeavyStatement {
         statement: goes_on_as.clone(),
         text_rules: TEXT_RULES,
         hour: hour.start()?,
+        so_far,
         queries: statement.members.iter().map(|member| member.query.clone()).collect(),
         work: HeavyHour::LIMIT.heavy_work(ledger, goes_on_as),
     };

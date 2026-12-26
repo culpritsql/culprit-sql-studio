@@ -6,14 +6,14 @@ use super::{
     Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope};
-use culprit_checks::ledger::{AfterHour, Ledger, after_hour, comes_back, opening};
+use culprit_checks::ledger::{AfterHour, Ledger, OpenIncident, after_hour, comes_back, opening, whole_hour};
 use culprit_model::{
     UtcInstant,
     derived_diagnosis::CollectedQueryPopulation,
     ledger::UtcHour,
     locate_error,
     runtime_measurement::{RuntimeMeasurement, RuntimeMetricKey},
-    workload::heavy::{HeavyStatement, RecordedHour},
+    workload::heavy::{HeavyStatement, HeavyWork, RecordedHour},
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals,
@@ -25,12 +25,12 @@ use std::collections::{BTreeMap, HashMap};
 /// The plans of the queries that took the most time. More of them say nothing new.
 const MOST_ROWS: usize = 16;
 
-/// One hour of a query history, with the statements that needed a large part of it.
+/// One hour of a query history, or a part of it, with the statements that needed a large part of it.
 pub struct HeavyStatementEvidence<'a> {
     scope: DiagnosticScope,
     input: &'a DiagnosticCaptureRef,
     recorded: &'a RecordedHour,
-    /// When the hour ended.
+    /// How far the hour was read.
     at: UtcInstant,
     /// Of each statement, the row that took the most time first.
     rows: Vec<Vec<DiagnosticEvidenceRef>>,
@@ -46,10 +46,11 @@ impl<'a> HeavyStatementEvidence<'a> {
     ) -> Result<Self> {
         DiagnosticOriginals::new(source, input, rows)?;
         let hour = source.recorded_hour().filter(|hour| hour.start().as_ref() == Some(&recorded.hour));
-        let at = hour.and_then(|hour| UtcHour(hour.0 + 1).start()).ok_or_else(|| locate_error!(invalid()))?;
+        let at = hour.and_then(|_| source.recorded_until()).ok_or_else(|| locate_error!(invalid()))?;
         let history = source.query_history().ok_or_else(|| locate_error!(invalid()))?;
         let rows = rows_of_each(history, rows, recorded)?;
         if recorded.heavy.iter().any(|statement| !statement.is_valid() || statement.hour != recorded.hour)
+            || recorded.finished.iter().any(|statement| !statement.is_valid())
             || rows.iter().any(Vec::is_empty)
         {
             return Err(locate_error!(invalid()));
@@ -69,17 +70,18 @@ impl<'a> HeavyStatementEvidence<'a> {
         if batch.ongoing().any(|episode| episode.last_seen_at > self.at) {
             return Ok(None);
         }
-        let hour = UtcHour::containing(&self.recorded.hour);
         let mut after = BTreeMap::new();
         for episode in batch.ongoing() {
             let opened = episode.signal.heavy_statement().zip(episode.heavy_since());
             let (opened, since) = opened.ok_or_else(|| locate_error!(invalid()))?;
-            let since = UtcHour::containing(since);
-            after.insert(episode.id.clone(), after_hour(opened, since, hour, &self.recorded.heavy, ledger));
+            let incident = OpenIncident { opened, since, last_seen_at: &episode.last_seen_at };
+            after.insert(episode.id.clone(), after_hour(incident, self.recorded, ledger));
         }
-        let ongoing: Vec<_> = batch.ongoing().filter(|episode| after[&episode.id] == AfterHour::GoesOn).collect();
+        let (ongoing, others): (Vec<_>, Vec<_>) =
+            batch.ongoing().partition(|episode| after[&episode.id] == AfterHour::GoesOn);
         for (heavy, rows) in self.recorded.heavy.iter().zip(&self.rows) {
             let record = |episode: &mut DiagnosticEpisode| {
+                self.finish(episode);
                 episode.report = Some(DiagnosticReport::OriginalObservation {
                     observation: rows[0].clone(),
                     peers: rows[1..].to_vec(),
@@ -107,6 +109,9 @@ impl<'a> HeavyStatementEvidence<'a> {
                 }
             }
         }
+        for episode in others.into_iter().filter(|episode| !self.whole_hour(episode).is_empty()) {
+            batch.amend(episode, |episode| self.finish(episode))?;
+        }
         batch.review_absences(|episode| {
             if self.scope.replaces(&episode.scope) {
                 // An hour from before the restore can be read after it.
@@ -119,18 +124,30 @@ impl<'a> HeavyStatementEvidence<'a> {
                 });
             }
             let recovery = match after.get(&episode.id)? {
-                AfterHour::GoesOn | AfterHour::Undecided => return None,
+                AfterHour::GoesOn | AfterHour::Known | AfterHour::Undecided => return None,
                 AfterHour::Lost => None,
-                AfterHour::Over { since } => Some(DiagnosticRecoveryProof::QuietHours {
+                AfterHour::Over { quiet } => Some(DiagnosticRecoveryProof::QuietHours {
                     capture: self.input.clone(),
-                    since: since.start()?,
-                    until: self.at.clone(),
+                    since: quiet.start.start()?,
+                    until: quiet.end.start()?,
                 }),
             };
             Some(Absence { recovery, issue: None })
         })?;
         let update = batch.finish()?.with_focuses(Vec::new());
         Ok((!update.revisions.is_empty()).then_some(update))
+    }
+
+    /// What the hour that opened this incident was in the end, if this capture is the end of it.
+    fn whole_hour(&self, episode: &DiagnosticEpisode) -> Vec<HeavyWork> {
+        episode.signal.heavy_statement().map(|opened| whole_hour(opened, self.recorded)).unwrap_or_default()
+    }
+
+    fn finish(&self, episode: &mut DiagnosticEpisode) {
+        let whole = self.whole_hour(episode);
+        if !whole.is_empty() {
+            episode.whole_hour = whole;
+        }
     }
 
     /// The incident of this statement that ended a short time ago, if there is one.
@@ -173,6 +190,7 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
                 rows[0] == episode.first
                     && episode.signal.heavy_statement().is_some_and(|opened| {
                         opened.hour == heavy.hour
+                            && opened.so_far == heavy.so_far
                             && opened.queries == heavy.queries
                             && opened.work.iter().all(|work| heavy.work.contains(work))
                     })
@@ -188,24 +206,30 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     }
 
     fn confirms_recovery(&self, episode: &DiagnosticEpisode, proof: &DiagnosticRecoveryProof) -> bool {
-        let (capture, at, is_of_scope) = match proof {
-            DiagnosticRecoveryProof::QuietHours { capture, until, .. } => (capture, until, episode.scope == self.scope),
+        let (capture, is_of_capture) = match proof {
+            DiagnosticRecoveryProof::QuietHours { capture, since, until } => {
+                (capture, since < until && *until <= self.at && episode.scope == self.scope)
+            }
             DiagnosticRecoveryProof::HistoryReplaced { capture, at } => {
-                (capture, at, self.scope.replaces(&episode.scope))
+                (capture, *at == self.at && self.scope.replaces(&episode.scope))
             }
             _ => return false,
         };
-        capture == self.input && *at == self.at && is_of_scope && episode.accepts_recovery(proof)
+        capture == self.input && is_of_capture && episode.accepts_recovery(proof)
+    }
+
+    fn confirms_whole_hour(&self, episode: &DiagnosticEpisode) -> bool {
+        episode.scope == self.scope && self.whole_hour(episode) == episode.whole_hour
     }
 }
 
 impl DiagnosticEpisode {
-    /// Whether the incident of a statement was last seen in the hour of this capture. Its rows are checked one by one,
-    /// and which statement they belong to was known to the analysis of the whole hour.
-    pub fn was_seen_in_hour_of(&self, source: &CollectionDescription) -> bool {
+    /// Whether the incident of a statement was last seen in this capture. Its rows are checked one by one, and which
+    /// statement they belong to was known to the analysis of the whole capture.
+    pub fn was_last_seen_in(&self, source: &CollectionDescription) -> bool {
         self.signal.heavy_statement().is_some()
             && source.scope_like(&self.scope).is_ok_and(|scope| scope.same_scope(&self.scope))
-            && source.recorded_hour().and_then(|hour| UtcHour(hour.0 + 1).start()).as_ref() == Some(&self.last_seen_at)
+            && source.recorded_until().as_ref() == Some(&self.last_seen_at)
     }
 }
 

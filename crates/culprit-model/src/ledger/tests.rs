@@ -92,6 +92,7 @@ fn page() -> HourPage {
         entries: [(key("shop", None), sum(8.0)), (key("shop", Some("web")), sum(5.0))].into(),
         left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), highest: 0.5, unidentified: sum(1.0) })].into(),
         partly_listed: Default::default(),
+        large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     }
@@ -141,6 +142,8 @@ fn a_page_has_only_numbers_that_it_can_explain() {
     assert!(partly(key("shop", None), true));
     assert!(!partly(key("shop", Some("web")), true) && !partly(key("web", None), true));
     assert!(!partly(key("shop", None), false), "nothing was left out");
+    let large = |key| valid(|page| page.large_so_far = [key].into());
+    assert!(large(key("shop", None)) && !large(key("shop", Some("web"))) && !large(key("web", None)));
     // The part that somebody caused needs the number that it's a part of.
     assert!(!valid(|page| _ = page.entries.remove(&key("shop", None))));
     assert!(!valid(|page| _ = page.entries.insert(key("", None), sum(1.0))));
@@ -201,4 +204,15 @@ fn queries_match_only_in_a_statement_whose_runs_were_counted() {
     assert!(!of(21.0, |_| ()) && !of(-1.0, |_| ()) && !of(f64::NAN, |_| ()));
     assert!(!of(10.0, |page| page.entries.retain(|key, _| key.measure == LOCKS)));
     assert!(!of(10.0, |page| page.matching_calls.values_mut().for_each(BTreeMap::clear)));
+}
+
+#[test]
+fn a_part_of_an_hour_has_its_first_and_last_time() {
+    let hour = UtcHour::containing(&UtcInstant::parse("2030-05-06T04:00:00Z").unwrap());
+    let mut covered = Covered::part(600, 900).unwrap();
+    covered.add(&Covered::part(1_200, 1_500).unwrap());
+    let part = covered.part_of(hour).unwrap();
+    let times = (part.from.as_str(), part.until.as_str(), part.seconds);
+    assert_eq!(times, ("2030-05-06T04:10:00Z", "2030-05-06T04:25:00Z", 600));
+    assert_eq!((Covered::whole().part_of(hour), Covered::default().part_of(hour)), (None, None));
 }

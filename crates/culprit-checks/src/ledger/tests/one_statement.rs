@@ -4,11 +4,12 @@ use crate::work_share::WorkShareDiagnosis;
 use culprit_check_kit::test_support::{ScanFixture, findings};
 use culprit_model::{
     NativeQueryIdentity, TelemetryInterval,
+    derived_diagnosis::CollectedQueryPopulation,
     finding::Finding,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily},
-        heavy::HeavyStatement,
+        heavy::{HeavyStatement, RecordedHour},
         share::{OmittedStatements, RankedStatements},
     },
 };
@@ -114,23 +115,27 @@ impl Collector {
         };
         let mut page = page_of(read, &ranked).unwrap().unwrap();
         let earlier = read_earlier(&Saved(self.pages.clone(), vec![]), ["database-1"], &interval).unwrap();
-        let heavy = compare(&mut ranked, &mut page, &earlier).unwrap();
+        let heavy = compare(&mut ranked, &mut page, &earlier).unwrap().heavy;
         assert!(ranked.is_valid() && page.is_valid());
         match self.pages.iter_mut().find(|page| page.hour == hour) {
             Some(saved) => assert_eq!(take(saved, page), Taken::Replaced),
             None => self.pages.push(page),
         }
-        self.follow(hour, &heavy);
+        self.follow(hour, heavy);
         findings_of(ranked, listed)
     }
 
     /// Core does this with the saved incidents.
-    fn follow(&mut self, hour: UtcHour, heavy: &[HeavyStatement]) {
+    fn follow(&mut self, hour: UtcHour, heavy: Vec<HeavyStatement>) {
         let ledger = open(self.pages.clone(), hours_to_follow(hour));
-        let after =
-            |opened: &HeavyStatement| after_hour(opened, UtcHour::containing(&opened.hour), hour, heavy, &ledger);
+        let (history, finished) = (CollectedQueryPopulation::Unpartitioned, vec![]);
+        let read = RecordedHour { history, hour: hour.start().unwrap(), heavy, finished };
+        let after = |opened: &HeavyStatement| {
+            let last_seen_at = &UtcHour(UtcHour::containing(&opened.hour).0 + 1).start().unwrap();
+            after_hour(OpenIncident { opened, since: &opened.hour, last_seen_at }, &read, &ledger)
+        };
         self.after = self.incidents.iter().map(after).collect();
-        for heavy in heavy {
+        for heavy in &read.heavy {
             let is_about = |opened: &HeavyStatement| opened.statement == heavy.statement;
             if !self.incidents.iter().any(is_about) {
                 self.incidents.extend(opening(heavy, &ledger));
@@ -235,7 +240,10 @@ fn a_hash_that_can_be_either_of_two_statements_belongs_to_neither_and_says_so() 
         assert_eq!(known.insert(finding.id.to_string()), hour == 1, "one finding of its own");
         assert!(finding.caveats.iter().any(|caveat| caveat.contains("more than one statement")), "{finding:#?}");
         // Neither incident goes on with it, and neither is over because of it.
-        assert_eq!((collector.incidents.len(), &collector.after[..]), (2, &[AfterHour::Undecided; 2][..]));
+        assert_eq!(
+            (collector.incidents.len(), &collector.after[..]),
+            (2, &[AfterHour::Undecided, AfterHour::Undecided][..])
+        );
     }
 
     // Next to a statement with a text it is another one, or a part of it. Nobody knows which.
@@ -396,14 +404,18 @@ fn an_hour_that_may_have_begun_late_is_no_quiet_hour_and_says_nothing_about_what
                 _ => IntervalRecording::Throughout,
             };
             collector.read(hour, 1, &[]);
-            collector.after[0]
+            collector.after[0].clone()
         });
         (after, collector)
     };
-    let (undecided, over) = (AfterHour::Undecided, AfterHour::Over { since: UtcHour(FIRST + 1) });
-    assert_eq!(after(None).0, [undecided, undecided, over, over]);
+    let ends = |after: AfterHour| match after {
+        AfterHour::Undecided => None,
+        AfterHour::Over { quiet } => Some((quiet.start.0 - FIRST, quiet.end.0 - FIRST)),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(after(None).0.map(ends), [None, None, Some((1, 4)), Some((1, 4))]);
     let (late, mut collector) = after(Some(2));
-    assert_eq!(late, [undecided, undecided, undecided, over], "it takes another quiet hour");
+    assert_eq!(late.map(ends), [None, None, None, Some((1, 5))], "it takes another quiet hour");
 
     // A statement that is in none of the hours before can have run in the one that began late.
     collector.recording = IntervalRecording::Throughout;

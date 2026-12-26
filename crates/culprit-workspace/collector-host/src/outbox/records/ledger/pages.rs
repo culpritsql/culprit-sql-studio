@@ -39,6 +39,7 @@ pub fn write_hour(page: &HourPage, mut number: impl FnMut(&CauseSubject) -> Resu
     page.measured.iter().for_each(|&measure| out.whole(code(measure)));
     out.numbers(&page.entries, &page.left_out, &mut number)?;
     out.places(&page.entries, &page.partly_listed);
+    out.places(&page.entries, &page.large_so_far);
     out.count(page.matching_calls.len());
     for (id, queries) in &page.matching_calls {
         out.whole(number(&CauseSubject::Statement { id: id.clone() })?);
@@ -66,6 +67,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
     let measured = (0..from.whole()?).map(|_| from.measure()).collect::<Result<_>>()?;
     let (entries, left_out) = from.numbers(subjects)?;
     let partly_listed = from.places(&entries)?;
+    let large_so_far = from.places(&entries)?;
     let mut matching_calls = BTreeMap::new();
     for _ in 0..from.whole()? {
         let id = from.statement(subjects)?;
@@ -89,6 +91,7 @@ pub fn read_hour(place: Place, saved: &[u8], subjects: &BTreeMap<u64, CauseSubje
         entries,
         left_out,
         partly_listed,
+        large_so_far,
         matching_calls,
         followed,
     };

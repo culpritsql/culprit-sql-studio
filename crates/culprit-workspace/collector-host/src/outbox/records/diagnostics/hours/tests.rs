@@ -35,7 +35,7 @@ fn enrolled(root: &std::path::Path, inputs: &[Input<'_>]) -> CaptureJournal<Fixt
 
 fn hour(at: &str) -> RecordedHour {
     let hour = UtcInstant::parse(at).unwrap();
-    RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour, heavy: vec![] }
+    RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour, heavy: vec![], finished: vec![] }
 }
 
 fn on_replica(of: RecordedHour) -> RecordedHour {

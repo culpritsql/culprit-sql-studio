@@ -44,6 +44,7 @@ fn part(hour: i64, covered: Covered, failed: &[(&str, f64)]) -> HourPage {
         entries: failed.iter().map(|&(name, amount)| (failures(name), sum(amount))).collect(),
         left_out: BTreeMap::new(),
         partly_listed: Default::default(),
+        large_so_far: Default::default(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
     }

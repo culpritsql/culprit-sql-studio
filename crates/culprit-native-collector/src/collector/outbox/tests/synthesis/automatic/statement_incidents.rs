@@ -119,10 +119,16 @@ fn recorded_in(hour: UtcHour, query: NativeQueryIdentity) -> RecordedHour {
         statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
         text_rules: TEXT_RULES,
         hour: hour.start().unwrap(),
+        so_far: None,
         queries: vec![query],
         work: vec![work],
     };
-    RecordedHour { history: CollectedQueryPopulation::Unpartitioned, hour: heavy.hour.clone(), heavy: vec![heavy] }
+    RecordedHour {
+        history: CollectedQueryPopulation::Unpartitioned,
+        hour: heavy.hour.clone(),
+        heavy: vec![heavy],
+        finished: vec![],
+    }
 }
 
 impl Synthesizer for HeavyAnalysis {
@@ -158,10 +164,12 @@ impl Synthesizer for HeavyAnalysis {
             entries: [(whole, LedgerValue::Sum { amount: 1_000_000.0, extent: WorkExtent::Exact })].into(),
             left_out: Default::default(),
             partly_listed: Default::default(),
+            large_so_far: Default::default(),
             matching_calls: Default::default(),
             followed: Default::default(),
         };
-        Ok(Synthesis { hours: vec![AnalyzedHour { page, recorded: Some(recorded) }], ..self.queue.synthesize(input)? })
+        let hour = AnalyzedHour { page, next: None, recorded: Some(recorded) };
+        Ok(Synthesis { hours: vec![hour], ..self.queue.synthesize(input)? })
     }
 }
 
