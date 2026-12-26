@@ -210,7 +210,7 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
     let budget = selected[0].descriptor().budget;
     assert_eq!(budget.max_snapshot_rows, 1);
     assert_eq!(budget.page_rows, 1);
-    assert_eq!(budgets::after_setup(budget).unwrap().max_queries, 18);
+    assert_eq!(budgets::after_setup(budget).unwrap().max_queries, 20, "two of them read what everybody ran who waited");
 }
 
 #[test]
