@@ -235,8 +235,18 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
     let counted = [("rows_in_scope", "681"), ("waiting_rows", "5")];
     let rows = ["11", "12"].map(|pid| {
         let row = actor(pid, "active", Some("2020-01-01T05:30:00.000000Z"));
-        let known =
-            ["observed_at", "pid", "backend_start", "query_start", "database_oid", "database", "backend_type", "state"];
+        let known = [
+            "observed_at",
+            "pid",
+            "backend_start",
+            "query_start",
+            "database_oid",
+            "database",
+            "backend_type",
+            "state",
+            "wait_event_type",
+            "wait_event",
+        ];
         let fields = known.map(|name| (name.to_owned(), row.text(name)));
         Row::from_fields(fields.into_iter().chain(counted.map(|(name, value)| (name.into(), Some(value.into())))))
     });

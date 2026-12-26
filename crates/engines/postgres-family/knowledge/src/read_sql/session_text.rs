@@ -118,7 +118,9 @@ mod tests {
     #[test]
     fn a_cut_statement_is_no_known_template_of_the_collector() {
         let grammar = culprit_yugabyte_portable::PROFILE.grammar();
-        let own = || NativeStatementText::Present { text: "/* culprit */ SELECT 1".into(), cut: false };
+        let template = culprit_model::plan::digest(b"SELECT 1");
+        let text = format!("SELECT 1 /* culprit:monitor */ /* culprit:template:{template} */ /* culprit */");
+        let own = || NativeStatementText::Present { text: text.clone(), cut: false };
         let (origin, template) = own().origin(grammar);
         assert!(origin.is_culprit() && template.is_some());
         let (cut_origin, cut_template) = own().with_cut(true).origin(grammar);

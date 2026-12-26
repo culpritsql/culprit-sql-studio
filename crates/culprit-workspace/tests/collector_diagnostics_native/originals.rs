@@ -759,11 +759,18 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
     }
     // The limit that somebody chose ends a query now and then. Again and again it is one incident of its node.
     let limited: Vec<_> = (0..5).map(|query| ended_as(node, &(537 + query).to_string(), reason)).collect();
-    let quiet = observe(&source, &limited[..4], None, "ysql-four");
+    let holding = |rows: u32| {
+        let mut source = source.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.records = rows;
+        snapshot.sources = vec![StateSourceCoverage::observed(YB_TERMINATED_QUERIES_SOURCE.into(), rows, false)];
+        source
+    };
+    let quiet = observe(&holding(4), &limited[..4], None, "ysql-four");
     assert!(quiet.revisions.is_empty() && quiet.focuses.is_empty());
-    let update = observe(&source, &limited, None, "ysql-five");
+    let update = observe(&holding(5), &limited, None, "ysql-five");
     assert_eq!(update.revisions.len(), 1);
-    let mut later = source.clone();
+    let mut later = holding(5);
     source_at(&mut later, 2);
     let repeat = observe(&later, &limited, Some(&update.checkpoint), "ysql-five-again");
     assert!(repeat.revisions.iter().all(|revision| revision.episode.id == update.revisions[0].episode.id));
@@ -881,7 +888,8 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
                 point.properties.insert("coincident-tserver-event".into(), "other".into());
             }
             "too-short" => {
-                point.properties.insert("last-sample".into(), "2020-01-01T11:59:25Z".into());
+                point.properties.insert("middle-sample".into(), "2020-01-01T11:59:00Z".into());
+                point.properties.insert("last-sample".into(), "2020-01-01T11:59:02Z".into());
             }
             _ => {
                 point.properties.insert("middle-sample".into(), point.properties["first-sample"].clone());

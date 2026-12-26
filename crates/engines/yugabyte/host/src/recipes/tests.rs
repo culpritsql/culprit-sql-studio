@@ -108,7 +108,7 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
         let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
-            assert_eq!(bounded.budget.max_queries, 8);
+            assert_eq!(bounded.budget.max_queries, 10);
             assert_eq!(bounded.budget.max_snapshot_rows, 500);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);

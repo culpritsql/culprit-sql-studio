@@ -117,7 +117,7 @@ async fn an_engine_adds_a_setting_of_its_own_to_the_setup_without_another_questi
         connector.connect_settled(INTERACTIVE).await.unwrap().close(()).await.unwrap();
         for sent in [&telemetry[..], &server.log()[telemetry.len()..]] {
             assert!(sent[0].contains("SET statement_timeout") && sent[1].contains("who"), "{sent:?}");
-            assert_eq!(sent[0].matches("; SELECT own /* culprit */").count(), own, "{sent:?}");
+            assert_eq!(sent[0].matches("; SELECT own\n/* culprit */").count(), own, "{sent:?}");
             assert!(sent[1..].iter().all(|sql| !sql.contains("SELECT own")), "{sent:?}");
         }
         assert_eq!(*journal.limited.lock().unwrap(), Some(true), "an interactive session names its limit too");

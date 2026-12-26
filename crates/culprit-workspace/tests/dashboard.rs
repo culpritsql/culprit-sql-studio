@@ -241,10 +241,10 @@ async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_roste
 #[tokio::test]
 async fn a_view_keeps_its_sessions_and_who_blocks_whom_if_nobody_can_name_the_locks() {
     let late = "Culprit's question about the locks of these sessions ran out of time.";
-    let refused = "Lock details were unavailable: fixture refused";
+    let refused = "Lock details were unavailable: Permission denied";
     for (tag, error, says) in [
         ("late-locks", culprit_protocol::CollectionStop::TimedOut.error(), late),
-        ("refused-locks", Error::new(ErrorCode::QueryFailed, "fixture refused"), refused),
+        ("refused-locks", Error::new(ErrorCode::PermissionDenied, "the server's own words"), refused),
     ] {
         let mut live = recorded();
         (live.blocking, live.notes) = (None, Vec::new());

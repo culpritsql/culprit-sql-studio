@@ -149,7 +149,7 @@ async fn original(outbox: &mut Outbox, lock_wait: bool) -> Captured {
 }
 
 async fn original_with_identity(outbox: &mut Outbox, lock_wait: bool, member: Result<Vec<Row>>) -> Captured {
-    let reader = NativeReader {
+    let mut reader = NativeReader {
         replies: [
             Ok(vec![fixture::metadata_with("f", PROCESS)]),
             member,
@@ -160,6 +160,10 @@ async fn original_with_identity(outbox: &mut Outbox, lock_wait: bool, member: Re
         .into(),
         ..Default::default()
     };
+    if lock_wait {
+        // The poll asks who blocks a wait of thirty seconds, and nobody does any more.
+        reader.replies.push_back(Ok(vec![]));
+    }
     collected(
         outbox,
         &ActivityFactory(std::sync::Mutex::new(Some(reader))),
@@ -470,10 +474,10 @@ async fn the_current_request_can_leave_the_lock_wait_without_borrowing_the_histo
             Ok(vec![fixture::metadata_with("f", PROCESS)]),
             Ok(vec![fixture::member("127.0.0.1")]),
             Ok(vec![maintenance_actor(false)]),
-            Ok(vec![statement()]),
             Ok(vec![maintenance_actor(false)]),
             Ok(vec![fixture::metadata_with("f", PROCESS)]),
             Ok(vec![fixture::member("127.0.0.1")]),
+            Ok(vec![statement()]),
         ]
         .into(),
         ..Default::default()
