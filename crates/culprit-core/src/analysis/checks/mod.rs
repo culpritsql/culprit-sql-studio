@@ -59,7 +59,6 @@ pub mod tuning;
 mod unknown_values;
 
 use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
-use culprit_mssql::MssqlCheck as Mssql;
 use culprit_mysql_knowledge::MysqlCheck as Mysql;
 use culprit_postgres_knowledge::PostgresCheck as Postgres;
 
@@ -138,33 +137,12 @@ macro_rules! check_table {
             #[allow(dead_code, reason = "It's only matched, to prove that the table has every entry of every list")]
             enum Listed {
                 Shared(Shared),
-                Mssql(Mssql),
                 Mysql(Mysql),
                 Postgres(Postgres),
             }
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
                 // The engine's own list has them. The last step of the move takes this whole match with it.
-                Listed::Mssql(
-                    Mssql::CompilationPolicy
-                    | Mssql::CompilePressure
-                    | Mssql::CompileQueue
-                    | Mssql::DamagedPages
-                    | Mssql::HeapTable
-                    | Mssql::HotRows
-                    | Mssql::LastActualPlans
-                    | Mssql::LastPageInsert
-                    | Mssql::LockEscalations
-                    | Mssql::LogReuseBlocked
-                    | Mssql::MemoryQueue
-                    | Mssql::MissingIndex
-                    | Mssql::PlanRegression
-                    | Mssql::QuerySpills
-                    | Mssql::StorageCapacity
-                    | Mssql::SyncStatsRefresh
-                    | Mssql::TierLimit
-                    | Mssql::TuningAdvice,
-                ) => {}
                 Listed::Postgres(
                     Postgres::DeadRows
                     | Postgres::HotUpdates
@@ -223,7 +201,6 @@ check_table! {
         Shared::Deadlocks => deadlocks::DeadlocksCheck,
     }
     PRESSURE {
-        Mssql::MemoryGrant => pressure::MemoryGrantCheck,
         Shared::WorkerPressure => pressure::WorkerPressureCheck,
         Shared::HeldCleanup => pressure::HeldCleanupCheck,
         Shared::NetworkWait => pressure::NetworkWaitCheck,

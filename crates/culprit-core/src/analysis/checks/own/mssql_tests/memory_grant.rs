@@ -1,18 +1,28 @@
-use super::{MemoryGrantCheck, Snapshot, memory_grant};
-use crate::analysis::{checks::KitCheck, statement_grant_fixture, statement_grants as report};
-use crate::telemetry::{SourceObservation, StatementGrantSnapshot};
-use culprit_model::Counter;
-use culprit_model::Severity;
+use crate::analysis::{
+    checks::{own_check, pressure::memory_grant},
+    statement_grant_fixture::{self, original_row},
+    statement_grants as report,
+};
+use crate::{
+    SnapshotDraft as Snapshot,
+    telemetry::{SourceObservation, StatementGrantSnapshot},
+};
+use culprit_check_kit::Contributions;
 use culprit_model::finding::Actionability;
+use culprit_model::{Counter, Severity, engine_access::EngineAccess};
 use culprit_model::{
+    check_evidence::CheckEvidence,
     i18n::Message,
     identity::NativeIdentity,
     snapshot_options::SnapshotOptions,
     workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
-use culprit_mssql::facts::scan::{edit_statement_grants, statement_grants};
+use culprit_mssql::{
+    facts::scan::{edit_statement_grants, statement_grants},
+    read_sources::activity::STATEMENT_GRANTS,
+};
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use std::collections::BTreeSet;
 
 fn first(snapshot: &Snapshot) -> &StatementGrantSnapshot {
@@ -21,6 +31,12 @@ fn first(snapshot: &Snapshot) -> &StatementGrantSnapshot {
 
 fn edit_first(snapshot: &mut Snapshot, edit: impl FnOnce(&mut StatementGrantSnapshot)) {
     edit_statement_grants(snapshot, |reads| edit(&mut reads[0]));
+}
+
+fn assessed(snapshot: &Snapshot) -> CheckEvidence {
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let engine = EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    own_check(&culprit_mssql::memory_grant::DECLARATION).evidence_in(snapshot, engine, &Contributions::default())
 }
 
 fn snapshot() -> Snapshot {
@@ -77,12 +93,7 @@ fn matching_hashes_cannot_borrow_unpartitioned_selected_or_automatic_workload_ev
         assert_eq!(finding.impact.db_time_share, None);
         assert_eq!(finding.impact.time_ms_per_day, None);
         assert!(finding.fix.as_ref().unwrap().sql.is_none());
-        let reference = finding.facts.statement_grant.as_ref().unwrap();
-        let read = first(&snapshot);
-        assert_eq!(reference.snapshot_key, read.key().unwrap());
-        assert_eq!(reference.observation_key, read.observations[0].context.identity.key().unwrap());
-        assert_eq!(reference.capture, read.capture);
-        assert_eq!(reference.identity, read.observations[0].context.identity);
+        assert_eq!(finding.facts.original_row.as_deref(), Some(&original_row(first(&snapshot))));
         assert_eq!(serde_json::to_value(&finding.metrics).unwrap(), serde_json::to_value(&expected.metrics).unwrap());
     }
 }
@@ -114,13 +125,22 @@ fn a_shared_finding_opens_its_row_in_the_shared_scan_and_hides_the_values_of_the
     let admitted = crate::test_support::snapshot(&roster, &original);
     let shared = crate::redact::redact_finding_in(&finding, &admitted).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
-    let reference = shared.facts.statement_grant.as_ref().unwrap();
-    assert_eq!(Some(reference), finding.facts.statement_grant.as_ref());
+    assert_eq!(shared.facts.original_row, finding.facts.original_row);
     let copy = crate::test_support::shared(&original);
     assert!(!serde_json::to_string(&copy).unwrap().contains("private-note"));
-    let read = first(&copy);
-    assert_eq!((&reference.capture, &reference.snapshot_key), (&read.capture, &read.key().unwrap()));
-    assert_eq!(reference.identity, read.observations[0].context.identity);
+    assert_eq!(shared.facts.original_row.as_deref(), Some(&original_row(first(&copy))));
+}
+
+/// Its statements would look like those of this database.
+#[test]
+fn a_read_that_is_known_to_be_of_another_database_is_not_judged() {
+    let mut snapshot = snapshot();
+    edit_first(&mut snapshot, |read| {
+        let CollectionTarget::Database(target) = &mut read.description.target else { panic!("the read of a database") };
+        target.database = "another-database".into();
+    });
+    assert!(first(&snapshot).is_valid());
+    assert!(memory_grant(&snapshot).is_empty());
 }
 
 #[test]
@@ -161,7 +181,6 @@ fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_findi
     let mut independent = first.clone();
     independent.capture.observation_id = "independent-grant-read".into();
     independent.observations[0].context.identity.plan_handle = "0xAABB".into();
-    let expected_key = independent.key().unwrap();
 
     // A changed clock creates another digest, but it does not create another capture.
     let mut shifted = first.clone();
@@ -180,9 +199,7 @@ fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_findi
             edit_statement_grants(&mut snapshot, |grants| *grants = reads);
             let findings = memory_grant(&snapshot);
             assert_eq!(findings.len(), 1);
-            let receipt = findings[0].facts.statement_grant.as_ref().unwrap();
-            assert_eq!(receipt.snapshot_key, expected_key);
-            assert_eq!(receipt.identity, independent.observations[0].context.identity);
+            assert_eq!(findings[0].facts.original_row.as_deref(), Some(&original_row(&independent)));
         }
     }
 }
@@ -321,54 +338,19 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     let mut snapshot = snapshot();
     snapshot.workload = None;
     assert_eq!(memory_grant(&snapshot).len(), 1);
-    let source = snapshot
-        .sources
-        .iter_mut()
-        .find(|source| source.source == culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
-        .unwrap();
+    let source = snapshot.sources.iter_mut().find(|source| source.source == STATEMENT_GRANTS.id).unwrap();
     source.state = culprit_model::coverage::SourceState::Collected;
     source.reason = None;
-    assert!(matches!(
-        {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            KitCheck::evidence_in(
-                &MemoryGrantCheck,
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                &culprit_check_kit::Contributions::default(),
-            )
-        },
-        culprit_model::check_evidence::CheckEvidence::Insufficient(_)
-    ));
+    assert!(matches!(assessed(&snapshot), CheckEvidence::Insufficient(_)));
     edit_statement_grants(&mut snapshot, Vec::clear);
-    assert!(matches!(
-        {
-            let snapshot: &crate::SnapshotDraft = &snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            KitCheck::evidence_in(
-                &MemoryGrantCheck,
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                &culprit_check_kit::Contributions::default(),
-            )
-        },
-        culprit_model::check_evidence::CheckEvidence::Insufficient(_)
-    ));
-    let source = snapshot
-        .sources
-        .iter_mut()
-        .find(|source| source.source == culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
-        .unwrap();
+    assert!(matches!(assessed(&snapshot), CheckEvidence::Insufficient(_)));
+    let source = snapshot.sources.iter_mut().find(|source| source.source == STATEMENT_GRANTS.id).unwrap();
     source.state = culprit_model::coverage::SourceState::Unavailable;
     source.reason = Some(culprit_model::LocalizedText::engine("Original cache source was denied"));
-    assert!(
-        matches!({ let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); KitCheck::evidence_in(&MemoryGrantCheck, snapshot, culprit_model::engine_access::EngineAccess::admitted(owner), &culprit_check_kit::Contributions::default()) }, culprit_model::check_evidence::CheckEvidence::Unavailable(reason) if reason.text() == "Original cache source was denied")
-    );
+    assert!(matches!(
+        assessed(&snapshot),
+        CheckEvidence::Unavailable(reason) if reason.text() == "Original cache source was denied"
+    ));
 }
 
 #[test]
@@ -393,7 +375,7 @@ fn registered_memory_grant_replay_keeps_the_exact_cache_receipt() {
     .unwrap();
     let live = pipeline.run_with_contributions(snapshot, &roster, owner, &contributions).unwrap();
     for report in [&live.findings, &retained.findings] {
-        let grants = report.iter().filter_map(|finding| finding.facts.statement_grant.as_ref()).collect::<Vec<_>>();
+        let grants = report.iter().filter_map(|finding| finding.facts.original_row.as_ref()).collect::<Vec<_>>();
         assert_eq!(grants.len(), 1);
         assert_eq!(grants[0].capture, selected_id);
     }

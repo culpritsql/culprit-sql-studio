@@ -1,5 +1,6 @@
 use super::{Finding, redact_finding_in};
 use crate::SnapshotDraft;
+use crate::analysis::statement_grant_fixture::original_row;
 use crate::telemetry::NativeDataset;
 use crate::{PlanVariant, source_id, telemetry::*};
 use culprit_model::Counter;
@@ -23,7 +24,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, StatementGrantReference};
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn private_context(snapshot: &SnapshotDraft) -> NativeReadContext {
@@ -331,21 +332,16 @@ fn a_finding_on_its_own_keeps_the_reference_to_its_grant_and_no_password() {
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
-    finding.facts.statement_grant = Some(StatementGrantReference {
-        snapshot_key: read.key().unwrap(),
-        observation_key: read.observations[0].context.identity.key().unwrap(),
-        capture: read.capture.clone(),
-        identity: read.observations[0].context.identity.clone(),
-    });
-    let reference = finding.facts.statement_grant.clone();
-    let revision = finding.facts.statement_grant.as_mut().unwrap().capture.revision.as_mut().unwrap();
+    finding.facts.original_row = Some(Box::new(original_row(&read)));
+    let reference = finding.facts.original_row.clone();
+    let revision = finding.facts.original_row.as_mut().unwrap().capture.revision.as_mut().unwrap();
     revision.outbox_id = "/NEW-PRIVATE/outbox?password=hunter2".into();
     let shared = crate::redact::redact_finding_for_profile(
         &finding,
         crate::test_support::engine(&fixture_roster, &culprit_portable_roster::engine_ids::MSSQL).spec(),
     )
     .unwrap();
-    let mut kept = shared.facts.statement_grant.clone().unwrap();
+    let mut kept = shared.facts.original_row.clone().unwrap();
     let outbox = &mut kept.capture.revision.as_mut().unwrap().outbox_id;
     assert!(outbox.starts_with("/NEW-PRIVATE/outbox") && !outbox.contains("hunter2"), "{outbox}");
     *outbox = "/NEW-PRIVATE/outbox".into();
@@ -418,13 +414,7 @@ fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
     let sql_server: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let read = grant_read(&private_context(&sql_server));
-    let identity = read.observations[0].context.identity.clone();
-    report.findings[0].facts.statement_grant = Some(StatementGrantReference {
-        snapshot_key: read.key().unwrap(),
-        observation_key: identity.key().unwrap(),
-        capture: read.capture.clone(),
-        identity,
-    });
+    report.findings[0].facts.original_row = Some(Box::new(original_row(&read)));
 
     assert_eq!(
         crate::ResolvedReport::resolve(&report, &sqlite_only).err(),
@@ -437,12 +427,7 @@ fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
 fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
     let (snapshot, mut finding) = super::finding_with_current_plan();
     let read = grant_read(&private_context(&snapshot));
-    finding.facts.statement_grant = Some(StatementGrantReference {
-        snapshot_key: read.key().unwrap(),
-        observation_key: read.observations[0].context.identity.key().unwrap(),
-        capture: read.capture.clone(),
-        identity: read.observations[0].context.identity.clone(),
-    });
+    finding.facts.original_row = Some(Box::new(original_row(&read)));
     finding.summary = "Observed `SELECT $body$foreign-finding-marker$body$` during sampling.".into();
     let roster = culprit_portable_roster::builtin_subset(&[
         culprit_portable_roster::engine_ids::MSSQL,
@@ -452,5 +437,5 @@ fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "…");
-    assert_eq!(shared.facts.statement_grant, finding.facts.statement_grant);
+    assert_eq!(shared.facts.original_row, finding.facts.original_row);
 }

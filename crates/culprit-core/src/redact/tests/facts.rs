@@ -7,7 +7,7 @@ use culprit_model::finding::{self as portable, *};
 use culprit_model::{
     derived_diagnosis::DerivedAttributionStatus, message, reports::digest::PlanBaseline, resources::*,
 };
-use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, StatementGrantReference};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::derived_diagnosis::{CaseVerdict, DerivedCase, DerivedConfidence, DerivedImpact};
 use serde_json::{Map, Value, json};
 
@@ -118,28 +118,22 @@ fn every_fact() -> FindingFacts {
             observed_until: "2030-05-06T05:00:00Z".into(),
         }),
         rule_id: Some("sql-lint:select-star".into()),
+        original_row: Some(Box::new(OriginalRow {
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            source: culprit_model::SourceId::from_static("cached rows"),
+            capture: culprit_model::CaptureIdentity {
+                observation_id: "read".into(),
+                revision: Some(culprit_model::CaptureRevision {
+                    outbox_id: "outbox".into(),
+                    owner_epoch: "1".into(),
+                    sequence: "2".into(),
+                }),
+            },
+            named_by: [("handle".into(), Handle::from("0x0102").into()), ("offset".into(), "0".into())].into(),
+            snapshot_key: "read-key".into(),
+            observation_key: "row-key".into(),
+        })),
     };
-    let statement_grant = Some(StatementGrantReference {
-        snapshot_key: "grant-read-key".into(),
-        observation_key: "grant-row-key".into(),
-        capture: culprit_model::CaptureIdentity {
-            observation_id: "grant-read".into(),
-            revision: Some(culprit_model::CaptureRevision {
-                outbox_id: "outbox".into(),
-                owner_epoch: "1".into(),
-                sequence: "2".into(),
-            }),
-        },
-        identity: CachedStatementIdentity {
-            twin: 0,
-            plan_handle: "0x0102".into(),
-            sql_handle: "0x0304".into(),
-            statement_start_bytes: 0,
-            statement_end_bytes: -1,
-            created_without_offset: "2030-05-06T04:00:00.003".into(),
-            plan_generation: "1".into(),
-        },
-    });
     let known = DerivedAttributionStatus::CandidatesOnly;
     let reasons = vec![culprit_checks::case::words::status(known).into()];
     let verdict = CaseVerdict {
@@ -149,7 +143,7 @@ fn every_fact() -> FindingFacts {
         impact: DerivedImpact { score: 40.0, waiting: None, shares: vec![], over_day: vec![] },
     };
     let case = Some(Box::new(DerivedCase::new(verdict, vec![], Default::default())));
-    FindingFacts { base, statement_grant, case }
+    FindingFacts { base, case }
 }
 
 fn fields(facts: &FindingFacts) -> Map<String, Value> {

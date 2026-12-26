@@ -394,15 +394,6 @@ pub trait Diagnosis: Send + Sync {
 }
 
 pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Findings> {
-    Ok(run_diagnosis_with(diagnosis, scan, |_| ())?.map(|(finding, ())| finding))
-}
-
-/// Carry a native custody reference from the same case used to construct the finding.
-pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
-    diagnosis: &D,
-    scan: &Scan<'_>,
-    receipt: impl Fn(&D::Case<'_>) -> Receipt,
-) -> Result<Findings<(Finding, Receipt)>> {
     let mut found = Findings::default();
     if !scan.runs(diagnosis.declaration()) {
         return Ok(found);
@@ -425,8 +416,7 @@ pub fn run_diagnosis_with<D: Diagnosis, Receipt>(
             *taken += 1;
             cut = Some(CutList { listed: most, found: cases[of] }).filter(|list| list.found > list.listed);
         }
-        let anchor = receipt(&decision.case);
-        found.listed.push((word_listed(diagnosis, scan, decision, cut)?, anchor));
+        found.listed.push(word_listed(diagnosis, scan, decision, cut)?);
     }
     Ok(found)
 }

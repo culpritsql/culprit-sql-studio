@@ -15,9 +15,11 @@ use crate::{
     hot_rows::{self, ContentionRead, HotRowsDiagnosis},
     last_actual_plans::{self, LastActualPlans},
     lock_escalations::{self, EscalationRead, LockEscalationsDiagnosis},
+    memory_grant::{self, MemoryGrantDiagnosis},
     memory_queue::{self, MemoryQueueDiagnosis, QueuePoint},
     optimizer_index_check::{self, OptimizerIndexes, advisor},
     optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
+    plan_cache::runtime::read::StatementSource,
     pressure_checks::{
         allocation::AllocationReading,
         compilation_policy::{self, CompilationPolicyDiagnosis},
@@ -32,6 +34,7 @@ use crate::{
     },
     query_spills::{self, QuerySpillsDiagnosis},
     query_store::compilation::CompileHistory,
+    read_sources::activity::STATEMENT_GRANTS,
     resources::space::allocations::AllocationEvidence,
     snapshot_facts::MssqlSnapshotFacts,
     workload_advice::{
@@ -71,7 +74,7 @@ pub struct MssqlPrepared<'s> {
     compilations: OnceCell<Result<(CompilationQueueDiagnosis<'s>, CompilationPolicyDiagnosis<'s>)>>,
 }
 
-impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnChecks for FactIn<Row> {
+impl<Row: OwnRow<Source: StatementSource> + 'static> OwnChecks for FactIn<Row> {
     type Listed = crate::MssqlCheck;
     type Recorded = MssqlSnapshotFacts;
     type Measured = CompileHistory;
@@ -112,6 +115,19 @@ impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnChecks for FactIn<Row> 
             bind: |evidence| {
                 let read = evidence.facts().recorded.and_then(|recorded| recorded.suspect_pages.as_ref());
                 Ok(Box::new(DamagedPagesDiagnosis::bind(evidence.origin(), read)))
+            },
+        },
+        OwnCheck {
+            declaration: &memory_grant::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::WorkerPressure),
+            observed: None,
+            bind: |evidence| {
+                let reads = evidence.facts().observed.into_iter().filter_map(|fact| match fact {
+                    MssqlFact::StatementGrants(read) => Some(&**read),
+                    _ => None,
+                });
+                let outcome = evidence.scan().base().source_outcome(STATEMENT_GRANTS.id).map(|outcome| outcome.state);
+                Ok(Box::new(MemoryGrantDiagnosis::bind(evidence.origin(), reads, outcome)))
             },
         },
         OwnCheck {
@@ -224,6 +240,10 @@ impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnChecks for FactIn<Row> 
     fn is_about(&self, server: &ServerInfo, scanned: Option<&DatabaseIdentity>) -> bool {
         match self {
             Self::CachedRuntime(read) => read.unknown_database(server, scanned).is_some(),
+            Self::StatementGrants(read) => {
+                let (target, _) = read.description.target_partition();
+                target.compare_with_scan(server, scanned).unknown_unless_refused().is_some()
+            }
             Self::RequestMemory(read) => read.context.target.compare_with_scan(server, scanned).allows_comparison(),
             Self::QueryCompilation(read) => read.fits_database(&server.database_read(scanned)),
             // The scan itself reads all the others.
@@ -245,7 +265,7 @@ impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnChecks for FactIn<Row> 
     }
 }
 
-impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnIndexAdvice for FactIn<Row> {
+impl<Row: OwnRow<Source: StatementSource> + 'static> OwnIndexAdvice for FactIn<Row> {
     fn permits_index_on(facts: &OwnFacts<'_, Self>, catalog: CatalogRead<'_>, schema: &str, table: &str) -> bool {
         permits_table_advice(catalog.sources, indexed_views(facts), catalog.tables, schema, table)
     }
@@ -261,7 +281,7 @@ impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnIndexAdvice for FactIn<
 }
 
 /// What SQL Server compares with an earlier scan is in the facts that a scan holds once, and already has its start.
-impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnHistory for FactIn<Row> {
+impl<Row: OwnRow<Source: StatementSource> + 'static> OwnHistory for FactIn<Row> {
     fn comparison(&self) -> Option<Comparison<Self>> {
         None
     }
@@ -271,14 +291,14 @@ impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnHistory for FactIn<Row>
     }
 }
 
-impl<Row: OwnRow<Source: CollectionSource> + 'static> OwnDashboard for FactIn<Row> {
+impl<Row: OwnRow<Source: StatementSource> + 'static> OwnDashboard for FactIn<Row> {
     fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
         OwnTiles::default()
     }
 }
 
 /// Both optimizer checks and the advisor read the same requests, plans and catalog.
-fn optimizer<'s, Row: OwnRow<Source: CollectionSource> + 'static>(
+fn optimizer<'s, Row: OwnRow<Source: StatementSource> + 'static>(
     evidence: &dyn OwnEvidence<'s, FactIn<Row>>,
 ) -> Result<Arc<OptimizerInputs<'s>>> {
     let bind = || {
@@ -291,21 +311,21 @@ fn optimizer<'s, Row: OwnRow<Source: CollectionSource> + 'static>(
     evidence.prepared().optimizer.get_or_init(bind).clone()
 }
 
-fn indexed_views<'s, Row: OwnRow<Source: CollectionSource> + 'static>(
+fn indexed_views<'s, Row: OwnRow<Source: StatementSource> + 'static>(
     facts: &OwnFacts<'s, FactIn<Row>>,
 ) -> Option<&'s MssqlIndexedViewCatalog> {
     facts.observed.iter().find_map(|fact| if let MssqlFact::IndexedViews(views) = fact { Some(&**views) } else { None })
 }
 
 /// How long the scan's statements were watched. Unknown for a scan that didn't record what it was asked for.
-fn window_minutes<Row: OwnRow<Source: CollectionSource> + 'static>(
+fn window_minutes<Row: OwnRow<Source: StatementSource> + 'static>(
     evidence: &dyn OwnEvidence<'_, FactIn<Row>>,
 ) -> Option<u32> {
     evidence.scan().base().fields().scan_request.as_ref().map(|request| request.window_minutes)
 }
 
 /// Every index of the scan with the waits that SQL Server counted on it.
-fn contentions<'e, 's: 'e, Row: OwnRow<Source: CollectionSource> + 'static>(
+fn contentions<'e, 's: 'e, Row: OwnRow<Source: StatementSource> + 'static>(
     evidence: &'e dyn OwnEvidence<'s, FactIn<Row>>,
 ) -> impl Iterator<Item = (&'s IndexStat, Option<&'s IndexContention>)> + 'e {
     let indexes = evidence.scan().base().fields().indexes.iter().enumerate();
@@ -313,7 +333,7 @@ fn contentions<'e, 's: 'e, Row: OwnRow<Source: CollectionSource> + 'static>(
 }
 
 /// The checks of waits and of escalations read the same counters and the same statements.
-fn index_work<'e, 's, Row: OwnRow<Source: CollectionSource> + 'static>(
+fn index_work<'e, 's, Row: OwnRow<Source: StatementSource> + 'static>(
     evidence: &'e dyn OwnEvidence<'s, FactIn<Row>>,
 ) -> Result<&'e (IndexPopulation<'s>, IndexWorkload<'s>)> {
     let bind = || {
@@ -325,7 +345,7 @@ fn index_work<'e, 's, Row: OwnRow<Source: CollectionSource> + 'static>(
 }
 
 /// Both checks of compilations read the same saved statements.
-fn compilations<'e, 's, Row: OwnRow<Source: CollectionSource> + 'static>(
+fn compilations<'e, 's, Row: OwnRow<Source: StatementSource> + 'static>(
     evidence: &'e dyn OwnEvidence<'s, FactIn<Row>>,
 ) -> Result<&'e (CompilationQueueDiagnosis<'s>, CompilationPolicyDiagnosis<'s>)> {
     let bind = || {
@@ -336,7 +356,7 @@ fn compilations<'e, 's, Row: OwnRow<Source: CollectionSource> + 'static>(
 }
 
 /// How full each file is: by its own exact counts where they were read, and otherwise by the shared chart.
-fn allocations<Row: OwnRow<Source: CollectionSource> + 'static>(
+fn allocations<Row: OwnRow<Source: StatementSource> + 'static>(
     evidence: &dyn OwnEvidence<'_, FactIn<Row>>,
 ) -> Contributed<Vec<AllocationReading>> {
     let spaces = AllocationEvidence::from_read(only!(evidence, Storage), evidence.spaces()).unwrap_or_default();

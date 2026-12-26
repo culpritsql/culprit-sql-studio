@@ -39,7 +39,7 @@ function MssqlSchemaIndexRows({ report, index, sourceState }: { report: Report; 
 }
 
 export const panels = Object.freeze<EnginePanels>({
-  StatementGrantPanel: CachedGrantStatement,
+  OriginalRowPanel: CachedGrantStatement,
   FindingEvidence,
   compileHistory,
   SchemaTableFacts: TableSignalFacts,

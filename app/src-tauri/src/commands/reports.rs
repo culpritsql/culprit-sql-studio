@@ -429,15 +429,20 @@ mod report_projection_tests {
         let opened = culprit_workspace::reading::open_in(&shared, &roster).unwrap();
         let shown = culprit_workspace::present_report_for_app(&roster, opened).unwrap().0;
         std::fs::remove_dir_all(&folder).unwrap();
-        let rows = shown["snapshot"]["pressure"]["grants"][0]["observations"].as_array().unwrap();
+        let facts =
+            shown["snapshot"]["observations"].as_array().unwrap().iter().map(|row| &row["body"]["data"]["fact"]);
+        let reads = facts.filter(|fact| fact["kind"] == "statement-grants").collect::<Vec<_>>();
+        let [read] = reads[..] else { panic!("the scan has one read of the grants") };
+        let rows = read["data"]["observations"].as_array().unwrap();
         let statements = rows.iter().map(|row| &row["context"]["identity"]).collect::<Vec<_>>();
         assert_eq!(statements[0]["sql_handle"], statements[1]["sql_handle"], "both plans are of one batch");
         assert_ne!(statements[0]["plan_handle"], statements[1]["plan_handle"]);
         let findings = shown["findings"].as_array().unwrap().iter();
-        let named = findings.filter_map(|finding| finding["facts"].get("statement_grant")).collect::<Vec<_>>();
+        let named = findings.filter_map(|finding| finding["facts"].get("original_row")).collect::<Vec<_>>();
         assert_eq!(named.len(), 2);
         for named in named {
-            assert_eq!(statements.iter().filter(|statement| ***statement == named["identity"]).count(), 1);
+            let handle = &named["named_by"]["plan_handle"]["original"];
+            assert_eq!(statements.iter().filter(|statement| statement["plan_handle"] == *handle).count(), 1);
         }
     }
 

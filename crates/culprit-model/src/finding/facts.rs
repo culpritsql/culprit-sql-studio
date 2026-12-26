@@ -146,6 +146,35 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rule_id: Option<String>,
+    /// The row of the engine's own read that the check judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub original_row: Option<Box<OriginalRow>>,
+}
+
+/// The one row of an engine's own read that a finding is about. What the row has beyond the finding, such as the whole
+/// text of its statement, is only there, so a reader looks the row up by this.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct OriginalRow {
+    pub engine: crate::EngineId,
+    pub source: crate::SourceId,
+    /// The read that has the row.
+    pub capture: crate::CaptureIdentity,
+    /// The columns that tell the row from the others of its read, as the server gave them.
+    pub named_by: std::collections::BTreeMap<String, crate::NativeValue>,
+    /// How the engine's own section of the report names the read and the row.
+    pub snapshot_key: String,
+    pub observation_key: String,
+}
+
+impl OriginalRow {
+    /// What names the row stays, so that a shared copy of the finding opens the row in the shared copy of the scan. The
+    /// text of the statement is only in that row.
+    pub fn hide_secrets(&mut self) {
+        let Self { engine: _, source: _, capture, named_by: _, snapshot_key: _, observation_key: _ } = self;
+        capture.hide_secrets();
+    }
 }
 
 /// The recipe behind each text of a finding: the catalog message and its typed arguments. Sharing hides private

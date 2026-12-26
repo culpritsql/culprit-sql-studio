@@ -7,7 +7,7 @@ use culprit_model::i18n::Message;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::workload::StatementOrigin;
 use culprit_model::{
-    Counter, Metric, OriginalDigest, Result,
+    Counter, Metric, NativeValue, OriginalDigest, Result,
     error_detail::CollectionStop,
     time::{canonical_local_time, valid_local_time},
     valid_digest,
@@ -15,26 +15,6 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct StatementGrantReference {
-    pub snapshot_key: String,
-    pub observation_key: String,
-    /// Read and native tuple locate a unique original row; consumers do not recreate the opaque hashes.
-    pub capture: culprit_model::CaptureIdentity,
-    pub identity: CachedStatementIdentity,
-}
-
-impl StatementGrantReference {
-    /// The keys, the handles and the place of the original row stay. The text of the statement is only in that row.
-    pub fn hide_secrets(&mut self) {
-        let Self { snapshot_key: _, observation_key: _, capture, identity: _ } = self;
-        capture.hide_secrets();
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -194,6 +174,30 @@ impl Twins {
 pub struct StatementProof(OriginalDigest);
 
 impl CachedStatementIdentity {
+    /// Its fields for a reference to its row. A reader without the originals gets the same names in place of the handles
+    /// as in the row.
+    pub fn columns(&self) -> BTreeMap<String, NativeValue> {
+        let Self {
+            plan_handle,
+            sql_handle,
+            statement_start_bytes,
+            statement_end_bytes,
+            created_without_offset,
+            plan_generation,
+            twin,
+        } = self;
+        let columns: [(&str, NativeValue); 6] = [
+            ("plan_handle", plan_handle.clone().into()),
+            ("sql_handle", sql_handle.clone().into()),
+            ("statement_start_bytes", statement_start_bytes.to_string().into()),
+            ("statement_end_bytes", statement_end_bytes.to_string().into()),
+            ("created_without_offset", created_without_offset.as_str().into()),
+            ("plan_generation", plan_generation.as_str().into()),
+        ];
+        let twin = (!is_the_first(twin)).then(|| ("twin", twin.to_string().into()));
+        columns.into_iter().chain(twin).map(|(name, value)| (name.to_owned(), value)).collect()
+    }
+
     /// Only two admitted native statement coordinates can identify the same statement.
     pub fn same_statement(&self, other: &Self) -> bool {
         matches!((self.proof(), other.proof()), (Ok(left), Ok(right)) if left == right)
@@ -271,7 +275,19 @@ impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CachedStatementIdentity, valid_statement_range};
+    use super::{BTreeMap, CachedStatementIdentity, Serialize, valid_statement_range};
+    use culprit_model::advice_sql::for_any_reader;
+    use serde_json::Value;
+
+    /// Every value as a text, whatever it is in JSON.
+    fn written(row: &impl Serialize) -> BTreeMap<String, String> {
+        let Value::Object(columns) = serde_json::to_value(row).unwrap() else { panic!("a row has columns") };
+        let as_text = |value: Value| {
+            let value = value.get("original").cloned().unwrap_or(value);
+            value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+        };
+        columns.into_iter().map(|(name, value)| (name, as_text(value))).collect()
+    }
 
     #[test]
     fn statement_comparison_uses_canonical_coordinates_and_never_equates_two_rejected_keys() {
@@ -294,6 +310,28 @@ mod tests {
         current.statement_start_bytes = 1;
         assert!(current.proof().is_err());
         assert!(!current.same_statement(&current));
+    }
+
+    /// A reader compares each field of a row with the column of the same name.
+    #[test]
+    fn the_columns_of_a_row_are_its_fields_as_every_reader_gets_them() {
+        let of_a_batch = CachedStatementIdentity {
+            twin: 0,
+            plan_handle: "0x0600bc".into(),
+            sql_handle: "0x0200ad".into(),
+            statement_start_bytes: 6,
+            statement_end_bytes: -1,
+            created_without_offset: "2026-11-14T12:00:00.003".into(),
+            plan_generation: "8".into(),
+        };
+        let of_a_module = CachedStatementIdentity { sql_handle: "0x0300ad".into(), ..of_a_batch.clone() };
+        let the_third = CachedStatementIdentity { twin: 2, ..of_a_batch.clone() };
+        for statement in [of_a_batch, of_a_module, the_third] {
+            assert_eq!(written(&statement), written(&statement.columns()));
+            let (fields, columns) = for_any_reader(|| (written(&statement), written(&statement.columns())));
+            assert_eq!(fields, columns);
+            assert!(columns.values().all(|value| !value.contains("0600bc") && !value.contains("0200ad")));
+        }
     }
 
     #[test]

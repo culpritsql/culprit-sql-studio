@@ -1,11 +1,13 @@
 import { Sql } from "@culpritsql/plan-viewer";
 import { key, t } from "../../lib/i18n";
-import type { StatementGrantProps } from "../engine-panels";
+import { SOURCE_IDS } from "../../lib/health-sources";
+import type { OriginalRowProps } from "../engine-panels";
 import { originalStatementGrant } from "./statement-grant-reference";
 import { TimedText } from "../../components/ui/When";
 
 /** Original cache-entry text is read-only evidence, never a fabricated workload query or an execution action. */
-export function CachedGrantStatement({ snapshot, reference }: StatementGrantProps) {
+export function CachedGrantStatement({ snapshot, reference }: OriginalRowProps) {
+  if (reference.source !== SOURCE_IDS.GRANTS) return null;
   const original = originalStatementGrant(snapshot, reference);
   if (!original) return <section aria-label={t("ui.statement_grants.evidence")}>
     <h3>{t("ui.statement_grants.evidence")}</h3>

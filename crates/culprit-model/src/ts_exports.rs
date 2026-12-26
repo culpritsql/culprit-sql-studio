@@ -267,6 +267,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::finding::FindingFacts::export(&config)?;
     crate::outlook::Outlook::export(&config)?;
     crate::finding::FindingStatement::export(&config)?;
+    crate::finding::OriginalRow::export(&config)?;
+    crate::NativeValue::export(&config)?;
     crate::finding::FindingMessages::export(&config)?;
     crate::error::DatabaseFailure::export(&config)?;
     crate::error::ErrorDiagnostic::export(&config)?;

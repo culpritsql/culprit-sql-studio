@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CachedGrantStatement } from "../views/engine-panels";
+import { OriginalRowEvidence } from "../views/engine-panels";
 import type { Engine } from "../gen/Engine";
+import type { OriginalRow } from "../gen/OriginalRow";
 import type { PayloadUnavailable } from "../gen/PayloadUnavailable";
 import type { Snapshot } from "../gen/Snapshot";
-import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import { ORIGINAL_CACHED_SQL, OTHER_CACHED_SQL, statementGrant, statementGrantObservation, statementGrantRead, statementGrantReference, statementGrantSnapshot } from "../test/statement-grants";
 import { t } from "./i18n";
 import { originalStatementGrant } from "../views/mssql/statement-grant-reference";
 
-function show(snapshot: Snapshot, reference: StatementGrantReference): string {
-  return renderToStaticMarkup(<CachedGrantStatement snapshot={snapshot} reference={reference} />);
+function show(snapshot: Snapshot, reference: OriginalRow): string {
+  return renderToStaticMarkup(<OriginalRowEvidence snapshot={snapshot} reference={reference} />);
 }
 
 test("the full native tuple selects exact SQL despite equal hashes and reordered rows, without creating a workload query", () => {
@@ -37,6 +37,20 @@ test("a report without a registered grant panel renders no grant evidence", () =
   const snapshot = statementGrantSnapshot([read]);
   snapshot.server.engine = "eighth" as Engine;
   expect(show(snapshot, statementGrantReference(read))).toBe("");
+});
+
+test("the row of another read of SQL Server shows no grant evidence", () => {
+  const read = statementGrantRead();
+  expect(show(statementGrantSnapshot([read]), { ...statementGrantReference(read), source: "another read" })).toBe("");
+});
+
+test("a reference without a field of its row, or with one more, finds nothing", () => {
+  const read = statementGrantRead();
+  const { plan_generation: _, ...fewer } = statementGrantReference(read).named_by;
+  const more = { ...statementGrantReference(read).named_by, twin: "1" };
+  for (const named_by of [fewer, more]) {
+    expect(originalStatementGrant(statementGrantSnapshot([read]), { ...statementGrantReference(read), named_by })).toBeNull();
+  }
 });
 
 test("a different read or outbox revision cannot supply the original statement", () => {

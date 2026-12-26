@@ -58,7 +58,6 @@ NATIVE_PLAN = {
         CachedStatementIdentity CompletedSpillEntry CompletedSpillReference CompletedSpillReport
         CompletedSpillState CompletedSpillStatementBinding StatementGrantExplanation StatementGrantRead
         StatementGrantReport
-        StatementGrantReference
         FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport MssqlFullTextPopulationMetadata
         MssqlFullTextPopulationTarget
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
@@ -143,7 +142,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     StatementCost StatementActivity RecordedTotals RecordedWaits
     FamilyBasis FamilyDifference FamilyMember OmittedMembers RecordedPeriod RecordedWork UnreadWork StatementFamily StatementId
     WorkExtent TextRules HeavyMeasure HeavyStatement HeavyWork ReadPart OmittedStatements RankedStatements CallPattern ComparedStatement ContendedTime ContendedWait LongestWaiter GrowingWork GrownDay CallsCompared FollowedAs FollowedStatement EarlierHours HourCompared RecordedShare SampledHour SampledTime ShareOf WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
-    CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingStatement Outlook FindingMessages
+    CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingStatement OriginalRow NativeValue Outlook FindingMessages
     RetainedFailureExplanation
     LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
     SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobEntry JobEntryKind JobState JobExecutionStatus JobExecutionLabel JobExecutionLabelOrigin

@@ -3,6 +3,7 @@
 pub(in crate::analysis::checks) mod compilation_policy;
 mod compile_queue;
 mod index_waits;
+mod memory_grant;
 mod memory_queue;
 mod storage_capacity;
 

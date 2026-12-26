@@ -7,21 +7,22 @@ use crate::plan_cache::{
     },
     runtime::read::StatementSource,
 };
-use culprit_mssql_portable::reports::statements::StatementGrantReference;
+use crate::read_sources::activity::STATEMENT_GRANTS;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Findings, MetricEvidence, MetricValue, Scan,
-    Tense, Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement, workload_finding::number,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
+    Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::{
-    CaptureIdentity, Counter, Fix, Metric, MetricKey, OriginalDigest, Result, SectionProvenance, Severity, SourceState,
-    Unit,
+    CaptureIdentity, Counter, Fix, Metric, MetricKey, OriginalDigest, Result, SectionProvenance, Severity, SourceId,
+    SourceState, Unit,
     finding::{
-        Actionability, Category, Confidence, FindingFacts, Subject, SubjectKind, VerificationBasis, WorkloadDependency,
+        Actionability, Category, Confidence, FindingFacts, OriginalRow, Subject, SubjectKind, VerificationBasis,
+        WorkloadDependency,
     },
     format,
     i18n::{Message, MessageValue},
@@ -46,12 +47,14 @@ struct RetainedEntry<'a> {
 }
 
 impl RetainedEntry<'_> {
-    fn reference(&self) -> StatementGrantReference {
-        StatementGrantReference {
+    fn original_row(&self) -> OriginalRow {
+        OriginalRow {
+            engine: crate::ID,
+            source: SourceId::from_static(STATEMENT_GRANTS.id),
+            capture: self.capture.clone(),
+            named_by: self.grant.row.context.identity.columns(),
             snapshot_key: self.snapshot_key.clone(),
             observation_key: self.grant.observation_key.clone(),
-            capture: self.capture.clone(),
-            identity: self.grant.row.context.identity.clone(),
         }
     }
 }
@@ -70,7 +73,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         Category::Queries,
         culprit_check_kit::who::MEASURED_STATEMENT,
         &[
-            Requirement::Source(crate::read_sources::activity::STATEMENT_GRANTS.id),
+            Requirement::Source(STATEMENT_GRANTS.id),
             Requirement::Incomplete(culprit_model::key!("evidence.statement_grants_historical")),
         ],
         || culprit_check_kit::CheckText {
@@ -97,13 +100,6 @@ impl<'a> MemoryGrantDiagnosis<'a> {
             .flatten()
             .collect();
         Self(Contributed::new(origin, entries))
-    }
-
-    pub fn run_with_receipts(
-        &self,
-        scan: &Scan<'_>,
-    ) -> Result<Findings<(culprit_check_kit::Finding, StatementGrantReference)>> {
-        culprit_check_kit::run_diagnosis_with(self, scan, |case| case.entry.reference())
     }
 }
 
@@ -174,6 +170,7 @@ impl<'a> Diagnosis for MemoryGrantDiagnosis<'a> {
                 let facts = FindingFacts {
                     focuses_plan_view: true,
                     workload_dependency: Some(WorkloadDependency::Independent),
+                    original_row: Some(Box::new(entry.original_row())),
                     ..Default::default()
                 };
                 let evidence =

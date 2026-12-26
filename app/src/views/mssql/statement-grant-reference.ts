@@ -2,8 +2,8 @@ import type { CachedStatementIdentity } from "../../gen/CachedStatementIdentity"
 import type { CaptureIdentity } from "../../gen/CaptureIdentity";
 import type { CollectionDescription } from "../../gen/CollectionDescription";
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
+import type { OriginalRow } from "../../gen/OriginalRow";
 import type { Snapshot } from "../../gen/Snapshot";
-import type { StatementGrantReference } from "../../gen/StatementGrantReference";
 import type { StatementGrantSnapshot } from "../../gen/StatementGrantSnapshot";
 import type { StatementGrantStatistics } from "../../gen/StatementGrantStatistics";
 import { SOURCE_IDS } from "../../lib/health-sources";
@@ -12,13 +12,13 @@ import { statementGrants } from "./facts";
 export type OriginalStatementGrant = { read: StatementGrantSnapshot<CollectionDescription>; row: StatementGrantStatistics };
 
 /** Locate one original row in this immutable report. Opaque backend keys are never recreated in the frontend. */
-export function originalStatementGrant(snapshot: Snapshot, reference: StatementGrantReference): OriginalStatementGrant | null {
+export function originalStatementGrant(snapshot: Snapshot, reference: OriginalRow): OriginalStatementGrant | null {
   if (!reference.snapshot_key || !reference.observation_key) return null;
   const reads = statementGrants(snapshot).filter((read) => sameCapture(read.capture, reference.capture));
   if (reads.length !== 1) return null;
   const read = reads[0]!;
   if (!eligibleRead(snapshot, read)) return null;
-  const rows = read.observations.filter((row) => sameEntry(row.context.identity, reference.identity));
+  const rows = read.observations.filter((row) => isNamedBy(row.context.identity, reference.named_by));
   return rows.length === 1 ? { read, row: rows[0]! } : null;
 }
 
@@ -30,10 +30,13 @@ function sameCapture(left: CaptureIdentity, right: CaptureIdentity): boolean {
   return a.outbox_id === b.outbox_id && a.owner_epoch === b.owner_epoch && a.sequence === b.sequence;
 }
 
-function sameEntry(left: CachedStatementIdentity, right: CachedStatementIdentity): boolean {
-  return left.plan_handle === right.plan_handle && left.sql_handle === right.sql_handle && left.twin === right.twin
-    && left.statement_start_bytes === right.statement_start_bytes && left.statement_end_bytes === right.statement_end_bytes
-    && left.created_without_offset === right.created_without_offset && left.plan_generation === right.plan_generation;
+/** The reference has every field of its row and no other one. A handle that this reader may not see has the same substitute in both. */
+function isNamedBy(row: CachedStatementIdentity, columns: OriginalRow["named_by"]): boolean {
+  const fields = Object.entries(row);
+  return fields.length === Object.keys(columns).length && fields.every(([name, value]) => {
+    const column = columns[name];
+    return String(value) === (typeof column === "object" ? column.original : column);
+  });
 }
 
 function eligibleRead(snapshot: Snapshot, read: StatementGrantSnapshot<CollectionDescription>): boolean {

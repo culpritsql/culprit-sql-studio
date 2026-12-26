@@ -107,6 +107,7 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
         messages,
         plan_baseline,
         rule_id,
+        original_row,
     } = facts;
     public((
         advice,
@@ -146,6 +147,9 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
     }
     if let Some(group) = deadlock_group {
         group.share(grammar);
+    }
+    if let Some(row) = original_row {
+        row.hide_secrets();
     }
     hide_secrets(cleanup_holder.iter_mut().chain(cleanup_retention_key));
     // A rule is named by its check. Anything else in its place could be text.

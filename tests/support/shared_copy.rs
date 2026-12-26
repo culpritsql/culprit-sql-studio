@@ -52,7 +52,9 @@ pub fn with_cached_statements(
         },
         "observations": rows.collect::<Vec<_>>(),
     });
-    scan.pressure.get_or_insert_default().native.grants = serde_json::from_value(json!([read])).unwrap();
+    let fact = json!({ "engine": "mssql", "fact": { "kind": "statement-grants", "data": read } });
+    let row = json!({ "source": GRANTS, "scope": "database", "body": { "kind": "engine", "data": fact } });
+    scan.observations.push(serde_json::from_value(row).unwrap());
     scan.sources.retain(|source| source.source != GRANTS);
     let source = SourceId::parse(GRANTS).unwrap();
     scan.sources.push(SourceOutcome { source, state: SourceState::Partial, reason: None });

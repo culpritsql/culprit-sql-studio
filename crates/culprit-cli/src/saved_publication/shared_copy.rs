@@ -3,6 +3,7 @@
 use super::*;
 use crate::test_support::shared_copy::{HANDLES, Handles, OTHER_HANDLES, with_cached_statements};
 use culprit_core::Report;
+use culprit_mssql::facts::scan::statement_grants;
 use culprit_mssql_portable::{Handle, reports::statements::CachedStatementIdentity};
 use culprit_workspace::{AgentAccess, NewConnection, reports};
 use std::path::PathBuf;
@@ -42,12 +43,12 @@ async fn shared(handles: Handles, executions: u32) -> (SavedWorkspace, Report, P
 }
 
 fn statements(report: &Report) -> Vec<&CachedStatementIdentity> {
-    let reads = &report.snapshot.pressure.as_ref().unwrap().native.grants;
-    reads.iter().flat_map(|read| &read.observations).map(|row| &row.context.identity).collect()
+    let reads = statement_grants(&report.snapshot);
+    reads.flat_map(|read| &read.observations).map(|row| &row.context.identity).collect()
 }
 
 fn grants_too_large(report: &Report) -> Vec<&culprit_core::Finding> {
-    report.findings.iter().filter(|finding| finding.facts.statement_grant.is_some()).collect()
+    report.findings.iter().filter(|finding| finding.facts.original_row.is_some()).collect()
 }
 
 #[tokio::test]
@@ -68,11 +69,11 @@ async fn a_shared_copy_is_opened_from_the_command_line_and_over_mcp_with_the_sta
     let opened = grants_too_large(&copy);
     let ids = |found: &[&culprit_core::Finding]| found.iter().map(|finding| finding.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&opened), ids(&found));
-    let read = &copy.snapshot.pressure.as_ref().unwrap().native.grants[0];
+    let read = statement_grants(&copy.snapshot).next().unwrap();
     for finding in &opened {
-        let reference = finding.facts.statement_grant.as_ref().unwrap();
-        assert_eq!(reference.snapshot_key, read.key().unwrap());
-        assert_eq!(statements(&copy).iter().filter(|statement| ***statement == reference.identity).count(), 1);
+        let row = finding.facts.original_row.as_ref().unwrap();
+        assert_eq!(row.snapshot_key, read.key().unwrap());
+        assert_eq!(statements(&copy).iter().filter(|statement| statement.columns() == row.named_by).count(), 1);
     }
 
     let analyzed = mine.json(&["--format", "json", "analyze", path.to_str().unwrap()]).await;

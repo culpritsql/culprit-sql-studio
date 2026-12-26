@@ -1,6 +1,6 @@
-//! Pressure checks: memory grants, compile load, worker and connection limits, open transactions that hold cleanup
-//! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
-//! of the snapshot's waits, pressure signals and resource samples.
+//! Pressure checks: worker and connection limits, open transactions that hold cleanup back, results the application
+//! reads slowly, forced checkpoints and row-lock waits. Pure functions of the snapshot's waits, pressure signals and
+//! resource samples.
 
 pub(crate) use crate::Finding;
 #[cfg(test)]
@@ -28,9 +28,6 @@ mod tests;
 pub(crate) mod words;
 pub(crate) mod worker_pressure;
 
-pub(crate) use crate::analysis::checks::mssql::memory_grant::MemoryGrantCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::memory_grant::memory_grant;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mysql::row_lock_waits::row_lock_waits;
 pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::CheckpointPressureCheck;
@@ -49,6 +46,11 @@ pub(crate) use worker_pressure::worker_pressure;
 #[cfg(test)]
 pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
     super::test_own_run(&culprit_mssql::pressure_checks::compile_pressure::DECLARATION, snapshot)
+}
+
+#[cfg(test)]
+pub(crate) fn memory_grant(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_mssql::memory_grant::DECLARATION, snapshot)
 }
 
 #[cfg(test)]

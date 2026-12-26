@@ -39,7 +39,7 @@ test("an independent cached-grant finding shows exact original SQL without a wor
     finding.verify = [];
     finding.caveats = [];
     finding.inactive = false;
-    finding.facts.statement_grant = reference;
+    finding.facts.original_row = reference;
     finding.facts.workload_dependency = "independent";
     finding.impact.db_time_share = null;
     finding.impact.time_ms_per_day = null;

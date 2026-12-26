@@ -1754,7 +1754,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     finding.facts.recommended_plan =
         Some(culprit_model::finding::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     finding.facts.runtime_variation = None;
-    finding.facts.statement_grant = None;
+    finding.facts.original_row = None;
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let bound = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(bound.summary, "…");

@@ -1293,22 +1293,16 @@ mod tests {
         .unwrap();
         let finding = report.findings.iter_mut().find(|finding| !finding.queries.is_empty()).unwrap();
         finding.facts.recorded_statement = Some(Box::new(recorded.clone()));
-        let grant: culprit_mssql_portable::reports::statements::StatementGrantReference =
-            serde_json::from_value(serde_json::json!({
-                "snapshot_key": "grant-read-key",
-                "observation_key": "grant-row-key",
-                "capture": {"observation_id": "grant-read", "revision": null},
-                "identity": {
-                    "plan_handle": "0x0102",
-                    "sql_handle": "0x0304",
-                    "statement_start_bytes": 0,
-                    "statement_end_bytes": -1,
-                    "created_without_offset": "2030-05-06T04:00:00.003",
-                    "plan_generation": "1",
-                },
-            }))
-            .unwrap();
-        finding.facts.statement_grant = Some(grant.clone());
+        let row: culprit_model::finding::OriginalRow = serde_json::from_value(serde_json::json!({
+            "engine": culprit_portable_roster::engine_ids::MSSQL,
+            "source": culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id,
+            "capture": {"observation_id": "grant-read", "revision": null},
+            "named_by": {"plan_handle": {"original": "0x0102"}, "statement_start_bytes": "0"},
+            "snapshot_key": "grant-read-key",
+            "observation_key": "grant-row-key",
+        }))
+        .unwrap();
+        finding.facts.original_row = Some(Box::new(row.clone()));
         let group = culprit_model::plan::deadlock::DeadlockGroup {
             pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
             objects: vec!["app.items".into(), "app.orders".into()],
@@ -1321,7 +1315,7 @@ mod tests {
         let shared = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
         let finding = shared.findings.iter().find(|finding| finding.id == id).unwrap();
         assert_eq!(finding.facts.recorded_statement.as_deref(), Some(&recorded));
-        assert_eq!(finding.facts.statement_grant, Some(grant));
+        assert_eq!(finding.facts.original_row.as_deref(), Some(&row));
         assert_eq!(finding.facts.deadlock_group, Some(group));
         assert!(!serde_json::to_string(&shared).unwrap().contains("private-note"));
     }

@@ -2,7 +2,7 @@ import { actionLabel, isActionable } from "../lib/findings";
 import { ArrowUpRight, Bot, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SignalEvidence } from "./report-evidence";
-import { CachedGrantStatement } from "./engine-panels";
+import { OriginalRowEvidence } from "./engine-panels";
 import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../components/FindingShare";
 import {
   estRows,
@@ -114,7 +114,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
 
         <SignalEvidence report={report} finding={finding} />
 
-        {finding.facts?.statement_grant && <CachedGrantStatement snapshot={report.snapshot} reference={finding.facts.statement_grant} />}
+        {finding.facts?.original_row && <OriginalRowEvidence snapshot={report.snapshot} reference={finding.facts.original_row} />}
 
         {queries.length > 0 && (
           <section>

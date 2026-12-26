@@ -1,12 +1,11 @@
 use super::{Arc, Check, Finding, Pipeline, Refine, Report};
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::CheckEngines;
-use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::finding::{Category, CheckInfo, OriginalRow};
 use culprit_model::{
     CaptureIdentity,
     engine_access::{CheckPlans, EngineAccess},
 };
-use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, StatementGrantReference};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);
@@ -42,10 +41,10 @@ impl Check for FixedFinding {
     }
 }
 
-struct InsertGrant(StatementGrantReference);
-impl Refine for InsertGrant {
+struct InsertRow(Box<OriginalRow>);
+impl Refine for InsertRow {
     fn name(&self) -> &str {
-        "insert native grant"
+        "insert the row of another engine"
     }
 
     fn refine_traced_in(
@@ -55,7 +54,7 @@ impl Refine for InsertGrant {
         _: culprit_model::engine_access::EngineAccess,
         _: culprit_model::CheckEngines<'_>,
     ) -> Vec<culprit_model::refinement::RefinementDecision> {
-        findings[0].facts.statement_grant = Some(self.0.clone());
+        findings[0].facts.original_row = Some(self.0.clone());
         Vec::new()
     }
 }
@@ -78,21 +77,15 @@ impl Refine for Observe {
     }
 }
 
-fn grant_reference() -> StatementGrantReference {
-    StatementGrantReference {
-        snapshot_key: "archived-grants".into(),
-        observation_key: "statement-grant".into(),
+fn row_of_sql_server() -> Box<OriginalRow> {
+    Box::new(OriginalRow {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        source: culprit_model::SourceId::from_static("cached rows"),
         capture: CaptureIdentity { observation_id: "native-capture".into(), revision: None },
-        identity: CachedStatementIdentity {
-            twin: 0,
-            plan_handle: "0102".into(),
-            sql_handle: "0304".into(),
-            statement_start_bytes: 0,
-            statement_end_bytes: -1,
-            created_without_offset: "2026-01-01T00:00:00".into(),
-            plan_generation: "1".into(),
-        },
-    }
+        named_by: [("handle".into(), "0102".into())].into(),
+        snapshot_key: "read-key".into(),
+        observation_key: "row-key".into(),
+    })
 }
 
 #[test]
@@ -193,9 +186,9 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
         let mut pipeline = Pipeline::builtin().without_checks();
         let mut finding = report.findings[0].clone();
         if from_check {
-            finding.facts.statement_grant = Some(grant_reference());
+            finding.facts.original_row = Some(row_of_sql_server());
         } else {
-            pipeline = pipeline.with_refine(Arc::new(InsertGrant(grant_reference())));
+            pipeline = pipeline.with_refine(Arc::new(InsertRow(row_of_sql_server())));
         }
         let pipeline = pipeline
             .with_check_in(Arc::new(FixedFinding(finding)), engines)

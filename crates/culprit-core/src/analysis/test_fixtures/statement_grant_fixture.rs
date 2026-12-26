@@ -13,6 +13,7 @@ use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
+    finding::OriginalRow,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
     workload::StatementOrigin,
@@ -98,6 +99,19 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             continuity: SourceContinuity::Unverified,
         },
         observations: vec![row],
+    }
+}
+
+/// How a finding names the first row of this read.
+pub(crate) fn original_row(read: &StatementGrantSnapshot) -> OriginalRow {
+    let identity = &read.observations[0].context.identity;
+    OriginalRow {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        source: culprit_model::SourceId::from_static(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id),
+        capture: read.capture.clone(),
+        named_by: identity.columns(),
+        snapshot_key: read.key().unwrap(),
+        observation_key: identity.key().unwrap(),
     }
 }
 

@@ -150,11 +150,8 @@ fn redact_finding_with_grammars(
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
     let mut f = finding.clone();
-    let FindingFacts { base, statement_grant, case } = &mut f.facts;
+    let FindingFacts { base, case } = &mut f.facts;
     public(base); // Checks decides below for each of these facts.
-    if let Some(reference) = statement_grant {
-        reference.hide_secrets();
-    }
     if let Some(case) = case {
         case.redact_for_sharing(profile.grammar());
     }

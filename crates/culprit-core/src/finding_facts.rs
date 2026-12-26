@@ -1,6 +1,5 @@
-//! Core finding evidence with exact native or retained source bindings.
+//! What a report's finding carries: the facts of the check, and the case that Core made of it.
 
-use culprit_mssql_portable::reports::statements::StatementGrantReference;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,10 +10,6 @@ pub struct FindingFacts {
     #[serde(flatten)]
     #[ts(flatten)]
     pub base: culprit_model::finding::FindingFacts,
-    /// An exact original cached grant entry, independent of workload query references or current ownership.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub statement_grant: Option<StatementGrantReference>,
     /// Who or what is responsible, in a scan. A finding of the collector has it beside itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
