@@ -3620,6 +3620,10 @@ reads no database, because only the archive can confirm that no other collector 
 every five seconds, reports the event with `collecting` set to `false` and the name of the `archive`, and `/ready` gives
 the reason `archive-awaited`. An archive whose container doesn't exist counts as one that doesn't answer.
 
+`culprit_collector_archive_root_bytes` is the size of `recovery.json`, the one object that every commit writes again. It
+grows with the number of databases and with what the warehouse doesn't have yet, but not with the incidents that the
+archive has seen: those are in the objects of `original-groups/`. The archive takes no more commits at 8 MiB.
+
 A failed sign-in to the archive or to the warehouse has the same effect as a store that doesn't answer: nothing ends,
 and the collector tries again. The log and `/ready` name the reason, and the event `archive-unreachable` has it as
 `sign_in`. An outage of the identity service ends by itself. Something that is wrong for good, for example a missing

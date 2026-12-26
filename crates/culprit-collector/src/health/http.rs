@@ -150,6 +150,8 @@ mod tests {
         health.archive(Some(&awaited)).unwrap();
         assert!(get(address, "/ready").await.contains("\r\n\r\nnot ready\narchive-awaited: "));
         assert!(get(address, "/metrics").await.contains("culprit_collector_archive_silent_seconds 90\n"));
+        health.archive_root(43_000).unwrap();
+        assert!(get(address, "/metrics").await.contains("culprit_collector_archive_root_bytes 43000\n"));
         health.archive(None).unwrap();
         health.initialized().unwrap();
         health.outbox(&crate::health::tests::status(0)).unwrap();

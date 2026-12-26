@@ -7,10 +7,15 @@ use culprit_evidence::analytical::{
 };
 use culprit_evidence::delivery::{object_store::read_json, recovery::PendingPage};
 use culprit_model::ErrorDetail;
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
-struct FixturePolicy;
+/// With `INCIDENTS`, each range has one incident of its own.
+struct FixturePolicy<const INCIDENTS: bool>;
 #[async_trait]
-impl RecoveryPolicy for FixturePolicy {
+impl<const INCIDENTS: bool> RecoveryPolicy for FixturePolicy<INCIDENTS> {
     type Domain = FixtureDomain;
     fn eligible(_: &RangeManifest<FixtureDomain>) -> Result<bool> {
         Ok(true)
@@ -26,12 +31,38 @@ impl RecoveryPolicy for FixturePolicy {
     }
     async fn validate_staged(
         _: &dyn RecoveryStore<FixtureDomain>,
-        _: &RangeManifest<FixtureDomain>,
+        manifest: &RangeManifest<FixtureDomain>,
     ) -> Result<Vec<OriginalHistoryPointer>> {
-        Ok(vec![])
+        Ok(INCIDENTS.then(|| incident(manifest)).into_iter().collect())
     }
 }
-type Store = ObjectRecoveryStore<FixturePolicy>;
+type Store = ObjectRecoveryStore<FixturePolicy<false>>;
+type IncidentStore = ObjectRecoveryStore<FixturePolicy<true>>;
+
+/// Every second range has its incident in the same list.
+fn incident(manifest: &RangeManifest<FixtureDomain>) -> OriginalHistoryPointer {
+    let sequence = manifest.capture.revision.as_ref().unwrap().sequence.parse::<u32>().unwrap();
+    let (stream, source_scope_id) = (TelemetryStream::OperationalSamples, digest(b"scope"));
+    let batch_id = batch_id(&manifest.capture.observation_id, stream).unwrap();
+    OriginalHistoryPointer {
+        group_key: format!("{:02x}{}", sequence % 2, &digest(manifest.range_id.as_bytes())[2..]),
+        range_id: manifest.range_id.clone(),
+        manifest_digest: manifest.digest().unwrap(),
+        reference: DiagnosticEvidenceRef {
+            origin: Default::default(),
+            capture: manifest.capture.clone(),
+            manifest_sha256: manifest.capture_manifest_sha256.clone().into(),
+            source_scope_id,
+            stream,
+            native_key: NativeRecordIdentity::Operational { source: "deadlocks".into(), key: "one".into() },
+            batch_id,
+            record_id: digest(b"row"),
+            payload_sha256: digest(b"payload").into(),
+            representation_version: REPRESENTATION_VERSION,
+            row_ordinal: 0,
+        },
+    }
+}
 
 fn prepared(directory: &Path, sequence: u32) -> PreparedRange<FixtureDomain> {
     let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
@@ -274,6 +305,70 @@ async fn an_archive_takes_the_next_capture_however_many_the_warehouse_does_not_h
     stage_and_commit(&store, &owner, Some(&head.range_id), &next).await.unwrap();
     let newest = store.pending_ranges(None, 1, RecoveryOrder::NewestFirst).await.unwrap();
     assert_eq!(newest.range_ids, [next.manifest().range_id.clone()]);
+}
+
+#[tokio::test]
+async fn an_incident_is_known_from_the_moment_that_the_root_names_its_list_and_later_ones_dont_replace_it() {
+    let root = tempfile::tempdir().unwrap();
+    let files = root.path().join("recovery");
+    let ranges = [1, 2, 3].map(|sequence| prepared(root.path(), sequence));
+    let incidents = ranges.each_ref().map(|range| incident(range.manifest()));
+    let keys = incidents.each_ref().map(|incident| incident.group_key.clone());
+    let contract = ranges[0].manifest().contract.clone();
+    let store = IncidentStore::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    // The process dies when the archive has the new list, but not the root that names it.
+    store.acquire().await.unwrap();
+    store.lists_with(&incidents[..1]).await.unwrap();
+    drop(store);
+
+    let mut head = None;
+    for (at, range) in ranges.iter().enumerate() {
+        let store = IncidentStore::open(FileObjects::at(&files), contract.clone()).await.unwrap();
+        let owner = store.acquire().await.unwrap();
+        let known = async || store.diagnostic_original_groups(&keys).await.unwrap().entries().clone();
+        let expected = |count: usize| {
+            let known = |place: usize| (place < count).then(|| incidents[place].clone());
+            keys.iter().enumerate().map(|(place, key)| (key.clone(), known(place))).collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(known().await, expected(at));
+        stage_and_commit(&store, &owner, head, range).await.unwrap();
+        assert_eq!(known().await, expected(at + 1));
+        head = Some(&range.manifest().range_id);
+        let written = std::fs::metadata(files.join(ROOT_KEY)).unwrap().len();
+        assert_eq!(store.root_bytes(), written, "the metric shows what each commit writes");
+    }
+}
+
+#[tokio::test]
+async fn a_lost_list_never_looks_like_new_incidents_and_stops_only_the_commits_that_need_it() {
+    let root = tempfile::tempdir().unwrap();
+    let files = root.path().join("recovery");
+    let ranges = [1, 2, 3, 4].map(|sequence| prepared(root.path(), sequence));
+    let ids = ranges.each_ref().map(|range| range.manifest().range_id.clone());
+    let keys = ranges.each_ref().map(|range| incident(range.manifest()).group_key);
+    let contract = ranges[0].manifest().contract.clone();
+    let store = IncidentStore::create(FileObjects::at(&files), contract).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    stage_and_commit(&store, &owner, None, &ranges[0]).await.unwrap();
+    stage_and_commit(&store, &owner, Some(&ids[0]), &ranges[1]).await.unwrap();
+    let list = store.root().await.unwrap().0.original_groups.of(&keys[..1]).unwrap().remove(0).saved.unwrap();
+    let path = files.join(original_groups_key(&list));
+    let saved = std::fs::read(&path).unwrap();
+    for damage in [None, Some(&b"{}"[..])] {
+        match damage {
+            None => std::fs::remove_file(&path).unwrap(),
+            Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+        }
+        let lookup = store.diagnostic_original_groups(&keys).await.unwrap();
+        assert_eq!(*lookup.lost(), BTreeSet::from([keys[0].clone(), keys[2].clone()]), "seen or not, nobody knows");
+        assert!(lookup.entries()[&keys[1]].is_some() && lookup.entries()[&keys[3]].is_none());
+        let refused = stage_and_commit(&store, &owner, Some(&ids[1]), &ranges[2]).await;
+        assert_eq!(problem(refused), DeliveryProblem::Integrity);
+    }
+    stage_and_commit(&store, &owner, Some(&ids[1]), &ranges[3]).await.unwrap();
+    std::fs::write(&path, saved).unwrap();
+    stage_and_commit(&store, &owner, Some(&ids[3]), &ranges[2]).await.unwrap();
+    assert!(store.diagnostic_original_groups(&keys).await.unwrap().entries().values().all(Option::is_some));
 }
 
 #[tokio::test]

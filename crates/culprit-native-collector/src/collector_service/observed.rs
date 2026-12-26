@@ -192,6 +192,7 @@ impl HealthSources {
         }
         told.lost.tell(&self.outbox, observed)?;
         health.archive_backlog(self.backlogs.archive.backlog().await?)?;
+        health.archive_root(self.recovery.root_bytes())?;
         health.missing_columns(self.obstacles.columns())?;
         health.unverified_columns(self.obstacles.unverified_columns())?;
         health.warehouse_sign_in(self.store, self.obstacles.sign_in())?;

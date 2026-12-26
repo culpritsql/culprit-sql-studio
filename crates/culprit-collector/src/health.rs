@@ -85,6 +85,8 @@ struct State {
     unverified_columns: Option<String>,
     warehouse_sign_in: Option<String>,
     archive_backlog: Option<DeliveryBacklog>,
+    /// 0 until this run wrote it.
+    archive_root_bytes: u64,
     /// By observation, as last reported.
     waits: BTreeMap<String, ReportedWait>,
     /// By target.
@@ -344,6 +346,7 @@ impl CollectorHealth {
                 unverified_columns: None,
                 warehouse_sign_in: None,
                 archive_backlog: None,
+                archive_root_bytes: 0,
                 waits: BTreeMap::new(),
                 changed: BTreeMap::new(),
                 busy: BTreeMap::new(),
@@ -595,6 +598,10 @@ impl CollectorHealth {
     pub fn unusable_evidence(&self, connection: &str, problem: EvidenceProblem) -> Result<()> {
         self.with(|state| *state.unusable_evidence.entry((connection.to_owned(), problem)).or_default() += 1)
     }
+    /// The size of the one object that the archive writes again with every commit.
+    pub fn archive_root(&self, bytes: u64) -> Result<()> {
+        self.with(|state| state.archive_root_bytes = bytes)
+    }
     /// What this warehouse still has to get: what delivery holds on this machine, and how many ranges the archive says.
     pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog, undelivered: u64) -> Result<()> {
         self.with(|state| state.undelivered = Some(Undelivered { store, count: undelivered, backlog }))
@@ -778,6 +785,8 @@ impl CollectorHealth {
         }
         let silent = state.archive_outage.as_ref().map_or(0, |(since, _)| now.duration_since(*since).as_secs().max(1));
         writeln!(body, "culprit_collector_archive_silent_seconds {silent}")
+            .map_err(|_| locate_error!(metric_error()))?;
+        writeln!(body, "culprit_collector_archive_root_bytes {}", state.archive_root_bytes)
             .map_err(|_| locate_error!(metric_error()))?;
         unread::write_metrics(&mut body, &state.unread(now), crate::clock::now().timestamp_millis())
             .map_err(|_| locate_error!(metric_error()))?;

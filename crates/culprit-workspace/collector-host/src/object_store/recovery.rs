@@ -3,6 +3,7 @@ use culprit_collector::delivery::recovery::{ArchiveSilence, is_lost};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::object_store::bridge::open_upload;
 use culprit_model::error::{FailureClass, IoFailure};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// As many requests as a transport sends side by side, so other work gets its turn between two groups.
 const READ_TOGETHER: usize = 8;
@@ -40,27 +41,33 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
         let (root, _) = self.root().await?;
         root.diagnostic_heads.page(cursor, limit, root.high_sequence)
     }
-    async fn diagnostic_original_groups(
-        &self,
-        keys: &[String],
-    ) -> Result<culprit_evidence::delivery::originals::OriginalHistoryLookup> {
-        use culprit_evidence::delivery::originals::{OriginalHistoryLookup, validate_original_group_keys};
+    async fn diagnostic_original_groups(&self, keys: &[String]) -> Result<OriginalHistoryLookup> {
         validate_original_group_keys(keys)?;
         let (root, _) = self.root().await?;
-        let (mut entries, mut lost) = (std::collections::BTreeMap::new(), std::collections::BTreeSet::new());
-        for (key, hash) in root.original_groups.selected(keys)? {
-            let Some(hash) = hash else {
-                entries.insert(key, None);
-                continue;
-            };
-            match self.original_pointer(&hash).await {
-                Ok(pointer) => {
-                    entries.insert(key, Some(pointer));
-                }
+        let (mut entries, mut lost) = (BTreeMap::new(), BTreeSet::new());
+        for (selected, list) in self.group_lists(root.original_groups.of(keys)?).await {
+            let list = match list {
                 Err(error) if is_lost(&error) => {
-                    lost.insert(key);
+                    // Whether the archive has seen these groups is no longer known.
+                    lost.extend(selected.keys);
+                    continue;
                 }
-                Err(error) => return Err(error),
+                list => list?,
+            };
+            for key in selected.keys {
+                let Some(hash) = list.pointer(&key) else {
+                    entries.insert(key, None);
+                    continue;
+                };
+                match self.original_pointer(hash).await {
+                    Ok(pointer) => {
+                        entries.insert(key, Some(pointer));
+                    }
+                    Err(error) if is_lost(&error) => {
+                        lost.insert(key);
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         }
         OriginalHistoryLookup::new(keys, entries, lost)
@@ -70,13 +77,11 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
         let committed = root.head.as_ref().map_or(0, |head| head.order);
         let (orders, next_cursor) = root.pending.page(cursor, limit, self.reader.id(), committed, order)?;
         let (mut range_ids, mut lost) = (vec![], vec![]);
-        for group in orders.chunks(READ_TOGETHER) {
-            let read = group.iter().map(|order| self.range_at(*order, &root));
-            for (order, range_id) in group.iter().zip(futures_util::future::join_all(read).await) {
-                match range_id {
-                    Err(error) if is_lost(&error) => lost.push(order_key(*order)),
-                    range_id => range_ids.push(range_id?),
-                }
+        let read = side_by_side(orders.iter().map(|order| self.range_at(*order, &root))).await;
+        for (order, range_id) in orders.iter().zip(read) {
+            match range_id {
+                Err(error) if is_lost(&error) => lost.push(order_key(*order)),
+                range_id => range_ids.push(range_id?),
             }
         }
         Ok(PendingPage { range_ids, lost, next_cursor })
@@ -227,14 +232,13 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
             let bytes = pointer.bytes()?;
             self.immutable(&format!("diagnostic-originals/{}.json", digest(&bytes)), bytes).await?;
         }
+        let lists = self.lists_with(&originals).await?;
 
         self.indexed.store(false, Ordering::SeqCst);
         let append = |root: &mut Root| {
             root.require_owner(fence)?;
             require_head(root, expected_head)?;
-            for pointer in &originals {
-                root.original_groups.observe(pointer)?;
-            }
+            root.original_groups.replace(&lists)?;
             append::<P>(root, manifest, range.digest())
         };
         let index = self.update_root(append).await?;
@@ -242,6 +246,18 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
         // The root already authorizes recovery even if an index write is interrupted.
         self.write_indexes(&index, Some(manifest)).await?;
         Ok(self.receipt(&index))
+    }
+}
+
+/// The answers in the order of the requests. Each group of them ends before the next begins.
+async fn side_by_side<F: Future>(requests: impl IntoIterator<Item = F>) -> Vec<F::Output> {
+    let (mut requests, mut answers) = (requests.into_iter(), vec![]);
+    loop {
+        let group = requests.by_ref().take(READ_TOGETHER).collect::<Vec<_>>();
+        if group.is_empty() {
+            return answers;
+        }
+        answers.extend(futures_util::future::join_all(group).await);
     }
 }
 
@@ -313,8 +329,43 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         self.numbers.keep(order, &range_id);
         Ok(range_id)
     }
+    async fn group_lists(&self, selected: Vec<SelectedList>) -> Vec<(SelectedList, Result<OriginalGroupList>)> {
+        side_by_side(selected.into_iter().map(|list| async move {
+            let saved = self.group_list(list.saved.as_deref()).await;
+            (list, saved)
+        }))
+        .await
+    }
+    async fn group_list(&self, saved: Option<&str>) -> Result<OriginalGroupList> {
+        let Some(digest) = saved else { return Ok(OriginalGroupList::default()) };
+        let object = self
+            .transport
+            .get(&original_groups_key(digest))
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.original_groups.missing"))?;
+        OriginalGroupList::from_bytes(&read_bytes(object, MAX_LIST_BYTES).await?, digest)
+    }
+    /// Writes each list that gets one of these groups. The root still names the lists as they were, so nobody misses
+    /// the new ones if the commit fails.
+    async fn lists_with(&self, originals: &[OriginalHistoryPointer]) -> Result<Vec<ChangedList>> {
+        if originals.is_empty() {
+            return Ok(vec![]);
+        }
+        let keys = originals.iter().map(|pointer| pointer.group_key.clone()).collect::<Vec<_>>();
+        let selected = self.last_known(|root| root.original_groups.of(&keys)).await??;
+        let written = side_by_side(self.group_lists(selected).await.into_iter().map(|(selected, list)| async move {
+            let mut list = list?;
+            for pointer in originals.iter().filter(|pointer| selected.keys.contains(&pointer.group_key)) {
+                list.observe(pointer)?;
+            }
+            let (changed, bytes) = selected.changed(&list)?;
+            self.immutable(&original_groups_key(&changed.after), bytes).await?;
+            Ok(changed)
+        }))
+        .await;
+        written.into_iter().collect()
+    }
     async fn original_pointer(&self, hash: &str) -> Result<OriginalHistoryPointer> {
-        use culprit_evidence::delivery::originals::MAX_POINTER_BYTES;
         let object = self
             .transport
             .get(&format!("diagnostic-originals/{hash}.json"))
