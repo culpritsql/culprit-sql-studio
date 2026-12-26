@@ -102,10 +102,13 @@ pub struct ReplicationPolicy {
     pub channel: Option<&'static ChannelTrend>,
     pub advice: LagAdvice,
     /// What these sources can't show.
-    pub limitations: Option<fn(&[StateSourceCoverage]) -> Vec<String>>,
+    pub limitations: Option<SourceLimitations>,
     /// How to read a row in the shared form. `None` if it has no such rows.
     pub rows: Option<ReplicationRows>,
 }
+
+/// The sentences about what these sources can't show.
+pub type SourceLimitations = fn(&[StateSourceCoverage]) -> Vec<String>;
 
 #[derive(Clone, Copy)]
 pub struct ReplicationRows {
@@ -140,8 +143,11 @@ pub struct DashboardPolicy {
     pub connection_source: Option<&'static str>,
     pub no_replication: NoReplication,
     /// What the settings say about statistics that the server no longer records.
-    pub statistics_warning: Option<fn(&[Setting]) -> Option<Message>>,
+    pub statistics_warning: Option<StatisticsWarning>,
 }
+
+/// What a person has to know about the statistics. `None` if the settings say nothing against them.
+pub type StatisticsWarning = fn(&[Setting]) -> Option<Message>;
 
 /// What the tile shows if the scan has no replica.
 #[derive(Clone, Copy)]

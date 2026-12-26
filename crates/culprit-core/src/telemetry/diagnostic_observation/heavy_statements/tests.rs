@@ -405,7 +405,7 @@ fn an_incident_that_breaks_a_rule_costs_the_others_of_its_hour_nothing() {
     let both = hour.observe(None).unwrap();
     let of_orders = |episode: &&DiagnosticEpisode| episode.signal.is_about(&hour.recorded.heavy[0]);
     let orders = both.checkpoint.episodes.iter().find(of_orders).unwrap();
-    let is_refused = |refusals: &[DiagnosisRefusal]| matches!(refusals, [DiagnosisRefusal::Unfollowed { incident, rule: Some(_) }] if *incident == orders.id);
+    let is_refused = |refusals: &[DiagnosisRefusal]| matches!(refusals, [DiagnosisRefusal::Unfollowed { incident, rule: Some(_), .. }] if *incident == orders.id);
 
     let update = without_orders(&hour, None, true);
     assert!(is_refused(&update.refusals), "{:?}", update.refusals);

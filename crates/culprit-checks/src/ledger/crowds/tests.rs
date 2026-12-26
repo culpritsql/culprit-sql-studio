@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::take, *};
 use culprit_model::{Digest, LocalizedText};
 use culprit_protocol::{IntervalRecording, QueryIdGeneration};
 

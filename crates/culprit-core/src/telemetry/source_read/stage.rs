@@ -3,7 +3,7 @@ use super::{
     MAX_SOURCE_READ_STAGES, ObservationOrdinal, Result, SourceReadAnswer, SourceReadFocus, SourceReadQuestion,
     SourceReadStage, SourceReadStages, invalid,
 };
-use crate::telemetry::DiagnosticEpisode;
+use crate::telemetry::{DiagnosticEpisode, SourceReadPrerequisite};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef,

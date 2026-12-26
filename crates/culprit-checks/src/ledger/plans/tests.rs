@@ -1,12 +1,12 @@
 use super::{
-    super::{read_earlier, take, tests::*, thin},
+    super::{first_hour_with_details, read_earlier, take, tests::*, thin},
     *,
 };
 use crate::tests::queries::plan as variant_of;
 use culprit_check_kit::test_support::ScanFixture;
 use culprit_model::{
     NativeQueryIdentity,
-    ledger::{Covered, LastingQueryId, LedgerMeasure},
+    ledger::{Covered, LastingQueryId, LedgerMeasure, UtcHour},
 };
 
 fn id(name: &str) -> String {

@@ -6,7 +6,7 @@ use super::{
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
-use culprit_model::{ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, locate_error};
+use culprit_model::{ActivityKey, Result, SharedResourceIdentity, StateSourceCoverage, locate_error};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
 };
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn an_empty_page_population_keeps_its_own_clock_source_and_stop_reason() {
-        let mut read = population_read(true, true);
+        let mut read = population_read(true, Some(UnreadTasks::RightMissing));
         let coverage = read.coverage().unwrap();
         assert_eq!(coverage.records, 0);
         assert!(!coverage.complete_scope);
@@ -385,9 +385,12 @@ mod tests {
 
     #[test]
     fn a_read_saw_every_task_unless_a_limit_or_a_missing_right_stopped_it() {
-        for (limited, hidden) in [(false, false), (true, false), (false, true), (true, true)] {
-            let coverage = population_read(limited, hidden).coverage().unwrap();
-            assert_eq!(saw_every_task(std::slice::from_ref(&coverage)), !limited && !hidden, "{limited} {hidden}");
+        for unread in [None, Some(UnreadTasks::RightMissing), Some(UnreadTasks::ManyLockWaits)] {
+            for limited in [false, true] {
+                let coverage = population_read(limited, unread).coverage().unwrap();
+                let saw_every_task = saw_every_task(std::slice::from_ref(&coverage));
+                assert_eq!(saw_every_task, !limited && unread.is_none(), "{limited} {unread:?}");
+            }
         }
         let unread = StateSourceCoverage::unavailable(PAGE_WAIT_TARGETS.id.into(), ErrorCode::PermissionDenied, None);
         let another = StateSourceCoverage::observed(ACTIVITY_SESSIONS_SOURCE.into(), 0, true);

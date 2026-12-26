@@ -201,7 +201,7 @@ mod tests {
         let rows = &mut recovery.manifest.batches[0].rows;
         let mut second = rows[0].clone();
         second.key.row_ordinal = 2;
-        second.record_id = Some(digest(b"second").into());
+        second.record_id = Some(digest(b"second"));
         second.native_key =
             NativeRecordIdentity::ResourceSample { at: "2024-01-01T10:00:02Z".into(), replica_id: None };
         rows.push(second);

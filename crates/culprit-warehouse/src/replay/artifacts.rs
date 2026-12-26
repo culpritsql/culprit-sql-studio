@@ -10,12 +10,7 @@ use culprit_evidence::{
     },
     reader_contract::archive::RetainedPlan,
 };
-use culprit_model::{
-    Result, Roster,
-    error_detail::DeliveryProblem,
-    plan::{DefinitionPayload, digest},
-    t,
-};
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem, plan::DefinitionPayload, t};
 use culprit_protocol::{
     CollectionTarget, DefinitionContentKind, DiagnosticEvidenceRef, IncidentDatabaseSelector, MAX_DERIVED_OUTPUT_BYTES,
     MAX_WAREHOUSE_ARTIFACT_PAYLOADS, MAX_WAREHOUSE_ARTIFACT_RECORDS, PublishedResourceSelector, WarehouseArtifactGap,

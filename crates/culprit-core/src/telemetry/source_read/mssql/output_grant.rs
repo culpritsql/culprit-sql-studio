@@ -45,6 +45,6 @@ pub(super) fn output_grant(read: VerifiedRead<'_>, proof: &MssqlPrerequisite) ->
 
 pub(super) fn grant_rows<'a>(read: &VerifiedRead<'a>) -> Result<Vec<AnswerFact<'a, ExecutionGrantObservation>>> {
     read.facts_up_to(MAX_REQUEST_MEMORY_OBSERVATIONS, |fact| {
-        if let MssqlFact::ExecutionGrant(grant) = fact { Some(grant) } else { None }
+        if let MssqlFact::ExecutionGrant(grant) = fact { Some(&**grant) } else { None }
     })
 }

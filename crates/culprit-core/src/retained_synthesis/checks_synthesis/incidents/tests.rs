@@ -1,5 +1,6 @@
-use super::{DiagnosticEpisode, EarlierAnswers, NativeProjection, explanations::IncidentExplanations};
+use super::{DiagnosticEpisode, NativeProjection, explanations::IncidentExplanations};
 use crate::evidence::EvidenceCapture;
+use crate::retained_synthesis::{EarlierAnalyses, EarlierAnswers};
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalRow, DiagnosticReport, HeavyStatementEvidence, RuntimeMeasurement,
     SourceObservation, TelemetryRecord, read_context,

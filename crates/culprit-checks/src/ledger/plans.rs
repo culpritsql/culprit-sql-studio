@@ -4,7 +4,7 @@ use super::{DAYS_WITH_HOURS, HeavyHour, heavy_hour::database_key};
 use culprit_check_kit::{DAYS_WITH_A_REPLACED_PLAN, PlansOfDay};
 use culprit_model::{
     Digest, NativePlanIdentity, UtcInstant,
-    ledger::{EarlierPages, HourPage, LastingQueryIds, OlderHours, PlanInHour, PlansOfQueries, UtcHour},
+    ledger::{EarlierPages, HourPage, LastingQueryIds, OlderHours, PlanInHour, PlansOfQueries},
     workload::{PlanVariant, QueryStat, share::WorkMeasure},
 };
 use std::collections::{BTreeMap, btree_map::Entry};

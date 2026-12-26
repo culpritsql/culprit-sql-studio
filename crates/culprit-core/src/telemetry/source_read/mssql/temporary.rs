@@ -20,6 +20,6 @@ pub(super) fn temporary_resources(fresh: FreshRead<'_, IncidentJournal>) -> Resu
 
 pub(super) fn task_rows<'a>(read: &VerifiedRead<'a>) -> Result<Vec<AnswerFact<'a, TaskSpaceObservation>>> {
     read.facts_up_to(MAX_TEMPORARY_ANSWER_TASKS, |fact| {
-        if let MssqlFact::TaskSpace(point) = fact { Some(point) } else { None }
+        if let MssqlFact::TaskSpace(point) = fact { Some(&**point) } else { None }
     })
 }

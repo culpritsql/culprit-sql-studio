@@ -5,9 +5,8 @@ use super::{
     finish_retained_report, invalid,
     own::{Beside, write_limits},
 };
-use crate::SnapshotDraft as Snapshot;
+use crate::Report;
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::{Report, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;

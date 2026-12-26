@@ -362,9 +362,12 @@ mod tests {
         let unavailable = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable };
         let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
 
-        assert_eq!(HolderRead::stopped(true, [&oversized]), Some(CollectionStop::SourceUnavailable));
-        assert_eq!(HolderRead::stopped(false, [&oversized, &unavailable]), Some(CollectionStop::SourceUnavailable));
-        assert_eq!(HolderRead::stopped(false, [&oversized, &not_collected]), None);
+        assert_eq!(
+            HolderRead::stopped(Some(UnreadTasks::RightMissing), [&oversized]),
+            Some(CollectionStop::SourceUnavailable)
+        );
+        assert_eq!(HolderRead::stopped(None, [&oversized, &unavailable]), Some(CollectionStop::SourceUnavailable));
+        assert_eq!(HolderRead::stopped(None, [&oversized, &not_collected]), None);
     }
 
     #[test]
