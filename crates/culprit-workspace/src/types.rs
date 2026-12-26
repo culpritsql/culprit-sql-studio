@@ -138,7 +138,7 @@ pub struct EventLog {
     pub start: String,
     pub end: String,
     pub events: Vec<culprit_core::ChangeEvent>,
-    /// Why something is missing (cloud metrics unavailable, not signed in).
+    /// Why something is missing (cloud metrics unavailable, not signed in), and what the cloud didn't measure.
     #[ts(as = "Vec<String>")]
     pub notes: Vec<culprit_model::i18n::ReportText>,
 }

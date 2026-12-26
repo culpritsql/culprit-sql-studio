@@ -257,7 +257,11 @@ impl Timeline<'_> {
             )
             .await
             {
-                Ok(signals) => events.extend(culprit_model::cloud::signal_events(&signals)),
+                Ok(signals) => {
+                    events.extend(culprit_model::cloud::signal_events(&signals));
+                    // Without them, a limit that nobody could judge looks like one that wasn't reached.
+                    notes.extend(signals.notes.into_iter().map(ReportText::from));
+                }
                 Err(error) => notes.push(cloud::unavailable(&error).into()),
             }
         }
