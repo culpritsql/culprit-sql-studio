@@ -5,6 +5,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
 use culprit_protocol::CollectionStop;
+use std::cmp::Reverse;
 
 pub const MSSQL_NUMA_NODES_SOURCE: &str = "mssql-numa-node-state";
 pub const MSSQL_CPU_NODES_SOURCE: &str = "cpu-node-state";
@@ -121,6 +122,20 @@ impl<'a> MssqlNumaNodePoint<'a> {
     }
     pub fn field(&self, field: &MssqlNativeField) -> Result<MssqlNativeFieldValue<'a>> {
         self.fields.field(field)
+    }
+    /// Processors: first the node whose schedulers have the most tasks. Memory: first the node that is closest to the
+    /// goal that the server set for it, then the one that uses the most. A server before 2016 tells no goal.
+    pub fn urgency(&self) -> Reverse<(Option<u64>, Option<u64>)> {
+        let counted = |name| self.fields.counted(name);
+        Reverse(match self.kind {
+            MssqlNumaNodeKind::Cpu => (counted("avg_load_balance"), counted("active_worker_count")),
+            MssqlNumaNodeKind::Memory => {
+                let used = counted("pages_kb");
+                let goal = counted("target_kb").filter(|goal| *goal > 0);
+                let thousandths = used.zip(goal).map(|(used, goal)| used.saturating_mul(1_000) / goal);
+                (thousandths, used)
+            }
+        })
     }
 }
 fn invalid() -> Error {

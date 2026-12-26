@@ -1,7 +1,7 @@
 //! CPU and memory nodes are two populations: each says how much of itself was read.
 use super::*;
 use crate::{resources::numa_nodes::tests::sample, test_support::cpu_pools::context};
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, native_counters::MeasurementValue};
 
 struct Nodes {
     rows: Vec<(&'static str, NativeCounterSet)>,
@@ -43,6 +43,37 @@ fn a_complete_read_shows_both_kinds_of_nodes() {
     let nodes = report.numa_nodes.unwrap();
     assert_eq!(nodes.populations.iter().map(|kind| kind.entries.len()).collect::<Vec<_>>(), [1, 1]);
     assert!(nodes.populations.iter().all(|kind| !kind.entries_limited && kind.source_state == SourceState::Collected));
+}
+
+/// A node under load, with what `urgency` compares.
+fn loaded(kind: MssqlNumaNodeKind, id: u32, counts: &[(&str, u64)]) -> NativeCounterSet {
+    let mut node = sample(kind);
+    node.identity.id = id.to_string();
+    for (name, count) in counts {
+        let counter = node.counters.iter_mut().find(|counter| counter.key == *name).unwrap();
+        counter.value = MeasurementValue::count(*count);
+    }
+    node
+}
+
+/// A text shows the first three nodes, and a large server has more.
+#[test]
+fn the_nodes_under_the_most_load_come_first_and_a_node_without_a_goal_comes_last() {
+    let (cpu, memory) = (MssqlNumaNodeKind::Cpu, MssqlNumaNodeKind::Memory);
+    let processors = [(0, 2), (1, 9), (2, 0), (3, 9)];
+    let busy = processors
+        .map(|(id, tasks)| loaded(cpu, id, &[("avg_load_balance", tasks), ("active_worker_count", u64::from(id))]));
+    // The last one serves administrators only, and has no goal.
+    let used = [(0, 500, 1_000), (1, 900, 1_000), (2, 600, 400), (64, 5_000, 0)];
+    let full = used.map(|(id, pages, goal)| loaded(memory, id, &[("pages_kb", pages), ("target_kb", goal)]));
+    let read = nodes().with(|nodes| {
+        nodes.rows = busy.into_iter().map(|node| (cpu.source(), node)).collect();
+        nodes.rows.extend(full.into_iter().map(|node| (memory.source(), node)));
+        (nodes.cpu.records, nodes.memory.records, nodes.total) = (4, 4, 8);
+    });
+    let report = read.explain().unwrap().numa_nodes.unwrap();
+    let order = report.populations.iter().map(|kind| kind.entries.iter().map(|node| node.node_id.as_str()).collect());
+    assert_eq!(order.collect::<Vec<Vec<_>>>(), [["3", "1", "0", "2"], ["2", "1", "0", "64"]]);
 }
 
 #[test]

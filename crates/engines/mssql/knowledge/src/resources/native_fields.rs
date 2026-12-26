@@ -126,6 +126,16 @@ impl<'a> MssqlNativeFieldRoster<'a> {
             .map(|(_, value)| *value)
             .ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
+    pub fn named(&self, name: &str) -> Option<MssqlNativeFieldValue<'a>> {
+        self.fields.iter().find(|(field, _)| field.name == name).map(|(_, value)| *value)
+    }
+    /// `None` if the row has no such count, or none that can be trusted.
+    pub fn counted(&self, name: &str) -> Option<u64> {
+        match self.named(name)? {
+            MssqlNativeFieldValue::Counter(count) => Some(count),
+            _ => None,
+        }
+    }
 }
 
 fn read_field<'a>(

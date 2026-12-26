@@ -326,10 +326,14 @@ fn quiet_since<'a>(
     (silence >= 86_400.0).then_some((silence, last))
 }
 
+fn waiting(r: &TuningRecommendation) -> bool {
+    is_waiting(r.state.as_deref())
+}
+
 /// Waiting for someone to apply it. SQL Server applied the others itself (Verifying, Success) or let them go
 /// (Reverted, Expired): a plan it forced shows among the forced plans instead.
-fn waiting(r: &TuningRecommendation) -> bool {
-    r.state.as_deref().is_none_or(|s| matches!(s.to_ascii_lowercase().as_str(), "active" | "pending"))
+fn is_waiting(state: Option<&str>) -> bool {
+    state.is_none_or(|state| matches!(state.to_ascii_lowercase().as_str(), "active" | "pending"))
 }
 
 fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {

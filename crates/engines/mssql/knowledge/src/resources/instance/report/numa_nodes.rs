@@ -47,16 +47,16 @@ pub(super) fn explain_populations(
             return Err(locate_error!(invalid()));
         }
         let mut unique = BTreeSet::new();
-        let mut entries = Vec::new();
+        let mut points = Vec::new();
         for (_, sample) in &native_rows {
             let point = MssqlNumaNodePoint::from_sample(sample)?;
             if point.kind() != kind || !unique.insert(point.node_id()) {
                 return Err(locate_error!(invalid()));
             }
-            if entries.len() < DISPLAY_NODES {
-                entries.push(entry(&point)?);
-            }
+            points.push(point);
         }
+        points.sort_by_key(MssqlNumaNodePoint::urgency);
+        let entries = points.iter().take(DISPLAY_NODES).map(entry).collect::<Result<Vec<_>>>()?;
         let state = if !complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty) {
             SourceState::Partial
         } else {

@@ -1,5 +1,5 @@
 //! Independent retained tuning facts reference native rows; they do not authorize a workload join or a command.
-use std::collections::BTreeSet;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 use culprit_check_kit::sections::SectionTitle;
 use culprit_model::{
@@ -52,6 +52,7 @@ pub fn explain<'a>(
     if rows.windows(2).any(|pair| pair[0].source == pair[1].source && pair[0].key == pair[1].key) {
         return Err(locate_error!(invalid()));
     }
+    rows.sort_by_key(ValidatedCase::urgency);
     let mut limitations = Vec::new();
     if rows.iter().any(|row| !row.attribution_complete) {
         limitations.push(message!("view.tuning.limit.scope"));
@@ -118,6 +119,24 @@ impl<'a> ValidatedCase<'a> {
             TuningEvidence::Hint(native) => ValidatedDetail::Hint(native),
         };
         Ok(Self { source, key: evidence.key(), attribution_complete: evidence.attribution_is_complete(), detail })
+    }
+
+    /// First the advice that nobody has followed yet, the best by the server's own score at the top. Then the forced plans
+    /// and hints that the server couldn't apply, then all the others.
+    fn urgency(&self) -> (u8, Reverse<Option<u64>>) {
+        let failed = |failures: culprit_model::Counter| match failures.get() {
+            0 => (2, None),
+            count => (1, Some(count)),
+        };
+        let (place, worth) = match self.detail {
+            ValidatedDetail::Recommendation(advice) if super::is_waiting(advice.state.as_deref()) => {
+                (0, advice.score.map(u64::from))
+            }
+            ValidatedDetail::Forced(plan) => failed(plan.failures),
+            ValidatedDetail::Hint(hint) => failed(hint.failures),
+            ValidatedDetail::Recommendation(_) | ValidatedDetail::Automatic(_) => (2, None),
+        };
+        (place, Reverse(worth))
     }
 }
 
