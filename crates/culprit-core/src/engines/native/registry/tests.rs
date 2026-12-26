@@ -50,7 +50,6 @@ impl NativeEngineSpec for Seventh {
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
-        retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,

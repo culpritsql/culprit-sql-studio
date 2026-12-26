@@ -34,7 +34,6 @@ impl NativeEngineSpec for Mssql {
     }
 
     super::decline_policies! {
-        retained_settings: NativeRetainedSettings,
         statements: NativeStatementCounters,
     }
 

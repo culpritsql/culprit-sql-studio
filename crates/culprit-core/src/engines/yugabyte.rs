@@ -21,7 +21,6 @@ impl NativeEngineSpec for Yugabyte {
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         requests: NativeRequests,
-        retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,

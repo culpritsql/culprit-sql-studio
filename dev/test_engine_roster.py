@@ -481,7 +481,7 @@ class EngineRosterTests(unittest.TestCase):
             path, saves = f"$crate::{owner.tag}::{owner.knowledge.settings}", 1 if owner.knowledge.settings else 0
             self.assertEqual(union.count(f"            {owner.variant}({path}),"), saves, owner.tag)
             self.assertEqual(union.count(f"Self::{owner.variant}(_) => $crate::{owner.tag}::ID,"), saves, owner.tag)
-            self.assertEqual(union.count(f"Self::{owner.variant}(own) => ::culprit_check_kit::own_settings::OwnSettings::"), 5 * saves, owner.tag)
+            self.assertEqual(union.count(f"Self::{owner.variant}(own) => ::culprit_check_kit::own_settings::OwnSettings::"), 6 * saves, owner.tag)
             self.assertEqual(union.count(f"impl From<{path}> for $union "), saves, owner.tag)
 
     def test_each_engine_has_a_place_only_where_it_knows_something_alone(self):

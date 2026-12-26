@@ -21,7 +21,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn requests(&self) -> &dyn NativeRequests;
 
     /// Create the native projector for one authenticated set of retained catalogs.
-    fn retained_settings(&self) -> &dyn NativeRetainedSettings;
     fn samples(&self) -> &dyn NativeSamples;
 
     fn scan(&self) -> &dyn NativeScan;
@@ -46,7 +45,6 @@ mod publication;
 mod query_history;
 pub(super) mod registry;
 mod requests;
-mod retained_settings;
 mod samples;
 mod scan;
 mod settings;
@@ -65,7 +63,6 @@ pub use pressure::NativePressure;
 pub use publication::NativeOperationalPublication;
 pub use query_history::{NativePageSummarizer, NativeQueryHistory};
 pub use requests::NativeRequests;
-pub use retained_settings::{NativeRetainedSettings, PreparedSettings};
 pub use samples::NativeSamples;
 pub use scan::NativeScan;
 pub use settings::NativeSettings;
@@ -116,7 +113,6 @@ impl NativeEngineSpec for Portable {
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         requests: NativeRequests,
-        retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
         scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,

@@ -1,4 +1,5 @@
-use super::{PostgresSettingsAdviceLimit, catalog_advice_setting, configuration_for_role, project};
+use super::{PostgresSettingsAdviceLimit, PostgresSettingsFormat, configuration_for_role, project};
+use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::MeasurementScope;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
@@ -87,21 +88,17 @@ fn native_recovery_or_unknown_role_withholds_primary_maintenance_advice_without_
 }
 
 #[test]
-fn catalog_advice_omits_inapplicable_settings_without_hiding_invalid_evidence() {
+fn a_standby_isn_t_judged_by_what_only_its_primary_needs() {
+    let governs = |row: &SettingObservation, role| PostgresSettingsFormat::PostgresSettings.governs(row, role);
     let mut setting = native(Some("off"), None);
     setting.name = "autovacuum".into();
-    assert_eq!(catalog_advice_setting(&setting, Some(true)).unwrap().unwrap().value, "off");
+    assert_eq!(governs(&setting, Some(true)), Some(true));
+    let session = SettingObservation { scope: MeasurementScope::Session, ..setting.clone() };
     for role in [Some(false), None] {
-        assert!(catalog_advice_setting(&setting, role).unwrap().is_none());
-        let mut missing = setting.clone();
-        missing.value_in_use = None;
-        assert_eq!(catalog_advice_setting(&missing, role).unwrap_err(), PostgresSettingsAdviceLimit::UnavailableValue);
-        let mut session = setting.clone();
-        session.scope = MeasurementScope::Session;
-        assert_eq!(catalog_advice_setting(&session, role).unwrap_err(), PostgresSettingsAdviceLimit::SessionValue);
+        assert_eq!(governs(&setting, role), Some(false));
+        assert_eq!(governs(&session, role), None, "a session's value says nothing about the server");
     }
-    let work_mem = native(Some("4096"), Some("kB"));
-    assert_eq!(catalog_advice_setting(&work_mem, Some(false)).unwrap().unwrap().value, "4MB");
+    assert_eq!(governs(&native(Some("4096"), Some("kB")), Some(false)), Some(true));
 }
 
 #[test]

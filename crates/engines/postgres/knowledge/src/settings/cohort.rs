@@ -4,7 +4,8 @@ use culprit_protocol::settings::{
 };
 use std::collections::BTreeSet;
 
-use culprit_check_kit::own_settings::OwnSettings;
+use crate::facts::PostgresFact;
+use culprit_check_kit::own_settings::{KeepsSettings, OwnSettings, SavedSettings};
 use culprit_model::{
     DatabaseIdentity, LocalizedText, MeasurementScope, Platform, SharedResourceKind,
     catalog::Setting,
@@ -47,6 +48,10 @@ impl OwnSettings for PostgresSettingsFormat {
     fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
         read.names_its_instance().then_some(&SourcePartition::Target)
     }
+
+    fn governs(self, row: &SettingObservation, database_writable: Option<bool>) -> Option<bool> {
+        (row.scope == MeasurementScope::Server).then(|| applies_to_role(&row.name, database_writable))
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -68,22 +73,6 @@ impl PostgresSettingsContext {
 
     pub fn project(&self, observation: &SettingObservation) -> Option<Setting> {
         self.is_valid().then(|| project(observation)).flatten()
-    }
-}
-
-/// An inapplicable setting contributes no advice. An absent value or a session
-/// override is a gap in the catalog, even on a standby.
-pub fn catalog_advice_setting(
-    row: &SettingObservation,
-    database_writable: Option<bool>,
-) -> Result<Option<Setting>, PostgresSettingsAdviceLimit> {
-    match configuration_for_role(row, database_writable) {
-        Ok(setting) => Ok(Some(setting)),
-        Err(
-            PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive
-            | PostgresSettingsAdviceLimit::UnqualifiedAcquisition,
-        ) => Ok(None),
-        Err(issue) => Err(issue),
     }
 }
 
@@ -290,27 +279,24 @@ impl PostgresSettingsRead {
             }
         }
     }
+}
 
-    pub fn prepare_retained(
-        version: String,
-        observations: Vec<SettingObservation>,
-        population_complete: bool,
-        acquisition: NativeReadContext,
-        database: Option<&DatabaseIdentity>,
-    ) -> Option<(RecordedConfiguration, Self)> {
-        let read = Self {
-            settings_context: PostgresSettingsContext::new(version),
-            observations,
-            population_complete,
-            acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(acquisition) },
+/// The read says whether it met a primary, so the checks need it whole.
+impl<Row, Focus, Actor, Original, Conflicts, Replay> KeepsSettings
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+{
+    fn keep(read: SavedSettings<'_>) -> Option<(RecordedConfiguration, Self)> {
+        let database = read.database;
+        let kept = PostgresSettingsRead {
+            settings_context: PostgresSettingsContext::new(read.version.to_owned()),
+            observations: read.rows.into_iter().cloned().collect(),
+            population_complete: read.complete,
+            acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(read.acquisition.clone()) },
         };
-        if !read.is_valid() {
-            return None;
-        }
-        let recorded = read.recorded_configuration(database);
-        Some((recorded, read))
+        kept.is_valid().then(|| (kept.recorded_configuration(database), Self::SettingsRead(Box::new(kept))))
     }
 }
+
 fn qualified_context(context: &NativeReadContext) -> bool {
     context.has_qualified_local_owner()
         && context.target.database().is_some()

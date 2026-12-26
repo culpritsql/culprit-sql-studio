@@ -8,7 +8,6 @@ impl NativeEngineSpec for Postgres {
     super::provide_policies! {
         incidents: NativeIncidentReports,
         requests: NativeRequests,
-        retained_settings: NativeRetainedSettings,
         scan: NativeScan,
     }
 
@@ -54,49 +53,6 @@ impl super::NativeIncidentReports for Postgres {
             .enumerate()
             .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
         Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))))
-    }
-}
-
-impl super::NativeRetainedSettings for Postgres {
-    fn prepare(
-        &self,
-        metadata: &crate::telemetry::NativeSettingsContext,
-        captured: &culprit_evidence::original_projection::settings::recorded::RecordedSettings<
-            '_,
-            crate::telemetry::TelemetryRecord,
-        >,
-        database: Option<&culprit_model::DatabaseIdentity>,
-    ) -> culprit_model::Result<crate::PreparedSettings> {
-        if !matches!(metadata.format, crate::telemetry::NativeSettingsFormat::Postgres(_)) {
-            return Ok(crate::PreparedSettings::plain(captured));
-        }
-        let (recorded, read) = culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead::prepare_retained(
-            metadata.version.clone(),
-            captured.rows().cloned().collect(),
-            captured.is_complete(),
-            captured.acquisition().clone(),
-            database,
-        )
-        .ok_or_else(|| culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))?;
-        let fact = crate::facts::PostgresFact::SettingsRead(Box::new(read));
-        let native = crate::Observation::database(
-            culprit_model::coverage::sources::SETTINGS,
-            crate::ObservationBody::Engine(fact.into()),
-        );
-        Ok(crate::PreparedSettings { recorded, native: Some(native) })
-    }
-
-    fn catalog_advice(
-        &self,
-        context: &crate::telemetry::NativeSettingsContext,
-        value: &culprit_protocol::settings::SettingObservation,
-        database_writable: Option<bool>,
-    ) -> Result<Option<culprit_model::catalog::Setting>, culprit_model::derived_diagnosis::DerivedContextIssue> {
-        if !matches!(context.format, crate::telemetry::NativeSettingsFormat::Postgres(_)) {
-            return Err(culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog);
-        }
-        culprit_postgres_knowledge::settings::cohort::catalog_advice_setting(value, database_writable)
-            .map_err(|_| culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog)
     }
 }
 

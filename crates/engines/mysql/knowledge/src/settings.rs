@@ -210,6 +210,11 @@ impl OwnSettings for MysqlSettingsFormat {
     fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
         read.names_its_instance().then_some(&SourcePartition::Target)
     }
+
+    /// Every row that this format has is one of the server's own settings.
+    fn governs(self, _: &SettingObservation, _: Option<bool>) -> Option<bool> {
+        Some(true)
+    }
 }
 
 /// An admitted native reading has one effective value and may carry its product's declared default.

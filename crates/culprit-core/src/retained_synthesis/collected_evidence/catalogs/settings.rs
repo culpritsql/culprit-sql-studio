@@ -24,8 +24,7 @@ impl SettingSource for CollectionDescription {
             }
             if purpose == SettingUse::Advice {
                 let role = self.observation.snapshot_acquisition_context().and_then(|ctx| ctx.database_writable);
-                let settings = crate::engines::native_spec_for_id(&owner).retained_settings();
-                return settings.catalog_advice(context, value, role);
+                return context.advises(value, role);
             }
             return context.project(value).map(Some).ok_or(Issue::PartialCatalog);
         }

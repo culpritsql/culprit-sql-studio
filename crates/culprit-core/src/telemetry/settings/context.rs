@@ -1,7 +1,7 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
 use super::{Deserialize, Serialize, TS};
 use culprit_check_kit::own_settings::{OwnSettings, describe_server, product_version};
-use culprit_model::{EngineId, ServerInfo, catalog::Setting};
+use culprit_model::{EngineId, ServerInfo, catalog::Setting, derived_diagnosis::DerivedContextIssue};
 use culprit_protocol::settings::SettingObservation;
 
 culprit_knowledge_roster::engine_settings! {
@@ -34,6 +34,18 @@ impl NativeSettingsContext {
     /// original raw cohort; missing values are never converted into empty strings or native defaults.
     pub fn project(&self, observation: &SettingObservation) -> Option<Setting> {
         self.is_valid().then(|| self.format.project(observation))?
+    }
+
+    /// The setting that advice may rest on. `Ok(None)` if the server doesn't work by it in its present role.
+    pub fn advises(
+        &self,
+        observation: &SettingObservation,
+        database_writable: Option<bool>,
+    ) -> Result<Option<Setting>, DerivedContextIssue> {
+        let setting = self.project(observation).ok_or(DerivedContextIssue::PartialCatalog)?;
+        let governs =
+            self.format.governs(observation, database_writable).ok_or(DerivedContextIssue::PartialCatalog)?;
+        Ok(governs.then_some(setting))
     }
 
     pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: culprit_model::Engine) -> bool {

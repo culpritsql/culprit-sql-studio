@@ -589,7 +589,7 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
 
 
 # The groups whose engines the host lists, instead of only asking a fact that it already has.
-LISTED = ("request_work", "failures", "questions", "cleanup", "failure_files", "gaps")
+LISTED = ("request_work", "failures", "questions", "cleanup", "failure_files", "gaps", "settings_reads")
 
 
 def variant_of(union: str, variant: str) -> str:
@@ -1917,6 +1917,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("product_label(self, product: &::culprit_model::products::ProductDescriptor, version: &str) -> String", "product_label(own, product, version)"),
             *answer("platform(self) -> Option<::culprit_model::Platform>", "platform(own)"),
             *answer("partition(self, read: &::culprit_protocol::NativeReadContext) -> Option<&::culprit_protocol::SourcePartition>", "partition(own, read)"),
+            *answer("governs(self, row: &::culprit_protocol::settings::SettingObservation, database_writable: Option<bool>) -> Option<bool>", "governs(own, row, database_writable)"),
             "        }",
             *(line for variant, module, path in having for line in (
                 "",

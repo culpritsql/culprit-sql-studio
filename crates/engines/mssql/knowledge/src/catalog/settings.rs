@@ -265,6 +265,11 @@ impl OwnSettings for MssqlSettingsFormat {
         };
         is_owned.then_some(&read.partition)
     }
+
+    /// Every row that this format has is one of the server's own settings.
+    fn governs(self, _: &SettingObservation, _: Option<bool>) -> Option<bool> {
+        Some(true)
+    }
 }
 
 /// Which product the settings came from. For a local server only an approved reader establishes it.

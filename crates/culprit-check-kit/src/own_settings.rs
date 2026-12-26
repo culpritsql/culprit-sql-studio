@@ -2,8 +2,11 @@
 //!
 //! Its products can keep different settings, or tell their version in different ways. So an engine may save its settings
 //! in more than one format. The saved format says how to read a row, and which product the server is.
-use culprit_model::{Engine, Platform, ServerInfo, catalog::Setting, products::ProductDescriptor};
-use culprit_protocol::{NativeReadContext, SourcePartition, settings::SettingObservation};
+use culprit_model::{DatabaseIdentity, Engine, Platform, ServerInfo, catalog::Setting, products::ProductDescriptor};
+use culprit_protocol::{
+    NativeReadContext, SourcePartition,
+    settings::{RecordedConfiguration, SettingObservation},
+};
 
 /// Longer than any server's version. A saved text beyond it isn't one.
 const MAX_VERSION_BYTES: usize = 128;
@@ -25,6 +28,26 @@ pub trait OwnSettings: Copy {
 
     /// Whose settings these are. `None` if the read doesn't say it.
     fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition>;
+
+    /// Whether the server works by this setting now, so that advice can rest on it. A standby doesn't use what only its
+    /// primary needs. `None` if the row doesn't say what the server itself is set to.
+    fn governs(self, row: &SettingObservation, database_writable: Option<bool>) -> Option<bool>;
+}
+
+/// One read of all settings, as a collector saved it.
+pub struct SavedSettings<'a> {
+    pub version: &'a str,
+    pub rows: Vec<&'a SettingObservation>,
+    /// Whether the read reached its last row.
+    pub complete: bool,
+    pub acquisition: &'a NativeReadContext,
+    pub database: Option<&'a DatabaseIdentity>,
+}
+
+/// For an engine whose own checks judge the settings together with how and where they were read.
+pub trait KeepsSettings: Sized {
+    /// The settings for a report, and the engine's fact of the whole read. `None` if these rows aren't such a read.
+    fn keep(read: SavedSettings<'_>) -> Option<(RecordedConfiguration, Self)>;
 }
 
 pub fn product_version(format: impl OwnSettings, version: &str) -> Option<(&'static str, String)> {

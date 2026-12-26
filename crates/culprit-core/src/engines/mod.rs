@@ -39,6 +39,7 @@ mod own_policies;
 pub(crate) mod place;
 pub(crate) mod postgres;
 pub(crate) mod replication;
+pub(crate) mod settings;
 mod statement_reports;
 #[cfg(test)]
 mod tests;
@@ -52,8 +53,8 @@ pub use native::{
     CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCheckEvidence, NativeChecks,
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
     NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
-    NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeStatementCounters, PreparedSettings, RetainedJobContext, SharingGap, native_spec,
+    NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
+    NativeSourceScope, NativeStatementCounters, RetainedJobContext, SharingGap, native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;

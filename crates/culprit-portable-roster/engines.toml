@@ -84,6 +84,7 @@ activity_scopes = "What a read of a request's sessions recorded about itself."
 lock_reads = "A read of the engine's own that finds out who stands in the queue for a lock."
 replication = "Replicas and their links."
 gaps = "What a scan lacks before the shared checks can judge it."
+settings_reads = "A read of the settings that the engine's own checks need whole."
 
 [union_docs]
 Engine = ""
@@ -144,7 +145,7 @@ session = "family::activity_point::BackendSample"
 settings = "settings::cohort::PostgresSettingsFormat"
 lock = "relation_locks::PostgresLockPoint"
 over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "cleanup", "commits", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes", "gaps"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "cleanup", "commits", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes", "gaps", "settings_reads"]
 datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
 histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"

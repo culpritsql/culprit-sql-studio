@@ -40,6 +40,10 @@ impl OwnSettings for Saved {
     fn partition(self, _: &NativeReadContext) -> Option<&SourcePartition> {
         None
     }
+
+    fn governs(self, _: &SettingObservation, _: Option<bool>) -> Option<bool> {
+        None
+    }
 }
 
 fn unnamed() -> ServerInfo {
