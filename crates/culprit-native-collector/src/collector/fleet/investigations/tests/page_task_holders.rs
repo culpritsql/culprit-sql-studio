@@ -2,7 +2,10 @@
 
 use super::{
     runtime::Runtime,
-    source_reads::archive::{Archive, has_left},
+    source_reads::{
+        archive::{Archive, has_left},
+        recovery::cold_start_with,
+    },
     support::{Frame, Harness, capture_frame},
 };
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
@@ -16,7 +19,7 @@ use culprit_core::telemetry::*;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_protocol::{
-    CollectionSubject, DiagnosticLifecycle,
+    CollectionSubject, DiagnosisRefusal, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use tokio_util::sync::CancellationToken;
@@ -237,4 +240,23 @@ async fn an_answer_that_comes_after_the_wait_is_over_still_reaches_its_incident(
         );
         assert!(runtime.fixture.outbox.delivery().refused_diagnoses().is_empty(), "{found:?}");
     }
+}
+
+/// Every diagnosis of this database is damaged in the archive, and a new process has nothing but the archive. Nobody is
+/// left who asked, so the operator hears that the history is missing, not that something is wrong with the answer.
+#[tokio::test]
+async fn an_answer_without_any_saved_incident_says_that_the_history_is_missing() {
+    let archive = Archive::new().await;
+    let mut runtime = Runtime::from_fixture(paired_harness_of(Some(&archive)).await).await;
+    assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
+    let job = runtime.take_focus().await;
+    let answered = runtime.try_execute_from(&job, Some(&archive.store)).await.unwrap();
+    let Outcome::FocusedComplete { result } = answered.outcome else { panic!("no answer") };
+    let archived = archive.acknowledge(&mut runtime).await;
+    let answer = &archived[&result.capture.observation_id].manifest().range_id;
+    let directory = tempfile::tempdir().unwrap();
+    let mut cold = cold_start_with(directory.path(), &archive.store, &archive.owner, answer, &[]).await;
+    drain_pending(&mut cold, &runtime.policies(), &CancellationToken::new(), Some(&archive.store)).await.unwrap();
+    let missing = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
+    assert_eq!(cold.delivery().newest_refusals(), [missing].into());
 }

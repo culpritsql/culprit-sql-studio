@@ -413,6 +413,11 @@ async fn analyze_known(
     if input.investigation_intent()?.is_some() {
         outbox.files.run(|| |files: &mut crate::collector::outbox::Files| Ok(files.planted_answer())).await??;
     }
+    // Whoever asked was a saved incident of this database. If none is left, their history is lost, and the answer itself
+    // has no fault.
+    if input.checkpoint.is_none() && input.investigation_intent()?.is_some() {
+        return Ok(Some(refuse(input, DiagnosisRefusal::HistoryMissing, &now())));
+    }
     if input.source.observation.is_source_read_result() {
         let Some(original) = source_reads::parents(outbox, input, recovery, cancellation).await? else {
             return Ok(None);

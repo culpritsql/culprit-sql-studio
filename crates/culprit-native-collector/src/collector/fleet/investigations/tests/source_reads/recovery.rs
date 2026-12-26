@@ -13,8 +13,8 @@ use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
+use culprit_evidence::delivery::{heads::DiagnosticHead, mutations::Fence};
 use culprit_model::plan::digest;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
@@ -343,6 +343,17 @@ pub(in crate::collector::fleet::investigations::tests) async fn cold_start(
 ) -> Outbox {
     let heads = store.diagnostic_heads(None, 10).await.unwrap().heads;
     assert!(!heads.is_empty());
+    cold_start_with(directory, store, owner, answer, &heads).await
+}
+
+/// The same with only these diagnoses. The others are damaged in the archive.
+pub(in crate::collector::fleet::investigations::tests) async fn cold_start_with(
+    directory: &Path,
+    store: &ObjectRecoveryStore,
+    owner: &Fence,
+    answer: &str,
+    heads: &[DiagnosticHead],
+) -> Outbox {
     let mut cold = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
         &directory.join("outbox"),
@@ -351,7 +362,7 @@ pub(in crate::collector::fleet::investigations::tests) async fn cold_start(
     )
     .unwrap();
     cold.recover().await.unwrap();
-    for head in &heads {
+    for head in heads {
         cold.restore_diagnostics(load_diagnostic_checkpoint(store, head).await.unwrap()).await.unwrap();
     }
     let answer = load_diagnostic_input(store, answer).await.unwrap();

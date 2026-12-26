@@ -3603,8 +3603,9 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   isn't recorded; if a later sample still shows it, it starts there.
 - `history-missing`: the archive answers, but an object that the diagnosis needs is gone, too large or doesn't match its
   digest. Incidents that need it become uncertain, or are left out when nothing else is known about them, and a question
-  about it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost
-  object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
+  about it ends without an answer. Everything else in the sample is diagnosed. An answer that comes when no incident of
+  its database is saved any more has this reason too, because nobody is left who asked. An archive that had checked the
+  lost object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
 - `capture-quarantined`: a file of the capture is damaged, so nobody can diagnose it. It stays in the outbox in
   quarantine, and nobody reads it again. No incident changes, and the next capture is diagnosed. If it was the answer to
   a question, this counts as a failed try. The incident says so, and the collector
