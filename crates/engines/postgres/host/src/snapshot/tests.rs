@@ -42,7 +42,7 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
         admitted.observations.iter().map(|observation| observation.source.as_str()).collect::<Vec<_>>(),
         [culprit_model::coverage::sources::INDEXES, culprit_postgres_knowledge::scan_sources::MULTIXACTS.name]
     );
-    let Some(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))) = admitted.observations[1].engine_fact()
+    let Some(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))) = admitted.observations[1].body.engine_fact()
     else {
         panic!("the second observation is the age of the MultiXacts")
     };

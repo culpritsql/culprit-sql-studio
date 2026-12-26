@@ -473,7 +473,7 @@ impl ProviderReads for SharedResourceReplay {
             SharedResourceEvidence::Instance => {
                 // By hand, because the setter refuses another engine's scan before its boundary can.
                 snapshot.observations.push(culprit_core::Observation::new(
-                    culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE.into(),
+                    culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
                     culprit_model::MeasurementScope::Server,
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::InstanceResourcesRead(Box::new(instance_resources_read())),
