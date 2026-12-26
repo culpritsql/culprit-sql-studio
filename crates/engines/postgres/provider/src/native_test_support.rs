@@ -133,6 +133,7 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
             | "commit-pipeline"
             | "row-wait-ended"
             | "row-wait-hidden-holder"
+            | "row-wait-running-holder"
     ));
     let root = std::path::PathBuf::from(std::env::var("CULPRIT_NATIVE_SAFETY_RECEIPT_DIR").map_err(|_| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "explicit private native safety receipt directory required")

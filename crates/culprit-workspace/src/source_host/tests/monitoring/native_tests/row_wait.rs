@@ -1,12 +1,12 @@
 //! One session waits for a row that another one has, up to what a person reads of it: also if the wait was over before the
 //! collector could ask about it, and if its login may not see who has the row.
 
-use super::super::super::product_read::{list, only_incident, printed};
+use super::super::super::product_read::{list, only_incident, printed, role, sql};
 use super::super::native_support::watch::Watch;
 use super::*;
 use crate::checks_synthesis::case_reading::{Ran, TakingPart};
 use culprit_core::WarehouseWindowReport;
-use culprit_model::derived_diagnosis::DerivedParticipantRole as Role;
+use culprit_model::derived_diagnosis::{AnsweredStatementKind, DerivedParticipantRole as Role};
 use culprit_postgres_provider::native_test_support::{RowWaitFixture, Watcher};
 
 /// The collector polls, then the wait goes on or is over, and then the collector asks.
@@ -67,6 +67,25 @@ async fn normal_builtin_pg_row_wait_names_a_holder_that_the_login_may_not_see() 
             for said in [login.as_str(), "a role with pg_read_all_stats"] {
                 assert!(printed.contains(said), "it doesn't say {said:?}:\n{printed}");
             }
+        })
+    })
+    .await;
+}
+
+/// Its transaction began with the statement that still runs, so nothing else can have taken the lock. The answer names it.
+#[tokio::test]
+#[ignore = "requires the nonce-owned PostgreSQL18 fixture and explicit private safety receipt directory"]
+async fn normal_builtin_pg_row_wait_names_the_statement_that_took_the_lock_and_still_runs() {
+    RowWaitFixture::run(Watcher::Everybody, |fixture| {
+        Box::pin(async move {
+            fixture.hold_while_running().await;
+            let pages = told(fixture, "row-wait-running-holder", false).await;
+            let ((answer, case), printed) = (only_incident(&pages), printed(&pages));
+            let head = case.only(Role::HeadBlocker);
+            assert_eq!(head.session_id().as_deref(), Some(fixture.holder()), "{printed}");
+            assert!(head.is_responsible() || head.is_supported(), "{head:#?}");
+            assert_eq!(role(answer), Some(AnsweredStatementKind::Responsible), "{answer:#?}");
+            assert!(sql(answer).unwrap().starts_with("WITH changed AS (UPDATE "), "{answer:#?}");
         })
     })
     .await;

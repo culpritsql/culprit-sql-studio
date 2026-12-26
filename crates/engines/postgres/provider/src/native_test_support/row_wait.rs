@@ -29,6 +29,7 @@ pub struct RowWaitFixture {
     holder: Actor,
     waiter: Actor,
     waits: bool,
+    holder_runs: bool,
 }
 
 impl RowWaitFixture {
@@ -96,6 +97,7 @@ impl RowWaitFixture {
             holder,
             waiter,
             waits: false,
+            holder_runs: false,
         }
     }
 
@@ -123,6 +125,20 @@ impl RowWaitFixture {
         self.holder.execute(&sql).await.unwrap();
     }
 
+    /// A statement changes the row and goes on. It is a transaction of its own, so no other statement can have taken the lock.
+    pub async fn hold_while_running(&mut self) {
+        self.holder.execute("SET statement_timeout='200s'").await.unwrap();
+        let sql =
+            format!("WITH changed AS ({} RETURNING id) SELECT id,pg_catalog.pg_sleep(180) FROM changed", self.update());
+        self.holder.start_workload(sql).unwrap();
+        self.holder_runs = true;
+        let holder = self.holder().parse::<i32>().unwrap();
+        let sleeps = "SELECT COALESCE(wait_event='PgSleep',false) FROM pg_catalog.pg_stat_activity WHERE pid=$1";
+        while !self.admin.one(sleeps, &[&holder]).await.unwrap().get::<_, bool>(0) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
     /// Returns once the server itself shows that the other session has waited for so long.
     pub async fn wait_for_the_row(&mut self, limit: Duration) {
         self.waiter.execute("SET statement_timeout='200s'").await.unwrap();
@@ -143,7 +159,11 @@ impl RowWaitFixture {
     }
 
     async fn let_go(&mut self) -> Result<()> {
-        self.holder.execute("ROLLBACK").await?;
+        if std::mem::take(&mut self.holder_runs) {
+            self.holder.cancel_and_rollback().await?;
+        } else {
+            self.holder.execute("ROLLBACK").await?;
+        }
         if std::mem::take(&mut self.waits) {
             self.waiter.settle().await?;
         }
