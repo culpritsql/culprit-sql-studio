@@ -59,7 +59,7 @@ async fn family_is_exported_with_the_original_child_definition_without_parent_ru
     assert!(!text.contains("private-value"));
     assert_eq!(source.query_count(), 14, "existing pressure, length and payload reads contain all family metadata");
     let sql = trace_sql(&trace);
-    assert!(sql[13].contains("v.query_variant_query_id=ids.id"));
+    assert!(sql[13].contains("f.query_variant_query_id=ids.id"));
     assert!(!sql[13].contains("query_store_runtime_stats"));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

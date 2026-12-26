@@ -261,7 +261,7 @@ async fn terminal_relationship_reads_never_fall_back_or_continue_statistics() {
 fn relationship_metadata_has_no_runtime_population_or_payload_traversal() {
     use crate::query_store::reads::catalog_sql::definitions::{Kind, PayloadRead};
     let (sql, _) = Kind::Query.payloads(&[3], PayloadRead::Inline(512), true).unwrap();
-    assert!(sql.contains("v.query_variant_query_id=ids.id"));
+    assert!(sql.contains("f.query_variant_query_id=ids.id"));
     assert!(sql.contains("OPTION (MAXDOP 1)"));
     for absent in ["query_store_runtime_stats", "query_store_runtime_stats_interval", "SUM(", "GROUP BY", "query_plan)"]
     {
