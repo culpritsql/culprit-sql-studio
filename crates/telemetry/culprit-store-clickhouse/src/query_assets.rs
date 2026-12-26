@@ -44,9 +44,9 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let analyses = format!("{n}AnalysisReads({asof})");
     let local = LOCAL_SOURCES.map(literal).join(",");
     let derived = literal(DERIVED_DIAGNOSIS_SOURCE);
-    let publications = |view: &str, ranges: &str| {
-        let ranges = format!("ContractId={contract} AND RecoveryStoreId={store} AND {ranges}");
-        eligibility::published_where(&catalog, &format!("{n}{view}"), &ranges, &history)
+    let archive = format!("ContractId={contract} AND RecoveryStoreId={store}");
+    let publications = |view: &str, chosen: &str| {
+        eligibility::published_where(&catalog, &format!("{n}{view}"), &archive, chosen, &history)
     };
     let rows = |stream, view: &str| -> Result<String> {
         Ok(eligibility::eligible_among(catalog.get(stream)?, &format!("{n}{view}"), &analyses))

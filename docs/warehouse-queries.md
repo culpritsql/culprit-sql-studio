@@ -29,6 +29,10 @@ the existing resource-scoped views. Existing scalar-resource queries keep their 
 preserve logical eligibility; the EvidenceService remains the owner of cryptographic original/EOF authentication
 when a person or agent opens an incident.
 
+A range that was delivered twice counts once. If its copies differ in any column, nobody knows which of them is right,
+so no view shows the range. Only copies in the same archive are compared: a row with another contract, recovery store or
+schema belongs to somebody else's, so it hides nothing here.
+
 ## What is wrong here, and who is responsible
 
 One query answers this for a database and a window. It returns incidents and findings alike, the worst first:

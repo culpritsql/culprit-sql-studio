@@ -3,10 +3,7 @@ CulpritPublishedNamespaceV1($CONTRACT,$STORE,$FROM,asof)
 }
 
 .create-or-alter function $NReads(asof:datetime) {
-CulpritPublishedRangesV1
-| where ContractId == $CONTRACT and RecoveryStoreId == $STORE and SchemaDigest == $SCHEMA and CollectedUntil >= $FROM and CollectedUntil <= asof
-| summarize Publications=count_distinct(PublicationId),take_any(ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,CollectedUntil,InvestigationContext) by RangeId
-| where Publications == 1
+$NPublished(asof)
 | project RangeId,ResourceId,ResourceKind,SourceId,LogicalSourceId,SourceName,IsRegular=tostring(InvestigationContext) in ("","null"),ReadAt=CollectedUntil
 }
 
@@ -33,6 +30,9 @@ $ANALYSIS_READS
 .create-or-alter function $NNames(asof:datetime) {
 $PUBLICATIONS
 | where ContractId == $CONTRACT and RecoveryStoreId == $STORE and SourceName == $ANALYSES and CollectedUntil >= max_of($FROM,asof-$UNREAD_AFTER_DAYS*1d) and CollectedUntil <= asof
+| distinct RangeId,ResourceId,ConnectionAlias
+| summarize Variants=count(),take_any(ResourceId,ConnectionAlias) by RangeId
+| where Variants == 1
 | summarize Names=make_set(ConnectionAlias) by ResourceId
 | project ResourceId,ConnectionAlias=strcat_array(array_sort_asc(Names),", ")
 }

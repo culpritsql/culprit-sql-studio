@@ -24,7 +24,7 @@ fn text(value: &str) -> String {
 }
 
 /// The views of the cases, which begin with one published analysis of the range `template`.
-struct Copies<'a> {
+pub(super) struct Copies<'a> {
     emulator: &'a Emulator,
     template: String,
     name: &'static str,
@@ -32,7 +32,7 @@ struct Copies<'a> {
     assets: QueryHelperAssets,
 }
 impl<'a> Copies<'a> {
-    fn new(
+    pub(super) fn new(
         emulator: &'a Emulator,
         name: &'static str,
         template: &CommittedRange,
@@ -50,7 +50,7 @@ impl<'a> Copies<'a> {
     }
 
     /// Appends a copy of the template's row in `table` for each of `rows`, with other values in some columns.
-    fn append(&self, table: &str, names: &str, rows: &str, replaced: &str) {
+    pub(super) fn append(&self, table: &str, names: &str, rows: &str, replaced: &str) {
         self.append_from(&self.template, table, names, rows, replaced);
     }
 
@@ -69,7 +69,7 @@ impl<'a> Copies<'a> {
         );
     }
 
-    async fn strings(&self, query: String, names: &[&str]) -> Vec<Vec<String>> {
+    pub(super) async fn strings(&self, query: String, names: &[&str]) -> Vec<Vec<String>> {
         let columns = names.iter().map(|name| Column { column_name: (*name).into(), column_type: "string".into() });
         let rows = self.emulator.values(query, BTreeMap::new(), columns.collect()).await;
         let texts = |row: Vec<Value>| row.iter().map(|cell| cell.as_str().unwrap().to_owned()).collect();

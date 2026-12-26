@@ -3,11 +3,8 @@ SELECT * FROM CulpritPublishedNamespaceV1(contract=$CONTRACT,store=$STORE,captur
 
 CREATE OR REPLACE VIEW $NSources SQL SECURITY INVOKER AS
 WITH Reads AS (
-    SELECT any(ResourceId) AS Resource,any(ResourceKind) AS Kind,any(LogicalSourceId) AS Source,any(SourceId) AS Scope,any(SourceName) AS Name,any(CollectedUntil) AS ReadAt,
-        any(ifNull(InvestigationContext,'null')='null') AS Regular
-    FROM CulpritPublishedRangesV1
-    WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND SchemaDigest=$SCHEMA AND CollectedUntil>=$FROM AND CollectedUntil<={asof:DateTime64(9, 'UTC')}
-    GROUP BY RangeId HAVING uniqExact(PublicationId)=1
+    SELECT ResourceId AS Resource,ResourceKind AS Kind,LogicalSourceId AS Source,SourceId AS Scope,SourceName AS Name,CollectedUntil AS ReadAt,ifNull(InvestigationContext,'null')='null' AS Regular
+    FROM $NPublished(asof={asof:DateTime64(9, 'UTC')})
 ), Sources AS (
     SELECT Resource,any(Kind) AS ResourceKind,Source,any(Scope) AS SourceScope,any(Name) AS SourceName,Regular,max(ReadAt) AS LastReadAt,
         minIf(ReadAt,ReadAt>={asof:DateTime64(9, 'UTC')}-toIntervalDay($UNREAD_AFTER_DAYS)) AS FirstReadAt,
@@ -37,8 +34,11 @@ CREATE OR REPLACE VIEW $NHeaders SQL SECURITY INVOKER AS
 SELECT *,JSONExtractRaw(SourceDescription,'observation','data') AS Header FROM $NAnalysisReads(asof={asof:DateTime64(9, 'UTC')});
 
 CREATE OR REPLACE VIEW $NNames SQL SECURITY INVOKER AS
-SELECT ResourceId,arrayStringConcat(arraySort(groupUniqArray(P.ConnectionAlias)),', ') AS ConnectionAlias FROM $PUBLICATIONS AS P
-WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND SourceName=$ANALYSES AND CollectedUntil>=greatest($FROM,{asof:DateTime64(9, 'UTC')}-INTERVAL $UNREAD_AFTER_DAYS DAY) AND CollectedUntil<={asof:DateTime64(9, 'UTC')} GROUP BY ResourceId;
+SELECT Resource AS ResourceId,arrayStringConcat(arraySort(groupUniqArray(Alias)),', ') AS ConnectionAlias FROM (
+    SELECT any(ResourceId) AS Resource,any(ConnectionAlias) AS Alias FROM $PUBLICATIONS
+    WHERE ContractId=$CONTRACT AND RecoveryStoreId=$STORE AND SourceName=$ANALYSES AND CollectedUntil>=greatest($FROM,{asof:DateTime64(9, 'UTC')}-INTERVAL $UNREAD_AFTER_DAYS DAY) AND CollectedUntil<={asof:DateTime64(9, 'UTC')}
+    GROUP BY RangeId HAVING uniqExact((ResourceId,ConnectionAlias))=1
+) GROUP BY Resource;
 
 CREATE OR REPLACE VIEW $NMatches SQL SECURITY INVOKER AS
 SELECT DISTINCT ResourceId FROM $NAnalysisReads(asof={asof:DateTime64(9, 'UTC')}) WHERE ConnectionAlias={resource:String} OR DatabaseName={resource:String};

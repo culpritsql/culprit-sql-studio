@@ -34,9 +34,8 @@ pub(super) fn commands(
     let resource =
         format!("(SELECT if(count()=1,any(ResourceId),'') FROM {n}Matches(resource={{resource:String}},asof={ASOF}))");
     let bounds = format!("{WINDOW_FROM}>={history} AND {WINDOW_FROM}<{WINDOW_UNTIL} AND {WINDOW_UNTIL}<={ASOF}");
-    let reads = format!(
-        "ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource} AND {bounds} AND JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis'"
-    );
+    let archive = format!("ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource}");
+    let reads = format!("{bounds} AND JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis'");
     let since = format!("greatest({history},{WINDOW_FROM}-INTERVAL {OPEN_WITHOUT_NEWS_DAYS} DAY)");
     let batches = |stream, view: &str| -> Result<String> {
         let chosen = format!("{n}AnswerChosenReads({args})");
@@ -51,7 +50,10 @@ pub(super) fn commands(
     let text = render_friendly_query(
         include_str!("../sql/answers.sql"),
         &[
-            ("$PUBLISHED_READS", eligibility::published_where(catalog, &format!("{n}AnswerReads"), &reads, &since)),
+            (
+                "$PUBLISHED_READS",
+                eligibility::published_where(catalog, &format!("{n}AnswerReads"), &archive, &reads, &since),
+            ),
             ("$INCIDENT_BATCHES", batches(TelemetryStream::DerivedIncidents, "AnswerIncidentBatches")?),
             ("$FINDING_BATCHES", batches(TelemetryStream::DerivedFindings, "AnswerFindingBatches")?),
             ("$RANKED_CASES", ranked.text()?),

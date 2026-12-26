@@ -3,6 +3,7 @@ use culprit_protocol::{DiagnosticLifecycle, TelemetryStream};
 mod analyses;
 mod arrivals;
 pub(crate) mod census;
+mod contradictions;
 mod deployment;
 mod eligibility;
 pub(super) mod freshness;
@@ -460,6 +461,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     arrivals::assert_arrivals(emulator, &first.range, &output.description).await;
     arrivals::assert_counting(emulator, &first.range, &output.description).await;
     arrivals::assert_rhythms(emulator, &first.range, &output.description).await;
+    contradictions::assert_neither_is_shown(emulator, &first.range, &output.description).await;
     census::assert_published_counts(emulator, &after).await;
     query_store::assert_shared_cases(emulator, catalog).await;
 }

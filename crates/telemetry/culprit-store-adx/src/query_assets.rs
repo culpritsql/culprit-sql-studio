@@ -40,9 +40,9 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     let history = format!("datetime({})", binding.policy.history_from);
     let local = LOCAL_SOURCES.map(string).into_iter().collect::<Result<Vec<_>>>()?.join(",");
     let derived = string(DERIVED_DIAGNOSIS_SOURCE)?;
-    let publications = |function: &str, ranges: &str| {
-        let ranges = format!("ContractId == {contract} and RecoveryStoreId == {store} and {ranges}");
-        eligibility::published_where(&catalog, &format!("{n}{function}(asof:datetime) {{"), &ranges, &history)
+    let archive = format!("ContractId == {contract} and RecoveryStoreId == {store}");
+    let publications = |function: &str, chosen: &str| {
+        eligibility::published_where(&catalog, &format!("{n}{function} {{"), &archive, chosen, &history)
     };
     let stored = format!("ContractId == {contract} and CollectedUntil >= {history} and CollectedUntil <= asof");
     let rows = |stream, function: &str| -> Result<String> {
@@ -56,8 +56,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     };
     let arriving = "(window_from:datetime,window_until:datetime,asof:datetime)";
     let arrived = format!("RangeId in ({n}NewPublications(window_from,window_until,asof) | project RangeId)");
-    let arrived_reads =
-        eligibility::published_where(&catalog, &format!("{n}ArrivedReads{arriving} {{"), &arrived, &history);
+    let arrived_reads = publications(&format!("ArrivedReads{arriving}"), &arrived);
     let arrived_deadlocks = eligibility::eligible_among(
         deadlocks,
         &format!("{n}ArrivedDeadlocks{arriving}"),
@@ -73,8 +72,8 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         stored: &stored,
     };
     let mut values = vec![
-        ("$ANALYSIS_READS", publications("AnalysisReads", &format!("SourceName == {derived}"))),
-        ("$NEWEST_READS", publications("NewestReads", &newest)),
+        ("$ANALYSIS_READS", publications("AnalysisReads(asof:datetime)", &format!("SourceName == {derived}"))),
+        ("$NEWEST_READS", publications("NewestReads(asof:datetime)", &newest)),
         ("$ARRIVED_READS", arrived_reads),
         ("$ARRIVED_DEADLOCKS", arrived_deadlocks.trim_end().into()),
         ("$INCIDENT_ROWS", rows(TelemetryStream::DerivedIncidents, "IncidentRows")?),

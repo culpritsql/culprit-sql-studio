@@ -24,16 +24,28 @@ pub(crate) fn published(catalog: &SchemaCatalog, selection: EligibilityScope) ->
         EligibilityScope::Resource => "ResourceId={resource:String}",
         EligibilityScope::Namespace => "1",
     };
-    let ranges = format!("ContractId={{contract:String}} AND RecoveryStoreId={{store:String}} AND {resource}");
-    publications(catalog, selection, "CulpritPublished$SCOPEV1", &ranges, "{captured_from:DateTime64(9, 'UTC')}")
+    let archive = format!("ContractId={{contract:String}} AND RecoveryStoreId={{store:String}} AND {resource}");
+    let since = "{captured_from:DateTime64(9, 'UTC')}";
+    publications(catalog, selection, "CulpritPublished$SCOPEV1", &archive, "1", since)
 }
-/// The publications that a query names. Its conditions reach the sort order of the table, so no other database is read.
-pub(crate) fn published_where(catalog: &SchemaCatalog, view: &str, ranges: &str, since: &str) -> String {
-    publications(catalog, EligibilityScope::Namespace, view, ranges, since)
+/// The publications that a query chooses. `archive` says in simple conditions where copies of a range can be, and those
+/// are compared before `chosen` takes some of the ranges: a condition on one copy must not hide that another differs.
+pub(crate) fn published_where(catalog: &SchemaCatalog, view: &str, archive: &str, chosen: &str, since: &str) -> String {
+    publications(catalog, EligibilityScope::Namespace, view, archive, chosen, since)
 }
-fn publications(catalog: &SchemaCatalog, selection: EligibilityScope, view: &str, ranges: &str, since: &str) -> String {
-    let template =
-        include_str!("sql/published.sql").replace("$VIEW", view).replace("$RANGES", ranges).replace("$SINCE", since);
+fn publications(
+    catalog: &SchemaCatalog,
+    selection: EligibilityScope,
+    view: &str,
+    archive: &str,
+    chosen: &str,
+    since: &str,
+) -> String {
+    let template = include_str!("sql/published.sql")
+        .replace("$VIEW", view)
+        .replace("$ARCHIVE", archive)
+        .replace("$CHOSEN", chosen)
+        .replace("$SINCE", since);
     scope(&template, selection)
         .replace("$COLUMNS", &catalog.publication().column_names())
         .replace("$SCHEMA", catalog.digest())

@@ -3,6 +3,7 @@ mod adx;
 mod arrivals;
 mod azure;
 mod clickhouse;
+mod contradictions;
 mod interval_views;
 mod s3;
 mod several_analyses;

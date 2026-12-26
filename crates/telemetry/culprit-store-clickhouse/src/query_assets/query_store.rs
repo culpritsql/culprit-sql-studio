@@ -19,8 +19,9 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding, hi
     let resource =
         format!("(SELECT if(count()=1,any(ResourceId),'') FROM {n}Matches(resource={{resource:String}},asof={ASOF}))");
     let bounds = format!("{WINDOW_FROM}>={history} AND {WINDOW_FROM}<{WINDOW_UNTIL} AND {WINDOW_UNTIL}<={ASOF}");
+    let archive = format!("ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource}");
     let reads = format!(
-        "ContractId={contract} AND RecoveryStoreId={store} AND ResourceId={resource} AND {bounds} AND RangeKind='native-interval' AND JSONExtractString(SourceDescription,'observation','kind')='query-history'"
+        "{bounds} AND RangeKind='native-interval' AND JSONExtractString(SourceDescription,'observation','kind')='query-history'"
     );
     let (runtime, waits) = (catalog.get(TelemetryStream::QueryRuntime)?, catalog.get(TelemetryStream::QueryWaits)?);
     let batches = |schema, view: &str| {
@@ -31,7 +32,13 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding, hi
         &[
             (
                 "$PUBLISHED_READS",
-                eligibility::published_where(catalog, &format!("{n}QueryStorePublished"), &reads, WINDOW_FROM),
+                eligibility::published_where(
+                    catalog,
+                    &format!("{n}QueryStorePublished"),
+                    &archive,
+                    &reads,
+                    WINDOW_FROM,
+                ),
             ),
             ("$RUNTIME_BATCHES", batches(runtime, "QueryStoreRuntimeBatches")),
             ("$WAIT_BATCHES", batches(waits, "QueryStoreWaitBatches")),

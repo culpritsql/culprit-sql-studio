@@ -30,6 +30,7 @@ const USER: &str = "culprit_fixture";
 const PASSWORD: &str = "owned-fixture-password";
 mod analyses;
 mod arrivals;
+mod contradictions;
 mod evidence;
 mod query_store;
 mod several_analyses;
