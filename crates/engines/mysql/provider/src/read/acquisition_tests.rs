@@ -259,7 +259,7 @@ async fn unanswered(connector: &Arc<Connector>, person: bool) -> SourceShutdown 
         return connector.source_shutdown();
     }
     let mut reader = ReadSession::new(connector.clone(), impatient(), Scope::Server);
-    let error = reader.read("SELECT 1", vec![], 1).await.unwrap_err();
+    let error = reader.read("SELECT 1", vec![], 1).await.err().unwrap();
     let shutdown = reader.close().await;
     let stop = match shutdown {
         SourceShutdown::Quiescent => CollectionStop::NoConnection,
