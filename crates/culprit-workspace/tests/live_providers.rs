@@ -275,6 +275,24 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     assert_collector_opt_ins(&workspace, engine_ids::SQLITE).await;
 }
 
+/// Each row that a finding rests on names the scan that read it. The rest is the same for two scans of one file.
+#[cfg(feature = "sqlite")]
+fn without_own_scan(mut value: serde_json::Value, scan: &str) -> serde_json::Value {
+    fn walk(value: &mut serde_json::Value, scan: &str) -> usize {
+        match value {
+            serde_json::Value::Object(fields) => {
+                let named = fields.remove("observation_id").inspect(|own| assert_eq!(own, scan));
+                fields.remove("batch_id");
+                usize::from(named.is_some()) + fields.values_mut().map(|field| walk(field, scan)).sum::<usize>()
+            }
+            serde_json::Value::Array(items) => items.iter_mut().map(|item| walk(item, scan)).sum(),
+            _ => 0,
+        }
+    }
+    assert!(walk(&mut value, scan) > 0, "no finding names its scan");
+    value
+}
+
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_scan_and_replay_preserve_the_saved_report() {
@@ -373,7 +391,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
             "server_engine": r.snapshot.server.engine,
             "queries": r.snapshot.queries(),
             "foreign_key_indexes": r.summary.foreign_key_indexes,
-            "findings": r.findings
+            "findings": without_own_scan(serde_json::to_value(&r.findings).unwrap(), &r.snapshot.id)
         })
     };
     assert_eq!(projections(&report), projections(&sqlite_report));
