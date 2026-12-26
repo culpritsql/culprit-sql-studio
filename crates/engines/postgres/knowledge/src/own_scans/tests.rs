@@ -1,4 +1,5 @@
 use super::*;
+use crate::replication_errors::PostgresReplicationError;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, DatabaseIdentity, MeasurementScope, NativeIdentity, SourceContinuity,
     SourceState,
@@ -9,6 +10,7 @@ use culprit_model::{
 use culprit_protocol::{
     ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription, own_rows::test_support::SavedRead,
 };
+use std::collections::BTreeSet;
 
 const AT: &str = "2026-01-02T03:04:00Z";
 
@@ -107,4 +109,13 @@ fn a_saved_capture_says_how_old_the_multixacts_of_its_one_database_are() {
 #[test]
 fn a_saved_capture_with_the_ages_of_two_databases_is_refused() {
     assert!(scan(&[database("shop", 1), database("billing", 2)]).is_err());
+}
+
+#[test]
+fn the_error_counters_without_a_finding_are_the_ones_that_open_an_incident() {
+    let left: BTreeSet<_> = DECIDED.iter().filter(|(_, used)| *used == ERRORS).map(|(source, _)| *source).collect();
+    let mut opens: BTreeSet<_> =
+        PostgresReplicationError::counters().map(PostgresReplicationError::native_source).collect();
+    opens.insert(ARCHIVER_SOURCE);
+    assert_eq!(left, opens);
 }

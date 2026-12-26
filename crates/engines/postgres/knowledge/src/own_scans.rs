@@ -49,7 +49,9 @@ const MULTIXACT_FREEZE_MAX_AGE: &str = "autovacuum_multixact_freeze_max_age";
 const CLEANUP: RowUse = RowUse::Judged(&[SharedCheck::HeldCleanup.name()]);
 const COPIES: RowUse = RowUse::Judged(&[SharedCheck::ReplicaLag.name()]);
 const CHECKPOINT: RowUse = RowUse::Judged(&[PostgresCheck::CheckpointPressure.name()]);
-const ERRORS: RowUse = RowUse::AwaitsCheck(&[SharedCheck::OperationalErrors.name()]);
+/// Each new error between two captures opens an incident, and so does a failed copy of the log. A finding of the same
+/// capture would say it twice.
+const ERRORS: RowUse = RowUse::EvidenceOnly(EvidenceUse::Incidents);
 
 /// Only the captures with more than one source are here. One source has the answer of its dataset.
 const DECIDED: &[(&str, RowUse)] = &[
