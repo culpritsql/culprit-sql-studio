@@ -8,7 +8,7 @@
 //! they are gone, and then the list isn't read although it could be.
 use crate::activity::reads::visibility::refused;
 use crate::row::{NativeRow, invalid_data, optional_integer, text};
-use culprit_model::{Error, ErrorCode, Result, error::DatabaseFailure, t};
+use culprit_model::{Error, ErrorCode, Result, error::DatabaseFailure, message};
 
 /// SQL Server lists all locks of the server for each read of them. This many cost about 0.3 seconds of CPU.
 pub const MAX_LISTED_LOCKS: u64 = 250_000;
@@ -46,8 +46,8 @@ impl LockList {
             Self::Refused => {
                 Err(refused(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)))
             }
-            Self::TooLong { .. } => Err(Error::new(ErrorCode::Unsupported, t!("provider.mssql.locks.too_many"))),
-            Self::Unknown => Err(Error::new(ErrorCode::QueryFailed, t!("provider.mssql.locks.not_counted"))),
+            Self::TooLong { .. } => Err(Error::new(ErrorCode::Unsupported, message!("provider.mssql.locks.too_many"))),
+            Self::Unknown => Err(Error::new(ErrorCode::QueryFailed, message!("provider.mssql.locks.not_counted"))),
         }
     }
 }
