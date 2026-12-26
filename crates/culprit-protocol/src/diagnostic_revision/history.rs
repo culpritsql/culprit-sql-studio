@@ -407,7 +407,10 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
 
     /// The caller checks the participant and authenticates the original row separately.
     /// A later revision may have displaced an intermediate observation from the header.
-    pub fn matches_request_source<Row>(&self, focus: &ActivityRequestFocus<Row>) -> bool {
+    pub fn matches_request_source<Row>(&self, focus: &ActivityRequestFocus<Row>) -> bool
+    where
+        Signal: RevisionSignal,
+    {
         let is_of_its_run =
             self.scope.matches_participant(focus) && self.first.source_scope_id == focus.parent.source_scope_id;
         let is_of_the_next_run = || {
@@ -424,12 +427,16 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
     pub fn can_ask_who_waits(&self, current: &DiagnosticScope<Source>, poll: &str) -> bool
     where
         Source: DiagnosticSource,
+        Signal: RevisionSignal,
     {
         self.scope.same_scope(current) || self.is_known_in(current) && self.latest.source_scope_id == poll
     }
 
     /// The same for what no poll shows. A trouble on the disk or on another server is the next run's as well.
-    pub fn can_ask_about_records(&self, run: &SourcePartition) -> bool {
+    pub fn can_ask_about_records(&self, run: &SourcePartition) -> bool
+    where
+        Signal: RevisionSignal,
+    {
         self.scope.partition == *run
             || self.signal.after_restart() == Some(AfterRestart::GoesOn) && self.scope.partition.same_member(run)
     }
