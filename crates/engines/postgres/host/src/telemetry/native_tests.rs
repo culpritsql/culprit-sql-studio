@@ -255,6 +255,9 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ;SELECT count(*) FROM culprit_native.parent")
         .await
         .unwrap();
+    // This session has nothing of Culprit's setup, so it shows what the server gives to everybody.
+    let work_mem = "SELECT setting FROM pg_catalog.pg_settings WHERE name='work_mem'";
+    let work_mem: String = admin.query_one(&culprit_pgwire::rows::tagged(work_mem), &[]).await.unwrap().get(0);
     for dataset in [
         SnapshotDataset::StatementCounters,
         SnapshotDataset::StatementDefinitions,
@@ -397,7 +400,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
                             row.value.is_none(),
                             "pg_settings reports the effective value, not a separately persisted configuration"
                         );
-                        assert_eq!(row.value_in_use.as_deref(), Some("4096"));
+                        assert_eq!(row.value_in_use.as_deref(), Some(work_mem.as_str()), "the server's, not ours");
                         assert_eq!(row.unit.as_deref(), Some("kB"));
                     }
                 }
