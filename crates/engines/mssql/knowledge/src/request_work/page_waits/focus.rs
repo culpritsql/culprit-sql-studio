@@ -171,11 +171,7 @@ pub struct ActivityWaitFocusResult<Row> {
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
     /// Whether it says something about exactly those whom the question named.
     pub fn answers(&self, waiters: Option<&AskedChain>) -> bool {
-        match (waiters, &self.waiters) {
-            (Some(asked), Some(said)) => self.focus.participant().is_answered_by(asked, said),
-            (None, None) => true,
-            _ => false,
-        }
+        crate::request_work::asked_texts::is_answer_about(self.focus.participant(), waiters, self.waiters.as_ref())
     }
 
     /// What it brought back of the statements, as a follow-up about a lock does.

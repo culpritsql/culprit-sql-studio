@@ -129,6 +129,7 @@ pub fn participant_summary(participants: usize, waiting: usize) -> String {
     }
 }
 
+pub mod asked_texts;
 pub mod lock_proof;
 pub mod memory;
 pub mod participant;

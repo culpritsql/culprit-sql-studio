@@ -8,12 +8,14 @@ use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
 use culprit_model::{ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, locate_error};
 use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, ChainAnswer, ChainMember, MissingPart,
-    RequestPoint, RequestSession,
+    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
 };
 use culprit_protocol::{CollectionSubject, NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 
-use crate::request_work::participant::waits_for_its_workers;
+use crate::request_work::{
+    asked_texts::{self, AskedTexts},
+    participant::waits_for_its_workers,
+};
 pub use culprit_mssql_portable::reports::page_holders::{ActivityRequestSelector, AskedRequests};
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -136,8 +138,10 @@ impl PagePopulation {
         focus: &ActivityWaitFocus<RequestPoint<N, L>>,
         waiters: Option<&AskedChain>,
     ) -> Result<Self> {
-        let lookup =
-            || Ok(PageWaitLookup { ran: waiters.map(|others| ran(focus, others)), ..PageWaitLookup::for_wait(focus)? });
+        let lookup = || {
+            let ran = waiters.map(|others| asked_texts::recorded(focus.participant(), others));
+            Ok(PageWaitLookup { ran, ..PageWaitLookup::for_wait(focus)? })
+        };
         Self::focused_with(subject, partition, focus.is_valid_for(subject), lookup)
     }
 
@@ -238,14 +242,6 @@ pub struct PageWaitLookup {
     pub ran: Option<Vec<RecordedWork>>,
 }
 
-fn ran<N: RequestSession, L: ActivityLock>(
-    focus: &ActivityWaitFocus<RequestPoint<N, L>>,
-    others: &AskedChain,
-) -> Vec<RecordedWork> {
-    let own = ChainMember::of(&focus.participant().original);
-    std::iter::once(&own).chain(&others.members).filter_map(RecordedWork::of).collect()
-}
-
 impl PageWaitLookup {
     pub fn for_wait<N: RequestSession, L: ActivityLock>(focus: &ActivityWaitFocus<RequestPoint<N, L>>) -> Result<Self> {
         let participant = focus.participant();
@@ -276,13 +272,7 @@ pub struct PageWaitFocusCheck {
     /// The page on its own, if the check couldn't follow the request to it.
     pub page: Option<PageAlone>,
     /// What those who waited had run. `None` if nobody asked.
-    pub texts: Option<WaiterTexts>,
-}
-
-#[derive(Default)]
-pub struct WaiterTexts {
-    pub answers: Vec<ChainAnswer>,
-    pub missing: Vec<MissingPart>,
+    pub texts: Option<AskedTexts>,
 }
 
 /// What a page is without the request that waited for it.
@@ -316,9 +306,8 @@ impl PageWaitFocusCheck {
     ) -> Result<super::focus::ActivityWaitFocusResult<RequestPoint<N, L>>> {
         use super::focus::ActivityWaitFocusResult;
         use culprit_mssql_portable::reports::focus::FocusSourceState;
-        let said = waiters.zip(self.texts);
         let result = ActivityWaitFocusResult {
-            waiters: said.map(|(asked, texts)| focus.participant().take_answers(asked, texts.answers, texts.missing)),
+            waiters: AskedTexts::said(self.texts, focus.participant(), waiters),
             focus: focus.clone(),
             observed_from: self.observed_from,
             observed_until: self.observed_until,

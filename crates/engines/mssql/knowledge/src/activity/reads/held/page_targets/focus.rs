@@ -3,9 +3,9 @@ use super::*;
 use crate::activity::reads::held::RequestLocator;
 use crate::activity::reads::held::participants::Check;
 
+use crate::request_work::asked_texts::AskedTexts;
 use crate::request_work::page_waits::RequestPageEvidence;
-use crate::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup, WaiterTexts};
-use culprit_protocol::activity::{AnswerPart, MissingPart};
+use crate::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup};
 
 /// What to do if the request can't be followed to its page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,8 +25,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         // The page has its whole answer here. What those ran who waited is only added to it.
         if let Some(ran) = &lookup.ran {
             let (answers, failed) = self.read_recorded_texts(ran).await?;
-            let missing = failed.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
-            check.texts = Some(WaiterTexts { answers, missing: missing.into_iter().collect() });
+            check.texts = Some(AskedTexts::new(answers, failed));
         }
         Ok((capture, check))
     }
