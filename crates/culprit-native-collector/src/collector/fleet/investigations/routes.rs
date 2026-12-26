@@ -85,7 +85,8 @@ impl RouteBinding {
         self.source.matches_recipe_scope(scope)
     }
 
-    pub fn matches_episode(&self, scope: &DiagnosticScope) -> bool {
+    pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
+        let scope = &episode.scope;
         if let CollectionTarget::Shared(resource) = &self.source.target {
             return self.shared_owner.is_some()
                 && self.source.is_partition_qualified()
@@ -110,12 +111,19 @@ impl RouteBinding {
                     // Historical logical data has no proven executor. Its independently qualified acquisition
                     // owner may route a new read without becoming that historical population's member/clock.
                     SourcePartition::Target => QueryIdGeneration::of_scope(scope).owner(&context.target).is_some(),
-                    SourcePartition::InstanceLocal { .. } => context.partition == scope.partition,
+                    SourcePartition::InstanceLocal { .. } => {
+                        episode.history().can_ask_about_records(&context.partition)
+                    }
                 }
             });
         }
         self.source.diagnostic_scope().is_ok_and(|current| {
-            current.native_epoch.is_some() && current.partition.is_qualified() && current.same_scope(scope)
+            current.native_epoch.is_some()
+                && current.partition.is_qualified()
+                && self
+                    .source
+                    .captured_range()
+                    .is_ok_and(|poll| episode.history().can_ask_who_waits(&current, &poll.scope_id))
         })
     }
 

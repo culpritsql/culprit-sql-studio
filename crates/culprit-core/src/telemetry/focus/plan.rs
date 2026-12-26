@@ -238,7 +238,7 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<std::result::Result<ActivityRequestFocus, MissingIdentity>> {
-        if !self.activity_scope_for_trigger(source, original)?.same_scope(&self.scope) {
+        if !self.history().is_known_in(&self.activity_scope_for_trigger(source, original)?) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         ActivityRequestFocus::from_original(source, original, reference)

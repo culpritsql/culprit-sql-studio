@@ -2,11 +2,14 @@ use super::{
     ActivityObservation, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
     NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, actor, frame_at, lock_wait_actor, observe,
+    waits::waiter,
 };
-use crate::telemetry::{MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
+use crate::telemetry::{
+    DiagnosticFocus, MssqlPrerequisite, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind, UtcInstant};
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::collector_fleet::MissingIdentity;
+use culprit_protocol::{ActivityWaitOwner, activity::TransactionWaitOwner, collector_fleet::MissingIdentity};
 
 fn partition(member: Option<&str>, epoch: Option<&str>) -> SourcePartition {
     SourcePartition::InstanceLocal {
@@ -324,6 +327,47 @@ fn a_start_before_the_incident_was_seen_last_ends_nothing() {
     let next = observe(&poll_after_restart("00:30", vec![]), Some(&first.checkpoint));
     let [revision] = next.revisions.as_slice() else { panic!("one incident") };
     assert_eq!((revision.episode.lifecycle, &revision.episode.recovery), (DiagnosticLifecycle::Uncertain, &None));
+}
+
+/// It waits for the lock of a transaction without a session. SQL Server names a lost distributed one by the number -2.
+fn behind_transaction(id: &str, native_id: &str, owner: TransactionWaitOwner) -> ActivityObservation {
+    waiter(id, Some(ActivityWaitOwner::Transaction { native_id: native_id.into(), owner }), 1_000)
+}
+
+/// Such a transaction is on the disk, and its locks come back with it.
+#[test]
+fn a_wait_for_a_transaction_without_a_session_goes_on_over_a_restart_until_nobody_waits() {
+    let behind = |id| behind_transaction(id, "-2", TransactionWaitOwner::Orphaned);
+    let first = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![behind("60")]), None);
+    let [opened] = first.checkpoint.episodes.as_slice() else { panic!("one incident") };
+
+    let poll = poll_after_restart("02:10", vec![behind("70")]);
+    let next = observe(&poll, Some(&first.checkpoint));
+    let [goes_on] = next.checkpoint.episodes.as_slice() else { panic!("the same incident") };
+    assert_eq!((&goes_on.id, goes_on.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
+    let [(_, question)] = next.focuses.as_slice() else { panic!("the new process is asked") };
+    let DiagnosticFocus::Blocking { focus, .. } = question else { panic!("who has the lock") };
+    assert_eq!((focus.original.key.session.id.as_str(), focus.epoch.as_str()), ("70", "new-start"));
+    assert!(goes_on.matches_focus(question) && focus.matches_parent(&poll.0, &poll.2[0].1, &poll.2[0].0));
+
+    let poll = poll_after_restart("02:10", vec![]);
+    let next = observe(&poll, Some(&first.checkpoint));
+    let [revision] = next.revisions.as_slice() else { panic!("one incident ended") };
+    let ended = &revision.episode;
+    assert_eq!((&ended.id, ended.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));
+    let proof = ended.recovery.as_ref().unwrap();
+    assert!(matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }), "nobody waits any more: {proof:?}");
+    assert!(ended.matches_recovery_header(proof, &poll.0, &poll.1, None), "whoever stores it comes to the same result");
+}
+
+/// The incident is then about the request that waited, and that one is gone.
+#[test]
+fn a_wait_for_a_transaction_that_nobody_could_name_ends_with_the_restart() {
+    let behind = behind_transaction("60", "0", TransactionWaitOwner::Prepared);
+    let first = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![behind]), None);
+    let next = observe(&poll_after_restart("02:10", vec![]), Some(&first.checkpoint));
+    let [revision] = next.revisions.as_slice() else { panic!("one incident ended") };
+    assert!(matches!(revision.episode.recovery, Some(DiagnosticRecoveryProof::ServerRestarted { .. })));
 }
 
 #[test]

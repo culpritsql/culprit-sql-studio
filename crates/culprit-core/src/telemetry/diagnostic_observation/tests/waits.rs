@@ -24,7 +24,7 @@ fn session(id: &str) -> ActivityWaitOwner {
 }
 
 /// A request that waits for a lock, and for how long it has.
-fn waiter(id: &str, owner: Option<ActivityWaitOwner>, waited_ms: u64) -> ActivityObservation {
+pub(super) fn waiter(id: &str, owner: Option<ActivityWaitOwner>, waited_ms: u64) -> ActivityObservation {
     let mut row = lock_wait_actor();
     row.key.session.id = id.into();
     row.blocking_status = ActivityBlockingStatus::Known;

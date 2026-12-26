@@ -105,6 +105,16 @@ impl<Source> DiagnosticScope<Source> {
             && self.partition == focus.partition
             && self.target.same_resource(&focus.target)
     }
+
+    /// The same resource and member, whichever run of the server the question comes from.
+    pub(crate) fn matches_participant_of_any_run<Row>(
+        &self,
+        focus: &crate::activity::ActivityRequestFocus<Row>,
+    ) -> bool {
+        self.source == focus.source
+            && self.partition.same_member(&focus.partition)
+            && self.target.same_resource(&focus.target)
+    }
 }
 impl<Source: DiagnosticSource> DiagnosticScope<Source> {
     pub fn is_valid(&self) -> bool {

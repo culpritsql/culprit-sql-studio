@@ -270,7 +270,7 @@ pub(super) async fn after_read(
         // restarted says so.
         let current = episode.lifecycle == DiagnosticLifecycle::Active
             || episode.signal.seen_by_read().is_some()
-            || binding.is_some_and(|binding| !binding.matches_episode(&episode.scope));
+            || binding.is_some_and(|binding| !binding.matches_episode(episode));
         let owes = episode.signal.activity_key().is_some() && !episode.has_answer() || episode.owes_live_question();
         current && owes && !queued.contains(&episode.id)
     };
@@ -419,7 +419,7 @@ impl<'a> Questions<'a> {
             else {
                 continue;
             };
-            if !binding.matches_episode(&episode.scope) {
+            if !binding.matches_episode(episode) {
                 if self.has_lost_its_server(outbox, target, episode, binding).await? {
                     for question in &available {
                         let issue = DiagnosticAnalysisIssue::SourceChanged;
@@ -549,7 +549,9 @@ impl<'a> Questions<'a> {
         }
         if current.partition.same_member(&episode.scope.partition) {
             let (now, then) = (&current.native_epoch, &episode.scope.native_epoch);
-            return Ok(now.is_some() && then.is_some() && now != then);
+            // What a restart doesn't end is there again in the next poll, and that one can be asked about.
+            let is_another_run = now.is_some() && then.is_some() && now != then;
+            return Ok(is_another_run && !episode.history().is_known_in(&current));
         }
         if self.bindings.leads_to(&episode.scope.partition) {
             return Ok(false);

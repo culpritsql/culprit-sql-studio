@@ -706,10 +706,12 @@ epoch, population and measurement scope; what a different native epoch no longer
 ends it, and the engine that records it answers. A moment, such as a job that failed, is over when it opens. Something
 that lasts ends when a complete read no longer shows it. For that kind the engine also says what a restart of the server
 does to it (`AfterRestart`). Sessions, locks, transactions, workers, queues and memory lived in the old process, so they
-are over. What is on a disk or on another server goes on, and the next complete read confirms or ends it. The proof is a
-later start of the same server, which the capture carries in `StateSourceCoverage::server_started_at`. A connection that
-fails or a source that can't say when its server started proves nothing. If the same trouble is there again in the new
-process, it's another incident.
+are over. What is on a disk or on another server goes on, and the next complete read confirms or ends it. So does a wait
+for the lock of a transaction without a session (`ActivityWaitOwner::has_no_session`), such as a prepared one, because
+both come back with the server. The new process is asked about it once one of its own polls shows who waits now. The
+proof of a restart is a later start of the same server, which the capture carries in
+`StateSourceCoverage::server_started_at`. A connection that fails or a source that can't say when its server started
+proves nothing. If the same trouble is there again in the new process, it's another incident.
 
 Some servers only have a running total, so nothing but two reads that follow each other shows a trouble. The engine
 declares which of the two kinds it is. Errors, refused connections and write conflicts are moments: they happened between

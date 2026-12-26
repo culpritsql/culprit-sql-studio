@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, SourcePartition,
     activity::ActivityRequestFocus, blocking::CaseLink, diagnostic_scope::DiagnosticScope,
 };
 use crate::{
@@ -408,9 +408,30 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
     /// The caller checks the participant and authenticates the original row separately.
     /// A later revision may have displaced an intermediate observation from the header.
     pub fn matches_request_source<Row>(&self, focus: &ActivityRequestFocus<Row>) -> bool {
-        self.scope.matches_participant(focus)
-            && self.first.source_scope_id == focus.parent.source_scope_id
+        let is_of_its_run =
+            self.scope.matches_participant(focus) && self.first.source_scope_id == focus.parent.source_scope_id;
+        let is_of_the_next_run = || {
+            self.signal.after_restart() == Some(AfterRestart::GoesOn)
+                && self.scope.matches_participant_of_any_run(focus)
+        };
+        (is_of_its_run || is_of_the_next_run())
             && self.matches_activity_receipt(&focus.parent, &focus.original_observed_at)
+    }
+
+    /// Whether the run of the server that a poll with this scope comes from can be asked who waits. After a restart, one of
+    /// its own polls has to have shown the trouble again, because whoever waited in the old run is gone. `poll` is the scope
+    /// ID of its captures.
+    pub fn can_ask_who_waits(&self, current: &DiagnosticScope<Source>, poll: &str) -> bool
+    where
+        Source: DiagnosticSource,
+    {
+        self.scope.same_scope(current) || self.is_known_in(current) && self.latest.source_scope_id == poll
+    }
+
+    /// The same for what no poll shows. A trouble on the disk or on another server is the next run's as well.
+    pub fn can_ask_about_records(&self, run: &SourcePartition) -> bool {
+        self.scope.partition == *run
+            || self.signal.after_restart() == Some(AfterRestart::GoesOn) && self.scope.partition.same_member(run)
     }
 
     fn matches_activity_receipt(&self, parent: &DiagnosticEvidenceRef, observed_at: &str) -> bool {

@@ -74,6 +74,8 @@ impl RevisionSignal for DiagnosticSignal {
             // The hours that are read later show whether the statement still needs that much.
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { .. }, .. } => None,
             Self::OriginalObservation { condition, .. } => condition.recovery_policy().after_restart(),
+            // Nobody works in a transaction like this, for example a prepared one, and it keeps its locks over a restart.
+            Self::LockWait { head: Some(head), .. } if head.owner.has_no_session() => Some(AfterRestart::GoesOn),
             // No session survives the process, and neither do its request, its transaction and its locks.
             Self::Activity { .. } | Self::LockWait { .. } | Self::ClientResultOutput { .. } => Some(AfterRestart::Over),
             Self::Engine(signal) => Some(signal.after_restart()),

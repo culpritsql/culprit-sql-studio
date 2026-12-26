@@ -159,7 +159,7 @@ impl DiagnosticEpisode {
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))
-                    && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
+                    && source.diagnostic_scope().is_ok_and(|scope| self.history().is_known_in(&scope))
                     && self.scope.can_resolve_activity(snapshot)
             }),
         }

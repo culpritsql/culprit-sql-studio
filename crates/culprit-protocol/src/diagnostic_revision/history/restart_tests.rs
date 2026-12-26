@@ -176,3 +176,17 @@ fn who_takes_the_writes_is_no_part_of_the_scope() {
     let (reads, writes) = (copy(Some("one"), false), copy(Some("one"), true));
     assert!(reads.same_scope(&writes) && reads.key().unwrap() == writes.key().unwrap());
 }
+
+#[test]
+fn the_next_run_is_asked_only_about_what_outlives_the_one_before() {
+    let (next, other) = (run(Some("one"), "next run"), run(Some("two"), "next run"));
+    let (waits, disk) = (seen_until(Signal::Waits, 5), seen_until(Signal::Listed, 5));
+    assert!(waits.can_ask_about_records(&waits.scope.partition), "its own run");
+    assert!(!waits.can_ask_about_records(&next.partition));
+    assert!(disk.can_ask_about_records(&next.partition) && !disk.can_ask_about_records(&other.partition));
+
+    let poll = disk.latest.source_scope_id.as_str();
+    assert!(waits.can_ask_who_waits(&waits.scope, "another poll") && !waits.can_ask_who_waits(&next, poll));
+    assert!(disk.can_ask_who_waits(&next, poll) && !disk.can_ask_who_waits(&other, poll));
+    assert!(!disk.can_ask_who_waits(&next, "another poll"), "the new run hasn't shown it yet");
+}

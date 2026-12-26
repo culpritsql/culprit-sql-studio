@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticLifecycle, SourcePartition, SourceWorkState,
-    collector_fleet::DiagnosticAnalysisIssue,
+    activity::TransactionWaitOwner, collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::sync::atomic::Ordering;
 
@@ -122,4 +122,46 @@ async fn an_incident_of_a_node_that_has_no_role_gets_its_question_asked() {
     runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
     runtime.execute(&job).await;
     assert_eq!(runtime.fixture.backend.calls.observed.load(Ordering::SeqCst), before + 1);
+}
+
+/// A distributed transaction that lost its session is on the disk. The server has it again after a restart, with its locks.
+#[tokio::test]
+async fn the_next_run_of_a_server_is_asked_who_waits_for_a_transaction_that_outlived_the_first() {
+    let mssql = EngineId::from_static("mssql");
+    let run = |epoch: &Option<String>| SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: mssql.clone(),
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("fixture-replica-set"),
+            native: NativeIdentity::new("fixture-server"),
+        }),
+        epoch: epoch.clone(),
+    };
+    let mut source = investigation_fixture().baseline_source;
+    source.partition = run(&source.observation.activity().unwrap().epoch);
+    let mut waiter = waits_behind_the_blocker();
+    let TelemetryRecord::Activity(row) = &mut waiter else { panic!("the fixture has a poll") };
+    let owner = TransactionWaitOwner::Orphaned;
+    row.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Transaction { native_id: "-2".into(), owner }];
+    let mut runtime = runtime_of(Frame { source, records: vec![waiter.clone()] }).await;
+    let opened = incident(&runtime).await;
+
+    let source = &mut runtime.fixture.backend.activity.source;
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else {
+        panic!("the fixture has a poll")
+    };
+    snapshot.epoch = Some("another-start".into());
+    source.partition = run(&snapshot.epoch);
+    let scope = source.diagnostic_scope().unwrap();
+    let RecipeAdmission::Measured(receipt) = &mut runtime.fixture.backend.recipe.admission else {
+        panic!("the fixture was measured")
+    };
+    receipt.scope = RecipeCostScope::Activity(scope);
+    runtime.next_baseline(vec![waiter]).await;
+    assert_eq!(incident(&runtime).await.id, opened.id);
+
+    assert!(runtime.enroll().await);
+    let intents = runtime.fixture.journal.focused_intents().await.unwrap();
+    let [question] = intents.as_slice() else { panic!("one question") };
+    assert_eq!(question.focus.activity_participant().unwrap().epoch, "another-start");
 }

@@ -123,7 +123,7 @@ impl DiagnosticInvestigationIntent {
             && episode.matches_focus(&self.focus)
             && match self.qualification.scope() {
                 RecipeCostScope::Activity(scope) | RecipeCostScope::RecordedExecution(scope) => {
-                    scope.same_scope(&episode.scope)
+                    episode.history().is_known_in(scope)
                 }
                 RecipeCostScope::SharedResource { .. } | RecipeCostScope::NativeRead(_) => true,
             }
