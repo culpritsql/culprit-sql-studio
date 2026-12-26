@@ -134,11 +134,10 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
     assert_eq!(checks, ["plan-regression", "regression", "unstable-query"]);
     assert!(checks.iter().all(|check| culprit_core::analysis::is_builtin_check_id(check.as_str())));
     let listed = |quote: char| checks.iter().map(|id| format!("{quote}{id}{quote}")).collect::<Vec<_>>().join(",");
-    for (script, selected) in
-        [(&adx.script, format!("CheckId in ({})", listed('"'))), (&ch.script, format!("CheckId IN ({})", listed('\'')))]
-    {
-        assert_eq!(script.to_lowercase().matches("checkid in (").count(), 1);
-        assert!(script.contains(&selected), "{selected}");
+    for (script, quote) in [(&adx.script, '"'), (&ch.script, '\'')] {
+        let script = script.to_lowercase();
+        assert_eq!(script.matches(&format!("checkid in ({quote}")).count(), 1, "only this view names checks");
+        assert!(script.contains(&format!("checkid in ({})", listed(quote))), "{}", listed(quote));
     }
 
     for (store, pack) in [("adx", &adx.operator), ("clickhouse", &ch.operator)] {

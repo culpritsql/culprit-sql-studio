@@ -18,7 +18,7 @@ fn the_script_stops_at_the_first_command_that_fails() {
     let assets = configured(binding()).unwrap();
     assert!(assets.script.starts_with(".execute database script with (ContinueOnErrors=false) <|\n"));
     assert!(assets.script.ends_with('\n'));
-    assert_eq!(assets.examples.len(), 34);
+    assert_eq!(assets.examples.len(), 36);
     let text = assets.commands.join("\n");
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();

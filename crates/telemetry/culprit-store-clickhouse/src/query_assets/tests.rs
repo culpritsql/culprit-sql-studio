@@ -17,7 +17,7 @@ fn the_script_replaces_views_that_run_with_the_rights_of_the_caller() {
     let text = assets.commands.join("\n");
     assert!(text.contains("SQL SECURITY INVOKER") && !text.contains("arg_max("));
     assert!(assets.script.starts_with("CREATE OR REPLACE VIEW ") && assets.script.ends_with(";\n"));
-    assert_eq!(assets.examples.len(), 25);
+    assert_eq!(assets.examples.len(), 27);
     let originals = text.find("PilotConsistentOriginals").unwrap();
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();
