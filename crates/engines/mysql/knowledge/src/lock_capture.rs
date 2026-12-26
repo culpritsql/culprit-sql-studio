@@ -329,6 +329,9 @@ impl LockPair {
     }
 }
 
+/// The numbers of both sessions, as their transactions have them.
+const NUMBERS: [&str; 2] = ["r.trx_mysql_thread_id", "b.trx_mysql_thread_id"];
+
 /// Where a server lists who waits for a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowLockList {
@@ -346,7 +349,24 @@ impl RowLockList {
 
     /// Every session that waits for a row, and who is in front of it.
     pub fn sql(self) -> String {
-        self.select("", "")
+        match self {
+            // InnoDB copies its transactions for `INNODB_TRX`, and keeps that copy for as long as somebody reads it more
+            // often than every 100 ms. The list of the waits is always new. So a session can wait whose transaction isn't in
+            // the copy yet. Then the thread that asked for the lock says whose it is. The copy can also have a session that
+            // left. If its transaction only read, InnoDB may have given the number to somebody else's since.
+            Self::PerformanceSchema => {
+                let threads = "
+  LEFT JOIN performance_schema.threads wt ON wt.THREAD_ID = w.REQUESTING_THREAD_ID
+  LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID = b.trx_mysql_thread_id
+ WHERE COALESCE(r.trx_mysql_thread_id, wt.PROCESSLIST_ID) IS NOT NULL";
+                let sessions = [
+                    "COALESCE(r.trx_mysql_thread_id, wt.PROCESSLIST_ID)",
+                    "IF(b.trx_mysql_thread_id = 0, 0, bt.PROCESSLIST_ID)",
+                ];
+                self.select(sessions, "", threads)
+            }
+            Self::InnoDb => self.select(NUMBERS, "", ""),
+        }
     }
 
     /// Who one session waits for, with the threads and transactions of both. Bind its number. In a queue it waits for everybody
@@ -357,7 +377,7 @@ impl RowLockList {
         let threads = "
   JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID = r.trx_mysql_thread_id
   LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID = b.trx_mysql_thread_id";
-        let list = self.select(columns, threads);
+        let list = self.select(NUMBERS, columns, threads);
         format!("{list} WHERE r.trx_mysql_thread_id=? ORDER BY b.trx_state='LOCK WAIT' LIMIT {lookahead}")
     }
 
@@ -366,7 +386,7 @@ impl RowLockList {
     /// entry of the lock that it waits for.
     ///
     /// Lock IDs are opaque. Never read their parts, and never ask for `LOCK_DATA`, which has the values of a key.
-    fn select(self, columns: &str, joins: &str) -> String {
+    fn select(self, [session, blocking]: [&str; 2], columns: &str, joins: &str) -> String {
         let (lock, waits) = match self {
             Self::PerformanceSchema => (
                 "l.LOCK_MODE AS mode, l.LOCK_TYPE AS resource, CONCAT(l.OBJECT_SCHEMA, '.', l.OBJECT_NAME) AS object,
@@ -374,7 +394,7 @@ impl RowLockList {
                 format!(
                     "performance_schema.data_lock_waits w
   JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE = w.ENGINE
-  JOIN {TRANSACTIONS} r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID
+  LEFT JOIN {TRANSACTIONS} r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID
   LEFT JOIN {TRANSACTIONS} b ON b.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID"
                 ),
             ),
@@ -390,7 +410,7 @@ impl RowLockList {
             ),
         };
         format!(
-            "SELECT r.trx_mysql_thread_id AS session, b.trx_mysql_thread_id AS blocking,
+            "SELECT {session} AS session, {blocking} AS blocking,
        b.trx_id AS blocking_transaction_id, b.trx_state AS blocking_transaction_state, {lock}{columns}
   FROM {waits}{joins}"
         )
@@ -861,14 +881,30 @@ mod tests {
             let selected = " WHERE r.trx_mysql_thread_id=? ORDER BY b.trx_state='LOCK WAIT' LIMIT 3";
             assert!(sql.ends_with(selected), "{version}: {sql}");
             // The thread beside a lock can be the one of a session that waits for it.
+            assert!(!sql.contains("REQUESTING_THREAD_ID"), "{version}: {sql}");
             for sql in [sql, list.sql()] {
-                assert!(
-                    !sql.contains("BLOCKING_THREAD_ID") && !sql.contains("REQUESTING_THREAD_ID"),
-                    "{version}: {sql}"
-                );
+                assert!(!sql.contains("BLOCKING_THREAD_ID"), "{version}: {sql}");
                 assert!(!sql.contains("LOCK_DATA"), "{version}: a key's values stay on the server");
             }
         }
+    }
+
+    /// Tried on MySQL 8.0 and 8.4 while another tool read `INNODB_TRX` every 10 ms. Its rows were older than the waits then.
+    #[test]
+    fn an_old_copy_of_the_transactions_hides_nobody_who_waits_and_names_nobody_who_left() {
+        let list = RowLockList::PerformanceSchema.sql();
+        assert!(list.contains("LEFT JOIN (SELECT trx_id, trx_mysql_thread_id, trx_state, trx_requested_lock_id FROM information_schema.INNODB_TRX LIMIT 100000) r ON r.trx_id = w.REQUESTING_ENGINE_TRANSACTION_ID"));
+        assert!(list.contains("COALESCE(r.trx_mysql_thread_id, wt.PROCESSLIST_ID) AS session"));
+        assert!(list.contains("LEFT JOIN performance_schema.threads wt ON wt.THREAD_ID = w.REQUESTING_THREAD_ID"));
+        // A session that began another transaction isn't the owner because of its old one: only the number of the
+        // transaction finds it. And only a session that is still there is named.
+        assert!(list.contains(" b ON b.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID"));
+        assert!(list.contains("IF(b.trx_mysql_thread_id = 0, 0, bt.PROCESSLIST_ID) AS blocking"));
+        assert!(list.contains("LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID = b.trx_mysql_thread_id"));
+        let owner_is_missing = decode_lock_row(&row_wait(Value::Null, Value::Null, "")).unwrap();
+        assert_eq!((owner_is_missing.session, owner_is_missing.blocking), (7, None));
+        let owner_left = decode_lock_row(&row_wait(Value::Null, 562_948_594_417_664u64, "RUNNING")).unwrap();
+        assert_eq!((owner_left.session, owner_left.blocking), (7, None));
     }
 
     /// Session 7 waits for a row, and the server says this about the transaction that has it.
