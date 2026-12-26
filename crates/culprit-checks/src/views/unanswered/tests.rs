@@ -256,13 +256,36 @@ fn a_wait_without_a_blocking_session_says_what_sql_server_reported() {
     for (owner, reported) in [
         (TransactionWaitOwner::Orphaned, "An orphaned distributed transaction blocked it."),
         (TransactionWaitOwner::Recovery, "waiting for the recovery of the database blocked it."),
-        (TransactionWaitOwner::Active, "A transaction without a session blocked it."),
+        (TransactionWaitOwner::Prepared, "A transaction without a session blocked it."),
     ] {
         let owner = ActivityWaitOwner::Transaction { native_id: "-2".into(), owner };
         let waiter = waits("61", "LOCK_S", Some(3_000), vec![owner.clone()]);
         let said = words(BLOCKED, &waiter, &behind(unseen(owner)));
         assert!(said.mechanism.unwrap().contains(reported), "{reported}");
         assert!(said.action.unwrap().contains(&holders()));
+    }
+}
+
+#[test]
+fn a_running_transaction_that_the_server_named_alone_says_why_its_session_isnt() {
+    let holding = ActivityWaitOwner::Transaction { native_id: "a1b2".into(), owner: TransactionWaitOwner::Active };
+    let [victim, middle, _] = queue();
+    let right = message!("view.blocking.limit.session").render();
+    for (why, reason, may_lack_a_right) in [
+        (
+            DerivedUnseen::SessionNotKnown,
+            "Culprit knows the transaction, but not the session that it belongs to.",
+            true,
+        ),
+        (DerivedUnseen::OnNode { node: "node-2".into() }, "It belongs to a session on node node-2.", false),
+    ] {
+        let holder = || WaitNode { unseen: Some(why.clone()), ..unseen(holding.clone()) };
+        for found in [behind(holder()), in_line(&middle, Some(holding.clone()), Some(holder()))] {
+            let mechanism = words(BLOCKED, &victim, &found).mechanism.unwrap();
+            assert!(mechanism.contains(&format!("Transaction a1b2 blocked it. {reason}")), "{mechanism}");
+            assert_eq!(mechanism.contains(&right), may_lack_a_right, "{mechanism}");
+            assert!(!mechanism.contains("without a session"), "{mechanism}");
+        }
     }
 }
 

@@ -65,6 +65,7 @@ test("a session on another node is named with its node", () => {
   const session = { ...participant(), roles: [] };
   expect(partInCase({ ...session, unseen: { "on-node": { node: "node-2" } } })).toContain("a session on node node-2");
   expect(partInCase({ ...session, unseen: "no-session-shows-it" })).toContain("No session of this node shows this transaction");
+  expect(partInCase({ ...session, unseen: "session-not-known" })).toContain("knows the transaction, but not the session");
 });
 
 test("a session that the server withholds is told with whose it is", () => {

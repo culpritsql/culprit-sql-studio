@@ -288,9 +288,10 @@ fn unseen(party: &ActivityWaitOwner, refused: bool, said: Option<&DerivedUnseen>
         ActivityWaitOwner::Session { generation: None, .. } => Some(said.cloned().unwrap_or(DerivedUnseen::NotVisible)),
         // Rows that contradict each other about the session don't say that it had none.
         ActivityWaitOwner::Session { .. } => (!refused).then_some(DerivedUnseen::NotListed),
-        ActivityWaitOwner::Transaction { owner, .. } => said.cloned().or_else(|| {
-            let is_prepared = *owner == TransactionWaitOwner::Prepared;
-            is_prepared.then_some(DerivedUnseen::Prepared(PreparedTransaction::NotAsked))
+        ActivityWaitOwner::Transaction { owner, .. } => said.cloned().or(match owner {
+            TransactionWaitOwner::Active => Some(DerivedUnseen::SessionNotKnown),
+            TransactionWaitOwner::Prepared => Some(DerivedUnseen::Prepared(PreparedTransaction::NotAsked)),
+            TransactionWaitOwner::Orphaned | TransactionWaitOwner::Recovery => None,
         }),
         ActivityWaitOwner::Unknown { .. } => None,
     }

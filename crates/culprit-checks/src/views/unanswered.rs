@@ -391,7 +391,9 @@ impl Unanswered<'_> {
     fn blocked_by<N, L>(self, blocker: &WaitNode<'_, RequestPoint<N, L>>, place: &Place<'_, N, L>) -> Vec<Message> {
         let id = match &blocker.party {
             ActivityWaitOwner::Session { id, .. } => id.as_str(),
-            ActivityWaitOwner::Transaction { owner, .. } => return vec![transaction(*owner)],
+            ActivityWaitOwner::Transaction { native_id, owner } => {
+                return self.transaction(*owner, native_id, blocker.unseen.as_ref());
+            }
             ActivityWaitOwner::Unknown { .. } => return Vec::new(),
         };
         let mut words = vec![message!("view.unanswered.blocker", session = id)];
@@ -399,7 +401,11 @@ impl Unanswered<'_> {
             words.extend(self.session(id, blocker));
             return words;
         }
-        words.extend(queued(id, place.behind.as_ref()));
+        words.push(queued(id, place.behind.as_ref()));
+        if let Some(behind @ ActivityWaitOwner::Transaction { native_id, owner }) = &place.behind {
+            let root = place.root.as_ref().filter(|root| root.party == *behind);
+            words.extend(self.transaction(*owner, native_id, root.and_then(|root| root.unseen.as_ref())));
+        }
         words.extend(client(id, blocker.row().and_then(|row| row.client.as_ref())));
         if let Some(root) = &place.root
             && let ActivityWaitOwner::Session { id, .. } = &root.party
@@ -412,6 +418,26 @@ impl Unanswered<'_> {
         words
     }
 
+    /// What blocked somebody, if the server named a transaction and no session. A running one belongs to a session.
+    fn transaction(self, owner: TransactionWaitOwner, id: &str, unseen: Option<&DerivedUnseen>) -> Vec<Message> {
+        let without_session = match owner {
+            TransactionWaitOwner::Active => {
+                let blocked = message!("view.unanswered.blocker_open_transaction", id = MessageValue::name(id));
+                let right = unseen.and_then(|why| self.right_to_see(why));
+                return [blocked].into_iter().chain(unseen.map(words::not_shown)).chain(right).collect();
+            }
+            TransactionWaitOwner::Orphaned => "orphaned",
+            TransactionWaitOwner::Recovery => "recovery",
+            TransactionWaitOwner::Prepared => "other",
+        };
+        vec![message!("view.unanswered.blocker_transaction", owner = MessageValue::keyword(without_session))]
+    }
+
+    /// Which right would show what the poll didn't, if a missing right can be the reason.
+    fn right_to_see(self, unseen: &DerivedUnseen) -> Option<Message> {
+        self.locks().filter(|_| unseen.may_lack_a_right()).map(|locks| (locks.all_sessions)())
+    }
+
     /// What a session did at the moment of the poll, and to whom it belongs.
     fn session<N, L>(self, id: &str, node: &WaitNode<'_, RequestPoint<N, L>>) -> Vec<Message> {
         let Some(row) = node.row() else {
@@ -422,7 +448,7 @@ impl Unanswered<'_> {
                 DerivedUnseen::Withheld { .. } => words::not_shown(why),
                 _ => message!("view.unanswered.blocker_not_visible", session = id),
             };
-            return [hidden].into_iter().chain(self.locks().map(|locks| (locks.all_sessions)())).collect();
+            return [hidden].into_iter().chain(self.right_to_see(why)).collect();
         };
         state(row).into_iter().chain(client(id, row.client.as_ref())).collect()
     }
@@ -447,21 +473,17 @@ fn is_compiling<N, L>(request: &RequestPoint<N, L>) -> bool {
     request.code.as_ref().is_some_and(|code| code.phase == CodePhase::Compiling)
 }
 
-fn queued(session: &str, behind: Option<&ActivityWaitOwner>) -> Vec<Message> {
+fn queued(session: &str, behind: Option<&ActivityWaitOwner>) -> Message {
     let (named, blocker) = match behind {
         Some(ActivityWaitOwner::Session { id, .. }) => ("yes", id.as_str()),
         _ => ("no", ""),
     };
-    let mut words = vec![message!(
+    message!(
         "view.unanswered.blocker_waited",
         session = session,
         named = MessageValue::keyword(named),
         blocker = blocker
-    )];
-    if let Some(ActivityWaitOwner::Transaction { owner, .. }) = behind {
-        words.push(transaction(*owner));
-    }
-    words
+    )
 }
 
 /// The session that has to change something, and its row. A session that only waited isn't the place to look.
@@ -498,15 +520,6 @@ fn open_transaction<N, L>(row: &RequestPoint<N, L>) -> [Message; 2] {
         age = age
     );
     [left, message!("view.unanswered.locks_stay")]
-}
-
-fn transaction(owner: TransactionWaitOwner) -> Message {
-    let owner = MessageValue::keyword(match owner {
-        TransactionWaitOwner::Orphaned => "orphaned",
-        TransactionWaitOwner::Recovery => "recovery",
-        TransactionWaitOwner::Active | TransactionWaitOwner::Prepared => "other",
-    });
-    message!("view.unanswered.blocker_transaction", owner = owner)
 }
 
 /// The session runs nothing and still has a transaction open, so nothing on the server will end it.

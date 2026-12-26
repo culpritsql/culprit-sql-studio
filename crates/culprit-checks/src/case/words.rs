@@ -265,6 +265,7 @@ pub(crate) fn not_shown(reason: &DerivedUnseen) -> Message {
         }
         DerivedUnseen::OnNode { node } => message!("view.case.unseen.on_node", node = MessageValue::name(node)),
         DerivedUnseen::NoSessionShowsIt => message!("view.case.unseen.no_session_shows_it"),
+        DerivedUnseen::SessionNotKnown => message!("view.case.unseen.session_not_known"),
         DerivedUnseen::Prepared(PreparedTransaction::Named { name, commit, roll_back }) => message!(
             "view.case.unseen.prepared_as",
             name = MessageValue::name(name),

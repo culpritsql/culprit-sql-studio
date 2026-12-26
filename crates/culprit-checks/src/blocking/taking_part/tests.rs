@@ -432,7 +432,8 @@ fn a_transaction_without_a_session_says_why_if_the_server_did() {
     assert_eq!(taken.get(blocker).unwrap().unseen, Some(elsewhere));
     let rows = [behind_unseen(behind("60", owner("77"), 900), "78", DerivedUnseen::NoSessionShowsIt)];
     let taken = read(&rows, true, &rows[0].key, None);
-    assert_eq!(taken.entries[1].unseen, None, "the server said it of another transaction");
+    let not_said = Some(DerivedUnseen::SessionNotKnown);
+    assert_eq!(taken.entries[1].unseen, not_said, "the server said the other thing of another transaction");
 }
 
 #[test]

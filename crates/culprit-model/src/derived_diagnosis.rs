@@ -608,6 +608,8 @@ pub enum DerivedUnseen {
     /// Only a transaction is known, and no session of this node shows it as its own. A session that holds an advisory
     /// lock for as long as it is connected has a second transaction for it, and shows only one of the two.
     NoSessionShowsIt,
+    /// Only a transaction is known. It runs, so it belongs to a session, and nobody said to which one.
+    SessionNotKnown,
     /// A transaction that somebody prepared for a two-phase commit, so that no session works in it.
     Prepared(PreparedTransaction),
 }
@@ -615,12 +617,12 @@ pub enum DerivedUnseen {
 impl DerivedUnseen {
     /// Two readings of the same session: the one that knows why comes before the one that only didn't find it.
     pub fn or_better(self, other: Self) -> Self {
-        if self == Self::NotVisible { other } else { self }
+        if matches!(self, Self::NotVisible | Self::SessionNotKnown) { other } else { self }
     }
 
     /// Whether the login of the reading lacks a right, or may lack it.
     pub fn may_lack_a_right(&self) -> bool {
-        matches!(self, Self::NotVisible | Self::Withheld { .. })
+        matches!(self, Self::NotVisible | Self::SessionNotKnown | Self::Withheld { .. })
     }
 
     pub fn hide_secrets(&mut self) {
@@ -629,7 +631,11 @@ impl DerivedUnseen {
             Self::Withheld { user, application } => {
                 user.iter_mut().chain(application).for_each(ClientName::hide_secrets);
             }
-            Self::NotVisible | Self::NotListed | Self::OnNode { .. } | Self::NoSessionShowsIt => {}
+            Self::NotVisible
+            | Self::NotListed
+            | Self::OnNode { .. }
+            | Self::NoSessionShowsIt
+            | Self::SessionNotKnown => {}
         }
     }
 }

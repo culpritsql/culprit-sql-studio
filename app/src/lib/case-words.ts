@@ -61,6 +61,7 @@ const UNSEEN: Record<Extract<DerivedParticipant["unseen"], string>, string> = {
   "not-visible": key("view.case.unseen.not_visible"),
   "not-listed": key("view.case.unseen.not_listed"),
   "no-session-shows-it": key("view.case.unseen.no_session_shows_it"),
+  "session-not-known": key("view.case.unseen.session_not_known"),
 };
 const PREPARED: Record<Extract<PreparedTransaction, string>, string> = {
   "not-asked": key("view.case.unseen.prepared"),
