@@ -1,40 +1,45 @@
 CREATE OR REPLACE VIEW $NPublished SQL SECURITY INVOKER AS
 SELECT * FROM CulpritPublishedNamespaceV1(contract=$CONTRACT,store=$STORE,captured_from=$FROM,asof={asof:DateTime64(9, 'UTC')});
 
+$ANALYSIS_READS;
+
 CREATE OR REPLACE VIEW $NHeaders SQL SECURITY INVOKER AS
 SELECT *,JSONExtractRaw(SourceDescription,'observation','data') AS Header,
     JSONExtractString(Header,'display','connection_alias') AS Alias,JSONExtractString(Header,'display','database_name') AS DatabaseName,
     JSONExtractString(Header,'display','environment') AS Environment
-FROM $NPublished(asof={asof:DateTime64(9, 'UTC')}) WHERE JSONExtractString(SourceDescription,'observation','kind')='derived-diagnosis';
+FROM $NAnalysisReads(asof={asof:DateTime64(9, 'UTC')});
 
 CREATE OR REPLACE VIEW $NMatches SQL SECURITY INVOKER AS
 SELECT DISTINCT ResourceId FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')})
 WHERE Alias={resource:String} OR (JSONHas(Header,'display','database_name') AND JSONExtractRaw(Header,'display','database_name')!='null' AND DatabaseName={resource:String});
 
-CREATE OR REPLACE VIEW $NIncidentRows SQL SECURITY INVOKER AS
-SELECT * FROM CulpritIncidentsV1NamespaceRows(contract=$CONTRACT,store=$STORE,captured_from=$FROM,asof={asof:DateTime64(9, 'UTC')});
+$INCIDENT_ROWS;
 
-CREATE OR REPLACE VIEW $NFindingRows SQL SECURITY INVOKER AS
-SELECT * FROM CulpritFindingsV1NamespaceRows(contract=$CONTRACT,store=$STORE,captured_from=$FROM,asof={asof:DateTime64(9, 'UTC')});
+$FINDING_ROWS;
 
-CREATE OR REPLACE VIEW $NChangeRows SQL SECURITY INVOKER AS
-SELECT * FROM CulpritChangesV1NamespaceRows(contract=$CONTRACT,store=$STORE,captured_from=$FROM,asof={asof:DateTime64(9, 'UTC')});
+$CHANGE_ROWS;
+
+$INCIDENT_BATCHES;
+
+$FINDING_BATCHES;
+
+$CHANGE_BATCHES;
 
 CREATE OR REPLACE VIEW $NCompleteness SQL SECURITY INVOKER AS
-WITH OutputRows AS (
-    SELECT RangeId,'incidents' AS Family FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')})
-    UNION ALL SELECT RangeId,'findings' AS Family FROM $NFindingRows(asof={asof:DateTime64(9, 'UTC')})
-    UNION ALL SELECT RangeId,'changes' AS Family FROM $NChangeRows(asof={asof:DateTime64(9, 'UTC')})
+WITH Batches AS (
+    SELECT RangeId,'incidents' AS Family,FoundRows FROM $NIncidentBatches(asof={asof:DateTime64(9, 'UTC')})
+    UNION ALL SELECT RangeId,'findings' AS Family,FoundRows FROM $NFindingBatches(asof={asof:DateTime64(9, 'UTC')})
+    UNION ALL SELECT RangeId,'changes' AS Family,FoundRows FROM $NChangeBatches(asof={asof:DateTime64(9, 'UTC')})
 ), Counts AS (
-    SELECT RangeId,countIf(Family='incidents') AS IncidentRows,countIf(Family='findings') AS FindingRows,countIf(Family='changes') AS ChangeRows
-    FROM OutputRows GROUP BY RangeId
+    SELECT RangeId,sumIf(FoundRows,Family='incidents') AS IncidentRows,sumIf(FoundRows,Family='findings') AS FindingRows,sumIf(FoundRows,Family='changes') AS ChangeRows
+    FROM Batches GROUP BY RangeId
 )
 SELECT H.*,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AND ifNull(C.FindingRows,0)=JSONExtractUInt(H.Header,'counts','findings') AND ifNull(C.ChangeRows,0)=JSONExtractUInt(H.Header,'counts','changes') AS OutputRowsComplete
 FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')}) AS H
 ALL LEFT JOIN Counts AS C ON H.RangeId=C.RangeId;
 
 CREATE OR REPLACE VIEW $NIncidentCompleteness SQL SECURITY INVOKER AS
-WITH Counts AS (SELECT RangeId,count() AS IncidentRows FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')}) GROUP BY RangeId)
+WITH Counts AS (SELECT RangeId,sum(FoundRows) AS IncidentRows FROM $NIncidentBatches(asof={asof:DateTime64(9, 'UTC')}) GROUP BY RangeId)
 SELECT H.ResourceId AS ResourceId,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AS IncidentRowsComplete
 FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')}) AS H
 ALL LEFT JOIN Counts AS C ON H.RangeId=C.RangeId;
