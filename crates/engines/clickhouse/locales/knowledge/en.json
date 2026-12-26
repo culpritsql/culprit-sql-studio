@@ -12,6 +12,7 @@
   "provider.clickhouse.context_table": "Context for {table} at capture time. {observation}",
   "provider.clickhouse.copied": "Copied the selection for this execution.",
   "provider.clickhouse.copy_selection": "Copy collector selection",
+  "provider.clickhouse.counted_failures": "In the time that was read, the statement failed this way in {failures} of its {runs} runs.",
   "provider.clickhouse.ddl": "Use SHOW CREATE TABLE to inspect the native ClickHouse table definition and sorting key.",
   "provider.clickhouse.disk.about": "Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.",
   "provider.clickhouse.disk.check": "Free disk space",

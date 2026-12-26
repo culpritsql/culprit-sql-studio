@@ -1,7 +1,15 @@
 //! These tests run only against the server that dev/smoke-clickhouse-source.py starts.
 use crate::{ClickHouseProvider, client::QueryOutput};
-use culprit_clickhouse_knowledge::reads::{Columns, DeclaredRead, Session, can_give_up_a_lock, server_version};
-use culprit_model::{AuthKind, ErrorCode};
+use culprit_clickhouse_knowledge::{
+    evidence::ClickHouseObservation,
+    reads::{
+        Columns, DeclaredRead, Failures, HISTORY_MINUTES, Identity, Session, Window, can_give_up_a_lock, server_version,
+    },
+};
+use culprit_model::{
+    AuthKind, ErrorCode,
+    coverage::{FailureKindsPart, SourcePart},
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
     connection::ConnectionSpec,
@@ -9,6 +17,7 @@ use culprit_protocol::{
 };
 use lost_read::Login::{self, Admin, Limited};
 use std::{
+    collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -132,6 +141,44 @@ async fn a_wrong_port_and_a_result_that_is_too_large_never_block_the_connection(
         assert_eq!(error.hint, Some(culprit_model::t!("provider.clickhouse.ask_for_less")), "{who:?}: {error}");
         assert_eq!(provider.run("SELECT 7", 10).await.unwrap().rows, [[7]], "{who:?}: the next one runs");
         assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{who:?}");
+    }
+}
+
+/// The fixture fills the log of queries, for each of these databases with more failures than one read shows. Five failures
+/// of a kind are enough for an incident if they are one in a hundred of its runs.
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse fixture"]
+async fn failures_open_an_incident_however_many_there_are() {
+    let no_room = FailureKindsPart { read: 128, of: 300, enough_left_out: 172 };
+    for (database, kinds, most, incidents, part) in [
+        ("many_kinds", 64, (5, 5), 64, None),
+        ("always_fails", 1, (13_000, 13_000), 1, None),
+        ("noisy_and_rare", 2, (13_000, 13_000), 2, None),
+        ("no_room", 128, (5, 5), 128, Some(SourcePart::FailureKinds(no_room))),
+        ("rarely_fails", 1, (50, 10_000), 0, None),
+    ] {
+        let provider = login_to(Some(database), Limited, server());
+        let client = provider.client.with_budget(&CollectionBudget::default(), None).unwrap();
+        let owner = Identity::read(&client).await.unwrap();
+        let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
+        let failures = Failures::READ;
+        let read = failures.capture_health(&client, &owner, &window, failures.row_limit).await.unwrap();
+        let mut found = BTreeMap::<String, Vec<&ClickHouseObservation>>::new();
+        for row in &read.rows {
+            found.entry(row.incident_subject().unwrap()).or_default().push(row);
+        }
+        let opens = |rows: &&Vec<&ClickHouseObservation>| {
+            let extent = rows.iter().map(|row| row.incident_extent()).reduce(|all, one| all.and(one)).unwrap();
+            rows[0].incident().unwrap().incident_limit().is_reached_by(&extent)
+        };
+        let counted = read.rows.iter().map(|row| match row {
+            ClickHouseObservation::Failure(row) => row.counted.map(|counted| (counted.failures, counted.runs)).unwrap(),
+            other => panic!("a failed query, not {other:?}"),
+        });
+        assert_eq!((found.len(), counted.max().unwrap()), (kinds, most), "{database}");
+        assert_eq!(found.values().filter(opens).count(), incidents, "{database}");
+        assert_eq!(read.part, part, "{database}");
+        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{database}");
     }
 }
 

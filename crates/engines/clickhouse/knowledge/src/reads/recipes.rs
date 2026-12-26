@@ -86,7 +86,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
             RecipeKind::Operational => {
                 let health_reads = READS.iter().filter(|read| health_order(read).is_some()).count();
                 budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE * health_reads as u32;
-                ("clickhouse.operational", 4, rights::HEALTH)
+                ("clickhouse.operational", 5, rights::HEALTH)
             }
             RecipeKind::RecordedExecution => {
                 // With the default of a minute, no collector would find room for this between two polls.

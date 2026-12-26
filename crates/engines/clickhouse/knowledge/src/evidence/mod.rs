@@ -111,6 +111,17 @@ pub enum ClickHouseObservation {
     AsyncInsert(ClickHouseAsyncInsert),
 }
 
+/// The server counted both in one pass over the time of the read, however few of the failures the read itself shows.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct ClickHouseCountedFailures {
+    #[ts(type = "number")]
+    pub failures: u64,
+    /// With the runs that failed.
+    #[ts(type = "number")]
+    pub runs: u64,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 pub struct ClickHouseFailure {
@@ -132,10 +143,10 @@ pub struct ClickHouseFailure {
     pub memory_usage: u64,
     pub tables: Vec<String>,
     pub total_tables: u64,
-    /// How often this kind of query ran in the same time, with the runs that failed.
+    /// How often this statement ran, and how often it failed with this error. `None` if nobody counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub family_runs: Option<u64>,
+    pub counted: Option<ClickHouseCountedFailures>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub profile: std::collections::BTreeMap<String, u64>,
 }

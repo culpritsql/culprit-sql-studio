@@ -72,7 +72,7 @@ pub(crate) struct Case {
     point: ClickHouseObservation,
     incident: ClickHouseIncident,
     key: String,
-    observations: usize,
+    observations: u64,
     failed_elapsed_ms: u64,
     context: Vec<IncidentContext>,
     resource_points: Option<Arc<[ClickHouseObservation]>>,
@@ -209,7 +209,8 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
 
 pub(crate) fn words(case: &Case) -> Words {
     let example = case.point.summary_message();
-    let mut summary = if case.observations > 1 {
+    let says_how_often = matches!(&case.point, ClickHouseObservation::Failure(row) if row.counted.is_some());
+    let mut summary = if case.observations > 1 && !says_how_often {
         culprit_model::message!(
             "provider.clickhouse.repeated",
             example = example,

@@ -152,7 +152,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 4, 2048),
+            ("clickhouse.operational", 5, 2048),
             ("clickhouse.recorded-execution", 5, 273),
             ("clickhouse.activity", 1, 128),
             ("clickhouse.current-request-work", 1, 1),

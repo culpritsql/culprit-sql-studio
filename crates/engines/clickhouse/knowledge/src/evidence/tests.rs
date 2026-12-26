@@ -437,16 +437,41 @@ fn worth_an_incident(row: &ClickHouseObservation, times: usize) -> bool {
 
 #[test]
 fn a_failed_query_counts_by_how_often_its_kind_ran() {
-    let failed = |exception_name: &str, family_runs| {
+    let failed = |exception_name: &str, counted: Option<(u64, u64)>| {
+        let counted = counted.map(|(failures, runs)| ClickHouseCountedFailures { failures, runs });
         let exception_name = exception_name.into();
-        ClickHouseObservation::Failure(ClickHouseFailure { exception_name, family_runs, ..failed_insert() })
+        ClickHouseObservation::Failure(ClickHouseFailure { exception_name, counted, ..failed_insert() })
     };
-    for (runs, times, expected) in
-        [(Some(4), 4, false), (Some(5), 5, true), (Some(500), 5, true), (Some(501), 5, false), (None, 500, false)]
-    {
-        assert_eq!(worth_an_incident(&failed("TOO_MANY_PARTS", runs), times), expected, "{times} of {runs:?}");
+    let always = Some((12_801, 12_801));
+    for (counted, rows, expected) in [
+        (Some((4, 4)), 4, false),
+        (Some((5, 5)), 1, true),
+        (Some((5, 500)), 5, true),
+        (Some((5, 501)), 5, false),
+        (always, 1, true),
+        (always, 128, true),
+        (Some((4, 4)), 128, false),
+        (None, 500, false),
+    ] {
+        assert_eq!(worth_an_incident(&failed("TOO_MANY_PARTS", counted), rows), expected, "{rows} rows of {counted:?}");
     }
-    assert!(worth_an_incident(&failed("NOT_ENOUGH_SPACE", Some(9_000)), 1), "a full disk counts once");
+    assert!(worth_an_incident(&failed("NOT_ENOUGH_SPACE", Some((1, 9_000))), 1), "a full disk counts once");
+}
+
+#[test]
+fn a_failed_query_says_how_often_its_statement_failed_and_no_count_is_impossible() {
+    let failed = |failures, runs| {
+        let counted = Some(ClickHouseCountedFailures { failures, runs });
+        ClickHouseObservation::Failure(ClickHouseFailure { counted, ..failed_insert() })
+    };
+    let summary = failed(320, 12_801).summary();
+    assert!(
+        summary.ends_with("In the time that was read, the statement failed this way in 320 of its 12.8K runs."),
+        "{summary}"
+    );
+    for (failures, runs, possible) in [(1, 1, true), (0, 5, false), (6, 5, false)] {
+        assert_eq!(failed(failures, runs).is_valid(), possible, "{failures} of {runs}");
+    }
 }
 
 #[test]

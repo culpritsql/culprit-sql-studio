@@ -2435,6 +2435,11 @@ has one incident together. It names all of them, and it ends when no complete po
 | What keeps old row versions from being removed | 30 minutes |
 | Background work that the server tries again, such as a mutation | It still fails after 5 minutes |
 
+ClickHouse counts the failed runs and all runs of a statement itself, over the 15 minutes that one read covers. The read
+brings at most 128 of the failures as examples. It begins with one for each statement and error, those above the limit
+first. If there are more than 128 of these, the coverage says how many were left out and how many of them are above the
+limit too. No incident opens for those.
+
 An error of an application, such as a duplicate key, opens no incident, because the log doesn't say how often the
 statement ran. The numbers are in `culprit_check_kit::incident_limit`. Each engine declares for every trigger which one
 applies or why it counts even once.

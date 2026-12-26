@@ -17,6 +17,7 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::evidence::ClickHouseActivityMinute::export(&config).unwrap();
     crate::evidence::ClickHouseAsyncInsert::export(&config).unwrap();
+    crate::evidence::ClickHouseCountedFailures::export(&config).unwrap();
     crate::evidence::CurrentRequestWork::export(&config).unwrap();
     crate::evidence::ClickHouseDiskSpace::export(&config).unwrap();
     crate::evidence::ClickHouseDistributedQueue::export(&config).unwrap();

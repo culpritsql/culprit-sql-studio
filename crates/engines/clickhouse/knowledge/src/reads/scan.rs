@@ -2,7 +2,9 @@
 use super::{DeclaredRead, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads};
 use crate::evidence::{ClickHouseAcquisition, ClickHouseNodePressure};
 use culprit_model::{
-    Coverage, Result, UtcInstant, message,
+    Coverage, Result, UtcInstant,
+    coverage::SourcePart,
+    message,
     snapshot::{SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
 };
@@ -51,8 +53,10 @@ pub async fn acquire(
         if let Some(capture) = coverage.read(source, read.capture_health(client, &owner, &window, read.row_limit).await)
         {
             coverage.completed(source, capture.rows.len());
-            if !capture.complete {
-                coverage.partial(source, message!("provider.clickhouse.truncated"));
+            match capture.part {
+                Some(SourcePart::FailureKinds(part)) => coverage.partial(source, part.message(source.name)),
+                _ if !capture.complete => coverage.partial(source, message!("provider.clickhouse.truncated")),
+                _ => {}
             }
             points.extend(capture.rows);
         }

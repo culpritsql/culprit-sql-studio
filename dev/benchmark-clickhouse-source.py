@@ -97,6 +97,7 @@ def reader_settings(db, catalogs):
               "--param_endpoint_labels=", "--param_row_limit=129","--param_text_bytes=4096",
               "--param_culprit_id_pattern=^culprit-[0-9a-f]{32}$", "--param_window_minutes=15",
               "--param_slow_ms=1000", "--param_min_runs=5", "--param_factor=2", "--param_delta_ms=1000",
+              "--param_least_failures=5", "--param_per_thousand=10",
               "--param_min_duration_ms=1000", "--param_pressure_events=" + ",".join(PRESSURE_MINIMA),
               "--param_pressure_minima=" + ",".join(map(str, PRESSURE_MINIMA.values())),
               f"--param_since={bounds[0]}", f"--param_until={bounds[1]}"]

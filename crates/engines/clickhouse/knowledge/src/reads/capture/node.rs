@@ -18,7 +18,7 @@ impl<S: Session> CaptureReader<S> {
         let mut captured = CapturedSamples::default();
         let read = reads::NodeMinutes::READ;
         match reads::NodeMinutes::capture_node(&self.client, before, &window, limit).await {
-            Ok(capture) => captured.add(&read, capture.rows, capture.complete)?,
+            Ok(capture) => captured.add(&read, capture)?,
             Err(error) => captured.unavailable(&self.client, &read, error)?,
         }
         self.read_worker_pool(&mut captured, before, budget).await?;
@@ -58,7 +58,7 @@ impl<S: Session> CaptureReader<S> {
         };
         self.charge_query()?;
         match body.capture(&self.client).await {
-            Ok(capture) => captured.add(&read, capture.rows, capture.complete),
+            Ok(capture) => captured.add(&read, capture),
             Err(error) => captured.unavailable(&self.client, &read, error),
         }
     }

@@ -3,6 +3,7 @@
     "source_hashes": {
       "provider.clickhouse.copied": "893a0840f09729d8276cd7bf77cda112be79cd3c0cd5d7a6829cc8098f98eca4",
       "provider.clickhouse.copy_selection": "640e437c3ed8b0609bea6d76d96086b59a69ba1100ed51a1059b98ee43841b54",
+      "provider.clickhouse.counted_failures": "868c1b0847dd1ea8a572e31498fe217a59b1e57af0ec76185bb6d474fa19b36a",
       "provider.clickhouse.ddl": "d7da7f0e1e6e24e823a5becf38dc4361dd63cb66ae2c0d3f78ae5e596184222d",
       "provider.clickhouse.execution_only": "c4ff4881c32ce99ef879a1d94491003c094250957a5b599bf68a6d9f4edc2a9a",
       "provider.clickhouse.health_scope": "348c23f92b3dccce67f1d1d3274c39d38e2c32f778364b98e3406d8628b9f900",
@@ -12,6 +13,7 @@
   },
   "provider.clickhouse.copied": "이 실행에 대한 선택 항목을 복사했습니다.",
   "provider.clickhouse.copy_selection": "수집기 선택 항목 복사",
+  "provider.clickhouse.counted_failures": "읽은 기간 동안 이 문은 {runs}번의 실행 중 {failures}번 이렇게 실패했습니다.",
   "provider.clickhouse.ddl": "네이티브 ClickHouse 테이블 정의와 정렬 키를 확인하려면 SHOW CREATE TABLE을 사용하세요.",
   "provider.clickhouse.execution_only": "실행 전용",
   "provider.clickhouse.health_scope": "이 노드에 기록된 행과 각 시스템 테이블의 수집 범위를 확인합니다.",

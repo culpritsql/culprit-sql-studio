@@ -308,6 +308,7 @@ fn report_for(
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            failure_kinds: None,
             calls_without_entry: None,
             refused: None,
             unread_log: None,

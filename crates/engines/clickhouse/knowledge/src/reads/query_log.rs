@@ -185,7 +185,7 @@ impl QueryFamilies {
             .iter()
             .map(|row| row.archive(owner, window).map(ClickHouseObservation::QueryFamily))
             .collect::<Result<_>>()?;
-        Ok(CapturedRows { rows, complete })
+        Ok(CapturedRows::new(rows, complete))
     }
 }
 

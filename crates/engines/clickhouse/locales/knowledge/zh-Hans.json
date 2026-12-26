@@ -3,6 +3,7 @@
     "source_hashes": {
       "provider.clickhouse.copied": "893a0840f09729d8276cd7bf77cda112be79cd3c0cd5d7a6829cc8098f98eca4",
       "provider.clickhouse.copy_selection": "640e437c3ed8b0609bea6d76d96086b59a69ba1100ed51a1059b98ee43841b54",
+      "provider.clickhouse.counted_failures": "868c1b0847dd1ea8a572e31498fe217a59b1e57af0ec76185bb6d474fa19b36a",
       "provider.clickhouse.ddl": "d7da7f0e1e6e24e823a5becf38dc4361dd63cb66ae2c0d3f78ae5e596184222d",
       "provider.clickhouse.execution_only": "c4ff4881c32ce99ef879a1d94491003c094250957a5b599bf68a6d9f4edc2a9a",
       "provider.clickhouse.health_scope": "348c23f92b3dccce67f1d1d3274c39d38e2c32f778364b98e3406d8628b9f900",
@@ -12,6 +13,7 @@
   },
   "provider.clickhouse.copied": "已复制本次执行的采集选择项。",
   "provider.clickhouse.copy_selection": "复制采集器选择项",
+  "provider.clickhouse.counted_failures": "在读取的时间段内，该语句的 {runs} 次执行中有 {failures} 次以这种方式失败。",
   "provider.clickhouse.ddl": "使用 SHOW CREATE TABLE 查看原生 ClickHouse 表定义与排序键（sorting key）。",
   "provider.clickhouse.execution_only": "仅限本次执行",
   "provider.clickhouse.health_scope": "查看此节点记录的行以及各系统表的覆盖范围。",

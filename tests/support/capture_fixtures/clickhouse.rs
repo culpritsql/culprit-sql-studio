@@ -1,7 +1,8 @@
 use culprit_clickhouse_knowledge::evidence::{
-    CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PRESSURE_SOURCE, ClickHouseExecution, ClickHouseExecutionPressure,
-    ClickHouseFailure, ClickHouseObservation, ClickHousePopulation, ClickHousePressureEvent, ClickHouseQueryFamily,
-    ClickHouseQueryResources, ClickHouseRequestIdentity, ClickHouseViewEvent,
+    CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PRESSURE_SOURCE, ClickHouseCountedFailures, ClickHouseExecution,
+    ClickHouseExecutionPressure, ClickHouseFailure, ClickHouseObservation, ClickHousePopulation,
+    ClickHousePressureEvent, ClickHouseQueryFamily, ClickHouseQueryResources, ClickHouseRequestIdentity,
+    ClickHouseViewEvent,
 };
 use culprit_clickhouse_knowledge::reads::MAX_ROWS_PER_SOURCE;
 use culprit_core::telemetry::*;
@@ -29,7 +30,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
         memory_usage: 65536,
         tables: vec!["sales.orders".into()],
         total_tables: 1,
-        family_runs: Some(1),
+        counted: Some(ClickHouseCountedFailures { failures: 1, runs: 1 }),
         profile: [("SelectedParts".into(), 3)].into(),
     });
     let mut db = DatabaseIdentity::server(
@@ -67,6 +68,11 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
 /// Of each of these families, five inserts ran and all of them failed. That is just enough for an incident. ClickHouse
 /// names a family by a number.
 pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    clickhouse_counted_failures(families, 5)
+}
+
+/// As [`clickhouse_repeated_failures`], when the read has room for only so many of the five. The server counted them all.
+pub fn clickhouse_counted_failures(families: &[u64], shown: usize) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, original) = clickhouse_failure();
     let Some(ClickHouseObservation::Failure(one)) = original.clickhouse_observation() else { panic!("a failure") };
     let failed = |family: u64, nth: usize| {
@@ -75,7 +81,7 @@ pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription,
             initial_query_id: query_id.clone(),
             query_id,
             family: family.to_string(),
-            family_runs: Some(5),
+            counted: Some(ClickHouseCountedFailures { failures: 5, runs: 5 }),
             ..one.clone()
         });
         TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -88,7 +94,7 @@ pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription,
     };
     let mut records = Vec::new();
     for &family in families {
-        records.extend((1..=5).map(|nth| failed(family, nth)));
+        records.extend((1..=shown).map(|nth| failed(family, nth)));
     }
     assert!(records.len() <= MAX_ROWS_PER_SOURCE as usize, "a server is never asked for so many failures at once");
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };

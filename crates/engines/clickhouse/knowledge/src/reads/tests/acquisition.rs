@@ -7,6 +7,7 @@ use std::{
 };
 
 use culprit_model::{
+    coverage::{FailureKindsPart, SourcePart},
     period::{Period, PeriodStats},
     t,
 };
@@ -403,16 +404,32 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
         memory_usage: 128,
         tables: vec!["demo.events".into()],
         total_tables: 1,
-        family_runs: Some(12),
+        counted: Some(ClickHouseCountedFailures { failures: 7, runs: 12 }),
         profile: Default::default(),
     };
-    let script = Script::new([ExpectedQuery::new(
-        include_str!("../sql/failures.sql"),
-        vec![("since", SINCE.into()), ("until", CLOCK.into()), ("row_limit", "2".into()), profile_events()],
-        [&failure],
-    )]);
-    let captured = complete(Failures::READ.capture_health(&script, &owner, &window, 1)).unwrap();
-    assert!(captured.complete);
+    let reply = |rows: &[FailureRow]| {
+        let parameters = vec![
+            ("since", SINCE.into()),
+            ("until", CLOCK.into()),
+            ("row_limit", "2".into()),
+            profile_events(),
+            ("least_failures", "5".into()),
+            ("per_thousand", "10".into()),
+        ];
+        ExpectedQuery::new(include_str!("../sql/failures.sql"), parameters, rows)
+    };
+    let row = |family: &str, kinds, enough_kinds| {
+        let failure = ClickHouseFailure { family: family.into(), ..failure.clone() };
+        FailureRow { failure, kinds, enough_kinds }
+    };
+    let script = Script::new([
+        reply(&[row("42", 1, 1)]),
+        reply(&[row("42", 1, 1), row("42", 1, 1)]),
+        reply(&[row("42", 9, 4), row("43", 9, 4)]),
+    ]);
+    let read = || complete(Failures::READ.capture_health(&script, &owner, &window, 1)).unwrap();
+    let captured = read();
+    assert!(captured.complete && captured.part.is_none());
     assert_eq!(captured.rows, [ClickHouseObservation::Failure(failure)]);
     let point = &captured.rows[0];
     assert_eq!(point.incident(), Some(ClickHouseIncident::PartsLimit));
@@ -423,6 +440,11 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
     for name in ["failed-insert", owner.node.as_str(), owner.database.as_str()] {
         assert!(summary.contains(name), "{summary}");
     }
+    let more_of_the_same = read();
+    assert!(!more_of_the_same.complete && more_of_the_same.part.is_none(), "every kind has its row");
+    let more_kinds = read();
+    let part = FailureKindsPart { read: 1, of: 9, enough_left_out: 3 };
+    assert_eq!((more_kinds.complete, more_kinds.part), (false, Some(SourcePart::FailureKinds(part))));
     script.assert_drained();
 }
 

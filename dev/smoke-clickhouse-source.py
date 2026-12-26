@@ -44,7 +44,8 @@ class Server:
         return result
 
     def observe(self, source, **params):
-        defaults = dict(culprit_id_pattern="^culprit-[0-9a-f]{32}$", endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128, profile_events="UserTimeMicroseconds,SelectedParts")
+        defaults = dict(culprit_id_pattern="^culprit-[0-9a-f]{32}$", endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128,
+                        profile_events="UserTimeMicroseconds,SelectedParts", least_failures=5, per_thousand=10)
         sql = (SQL / f"{source}.sql").read_text()
         args = [f"--param_{key}={value}" for key, value in (defaults | params).items()]
         reply = self.run(sql + " FORMAT JSONEachRow", "--database=orders", *args, check=False)
@@ -485,6 +486,26 @@ def verify_answers_that_never_block(db, question_test, env, password):
                     "CULPRIT_SMOKE_LIMITED_PASSWORD": password})
 
 
+def verify_counted_failures(db, question_test, env, password):
+    """Fill the log with more failures than one read shows. Each case has its own database, and so its own read."""
+    for database, groups in {
+        "many_kinds": [(64, 5, 5, 0)], "always_fails": [(1, 13000, 13000, 0)], "no_room": [(300, 5, 5, 0)],
+        "noisy_and_rare": [(1, 13000, 13000, 0), (1, 6, 6, 200)], "rarely_fails": [(1, 10000, 50, 0)],
+    }.items():
+        db.run(f"CREATE DATABASE {database}")
+        db.run(f"GRANT SELECT ON {database}.* TO source_reader")
+        for number, (kinds, runs, failures, seconds_ago) in enumerate(groups):
+            failed, total = f"intDiv(number, {kinds}) < {failures}", kinds * runs
+            db.run("INSERT INTO system.query_log (type, event_time_microseconds, event_time, event_date, query_start_time_microseconds, "
+                   "query_start_time, query_id, initial_query_id, is_initial_query, normalized_query_hash, databases, query, exception_code) "
+                   f"SELECT if({failed}, 'ExceptionWhileProcessing', 'QueryFinish'), "
+                   f"now64(6) - toIntervalMicrosecond(toUInt64({1 + seconds_ago} * 1000000 + number * 600000000 / {total})) AS at, "
+                   f"toDateTime(at), toDate(at), at, toDateTime(at), concat('{database}-{number}-', toString(number)) AS id, id, 1, "
+                   f"{1 + number * 1000} + number % {kinds}, ['{database}'], 'INSERT INTO events VALUES', if({failed}, 241, 0) "
+                   f"FROM numbers({total})")
+    verify_lost_read_question(question_test, env, password, "native_tests::failures_open_an_incident_however_many_there_are")
+
+
 def verify_table_lock_contention(db):
     db.run("CREATE TABLE orders.lock_probe (n UInt64) ENGINE=Memory")
     db.run("INSERT INTO orders.lock_probe SELECT number FROM numbers(1600000)")
@@ -645,6 +666,7 @@ def verify(image, provider_test, question_test, cli):
             verify_read_behind_a_table_lock(db, question_test, env, password)
             verify_logins_with_a_fixed_lock_limit(db, question_test, env, password)
             verify_answers_that_never_block(db, question_test, env, password)
+            verify_counted_failures(db, question_test, env, password)
             # Last, because Docker gives the restarted container another port.
             with restarts_on_request(lambda: begin_restart(db.container)) as restarts:
                 verify_lost_read_question(question_test, env | restarts, password,

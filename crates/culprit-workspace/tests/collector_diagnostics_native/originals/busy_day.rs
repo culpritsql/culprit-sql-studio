@@ -82,9 +82,10 @@ fn single_errors_in_the_log_of_mysql_open_nothing() {
 
 #[test]
 fn single_failures_of_a_clickhouse_query_that_runs_all_day_open_nothing() {
-    use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFact};
+    use culprit_clickhouse_knowledge::evidence::{ClickHouseCountedFailures, ClickHouseObservation, ClickhouseFact};
     let (mut source, first) = crate::capture_fixtures::clickhouse::clickhouse_failure();
-    let failures = |times: u32, family_runs: u64| -> Vec<_> {
+    let failures = |times: u32, runs: u64| -> Vec<_> {
+        let counted = Some(ClickHouseCountedFailures { failures: times.into(), runs });
         let failed = |nth: u32| {
             let mut record = first.clone();
             let TelemetryRecord::Operational(row) = &mut record else { panic!("an operational row") };
@@ -93,7 +94,7 @@ fn single_failures_of_a_clickhouse_query_that_runs_all_day_open_nothing() {
                 panic!("a failed query")
             };
             let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!("a failed query") };
-            (failure.query_id, failure.family_runs) = (format!("run-{nth}"), Some(family_runs));
+            (failure.query_id, failure.counted) = (format!("run-{nth}"), counted);
             row.key = point.identity().key().unwrap();
             record
         };

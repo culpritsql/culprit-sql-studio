@@ -28,6 +28,7 @@ keys = [
   "provider.clickhouse.context_table",
   "provider.clickhouse.copied",
   "provider.clickhouse.copy_selection",
+  "provider.clickhouse.counted_failures",
   "provider.clickhouse.ddl",
   "provider.clickhouse.execution_only",
   "provider.clickhouse.flush_context",
@@ -3498,4 +3499,6 @@ keys = [
   "view.dashboard.storage.none",
   "view.dashboard.unavailable",
   "collection.database_unavailable",
+  "collection.failure_kinds.enough",
+  "collection.failure_kinds",
 ]

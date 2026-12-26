@@ -743,6 +743,38 @@ impl CostliestPart {
     }
 }
 
+/// The kinds of failure that one read shows, when the server had more of them than the read has room for. It begins with
+/// those that are frequent enough for an incident.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct FailureKindsPart {
+    #[ts(type = "number")]
+    pub read: u64,
+    #[ts(type = "number")]
+    pub of: u64,
+    /// So many of those left out are frequent enough too.
+    #[ts(type = "number")]
+    pub enough_left_out: u64,
+}
+
+impl FailureKindsPart {
+    fn is_valid(self) -> bool {
+        self.of.checked_sub(self.read).is_some_and(|left_out| left_out > 0 && self.enough_left_out <= left_out)
+    }
+
+    pub fn message(self, source: &str) -> crate::i18n::Message {
+        let count = |kinds: u64| crate::i18n::MessageValue::Count(kinds as f64);
+        let (read, of) = (count(self.read), count(self.of));
+        let part = crate::message!("collection.failure_kinds", source = source, read = read, of = of);
+        if self.enough_left_out == 0 {
+            return part;
+        }
+        let left_out = crate::message!("collection.failure_kinds.enough", kinds = count(self.enough_left_out));
+        crate::i18n::Message::append_paragraph(part, left_out)
+    }
+}
+
 /// The calls that a server counted without saying of which statement, because its list of statements was full.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -787,6 +819,7 @@ pub enum SourcePart {
     Costliest(CostliestPart),
     /// The list of the entries ended at its own row limit, so there are at least this many.
     CostliestOfMore(CostliestPart),
+    FailureKinds(FailureKindsPart),
     /// The first rows up to a row limit. The source has more, and the server didn't say how many.
     FirstRows,
     /// The first rows up to a limit of bytes. The next one had no room any more.
@@ -807,6 +840,7 @@ impl SourcePart {
             Self::Catalog(_)
             | Self::Costliest(_)
             | Self::CostliestOfMore(_)
+            | Self::FailureKinds(_)
             | Self::FirstRows
             | Self::FirstBytes
             | Self::UnknownRest => true,
@@ -1012,6 +1046,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub costliest: Option<CostliestPart>,
+    /// Set when the capture has only the most frequent kinds of failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure_kinds: Option<FailureKindsPart>,
     /// Set when the server's list of statements was full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1113,6 +1151,10 @@ impl StateSourceCoverage {
             self.state = SourceState::Partial;
         }
         self.unknown_rest = part == Some(SourcePart::UnknownRest);
+        self.failure_kinds = match part {
+            Some(SourcePart::FailureKinds(part)) => Some(part),
+            _ => None,
+        };
         (self.part, self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Catalog(part)) => (Some(part), None, None),
             Some(SourcePart::Costliest(part)) => (None, Some(part), None),
@@ -1129,7 +1171,7 @@ impl StateSourceCoverage {
                 self.stopped = Some(CollectionStop::ByteLimit);
                 (None, None, None)
             }
-            Some(SourcePart::UnknownRest) | None => (None, None, None),
+            Some(SourcePart::FailureKinds(_) | SourcePart::UnknownRest) | None => (None, None, None),
         };
         self
     }
@@ -1154,6 +1196,7 @@ impl StateSourceCoverage {
         let rest = self.unknown_rest.then(|| crate::message!("collection.unknown_rest", source = self.source.as_str()));
         let part = self.part.as_ref().map(|part| part.message(&self.source));
         let costliest = self.costliest.map(|part| part.message(&self.source, self.has_more_than_listed()));
+        let failure_kinds = self.failure_kinds.map(|part| part.message(&self.source));
         let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
@@ -1169,7 +1212,8 @@ impl StateSourceCoverage {
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
         let counts = self.unread_counts_message();
         let of_sessions = [waits, blockers, transactions, texts, unplaced];
-        let known = [rest, part, costliest, without_entry, log, counts, refused, right].into_iter().chain(of_sessions);
+        let of_rows = [rest, part, costliest, failure_kinds, without_entry, log, counts, refused, right];
+        let known = of_rows.into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
@@ -1184,6 +1228,7 @@ impl StateSourceCoverage {
     fn first_rows_message(&self) -> Option<crate::i18n::Message> {
         if self.part.is_some()
             || self.costliest.is_some()
+            || self.failure_kinds.is_some()
             || self.unread_log.is_some()
             || !self.unread_counts.is_empty()
         {
@@ -1237,6 +1282,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            failure_kinds: None,
             calls_without_entry: None,
             refused: None,
             unread_log: None,
@@ -1261,6 +1307,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            failure_kinds: None,
             calls_without_entry: None,
             refused: None,
             unread_log: None,
@@ -1284,6 +1331,7 @@ impl StateSourceCoverage {
             unread_counts: Vec::new(),
             part: None,
             costliest: None,
+            failure_kinds: None,
             calls_without_entry: None,
             refused: None,
             unread_log: None,
@@ -1326,6 +1374,7 @@ impl StateSourceCoverage {
                 let leaves_out = part.read < part.of || part.read == part.of && self.has_more_than_listed();
                 self.state == SourceState::Partial && leaves_out
             })
+            && self.failure_kinds.is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
             && self.calls_without_entry.is_none_or(|calls| {
                 calls.is_valid() && (self.state == SourceState::Partial || !calls.leaves_something_out())
             })
@@ -1780,6 +1829,27 @@ mod tests {
         );
         assert!(!read(4_900, 4_900).is_valid(), "all of them are no part");
         assert!(serde_json::to_value(source.with_part(None)).unwrap().get("costliest").is_none());
+    }
+
+    #[test]
+    fn a_read_of_the_most_frequent_failures_says_how_many_kinds_it_left_out() {
+        let read = |read, of, enough_left_out| {
+            let part = SourcePart::FailureKinds(FailureKindsPart { read, of, enough_left_out });
+            StateSourceCoverage::observed("system.query_log.exceptions".into(), 128, false).with_part(Some(part))
+        };
+        let words = "Culprit read 128 of the 300 kinds of failure in system.query_log.exceptions, beginning with those that \
+                     are frequent enough for an incident.";
+        let source = read(128, 300, 0);
+        assert!(source.is_valid() && !source.fully_observed());
+        assert_eq!(read_outcome(&source, 128, true).unwrap().reason_text().unwrap(), words);
+        let outcome = read_outcome(&read(128, 300, 172), 128, true).unwrap();
+        let both = outcome.reason_text().unwrap();
+        let left_out = "172 of those left out are frequent enough for an incident too. None was opened for them.";
+        assert!(both.starts_with(words) && both.ends_with(left_out), "{both}");
+        for impossible in [read(300, 300, 0), read(301, 300, 0), read(128, 300, 173)] {
+            assert!(!impossible.is_valid(), "{impossible:?}");
+        }
+        assert!(serde_json::to_value(source.with_part(None)).unwrap().get("failure_kinds").is_none());
     }
 
     #[test]

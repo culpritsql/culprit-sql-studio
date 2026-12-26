@@ -159,7 +159,7 @@ impl ClickHouseFailure {
             None => MessageValue::private_engine_text(&self.exception_name),
             Some((name, _)) => MessageValue::word(name),
         };
-        culprit_model::message!(
+        let example = culprit_model::message!(
             "provider.clickhouse.query_summary",
             node = self.node.as_str(),
             database = self.database.as_str(),
@@ -167,7 +167,14 @@ impl ClickHouseFailure {
             request = self.query_id.as_str(),
             duration = MessageValue::Duration(self.query_duration_ms as f64),
             rows = MessageValue::Count(self.read_rows as f64)
-        )
+        );
+        let Some(counted) = self.counted else { return example };
+        let how_often = culprit_model::message!(
+            "provider.clickhouse.counted_failures",
+            failures = MessageValue::Count(counted.failures as f64),
+            runs = MessageValue::Count(counted.runs as f64)
+        );
+        Message::append_paragraph(example, how_often)
     }
 }
 
@@ -370,7 +377,9 @@ impl ClickHouseObservation {
     pub fn incident_extent(&self) -> Extent {
         let seconds = |from: u64, until: u64| until.checked_sub(from).map(Duration::from_secs);
         match self {
-            Self::Failure(row) => Extent::failed(1, row.family_runs),
+            Self::Failure(row) => {
+                row.counted.map_or_else(Extent::default, |counted| Extent::failed(counted.failures, counted.runs))
+            }
             Self::Mutation(row) => Extent::lasting(seconds(row.created_seconds, row.last_failure_seconds)),
             Self::ReplicationTask(row) => Extent::lasting(seconds(row.created_seconds, row.attempted_seconds)),
             Self::Replica(row) => {

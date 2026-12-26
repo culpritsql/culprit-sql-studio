@@ -193,6 +193,7 @@ impl ClickHouseObservation {
                         && row.family.parse::<u64>().is_ok()
                         && row.tables.len() <= 32
                         && row.total_tables >= row.tables.len() as u64
+                        && row.counted.is_none_or(|counted| (1..=counted.runs).contains(&counted.failures))
                         && valid_key(&row.exception_name)
                         && row.tables.iter().all(|t| valid_key(t))
                 }

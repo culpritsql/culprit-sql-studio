@@ -46,7 +46,8 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         let ClickHouseObservation::Failure(failure) = point.as_mut() else { panic!() };
         failure.query_id = query.into();
         failure.ended_us += 1000 * nth;
-        failure.family_runs = Some(5);
+        let counted = culprit_clickhouse_knowledge::evidence::ClickHouseCountedFailures { failures: 5, runs: 5 };
+        failure.counted = Some(counted);
         observation.key = point.identity().key().unwrap();
         failed
     });

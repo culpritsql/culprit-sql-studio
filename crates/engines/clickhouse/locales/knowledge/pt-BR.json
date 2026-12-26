@@ -3,6 +3,7 @@
     "source_hashes": {
       "provider.clickhouse.copied": "893a0840f09729d8276cd7bf77cda112be79cd3c0cd5d7a6829cc8098f98eca4",
       "provider.clickhouse.copy_selection": "640e437c3ed8b0609bea6d76d96086b59a69ba1100ed51a1059b98ee43841b54",
+      "provider.clickhouse.counted_failures": "868c1b0847dd1ea8a572e31498fe217a59b1e57af0ec76185bb6d474fa19b36a",
       "provider.clickhouse.ddl": "d7da7f0e1e6e24e823a5becf38dc4361dd63cb66ae2c0d3f78ae5e596184222d",
       "provider.clickhouse.execution_only": "c4ff4881c32ce99ef879a1d94491003c094250957a5b599bf68a6d9f4edc2a9a",
       "provider.clickhouse.health_scope": "348c23f92b3dccce67f1d1d3274c39d38e2c32f778364b98e3406d8628b9f900",
@@ -12,6 +13,7 @@
   },
   "provider.clickhouse.copied": "Seleção copiada para esta execução.",
   "provider.clickhouse.copy_selection": "Copiar seleção do coletor",
+  "provider.clickhouse.counted_failures": "No período lido, a instrução falhou dessa forma em {failures} das suas {runs} execuções.",
   "provider.clickhouse.ddl": "Use SHOW CREATE TABLE para inspecionar a definição nativa da tabela do ClickHouse e a chave de ordenação.",
   "provider.clickhouse.execution_only": "Somente execução",
   "provider.clickhouse.health_scope": "Inspecione as linhas registradas neste nó e a cobertura de cada tabela de sistema.",

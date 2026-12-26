@@ -37,8 +37,8 @@ pub use recorded::{
 };
 pub use recorded_plans::sample_examples;
 pub use rows::{
-    ColumnRow, ExampleRow, ExecutionRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow, ServerVersionRow,
-    TableRow, TerminalPlanRow, TimelineRow,
+    ColumnRow, ExampleRow, ExecutionRow, FailureRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow,
+    ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
 };
 pub use scan::acquire;
 pub use validation::{
@@ -267,7 +267,7 @@ reads! {
     ClickHouseExecutionPressure => ClickHouseExecutionPressure, Database, Operational(15), 128, Observation,
     [include_str!("sql/execution_pressure.sql")];
     Failures: CLICKHOUSE_FAILURES, catalog_key!("provider.clickhouse.source.failures"), [],
-    ClickHouseFailure => ClickHouseFailure, Database, Operational(4), 128, Observation,
+    FailureRow => ClickHouseFailure, Database, Operational(4), 128, Observation,
     [include_str!("sql/failures.sql")];
     Parts: CLICKHOUSE_PARTS, catalog_key!("provider.clickhouse.source.parts"), [],
     ClickHouseParts => ClickHouseParts, Database, Operational(5), 128, Observation, [include_str!("sql/active_parts.sql")];

@@ -8,8 +8,8 @@ use crate::evidence::{
     ClickHouseInvestigation, ClickHouseObservation, ClickHouseRequestIdentity, ClickhouseFact,
 };
 use crate::reads::{
-    self, Availability, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read, Session, Window,
-    instant, scan_health_reads,
+    self, Availability, CapturedRows, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read,
+    Session, Window, instant, scan_health_reads,
 };
 use culprit_model::{DatabaseIdentity, Error, Result, SharedResourceIdentity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
@@ -99,8 +99,10 @@ struct CapturedSamples {
     sources: Vec<StateSourceCoverage>,
 }
 impl CapturedSamples {
-    fn add(&mut self, read: &Read, rows: Vec<ClickHouseObservation>, complete: bool) -> Result<()> {
-        self.sources.push(Availability::Observed { records: rows.len() as u32, complete }.coverage(read));
+    fn add(&mut self, read: &Read, capture: CapturedRows) -> Result<()> {
+        let CapturedRows { rows, complete, part } = capture;
+        let coverage = Availability::Observed { records: rows.len() as u32, complete }.coverage(read);
+        self.sources.push(coverage.with_part(part));
         for point in rows {
             self.records.push(CapturedFact::new(read.source.name, ClickhouseFact::Observation(Box::new(point)))?);
         }
@@ -137,7 +139,7 @@ impl<S: Session> CaptureReader<S> {
             let limit = read.row_limit.min(remaining / (available_reads + 1 - index) as u32);
             self.charge_query()?;
             match read.capture_health(&self.client, owner, window, limit).await {
-                Ok(capture) => out.add(read, capture.rows, capture.complete)?,
+                Ok(capture) => out.add(read, capture)?,
                 Err(error) => out.unavailable(&self.client, read, error)?,
             }
         }
@@ -145,7 +147,7 @@ impl<S: Session> CaptureReader<S> {
         let remaining = families.row_limit.min(row_limit.saturating_sub(out.records.len() as u32));
         self.charge_query()?;
         match QueryFamilies::capture(&self.client, owner, window, remaining, self.client.endpoint_labels()).await {
-            Ok(capture) => out.add(&families, capture.rows, capture.complete)?,
+            Ok(capture) => out.add(&families, capture)?,
             Err(error) => out.unavailable(&self.client, &families, error)?,
         }
         Ok(out)

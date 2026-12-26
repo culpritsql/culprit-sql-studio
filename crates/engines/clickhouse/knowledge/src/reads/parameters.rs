@@ -1,4 +1,5 @@
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use culprit_check_kit::incident_limit::FailureLimit;
 use culprit_model::time::{Clock, parse_clock};
 use culprit_model::{DatabaseIdentity, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionStop};
@@ -122,7 +123,11 @@ impl Read {
                 ("factor", CLICKHOUSE_REGRESSION_FACTOR.to_string()),
                 ("delta_ms", CLICKHOUSE_REGRESSION_DELTA_MS.to_string()),
             ]),
-            source_id::CLICKHOUSE_FAILURES => params.push(profile_events()),
+            source_id::CLICKHOUSE_FAILURES => params.extend([
+                profile_events(),
+                ("least_failures", FailureLimit::STATEMENT.runs.to_string()),
+                ("per_thousand", FailureLimit::STATEMENT.per_thousand.to_string()),
+            ]),
             _ => {}
         }
         Some(params)

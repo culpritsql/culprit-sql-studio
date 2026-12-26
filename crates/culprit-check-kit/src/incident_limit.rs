@@ -66,9 +66,9 @@ impl IncidentLimit {
             Self::Wait(limit) => limit.is_long(seen.lasts.and_then(milliseconds)),
             Self::Once(_) | Self::Decided(_) => true,
             Self::Repeats(least) => seen.count.is_some_and(|count| count >= least),
-            Self::Failures(limit) => seen.count.zip(seen.runs).is_some_and(|(failed, runs)| {
+            Self::Failures(limit) => seen.failures.is_some_and(|counted| {
                 // Counts beyond 2^53 lose their last digits here, which changes no share.
-                limit.is_reached_by(failed as f64, runs as f64)
+                limit.is_reached_by(counted.failed as f64, counted.runs as f64)
             }),
             Self::Lasts(least) => seen.lasts.is_some_and(|lasts| lasts >= least),
             Self::Bytes(least) => seen.bytes.is_some_and(|bytes| bytes >= least),
@@ -86,13 +86,21 @@ fn milliseconds(lasts: Duration) -> Option<Counter> {
     u64::try_from(lasts.as_millis()).ok().map(Counter::new)
 }
 
+/// The server's own count of a statement's runs, and of those that failed with the same error. Both come from one pass over
+/// the same time. The rows of a read are no such count, because a read takes only so many of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CountedFailures {
+    pub failed: u64,
+    pub runs: u64,
+}
+
 /// What a read measured of one trouble. A value that its source doesn't give is `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extent {
     /// How often it happened: in this read, or since the last one. For a wait it is how many wait at once.
     pub count: Option<u64>,
-    /// How often the statement ran in the same time, with all the runs that failed.
-    pub runs: Option<u64>,
+    /// Every row of a statement says the same here, so this isn't added up.
+    pub failures: Option<CountedFailures>,
     pub lasts: Option<Duration>,
     pub bytes: Option<u64>,
     /// The wait that its rows are samples of, if a poll can have seen the same one.
@@ -104,8 +112,8 @@ impl Extent {
         Self { count: Some(count), ..Self::default() }
     }
 
-    pub fn failed(count: u64, runs: Option<u64>) -> Self {
-        Self { count: Some(count), runs, ..Self::default() }
+    pub fn failed(failed: u64, runs: u64) -> Self {
+        Self { failures: Some(CountedFailures { failed, runs }), ..Self::default() }
     }
 
     pub fn lasting(lasts: Option<Duration>) -> Self {
@@ -122,7 +130,7 @@ impl Extent {
         Self { bytes, ..Self::default() }
     }
 
-    /// Two rows of the same trouble. Every row of a statement gives the same number of runs, so that isn't added up.
+    /// Two rows of the same trouble.
     #[must_use]
     pub fn and(self, other: Self) -> Self {
         let sum = |one: Option<u64>, two: Option<u64>| match (one, two) {
@@ -131,7 +139,7 @@ impl Extent {
         };
         Self {
             count: sum(self.count, other.count),
-            runs: self.runs.max(other.runs),
+            failures: self.failures.max(other.failures),
             lasts: self.lasts.max(other.lasts),
             bytes: sum(self.bytes, other.bytes),
             sampled: self.sampled.or(other.sampled),
@@ -330,8 +338,8 @@ impl WaitLimit {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivityCounters, Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait, WaitExtent, WaitLimit,
-        is_empty_queue,
+        ActivityCounters, CountedFailures, Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait,
+        WaitExtent, WaitLimit, is_empty_queue,
     };
 
     fn seen(sessions: u32, longest: Option<u64>, crowded_before: bool) -> WaitExtent {
@@ -415,19 +423,15 @@ mod tests {
             (IncidentLimit::SAME_EVENT, Extent::times(4), Extent::times(5)),
             (IncidentLimit::HOLDS_CLEANUP_BACK, seconds(1_799), seconds(1_800)),
             (IncidentLimit::Bytes(1 << 30), Extent::of_bytes(Some((1 << 30) - 1)), Extent::of_bytes(Some(1 << 30))),
-            (
-                IncidentLimit::Failures(FailureLimit::STATEMENT),
-                Extent::failed(5, Some(501)),
-                Extent::failed(5, Some(500)),
-            ),
-            (IncidentLimit::Failures(FailureLimit::STATEMENT), Extent::failed(4, Some(4)), Extent::failed(5, Some(5))),
+            (IncidentLimit::Failures(FailureLimit::STATEMENT), Extent::failed(5, 501), Extent::failed(5, 500)),
+            (IncidentLimit::Failures(FailureLimit::STATEMENT), Extent::failed(4, 4), Extent::failed(5, 5)),
         ] {
             assert!(!limit.is_reached_by(&below), "{limit:?} by {below:?}");
             assert!(limit.is_reached_by(&reached), "{limit:?} by {reached:?}");
             assert!(!limit.is_reached_by(&Extent::default()), "{limit:?} by a value that nobody measured");
         }
-        for runs in [None, Some(0)] {
-            assert!(!IncidentLimit::Failures(FailureLimit::STATEMENT).is_reached_by(&Extent::failed(500, runs)));
+        for nothing_counted in [Extent::times(500), Extent::failed(500, 0)] {
+            assert!(!IncidentLimit::Failures(FailureLimit::STATEMENT).is_reached_by(&nothing_counted));
         }
     }
 
@@ -439,15 +443,21 @@ mod tests {
     }
 
     #[test]
-    fn rows_of_one_trouble_add_up_and_a_statement_ran_only_as_often_as_each_of_them_says() {
+    fn rows_of_one_trouble_add_up_and_a_statement_failed_only_as_often_as_each_of_them_says() {
         let second = Duration::from_secs(1);
         let at = |time| culprit_model::UtcInstant::parse(time).unwrap();
         let (from, until) = (at("2026-12-26T07:00:00Z"), at("2026-12-26T07:00:05Z"));
         let sampled = Some(SampledWait { session: "60".into(), from, until, can_be_unnamed: false });
-        let one =
-            Extent { lasts: Some(second), bytes: Some(10), sampled: sampled.clone(), ..Extent::failed(3, Some(100)) };
-        let other = Extent { lasts: Some(second * 2), bytes: None, ..Extent::failed(2, Some(100)) };
-        let both = Extent { count: Some(5), runs: Some(100), lasts: Some(second * 2), bytes: Some(10), sampled };
+        let one = Extent {
+            count: Some(3),
+            lasts: Some(second),
+            bytes: Some(10),
+            sampled: sampled.clone(),
+            ..Extent::failed(40, 100)
+        };
+        let other = Extent { count: Some(2), lasts: Some(second * 2), bytes: None, ..Extent::failed(40, 100) };
+        let failures = Some(CountedFailures { failed: 40, runs: 100 });
+        let both = Extent { count: Some(5), failures, lasts: Some(second * 2), bytes: Some(10), sampled };
         assert_eq!((one.clone().and(other.clone()), other.and(one.clone())), (both.clone(), both));
         assert_eq!(one.clone().and(Extent::default()), one);
     }

@@ -1,6 +1,6 @@
 use super::super::recovery::busy_recovery_probe;
 use super::*;
-use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
+use crate::capture_fixtures::clickhouse::clickhouse_counted_failures;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFact};
 use culprit_collector_host::outbox::room::DIAGNOSIS;
 use culprit_core::ObservationBody;
@@ -26,16 +26,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-/// Five failures of each are 125 rows, and the read of failures never returns more than 128.
-const GROUPS: u32 = 25;
-const WINDOWS: u32 = 164;
+const GROUPS: u32 = 64;
+const WINDOWS: u32 = 65;
+/// With so many groups the read has room for one failure of each, and the server says that there were five.
+fn crowded(window: u32) -> Frame {
+    frame_showing(1, None, window, 0..GROUPS)
+}
 fn frame(window: u32, groups: u32) -> Frame {
     frame_of(None, window, 0..groups)
 }
 /// Each group is a family of inserts that failed in this hour. Without a name they belong to the database of the fixture.
 fn frame_of(database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
+    frame_showing(5, database, window, groups)
+}
+fn frame_showing(rows: usize, database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
     let families = groups.map(|group| u64::from(window * 1_000 + group + 1)).collect::<Vec<_>>();
-    let (mut source, mut records) = clickhouse_repeated_failures(&families);
+    let (mut source, mut records) = clickhouse_counted_failures(&families, rows);
     if let Some(name) = database {
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.database = name.into();
@@ -207,7 +213,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     let mut all = BTreeSet::new();
     let mut original = None;
     for interval in 0..WINDOWS {
-        let (source, derived, revisions) = fixture.process(frame(interval, GROUPS)).await;
+        let (source, derived, revisions) = fixture.process(crowded(interval)).await;
         assert_eq!(revisions.len(), GROUPS as usize);
         for revision in revisions {
             assert!(all.insert(revision.episode.original_group_key().unwrap().unwrap()));
@@ -238,7 +244,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     let high = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
     harness.outbox.begin_remote_epoch(&owner, high).await.unwrap();
     let mut fixture = History { archive, objects, store, owner, contract, harness };
-    let mut repeated = frame(0, GROUPS);
+    let mut repeated = crowded(0);
     read_at(&mut repeated.source, WINDOWS * 3_600);
     let (_, _, replayed) = fixture.process(repeated).await;
     let replayed = replayed.iter().find(|revision| revision.episode.id == original.id).unwrap();

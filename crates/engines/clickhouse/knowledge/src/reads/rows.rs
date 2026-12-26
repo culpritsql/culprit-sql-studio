@@ -104,6 +104,16 @@ impl ColumnRow {
         })
     }
 }
+/// A failed query, with what the read counted of all failures in the same time. A kind is a statement and its error.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FailureRow {
+    #[serde(flatten)]
+    pub failure: ClickHouseFailure,
+    pub kinds: u64,
+    /// So many of the kinds are frequent enough for an incident.
+    pub enough_kinds: u64,
+}
+
 /// Unnamed ClickHouse tuples arrive in their declared SQL column order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
