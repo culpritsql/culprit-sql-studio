@@ -53,7 +53,10 @@ impl CompilerRead {
         &mut self,
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
         waiters: Option<&AskedChain>,
-    ) -> ActivityCompilationAdmissionFocusResult<RequestPoint<N, L>> {
+    ) -> ActivityCompilationAdmissionFocusResult<RequestPoint<N, L>>
+    where
+        RequestPoint<N, L>: Clone,
+    {
         let membership = match self.membership {
             FocusedRequestMembership::Observed => CompilationAdmissionMembership::Observed,
             FocusedRequestMembership::NotObserved => CompilationAdmissionMembership::NotObserved,

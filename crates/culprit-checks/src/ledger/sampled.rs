@@ -134,10 +134,10 @@ fn judged(ledger: &Ledger, statement: StatementId, hour: UtcHour) -> Option<Samp
         let (_, reading) = ledger.hours(&key).next_back()?;
         Some(reading.proven()?.round() as u32)
     };
-    let whole = SampledTime { estimated_ms: work.whole_ms, samples: samples(&CauseSubject::Database)? };
+    let whole = SampledTime { estimated_ms: work.whole, samples: samples(&CauseSubject::Database)? };
     let own = SampledTime {
         // Two sums of the same numbers can differ in their last digit.
-        estimated_ms: work.own_ms.min(whole.estimated_ms),
+        estimated_ms: work.own.min(whole.estimated_ms),
         samples: samples(&own)?.min(whole.samples),
     };
     (earlier.compared == HourCompared::Unusual).then_some(())?;
