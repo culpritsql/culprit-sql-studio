@@ -281,13 +281,13 @@ impl LocalCaptureFixture {
 }
 
 fn metadata_lock_focus(request: &ActivityRequestFocus, question: SourceReadQuestion) -> SourceReadFocus {
+    // The collector knows nothing of an engine's own proofs, so it reads this one in its saved form.
+    let proof = serde_json::json!({ "kind": "observed-metadata-lock-wait", "request": request });
     let focus = SourceReadFocus {
         basis: Box::new(request.parent.clone()),
         target: request.target.clone(),
         question,
-        prerequisite: SourceReadPrerequisite::Mysql(MysqlPrerequisite::ObservedMetadataLockWait {
-            request: Box::new(request.clone()),
-        }),
+        prerequisite: serde_json::from_value(serde_json::json!({ "kind": "mysql", "proof": proof })).unwrap(),
     };
     assert!(focus.is_valid());
     focus
@@ -295,10 +295,11 @@ fn metadata_lock_focus(request: &ActivityRequestFocus, question: SourceReadQuest
 
 /// Reproduce the original typed selection for a capture fixture, including scoped snapshots.
 pub fn fixture_collection_selection(source: &CollectionDescription) -> CollectionSelection {
-    if let Some((_, header, result)) = source.metadata_lock_context() {
+    if let Some((_, header, _)) = source.asked_sessions() {
+        let asked = source.activity_blocking_result().expect("a request that waits for a table");
         let question = source.observation.source_read_question().expect("a captured metadata-lock question");
         return CollectionSelection::SourceRead {
-            focus: Box::new(metadata_lock_focus(&result.request.focus, question)),
+            focus: Box::new(metadata_lock_focus(&asked.focus, question)),
             execution: Box::new(SourceReadExecutionScope::from_context(question, &header.execution).unwrap()),
         };
     }

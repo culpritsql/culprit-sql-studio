@@ -3,7 +3,7 @@ use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as 
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use crate::capture_fixtures::mysql_metadata_context::{metadata_lock_context_evidence, metadata_lock_context_result};
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_mysql_knowledge::source_question::{MetadataLockContextAnswer, MysqlAnswer, MysqlQuestion};
 #[cfg(feature = "collector")]
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::{
@@ -336,7 +336,7 @@ async fn the_existing_local_capture_owner_seals_the_selected_cohort_and_reopens_
     assert_eq!(fixture.manifest.source_queries, 0);
     // This canonical-file fixture has no database/provider and adds no synthesis reread.
     let source = fixture.manifest.description.as_ref().unwrap();
-    assert!(source.metadata_lock_context().is_some());
+    assert!(source.asked_sessions().is_some());
 }
 
 #[tokio::test]

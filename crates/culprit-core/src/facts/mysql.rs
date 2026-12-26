@@ -37,13 +37,6 @@ snapshot_field!(Mysql, MysqlFact::SessionMemorySnapshot(SessionMemorySnapshot) =
     set set_session_memory(SessionMemorySnapshot)
 );
 
-impl crate::facts::EngineFact {
-    pub fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
-        let Self::Mysql(fact) = self else { return None };
-        fact.metadata_lock_context()
-    }
-}
-
 impl From<MysqlErrorLogSnapshot> for EngineFact {
     fn from(snapshot: MysqlErrorLogSnapshot) -> Self {
         MysqlFact::ErrorLog(Box::new(snapshot)).into()

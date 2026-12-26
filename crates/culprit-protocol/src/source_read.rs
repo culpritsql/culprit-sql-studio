@@ -116,6 +116,12 @@ pub trait SelectedRead {
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool;
 }
 
+/// A question that can be about one request.
+pub trait AsksAboutRequest<Row> {
+    /// The request that its proof kept. `None` if it kept none, or if the question doesn't hold together.
+    fn asked_request(&self) -> Option<&crate::activity::ActivityRequestFocus<Row>>;
+}
+
 /// Native proof required to attach an observation to its owner.
 pub trait ReadFocus<Answer>:
     SelectedRead + Clone + PartialEq + crate::diagnostic_revision::DiagnosticReferences

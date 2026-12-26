@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+mod answers;
 mod followups;
 mod scopes;
-pub use followups::MetadataLockScope;
 
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
 
@@ -165,11 +165,6 @@ impl MysqlAnswer {
             Self::MetadataLockContext(answer) => answer,
         }
     }
-}
-
-/// Only the owner of the source-read union can open a checked metadata-lock prerequisite.
-pub trait MetadataLockSelection<Row> {
-    fn metadata_lock_request(&self) -> Option<&ActivityRequestFocus<Row>>;
 }
 
 pub trait MysqlMetadataLockFocus {

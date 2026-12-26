@@ -4,23 +4,34 @@ use super::{
     DiagnosticEpisode, Explanation, IncidentReferences, Result, Roster, TelemetryRecord, invalid, locate_error,
 };
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::{IncidentJournal, SourceReadAnswer, SourceReadFocus, shared_answer};
+use crate::retained_synthesis::{activity, remap_integrity};
+use crate::telemetry::{ActivityFrameEvidence, IncidentJournal, SourceReadAnswer, SourceReadFocus, shared_answer};
 use culprit_checks::case::CaseExplanation;
 use culprit_evidence::original_projection::reopened::ReopenedOriginal;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    own_explanations::{Reopened, ReportHost},
+    own_explanations::{Reopened, ReportHost, ReportsSessions},
     source_read::{ObservationOrdinal, ReadFocus},
 };
 mod mssql;
-mod mysql;
 mod readable_secondary_recovery;
 
 type AnswerCapture<'r> = ReopenedOriginal<'r, TelemetryRecord>;
 
 impl ReportHost for IncidentJournal {
     type Original<'r> = AnswerCapture<'r>;
+}
+
+impl ReportsSessions for IncidentJournal {
+    fn with_sessions<T>(
+        capture: AnswerCapture<'_>,
+        roster: &Roster,
+        read: impl FnOnce(&ActivityFrameEvidence<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let recorded = activity::recorded(capture.projection())?;
+        let (_, sessions) = activity::blocking(&recorded, roster)?;
+        read(&sessions)
+    }
 }
 
 struct AnswerOriginals<'r> {

@@ -69,7 +69,6 @@ mod jobs;
 mod maintenance_progress;
 mod monitoring;
 mod mssql;
-mod mysql;
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
@@ -80,7 +79,6 @@ pub use mssql::{
     PageWaitWriterObservation, RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot,
     WaitCounterSnapshot,
 };
-pub use mysql::MetadataLockContextDescription;
 #[cfg(test)]
 mod native_failures;
 mod native_range;
@@ -132,10 +130,10 @@ mod source_partition;
 pub(crate) mod source_read;
 pub(crate) use source_read::shared_answer;
 pub use source_read::{
-    CurrentExecutionPrerequisite, IncidentJournal, MAX_SOURCE_READ_STAGES, MetadataLockContextAnswer, MssqlAnswer,
-    MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, ReadableSecondaryRecoveryAnswer, SourceReadAnswer,
-    SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStage, SourceReadStageState, SourceReadStages,
+    CurrentExecutionPrerequisite, IncidentJournal, MAX_SOURCE_READ_STAGES, MssqlAnswer, MssqlPrerequisite,
+    ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    SourceReadStages,
 };
 mod state;
 mod statement_counters;

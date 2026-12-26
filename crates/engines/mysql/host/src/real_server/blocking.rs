@@ -6,7 +6,11 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
-use culprit_mysql_knowledge::{facts::MysqlFact, frozen_capture::FrozenCapture, source_question::MysqlQuestion};
+use culprit_mysql_knowledge::{
+    facts::MysqlFact,
+    frozen_capture::FrozenCapture,
+    source_question::{MysqlPrerequisite, MysqlQuestion},
+};
 use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_protocol::{NativeReadContext, own_datasets::OwnQuestions};

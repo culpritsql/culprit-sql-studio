@@ -9,10 +9,12 @@ use culprit_model::{ActivityKey, SourceState, error_detail::CollectionStop, i18n
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext,
     own_followups::{
-        AnswersQuestion, FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, ShowsSignal, StartsFrom,
+        AnswersQuestion, AskedSessions, FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, ShowsSignal,
+        StartsFrom,
     },
     own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
+    source_read::AsksAboutRequest,
 };
 
 mod answer;
@@ -31,13 +33,11 @@ mod lifecycle;
 mod scope;
 pub use scope::SourceReadExecutionScope;
 mod mssql;
-mod mysql;
 mod preference;
 pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
 pub use culprit_mssql::source_read::MssqlAnswer;
 pub use mssql::{CurrentExecutionPrerequisite, MssqlPrerequisite};
-pub use mysql::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
 pub(crate) use readable_secondary_recovery::{recovery_answer_is_valid, recovery_answer_matches_observation};
 
@@ -73,6 +73,16 @@ where
 
     fn was_asked(&self, question: Own) -> bool {
         self.observation.source_read_question() == Some(question.into())
+    }
+}
+
+impl<Own> AskedSessions<Own> for CollectionDescription
+where
+    EngineFact: Lends<Own>,
+{
+    fn asked_scope(&self) -> Option<&Own> {
+        let (_, _, scope) = self.asked_sessions()?;
+        scope.lend()
     }
 }
 
@@ -183,6 +193,12 @@ pub struct SourceReadFocus {
     pub target: CollectionTarget,
     pub question: SourceReadQuestion,
     pub prerequisite: SourceReadPrerequisite,
+}
+
+impl AsksAboutRequest<ActivityObservation> for SourceReadFocus {
+    fn asked_request(&self) -> Option<&ActivityRequestFocus> {
+        self.prerequisite.stored_request().filter(|_| self.is_valid())
+    }
 }
 
 impl SourceReadFocus {

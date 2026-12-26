@@ -17,6 +17,7 @@ use culprit_model::{
 use culprit_mysql_knowledge::{
     blocking_capture::BlockingCapture,
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
+    metadata_locks::MetadataLockContextDescription,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
     read_request::{CaptureSelection, ReadDeclaration, ReadKind},
     reads::capture::recipes::DECLARED,
@@ -277,7 +278,6 @@ fn bind_thread_group(point: MariadbThreadGroup) -> Result<TelemetryRecord> {
 }
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
-    use culprit_core::telemetry::MetadataLockContextDescription;
     let selected = read.detail.selection(&request.selection).ok_or_else(|| CollectionStop::SourceChanged.error())?;
     let focus = selected.focus;
     let result = read.receipt(focus.clone(), selected.chain);

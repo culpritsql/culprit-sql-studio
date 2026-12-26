@@ -5,6 +5,7 @@ use super::super::{EngineFact, MysqlFact, PostgresFact, ask};
 use crate::telemetry::SourceReadQuestion;
 use crate::{CommitPipelineFact, Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{FileKind, identity::BlockingRequestState};
+use culprit_mysql_knowledge::metadata_locks::MetadataLockContextDescription;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::source_observation::{ReadScope, ScopeProof};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
@@ -131,7 +132,7 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
 fn a_shared_report_leaves_out_what_only_the_collector_saves() {
     use culprit_protocol::redact::FactShareDisposition;
     let (_, request, _) = crate::telemetry::blocking_fixture(true);
-    let locks = crate::telemetry::MetadataLockContextDescription { request, cohort: vec![] };
+    let locks = MetadataLockContextDescription { request, cohort: vec![] };
     for mut fact in [
         EngineFact::Mssql(crate::facts::MssqlFact::ReadableSecondaryRecoveryScope),
         EngineFact::Mysql(MysqlFact::MetadataLockContextScope(Box::new(locks))),
@@ -240,11 +241,12 @@ fn a_commit_report_keeps_the_native_row_that_explains_the_log() {
 fn a_blocking_read_keeps_the_native_fact_of_its_own_request() {
     let (_, mut result, _) = crate::telemetry::blocking_fixture(true);
     let request = result.focus.clone();
-    let context = EngineFact::Mysql(MysqlFact::MetadataLockContextScope(Box::new(
-        crate::telemetry::MetadataLockContextDescription { request: result.clone(), cohort: vec![] },
-    )));
+    let context = EngineFact::Mysql(MysqlFact::MetadataLockContextScope(Box::new(MetadataLockContextDescription {
+        request: result.clone(),
+        cohort: vec![],
+    })));
     assert_eq!(context.scope_activity_focus(), Some(&request));
-    assert_eq!(context.metadata_lock_context().map(|context| &context.request), Some(&result));
+    assert_eq!(context.asked_lock_wait(), Some(&result));
     let question =
         SourceReadQuestion::Mysql(culprit_mysql_knowledge::source_question::MysqlQuestion::MetadataLockContext);
     assert_eq!(context.question_for(engine_ids::MYSQL), Some(question));

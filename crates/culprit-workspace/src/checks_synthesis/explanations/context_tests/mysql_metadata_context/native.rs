@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{Provider, TelemetryRequest};
+use culprit_core::facts::EngineFact;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
     blocking::{MetadataQueueIssue, MetadataQueueStatus},
@@ -245,9 +246,10 @@ fn require_native_context(
         return Err(invalid());
     }
     capture.with_activity_frame(|frame| {
-        let Some((_, _, result)) = frame.source().metadata_lock_context() else {
+        let Some((_, _, EngineFact::Mysql(own))) = frame.source().asked_sessions() else {
             return Err(invalid());
         };
+        let result = own.metadata_lock_context().ok_or_else(invalid)?;
         let point = result.point(frame).ok_or_else(invalid)?;
         if !point.subject_matches || !point.subject_settled || !point.snapshot_complete || !result.accepts_frame(frame)
         {

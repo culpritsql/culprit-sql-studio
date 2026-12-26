@@ -19,7 +19,7 @@ use culprit_model::{
     runtime_measurement::NativeMeasurementKey,
     time::{ObservationBounds, SourceContinuity},
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{ActivitySnapshotDescription, CollectionTarget, SourcePartition, SourceReadHeader};
 
 #[cfg(test)]
 mod acquisition_tests;
@@ -106,14 +106,23 @@ impl CollectionDescription {
             .or_else(|| self.own_lock_read().map(|(_, asked)| asked))
     }
 
+    /// A read of sessions for an engine's own question, with what the engine recorded about it.
+    pub fn asked_sessions(
+        &self,
+    ) -> Option<(&ActivitySnapshotDescription, &SourceReadHeader, &crate::facts::EngineFact)> {
+        match &self.observation {
+            SourceObservation::Activity {
+                snapshot,
+                header: Some(ActivityCaptureHeader::SourceRead(header)),
+                scope: Some(scope),
+            } => Some((snapshot, header, scope)),
+            _ => None,
+        }
+    }
+
     /// The engine's own read of who queues for a lock, and what it found out about the request it was asked about.
     pub(crate) fn own_lock_read(&self) -> Option<(&crate::facts::EngineFact, &ActivityBlockingFocusResult)> {
-        let SourceObservation::Activity {
-            header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), ..
-        } = &self.observation
-        else {
-            return None;
-        };
+        let (_, _, scope) = self.asked_sessions()?;
         Some((scope, scope.asked_lock_wait()?))
     }
 

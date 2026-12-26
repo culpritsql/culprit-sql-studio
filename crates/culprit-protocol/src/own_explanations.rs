@@ -7,6 +7,7 @@
 
 use crate::{
     DiagnosticEvidenceRef,
+    activity::ActivityFrameEvidence,
     derived_diagnosis::explanation::IncidentExplanation,
     own_followups::{AnswersQuestion, FollowupHost, OwnAnswers},
 };
@@ -15,6 +16,17 @@ use culprit_model::{Result, Roster};
 /// A host that writes reports about incidents.
 pub trait ReportHost: FollowupHost {
     type Original<'r>: ReopenedCapture<'r, Self>;
+}
+
+/// A report that can show who was there when a capture of sessions was read.
+pub trait ReportsSessions: ReportHost {
+    /// Everybody in the capture. They fit each other and what the read recorded about itself, and their engine is
+    /// installed. Anything else is refused.
+    fn with_sessions<T>(
+        capture: Self::Original<'_>,
+        roster: &Roster,
+        read: impl FnOnce(&ActivityFrameEvidence<'_, Self::Activity, Self::Capture>) -> Result<T>,
+    ) -> Result<T>;
 }
 
 /// A saved capture that the host has opened again. Its rows are checked.

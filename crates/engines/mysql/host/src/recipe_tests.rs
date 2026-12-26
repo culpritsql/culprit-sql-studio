@@ -4,13 +4,13 @@ use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mysql_knowledge::{
-    capture_dataset::MysqlCaptureDataset as MysqlDataset,
-    reads::capture::recipes::DECLARED,
-    source_question::{MetadataLockSelection, MysqlQuestion},
+    capture_dataset::MysqlCaptureDataset as MysqlDataset, reads::capture::recipes::DECLARED,
+    source_question::MysqlQuestion,
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::{RecipeSubject, recipe_catalog_is_valid};
+use culprit_protocol::source_read::AsksAboutRequest;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MAX_BLOCKING_PARTICIPANTS, NativeRecordIdentity, SourcePartition,
     SourceShutdown, connection::ConnectionSpec,
@@ -54,7 +54,7 @@ fn metadata_lock_question() -> CollectionSelection {
 }
 fn original_focus() -> ActivityRequestFocus {
     let CollectionSelection::SourceRead { focus, .. } = metadata_lock_question() else { unreachable!() };
-    focus.metadata_lock_request().unwrap().clone()
+    focus.asked_request().unwrap().clone()
 }
 /// A dataset that only another engine has.
 fn foreign_dataset(name: &str) -> SnapshotDataset {

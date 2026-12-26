@@ -5,24 +5,21 @@ use culprit_model::{Result, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
     NativeReadContext, TelemetryStream,
-    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    activity::{ActivityBlockingFocusResult, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     own_followups::{
         FollowupCapture, FollowupHost, FollowupIncident, FollowupRecord, Nomination, OwnFollowups, ReadResponse,
         RecordedAnswer, RecordedProof, StartsFrom,
     },
+    own_rows::Lends,
     source_read::{FollowupOrigin, SeenWork},
 };
 
-/// The request that a read of the metadata locks was about, as its capture recorded it.
-pub trait MetadataLockScope<Row> {
-    fn locked_request(&self) -> Option<&ActivityRequestFocus<Row>>;
-}
-
 type Proof<N, L> = MysqlPrerequisite<ActivityRequestFocus<RequestPoint<N, L>>>;
 
-impl<Host, N: RequestSession, L: ActivityLock, Row, Read, Focus> OwnFollowups<Host> for MysqlFact<Row, Read, Focus>
+impl<Host, N: RequestSession, L: ActivityLock, Row, Read> OwnFollowups<Host>
+    for MysqlFact<Row, Read, ActivityBlockingFocusResult<RequestPoint<N, L>>>
 where
-    Host: FollowupHost<Activity = RequestPoint<N, L>, Fact: MetadataLockScope<RequestPoint<N, L>>>,
+    Host: FollowupHost<Activity = RequestPoint<N, L>, Fact: Lends<Self>>,
     RequestPoint<N, L>: Clone + PartialEq,
 {
     type Proof = Proof<N, L>;
@@ -89,7 +86,8 @@ where
     }
 
     fn matches_scope(proof: &Self::Proof, scope: &Host::Fact) -> bool {
-        scope.locked_request() == Some(proof.request())
+        let own: Option<&Self> = scope.lend();
+        own.and_then(Self::metadata_lock_context).is_some_and(|read| &read.request.focus == proof.request())
     }
 
     fn keeps(_: &Self::Proof, _: &Host::Record) -> bool {

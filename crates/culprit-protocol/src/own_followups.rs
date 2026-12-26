@@ -5,7 +5,8 @@
 //! what follows from the saved value alone. [`OwnFollowups`] and [`OwnAnswers`] get the host's own types, which
 //! [`FollowupHost`] names. An engine implements both for its facts, next to its knowledge and for every host. It asks for
 //! what it needs from the host in its `where` clause: `Host::Fact: Lends<Self>` for its own fact in a record,
-//! [`AnswersQuestion`] for the read behind a capture and [`ShowsSignal`] for its own signal in an incident.
+//! [`AnswersQuestion`] for the read behind a capture, [`AskedSessions`] for what it recorded about a read of sessions, and
+//! [`ShowsSignal`] for its own signal in an incident.
 //!
 //! The unions of the proofs and of the answers come from the generated list. One question can belong to several engines.
 //! Its shared owner implements the same traits.
@@ -45,6 +46,12 @@ pub trait AnswersQuestion<Question> {
 
     /// Whether it was read for this question, however far the read got.
     fn was_asked(&self, question: Question) -> bool;
+}
+
+/// A capture that can be a read of sessions for one engine's question.
+pub trait AskedSessions<Own> {
+    /// What the engine recorded about that read. `None` for any other capture.
+    fn asked_scope(&self) -> Option<&Own>;
 }
 
 pub trait FollowupRecord<Activity, Fact> {

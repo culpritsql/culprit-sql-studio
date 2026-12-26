@@ -1,7 +1,9 @@
 use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_evidence;
 use culprit_core::analysis::focused_blocking::*;
-use culprit_core::{blocking::NativeLockResource, reports::blocking_report::BlockingReport, telemetry::*};
+use culprit_core::{
+    blocking::NativeLockResource, facts::EngineFact, reports::blocking_report::BlockingReport, telemetry::*,
+};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     blocking::{MetadataQueueIssue, MetadataQueueStatus},
@@ -74,8 +76,8 @@ fn a_candidate_cohort_cannot_be_laundered_into_the_existing_reachable_blocking_f
         })
         .collect::<Vec<_>>();
     let (snapshot, result) = {
-        let (snapshot, _, result) = source.metadata_lock_context().unwrap();
-        (snapshot.clone(), result.clone())
+        let Some((snapshot, _, EngineFact::Mysql(own))) = source.asked_sessions() else { panic!() };
+        (snapshot.clone(), own.metadata_lock_context().unwrap().clone())
     };
     for actor in &mut actors {
         if let Some(wait) = &mut actor.wait {

@@ -3,14 +3,14 @@
 use super::{BlockingRequest, CaptureSelection, ReadKind};
 use crate::{
     blocking_capture::BlockingDetail, capture_dataset::MysqlCaptureDataset, invalid,
-    source_question::MetadataLockSelection,
+    source_question::MysqlMetadataLockFocus,
 };
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionRequestFields, CollectionSubject, DatasetFields, LocalResourceReadScope,
     activity::{ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession},
     collection_selection::CollectionSelection,
-    source_read::{SelectedRead, SourceReadExecutionScope},
+    source_read::{AsksAboutRequest, SelectedRead, SourceReadExecutionScope},
 };
 
 type Selection<D, Row, Target, Focus, Shared> =
@@ -28,7 +28,7 @@ impl ReadKind {
         D: Copy + PartialEq + From<MysqlCaptureDataset>,
         N: RequestSession,
         L: ActivityLock,
-        Focus: SelectedRead<Dataset = D> + MetadataLockSelection<RequestPoint<N, L>>,
+        Focus: SelectedRead<Dataset = D> + AsksAboutRequest<RequestPoint<N, L>>,
     {
         if !self.accepts_subject(&request.subject) || self.collection() != request.selection.collection() {
             return Err(invalid());
@@ -85,17 +85,22 @@ pub struct BlockingSelection<'a, Row, Focus> {
 }
 
 impl BlockingDetail {
-    pub fn selection<D, Row, Target, Focus: MetadataLockSelection<Row>, Shared>(
+    pub fn selection<D, N, L, Target, Focus, Shared>(
         self,
-        selection: &Selection<D, Row, Target, Focus, Shared>,
-    ) -> Option<BlockingSelection<'_, Row, Focus>> {
+        selection: &Selection<D, RequestPoint<N, L>, Target, Focus, Shared>,
+    ) -> Option<BlockingSelection<'_, RequestPoint<N, L>, Focus>>
+    where
+        N: RequestSession,
+        L: ActivityLock,
+        Focus: AsksAboutRequest<RequestPoint<N, L>>,
+    {
         match (self, selection) {
             (Self::Blocking, CollectionSelection::Activity { focus: Some(focus), chain }) => {
                 Some(BlockingSelection { focus, chain, metadata: None })
             }
             (Self::MetadataLocks, CollectionSelection::SourceRead { focus, execution }) => {
                 let SourceReadExecutionScope::Local(local) = execution.as_ref() else { return None };
-                let request = focus.metadata_lock_request()?;
+                let request = focus.asked_request().filter(|request| request.is_metadata_lock_focus())?;
                 Some(BlockingSelection { focus: request, chain: &NOBODY, metadata: Some((focus, local)) })
             }
             _ => None,
