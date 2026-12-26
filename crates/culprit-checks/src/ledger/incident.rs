@@ -51,7 +51,7 @@ pub struct OpenIncident<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AfterHour {
     GoesOn,
-    /// It goes on, and an earlier read of this hour has said so already.
+    /// It goes on, and an earlier read of this hour, which isn't over yet, has said so already.
     Known,
     /// It ended with these hours.
     Over {
@@ -74,10 +74,8 @@ pub fn after_hour(incident: OpenIncident<'_>, read: &RecordedHour, ledger: &Ledg
         return AfterHour::Undecided;
     }
     if let Some(now) = read.heavy.iter().find(|now| is_same_work(opened, now)) {
-        let is_known = match now.so_far {
-            Some(_) => *last_seen_at > read.hour,
-            None => hour == since && UtcHour::containing(last_seen_at) > hour,
-        };
+        // A whole hour is captured again when texts that it lacked have arrived, and then it can say more than before.
+        let is_known = now.so_far.is_some() && *last_seen_at > read.hour;
         return if is_known { AfterHour::Known } else { AfterHour::GoesOn };
     }
     let measures = opened.work.iter().map(|work| work.measure);

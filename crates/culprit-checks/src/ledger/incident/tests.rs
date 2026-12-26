@@ -90,8 +90,9 @@ fn it_goes_on_while_the_statement_needs_as_much_of_the_same() {
     let opened = heavy(100, WAIT, true);
     let still = [heavy(101, WAIT, false)];
     assert_eq!(after(&opened, 101, &still, &quiet([])), AfterHour::GoesOn);
-    // The same hour again, another kind of work and another statement say nothing about it.
-    assert_eq!(after(&opened, 100, &[heavy(100, WAIT, true)], &quiet([])), AfterHour::Known);
+    // The same hour was captured again, because the text of the statement had not been read yet the first time.
+    assert_eq!(after(&opened, 100, &[heavy(100, WAIT, true)], &quiet([])), AfterHour::GoesOn);
+    // An earlier hour, another kind of work and another statement say nothing about it.
     assert_eq!(after(&opened, 99, &[heavy(99, WAIT, true)], &quiet([])), AfterHour::Undecided);
     assert_eq!(after(&opened, 101, &[heavy(101, HeavyMeasure::Elapsed, true)], &quiet([])), AfterHour::Undecided);
     let other = HeavyStatement { statement: with_text("SELECT 2"), ..still[0].clone() };
@@ -161,7 +162,7 @@ fn an_hour_that_goes_on_is_seen_once_and_again_at_its_end() {
     // The hour that opened it. It was last seen 20 minutes after its start.
     assert_eq!(seen(time(100, 20), so_far(25, heavy(100, WAIT, true))), AfterHour::Known);
     assert_eq!(seen(time(100, 20), heavy(100, WAIT, true)), AfterHour::GoesOn, "it's over now");
-    assert_eq!(seen(start(101), heavy(100, WAIT, true)), AfterHour::Known);
+    assert_eq!(seen(start(101), heavy(100, WAIT, true)), AfterHour::GoesOn, "the whole hour can have the text now");
     // The next one.
     assert_eq!(seen(start(101), so_far(5, heavy(101, WAIT, false))), AfterHour::GoesOn);
     assert_eq!(seen(time(101, 5), so_far(10, heavy(101, WAIT, false))), AfterHour::Known);
