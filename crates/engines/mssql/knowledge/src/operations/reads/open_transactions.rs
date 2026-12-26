@@ -9,30 +9,46 @@ use culprit_model::{ClientName, Counter, NativeActivityIdentity, Result};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 
-// Logged work is established by a positive native log-record count, not by a non-NULL numeric LSN sentinel.
-pub const OLDEST: &str = r#"WITH candidates AS (SELECT
- CASE WHEN dt.database_transaction_log_record_count>0 OR snap.is_snapshot=1 THEN 1 ELSE 0 END AS confirmed,
- ROW_NUMBER() OVER(PARTITION BY CASE WHEN dt.database_transaction_log_record_count>0 OR snap.is_snapshot=1 THEN 1 ELSE 0 END
- ORDER BY at.transaction_begin_time,at.transaction_id,s.session_id) AS age_order, CAST(s.session_id AS varchar(10)) AS session_id,
- CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS session_generation,
- CAST(at.transaction_id AS varchar(20)) AS transaction_id,
- CONVERT(varchar(40),CAST(at.transaction_begin_time AS datetime2),126) AS transaction_generation,
- CONVERT(varchar(40),CAST(GETDATE() AS datetime2),126) AS native_observed_at,
- s.program_name,s.status,dt.database_transaction_log_record_count AS log_record_count,
- dt.database_transaction_log_bytes_used AS log_bytes_used,
- CONVERT(varchar(25),dt.database_transaction_begin_lsn) AS begin_lsn,
- CASE WHEN snap.transaction_id IS NULL THEN 0 ELSE 1 END AS row_version_participant,
- snap.is_snapshot AS snapshot_isolation,snap.transaction_sequence_num AS transaction_sequence_number,
- snap.elapsed_time_seconds AS versioning_age_seconds
- FROM sys.dm_tran_database_transactions dt
- JOIN sys.dm_tran_session_transactions st ON st.transaction_id=dt.transaction_id
- JOIN sys.dm_tran_active_transactions at ON at.transaction_id=dt.transaction_id
+/// Logged work is established by a positive native log-record count, not by a non-NULL numeric LSN sentinel.
+///
+/// The five views keep their rows in no order, so one join of them all takes megabytes of query memory. Here each is read once
+/// into a small table with a key. `@every` limits nothing: planned for one row, the server fills those tables without a sort.
+/// A list can name a transaction twice, and the first one counts.
+pub const OLDEST: &str = r#"DECLARE /* culprit */ @every bigint=9223372036854775807;
+DECLARE @here table(transaction_id bigint PRIMARY KEY WITH(IGNORE_DUP_KEY=ON),log_record_count bigint,log_bytes_used bigint,begin_lsn numeric(25,0));
+INSERT @here SELECT TOP(@every) transaction_id,database_transaction_log_record_count,database_transaction_log_bytes_used,
+ database_transaction_begin_lsn FROM sys.dm_tran_database_transactions WHERE database_id=DB_ID() OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+DECLARE @versions table(transaction_id bigint PRIMARY KEY WITH(IGNORE_DUP_KEY=ON),is_snapshot bit,sequence_number bigint,age_seconds bigint);
+INSERT @versions SELECT TOP(@every) transaction_id,is_snapshot,transaction_sequence_num,elapsed_time_seconds
+ FROM sys.dm_tran_active_snapshot_database_transactions OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+DECLARE @begun table(transaction_id bigint PRIMARY KEY WITH(IGNORE_DUP_KEY=ON),begun_at datetime);
+INSERT @begun SELECT TOP(@every) transaction_id,transaction_begin_time FROM sys.dm_tran_active_transactions OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+DECLARE @holders table(confirmed bit,begun_at datetime,transaction_id bigint,session_id int,login_time datetime,
+ program_name nvarchar(128),status nvarchar(30));
+INSERT @holders SELECT CASE WHEN dt.log_record_count>0 OR snap.is_snapshot=1 THEN 1 ELSE 0 END,at.begun_at,st.transaction_id,
+ s.session_id,s.login_time,s.program_name,s.status
+ FROM sys.dm_tran_session_transactions st JOIN @here dt ON dt.transaction_id=st.transaction_id
+ JOIN @begun at ON at.transaction_id=st.transaction_id LEFT JOIN @versions snap ON snap.transaction_id=st.transaction_id
  JOIN sys.dm_exec_sessions s ON s.session_id=st.session_id
- LEFT JOIN sys.dm_tran_active_snapshot_database_transactions snap ON snap.transaction_id=dt.transaction_id
- WHERE dt.database_id=DB_ID() AND s.is_user_process=1 AND s.session_id<>@@SPID
- AND (@P1=0 OR ISNULL(s.program_name,N'')<>N'culprit')
- AND (dt.database_transaction_log_record_count>0 OR snap.transaction_id IS NOT NULL)
- ) SELECT * FROM candidates WHERE age_order=1 ORDER BY confirmed DESC OPTION(MAXDOP 1)"#;
+ WHERE s.is_user_process=1 AND s.session_id<>@@SPID AND (@P1=0 OR ISNULL(s.program_name,N'')<>N'culprit')
+ AND (dt.log_record_count>0 OR snap.transaction_id IS NOT NULL) OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1);
+DECLARE @confirmed_at datetime,@confirmed_in bigint,@confirmed_by int,@versions_at datetime,@versions_in bigint,@versions_by int;
+SELECT @confirmed_at=MIN(CASE WHEN confirmed=1 THEN begun_at END),@versions_at=MIN(CASE WHEN confirmed=0 THEN begun_at END) FROM @holders;
+SELECT @confirmed_in=MIN(CASE WHEN confirmed=1 AND begun_at=@confirmed_at THEN transaction_id END),
+ @versions_in=MIN(CASE WHEN confirmed=0 AND begun_at=@versions_at THEN transaction_id END) FROM @holders;
+SELECT @confirmed_by=MIN(CASE WHEN transaction_id=@confirmed_in THEN session_id END),
+ @versions_by=MIN(CASE WHEN transaction_id=@versions_in THEN session_id END) FROM @holders;
+SELECT /* culprit */ h.confirmed,CAST(h.session_id AS varchar(10)) AS session_id,
+ CONVERT(varchar(40),CAST(h.login_time AS datetime2),126) AS session_generation,
+ CAST(h.transaction_id AS varchar(20)) AS transaction_id,
+ CONVERT(varchar(40),CAST(h.begun_at AS datetime2),126) AS transaction_generation,
+ CONVERT(varchar(40),CAST(GETDATE() AS datetime2),126) AS native_observed_at,
+ h.program_name,h.status,dt.log_record_count,dt.log_bytes_used,CONVERT(varchar(25),dt.begin_lsn) AS begin_lsn,
+ CASE WHEN snap.transaction_id IS NULL THEN 0 ELSE 1 END AS row_version_participant,snap.is_snapshot AS snapshot_isolation,
+ snap.sequence_number AS transaction_sequence_number,snap.age_seconds AS versioning_age_seconds
+ FROM @holders h JOIN @here dt ON dt.transaction_id=h.transaction_id LEFT JOIN @versions snap ON snap.transaction_id=h.transaction_id
+ WHERE (h.transaction_id=@confirmed_in AND h.session_id=@confirmed_by) OR (h.transaction_id=@versions_in AND h.session_id=@versions_by)
+ OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)"#;
 
 #[derive(Clone, Copy)]
 pub enum Selection {

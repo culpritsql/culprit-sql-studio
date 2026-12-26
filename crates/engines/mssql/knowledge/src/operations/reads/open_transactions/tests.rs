@@ -200,3 +200,27 @@ async fn canceled_failed_or_unconfirmed_cleanup_reads_publish_no_raw_or_derived_
     assert_eq!(io.closed, 1);
     assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
 }
+
+/// The scan runs also while query memory is short.
+#[test]
+fn the_oldest_transactions_are_found_without_query_memory() {
+    for costly in ["ORDER BY", "GROUP BY", "DISTINCT", "OVER(", "HASH"] {
+        assert!(!OLDEST.contains(costly), "{costly}");
+    }
+    let mut keyed = 0;
+    for statement in OLDEST.split(';') {
+        if statement.contains("TOP(@every)") {
+            keyed += 1;
+            assert!(
+                statement.ends_with("OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1))"),
+                "the server may sort first: {statement}"
+            );
+        } else if statement.contains(" JOIN ") {
+            assert!(
+                statement.ends_with("OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)"),
+                "the server may choose a hash: {statement}"
+            );
+        }
+    }
+    assert_eq!(keyed, OLDEST.matches("PRIMARY KEY WITH(IGNORE_DUP_KEY=ON)").count());
+}
