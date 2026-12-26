@@ -87,7 +87,9 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
             TelemetryRecord::QueryRuntime(row) => {
                 (counts, executions) = (counts + 1, executions + row.executions.get())
             }
-            TelemetryRecord::QueryWaits(row) => wait_ms += row.total.integer().ok_or_else(invalid_data)?,
+            TelemetryRecord::QueryWaits(row) => {
+                wait_ms += row.total.as_ref().and_then(|total| total.integer()).ok_or_else(invalid_data)?
+            }
             _ => (),
         }
     }

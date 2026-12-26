@@ -28,7 +28,7 @@ columns! {
     Waits {
         wait_category => "WaitCategory": required String,
         time_unit => "TimeUnit": required String,
-        total_wait => "TotalWait": required JsonContainer,
+        total_wait => "TotalWait": optional JsonContainer,
         average_wait => "AverageWait": optional Real,
         minimum_wait => "MinimumWait": optional JsonContainer,
         maximum_wait => "MaximumWait": optional JsonContainer,

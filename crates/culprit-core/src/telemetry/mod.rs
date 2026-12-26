@@ -646,7 +646,7 @@ mod tests {
             key,
             category: "1".into(),
             unit: culprit_model::runtime_measurement::RuntimeMetricUnit::Milliseconds,
-            total: culprit_model::runtime_measurement::MeasurementValue::count(9_007_199_254_740_993),
+            total: Some(culprit_model::runtime_measurement::MeasurementValue::count(9_007_199_254_740_993)),
             average: Some(1.0),
             minimum: Some(culprit_model::runtime_measurement::MeasurementValue::count(1)),
             maximum: Some(culprit_model::runtime_measurement::MeasurementValue::count(2)),

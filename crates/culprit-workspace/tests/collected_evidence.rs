@@ -375,7 +375,7 @@ async fn opaque_native_wait_codes_remain_exact_without_becoming_semantic_other_w
         key,
         category: "3".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(999),
+        total: Some(MeasurementValue::count(999)),
         average: Some(499.5),
         minimum: Some(MeasurementValue::count(0)),
         maximum: None,

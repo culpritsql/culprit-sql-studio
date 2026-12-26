@@ -232,7 +232,7 @@ fn wait_totals_keep_exact_milliseconds_and_are_not_confused_with_average_waits()
         },
         category: "7".to_string(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(9_007_199_254_740_993),
+        total: Some(MeasurementValue::count(9_007_199_254_740_993)),
         average: Some(13.5),
         minimum: Some(MeasurementValue::count(2)),
         maximum: Some(MeasurementValue::count(23)),

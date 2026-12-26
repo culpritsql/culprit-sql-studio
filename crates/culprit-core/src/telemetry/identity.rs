@@ -292,7 +292,7 @@ mod tests {
             },
             category: (1).to_string(),
             unit: culprit_model::runtime_measurement::RuntimeMetricUnit::Milliseconds,
-            total: culprit_model::runtime_measurement::MeasurementValue::count(2),
+            total: Some(culprit_model::runtime_measurement::MeasurementValue::count(2)),
             average: Some(2.0),
             minimum: Some(culprit_model::runtime_measurement::MeasurementValue::count(2)),
             maximum: Some(culprit_model::runtime_measurement::MeasurementValue::count(2)),

@@ -241,7 +241,7 @@ fn unresolved_waits_keep_their_original_unit_and_position_too() {
             },
             category: "Lock".into(),
             unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::count(9_007_199_254_740_993),
+            total: Some(MeasurementValue::count(9_007_199_254_740_993)),
             average: None,
             minimum: None,
             maximum: None,

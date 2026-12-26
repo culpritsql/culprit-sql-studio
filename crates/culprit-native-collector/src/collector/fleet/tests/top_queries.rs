@@ -326,7 +326,9 @@ fn totals<'a>(captures: impl IntoIterator<Item = &'a Capture>) -> (u64, u64) {
     let latest = rows.map(|row| (row.record_id.as_deref(), &row.record)).collect::<BTreeMap<_, _>>();
     latest.into_values().fold((0, 0), |(executions, waited), record| match record {
         TelemetryRecord::QueryRuntime(row) => (executions + row.executions.get(), waited),
-        TelemetryRecord::QueryWaits(row) => (executions, waited + row.total.integer().unwrap()),
+        TelemetryRecord::QueryWaits(row) => {
+            (executions, waited + row.total.as_ref().and_then(|total| total.integer()).unwrap())
+        }
         _ => (executions, waited),
     })
 }

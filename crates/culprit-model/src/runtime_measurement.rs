@@ -300,7 +300,9 @@ pub struct WaitMeasurement {
     /// Source-native category identity, independent of a localized label or a particular engine's numeric codes.
     pub category: String,
     pub unit: RuntimeMetricUnit,
-    pub total: MeasurementValue,
+    /// `None` when the source gave a number that can't be right.
+    #[serde(deserialize_with = "required_nullable")]
+    pub total: Option<MeasurementValue>,
     pub average: Option<f64>,
     pub minimum: Option<MeasurementValue>,
     pub maximum: Option<MeasurementValue>,
@@ -321,9 +323,11 @@ impl WaitMeasurement {
         self.key.is_valid()
             && valid_key(&self.category)
             && self.unit.is_time()
-            && self.total.is_valid()
             && self.average.is_none_or(|value| value.is_finite() && value >= 0.0)
-            && [&self.minimum, &self.maximum, &self.last].into_iter().flatten().all(MeasurementValue::is_valid)
+            && [&self.total, &self.minimum, &self.maximum, &self.last]
+                .into_iter()
+                .flatten()
+                .all(MeasurementValue::is_valid)
             && self.standard_deviation.is_none_or(|value| value.is_finite() && value >= 0.0)
             && [&self.category_description, &self.outcome_description]
                 .into_iter()

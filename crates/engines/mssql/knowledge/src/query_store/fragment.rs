@@ -6,8 +6,8 @@ mod parts;
 
 use super::RuntimeMeasurement;
 use crate::row::{
-    NativeRow, count, integer, invalid_data as malformed, optional_nonnegative_number as optional_number,
-    required_nonnegative_number as number, text,
+    NativeRow, RowError, count, decode_row, integer, invalid_data as malformed, optional_count,
+    optional_nonnegative_number as optional_number, text,
 };
 use culprit_model::{
     NativeIdentity, Result,
@@ -58,7 +58,17 @@ impl QueryStoreFragment {
     }
 }
 
+/// Without a number that can't be right, the rest of the row stays. The count then says itself what it lacks, because the
+/// statistic is there without a value.
 pub fn decode(row: &NativeRow, stream: TelemetryStream, references: StatementReferences) -> Result<QueryStoreFragment> {
+    decode_row(row, |row| decode_all(row, stream, references.clone())).map(|(fragment, _)| fragment)
+}
+
+fn decode_all(
+    row: &NativeRow,
+    stream: TelemetryStream,
+    references: StatementReferences,
+) -> Result<QueryStoreFragment, RowError> {
     let outcome: u8 = integer(row, "execution_type")?.try_into().map_err(|_| malformed())?;
     let plan = integer(row, "plan_id")?.to_string();
     let mut native =
@@ -80,22 +90,16 @@ pub fn decode(row: &NativeRow, stream: TelemetryStream, references: StatementRef
             key,
             category: u8::try_from(integer(row, "wait_category")?).map_err(|_| malformed())?.to_string(),
             unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::Integer(
-                crate::row::optional_count(row, "total_query_wait_time_ms")?.ok_or_else(malformed)?,
-            ),
-            average: Some(number(row, "avg_query_wait_time_ms")?),
-            minimum: Some(MeasurementValue::Integer(
-                crate::row::optional_count(row, "min_query_wait_time_ms")?.ok_or_else(malformed)?,
-            )),
-            maximum: Some(MeasurementValue::Integer(
-                crate::row::optional_count(row, "max_query_wait_time_ms")?.ok_or_else(malformed)?,
-            )),
-            last: crate::row::optional_count(row, "last_query_wait_time_ms")?.map(MeasurementValue::Integer),
+            total: optional_count(row, "total_query_wait_time_ms")?.map(MeasurementValue::Integer),
+            average: optional_number(row, "avg_query_wait_time_ms")?,
+            minimum: optional_count(row, "min_query_wait_time_ms")?.map(MeasurementValue::Integer),
+            maximum: optional_count(row, "max_query_wait_time_ms")?.map(MeasurementValue::Integer),
+            last: optional_count(row, "last_query_wait_time_ms")?.map(MeasurementValue::Integer),
             standard_deviation: optional_number(row, "stdev_query_wait_time_ms")?,
             category_description: wait_description(row, "wait_category_desc")?,
             outcome_description: wait_description(row, "execution_type_desc")?,
         }),
-        _ => return Err(malformed()),
+        _ => return Err(malformed().into()),
     })
 }
 

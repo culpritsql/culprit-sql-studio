@@ -152,7 +152,7 @@ fn query_evidence_for(engine: culprit_model::EngineId) -> (CollectionDescription
         },
         category: "native-page-io".into(),
         unit: RuntimeMetricUnit::Microseconds,
-        total: MeasurementValue::count(9_007_199_254_740_993),
+        total: Some(MeasurementValue::count(9_007_199_254_740_993)),
         average: Some(1.25),
         minimum: Some(MeasurementValue::count(0)),
         maximum: None,

@@ -182,7 +182,7 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
         assert_eq!(runtime.key.native.qualifiers["replica_group_id"], ["1", "7"][index]);
         assert_eq!(wait.key.native.qualifiers["replica_group_id"], ["1", "7"][index]);
         assert_eq!(runtime.metric(&RuntimeMetricKey::Duration).unwrap().average, Some([1_000.0, 3_000.0][index]));
-        assert_eq!(wait.total.integer(), Some([7, 90][index]));
+        assert_eq!(wait.total.as_ref().and_then(|total| total.integer()), Some([7, 90][index]));
     }
     assert_eq!(reader.query_count(), 11, "description plus the existing two bounded pressure/page pairs");
     assert_eq!(

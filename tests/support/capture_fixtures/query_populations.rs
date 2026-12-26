@@ -81,7 +81,7 @@ pub fn query_population_evidence() -> (CollectionDescription, Vec<TelemetryRecor
             key: key("same-native-wait-fragment-id"),
             category: category.into(),
             unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::count(wait),
+            total: Some(MeasurementValue::count(wait)),
             average: None,
             minimum: None,
             maximum: None,

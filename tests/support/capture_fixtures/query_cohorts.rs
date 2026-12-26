@@ -205,7 +205,7 @@ fn wait(query: &QueryDefinition, plan: &PlanDefinition, id: &str, total_ms: u64)
         key: key(query, plan, id),
         category: "native-lock".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(total_ms),
+        total: Some(MeasurementValue::count(total_ms)),
         average: None,
         minimum: None,
         maximum: None,

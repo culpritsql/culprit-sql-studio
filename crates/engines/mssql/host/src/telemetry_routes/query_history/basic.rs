@@ -101,7 +101,7 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
             QueryExecutionPopulation::Population(&bindings[index].population)
         );
         assert_eq!(runtime.metric(&RuntimeMetricKey::Duration).unwrap().average, Some([1_000.0, 3_000.0][index]));
-        assert_eq!(wait.total.integer(), Some([7, 90][index]));
+        assert_eq!(wait.total.as_ref().and_then(|total| total.integer()), Some([7, 90][index]));
     }
     assert_eq!(runtime[0].measurement_key().unwrap().references, runtime[1].measurement_key().unwrap().references);
     assert_eq!(source.query_count(), 11, "description plus the existing two bounded pressure/page pairs");
@@ -206,7 +206,7 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
             };
             assert!(matches!(
                 &records[0],
-                TelemetryRecord::QueryWaits(wait) if wait.category == "3" && wait.total.integer() == Some(20)
+                TelemetryRecord::QueryWaits(wait) if wait.category == "3" && wait.total.as_ref().and_then(|total| total.integer()) == Some(20)
             ));
             assert_eq!(source.query_count(), 9, "one pressure read and one bounded retained-history page");
             assert!(source.finish().await.is_err());

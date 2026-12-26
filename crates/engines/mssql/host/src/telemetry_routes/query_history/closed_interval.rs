@@ -72,7 +72,9 @@ fn warehouse<'a>(exports: impl IntoIterator<Item = &'a Export>) -> (u64, u64) {
         .collect();
     latest.into_values().fold((0, 0), |(executions, waited), record| match record {
         TelemetryRecord::QueryRuntime(row) => (executions + row.executions.get(), waited),
-        TelemetryRecord::QueryWaits(row) => (executions, waited + row.total.integer().unwrap()),
+        TelemetryRecord::QueryWaits(row) => {
+            (executions, waited + row.total.as_ref().and_then(|total| total.integer()).unwrap())
+        }
         _ => unreachable!(),
     })
 }

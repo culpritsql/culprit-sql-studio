@@ -159,7 +159,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
                 let QueryStoreFragment::QueryWaits(raw) = culprit_mssql_knowledge::query_store::reads::fixture::record(&row,TelemetryStream::QueryWaits,StatementReferences::default()).unwrap() else {panic!("native wait")};
                 let id = raw.category.parse::<u8>().unwrap();
                 assert_eq!(raw.category,id.to_string(),"raw native category IDs are retained");
-                *raw_totals.entry(id).or_default() += raw.total.integer().unwrap();
+                *raw_totals.entry(id).or_default() += raw.total.unwrap().integer().unwrap();
             }
         }
         assert_eq!(analytical_native_totals,raw_totals);

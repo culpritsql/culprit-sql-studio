@@ -43,7 +43,7 @@ fn wait(category: &str, ms: u64) -> WaitMeasurement {
         },
         category: category.into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(ms),
+        total: Some(MeasurementValue::count(ms)),
         average: None,
         minimum: None,
         maximum: None,
@@ -90,6 +90,7 @@ fn a_wait_that_is_missing_or_cannot_be_counted_leaves_the_whole_unknown() {
     let mut unresolved = wait("lock", 1);
     unresolved.key.references.query = None;
     assert_eq!(with(unresolved), None);
+    assert_eq!(with(WaitMeasurement { total: None, ..wait("lock", 1) }), None);
 }
 
 #[test]

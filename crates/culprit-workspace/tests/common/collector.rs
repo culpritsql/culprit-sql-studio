@@ -108,7 +108,7 @@ pub(crate) fn interval_queries(destination: &str, schema: &str) -> Recovery {
         key: NativeMeasurementKey { cohort: None, native: NativeIdentity::new("wait-1"), references },
         category: "native-io".into(),
         unit: RuntimeMetricUnit::Microseconds,
-        total: MeasurementValue::Real(1.25),
+        total: Some(MeasurementValue::Real(1.25)),
         average: None,
         minimum: None,
         maximum: None,

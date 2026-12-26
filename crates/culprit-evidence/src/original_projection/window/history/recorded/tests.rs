@@ -64,7 +64,7 @@ fn waited(query: &str, ms: u64) -> WaitMeasurement {
         key: key(Some(query), None),
         category: "lock".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::count(ms),
+        total: Some(MeasurementValue::count(ms)),
         average: None,
         minimum: None,
         maximum: None,
@@ -110,7 +110,7 @@ impl Hour {
         };
         let rows = self.runtime.iter().map(Measurement::Runtime).chain(self.waits.iter().map(Measurement::Wait));
         recorded(whole(), rows, resolve, MeasurementRules::default(), |rows| {
-            let ms = rows.iter().filter_map(|row| row.total.exact_real()).sum();
+            let ms = rows.iter().filter_map(|row| row.total.as_ref()?.exact_real()).sum();
             Some(RecordedWaits { known_ms: [(WaitClass::Lock, ms)].into(), unassigned_ms: 0.0 })
         })
         .unwrap()

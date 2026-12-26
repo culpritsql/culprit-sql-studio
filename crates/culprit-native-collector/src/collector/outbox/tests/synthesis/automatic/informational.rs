@@ -75,7 +75,7 @@ async fn manual_capture_wide_synthesis_preserves_unidentified_native_rows_and_re
                         assert_eq!(runtime.executions, culprit_model::Counter::new(9_007_199_254_740_993))
                     }
                     TelemetryRecord::QueryWaits(wait) => {
-                        assert_eq!(wait.total, MeasurementValue::count(9_007_199_254_740_993))
+                        assert_eq!(wait.total, Some(MeasurementValue::count(9_007_199_254_740_993)))
                     }
                     _ => (),
                 }

@@ -770,7 +770,7 @@ async fn with_wait_total(hour: u32, total: MeasurementValue) -> EvidenceCapture 
     let mut totals = [total, MeasurementValue::count(0)].into_iter();
     for row in &mut rows {
         if let TelemetryRecord::QueryWaits(wait) = row {
-            wait.total = totals.next().unwrap();
+            wait.total = totals.next();
         }
     }
     assert_eq!(totals.next(), None);

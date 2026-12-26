@@ -1,11 +1,13 @@
 //! An hour whose waits can't be read or added up keeps its runtime rows, and says at its end that the waits are missing.
 use super::fixture::{authority, native_platform, options, pressure};
 use super::{HistoryRead, HistorySelection};
-use crate::query_store::history::HistoryPage;
+use crate::query_store::fragment::QueryStoreFragment;
+use crate::query_store::history::{HistoryPage, HistoryRow};
 use crate::query_store::reads::{fixture::runtime_row, replicas};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
+use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetricKey};
 use culprit_protocol::TelemetryStream::{self, QueryRuntime, QueryWaits};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, IntervalRecording, PartlyRecorded, wait_semantics::WaitCaptureState,
@@ -118,6 +120,41 @@ async fn runtime_rows_that_make_no_whole_count_end_the_read() {
     error(QueryRuntime, 10, vec![ran(i64::MAX); 3]).await;
     let unknown_plan = vec![waited(5, 5)];
     assert_eq!(error(QueryWaits, 10, unknown_plan).await, CollectionStop::SourceChanged);
+}
+
+#[tokio::test]
+async fn a_number_that_can_not_be_right_is_missing_in_its_row_and_nothing_else_of_the_hour_is() {
+    let wrong_time = [("avg_duration", Val::Float(-1.0)), ("plan_id", Val::Int(4)), ("execution_type", Val::Int(4))];
+    let wrong_wait = [("total_query_wait_time_ms", Val::Int(-1)), ("wait_category", Val::Int(4))];
+    let mut answers = page(vec![ran(1), replace(&ran(2), &wrong_time)]);
+    answers.extend(page(vec![waited(4, 5), replace(&waited(4, 5), &wrong_wait)]));
+    let mut read = described(options(5, true), 10, answers).await;
+    let HistoryPage::Page { records, .. } = read.read_page(QueryRuntime, None).await.unwrap() else { panic!() };
+    let average = |row: &HistoryRow, key: RuntimeMetricKey| {
+        let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryRuntime(row), .. } = row else { panic!() };
+        (row.executions.get(), row.metric(&key).unwrap().average)
+    };
+    let [whole, lacking] = records.as_slice() else { panic!("{} rows", records.len()) };
+    assert_eq!(average(whole, RuntimeMetricKey::Duration), (1, Some(3_000.0)));
+    assert_eq!(average(lacking, RuntimeMetricKey::Duration), (2, None));
+    assert_eq!(average(lacking, RuntimeMetricKey::CpuTime), (2, Some(1_500.0)));
+    let HistoryPage::Page { records, .. } = read.read_page(QueryWaits, None).await.unwrap() else { panic!() };
+    let totals = records.iter().map(|row| {
+        let HistoryRow::Fragment { measurement: QueryStoreFragment::QueryWaits(row), .. } = row else { panic!() };
+        (row.total.clone(), row.average)
+    });
+    assert!(totals.eq([(Some(MeasurementValue::count(5)), Some(1.0)), (None, Some(1.0))]));
+}
+
+/// Without them, nobody knows what the other numbers of the row are about.
+#[tokio::test]
+async fn a_row_without_its_plan_its_outcome_or_its_runs_ends_the_read() {
+    for column in ["plan_id", "execution_type", "count_executions"] {
+        let row = replace(&ran(1), &[(column, Val::Int(-1))]);
+        let mut read = described(options(5, true), 10, page(vec![ran(1), row])).await;
+        let error = read.read_page(QueryRuntime, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{column}");
+    }
 }
 
 #[tokio::test]

@@ -72,7 +72,7 @@ impl<'a> WaitProjection<'a> {
                 WaitDisposition::Unknown => &mut unassigned,
                 WaitDisposition::Analyze(class) => known.entry(class).or_default(),
             };
-            (total.add(&row.total, row.unit) && row.key.references.is_resolved()).then_some(())?;
+            (total.add(row.total.as_ref()?, row.unit) && row.key.references.is_resolved()).then_some(())?;
         }
         Some(RecordedWaits {
             known_ms: known.into_iter().map(|(class, total)| (class, total.observed_ms())).collect(),
@@ -105,7 +105,7 @@ impl<'a> WaitProjection<'a> {
                 }
             };
             let total = totals.entry(class).or_default();
-            if !total.add(&row.total, row.unit) {
+            if !row.total.as_ref().is_some_and(|waited| total.add(waited, row.unit)) {
                 complete = false;
                 limitations.push(CollectedAnalysisLimitation::new(
                     export.record_id.clone(),
