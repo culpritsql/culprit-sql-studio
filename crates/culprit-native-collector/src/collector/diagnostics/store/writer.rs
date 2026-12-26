@@ -15,7 +15,8 @@ use culprit_protocol::{
     diagnostic_revision::RevisionEvidence,
 };
 mod originals;
-use crate::collector::diagnostics::with_less;
+use crate::collector::{diagnostics::with_less, ledger};
+use culprit_checks::blocking::ended_runs;
 use culprit_core::collector_diagnostics::Diagnosis;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef};
 use originals::CommitOriginals;
@@ -258,6 +259,9 @@ impl Files {
             }),
         };
         let encoded_update = encode(update)?;
+        let before = input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.as_ref());
+        let ended: Vec<_> = update.checkpoint.watch.iter().flat_map(|after| ended_runs(before, after)).collect();
+        let (database, limits) = (input.source.target.telemetry_id()?, self.journal.limits().clone());
         let reservation = self.reserve_local_bound(&input.connection, &request, binding.as_ref(), |tx, identity| {
             stored::enroll_step(
                 tx,
@@ -271,7 +275,8 @@ impl Files {
                     encoded_update: &encoded_update,
                     replay_digest: &replay_digest,
                 },
-            )
+            )?;
+            ledger::save_runs(tx, &database, ended.into_iter(), &limits)
         })?;
         let identity = reservation.entry.identity.clone();
         let mut files = crate::collector::record_verification::create_bound(

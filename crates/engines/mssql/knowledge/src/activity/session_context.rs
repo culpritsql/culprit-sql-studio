@@ -3,7 +3,7 @@ use culprit_model::{
     ActivityKey,
     identity::{SessionLifecycle, valid_activity_label as identifier},
 };
-use culprit_protocol::activity::{ActivitySessionContext, NativeSessionDetails};
+use culprit_protocol::activity::{ActivitySessionContext, NativeSessionDetails, RunKey, RunningRequest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -242,6 +242,11 @@ impl NativeSessionDetails for MssqlSessionContext {
     /// The handle that the poll recorded stands for the same batch or procedure as long as its plan is cached.
     fn remembers_ended_work(&self) -> bool {
         true
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        let level = self.request.as_ref().and_then(|running| running.nest_level.as_deref()?.parse().ok());
+        level.and_then(|level| run_key(level, request)).into_iter().collect()
     }
 }
 

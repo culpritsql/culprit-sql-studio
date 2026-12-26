@@ -2152,7 +2152,7 @@ goes on below its limit.
 |---|---|
 | A wait for a lock, a page, storage, query memory, compiling, a worker or the log rate | One session has waited for a second, or two complete polls in a row see at least five sessions wait for the same thing. Where the server doesn't measure the wait, two polls have to see the same request in it |
 | A client that doesn't read its result | A second |
-| A request that runs for long | The value of the activity policy. Without one 5 minutes, and never for a backup, an index build or other maintenance alone |
+| A request that runs for long | The value of the activity policy. Without one twice the [longest earlier run](#how-long-the-same-work-took-before), or 5 minutes if none is known. Never a backup, an index build or other maintenance alone |
 | A deadlock, damaged data, a crash, no memory, no space, a replica that stopped | Each one |
 | Aborted or failed runs of a query (SQL Server's Query Store, ClickHouse) | 5 in the window that was read, and 1 % of its runs |
 | An error in a server's log that says nothing alone, such as a client that gave up | 5 of the same error of the same statement in one read |
@@ -2167,6 +2167,25 @@ statement ran. The numbers are in `culprit_check_kit::incident_limit`. Each engi
 applies or why it counts even once.
 
 A wait that starts and ends between samples can leave both activity captures quiet.
+
+### How long the same work took before
+
+A request that has run for a minute is compared with earlier runs of the same work in the last 11 days. Twice the longest
+of them is too long, and never less than a minute. As long as fewer than three hours with a run are known, they only raise
+the limit of 5 minutes. A run far above all others can be a problem, so it isn't normal until another hour has one that
+took about as long. So a job that takes a minute each hour and 40 minutes each night opens an incident in the first two
+nights at most. The incident says what it was compared with, or that no earlier run is known.
+
+Culprit asks its own records only, and once for each request. What they know depends on what the server measures:
+
+- PostgreSQL, YugabyteDB, MySQL and MariaDB measure one statement. Culprit recognizes it by its query ID or digest.
+- SQL Server measures the whole request. If that is one statement, Query Store has its longest run by the same hash. If it's
+  a procedure that the client called, or a batch of several statements, only the polls know how long it takes: at least as
+  long as they saw it run. A procedure that was dropped and created again is a new one.
+- ClickHouse's requests aren't recognized yet, so 5 minutes apply.
+
+A run that spent more than half of its time waiting for a lock doesn't become normal, and neither does a request that
+pauses between its rounds. A job that runs less often than every 11 days counts as unknown each time.
 
 Run `python3 -B dev/smoke-providers.py postgres-short-blocker` to replay this case on disposable PostgreSQL.
 The fixture holds a native lock for 20 seconds, samples once at 10 seconds, and uses the focused reader to

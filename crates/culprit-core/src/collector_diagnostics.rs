@@ -2,6 +2,7 @@
 
 use crate::telemetry::diagnostic_custody::{DiagnosticRoute, diagnostic_route};
 use crate::telemetry::*;
+use culprit_checks::blocking::RunLimits;
 use culprit_model::{
     Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -9,7 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{
-    DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest, collector_fleet::ActivityPolicy,
+    DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, activity::RunKey, capture_digest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,7 +47,17 @@ pub struct DiagnosticAnalysisInput<'a> {
 }
 
 impl DiagnosticAnalysisInput<'_> {
-    fn step_id(&self, policy: &ActivityPolicy, route: &DiagnosticRoute<'_>) -> Result<String> {
+    /// The work of this poll whose earlier runs [`Self::analyze`] needs to know. Empty for any other capture.
+    pub fn runs_to_look_up(&self) -> Result<BTreeSet<RunKey>> {
+        if !matches!(diagnostic_route(self.source, self.investigation)?, Some(DiagnosticRoute::Activity)) {
+            return Ok(BTreeSet::new());
+        }
+        let rows = DiagnosticActivityRow::from_originals(self.rows)?;
+        let before = self.checkpoint.and_then(|checkpoint| checkpoint.watch.as_ref());
+        Ok(culprit_checks::blocking::runs_to_look_up(rows.iter().map(|row| row.observation), before))
+    }
+
+    fn step_id(&self, limits: RunLimits<'_>, route: &DiagnosticRoute<'_>) -> Result<String> {
         if let DiagnosticRoute::Focused(analysis, _) = route
             && let Some(RetainedRoute::PairedActivity(activity)) = analysis.retained_route()
         {
@@ -65,22 +76,24 @@ impl DiagnosticAnalysisInput<'_> {
             self.checkpoint,
             self.original_history,
             self.historical_episodes,
-            matches!(route, DiagnosticRoute::Activity).then_some(policy),
+            matches!(route, DiagnosticRoute::Activity)
+                .then(|| (limits.policy, limits.known().map(|known| known.iter().collect::<Vec<_>>()))),
         ))
     }
 
-    pub fn analyze(self, policy: &ActivityPolicy, analyzed_at: &str) -> Result<Diagnosis> {
+    pub fn analyze<'l>(self, limits: impl Into<RunLimits<'l>>, analyzed_at: &str) -> Result<Diagnosis> {
+        let limits = limits.into();
         if self.controller_version != DIAGNOSTIC_CONTROLLER_VERSION {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let route = diagnostic_route(self.source, self.investigation)?
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        let step_id = self.step_id(policy, &route)?;
+        let step_id = self.step_id(limits, &route)?;
         let mut history_missing = false;
         let update = match route {
             DiagnosticRoute::Activity => {
                 let rows = DiagnosticActivityRow::from_originals(self.rows)?;
-                observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, policy, analyzed_at)?
+                observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, limits, analyzed_at)?
                     .into_commit()
             }
             DiagnosticRoute::Focused(analysis, intent) => analysis.interpret(

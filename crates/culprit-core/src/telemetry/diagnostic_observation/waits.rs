@@ -3,10 +3,12 @@ use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpi
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
     Candidate, OpenCase, SharedWait, WaitCase, Waiting, Waits, asks_again, is_same_trouble, may_ask_again, seen_again,
-    shared_waits, worth_opening,
+    shared_waits, too_long_again, worth_opening,
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, NativeRecordIdentity, blocking::PollWatch, diagnostic_revision::Recurrence,
+    DiagnosticAnalysisStatus, NativeRecordIdentity,
+    blocking::{LongRequest, PollWatch},
+    diagnostic_revision::Recurrence,
 };
 use std::collections::BTreeSet;
 
@@ -72,10 +74,14 @@ pub(super) fn points_worth_a_case<T>(
 }
 
 impl DiagnosticEpisode {
-    /// One more poll saw somebody wait for the resource of this case.
-    pub(super) fn count_sample(&mut self, waiting: usize, watch: &PollWatch) {
+    /// One more poll saw somebody wait for the resource of this case, or a request that this case is about take too long.
+    pub(super) fn count_sample(&mut self, seen: &[&ActivityObservation], long: &[LongRequest], watch: &PollWatch) {
+        if self.signal.is_only_slow() {
+            self.recurrence = Some(Recurrence::Runs(too_long_again(self.long_runs(), seen, long, watch)));
+            return;
+        }
         let Some(resource) = self.signal.contended_resource() else { return };
-        let waiters = u32::try_from(waiting).unwrap_or(u32::MAX);
+        let waiters = u32::try_from(seen.len()).unwrap_or(u32::MAX);
         let case = seen_again(self.seen_waits(), resource, waiters, watch);
         if asks_again(&case, self.report.is_some(), self.issue.as_ref()) {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);

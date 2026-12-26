@@ -47,10 +47,11 @@ impl ActivityPolicy {
         Ok(())
     }
 
-    /// From when on the duration of a request is worth an incident. `None` if it never is: a backup or an index build
-    /// takes as long as the data is large. If it blocks somebody, that opens the incident.
-    pub fn running_limit_ms(&self, is_maintenance: bool) -> Option<u32> {
-        self.running_after_ms.or((!is_maintenance).then_some(UNKNOWN_RUN_MS))
+    /// From when on the duration of a request is worth an incident. `known_limit_ms` comes from its earlier runs. `None` if
+    /// it never is: a backup or an index build takes as long as the data is large. If it blocks somebody, that opens the
+    /// incident.
+    pub fn running_limit_ms(&self, is_maintenance: bool, known_limit_ms: Option<u32>) -> Option<u32> {
+        self.running_after_ms.or((!is_maintenance).then_some(known_limit_ms.unwrap_or(UNKNOWN_RUN_MS)))
     }
 }
 

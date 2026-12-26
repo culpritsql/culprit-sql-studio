@@ -2,6 +2,7 @@
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 mod heavy_statements;
 pub(crate) use heavy_statements::follow_hour;
+mod long_runs;
 mod original_history;
 mod planning;
 pub(crate) use planning::continuation_due;
@@ -26,16 +27,18 @@ use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::EvidenceRead;
 use crate::collector::outbox::Outbox;
 use crate::collector::outbox::{PassedOver, SelectedInput, is_missing};
+use culprit_checks::blocking::RunLimits;
 use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
-    DiagnosticOriginalEvidence, DiagnosticReport, DiagnosticRevision, DiagnosticSourceKind, ExportedRecord,
-    FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecordedExecutionFocus,
-    ScheduledCollection, SourceObservation, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState,
-    TelemetryRecord, diagnostic_original_source_kind, plan_page_task_holder_focus,
+    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision, DiagnosticSourceKind,
+    ExportedRecord, FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor, RecipeSelector,
+    RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
+    plan_page_task_holder_focus,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
@@ -441,7 +444,10 @@ async fn analyze_known(
     let analyzed = match native_follow_up(outbox, input, policies, recovery, cancellation).await? {
         FollowUp::WaitingForParent => return Ok(None),
         FollowUp::Analyzed(analyzed) => *analyzed,
-        FollowUp::Standard => analyze(input, &policies.for_input(input)?, &now(), None),
+        FollowUp::Standard => {
+            let known = long_runs::earlier_runs(outbox, input).await?;
+            analyze(input, RunLimits::with_earlier_runs(&policies.for_input(input)?, &known), &now(), None)
+        }
     };
     let assignment = policies.assignment(input)?;
     Ok(Some(analyzed.and_then(|mut diagnosis| {
@@ -761,25 +767,31 @@ pub(crate) async fn read_in_time<T>(read: impl std::future::Future<Output = Resu
     read.map_err(|_| locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.deadline"))?
 }
 
-fn analyze(
+fn analyze<'l>(
     input: &DiagnosticInput,
-    policy: &ActivityPolicy,
+    limits: impl Into<RunLimits<'l>>,
     analyzed_at: &str,
     original_activity: Option<&ActivityFrameEvidence<'_>>,
 ) -> Result<Diagnosis> {
-    let rows = input.original_rows();
+    analysis_of(input, &input.original_rows(), original_activity).analyze(limits, analyzed_at)
+}
+
+fn analysis_of<'a>(
+    input: &'a DiagnosticInput,
+    rows: &'a [DiagnosticOriginalRow<'a>],
+    original_activity: Option<&'a ActivityFrameEvidence<'a>>,
+) -> DiagnosticAnalysisInput<'a> {
     DiagnosticAnalysisInput {
         original_activity,
         source: &input.source,
         parent: &input.parent,
         controller_version: input.controller_version,
         investigation: input.investigation.as_ref(),
-        rows: &rows,
+        rows,
         checkpoint: input.checkpoint.as_ref(),
         original_history: input.original_history.as_ref(),
         historical_episodes: &input.historical_episodes,
         counter_predecessors: &input.counter_predecessors,
         replication_predecessors: &input.replication_predecessors,
     }
-    .analyze(policy, analyzed_at)
 }

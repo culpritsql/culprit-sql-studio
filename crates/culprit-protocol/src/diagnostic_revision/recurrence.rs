@@ -1,6 +1,9 @@
 //! Incidents that come and go. `culprit-checks` decides what is still the same one.
 use super::EpisodeHistory;
-use crate::{DiagnosticLifecycle, DiagnosticRecoveryProof, blocking::WaitRecurrence};
+use crate::{
+    DiagnosticLifecycle, DiagnosticRecoveryProof,
+    blocking::{LongRuns, WaitRecurrence},
+};
 use culprit_model::{UtcInstant, valid_digest, workload::family::StatementId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -22,6 +25,8 @@ pub enum Recurrence {
     Wait(WaitRecurrence),
     /// The work of a statement that was over and started again.
     Statement(StatementRecurrence),
+    /// Requests that took too long.
+    Runs(LongRuns),
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
@@ -65,13 +70,14 @@ impl Recurrence {
         match self {
             Self::Wait(seen) => seen.is_valid(),
             Self::Statement(returned) => returned.is_valid(),
+            Self::Runs(runs) => runs.is_valid(),
         }
     }
 
     pub(super) fn statement(&self) -> Option<&StatementRecurrence> {
         match self {
             Self::Statement(returned) => Some(returned),
-            Self::Wait(_) => None,
+            Self::Wait(_) | Self::Runs(_) => None,
         }
     }
 }
@@ -119,7 +125,15 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
     pub fn seen_waits(&self) -> Option<&WaitRecurrence> {
         match self.recurrence.as_ref()? {
             Recurrence::Wait(seen) => Some(seen),
-            Recurrence::Statement(_) => None,
+            Recurrence::Statement(_) | Recurrence::Runs(_) => None,
+        }
+    }
+
+    /// The requests that this is about, if they only took too long.
+    pub fn long_runs(&self) -> Option<&LongRuns> {
+        match self.recurrence.as_ref()? {
+            Recurrence::Runs(runs) => Some(runs),
+            Recurrence::Wait(_) | Recurrence::Statement(_) => None,
         }
     }
 

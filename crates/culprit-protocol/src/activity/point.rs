@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
-    ActivityWaitClass, ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork, WorkName,
+    ActivityWaitClass, ActivityWaitOwner, PreviousRequest, RequestCode, RequestWork, RunKey, RunningRequest, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -45,6 +45,9 @@ pub trait ActivitySession {
     fn history_name(&self) -> Option<NativeIdentity>;
     /// Whether the server can still say what a statement was after the request that ran it is over.
     fn remembers_ended_work(&self) -> bool;
+    /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
+    /// names only a part of what the request runs.
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -166,6 +169,17 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         WorkName::of(self.work(), self.last_request())
     }
 
+    /// What recognizes another run of this request. Empty for a session that runs nothing.
+    pub fn run_keys(&self) -> Vec<RunKey>
+    where
+        Session: ActivitySession,
+    {
+        if self.key.request.is_none() {
+            return vec![];
+        }
+        self.session_context.run_keys(RunningRequest { work: self.work(), query_hash: self.query_hash.as_deref() })
+    }
+
     pub fn work(&self) -> RequestWork<'_> {
         RequestWork::new(self.statement_identity.as_ref(), self.code.as_ref().map(|code| &code.identity))
     }
@@ -282,6 +296,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             waiting_on_lock: self.waiting_on_lock,
             wait_elapsed_ms: self.wait.as_ref().and_then(|wait| wait.elapsed_ms),
             is_maintenance: self.is_maintenance(),
+            known_limit_ms: None,
         }
     }
 
@@ -334,6 +349,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
 
     fn remembers_ended_work(&self) -> bool {
         self.as_deref().is_some_and(S::remembers_ended_work)
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        self.as_deref().map(|session| session.run_keys(request)).unwrap_or_default()
     }
 }
 
@@ -439,6 +458,9 @@ mod tests {
         fn remembers_ended_work(&self) -> bool {
             false
         }
+        fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+            vec![]
+        }
     }
 
     struct StrictNative(bool);
@@ -462,6 +484,9 @@ mod tests {
         fn remembers_ended_work(&self) -> bool {
             false
         }
+        fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+            vec![]
+        }
         fn plan_id(&self) -> Option<&str> {
             None
         }
@@ -484,6 +509,9 @@ mod tests {
         }
         fn remembers_ended_work(&self) -> bool {
             false
+        }
+        fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+            vec![]
         }
         fn plan_id(&self) -> Option<&str> {
             None

@@ -13,12 +13,14 @@ use crate::Session;
 use crate::activity::{ActivityWaitOwner, LockWait};
 
 mod earlier_texts;
+mod long_runs;
 pub mod output;
 pub mod queue;
 mod recurring;
 mod seen;
 mod waits;
 pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
+pub use long_runs::{LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, UsualRun};
 pub use recurring::{
     EndedCase, MAX_ENDED_CASES, MAX_PAUSING_REQUESTS, MAX_SHORT_WAITS, PausingRequest, PollWatch, ShortWaits,
     UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,

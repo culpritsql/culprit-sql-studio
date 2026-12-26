@@ -407,6 +407,7 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         let recurrence_follows = match (&self.recurrence, &next.recurrence) {
             _ if came_back => self.came_back_as(next),
             (Some(Recurrence::Wait(before)), Some(Recurrence::Wait(after))) => before.may_become(after, seen_again),
+            (Some(Recurrence::Runs(before)), Some(Recurrence::Runs(after))) => before.may_become(after, seen_again),
             (before, after) => before == after,
         };
         if !recurrence_follows {

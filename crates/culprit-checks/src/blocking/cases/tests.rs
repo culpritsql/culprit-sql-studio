@@ -184,7 +184,10 @@ fn whoever_only_waited_is_covered_and_whoever_ran_for_long_is_not() {
     ];
     let index = index(&rows);
     let waits = Waits::for_locks(&index, true);
-    let covered = |condition, at: usize| waits.cover(condition, &rows[at], &ActivityPolicy::default());
+    let covered = |condition, at: usize| {
+        let limit = ActivityPolicy::default().running_limit_ms(rows[at].is_maintenance(), None);
+        waits.cover(condition, &rows[at], limit)
+    };
     use ActivityCondition::{Blocked, IdleBlocker, LongRunning};
     assert!(covered(Blocked, 0) && !covered(Blocked, 3), "only a lock wait has a case of its group");
     assert!(covered(LongRunning, 0) && !covered(LongRunning, 1) && !covered(LongRunning, 3));

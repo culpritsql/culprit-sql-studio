@@ -15,7 +15,7 @@ use culprit_protocol::{
     activity::{
         ActivityBlockingFocusResult, ActivityCounters, ActivityFocusSource, ActivityFrameEvidence, ActivityFrameRow,
         ActivityFrameSource, ActivityLock, ActivitySessionContext, ActivityWait, LockWait, NativeSessionDetails,
-        OriginalActivity, RequestPoint, RequestSession,
+        OriginalActivity, RequestPoint, RequestSession, RunKey, RunningRequest,
     },
     batch_id,
     captured_snapshot::{CapturedSource, CapturedStreamRows},
@@ -53,6 +53,9 @@ impl NativeSessionDetails for Session {
     }
     fn plan_id(&self) -> Option<&str> {
         None
+    }
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+        vec![]
     }
 }
 

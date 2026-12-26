@@ -31,12 +31,16 @@ pub fn mssql_text_identity(handle: &str, database: u32) -> Option<CodeIdentity> 
     code(handle, database).map(CodeIdentity::new)
 }
 
+/// While a call begins, SQL Server gives a handle that begins with 00 or 01, and soon another one.
+pub(super) fn begins(handle: &str) -> bool {
+    handle.starts_with("00") || handle.starts_with("01")
+}
+
 /// SQL Server names the text of a request without a statement in it while it compiles a batch for the first time, and
 /// after the last statement of a procedure. While a call begins, it gives a handle that begins with 00 or 01, and soon
 /// another one. So such a handle can't recognize the request again.
 pub fn mssql_request_code_identity(handle: &str, database: u32) -> Option<CodeIdentity> {
-    let begins = handle.starts_with("00") || handle.starts_with("01");
-    code(handle, database).filter(|_| !begins).map(CodeIdentity::new)
+    code(handle, database).filter(|_| !begins(handle)).map(CodeIdentity::new)
 }
 
 /// The bytes of a handle say what it stands for. Microsoft doesn't document them. On SQL Server 2022 they agreed with
@@ -94,7 +98,7 @@ pub fn mssql_module_of_handle(handle: &str) -> Option<(u32, u32)> {
     (database > 0 && (1..=i32::MAX as u32).contains(&object)).then_some((database, object))
 }
 
-fn module(handle: &str) -> Option<NativeIdentity> {
+pub(super) fn module(handle: &str) -> Option<NativeIdentity> {
     let (database, object) = mssql_module_of_handle(handle)?;
     let object = NativeIdentity::new(object.to_string()).qualified("native_object", "sys.objects.object_id");
     Some(object.qualified("database_id", database.to_string()))

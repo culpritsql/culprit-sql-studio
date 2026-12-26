@@ -8,7 +8,7 @@ const MAX_MODULE_NAME_BYTES: usize = 1024;
 
 /// The server's handle of a batch or a procedure. It is no statement: counters, plans and Query Store are kept for each
 /// statement, so this has a type of its own, and nothing there can be looked up with it.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(transparent)]
 pub struct CodeIdentity(NativeIdentity);

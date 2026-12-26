@@ -11,6 +11,7 @@ use culprit_protocol::{
     CollectionStop,
     activity::{
         ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait, ActivityWaitClass,
+        RunKey, RunningRequest,
     },
 };
 
@@ -38,6 +39,12 @@ impl BackendSample {
     /// The server doesn't name the plan of a statement that still runs.
     pub fn plan_id(&self) -> Option<&str> {
         None
+    }
+
+    /// The server measures the statement that the client sent. A text with several of them is measured as a whole and has
+    /// the ID of the one that runs, which is rare.
+    pub fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        RunKey::of_statement(request.query_hash).into_iter().collect()
     }
 
     pub fn fits_engine(engine: &culprit_model::EngineId) -> bool {
@@ -167,6 +174,10 @@ impl ActivitySession for BackendSample {
     /// The question about a wait reads only the sessions that are still there.
     fn remembers_ended_work(&self) -> bool {
         false
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        Self::run_keys(self, request)
     }
 }
 

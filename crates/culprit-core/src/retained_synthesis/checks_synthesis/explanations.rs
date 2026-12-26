@@ -234,6 +234,7 @@ impl<'a> IncidentExplanations<'a> {
         let how_often = match &episode.recurrence {
             Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),
             Some(Recurrence::Statement(returned)) => culprit_checks::work_share::incident::came_back(returned),
+            Some(Recurrence::Runs(runs)) => culprit_checks::blocking::how_long(runs),
             None => Vec::new(),
         };
         for sentence in how_often.into_iter().chain(episode.normal_by_now()) {

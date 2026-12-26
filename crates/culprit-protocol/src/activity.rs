@@ -56,6 +56,8 @@ mod frame;
 pub use frame::{ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource};
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
+mod run;
+pub use run::{RunKey, RunningRequest};
 pub mod selection;
 mod session;
 mod session_progress;

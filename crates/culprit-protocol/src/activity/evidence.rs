@@ -1,7 +1,7 @@
 //! Bounded selection of persistent activity issues and their blocker context over a validated frame.
 use super::{
     ActivityCondition, ActivityFrameEvidence, ActivityFrameSource, ActivityIndex, ActivityLock, BlockingObservation,
-    RequestPoint, RequestSession, all_observed,
+    RequestPoint, RequestSession, all_observed, selection::ActivityTiming,
 };
 use crate::collector_fleet::ActivityPolicy;
 use culprit_model::{ActivityKey, EngineId, NativeActivityIdentity, Result};
@@ -104,22 +104,25 @@ where
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn select_for_engine(rows: &[RequestPoint<N, L>], policy: &ActivityPolicy, engine: &EngineId) -> Result<Self> {
         let index = ActivityIndex::with_authority(rows, |row| Self::has_authority_for_engine(row, engine))?;
-        Self::select_index(&index, policy, false)
+        Self::select_index(&index, policy, false, |_| None)
     }
 
     pub fn select_frame<Source: ActivityFrameSource<RequestPoint<N, L>>>(
         frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
         policy: &ActivityPolicy,
+        known_limit_ms: impl Fn(&RequestPoint<N, L>) -> Option<u32>,
     ) -> Result<Self> {
-        Self::select_index(frame.index(), policy, frame.source().has_qualified_instance_activity())
+        Self::select_index(frame.index(), policy, frame.source().has_qualified_instance_activity(), known_limit_ms)
     }
 
     fn select_index(
         index: &ActivityIndex<'_, RequestPoint<N, L>>,
         policy: &ActivityPolicy,
         instance_member: bool,
+        known_limit_ms: impl Fn(&RequestPoint<N, L>) -> Option<u32>,
     ) -> Result<Self> {
-        let selection = index.select_activity(policy, instance_member, RequestPoint::timing)?;
+        let timing = |row: &RequestPoint<N, L>| ActivityTiming { known_limit_ms: known_limit_ms(row), ..row.timing() };
+        let selection = index.select_activity(policy, instance_member, timing)?;
         let observations = selection.keys.iter().map(|key| (*index.by_key()[key]).clone()).collect();
         Ok(Self {
             observations,

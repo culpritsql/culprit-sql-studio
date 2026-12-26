@@ -1,0 +1,263 @@
+use super::*;
+use crate::{
+    blocking::{
+        made_up_engine::{Point, in_transaction, request, waits_on},
+        watch_pauses, watched,
+    },
+    ledger::{HoursBefore, Ledger, LedgerPages, began_in, scope_of_polls, usual_run, with_run},
+};
+use culprit_model::{
+    Result,
+    ledger::{DayPage, HourPage, UtcHour},
+};
+use culprit_protocol::activity::ActivityWaitClass;
+
+const MINUTE: u64 = 60_000;
+const DATABASE: &str = "shop";
+
+/// A request with this statement, that began `ran` minutes ago.
+fn runs(id: &str, hash: &str, ran: u64) -> Point {
+    let mut row = in_transaction(request(id), "one");
+    row.elapsed_ms = Some(Counter::new(ran * MINUTE));
+    row.query_hash = Some(hash.into());
+    row
+}
+
+fn waits_for_a_lock(mut row: Point, minutes: u64) -> Point {
+    waits_on(&mut row, vec![]);
+    row.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(minutes * MINUTE));
+    row
+}
+
+fn pauses(mut row: Point) -> Point {
+    waits_on(&mut row, vec![]);
+    row.waiting_on_lock = Some(false);
+    row.wait.as_mut().unwrap().class = Some(ActivityWaitClass::OwnPause);
+    row
+}
+
+fn statement(hash: &str) -> RunKey {
+    RunKey::Statement { hash: hash.into() }
+}
+
+fn usual(minutes: u64) -> UsualRun {
+    let longest_ms = Counter::new(minutes * MINUTE);
+    UsualRun { longest_ms, extent: WorkExtent::Exact, limit_ms: 2 * longest_ms.get() as u32 }
+}
+
+#[derive(Default)]
+struct Pages(Vec<HourPage>);
+
+impl LedgerPages for Pages {
+    fn hours(&self, scope: &str, hours: HoursBefore) -> Result<Vec<HourPage>> {
+        let wanted: BTreeSet<_> = hours.iter().collect();
+        Ok(self.0.iter().filter(|page| page.scope == scope && wanted.contains(&page.hour)).cloned().collect())
+    }
+
+    fn days(&self, _: &str, _: crate::ledger::DaysBefore) -> Result<Vec<DayPage>> {
+        Ok(vec![])
+    }
+}
+
+impl Pages {
+    fn save(&mut self, run: &LongRequest) {
+        let at = self.0.iter().position(|page| page.hour == began_in(run));
+        let page = at.map(|at| self.0.remove(at));
+        self.0.extend(with_run(page.clone(), &scope_of_polls(DATABASE), run).unwrap().or(page));
+    }
+
+    fn known(&self, wanted: BTreeSet<RunKey>, at: &UtcInstant) -> BTreeMap<RunKey, UsualRun> {
+        let window = HoursBefore { before: UtcHour(UtcHour::containing(at).0 + 1), hours: 11 * 24 };
+        let ledger = [Ledger::open(self, &scope_of_polls(DATABASE), window).unwrap()];
+        wanted.into_iter().filter_map(|key| Some((key.clone(), usual_run(&ledger, &key)?))).collect()
+    }
+}
+
+/// Polls of one server, one after the other, with a ledger that has the runs that ended.
+#[derive(Default)]
+struct Polls {
+    last: Option<PollWatch>,
+    pages: Pages,
+}
+
+impl Polls {
+    /// The requests that this poll finds too long.
+    fn take(&mut self, minute: u64, complete: bool, rows: &[Point]) -> Vec<String> {
+        let (day, hour, minute) = (13 + minute / 1_440, minute / 60 % 24, minute % 60);
+        let at = UtcInstant::parse(&format!("2026-11-{day}T{hour:02}:{minute:02}:00Z")).unwrap();
+        let before = self.last.take();
+        let known = self.pages.known(runs_to_look_up(rows, before.as_ref()), &at);
+        let policy = ActivityPolicy::default();
+        let mut watch = watched(before.as_ref(), &"a".repeat(64), &at, complete);
+        watch_pauses(rows, complete, before.as_ref(), &mut watch);
+        let limits = RunLimits::with_earlier_runs(&policy, &known);
+        let long = long_requests(rows, complete, before.as_ref(), limits, &mut watch);
+        assert!(watch.is_valid());
+        for run in ended_runs(before.as_ref(), &watch) {
+            self.pages.save(run);
+        }
+        let too_long = |row: &&Point| {
+            let limit = running_limit_ms(row, &policy, &long);
+            limit.is_some_and(|limit| row.elapsed_ms.is_some_and(|ran| ran.get() >= u64::from(limit)))
+        };
+        self.last = Some(watch);
+        rows.iter().filter(too_long).map(|row| row.key.session.id.clone()).collect()
+    }
+
+    /// What the ledger says about the statement after one run that took `minutes`, as `rows` show it.
+    fn after(rows: impl Fn(u64) -> Point, minutes: u64) -> Option<u64> {
+        let mut polls = Self::default();
+        for minute in 0..minutes {
+            polls.take(minute, true, &[rows(minute)]);
+        }
+        polls.take(minutes, true, &[]);
+        let at = polls.last.unwrap().at;
+        let known = polls.pages.known([statement("0A")].into(), &at);
+        known.get(&statement("0A")).map(|run| run.longest_ms.get() / MINUTE)
+    }
+}
+
+#[test]
+fn the_ledger_gets_the_longest_time_that_a_poll_saw_of_a_run_that_ended() {
+    assert_eq!(Polls::after(|minute| runs("60", "0A", minute), 8), Some(7));
+}
+
+#[test]
+fn a_run_that_mostly_waited_for_a_lock_says_nothing_about_the_next_one() {
+    let blocked = |from: u64| {
+        move |minute: u64| match minute.checked_sub(from) {
+            Some(waited) => waits_for_a_lock(runs("60", "0A", minute), waited),
+            None => runs("60", "0A", minute),
+        }
+    };
+    assert_eq!(Polls::after(blocked(1), 10), None);
+    assert_eq!(Polls::after(blocked(7), 10), Some(9), "only the end of it");
+}
+
+#[test]
+fn a_request_that_pauses_between_its_rounds_never_says_how_long_its_work_takes() {
+    let job = |minute: u64| match minute % 2 {
+        0 => pauses(runs("60", "0A", minute)),
+        _ => runs("60", "0A", minute),
+    };
+    assert_eq!(Polls::after(job, 10), None);
+}
+
+#[test]
+fn an_incomplete_poll_ends_no_run() {
+    let mut polls = Polls::default();
+    polls.take(1, true, &[runs("60", "0A", 2)]);
+    polls.take(2, false, &[]);
+    assert!(polls.pages.0.is_empty());
+    polls.take(3, true, &[runs("60", "0A", 4)]);
+    assert_eq!(polls.last.as_ref().unwrap().long.len(), 1);
+    polls.take(4, true, &[]);
+    assert_eq!(polls.pages.0.len(), 1);
+}
+
+/// It runs for a minute in each hour, and for 40 minutes in one hour of the night.
+#[test]
+fn a_job_that_is_longer_each_night_opens_incidents_in_at_most_two_nights() {
+    // At two there are only two earlier runs, so the first long one is already taken for a normal one.
+    for (night, with_incident) in [(2, vec![0]), (20, vec![0, 1])] {
+        let mut polls = Polls::default();
+        let mut nights = BTreeSet::new();
+        for hour in 0..8 * 24_u64 {
+            let lasts = if hour % 24 == night { 40 } else { 2 };
+            for minute in 0..lasts {
+                let row = runs(&hour.to_string(), "0A", minute);
+                if !polls.take(hour * 60 + minute, true, &[row]).is_empty() {
+                    nights.insert(hour / 24);
+                }
+            }
+            polls.take(hour * 60 + lasts, true, &[]);
+        }
+        assert_eq!(nights.into_iter().collect::<Vec<_>>(), with_incident, "at {night}");
+        let start = 8 * 24 * 60;
+        let mut is_long = |ran: &u64| !polls.take(start + ran, true, &[runs("99", "0A", *ran)]).is_empty();
+        assert_eq!((1..=90).find(|ran| is_long(ran)), Some(78), "twice the 39 minutes that the polls saw");
+    }
+}
+
+/// What a request runs is looked up when a poll first sees it, and the first answer counts for the whole run.
+#[test]
+fn the_first_look_that_finds_an_earlier_run_decides() {
+    let policy = ActivityPolicy::default();
+    let mut last: Option<PollWatch> = None;
+    let mut look = |minute: u32, hash: &str, known: &[(&str, u64)]| {
+        let rows = [runs("60", hash, u64::from(minute))];
+        let known: BTreeMap<_, _> = known.iter().map(|(hash, minutes)| (statement(hash), usual(*minutes))).collect();
+        let at = UtcInstant::parse(&format!("2026-11-13T00:{minute:02}:00Z")).unwrap();
+        let mut watch = watched(last.as_ref(), &"a".repeat(64), &at, true);
+        let asks = runs_to_look_up(&rows, last.as_ref());
+        let limits = RunLimits::with_earlier_runs(&policy, &known);
+        let long = long_requests(&rows, true, last.as_ref(), limits, &mut watch);
+        let limit = running_limit_ms(&rows[0], &policy, &long).map(|limit| u64::from(limit) / MINUTE);
+        last = Some(watch);
+        (asks.into_iter().collect::<Vec<_>>(), limit)
+    };
+    assert_eq!(look(1, "0A", &[]), (vec![statement("0A")], Some(5)));
+    assert_eq!(look(2, "0A", &[]), (vec![], Some(5)), "it was asked already");
+    assert_eq!(look(3, "0B", &[("0B", 10)]), (vec![statement("0B")], Some(20)));
+    assert_eq!(look(4, "0C", &[("0C", 90)]), (vec![], Some(20)));
+}
+
+#[test]
+fn a_request_that_nobody_can_recognize_has_the_limit_for_unknown_ones() {
+    let mut polls = Polls::default();
+    let row = |ran| runs("60", "00", ran);
+    assert!(polls.take(4, true, &[row(4)]).is_empty());
+    assert_eq!(polls.take(5, true, &[row(5)]), ["60"]);
+    assert!(polls.last.unwrap().long.is_empty());
+}
+
+#[test]
+fn more_long_requests_than_there_is_room_for_leave_out_the_shortest() {
+    let rows: Vec<_> = (0..70).map(|id| runs(&id.to_string(), "0A", 100 - id)).collect();
+    let mut watch = watched(None, &"a".repeat(64), &UtcInstant::parse("2026-11-13T00:00:00Z").unwrap(), true);
+    let long = long_requests(&rows, true, None, (&ActivityPolicy::default()).into(), &mut watch);
+    assert_eq!((long.len(), watch.long.len()), (70, MAX_LONG_REQUESTS));
+    assert_eq!(watch.long[0].longest_ms.get(), 100 * MINUTE);
+}
+
+#[test]
+fn a_case_lists_its_last_runs_and_counts_the_others() {
+    let policy = ActivityPolicy::default();
+    let mut case: Option<LongRuns> = None;
+    for id in 0..40_u32 {
+        let row = runs(&id.to_string(), "0A", 45);
+        let at = UtcInstant::parse(&format!("2026-11-13T00:{id:02}:00Z")).unwrap();
+        let mut watch = watched(None, &"a".repeat(64), &at, true);
+        let known = [(statement("0A"), usual(20))].into();
+        let long = long_requests([&row], true, None, RunLimits::with_earlier_runs(&policy, &known), &mut watch);
+        let next = too_long_again(case.as_ref(), &[&row], &long, &watch);
+        assert!(next.is_valid());
+        assert!(case.as_ref().is_none_or(|before| before.may_become(&next, true) && !before.may_become(&next, false)));
+        case = Some(next);
+    }
+    let case = case.unwrap();
+    assert_eq!((case.runs.len(), case.left_out, case.count()), (MAX_LISTED_RUNS, 8, 40));
+    assert_eq!((case.keys.as_slice(), &case.usual), ([statement("0A")].as_slice(), &Some(usual(20))));
+}
+
+#[test]
+fn an_incident_says_what_it_was_compared_with() {
+    let case = |usual: Option<UsualRun>| {
+        let row = runs("60", "0A", 43);
+        let mut watch = watched(None, &"a".repeat(64), &UtcInstant::parse("2026-11-13T00:00:00Z").unwrap(), true);
+        let known: BTreeMap<_, _> = usual.map(|run| (statement("0A"), run)).into_iter().collect();
+        let policy = ActivityPolicy::default();
+        let long = long_requests([&row], true, None, RunLimits::with_earlier_runs(&policy, &known), &mut watch);
+        how_long(&too_long_again(None, &[&row], &long, &watch))
+    };
+    let said = |usual| case(usual).iter().map(Message::render).collect::<Vec<_>>();
+    assert_eq!(
+        said(Some(usual(18))),
+        ["The activity polls saw it run for 43 min. The longest earlier run took 18 min."]
+    );
+    assert_eq!(
+        said(Some(UsualRun { extent: WorkExtent::AtLeast, ..usual(18) })),
+        ["The activity polls saw it run for 43 min. The longest earlier run took at least 18 min."]
+    );
+    assert_eq!(said(None), ["The activity polls saw it run for 43 min. No earlier run is known."]);
+}

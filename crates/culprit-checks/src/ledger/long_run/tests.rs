@@ -13,13 +13,21 @@ fn longest(hour: i64, id: StatementId, minutes: f64) -> HourPage {
 }
 
 fn usual(pages: Vec<HourPage>) -> Option<UsualRun> {
-    usual_run(&open(pages, HoursBefore { before: UtcHour(200), hours: 200 }), "0A")
+    usual_run(&[open(pages, HoursBefore { before: UtcHour(200), hours: 200 })], &statement("0A"))
+}
+
+fn statement(hash: &str) -> RunKey {
+    RunKey::Statement { hash: hash.into() }
+}
+
+fn minutes(run: Option<UsualRun>) -> Option<f64> {
+    Some(run?.longest_ms.get() as f64 / MINUTE)
 }
 
 /// One hour after the other, with the longest run of each. The result is in minutes.
 fn after(minutes: &[f64]) -> Option<(f64, f64)> {
     let pages = minutes.iter().zip(100..).map(|(&minutes, hour)| longest(hour, with_text("UPDATE totals"), minutes));
-    usual(pages.collect()).map(|run| (run.longest_ms / MINUTE, f64::from(run.limit_ms) / MINUTE))
+    usual(pages.collect()).map(|run| (run.longest_ms.get() as f64 / MINUTE, f64::from(run.limit_ms) / MINUTE))
 }
 
 #[test]
@@ -50,12 +58,26 @@ fn every_statement_with_the_hash_counts_and_no_other_one() {
     let other = StatementId::HashOnly { hash: "0B".into(), schema: None };
     let pages =
         |id: StatementId| vec![longest(100, id, 9.0), longest(101, hash_only(), 1.0), longest(102, hash_only(), 1.0)];
-    assert_eq!(usual(pages(with_text("SELECT 1"))).unwrap().longest_ms, 9.0 * MINUTE);
-    assert_eq!(usual(pages(other)).unwrap().longest_ms, MINUTE);
+    assert_eq!(minutes(usual(pages(with_text("SELECT 1")))), Some(9.0));
+    assert_eq!(minutes(usual(pages(other))), Some(1.0));
 }
 
 #[test]
 fn an_hour_from_before_the_history_started_over_says_nothing() {
     let before = HourPage { epoch: "before".into(), ..longest(100, hash_only(), 9.0) };
-    assert_eq!(usual(vec![before, longest(101, hash_only(), 1.0)]).unwrap().longest_ms, MINUTE);
+    assert_eq!(minutes(usual(vec![before, longest(101, hash_only(), 1.0)])), Some(1.0));
+}
+
+#[test]
+fn the_longest_of_the_statistics_and_the_polls_counts_and_only_the_polls_say_at_least() {
+    let window = HoursBefore { before: UtcHour(200), hours: 200 };
+    let of_polls = |minutes| HourPage { source: "polls".into(), ..longest(100, hash_only(), minutes) };
+    let both = |statistics, polls| {
+        let ledgers = [vec![longest(100, with_text("SELECT 1"), statistics)], vec![of_polls(polls)]]
+            .map(|pages| open(pages, window));
+        let run = usual_run(&ledgers, &statement("0A")).unwrap();
+        (run.longest_ms.get() as f64 / MINUTE, run.extent)
+    };
+    assert_eq!(both(9.0, 8.0), (9.0, WorkExtent::Exact));
+    assert_eq!(both(9.0, 9.5), (9.5, WorkExtent::AtLeast));
 }

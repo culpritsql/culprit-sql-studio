@@ -50,6 +50,7 @@ pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, se
         // An incomplete poll doesn't show that a wait is gone.
         short: previous.filter(|_| !sees_every_session).map(|watch| watch.short.clone()).unwrap_or_default(),
         pausing: vec![],
+        long: vec![],
         texts: previous.map(|watch| still_useful(&watch.texts, at)).unwrap_or_default(),
     }
 }

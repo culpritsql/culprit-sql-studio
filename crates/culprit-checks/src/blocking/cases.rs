@@ -5,7 +5,6 @@ use culprit_protocol::{
     ActivityCondition,
     activity::{ActivityLock, ActivityPoint, ActivitySession},
     blocking::WaitHead,
-    collector_fleet::ActivityPolicy,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,7 +76,12 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
     }
 
     /// Whether the case of a group already says what this condition would open another one for.
-    pub fn cover(&self, condition: ActivityCondition, row: &ActivityPoint<S, L>, policy: &ActivityPolicy) -> bool {
+    pub fn cover(
+        &self,
+        condition: ActivityCondition,
+        row: &ActivityPoint<S, L>,
+        running_limit_ms: Option<u32>,
+    ) -> bool {
         match condition {
             ActivityCondition::Blocked => waits_for_lock(row),
             ActivityCondition::IdleBlocker => {
@@ -88,8 +92,7 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
             ActivityCondition::LongRunning => {
                 let waited = row.wait.as_ref().filter(|_| waits_for_lock(row)).and_then(|wait| wait.elapsed_ms);
                 let own = row.elapsed_ms.zip(waited).map(|(whole, waited)| whole.get().saturating_sub(waited.get()));
-                let limit = policy.running_limit_ms(row.is_maintenance());
-                own.is_some_and(|own| limit.is_none_or(|limit| own < u64::from(limit)))
+                own.is_some_and(|own| running_limit_ms.is_none_or(|limit| own < u64::from(limit)))
             }
         }
     }

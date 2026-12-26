@@ -3,6 +3,7 @@ use culprit_model::{
     ActivityKey, Counter, Result,
     identity::{SessionLifecycle, valid_activity_label},
 };
+use culprit_protocol::activity::{RunKey, RunningRequest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -45,6 +46,11 @@ impl MysqlSessionContext {
     /// The server doesn't name the plan of a statement that still runs.
     pub fn plan_id(&self) -> Option<&str> {
         None
+    }
+
+    /// The server measures each statement on its own, also one in a procedure.
+    pub fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        RunKey::of_statement(request.query_hash).into_iter().collect()
     }
 
     pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
@@ -170,6 +176,10 @@ impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
     /// The question about a wait reads only the sessions that are still there.
     fn remembers_ended_work(&self) -> bool {
         false
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        Self::run_keys(self, request)
     }
 }
 

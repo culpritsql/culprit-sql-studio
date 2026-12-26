@@ -394,6 +394,7 @@ fn export_protocol_declarations() {
     TransactionWaitOwner::export(&config).unwrap();
     UnknownWaitOwner::export(&config).unwrap();
     activity::LockWait::<()>::export(&config).unwrap();
+    activity::RunKey::export(&config).unwrap();
     activity::NativeBlockingOwnerContext::export(&config).unwrap();
     activity::NativeRelationLockEdge::export(&config).unwrap();
     activity::AskedChain::export(&config).unwrap();
@@ -802,10 +803,14 @@ fn export_protocol_declarations() {
     blocking::HeadKind::export(&config).unwrap();
     blocking::EarlierTexts::export(&config).unwrap();
     blocking::EndedCase::export(&config).unwrap();
+    blocking::LongRequest::export(&config).unwrap();
+    blocking::LongRun::export(&config).unwrap();
+    blocking::LongRuns::export(&config).unwrap();
     blocking::PausingRequest::export(&config).unwrap();
     blocking::PollWatch::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
+    blocking::UsualRun::export(&config).unwrap();
     blocking::WaitCrowd::export(&config).unwrap();
     blocking::WaitHead::export(&config).unwrap();
     blocking::WaitRecurrence::export(&config).unwrap();

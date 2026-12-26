@@ -2339,6 +2339,7 @@ prefixes = [
   "view.maintenance.",
   "view.maintenance_blocking.",
   "view.maintenance_progress.summary.",
+  "view.long_runs.",
   "view.memory_participants.",
   "view.native_failures.cause.unknown.",
   "view.native_failures.limit.",

@@ -186,7 +186,7 @@ fn a_negative_mars_peer_disqualifies_the_whole_generation_before_any_selection_o
         assert_eq!(frame.rows().count(), 3);
         assert_eq!(frame.has_session_generation_authority(&positive.key.session), !negative);
         assert_eq!(frame.session_generation_is_disqualified(&positive.key.session), negative);
-        let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default()).unwrap();
+        let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default(), |_| None).unwrap();
         assert_eq!(selected.conditions.contains_key(&positive.key), !negative);
         assert_eq!(selected.conditions.contains_key(&tail.key), !negative);
         assert_eq!(MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().is_empty(), negative);

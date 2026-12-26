@@ -4,6 +4,7 @@ use crate::{
     NativeRecordIdentity, TelemetryStream,
     activity::{
         ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, CodePhase, PreviousRequest, RequestCode,
+        RunKey, RunningRequest,
     },
     batch_id,
     custody::REPRESENTATION_VERSION,
@@ -42,6 +43,9 @@ impl NativeSessionDetails for Details {
     }
     fn plan_id(&self) -> Option<&str> {
         None
+    }
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+        vec![]
     }
 }
 

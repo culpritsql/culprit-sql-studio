@@ -1,5 +1,8 @@
 //! What the polls recorded of a wait that comes and goes. `culprit-checks` decides how long its case goes on.
-use super::earlier_texts::{self, EarlierTexts, MAX_EARLIER_READS};
+use super::{
+    earlier_texts::{self, EarlierTexts, MAX_EARLIER_READS},
+    long_runs::{LongRequest, MAX_LONG_REQUESTS},
+};
 use crate::DiagnosticCaptureRef;
 use culprit_model::{
     ActivityKey, Counter, UtcInstant, identity::valid_activity_label, valid_digest,
@@ -31,6 +34,8 @@ pub struct PollWatch {
     pub short: ShortWaits,
     /// Requests that a poll has seen in a pause of their own, those that run longest first.
     pub pausing: Vec<PausingRequest>,
+    /// Requests that have run for long, the longest first.
+    pub long: Vec<LongRequest>,
     /// What earlier reads brought back of statements, the newest at the end.
     pub texts: Vec<EarlierTexts>,
 }
@@ -131,6 +136,8 @@ impl PollWatch {
             && self.short.is_valid()
             && self.pausing.len() <= MAX_PAUSING_REQUESTS
             && self.pausing.iter().all(|one| one.request.request.is_some() && one.request.is_valid())
+            && self.long.len() <= MAX_LONG_REQUESTS
+            && self.long.iter().all(LongRequest::is_valid)
             && self.texts.len() <= MAX_EARLIER_READS
             && self.texts.iter().all(EarlierTexts::is_valid)
     }
@@ -271,6 +278,7 @@ mod tests {
             ended: vec![],
             short: ShortWaits::default(),
             pausing: vec![],
+            long: vec![],
             texts: vec![],
         };
         assert!(watch.is_valid());

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    activity::{ActivityBlockingStatus, ActivityCounters},
+    activity::{ActivityBlockingStatus, ActivityCounters, RunKey, RunningRequest},
     batch_id,
     custody::REPRESENTATION_VERSION,
 };
@@ -32,6 +32,9 @@ impl NativeSessionDetails for Plan {
     }
     fn plan_id(&self) -> Option<&str> {
         self.0
+    }
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
+        vec![]
     }
 }
 

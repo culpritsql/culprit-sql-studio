@@ -16,7 +16,8 @@ use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
-        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, NativeSessionDetails, RequestPoint,
+        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, NativeSessionDetails, RequestPoint, RunKey,
+        RunningRequest,
     },
     batch_id,
     blocking::{BlockingClassifier, HeadKind},
@@ -113,6 +114,10 @@ impl NativeSessionDetails for Details {
 
     fn plan_id(&self) -> Option<&str> {
         None
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        RunKey::of_statement(request.query_hash).into_iter().collect()
     }
 }
 

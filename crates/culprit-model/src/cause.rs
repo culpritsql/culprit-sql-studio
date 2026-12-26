@@ -1,5 +1,5 @@
 //! What somebody would have to change. It doesn't depend on the check, the hour or the session that found it.
-use crate::{Digest, Result, workload::family::StatementId};
+use crate::{Digest, Result, request_code::CodeIdentity, workload::family::StatementId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,6 +11,10 @@ pub enum CauseSubject {
     Database,
     Statement {
         id: StatementId,
+    },
+    /// A procedure or the text of a batch of which only the server's own number is known.
+    Code {
+        id: CodeIdentity,
     },
     /// A table or a procedure. `part` names an index or a constraint of the table.
     Object {
@@ -45,6 +49,7 @@ impl CauseSubject {
         let named = |names: &[&str]| names.iter().all(|name| !name.is_empty());
         match self {
             Self::Database | Self::Statement { .. } => true,
+            Self::Code { id } => id.is_valid(),
             Self::Object { schema, name, part } => named(&[schema, name, part.as_deref().unwrap_or("-")]),
             Self::Shared { resource } => named(&[resource]),
             Self::Limit { limit, of } => named(&[limit, of.as_deref().unwrap_or("-")]),

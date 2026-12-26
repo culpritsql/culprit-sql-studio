@@ -10,7 +10,7 @@ use culprit_model::{
     Result,
     ledger::{DayPage, EarlierPages, HourPage, UtcDay, UtcHour},
 };
-use culprit_protocol::OutboxLimits;
+use culprit_protocol::{OutboxLimits, blocking::LongRequest};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many pages get smaller before the room is measured again.
@@ -41,8 +41,7 @@ pub(crate) fn to_compare(conn: &JournalRead<'_>, source: &CollectionDescription)
 pub(crate) fn save(tx: &CaptureTx<'_>, parts: Vec<HourPage>, journal: &OutboxLimits) -> Result<()> {
     let mut changed = BTreeSet::new();
     for part in parts {
-        let newest = newest_hour(tx, &part.scope)?;
-        if newest.is_some_and(|newest| part.hour < rules::first_open_hour(newest)) {
+        if is_closed(tx, &part.scope, part.hour)? {
             continue;
         }
         let same_hour = saved::hours(tx, &part.scope, part.hour..UtcHour(part.hour.0 + 1))?;
@@ -58,6 +57,39 @@ pub(crate) fn save(tx: &CaptureTx<'_>, parts: Vec<HourPage>, journal: &OutboxLim
         saved::save_hour(tx, &page)?;
         changed.insert(page.scope);
     }
+    keep_within_room(tx, changed, journal)
+}
+
+/// The longest time that polls saw each of these requests of a database run. The caller's transaction also saves what the
+/// polls remember from now on. The same run again changes nothing.
+pub(crate) fn save_runs<'r>(
+    tx: &CaptureTx<'_>,
+    database: &str,
+    runs: impl Iterator<Item = &'r LongRequest>,
+    journal: &OutboxLimits,
+) -> Result<()> {
+    let scope = rules::scope_of_polls(database);
+    let mut changed = BTreeSet::new();
+    for run in runs {
+        let hour = rules::began_in(run);
+        if is_closed(tx, &scope, hour)? {
+            continue;
+        }
+        let page = saved::hours(tx, &scope, hour..UtcHour(hour.0 + 1))?.pop();
+        if let Some(page) = rules::with_run(page, &scope, run)? {
+            saved::save_hour(tx, &page)?;
+            changed.insert(page.scope);
+        }
+    }
+    keep_within_room(tx, changed, journal)
+}
+
+/// The day of a closed hour is saved, and it doesn't change any more.
+fn is_closed(tx: &CaptureTx<'_>, scope: &str, hour: UtcHour) -> Result<bool> {
+    Ok(newest_hour(tx, scope)?.is_some_and(|newest| hour < rules::first_open_hour(newest)))
+}
+
+fn keep_within_room(tx: &CaptureTx<'_>, changed: BTreeSet<String>, journal: &OutboxLimits) -> Result<()> {
     for scope in changed {
         close_old_days(tx, &scope)?;
         make_room(tx, &scope, saved::room(saved::scopes(tx)?, journal))?;

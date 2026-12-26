@@ -1,4 +1,5 @@
 use super::*;
+use crate::NativeIdentity;
 
 fn table(name: &str) -> CauseSubject {
     CauseSubject::Object { schema: "sales".into(), name: name.into(), part: None }
@@ -24,6 +25,7 @@ fn every_kind_of_subject_survives_being_saved_and_needs_a_name() {
         vec![
             table(name),
             CauseSubject::Object { schema: "sales".into(), name: "orders".into(), part: Some(name.into()) },
+            CauseSubject::Code { id: CodeIdentity::new(NativeIdentity::new(name)) },
             CauseSubject::Shared { resource: name.into() },
             CauseSubject::Limit { limit: name.into(), of: None },
             CauseSubject::Limit { limit: "file".into(), of: Some(name.into()) },

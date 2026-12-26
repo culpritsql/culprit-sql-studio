@@ -1,5 +1,5 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
-use super::ActivitySession;
+use super::{ActivitySession, RunKey, RunningRequest};
 use culprit_model::{
     ActivityKey, ClientName, Counter, NativeIdentity,
     identity::{SessionLifecycle, valid_activity_label},
@@ -46,6 +46,9 @@ pub trait NativeSessionDetails: Sized {
     fn remembers_ended_work(&self) -> bool;
     /// What the server calls the plan that the session's request runs. None if it doesn't say.
     fn plan_id(&self) -> Option<&str>;
+    /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
+    /// names only a part of what the request runs.
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -137,5 +140,9 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn remembers_ended_work(&self) -> bool {
         self.native.as_deref().is_some_and(Native::remembers_ended_work)
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        self.native.as_deref().map(|native| native.run_keys(request)).unwrap_or_default()
     }
 }

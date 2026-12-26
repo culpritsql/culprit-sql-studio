@@ -25,6 +25,7 @@ mod ranked;
 mod reading;
 mod room;
 mod schedule;
+mod seen_run;
 
 pub use compared::compare;
 pub(crate) use compared::{call_pattern_of, of_window};
@@ -32,11 +33,12 @@ pub use failing_hour::{failures_over_since, judge_failures};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork, incident_measures};
 pub use incident::{AfterHour, COMES_BACK_WITHIN, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening};
-pub use long_run::{KNOWN_RUN_LEAST_MS, UsualRun, usual_run};
+pub use long_run::{KNOWN_RUN_LEAST_MS, usual_run};
 pub use older::read_earlier;
 pub use pages::{Taken, day, take};
 pub use ranked::{ReadInterval, hour_of, is_history_of, page_of, scope};
 pub use room::{PageSize, Saving, next_saving, subjects, thin};
+pub use seen_run::{began_in, scope_of_polls, with_run};
 
 /// A day is closed when its hours are older than this many days. Today is one of them.
 pub const DAYS_WITH_HOURS: u16 = 11;

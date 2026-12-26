@@ -59,7 +59,7 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
             .conditions
             .is_empty()
     );
-    let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default()).unwrap();
+    let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default(), |_| None).unwrap();
     assert!(selected.conditions[&actor.key].contains(&ActivityCondition::LongRunning));
     let update = observe_diagnostic_activity(
         &source,

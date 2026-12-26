@@ -62,7 +62,7 @@ impl SessionNativeContext {
     }
 }
 
-use culprit_protocol::activity::NativeSessionDetails;
+use culprit_protocol::activity::{NativeSessionDetails, RunKey, RunningRequest};
 
 impl NativeSessionDetails for SessionNativeContext {
     fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
@@ -108,6 +108,10 @@ impl NativeSessionDetails for SessionNativeContext {
 
     fn plan_id(&self) -> Option<&str> {
         ask_the_engine!(self, native => native.plan_id())
+    }
+
+    fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
+        ask_the_engine!(self, native => native.run_keys(request))
     }
 }
 

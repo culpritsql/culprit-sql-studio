@@ -7,7 +7,8 @@ use super::{
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
 use culprit_checks::blocking::{
-    earlier_texts, is_long_at_work, is_over, longest_of_each, waits_for_lock, watch_pauses, watched, worth_a_case,
+    RunLimits, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each,
+    running_limit_ms, waits_for_lock, watch_pauses, watched, worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
@@ -69,14 +70,16 @@ pub type DiagnosticObservationUpdate = culprit_protocol::diagnostic_revision::Di
 type Baseline<'a> = culprit_protocol::diagnostic_revision::ObservationBatch<'a, DiagnosticEpisode>;
 
 /// Detection records symptoms and a bounded question. It establishes neither a latch owner nor a causal fix.
-pub fn observe_diagnostic_activity(
+pub fn observe_diagnostic_activity<'l>(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
     rows: &[DiagnosticActivityRow<'_>],
     previous: Option<&DiagnosticCheckpoint>,
-    policy: &ActivityPolicy,
+    limits: impl Into<RunLimits<'l>>,
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
+    let limits: RunLimits<'_> = limits.into();
+    let policy = limits.policy;
     policy.validate()?;
     let frame =
         ActivityFrameEvidence::from_capture(source, input, rows.iter().map(|row| (row.reference, row.observation)))?;
@@ -85,10 +88,12 @@ pub fn observe_diagnostic_activity(
     let scope = source.diagnostic_scope()?;
     let before = previous.and_then(|checkpoint| checkpoint.watch.as_ref());
     let mut watch = watched(before, &input.source_scope_id, &at, frame.sees_every_session());
-    watch_pauses(rows.iter().map(|row| row.observation), frame.sees_every_session(), before, &mut watch);
+    let requests = || rows.iter().map(|row| row.observation);
+    watch_pauses(requests(), frame.sees_every_session(), before, &mut watch);
+    let long = long_requests(requests(), frame.sees_every_session(), before, limits, &mut watch);
     let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
     let mut focuses = Vec::new();
-    let classified = ActivityEvidence::select_frame(&frame, policy)?;
+    let classified = ActivityEvidence::select_frame(&frame, policy, |row| known_limit_ms(&row.key, &long))?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
     let waits = lock_waits(&frame);
     // Without an actual native member/generation, these are private capture-local points only. Keeping one
@@ -117,10 +122,10 @@ pub fn observe_diagnostic_activity(
             let mut signals = signals(row, conditions, uncertain, policy, source.target.engine());
             signals.retain(|signal| {
                 let speaks_for_others = longest.contains(&row.key) || *signal != blocked(&row.key);
-                let limit = policy.running_limit_ms(row.is_maintenance());
+                let limit = running_limit_ms(row, policy, &long);
                 let runs_long = limit.is_some_and(|limit| is_long_at_work(row, before, &watch, limit));
                 let covered = matches!(signal, DiagnosticSignal::Activity { condition, .. }
-                    if waits.cover(*condition, row, policy)
+                    if waits.cover(*condition, row, limit)
                         || *condition == ActivityCondition::LongRunning && !runs_long);
                 batch.is_ongoing(signal) || speaks_for_others && !covered
             });
@@ -133,7 +138,7 @@ pub fn observe_diagnostic_activity(
             let reference = frame.references().get(&row.key).copied();
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {
-                episode.count_sample(waiting.len(), &watch);
+                episode.count_sample(&waiting, &long, &watch);
                 if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
                     episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
                     if before.is_none() {
