@@ -1079,6 +1079,7 @@
   "view.incident_history.end_unseen.ended": "The trouble was last seen at {last}. No read from {since} to {until} showed it again, and none could show that it is over. So Culprit ended this incident, and nobody knows whether the trouble is over. If a read shows it again, Culprit opens a new incident.",
   "view.incident_history.end_unseen.limit": "The last read stopped at its limit after {taken} sessions, and the server had more. The setting max_snapshot_rows says how many sessions a poll takes.",
   "view.incident_history.end_unseen.open": "The trouble was last seen at {last}, and nobody knows whether it is over. The incident stays open until a read shows the trouble again or shows its end. If no read does either for {wait}, the incident ends without an answer.",
+  "view.incident_history.end_unseen.other_server": "Another server answers for this database now, and nothing proves that it took over. No read reaches the server with this trouble any more.",
   "view.incident_history.end_unseen.part": "The last read can't say that it saw everything that could show this trouble.",
   "view.incident_history.end_unseen.right": "The login can't read everything that this incident needs, because it lacks {rights}.",
   "view.incident_history.end_unseen.row": "The last read no longer lists what this incident is about. That alone doesn't show that the trouble is over.",

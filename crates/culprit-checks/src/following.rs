@@ -72,6 +72,7 @@ fn end_is_unseen(why: &ReadLacks) -> Message {
         }
         ReadLacks::Row => return message!("view.incident_history.end_unseen.row"),
         ReadLacks::Comparison => return message!("view.incident_history.end_unseen.comparison"),
+        ReadLacks::OtherServer => return message!("view.incident_history.end_unseen.other_server"),
         ReadLacks::Right { right } => right.names(),
         ReadLacks::Part => None,
     };

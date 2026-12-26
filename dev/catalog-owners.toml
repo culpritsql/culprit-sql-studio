@@ -2684,6 +2684,7 @@ keys = [
   "view.incident_history.end_unseen.ended",
   "view.incident_history.end_unseen.limit",
   "view.incident_history.end_unseen.open",
+  "view.incident_history.end_unseen.other_server",
   "view.incident_history.end_unseen.part",
   "view.incident_history.end_unseen.right",
   "view.incident_history.end_unseen.row",

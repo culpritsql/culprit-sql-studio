@@ -8,6 +8,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use ts_rs::TS;
 
 use crate::{
@@ -330,6 +331,12 @@ impl<D: Eq> FleetInventory<D> {
     }
 }
 impl<D> FleetSchedule<D> {
+    /// Two reads were due by then. A source that is silent for longer is late.
+    pub fn longest_silence(&self) -> Duration {
+        let seconds = u64::from(self.every_seconds) * 2 + u64::from(self.jitter_seconds);
+        Duration::from_secs(seconds) + Duration::from_millis(self.budget.total_timeout_ms.into())
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !identifier(&self.id)
             || !(MIN_ACTIVITY_POLL_SECONDS..=MAX_SCHEDULE_SECONDS).contains(&self.every_seconds)
@@ -389,9 +396,7 @@ impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
                     connection: &target.connection,
                     admission_group: &target.admission_group,
                     schedule: &schedule.id,
-                    every_seconds: schedule.every_seconds,
-                    jitter_seconds: schedule.jitter_seconds,
-                    timeout_ms: schedule.budget.total_timeout_ms,
+                    longest_silence: schedule.longest_silence(),
                 })?;
             }
         }

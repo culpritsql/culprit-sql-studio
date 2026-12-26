@@ -8,7 +8,9 @@ use culprit_model::UtcInstant;
 use culprit_protocol::{
     DiagnosticAnalysisStatus as Status, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue as Issue, DiagnosticAttemptReceipt},
-    diagnostic_revision::{NotFollowed, RevisionEpisode, primary_investigation_progress, record_investigation_attempt},
+    diagnostic_revision::{
+        NotFollowed, RevisionEpisode, UnseenEnd, primary_investigation_progress, record_investigation_attempt,
+    },
 };
 
 impl DiagnosticInvestigationIntent {
@@ -179,6 +181,15 @@ impl DiagnosticEpisode {
         DiagnosticRevision::between(Some(self), next, at)
     }
 
+    /// Nobody has read its server since then, because another one answers for the database, and nothing proves that
+    /// this one took over. None if there is nothing left to end.
+    pub fn lose_server(&self, since: &UtcInstant, at: &UtcInstant) -> Result<Option<DiagnosticRevision>> {
+        let mut next = self.clone();
+        let asks = self.states_general_question();
+        next.history_mut().lose_server(asks, &Issue::NativeContextGone, (since, at))?;
+        DiagnosticRevision::between(Some(self), next, at.as_str())
+    }
+
     /// No read has shown its trouble for long, and none could show that it's over. It is still open.
     pub fn is_unseen_for_long(&self) -> bool {
         !self.lifecycle.has_ended() && self.unseen_end.as_ref().is_some_and(|unseen| unseen.until.is_some())
@@ -193,12 +204,14 @@ impl DiagnosticEpisode {
         DiagnosticRevision::between(Some(self), next, at.as_str())
     }
 
-    /// Whether this revision says nothing but that nobody reads the database or follows the incident any more. No
-    /// sample has to show that.
+    /// Whether this revision says nothing but that nobody reads the database or the server, or that nobody follows the
+    /// incident any more. No sample has to show that.
     pub fn ends_without_proof_with(&self, revision: &DiagnosticRevision) -> bool {
-        let at = &revision.analyzed_at;
-        let ended = match (&self.not_followed, &revision.episode.not_followed) {
-            (None, Some(ended)) => self.stop_following(ended.rule.clone(), at),
+        let (at, next) = (&revision.analyzed_at, &revision.episode);
+        let unread_since = next.unseen_end.as_ref().and_then(UnseenEnd::server_unread_since);
+        let ended = match (&self.not_followed, &next.not_followed, unread_since) {
+            (None, Some(ended), _) => self.stop_following(ended.rule.clone(), at),
+            (_, _, Some(since)) => self.lose_server(since, at),
             _ => self.stop_observing(at.as_str()),
         };
         ended.is_ok_and(|ended| ended.as_ref() == Some(revision))

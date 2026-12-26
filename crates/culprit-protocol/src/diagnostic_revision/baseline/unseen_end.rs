@@ -99,6 +99,37 @@ fn it_ends_with_its_reason_and_the_next_one_names_it() {
     assert_eq!(unread.0.as_earlier(&at(9)), None);
 }
 
+/// Another server answers for its database, and nothing proves that this one took over.
+#[test]
+fn an_incident_whose_server_nobody_reads_ends_with_that_reason_and_not_as_over() {
+    let lost = |episode: &Episode, since, until| {
+        let mut ended = episode.clone();
+        ended.0.lose_server(true, &DiagnosticAnalysisIssue::NativeContextGone, (&at(since), &at(until))).unwrap();
+        ended
+    };
+    let open = Episode(incident(Signal::Waits));
+    let missed_before = next(&open, 1, Some(PART)).unwrap();
+    for before in [&open, &missed_before] {
+        let ended = lost(before, 2, 6);
+        assert_eq!(told(&ended), (NoLongerObserved, missed(2, Some(6), ReadLacks::OtherServer)));
+        assert!(ended.0.following_is_consistent() && ended.0.recovery.is_none());
+        assert_eq!(before.0.check_successor(&ended.0), Ok(()));
+        assert_eq!(ended.0.as_earlier(&at(9)).map(|earlier| earlier.ended_at), Some(at(6)));
+        assert_eq!(lost(&ended, 2, 9), ended, "it ends once");
+    }
+    let mut over = open.clone();
+    let proof = crate::DiagnosticRecoveryProof::CompleteScope { capture: evidence("over").capture_ref() };
+    over.0.mark_absent(Miss::Over(proof), &at(1), |_, _| false).unwrap();
+    assert_eq!(lost(&over, 2, 6), over, "its end is known");
+    let moment = Episode(incident(Signal::OneCapture));
+    assert_eq!(lost(&moment, 2, 6), moment);
+
+    // No read can say it of an open incident.
+    let mut still_open = missed_before.0;
+    still_open.unseen_end = missed(2, None, ReadLacks::OtherServer);
+    assert!(!still_open.following_is_consistent());
+}
+
 #[test]
 fn only_an_open_incident_without_a_proof_has_a_reason_and_only_the_last_read_ends_it() {
     let first = next(&Episode(incident(Signal::Waits)), 1, Some(PART)).unwrap().0;

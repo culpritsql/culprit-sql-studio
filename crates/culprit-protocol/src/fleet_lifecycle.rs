@@ -10,15 +10,13 @@ use ts_rs::TS;
 
 use crate::{CollectionStatus, QuarantineCounts, TelemetryRange};
 
-/// The health reporter needs only scheduled cadence and configured labels.
+/// The health reporter needs only the configured labels, and how long a schedule may be silent.
 pub struct FleetHealthSchedule<'a> {
     pub target: &'a str,
     pub connection: &'a str,
     pub admission_group: &'a str,
     pub schedule: &'a str,
-    pub every_seconds: u32,
-    pub jitter_seconds: u32,
-    pub timeout_ms: u32,
+    pub longest_silence: std::time::Duration,
 }
 
 /// A validated retry that is not yet due when the scheduler reopens its journal.

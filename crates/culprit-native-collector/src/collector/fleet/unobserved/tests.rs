@@ -56,12 +56,12 @@ async fn a_database_counts_as_read_until_its_connection_is_gone_or_leads_elsewhe
         let checkpoint = Checkpoint { target: Some(database.into()), ..Checkpoint::default() };
         journal.save(&jobs[target], &checkpoint).await.unwrap();
     };
-    assert_eq!(runner.databases_read().await.unwrap(), None);
+    assert_eq!(runner.databases_read().await.unwrap().all(), None);
     shows("first", database("a")).await;
-    assert_eq!(runner.databases_read().await.unwrap(), None, "the second one can lead to any database");
+    assert_eq!(runner.databases_read().await.unwrap().all(), None, "the second one can lead to any database");
     shows("second", database("b")).await;
     let both = BTreeSet::from([key(database("a")), key(database("b"))]);
-    assert_eq!(runner.databases_read().await.unwrap(), Some(both));
+    assert_eq!(runner.databases_read().await.unwrap().all(), Some(both));
 
     // Somebody restored the first one under another ID.
     let change = ChangedDatabase {
@@ -72,7 +72,7 @@ async fn a_database_counts_as_read_until_its_connection_is_gone_or_leads_elsewhe
     };
     runner.holds.hold_database(&journal, &mut runner.scheduler, change, Duration::ZERO).await.unwrap();
     let second = BTreeSet::from([key(database("b"))]);
-    assert_eq!(runner.databases_read().await.unwrap(), Some(second));
+    assert_eq!(runner.databases_read().await.unwrap().all(), Some(second));
 }
 
 /// A database can have several reads. One that never worked says nothing about the others.
@@ -88,11 +88,11 @@ async fn one_read_is_enough_to_know_where_a_connection_leads_and_a_shared_resour
     let mut outbox = test_support::outbox(&root.path().join("outbox")).await;
     let backend = test_support::Backend::new();
     let runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    assert_eq!(runner.databases_read().await.unwrap(), None);
+    assert_eq!(runner.databases_read().await.unwrap().all(), None);
     let job = runner.scheduler.periodic_jobs().find(|job| job.subject == CollectionSubject::Database).unwrap();
     let checkpoint = Checkpoint { target: Some(database("a").into()), ..Checkpoint::default() };
     journal.save(&job.key, &checkpoint).await.unwrap();
     let CollectionSubject::Shared { resource } = &inventory.targets[1].subject else { panic!("a pool") };
     let expected = BTreeSet::from([key(database("a")), key(CollectionTarget::Shared(resource.clone()))]);
-    assert_eq!(runner.databases_read().await.unwrap(), Some(expected));
+    assert_eq!(runner.databases_read().await.unwrap().all(), Some(expected));
 }

@@ -159,7 +159,7 @@ where
     fn ended_unproven(&self, signal: &Episode::Signal) -> Option<EarlierIncident> {
         let ended = self.prior.values().map(|episode| episode.history()).filter_map(|history| {
             let earlier = history.as_earlier(self.at)?;
-            (history.scope.same_scope(self.scope) && history.signal.is_same_trouble(signal)).then_some(earlier)
+            (history.is_known_in(self.scope) && history.signal.is_same_trouble(signal)).then_some(earlier)
         });
         ended.max_by(|one, other| one.ended_at.cmp(&other.ended_at))
     }

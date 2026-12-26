@@ -43,6 +43,9 @@ pub enum ReadLacks {
     Row,
     /// Only two reads together show the trouble, and these two can't.
     Comparison,
+    /// The reads reach another server of the database. None asks the one with the trouble any more, and nothing proves
+    /// that the other one took over from it.
+    OtherServer,
 }
 
 impl ReadLacks {
@@ -105,8 +108,22 @@ impl UnseenEnd {
         Self { since, until, why: why.after(known) }
     }
 
+    /// Nobody has read the server with the trouble since then.
+    pub(crate) fn of_other_server(since: UtcInstant, until: UtcInstant) -> Self {
+        Self { since, until: Some(until), why: ReadLacks::OtherServer }
+    }
+
+    /// Since when nobody has read the server with the trouble. `None` if anything else hides the end.
+    pub fn server_unread_since(&self) -> Option<&UtcInstant> {
+        (self.why == ReadLacks::OtherServer).then_some(&self.since)
+    }
+
+    /// No single read says that nobody reads a server any more, so an incident only ends with that.
     pub(super) fn is_valid(&self) -> bool {
-        self.until.as_ref().is_none_or(|until| self.since < *until)
+        match &self.until {
+            Some(until) => self.since < *until,
+            None => self.why != ReadLacks::OtherServer,
+        }
     }
 }
 

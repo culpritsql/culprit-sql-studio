@@ -26,9 +26,7 @@ impl FleetHealthInventory for Inventory {
                 connection,
                 admission_group: group,
                 schedule: "private-schedule-canary",
-                every_seconds: 60,
-                jitter_seconds: 0,
-                timeout_ms: culprit_protocol::CollectionBudget::default().total_timeout_ms,
+                longest_silence: Duration::from_secs(180),
             })
         })
     }

@@ -15,14 +15,14 @@ use crate::telemetry::{
     RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
     SnapshotSelectionFocus,
 };
-use culprit_model::ComponentVersion;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
-use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{ComponentVersion, SharedResourceIdentity, SharedResourceKind, UtcInstant};
 use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::diagnostic_revision::UnseenEnd;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectedFile, CollectionBudget, CollectionStatus, CollectionStop, CollectionSubject, EXPORT_FORMAT_VERSION,
@@ -918,6 +918,18 @@ fn an_incident_of_a_database_that_nobody_reads_ends_once_and_claims_nothing() {
     let mut claims_more = ended.clone();
     claims_more.episode.lifecycle = DiagnosticLifecycle::Uncertain;
     assert!(!scenario.episode.ends_without_proof_with(&claims_more));
+
+    // The end of one whose server nobody reads has the time and the reason.
+    let (since, until) = (UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(), ended.analyzed_at.clone());
+    let lost = scenario.episode.lose_server(&since, &until).unwrap().unwrap();
+    assert!(lost.is_valid() && scenario.episode.ends_without_proof_with(&lost));
+    assert_eq!((lost.episode.lifecycle, &lost.episode.recovery), (DiagnosticLifecycle::NoLongerObserved, &None));
+    assert_eq!(lost.episode.unseen_end.as_ref().and_then(UnseenEnd::server_unread_since), Some(&since));
+    assert!(lost.episode.lose_server(&since, &until).unwrap().is_none(), "it ends once");
+    assert!(lost.episode.retained_in_checkpoint(), "the next incident about this names it");
+    let mut claims_more = lost.clone();
+    claims_more.episode.latest.row_ordinal += 1;
+    assert!(!scenario.episode.ends_without_proof_with(&claims_more), "a sample would have to show this");
 
     // One that nobody can follow ends in the same way, and it names the rule.
     let (rule, now) = (Some("diagnostic.commit.size".to_owned()), ended.analyzed_at.clone());

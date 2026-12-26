@@ -291,16 +291,13 @@ impl CollectorHealth {
         inventory.visit_health_schedules(shard, require_schedules, &mut |schedule| {
             let key = (schedule.target.to_owned(), schedule.schedule.to_owned());
             let labels = labels(schedule.connection, &key);
-            let milliseconds = 2 * u64::from(schedule.every_seconds) * 1000
-                + u64::from(schedule.jitter_seconds) * 1000
-                + u64::from(schedule.timeout_ms);
             schedules.insert(
                 key,
                 Schedule {
                     labels,
                     connection: schedule.connection.to_owned(),
                     group: schedule.admission_group.to_owned(),
-                    maximum_silence: Duration::from_millis(milliseconds),
+                    maximum_silence: schedule.longest_silence,
                     restored_due: None,
                     rests_until: None,
                     last_attempt: None,

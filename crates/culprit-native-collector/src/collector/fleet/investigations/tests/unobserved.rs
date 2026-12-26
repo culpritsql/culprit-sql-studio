@@ -7,7 +7,10 @@ use super::{
 use crate::collector::fleet::{FleetJournal, FleetRunner, test_support};
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent, SourcePartition,
+    diagnostic_revision::ReadLacks,
+};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -23,11 +26,28 @@ async fn fleet_reads(
     minutes: u64,
     archive: Option<&Archive>,
 ) -> usize {
+    fleet_reads_on(harness, (database, vec![("fixture", 5, SourcePartition::Target)]), minutes, archive).await
+}
+
+/// Each connection is read every so many minutes and leads to this server.
+async fn fleet_reads_on(
+    harness: &mut Harness,
+    (database, connections): (DatabaseIdentity, Vec<(&'static str, u32, SourcePartition)>),
+    minutes: u64,
+    archive: Option<&Archive>,
+) -> usize {
     let mut inventory = test_support::inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
-    inventory.targets[0].schedules[0].every_seconds = 300;
+    let target = inventory.targets.remove(0);
+    for (name, every, _) in &connections {
+        let mut target = target.clone();
+        (target.id, target.connection, target.admission_group) = ((*name).into(), (*name).into(), (*name).into());
+        target.schedules[0].every_seconds = every * 60;
+        inventory.targets.push(target);
+    }
     let journal = FleetJournal::open(&harness._directory.path().join("other-fleet"), &inventory, "one").await.unwrap();
     let backend = test_support::Backend::new();
     *backend.database.lock().unwrap() = database;
+    *backend.servers.lock().unwrap() = connections.into_iter().map(|(name, _, server)| (name, server)).collect();
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut harness.outbox).unwrap();
     if let Some(archive) = archive {
         runner = runner.with_recovery(&archive.store).unwrap();
@@ -70,6 +90,70 @@ async fn the_incident_of_a_database_that_nobody_reads_ends_after_an_hour_of_one_
     runtime.baseline_again().await;
     let [again] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("it is read again");
     assert_ne!(again.id, before.id, "nobody saw what happened in between");
+}
+
+fn another_copy(server: &SourcePartition) -> SourcePartition {
+    let SourcePartition::InstanceLocal { member: Some(member), epoch } = server.clone() else { panic!("{server:?}") };
+    let native = culprit_model::NativeIdentity::new("another copy");
+    let member = culprit_model::SharedResourceIdentity { native, ..member };
+    SourcePartition::InstanceLocal { member: Some(member), epoch }
+}
+
+/// Another copy is read every minute, which says nothing about this one.
+#[tokio::test(start_paused = true)]
+async fn the_incident_of_a_server_that_is_read_every_two_hours_waits_for_two_planned_reads() {
+    let mut runtime = Runtime::new().await;
+    let [before] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
+    let (database, server) = (before.scope.target.database().unwrap().clone(), before.scope.partition.clone());
+    let other = another_copy(&server);
+    let both = vec![("seldom", 120, server), ("often", 1, other.clone())];
+    fleet_reads_on(&mut runtime.fixture, (database.clone(), both), 90, None).await;
+    let [open] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("its next read isn't due yet");
+    assert_eq!((open.revision, open.lifecycle), (before.revision, before.lifecycle));
+
+    // Now this connection leads to the other copy too.
+    std::fs::remove_dir_all(runtime.fixture._directory.path().join("other-fleet")).unwrap();
+    let both = vec![("seldom", 120, other.clone()), ("often", 1, other)];
+    fleet_reads_on(&mut runtime.fixture, (database.clone(), both.clone()), 110, None).await;
+    assert_eq!(open_incidents(&runtime.fixture.outbox).await.len(), 1, "one planned read has missed it");
+    std::fs::remove_dir_all(runtime.fixture._directory.path().join("other-fleet")).unwrap();
+    fleet_reads_on(&mut runtime.fixture, (database, both), 260, None).await;
+    assert!(open_incidents(&runtime.fixture.outbox).await.is_empty(), "both have");
+}
+
+/// A failover leads its connection to another copy, and nothing proves that this one took over.
+#[tokio::test(start_paused = true)]
+async fn the_incident_of_a_server_ends_an_hour_after_another_one_answers_for_its_database() {
+    let mut runtime = Runtime::new().await;
+    let [before] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
+    let (database, server) = (before.scope.target.database().unwrap().clone(), before.scope.partition.clone());
+    let other = another_copy(&server);
+    let leads_to = |server: &SourcePartition| (database.clone(), vec![("fixture", 5, server.clone())]);
+    fleet_reads_on(&mut runtime.fixture, leads_to(&server), 90, None).await;
+    for _ in 0..2 {
+        fleet_reads_on(&mut runtime.fixture, leads_to(&other), 45, None).await;
+        let [open] = open_incidents(&runtime.fixture.outbox)
+            .await
+            .try_into()
+            .expect("each process waits for an hour of its own");
+        assert_eq!((open.revision, open.lifecycle), (before.revision, before.lifecycle), "nothing is known of it");
+    }
+    fleet_reads_on(&mut runtime.fixture, leads_to(&other), 75, None).await;
+    assert!(open_incidents(&runtime.fixture.outbox).await.is_empty());
+
+    let written = runtime.transitions(&before.latest.capture).await.into_iter().flatten();
+    let ended = written.max_by_key(|revision| revision.episode.revision).unwrap().episode;
+    assert_eq!((&ended.id, ended.lifecycle), (&before.id, DiagnosticLifecycle::NoLongerObserved));
+    assert_eq!((&ended.latest, &ended.recovery), (&before.latest, &None));
+    let unseen = ended.unseen_end.clone().expect("it says why");
+    assert_eq!(unseen.why, ReadLacks::OtherServer);
+    assert!(unseen.until.unwrap().datetime() - unseen.since.datetime() >= chrono::TimeDelta::hours(1));
+
+    // Its server answers again, and the trouble is still there.
+    runtime.baseline_again().await;
+    let [again] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("it is read again");
+    assert_ne!(again.id, before.id, "nobody saw what happened in between");
+    assert_eq!(again.earlier.clone().map(|earlier| earlier.id), Some(before.id));
 }
 
 /// The last sample of such a database has nearly always left the queue by then.

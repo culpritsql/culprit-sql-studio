@@ -23,7 +23,7 @@ mod whole_input;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
 pub(crate) use transition::{close_general_question, defer_question, leave_unasked, record_investigation};
-pub(crate) use unobserved::stop_observing;
+pub(crate) use unobserved::{Unread, stop_observing};
 pub(crate) use whole_input::whole_input;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

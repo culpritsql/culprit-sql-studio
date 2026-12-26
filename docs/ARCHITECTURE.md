@@ -698,9 +698,12 @@ analysis debt. Revisions are separate operational facts; the full working-set ch
 commit atomically in a derived capture. There are no inline blocker, activity-incident or activity-checkpoint streams.
 Missing or partial observations preserve uncertainty. A read only says what it lacks to show an end (`ReadLacks`), and
 [`UnseenEnd`](../crates/culprit-protocol/src/diagnostic_revision/unseen_end.rs) keeps since when. After
-`following::UNSEEN_FOR`, the incident ends without a proof, as it does for a database that nobody reads. Absence-based
-recovery is scoped to the native source,
-epoch, population and measurement scope; what a different native epoch no longer shows doesn't resolve the old source.
+`following::UNSEEN_FOR`, the incident ends without a proof. The same goes for a database that nobody reads, and for a
+server that nobody reads because another one answers for its database. The fleet knows both
+([`unobserved`](../crates/culprit-native-collector/src/collector/fleet/unobserved.rs)). It gives up a server only after
+its connections have missed it for as long as their schedules allow (`FleetSchedule::longest_silence`), which is also
+when the status calls a read late. Absence-based recovery is scoped to the native source, epoch, population and
+measurement scope; what a different native epoch no longer shows doesn't resolve the old source.
 
 [`IncidentRecovery`](../crates/culprit-protocol/src/diagnostic_revision/incident.rs) says for each kind of trouble what
 ends it, and the engine that records it answers. A moment, such as a job that failed, is over when it opens. Something

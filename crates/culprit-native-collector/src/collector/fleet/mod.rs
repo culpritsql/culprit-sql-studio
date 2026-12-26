@@ -440,6 +440,7 @@ impl<'a> FleetRunner<'a> {
             // After contact was lost, or without a receipt, a new hold decides. A read that was never sent says nothing about
             // its server.
             let decides = settled && result.doubt.is_none() && !result.outcome.sent_nothing();
+            self.unobserved.heard(&job, &result, finished).map_err(Ended::unrecorded)?;
             let load = result.load_check();
             let is_large_list = matches!(result.outcome, scheduler::Outcome::LargeList);
             self.scheduler.settle(finished, result.outcome, result.cost, &load).map_err(Ended::unrecorded)?;

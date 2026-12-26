@@ -279,6 +279,25 @@ fn an_incident_whose_end_no_read_can_show_says_why_and_what_follows() {
     assert!(unread.iter().any(|reason| reason.contains("Culprit doesn't read this database any more")), "{unread:?}");
 }
 
+/// "Over" would be a guess, and "Culprit doesn't read this database" would be wrong.
+#[test]
+fn an_incident_whose_server_nobody_reads_says_that_another_one_answers() {
+    let revision = after(&opened(), |history| {
+        history.lifecycle = DiagnosticLifecycle::NoLongerObserved;
+        history.unseen_end = Some(UnseenEnd { since: at(1), until: Some(at(5)), why: ReadLacks::OtherServer });
+    });
+    let entry = imported(&revision, true).entries.remove(0);
+    let said = entry.reasons.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let has = |words: &str| said.iter().filter(|reason| reason.contains(words)).count();
+    assert_eq!(
+        has("Another server answers for this database now, and nothing proves that it took over"),
+        1,
+        "{said:?}"
+    );
+    assert_eq!(has("nobody knows whether the trouble is over"), 1, "{said:?}");
+    assert_eq!(has("Culprit doesn't read this database any more"), 0, "{said:?}");
+}
+
 /// An engine can know what it means that its server no longer lists the subject. No other reason has to do with that.
 #[test]
 fn an_engine_explains_a_row_that_its_server_no_longer_lists() {

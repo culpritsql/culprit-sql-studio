@@ -9,7 +9,7 @@ use crate::{
     diagnostic_revision::{NotFollowed, RevisionEpisode, RevisionSignal, UnseenEnd},
     invalid_page,
 };
-use culprit_model::Result;
+use culprit_model::{Result, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -198,6 +198,27 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         Signal: RevisionSignal,
     {
         self.end_without_proof(DiagnosticLifecycle::NoLongerObserved, asks_in_general, issue)
+    }
+
+    /// Nobody has read its server since then, because another one answers for the database. So it ends in the same way,
+    /// and it says why. If its server is read again and shows the trouble, the new incident names this one. An incident
+    /// that was over before keeps its questions, because another server may still answer them.
+    pub fn lose_server(
+        &mut self,
+        asks_in_general: bool,
+        issue: &DiagnosticAnalysisIssue,
+        (since, until): (&UtcInstant, &UtcInstant),
+    ) -> Result<()>
+    where
+        Signal: RevisionSignal,
+    {
+        if self.can_end() {
+            self.unseen_end = Some(UnseenEnd::of_other_server(since.clone(), until.clone()));
+        }
+        if self.unseen_end.as_ref().and_then(UnseenEnd::server_unread_since).is_some() {
+            self.stop_observing(asks_in_general, issue)?;
+        }
+        Ok(())
     }
 
     /// Its steps keep breaking a rule, so it ends in the same way. If its trouble goes on, that opens a new incident.

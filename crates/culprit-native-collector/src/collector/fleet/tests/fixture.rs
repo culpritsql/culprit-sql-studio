@@ -18,17 +18,22 @@ use culprit_protocol::lost_read::{EndUnknown, ReadEnd, RecordedSessions};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, EXPORT_FORMAT_VERSION,
     FleetCollectionEvent, OutboxLimits, QueryHistoryDescription, ReferenceCoverage, SampleHistoryDescription,
-    SourceWorkState,
+    SourcePartition, SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
     query_definitions::seen::SeenStatement,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 pub(super) struct Backend {
     pub(super) requests: Mutex<Vec<CollectionRequest>>,
     pub(super) discoveries: Mutex<u32>,
     pub(super) failure: Mutex<Option<CollectionStop>>,
     pub(super) database: Mutex<DatabaseIdentity>,
+    /// The server that answers each connection. Left out, it doesn't say who it is.
+    pub(super) servers: Mutex<BTreeMap<&'static str, SourcePartition>>,
     /// This connection leads to a database of its own.
     pub(super) elsewhere: Mutex<Option<(String, DatabaseIdentity)>>,
     pub(super) target_override: Mutex<Option<CollectionTarget>>,
@@ -96,6 +101,7 @@ impl Backend {
                 1433,
                 None,
             )),
+            servers: Mutex::default(),
             elsewhere: Mutex::default(),
             target_override: Mutex::new(None),
             resource_bounds: Mutex::new(None),
@@ -184,7 +190,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         // A run on the real clock is long after the day of these two hours, so it finds none.
         let same_day = request.bounds()?.1 < now() + chrono::TimeDelta::days(1);
         let page = IntervalDiscoveryPage {
-            partition: culprit_protocol::SourcePartition::Target,
+            partition: SourcePartition::Target,
             database: self.database_of(connection),
             source: "query_store".into(),
             observed_at: "2026-11-10T12:00:00Z".into(),
@@ -295,7 +301,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 finished_at: Some("2026-11-10T12:00:01Z".into()),
                 request,
                 description: Some(self.description_override.lock().unwrap().clone().unwrap_or(CollectionDescription {
-                    partition: culprit_protocol::SourcePartition::Target,
+                    partition: self.servers.lock().unwrap().get(connection).cloned().unwrap_or(SourcePartition::Target),
                     target,
                     source: "query_store".into(),
                     continuity: SourceContinuity::Unverified,

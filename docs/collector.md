@@ -2864,6 +2864,20 @@ these reads, and only another read that looked for the trouble ends it. A read t
 counts for nothing. A read that shows the trouble starts the hour again. An incident whose database nobody reads for an
 hour ends the same way.
 
+After a failover, another server can answer on the same connection. If that one is the only copy that takes writes, on
+an engine that says so, the first poll there ends the incidents of the old server's sessions as `resolved`. Otherwise
+nothing proves that it took over. Then an incident of the old server stays open until both are true:
+
+- Another server has answered for an hour in which the old one gave no answer on any connection.
+- On each connection that reads this database, two reads that were due didn't come to the old server. Either they came
+  to another one, or no server answered. So a server that is read every two hours keeps its incidents between two reads,
+  although another copy is read every minute. A connection that rests, or whose server is too busy for a read, still
+  counts as one that leads to it.
+
+Then the incident ends as `no-longer-observed`, and says that another server answers now and that nobody knows whether
+the trouble is over. The incidents of the new server go on. A server that nobody can reach keeps its incidents while no
+other one answers for its database.
+
 If the trouble shows up later, it's a new incident. For a day after the end, the new one names the one before it.
 
 A MySQL replication group takes a member off its list a few seconds after the others lost it, so its incident can't
@@ -3707,7 +3721,7 @@ this in its state directory, so a restart doesn't begin with the piece that fail
 | `questions` | one question about an incident, also when its answer is damaged or fits something else | 6 tries. The incident says that Culprit couldn't get an answer. |
 | `asked-questions` | one question that waits for its read or was answered | 6 tries. It leaves the queue, and the incident says so. |
 | `search` | the search for questions | never |
-| `upkeep` | what answered questions leave behind, or the end of the incidents of one database that nobody reads any more | never |
+| `upkeep` | what answered questions leave behind, or the end of the incidents of one database or server that nobody reads any more | never |
 | `schedule` | the choice of the next read | never |
 | `synthesis` | the analysis of one sample that didn't end within 30 seconds, with the place `synthesis.out_of_time` | 6 tries. The sample stays in the archive without an analysis, and a report about that time counts it. |
 | `health` | the state that `/ready` and `/metrics` show | never |
@@ -3916,8 +3930,9 @@ could leave, or has another range in its place, the outbox has the only copy. It
 couldn't take. `culprit collect outbox discard` deletes it for good, so copy its folder `captures/OBSERVATION` first if
 you need the data. An archive that doesn't answer never leads there.
 
-An uncertain incident from before a server restart or a failover never ends by itself while its database is read. When the saved state of a
-database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
+An uncertain incident from before a restart never ends by itself if the server doesn't say when it started. When the
+saved state of a database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain
+in the archive.
 One that the server is being asked about stays until no other can go. Then the oldest of these leaves too, and the
 collector says so with the reason `incident-forgotten`, because nobody uses the answer.
 

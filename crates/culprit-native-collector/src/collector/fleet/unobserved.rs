@@ -1,12 +1,15 @@
 //! Finds the databases that nobody reads any more although their incidents are still open. One was restored under another
-//! name, or somebody took it out of the inventory. No poll can ever end these incidents.
+//! name, or somebody took it out of the inventory. It also finds the servers that nobody reads any more because another
+//! one answers for their database. No poll can ever end these incidents.
 
 use super::*;
-use crate::collector::diagnostics::stop_observing;
+use crate::collector::diagnostics::{Unread, stop_observing};
 use culprit_checks::following::UNSEEN_FOR;
 use culprit_collector::failing::{Failed, is_its_own};
 use culprit_protocol::{CollectionTarget, diagnostic_checkpoint_key};
 use std::sync::Arc;
+
+mod servers;
 
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 
@@ -15,12 +18,28 @@ pub(super) struct Unobserved {
     next_look: Duration,
     /// By `diagnostic_checkpoint_key`, since when nobody has read this database.
     since: BTreeMap<String, Duration>,
+    servers: servers::Servers,
     time: Arc<investigations::RoundTime>,
 }
 
 impl Unobserved {
     pub fn is_due(&self, now: Duration) -> bool {
         self.next_look <= now
+    }
+
+    /// Each finished read says which server answered, or that none did.
+    pub fn heard(&mut self, job: &Work, result: &work::WorkResult, now: Duration) -> Result<()> {
+        let (target, turn) = match job {
+            Work::Scheduled(job) => (&job.target, Some(servers::Turn::of(&job.schedule))),
+            Work::Focused(job) => (&job.target, None),
+        };
+        if let Some(source) = &result.source {
+            return self.servers.answered((target, turn.as_ref()), source, now);
+        }
+        if let Some(turn) = turn.filter(|_| result.outcome.got_no_answer()) {
+            self.servers.missed(target, &turn, now);
+        }
+        Ok(())
     }
 
     /// Those of `saved` that nobody has read for long enough. `read` are the databases that the fleet reads. None means
@@ -44,14 +63,19 @@ impl Unobserved {
 }
 
 impl FleetRunner<'_> {
-    /// Ends the incidents of one such database. Whether another one may be left, and whether the queue has no room.
+    /// Ends the incidents of one such database, or of its servers. Whether another one may be left, and whether the
+    /// queue has no room.
     pub(super) async fn end_unobserved(&mut self, cancellation: &CancellationToken) -> Result<(bool, bool)> {
         let now = self.started.elapsed();
         self.unobserved.next_look = now + LOOK_EVERY;
         let read = self.databases_read().await?;
         let saved = self.storage.outbox.checkpoint_keys().await?;
         let records = self.storage.outbox.records().clone();
-        for key in self.unobserved.overdue(saved, read.as_ref(), now) {
+        let is_left = |key: &&String| self.unobserved.servers.is_due(key, &read.readers(key, now));
+        let left = saved.iter().filter(is_left).cloned().collect::<Vec<_>>();
+        let gone = self.unobserved.overdue(saved, read.all().as_ref(), now);
+        let databases = gone.into_iter().map(|key| (key, true)).chain(left.into_iter().map(|key| (key, false)));
+        for (key, is_gone) in databases {
             if cancellation.is_cancelled() {
                 break;
             }
@@ -59,9 +83,20 @@ impl FleetRunner<'_> {
                 continue;
             }
             let Some(checkpoint) = self.storage.outbox.checkpoint_at(&key).await? else { continue };
+            let unread = if is_gone {
+                Unread::Database
+            } else {
+                let readers = read.readers(&key, now);
+                let incidents = self.unobserved.servers.unread((&key, &readers), &checkpoint)?;
+                if incidents.is_empty() {
+                    self.unobserved.servers.settle(&key, &readers);
+                    continue;
+                }
+                Unread::Servers(incidents)
+            };
             let time = self.unobserved.time.clone();
             let round = time.begin(self.scheduler.leaves(self.started.elapsed()));
-            let work = stop_observing(self.storage.outbox, &checkpoint, self.storage.recovery, &round);
+            let work = stop_observing(self.storage.outbox, (&checkpoint, unread), self.storage.recovery, &round);
             let ended = time.run(&round, cancellation, Box::pin(work)).await;
             match self.storage.outbox.finish_step(ended.map_err(Error::from)).await {
                 Ok(false) => {}
@@ -81,25 +116,41 @@ impl FleetRunner<'_> {
         Ok((false, false))
     }
 
-    /// The databases that the fleet reads, by `diagnostic_checkpoint_key`. One that can't be reached at the moment is
-    /// among them. None as long as a connection has never shown where it leads.
-    async fn databases_read(&self) -> Result<Option<BTreeSet<String>>> {
-        let (mut read, mut known, mut silent) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    /// A database that can't be reached at the moment is among them.
+    async fn databases_read(&self) -> Result<DatabasesRead> {
+        let mut read = DatabasesRead::default();
         for job in self.scheduler.periodic_jobs().filter(|job| !self.holds.leads_elsewhere(&job.target)) {
             let database = if let CollectionSubject::Shared { resource } = &job.subject {
                 Some(CollectionTarget::Shared(resource.clone()))
             } else {
                 self.journal.load(&job.key).await?.target
             };
-            match database {
-                Some(database) => {
-                    read.insert(diagnostic_checkpoint_key(&database, DIAGNOSTIC_CONTROLLER_VERSION)?);
-                    known.insert(&job.target);
-                }
-                None => _ = silent.insert(&job.target),
-            }
+            let database = database.map(|database| diagnostic_checkpoint_key(&database, DIAGNOSTIC_CONTROLLER_VERSION));
+            read.targets.entry(job.target.clone()).or_default().extend(database.transpose()?);
         }
-        Ok(silent.is_subset(&known).then_some(read))
+        Ok(read)
+    }
+}
+
+/// The databases that the fleet reads, by `diagnostic_checkpoint_key`.
+#[derive(Default)]
+struct DatabasesRead {
+    /// Those of each target. None as long as its connection has never shown where it leads.
+    targets: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl DatabasesRead {
+    /// None if nobody knows all of them.
+    fn all(&self) -> Option<BTreeSet<String>> {
+        let is_known = self.targets.values().all(|databases| !databases.is_empty());
+        is_known.then(|| self.targets.values().flatten().cloned().collect())
+    }
+
+    /// The targets that read this database, and those that may.
+    fn readers(&self, database: &str, now: Duration) -> servers::Readers {
+        let may_read = |databases: &BTreeSet<String>| databases.is_empty() || databases.contains(database);
+        let readers = self.targets.iter().filter(|(_, databases)| may_read(databases));
+        servers::Readers { targets: readers.map(|(target, _)| target.clone()).collect(), now }
     }
 }
 
