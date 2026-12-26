@@ -3,7 +3,7 @@ use crate::{
     LocalCaptureAnalysisKind, LocalSnapshotReport,
     local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport},
     retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, SelectedReport},
-    telemetry::{CollectionDescription, TelemetryRecord},
+    telemetry::TelemetryRecord,
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::suspect_pages::{self, READ};

@@ -363,22 +363,20 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].body = crate::Observation::from(
-                culprit_mssql::suspect_pages::sample(
-                    culprit_mssql::suspect_pages::SuspectPageRow {
-                        database: "private-foreign-cache-fact".into(),
-                        native_database_id: 7,
-                        database_writable: Some(true),
-                        active_rows: culprit_model::Counter::new(1),
-                        retained_rows: culprit_model::Counter::new(1),
-                        last_reported_time_without_offset: None,
-                        pages: Vec::new(),
-                    },
-                    culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
-                )
-                .unwrap(),
-            )
-            .body;
+            let another = culprit_mssql::suspect_pages::sample(
+                culprit_mssql::suspect_pages::SuspectPageRow {
+                    database: "private-foreign-cache-fact".into(),
+                    native_database_id: 7,
+                    database_writable: Some(true),
+                    active_rows: culprit_model::Counter::new(1),
+                    retained_rows: culprit_model::Counter::new(1),
+                    last_reported_time_without_offset: None,
+                    pages: Vec::new(),
+                },
+                culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
+            );
+            let another = crate::facts::MssqlFact::SuspectPages(Box::new(another.unwrap()));
+            read.observations[0].body = crate::ObservationBody::Engine(another.into());
         }
         assert!(!read.is_valid());
         let original = snapshot(read);

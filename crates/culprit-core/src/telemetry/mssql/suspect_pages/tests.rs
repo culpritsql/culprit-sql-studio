@@ -13,6 +13,7 @@ use culprit_mssql::suspect_pages::{
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CapturedReadFields, CollectionDescriptionFields, CollectionTarget, ObservationFrame, SourcePartition,
+    captured_snapshot::CapturedPopulation,
 };
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
