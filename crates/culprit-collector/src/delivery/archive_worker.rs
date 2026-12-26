@@ -22,7 +22,7 @@ use culprit_model::{
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, DeliveryEntry, DeliveryPhase};
 use futures_util::future::join_all;
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::time::{Instant, error::Elapsed, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 const GROUP: u32 = 8;
 
 pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
-    pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
+    pub outbox: Arc<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
     pub journal: &'a mut DeliveryJournal,
     pub store: &'a dyn RecoveryStore<D>,
     pub fence: Fence,

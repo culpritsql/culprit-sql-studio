@@ -236,6 +236,8 @@ pub struct ScriptedOutbox {
     /// Captures whose files are damaged, and whether that shows only once the store has them.
     pub damaged: BTreeMap<String, bool>,
     pub quarantined: Arc<Mutex<BTreeMap<String, Option<NamedRule>>>>,
+    /// Captures that the warehouse never gets, although the store has them.
+    pub set_aside: Arc<Mutex<Vec<String>>>,
     /// Captures that always fail for a reason that nobody planned for.
     pub strange: BTreeSet<String>,
     /// The next acknowledgement is lost, as if the process ended before it.
@@ -249,6 +251,7 @@ impl ScriptedOutbox {
             damaged: BTreeMap::new(),
             strange: BTreeSet::new(),
             quarantined: Arc::default(),
+            set_aside: Arc::default(),
             loses_next_mark: Arc::default(),
         }
     }
@@ -302,6 +305,10 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     }
     async fn quarantine_archive(&self, observation: &str, rule: Option<NamedRule>) -> Result<()> {
         self.quarantine(observation, rule);
+        Ok(())
+    }
+    async fn note_set_aside(&self, observation: &str) -> Result<()> {
+        self.set_aside.lock().unwrap().push(observation.into());
         Ok(())
     }
     async fn is_quarantined(&self, observation: &str) -> Result<bool> {

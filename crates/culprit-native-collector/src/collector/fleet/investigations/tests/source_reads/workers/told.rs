@@ -13,6 +13,7 @@ use crate::collector::{
     synthesis::{AutomaticSynthesis, Synthesis, SynthesisInput, SynthesisTurn, Synthesizer},
 };
 use culprit_model::ComponentVersion;
+use culprit_protocol::ArchiveOutbox as _;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -162,18 +163,27 @@ async fn a_busy_server_is_news_once_and_so_is_its_answer_however_often_the_colle
     }
 }
 
-/// Its analysis failed, or the analysis was damaged on this disk before the archive had it.
+/// What keeps the news of an incident from its readers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Loss {
+    AnalysisFailed,
+    /// On this disk, before the archive had it.
+    Damaged,
+    /// The archive has it, and delivery to the warehouse gave up.
+    SetAside,
+}
+
 #[tokio::test]
 async fn what_never_reached_a_reader_comes_with_the_next_step_although_that_says_nothing_new() {
-    for is_damaged in [false, true] {
+    for loss in [Loss::AnalysisFailed, Loss::Damaged, Loss::SetAside] {
         let mut asked = Asked::new().await;
         asked.begin().await;
         assert_eq!(asked.told().len(), 1, "that a question runs is no news");
-        asked.fail.store(!is_damaged, Ordering::SeqCst);
+        asked.fail.store(loss == Loss::AnalysisFailed, Ordering::SeqCst);
         asked.end(true).await;
         asked.fail.store(false, Ordering::SeqCst);
-        if is_damaged {
-            let last = asked.published.last().unwrap().clone();
+        let last = asked.published.last().unwrap().clone();
+        if loss == Loss::Damaged {
             let analysis = asked.runtime.fixture._directory.path().join("outbox/captures").join(&last);
             let rows = std::fs::read_dir(&analysis).unwrap().map(|file| file.unwrap().path());
             let rows = rows.filter(|file| file.extension().is_some_and(|kind| kind == "ndjson")).max().unwrap();
@@ -181,11 +191,13 @@ async fn what_never_reached_a_reader_comes_with_the_next_step_although_that_says
             bytes.push(b'\n');
             std::fs::write(&rows, bytes).unwrap();
             asked.runtime.fixture.outbox.verify(&last).await.unwrap_err();
+        } else if loss == Loss::SetAside {
+            asked.runtime.fixture.outbox.delivery().note_set_aside(&last).await.unwrap();
         }
         let before = asked.told().len();
         asked.begin().await;
-        assert_eq!(asked.told().len(), before + 1, "damaged: {is_damaged}");
+        assert_eq!(asked.told().len(), before + 1, "{loss:?}");
         asked.end(true).await;
-        assert_eq!(asked.told().len(), before + 1, "damaged: {is_damaged}: now a reader has it");
+        assert_eq!(asked.told().len(), before + 1, "{loss:?}: now a reader has it");
     }
 }

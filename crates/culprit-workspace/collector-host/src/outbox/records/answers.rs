@@ -53,7 +53,8 @@ fn has_the_news(row: &str, column: &str) -> String {
     )
 }
 
-/// The archive never gets this capture. If it is an analysis, nobody was told what it says. Later analyses still know it.
+/// The archive never gets this capture, or the warehouse doesn't. If it is an analysis, nobody was told what it says. Later
+/// analyses still know it.
 pub fn output_is_lost(tx: &CaptureTx<'_>, output: &str) -> Result<()> {
     let query = "UPDATE incident_answers SET output=NULL WHERE output=?1";
     tx.db().execute(query, [output]).map(drop).map_err(failed_here!())

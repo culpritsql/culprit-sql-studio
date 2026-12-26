@@ -18,8 +18,8 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::RangeDomain;
-use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
-use std::time::Duration;
+use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase};
+use std::{sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
 const TURN_DELAY: Duration = Duration::from_millis(250);
@@ -45,6 +45,7 @@ pub struct DeliveryWorker<'a, D: RangeDomain + PartialEq> {
     scans: Scans<'a, D>,
 }
 struct AnalyticalWorker<'a, D: RangeDomain + PartialEq> {
+    outbox: Arc<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
     journal: &'a DeliveryJournal,
     store: &'a dyn RecoveryStore<D>,
     sink: &'a dyn TelemetrySink<D>,
@@ -71,9 +72,10 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         }
         let analytical: &'a DeliveryJournal = journals.analytical;
         let queue = Queue::default();
+        let outbox: Arc<dyn ArchiveOutbox<_, _, _> + 'a> = Arc::new(outbox);
         Ok(Self {
             archive: ArchiveWorker {
-                outbox: Box::new(outbox),
+                outbox: outbox.clone(),
                 journal: journals.archive,
                 store: recovery,
                 fence: fence.clone(),
@@ -84,6 +86,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 known: Default::default(),
             },
             analytical: AnalyticalWorker {
+                outbox,
                 journal: analytical,
                 store: recovery,
                 sink,
@@ -290,8 +293,20 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
         self.queue.lock().await.heed(&before.range_id, &result, ended, self.policy);
         self.columns.heed(&result, self.policy).await;
         let goes_on = Ended::check(&result);
+        let told = if result.is_err() { self.tell_if_set_aside(&before.range_id).await } else { Ok(()) };
         report.emit(Some(before), result);
+        if let Err(error) = told {
+            report.emit(None, Err(error));
+        }
         goes_on
+    }
+    /// If a range can't be loaded, nobody can say which capture it has.
+    async fn tell_if_set_aside(&self, id: &str) -> Result<()> {
+        if self.journal.status(id).await?.phase != DeliveryPhase::Quarantined {
+            return Ok(());
+        }
+        let Ok(range) = self.journal.load::<D>(id).await else { return Ok(()) };
+        self.outbox.note_set_aside(&range.manifest.capture.observation_id).await
     }
 }
 /// How long the loop waits after this turn. A turn that failed is tried again, with pauses that grow up to five minutes.

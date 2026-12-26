@@ -3434,7 +3434,8 @@ The journal and the archive keep every step of an incident. A step is analyzed o
 doesn't know yet. For example, a question that is tried again while the server is still too busy says nothing new. If one
 sample changes several incidents, only those with news get a new answer. If none of them has any, the event
 `synthesis-without-news` names the step, and `culprit_collector_synthesis_captures_without_news_total` counts it.
-The first step and the end of an incident are always analyzed. So is a step after one whose analysis failed or was lost.
+The first step and the end of an incident are always analyzed. So is a step after one whose analysis failed, was lost or
+was set aside by the delivery to the warehouse.
 
 The log names the incident and each broken rule in `refused`, and
 `culprit_collector_synthesis_incidents_without_a_part_total` counts the incidents. If the analysis of a whole sample
@@ -4181,6 +4182,9 @@ them again, remove the cause that their rule names, stop the collector and run
 like new ones. On Kubernetes, set the replicas to 0 and run the command in a one-off pod with the image, the
 configuration, the volume and the user of the collector. The archive's own quarantines are captures in the Outbox, and
 the command doesn't touch them.
+
+A range can have the last news about an incident. Then the incident's next step goes to the warehouse even if it says
+nothing new. An incident that is over has no next step, so its readers get the last answer only with this command.
 
 `culprit_collector_quarantined_current` is a gauge grouped by `owner` (`archive`, `delivery`, or `outbox`) and `rule`.
 Each owner tracks up to 128 distinct rule names, groups absent or invalid names under `unknown`, and counts entries

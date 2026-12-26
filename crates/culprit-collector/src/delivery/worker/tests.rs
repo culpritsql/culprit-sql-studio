@@ -173,6 +173,8 @@ async fn a_range_that_always_fails_uses_up_its_own_attempts_and_no_others() {
     assert_eq!(warehouse.sent(&failing.range_id).len(), 3);
     assert!(others.iter().all(|range| warehouse.sent(&range.range_id).len() == 1));
     assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().pending, 0);
+    let told = outbox.set_aside.lock().unwrap();
+    assert_eq!(*told, [failing.capture.observation_id.clone()], "the queue knows that no reader got it");
 }
 
 #[tokio::test(start_paused = true)]

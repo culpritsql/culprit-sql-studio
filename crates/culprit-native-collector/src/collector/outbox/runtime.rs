@@ -729,6 +729,17 @@ impl
         OutboxDelivery::quarantine_archive(self, observation, rule).await
     }
 
+    async fn note_set_aside(&self, observation: &str) -> Result<()> {
+        self.files
+            .run(|| {
+                let output = observation.to_owned();
+                move |files: &mut Files| {
+                    files.journal.with_accounted_tx(|tx| super::records::answers::output_is_lost(tx, &output))
+                }
+            })
+            .await
+    }
+
     async fn is_quarantined(&self, observation: &str) -> Result<bool> {
         self.files
             .run(|| {
