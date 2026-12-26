@@ -151,7 +151,7 @@ impl Family {
             }
             Self::Queue(kind) => {
                 let sample = native::queues::read(reader, kind).await?;
-                let complete = sample.attribution_complete();
+                let complete = sample.is_whole();
                 return Ok(Some(OperationalBatch::new(source, Population::Queue(sample), complete)));
             }
         };

@@ -69,6 +69,12 @@ impl QueueSample {
         self.longest_wait_ms.max(self.unattributed_longest_wait_ms)
     }
 
+    /// Whether nothing of the queue is missing here. Nobody can say for which database a new connection waits. For a
+    /// worker that doesn't matter: all of them wait for the same ones, and the row counts them.
+    pub fn is_whole(&self) -> bool {
+        self.kind == QueueKind::WorkerTasks || self.attribution_complete()
+    }
+
     pub fn attribution_complete(&self) -> bool {
         self.unattributed_count.get() == 0
     }
