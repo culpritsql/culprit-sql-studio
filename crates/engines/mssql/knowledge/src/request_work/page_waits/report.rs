@@ -237,9 +237,13 @@ fn validate<'a, Request: PageWaitRequest>(
         .collect()
 }
 
+fn waiters_only() -> Message {
+    message!("view.page_waits.limit.ownership")
+}
+
 fn limitations(source: Option<&SourceOutcome>, has_index_points: bool) -> Vec<ReportText> {
     let mut limits = vec![
-        ReportText::from(message!("view.page_waits.limit.ownership")),
+        ReportText::from(waiters_only()),
         ReportText::from(message!("view.page_waits.limit.bounds")),
         ReportText::from(message!("view.page_waits.limit.clock")),
     ];

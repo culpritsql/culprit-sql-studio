@@ -2,8 +2,11 @@
 //! proof from one look says nothing about another one.
 use super::{Case, DerivedActor, DerivedParticipant, Role, Statement, Status, holds, proves};
 use culprit_model::derived_diagnosis::DerivedWaitBasis;
-use culprit_protocol::derived_diagnosis::participants::{
-    DerivedNarrowing, DerivedRelation, DerivedRolesAt, DerivedSighting, DerivedWaitEdge, DerivedWhen, ShownFor,
+use culprit_protocol::derived_diagnosis::{
+    participants::{
+        DerivedNarrowing, DerivedRelation, DerivedRolesAt, DerivedSighting, DerivedWaitEdge, DerivedWhen, ShownFor,
+    },
+    responsibility::StatementEvidence,
 };
 
 /// Somebody who can be the reason why the others waited at one time, and what counts for that time.
@@ -31,6 +34,18 @@ impl Case {
     pub(super) fn attribution(&self) -> Status {
         let part = if self.participants.parts.is_empty() { Status::Unestablished } else { Status::PartConfirmed };
         self.ends().iter().map(End::status).fold(part, Status::max)
+    }
+
+    /// What proves the statements that are responsible. Nothing, if none is.
+    pub(super) fn confirmed_by(&self) -> Vec<StatementEvidence> {
+        let ends = self.ends();
+        let confirmed = ends.iter().filter(|end| end.status() == Status::StatementConfirmed);
+        let proven = confirmed.flat_map(|end| &end.known.proven);
+        let proofs = proven.filter_map(|known| match known {
+            Statement::Responsible { statement } => Some(statement.proof().kind()),
+            _ => None,
+        });
+        proofs.collect()
     }
 
     pub(super) fn ends(&self) -> Vec<End<'_>> {

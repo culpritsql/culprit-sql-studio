@@ -22,8 +22,9 @@ use culprit_mssql_portable::reports::page_holders::PageTaskHolderBound;
 use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity,
     derived_diagnosis::{
-        explanation::IncidentExplanation,
+        explanation::{Doubt, IncidentExplanation},
         participants::{DerivedParticipant, DerivedParticipantStatement, DerivedStatementProof, DerivedWaitResource},
+        responsibility::StatementEvidence,
     },
 };
 
@@ -126,6 +127,23 @@ fn is_responsible(entry: &DerivedParticipant) -> bool {
         }
         _ => false,
     })
+}
+
+/// The poll and the read of the writers can't tell who had the page. This read can, so what they say about that goes.
+#[test]
+fn the_read_that_names_the_holder_takes_back_that_nobody_knows_it() {
+    let (focus, context, row) = fixture();
+    let incident = explained(&focus, &context, &row);
+    assert!(incident.doubts.iter().all(|doubt| doubt.until == StatementEvidence::RunningTask));
+    let is_own = |doubt: &&Doubt| incident.limitations.contains(&doubt.text);
+    let (own, others): (Vec<_>, Vec<_>) = incident.doubts.iter().partition(is_own);
+    let [own] = own[..] else { panic!("{incident:?}") };
+    assert!(own.text.render().ends_with("or the cause of the incident."), "{own:?}");
+    let then = own.then.as_ref().unwrap().render();
+    assert!(then.starts_with("The read doesn't show how much of the waiting this task caused"), "{then}");
+    let texts: Vec<_> = others.iter().map(|doubt| (doubt.text.render(), &doubt.then)).collect();
+    let gone = [t!("view.page_waits.limit.ownership"), t!("view.page_writers.limit.ownership")];
+    assert_eq!(texts, gone.map(|text| (text, &None)));
 }
 
 /// A page is held only while a statement works on it. So one statement at both looks is proven, and nothing less is. Each

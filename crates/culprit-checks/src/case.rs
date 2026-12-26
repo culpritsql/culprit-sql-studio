@@ -20,12 +20,13 @@ use culprit_protocol::{
             DerivedParticipants, DerivedRelation, DerivedRolesAt, DerivedSharedWait, DerivedStatementProof,
             DerivedWaitEdge, DerivedWhen, ResponsiblePart,
         },
-        responsibility::{Responsibility, Suspect},
+        responsibility::{Responsibility, StatementEvidence, Suspect},
     },
 };
 
 mod attribution;
 mod disputes;
+mod doubts;
 mod earlier;
 pub use earlier::{Originals, still_holds};
 mod explanation;
@@ -79,6 +80,8 @@ pub struct JudgedCase {
     pub participants: DerivedParticipants,
     pub verdict: CaseVerdict,
     pub limitations: Vec<Message>,
+    /// What confirms a statement, if one is confirmed.
+    pub(crate) confirmed_by: Vec<StatementEvidence>,
 }
 
 impl Case {
@@ -150,7 +153,8 @@ impl Case {
         self.drop_what_counts_for_nothing();
         limitations.extend(self.disputes());
         let verdict = verdict::verdict(&self, waits, rule);
-        JudgedCase { verdict, participants: self.participants, limitations }
+        let confirmed_by = self.confirmed_by();
+        JudgedCase { verdict, participants: self.participants, limitations, confirmed_by }
     }
 
     fn keep_declared(&mut self, rule: Responsibility) {

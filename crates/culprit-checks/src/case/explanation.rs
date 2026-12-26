@@ -1,6 +1,6 @@
 //! One incident while its answers are put together. Every answer adds its words, its limits, and who it saw. What all of it
 //! amounts to is decided once, after the last one.
-use super::{Case, JudgedCase, earlier};
+use super::{Case, JudgedCase, doubts, earlier};
 use culprit_model::{Result, derived_diagnosis::DerivedClaimKind, i18n::Message};
 use culprit_protocol::derived_diagnosis::{
     CaseVerdict, explanation::IncidentExplanation, participants::DerivedParticipants, responsibility::Responsibility,
@@ -35,6 +35,7 @@ impl CaseExplanation {
             participants,
             shares,
             over_day,
+            doubts,
         } = answer;
         self.case.merge(participants)?;
         self.case.measured(shares, over_day);
@@ -51,6 +52,7 @@ impl CaseExplanation {
         claims.into_iter().for_each(|(kind, claim)| words.claim(kind, claim));
         limitations.into_iter().for_each(|limitation| words.add_limitation(limitation));
         words.context_evidence.extend(context_evidence);
+        words.doubts.extend(doubts);
         Ok(())
     }
 
@@ -82,10 +84,13 @@ impl CaseExplanation {
     /// `rule` is what the signal of this incident declared.
     pub fn judge(self, rule: Responsibility) -> JudgedExplanation {
         let Self { words: mut explanation, case, earlier } = self;
-        if let Some((earlier, originals)) = earlier {
+        let JudgedCase { participants, verdict, limitations, confirmed_by } = case.judge(rule);
+        let doubts = std::mem::take(&mut explanation.doubts);
+        doubts::settle(&mut explanation, &doubts, &confirmed_by);
+        if let Some((mut earlier, originals)) = earlier {
+            doubts::settle(&mut earlier, &doubts, &confirmed_by);
             earlier::add_unsaid(&mut explanation, earlier, originals);
         }
-        let JudgedCase { participants, verdict, limitations } = case.judge(rule);
         limitations.into_iter().for_each(|limitation| explanation.add_limitation(limitation));
         explanation.participants = participants;
         // What was seen comes first, and what is only possible last.

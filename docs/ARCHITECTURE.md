@@ -1605,6 +1605,10 @@ step collects the missing facts within the existing read budgets. In particular,
 an index's waits, not the page, latch mode, holder or query. Insert counts cannot distinguish last-page contention
 from hot-row updates, and enabling insert pacing does not prove that remaining waits are resolved.
 
+One read can't know what another read of the same incident proves. So whoever writes a sentence that doubts a statement
+also hands in what is said once that is proven, as a [`Doubt`](../crates/culprit-protocol/src/derived_diagnosis/explanation.rs).
+The [case](../crates/culprit-checks/src/case/doubts.rs) settles all of them after its last answer.
+
 Missing evidence never raises a severity, clears a problem or creates a finding. [One test](../crates/culprit-core/src/analysis/checks/missing_evidence.rs)
 analyzes every demo scan again without each value and each source it has, so a check that reads more than its
 declaration names fails there. The test also lists the checks that report nothing in any demo, which it can't judge.

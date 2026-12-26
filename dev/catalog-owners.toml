@@ -2449,6 +2449,7 @@ keys = [
   "view.advisor.optimizer.verify_uses",
   "view.advisor.optimizer.verify_uses_new",
   "view.blocking.investigation",
+  "view.blocking.investigation.proven",
   "view.blocking.title",
   "view.blocking.verify",
   "view.cleanup.invalid",

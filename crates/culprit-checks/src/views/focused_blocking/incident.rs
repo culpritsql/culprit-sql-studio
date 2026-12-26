@@ -1,8 +1,8 @@
 //! Choose the most specific wording justified by the original waiter. The owner
 //! interprets a lock only when a single direct edge connects that waiter and head.
-use super::FocusedClosure;
+use super::{FocusedClosure, metadata_queue, output_retention};
 use crate::blocking::{around_the_waiter, focused_root, lock_start};
-use culprit_check_kit::lock_advice::last_request_of_holder;
+use culprit_check_kit::lock_advice::say_last_request_of_holder;
 use culprit_model::{
     ActivityKey, Profile, Result,
     derived_diagnosis::DerivedClaimKind,
@@ -16,7 +16,7 @@ use culprit_protocol::{
         RequestPoint,
     },
     blocking::{BlockingChain, BlockingClassifier},
-    derived_diagnosis::explanation::IncidentExplanation,
+    derived_diagnosis::{explanation::IncidentExplanation, responsibility::StatementEvidence},
     reports::{
         blocking::{BlockingReport, MetadataQueueReport, OutputBlockingReport},
         maintenance_progress_report::MaintenanceProgressEntry,
@@ -89,10 +89,38 @@ impl<S: NativeSessionDetails + Clone, L: ActivityLock + Clone, Source>
         explanation.add_limits(report.limitations);
         explanation.add_limits(report.metadata_queue.limitations);
         explanation.add_limits(report.output_retention.limitations);
+        add_doubts(&mut explanation);
         let queue = &report.metadata_queue.evidence;
         explanation.participants = around_the_waiter(self.frame, self.result, queue, profile)?;
         Ok(explanation)
     }
+}
+
+/// The report alone never knows which statement took the lock. If the server says it later, the warnings go.
+fn add_doubts(explanation: &mut IncidentExplanation) {
+    let mut doubt = |text, then| explanation.doubt(text, StatementEvidence::StatementTransaction, then);
+    doubt(unproven_action(), Some(message!("view.blocking.investigation.proven")));
+    doubt(session_sql(), None);
+    doubt(progress_cause(), None);
+    doubt(metadata_queue::holder_sql(), Some(message!("view.metadata_queue.limit.mode")));
+    doubt(output_retention::owner_sql(), None);
+    doubt(output_retention::lock_unknown(), None);
+    let sends =
+        |dependency| message!("view.output_blocking.mechanism.proven", dependency = MessageValue::keyword(dependency));
+    doubt(output_retention::granted_relation(), Some(sends("relation")));
+    doubt(output_retention::native_session(), Some(sends("session")));
+}
+
+pub(super) fn unproven_action() -> Message {
+    message!("view.blocking.investigation")
+}
+
+pub(super) fn session_sql() -> Message {
+    message!("view.blocking.limit.session")
+}
+
+pub(super) fn progress_cause() -> Message {
+    message!("view.maintenance_progress.limit.cause")
 }
 
 // An exact output-retention case precedes an overlapping metadata queue.
@@ -119,8 +147,7 @@ fn add_last_request<S: ActivitySession, L: ActivityLock>(
 ) {
     let began = head.and_then(|head| lock_start(index.by_key().values().copied(), head, classifier));
     let previous = head.and_then(|head| head.previous.as_ref());
-    let (kind, words) = last_request_of_holder(began, previous.and_then(PreviousRequest::module));
-    explanation.say(kind, words);
+    say_last_request_of_holder(explanation, began, previous.and_then(PreviousRequest::module));
 }
 
 fn explain_idle_transaction<L>(chain: &BlockingChain<L>, profile: &Profile, explanation: &mut IncidentExplanation) {

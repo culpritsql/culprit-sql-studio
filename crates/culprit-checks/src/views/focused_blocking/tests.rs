@@ -16,7 +16,7 @@ use culprit_protocol::activity::{
 type Change = fn(&mut Look);
 type Report<Progress = ()> = BlockingReport<(), Progress, (), ()>;
 
-struct Look {
+pub(super) struct Look {
     binding: FocusedRequestBinding,
     membership: FocusedRequestMembership,
     request_end: BlockingRequestState,
@@ -83,7 +83,7 @@ impl Look {
         closure.report(self.edges, None, maintenance, progress, (), ()).unwrap()
     }
 
-    fn read(&self, source: &Source, rows: &[Point]) -> ActivityBlockingFocusResult<Point> {
+    pub(super) fn read(&self, source: &Source, rows: &[Point]) -> ActivityBlockingFocusResult<Point> {
         let original = rows[0].clone();
         ActivityBlockingFocusResult {
             chain: Default::default(),

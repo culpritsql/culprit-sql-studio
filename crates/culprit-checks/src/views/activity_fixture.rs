@@ -30,6 +30,7 @@ const SOURCE: &str = "fixture-activity";
 #[engine_owners(api = culprit_model)]
 pub(super) struct Session {
     established: bool,
+    transaction: Option<String>,
 }
 
 impl NativeSessionDetails for Session {
@@ -43,7 +44,7 @@ impl NativeSessionDetails for Session {
         self.established
     }
     fn open_transaction(&self) -> Option<&str> {
-        None
+        self.transaction.as_deref()
     }
     fn history_name(&self) -> Option<NativeIdentity> {
         None
@@ -222,7 +223,7 @@ pub(super) fn request(session: &str, request: &str) -> Point {
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(Session { established: true })),
+        native: Some(Box::new(Session { established: true, transaction: None })),
     };
     Point {
         session_context: Some(Box::new(context)),
@@ -261,7 +262,13 @@ pub(super) fn quiet(session: &str) -> Point {
 
 /// A session the server no longer vouches for: another one may have taken its number.
 pub(super) fn replaced(mut point: Point) -> Point {
-    point.session_context.as_mut().unwrap().native = Some(Box::new(Session { established: false }));
+    point.session_context.as_mut().unwrap().native = Some(Box::new(Session { established: false, transaction: None }));
+    point
+}
+
+pub(super) fn in_transaction(mut point: Point, transaction: &str) -> Point {
+    let native = Session { established: true, transaction: Some(transaction.into()) };
+    point.session_context.as_mut().unwrap().native = Some(Box::new(native));
     point
 }
 

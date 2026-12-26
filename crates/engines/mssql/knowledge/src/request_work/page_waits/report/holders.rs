@@ -49,6 +49,10 @@ where
     Ok(render_report(focus.page.clone(), focus.key()?, observation, source))
 }
 
+pub(super) fn contribution_unknown() -> Message {
+    message!("view.page_holders.limit.contribution")
+}
+
 fn render_report<Request: RequestObservation>(
     original_page: DiagnosticEvidenceRef,
     focus_key: String,
@@ -57,7 +61,7 @@ fn render_report<Request: RequestObservation>(
 ) -> PageTaskHolderReport {
     let mut limitations = vec![
         ReportText::from(message!("view.page_holders.limit.point")),
-        ReportText::from(message!("view.page_holders.limit.contribution")),
+        ReportText::from(contribution_unknown()),
         ReportText::from(message!("view.page_holders.limit.population")),
         ReportText::from(message!("view.page_holders.limit.task")),
     ];

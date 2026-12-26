@@ -44,6 +44,9 @@ async fn a_controlled_wait_is_told_with_the_statement_that_the_server_recorded_o
     for answer in &proven {
         assert_eq!(sql(answer).map(str::trim), Some(took_the_lock.trim()), "a wrong statement is called proven");
     }
+    let warning = culprit_model::t!("view.blocking.investigation");
+    let mut advice = proven.iter().filter_map(|answer| answer.action.as_deref());
+    assert!(advice.all(|action| !action.contains(&warning)), "the advice doubts what is proven: {told:?}");
     let expected = setting("CULPRIT_CONTROLLED_CONFIRMED") == "yes";
     assert_eq!(!proven.is_empty(), expected, "{told:?}");
 }

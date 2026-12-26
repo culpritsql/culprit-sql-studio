@@ -2,7 +2,7 @@
 //! how long and for what, and the session that SQL Server named as the blocker. It never guesses a cause.
 use super::page_waits::report::incident::{observed, unexplained, wait_end};
 use crate::diagnostic_signal::MssqlDiagnosticSignal;
-use culprit_check_kit::lock_advice::last_request_of_holder;
+use culprit_check_kit::lock_advice::say_last_request_of_holder;
 use culprit_model::{
     Result,
     derived_diagnosis::DerivedClaimKind,
@@ -58,11 +58,8 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     let taken = sought == Sought::Lock && wanted(request).any(|resource| answers.names_taker_of(resource));
     let lock = (sought == Sought::Lock).then(|| about_lock(request, answers, taken)).flatten();
     let mut words = sought.words(wait_end(issue, lifecycle), place, request, others, lock);
-    if sought == Sought::Lock
-        && !taken
-        && let Some((kind, last)) = last_of_head(place)
-    {
-        words.say(kind, last);
+    if sought == Sought::Lock && !taken {
+        say_last_of_head(place, &mut words);
     }
     if place.blocker.is_some()
         && let Some(missing) = cut_off(frame)
@@ -133,21 +130,22 @@ fn idle_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
         action: Some(message!("view.unanswered.action.idle_blocker", session = session)),
         ..IncidentExplanation::default()
     };
-    let (kind, last) = ran_last(blocker, place);
-    words.say(kind, last);
+    say_ran_last(blocker, place, &mut words);
     cut_off(frame).into_iter().for_each(|missing| words.add_limitation(missing));
     words
 }
 
 /// What the two start times say about the idle session at the end of the chain. They say nothing without both.
-fn last_of_head<N, L>(place: &Place<'_, N, L>) -> Option<(Option<DerivedClaimKind>, Message)> {
-    let head = place.root.as_ref().and_then(WaitNode::row).filter(|head| left_open(head))?;
-    place.lock_start.is_some().then(|| ran_last(head, place))
+fn say_last_of_head<N, L>(place: &Place<'_, N, L>, words: &mut IncidentExplanation) {
+    let head = place.root.as_ref().and_then(WaitNode::row).filter(|head| left_open(head));
+    if let Some(head) = head.filter(|_| place.lock_start.is_some()) {
+        say_ran_last(head, place, words);
+    }
 }
 
 /// What an idle session ran last, and whether that can have taken the lock.
-fn ran_last<N, L>(blocker: &RequestPoint<N, L>, place: &Place<'_, N, L>) -> (Option<DerivedClaimKind>, Message) {
-    last_request_of_holder(place.lock_start, blocker.previous.as_ref().and_then(PreviousRequest::module))
+fn say_ran_last<N, L>(blocker: &RequestPoint<N, L>, place: &Place<'_, N, L>, words: &mut IncidentExplanation) {
+    say_last_request_of_holder(words, place.lock_start, blocker.previous.as_ref().and_then(PreviousRequest::module));
 }
 
 /// How many sessions waited behind the same one, directly or through others, and which of them waited longest.

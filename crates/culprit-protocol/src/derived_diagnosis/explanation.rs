@@ -2,7 +2,7 @@
 //! read. `culprit-checks` puts the answers of one case together and decides what they amount to.
 use super::{
     CaseVerdict, DerivedCase, DerivedClaim, DerivedDiagnosisDescription, DerivedIncident, DerivedParticipants,
-    messages::DerivedIncidentMessages,
+    messages::DerivedIncidentMessages, responsibility::StatementEvidence,
 };
 use crate::{
     IncidentDatabaseSelector,
@@ -32,6 +32,17 @@ pub struct IncidentExplanation {
     pub shares: Vec<RecordedShare>,
     /// The same over the last day.
     pub over_day: Vec<RecordedShare>,
+    pub doubts: Vec<Doubt>,
+}
+
+/// A text of the answer that stands only as long as no statement is proven in this way. Whoever writes the text hands this
+/// in with it: one answer alone can't know what the others of the same case prove.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Doubt {
+    pub text: Message,
+    pub until: StatementEvidence,
+    /// What is said in its place then.
+    pub then: Option<Message>,
 }
 
 impl IncidentExplanation {
@@ -116,6 +127,10 @@ impl IncidentExplanation {
         if !self.limitations.contains(&message) {
             self.limitations.push(message);
         }
+    }
+
+    pub fn doubt(&mut self, text: Message, until: StatementEvidence, then: Option<Message>) {
+        self.doubts.push(Doubt { text, until, then });
     }
 
     pub fn add_limits(&mut self, limits: Vec<ReportText>) {

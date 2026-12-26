@@ -31,6 +31,7 @@ use culprit_protocol::{
             DerivedParticipant, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
             DerivedWaitResource,
         },
+        responsibility::StatementEvidence,
     },
 };
 use serde::Serialize;
@@ -286,6 +287,11 @@ where
             incident.participants.connect(page_wait(&waiter, holder, task, &focus.target, receipt))?;
         }
     }
+    // The other reads of this wait couldn't tell who had the page. This one can.
+    let mut doubt = |text, then| incident.doubt(text, StatementEvidence::RunningTask, then);
+    doubt(super::waiters_only(), None);
+    doubt(super::writers::no_holder_read(), None);
+    doubt(super::holders::contribution_unknown(), Some(message!("view.page_holders.limit.share")));
     Ok(advice.finish(incident, report.limitations))
 }
 
