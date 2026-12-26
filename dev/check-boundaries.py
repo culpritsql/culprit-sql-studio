@@ -4134,6 +4134,11 @@ VERDICT_TYPES = {
 # Everybody can pass a status or a verdict on. Naming one of its values, or a new name for the type, would make one.
 VERDICT_NAMES = re.compile(r"\bCaseVerdict\b|\bDerivedAttributionStatus\s*(?:::|as\b)")
 VERDICT_MADE = re.compile(r"(?<!\bstruct )(?<!\blet )\bCaseVerdict\s*\{")
+# Core puts the rows of a scan, a live view or a capture together and has their case judged. Whoever shows it gets the
+# answer with them. A second caller would have to choose the rows again, and could get another answer.
+CASE_OWNERS = {VERDICT_OWNER, Path("crates/culprit-core")}
+CASE_BUILT = re.compile(r"\b(?:CaseExplanation|JudgedExplanation)\b|\bcase\s*::\s*(?:live|scan|finding|Case)\b"
+                        r"|\.\s*judge\s*\(")
 
 
 def verify_verdict_owner(root, rust):
@@ -4152,6 +4157,9 @@ def verify_verdict_owner(root, rust):
                 if found := names.search(module.syntax):
                     raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + found.start(),
                                                 "only culprit-checks decides how much is known about a case; pass its verdict on"))
+                if crate.relative_to(root) not in CASE_OWNERS and (found := CASE_BUILT.search(module.syntax)):
+                    raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + found.start(),
+                                                "this builds an answer of its own; show the case that Core had judged"))
 
 
 def verify_every_rust_file_is_compiled(root):

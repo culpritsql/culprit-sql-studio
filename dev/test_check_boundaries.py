@@ -1900,6 +1900,22 @@ class VerdictOwnerTests(unittest.TestCase):
             self.verify("culprit-checks", source)
             self.verify("culprit-core", f"#[cfg(test)] mod tests {{ {source} }}")
 
+    def test_nobody_who_shows_a_case_builds_one(self):
+        for source in (
+            "fn f(live: &Read) { culprit_checks::case::live::answer(live); }",
+            "use culprit_checks::case::scan::ScanRows;",
+            "use culprit_checks::case::Case;",
+            "fn f(case: Known) { let answer = case.judge(); }",
+            "use culprit_checks::case::{CaseExplanation, words};",
+        ):
+            for crate in ("culprit-cli", "culprit-mcp", "culprit-workspace", "culprit-mssql-provider"):
+                with self.subTest(crate=crate, source=source), self.assertRaisesRegex(RuntimeError, "an answer of its own"):
+                    self.verify(crate, source)
+            for crate in ("culprit-checks", "culprit-core"):
+                self.verify(crate, source)
+        shown = "use culprit_checks::case::words;\nfn f(case: &DerivedCase) { words::in_short(case); }"
+        self.verify("culprit-cli", shown)
+
     def test_a_verdict_can_be_passed_on_and_its_types_make_none(self):
         passed = "struct Shown { status: DerivedAttributionStatus }\n" \
                  "fn f(judged: Judged) -> DerivedCase { DerivedCase::new(judged.verdict, vec![], judged.participants) }"
