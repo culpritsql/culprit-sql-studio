@@ -10,7 +10,7 @@ fn a_report_says_that_the_sql_of_a_statement_is_cut_or_comes_from_another_user()
         let definition =
             Definition { position: 0, identity: &identity, origin: StatementOrigin::Application, sql, context };
         (
-            application_text(definition).map(|(_, text)| text.into_owned()),
+            application_text::<Tally>(definition).map(|(_, text)| text.into_owned()),
             doubts::<Tally>(definition).collect::<Vec<_>>(),
         )
     };

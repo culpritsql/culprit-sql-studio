@@ -6,7 +6,7 @@ use culprit_model::{
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
     workload::{
-        RecordedTotals, StatementOrigin,
+        RecordedTotals,
         family::{RecordedInterval, RecordedPeriod, RecordedQuery, RecordedWork, WorkExtent},
         share::OmittedStatements,
     },
@@ -38,7 +38,7 @@ pub fn recorded<'a, Server: CountedServer>(
         if top_level {
             whole.add(&work);
         }
-        match definition.filter(|definition| definition.origin == StatementOrigin::Application) {
+        match definition.filter(|definition| Server::is_application(definition)) {
             Some(definition) => queries.push(RecordedQuery {
                 query: &sample.identity,
                 context: definition.context,
@@ -92,7 +92,7 @@ fn sum<Server: CountedServer>(totals: &[StatementCounter], extent: WorkExtent) -
     })
 }
 
-fn work<Server: CountedServer>(
+pub(super) fn work<Server: CountedServer>(
     calls: f64,
     totals: &[StatementCounter],
     longest_ms: Option<f64>,
@@ -109,25 +109,29 @@ fn work<Server: CountedServer>(
         };
         Some(counter.total.exact_real()? * one)
     };
+    let count = |key| counter(key).and_then(|counter| counter.total.exact_real());
+    // A run that ends during the read can be in only one of the two counters.
+    let failed_calls = count(RuntimeMetricKey::Errors).map(|failed| failed.min(calls));
     let files = Server::data_files(totals);
     RecordedWork {
         extent,
         calls,
         elapsed_ms: ms(RuntimeMetricKey::Duration),
         longest_ms,
-        // The view counts only runs that ended normally, and never the others.
-        longest_normal_ms: longest_ms,
-        failed_calls: None,
-        cpu_ms: None,
+        // A server without a number of failed runs counts only those that ended normally. Any other one doesn't say of
+        // which kind the longest was.
+        longest_normal_ms: longest_ms.filter(|_| failed_calls.is_none()),
+        failed_calls,
+        cpu_ms: ms(RuntimeMetricKey::CpuTime),
         totals: RecordedTotals {
-            rows: counter(RuntimeMetricKey::Rows).and_then(|counter| counter.total.exact_real()),
+            rows: count(RuntimeMetricKey::Rows),
             logical_reads: files.logical_reads,
             physical_reads: files.physical_reads,
             log_bytes: bytes(RuntimeMetricKey::LogBytes),
             temporary_bytes: bytes(RuntimeMetricKey::TemporaryBlocksWritten),
             planning_ms: Server::PLANNING.and_then(|name| ms(RuntimeMetricKey::Native(name.into()))),
             io_ms: files.wait_ms,
-            waits: None,
+            waits: Server::recorded_waits(totals),
         },
         unread: Vec::new(),
     }

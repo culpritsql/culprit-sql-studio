@@ -89,7 +89,7 @@ pub fn project_population<Server: CountedServer>(
         };
         // An unknown definition can hide the query, but never its measured work.
         denominator = denominator.and_then(|totals| totals.add(calls, metrics.total_time_ms));
-        let Some((def, text)) = joined.copied().and_then(application_text) else {
+        let Some((def, text)) = joined.copied().and_then(application_text::<Server>) else {
             record_definition_gap(&mut limitations, row.record_id.map(str::to_owned), joined.copied());
             partial = true;
             continue;
@@ -211,9 +211,9 @@ impl ApplicationTotals {
     }
 }
 
-fn application_text<'a>(definition: Definition<'a>) -> Option<(Definition<'a>, Cow<'a, str>)> {
+fn application_text<Server: CountedServer>(definition: Definition<'_>) -> Option<(Definition<'_>, Cow<'_, str>)> {
     let text = definition.sql.shown_text()?;
-    (definition.origin == StatementOrigin::Application).then_some((definition, text))
+    Server::is_application(&definition).then_some((definition, text))
 }
 
 /// What the SQL of a listed statement can still differ in from the one that ran.
@@ -265,8 +265,10 @@ fn build_query_stat<Server: CountedServer>(
     query.temporary_work = sample.temporary_work(Server::SOURCE)?.into_iter().next();
     let files = Server::data_files(&sample.totals);
     query.physical_reads = files.physical_reads;
-    query.logical_reads = files.logical_reads;
-    query.waits.extend(Server::data_file_wait(&sample.totals));
+    // The engine's profile says which of the two its reads are.
+    query.logical_reads = files.logical_reads.or_else(|| Server::rows_examined(&sample.totals));
+    query.rows_affected = Server::rows_changed(&sample.totals);
+    query.waits.extend(Server::wait(&sample.totals));
     Ok(query)
 }
 

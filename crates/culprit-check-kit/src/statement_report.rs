@@ -13,7 +13,7 @@ use culprit_model::{
     i18n::Message,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, StatementCounter},
     waits::WaitStat,
-    workload::ParallelWorkerCounts,
+    workload::{ParallelWorkerCounts, RecordedWaits, StatementOrigin},
 };
 use culprit_protocol::{NativeReadContext, StatementCounterSample};
 use std::collections::BTreeMap;
@@ -41,8 +41,23 @@ pub trait CountedServer: Copy {
     fn data_files(_totals: &[StatementCounter]) -> DataFileWork {
         DataFileWork::default()
     }
-    /// The wait for the data files, in the words of the report. `None` if it took no time that the server knows of.
-    fn data_file_wait(_totals: &[StatementCounter]) -> Option<WaitStat> {
+    /// What the server says that a statement waited for, in the words of the report. `None` if that took no time.
+    fn wait(_totals: &[StatementCounter]) -> Option<WaitStat> {
+        None
+    }
+    /// The same time by its kind, for a server that adds it up for each statement.
+    fn recorded_waits(_totals: &[StatementCounter]) -> Option<RecordedWaits> {
+        None
+    }
+    /// Whether the statement is an application's, as far as this server lets anybody know.
+    fn is_application(definition: &Definition<'_>) -> bool {
+        definition.origin == StatementOrigin::Application
+    }
+    /// For a server that counts the rows that a statement read, and not its pages.
+    fn rows_examined(_totals: &[StatementCounter]) -> Option<f64> {
+        None
+    }
+    fn rows_changed(_totals: &[StatementCounter]) -> Option<f64> {
         None
     }
     fn costs(_totals: &[StatementCounter]) -> Option<Self::Costs> {

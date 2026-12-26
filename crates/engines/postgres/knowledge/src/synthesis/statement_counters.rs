@@ -45,7 +45,7 @@ impl CountedServer for Statements {
         }
     }
 
-    fn data_file_wait(totals: &[StatementCounter]) -> Option<WaitStat> {
+    fn wait(totals: &[StatementCounter]) -> Option<WaitStat> {
         let wait_ms = io_wait_ms(totals).filter(|ms| *ms > 0.0)?;
         Some(WaitStat {
             mechanism: None,
