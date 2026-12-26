@@ -71,7 +71,7 @@ impl PageRead {
 pub struct PageHeader {
     pub(crate) read: PageRead,
     pub(crate) target: DatabaseIdentity,
-    /// The node, if every node has its own rows of this kind. The others are the same on each of them.
+    /// The node that answered, if the read says so.
     pub(crate) execution: Option<NativeReadContext>,
     pub(crate) node: String,
     pub(crate) database_oid: u32,

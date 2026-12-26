@@ -32,8 +32,12 @@ impl PageHeader {
         self.execution.as_ref()
     }
 
+    /// The tables are those of the whole database, whichever node listed them.
     pub fn partition(&self) -> &SourcePartition {
-        self.execution().map_or(&SourcePartition::Target, |execution| &execution.partition)
+        match (self.read, self.execution()) {
+            (PageRead::Schema(_), _) | (_, None) => &SourcePartition::Target,
+            (PageRead::Statements | PageRead::Definitions | PageRead::Plans, Some(node)) => &node.partition,
+        }
     }
 
     pub fn snapshot<D>(&self) -> PagedSnapshotDescription<DatasetFields<D>> {

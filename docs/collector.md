@@ -1363,6 +1363,9 @@ refused.
 | Read | YugabyteDB 2026.1 |
 |---|---|
 | `yugabyte.activity` | yes |
+| `yugabyte.statement-counters` | yes |
+| `yugabyte.tables` | yes |
+| `yugabyte.indexes` | yes |
 
 `yugabyte.activity` reads the sessions of one node and asks who waits for whom. It needs a node that names itself
 (`yb_get_local_tserver_uuid`). A poll that ends on another node, or after a restart, is thrown away. Any node of a
@@ -1370,6 +1373,10 @@ primary cluster may be written to, and one of a read replica cluster may not. Th
 so its capture says that this isn't known. On a node with two processors a poll took 0.3 to 0.75 seconds of CPU. Most
 of it is the new session, for which YugabyteDB fetches its catalog from the master. A node without a free processor
 doesn't always answer within the second that a statement may take, and then the poll fails and the next one asks again.
+
+Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
+indexes are those of the whole database. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
+The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
 
 The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that
 nobody knows for whom they wait, and the next poll asks again. After two such answers in a row, or if the login lacks the
@@ -2012,14 +2019,17 @@ its source. Three cases still fail as a whole: a capture without room for even o
 `max_pages`, and a single statement whose answer is larger than `total_bytes`, because the reader stops it on the way. A
 capture of a SQLite file fails at its row limit too.
 
-The reads of tables and indexes of PostgreSQL, MySQL and MariaDB run by themselves every six hours and take up to 10,000
-rows in one second. PostgreSQL begins with the largest ones and looks no further one up after 0.6 seconds, so a very
+The reads of tables and indexes of PostgreSQL, YugabyteDB, MySQL and MariaDB run by themselves every six hours and take
+up to 10,000 rows in one second. PostgreSQL begins with the largest ones and looks no further one up after 0.6 seconds, so a very
 large database gives a part and not a failed read. MySQL's and MariaDB's list of indexes has one row for each column of
 an index. In a database with more rows than that, the source says how many there are. MariaDB opens each table to
 list it: 2,000 tables took 0.03 seconds, and 20,000 more than the one second, so there the source says that the read
-took too long and how long it was allowed to take. No check judges a part of a
-catalog, so each check that needs this one reports that it had no evidence, and why: the read, its limit and the number
-of rows. The same holds for a catalog of SQL Server that was read only in part.
+took too long and how long it was allowed to take. YugabyteDB has to put its whole list together before the first row
+comes, which took up to 0.5 seconds for 2,000 tables with 6,000 indexes. If it needs more than the second, the read fails
+at its limit.
+
+No check judges a part of a catalog, so each check that needs this one reports that it had no evidence, and why: the
+read, its limit and the number of rows. The same holds for a catalog of SQL Server that was read only in part.
 
 ### SQL Server catalogs in pages
 

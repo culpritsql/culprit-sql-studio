@@ -17,9 +17,14 @@ use crate::{
     paged_capture::{PageRead, PageRow, SchemaRead, tests::Capture},
     statements::known_columns,
 };
-use culprit_model::{Result, coverage::UnreadAnswer, time::canonical_time, waits::WaitClass};
+use culprit_model::{
+    Result,
+    coverage::{SourcePart, UnreadAnswer},
+    time::canonical_time,
+    waits::WaitClass,
+};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionTarget, SnapshotScope,
+    CollectionBudget, CollectionStop, CollectionTarget, SnapshotScope, SourcePartition,
     query_definitions::seen::{SeenStatement, SeenStatements},
     text_query::{ArrayParameter, Row},
 };
@@ -74,6 +79,22 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     assert!(!check.unchanged);
     assert!(matches!(check.scopes.as_slice(), [SnapshotScope::Available { complete: false, .. }]));
     assert!(reader.replies.is_empty());
+}
+
+#[tokio::test]
+async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_database() {
+    for list in [SchemaRead::Tables, SchemaRead::Indexes] {
+        let budget = CollectionBudget::default();
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Schema(list), budget);
+        let mut replies = context(NODE, STARTED);
+        replies.extend(context(NODE, STARTED));
+        let mut reader = scripted(replies);
+        let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
+        assert!(header.execution().unwrap().names_its_server(false));
+        assert_eq!(header.partition(), &SourcePartition::Target);
+        let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
+        assert_eq!(check.execution.map(|node| node.partition), header.execution().map(|node| node.partition.clone()));
+    }
 }
 
 fn statement(id: &str, at: &str, calls: &str, more: &[(&str, Option<&str>)]) -> Row {
@@ -506,8 +527,9 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
 /// A capture that reaches its row limit keeps the rows that it has and says that there are more.
 #[tokio::test]
 async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
-    let table = |oid: &str| {
+    let table = |oid: &str, all: &str| {
         row(&[
+            ("all_rows", Some(all)),
             ("native_id", Some(oid)),
             ("row_estimate", None),
             ("schema_name", Some("shop")),
@@ -519,7 +541,7 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
             ("owner_oid", Some("10")),
         ])
     };
-    for (rows, complete) in [(2, true), (3, false)] {
+    for (rows, all, left_out) in [(2, "2", None), (3, "700", Some(SourcePart::FirstRows { of: Some(700) }))] {
         let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
         let recipe = PageRead::Schema(SchemaRead::Tables);
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), recipe, budget);
@@ -529,11 +551,11 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
         capture.describe(&mut reader, Approval::default()).await.unwrap();
         let request = capture.request().unwrap();
         assert!(request.sql.ends_with("ORDER BY c.oid LIMIT 3") && request.limit == 3, "{}", request.sql);
-        let tables = (1..=rows).map(|oid| table(&oid.to_string())).collect::<Vec<_>>();
+        let tables = (1..=rows).map(|oid| table(&oid.to_string(), all)).collect::<Vec<_>>();
         assert_eq!(capture.decode(&tables, true).unwrap().len(), rows);
         let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;
         let [SnapshotScope::Available { part, .. }] = scopes.as_slice() else { panic!("one source") };
-        assert_eq!(part.is_none(), complete, "{rows}");
+        assert_eq!(part, &left_out, "{rows}");
     }
 }
 

@@ -395,13 +395,14 @@ impl OriginalRelation {
 
     /// A node keeps no catalog of its own that a new session could use, so each row that a statement looks up by itself can
     /// cost a question to the master. With 2,000 tables, that took 12 s for the indexes, and joining whole sets takes less
-    /// than one.
+    /// than one. `all_rows` says how many the database has, also if the limit leaves out some of them.
     pub fn sql(self, limit: usize) -> String {
         match self {
             Self::Table => format!(
                 "SELECT c.oid::text AS native_id,n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
                 keys.indrelid IS NOT NULL AS has_pk,parents.partition_of,
-                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,c.reltuples::text AS row_estimate
+                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,c.reltuples::text AS row_estimate,
+                (count(*) OVER ())::text AS all_rows
                 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                 LEFT JOIN (SELECT x.indrelid FROM pg_catalog.pg_index x WHERE x.indisprimary) keys ON keys.indrelid=c.oid
                 LEFT JOIN ({PARENTS}) parents ON parents.inhrelid=c.oid
@@ -415,7 +416,8 @@ impl OriginalRelation {
                 x.indkey::text AS key_numbers,x.indnkeyatts::text AS key_count,x.indnatts::text AS attribute_count,
                 x.indoption::text AS options,x.indclass::text AS native_opclasses,x.indcollation::text AS native_collations,
                 keys.key_opclasses,parents.partition_of,
-                md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
+                md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5,
+                (count(*) OVER ())::text AS all_rows
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
                 JOIN pg_catalog.pg_am am ON am.oid=i.relam
@@ -436,6 +438,11 @@ impl OriginalRelation {
                 missing_parts = index_parts::missing_sql()
             ),
         }
+    }
+
+    /// How many rows the whole list has, also if the read has only the first ones.
+    pub fn all_rows(row: &impl NativeRow) -> Result<u64> {
+        Columns(row).required("all_rows")
     }
 
     pub fn decode(self, row: &impl NativeRow, database_oid: u32) -> Result<OriginalCatalogRow> {

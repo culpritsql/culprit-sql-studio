@@ -7,7 +7,7 @@ pub use blockers::{LastAnswer, Polled};
 use super::{
     approval::Approval,
     native::{self, metadata},
-    recipes::Registration,
+    recipes::{Registration, TELEMETRY},
 };
 use culprit_model::{MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant, time::canonical_time};
 use culprit_protocol::text_query::NoticeRead;
@@ -29,14 +29,8 @@ use crate::{
 /// catalog fetches it from the cluster's master: 340 ms of CPU for the sessions, and 450 to 750 ms with the locks. In a
 /// session that stays open they take 10 and 20 to 75 ms. 280 idle sessions cost about as much as none. A node without a
 /// free processor doesn't always answer within the second, and then the poll fails.
-pub(super) const LIMIT: CollectionBudget = CollectionBudget {
-    max_snapshot_rows: 500,
-    page_rows: 500,
-    max_queries: 6,
-    statement_timeout_ms: 1_000,
-    total_timeout_ms: 5_000,
-    ..CollectionBudget::upper_limits()
-};
+pub(super) const LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 6, ..TELEMETRY };
 
 pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
     let poll = crate::activity::selected_query(server.compatibility, read.limit.max_snapshot_rows as usize + 1);

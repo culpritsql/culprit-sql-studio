@@ -76,8 +76,13 @@ fn index(
     let named = [("native_id", id), ("schema_name", "public"), ("name", name), ("table_name", "invoice_lines")];
     let state = [("primary", primary), ("unique", primary), ("ready", "t"), ("valid", "t"), ("access_method", "lsm")];
     let key = [("key_numbers", column), ("key_count", "1"), ("attribute_count", "1"), ("options", "4")];
-    let types =
-        [("relation_oid", "100"), ("native_opclasses", "9942"), ("native_collations", "0"), ("key_opclasses", "")];
+    let types = [
+        ("relation_oid", "100"),
+        ("native_opclasses", "9942"),
+        ("native_collations", "0"),
+        ("key_opclasses", ""),
+        ("all_rows", "2"),
+    ];
     let known = named.into_iter().chain(state).chain(key).chain(types).map(|(name, value)| (name, Some(value)));
     known.chain(["partition_of", "expression_md5", "predicate_md5"].map(|name| (name, None))).collect()
 }

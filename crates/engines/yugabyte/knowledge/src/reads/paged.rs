@@ -5,8 +5,9 @@ use super::native::{
     metadata::{self, Metadata},
     schema, statements as counters,
 };
-use super::recipes::{Registration, Route};
+use super::recipes::{Registration, Route, TELEMETRY};
 use crate::{
+    catalog_scan::OriginalRelation,
     family::{
         statement_history::{StatementMemory, StatementRead},
         statement_texts,
@@ -35,16 +36,34 @@ pub struct EarlierStatements {
     statements: Arc<StatementMemory>,
 }
 
-/// Every node keeps its own statements, and only the most expensive ones of a full node fit into a capture.
+/// Every node keeps its own statements, and only the most expensive ones of a full node fit into a capture. The session's
+/// own setup, two three-query identity bounds, the extension's form and columns, a survey and one read of the counters.
+///
+/// On a node of 2026.1 with 4,800 statements, a read costs 0.5 s of CPU, and most of that is the new session. The longest of
+/// its statements took 0.22 s.
 pub(super) const STATEMENTS_LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: MAX_LISTED, ..CollectionBudget::upper_limits() };
+    CollectionBudget { max_snapshot_rows: MAX_LISTED, max_queries: 11, ..TELEMETRY };
 
-/// Each node has its own statements and plans, so such a read says which node it asked and since when that one runs.
+/// The session's own setup, two three-query identity bounds, and one list. A database with more tables or indexes than this
+/// keeps those with the lowest OIDs, and the capture says how many there are.
+///
+/// On a node of 2026.1, the session and its two questions who the server is cost 0.3 s of CPU, and 2,000 tables with 6,000
+/// indexes 0.1 s more for the tables and 0.3 s for the indexes. Such a list took up to 0.5 s of the second that it may
+/// take. With many more, it runs out of its time and the read fails, because a set that is joined has no first rows.
+pub(super) const CATALOG_LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: 10_000, max_queries: 8, ..TELEMETRY };
+
+/// Which node the read asked, and since when that one runs. Each node has its own statements and plans, so without its name
+/// they are nobody's. It has the same tables as every other node.
 fn execution(recipe: Recipe, before: &Metadata, after: &Metadata) -> Result<Option<NativeReadContext>> {
-    if !counts_statements(recipe) && recipe != Recipe::Plans {
-        return Ok(None);
+    let node = before.completed_action_context(after);
+    match recipe {
+        Recipe::Statements | Recipe::Definitions | Recipe::Plans => {
+            node.map(Some).ok_or_else(|| CollectionStop::SourceUnavailable.error())
+        }
+        Recipe::Schema(schema::Kind::Tables | schema::Kind::Indexes) => Ok(node),
+        Recipe::Schema(schema::Kind::Catalog(_) | schema::Kind::Settings) => Ok(None),
     }
-    before.completed_action_context(after).map(Some).ok_or_else(|| CollectionStop::SourceUnavailable.error())
 }
 
 /// How many rows of the node a read takes. Only statements share a record with others.
@@ -143,6 +162,8 @@ pub struct PageCapture {
     budget: CollectionBudget,
     baseline: Option<Baseline>,
     rows_read: usize,
+    /// How many rows the node has. Only a list of tables or indexes says so.
+    all_rows: Option<u64>,
     /// Only a read of the statement counters looks at it.
     earlier: Option<Arc<EarlierStatements>>,
     /// Only for the statement counters.
@@ -161,6 +182,7 @@ impl PageCapture {
             budget,
             baseline: None,
             rows_read: 0,
+            all_rows: None,
             earlier: None,
             statements: None,
             unread_texts: None,
@@ -251,6 +273,11 @@ impl PageCapture {
     pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         self.rows_read += rows.len();
+        if matches!(self.recipe, Recipe::Schema(schema::Kind::Tables | schema::Kind::Indexes))
+            && self.all_rows.is_none()
+        {
+            self.all_rows = rows.first().map(OriginalRelation::all_rows).transpose()?;
+        }
         if let Some(read) = &mut self.statements {
             let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
             let samples =
@@ -299,7 +326,7 @@ impl PageCapture {
                 complete,
                 failure: None,
                 unread_counts: Vec::new(),
-                part: cut.then_some(SourcePart::FirstRows { of: None }),
+                part: cut.then_some(SourcePart::FirstRows { of: self.all_rows }),
                 unread_texts: self.unread_texts.clone(),
             }],
         })

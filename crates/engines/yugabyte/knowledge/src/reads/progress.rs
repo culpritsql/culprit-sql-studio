@@ -1,5 +1,8 @@
 //! Node-scoped progress and the evidence required before estimating a running statement.
-use super::{ScanDriver, native, probe, recipes::Registration};
+use super::{
+    ScanDriver, native, probe,
+    recipes::{Registration, TELEMETRY},
+};
 use crate::interactive::{ProgressCommand, YsqlProgress, append_note, progress_activity_sql, progress_phase_sql};
 use culprit_model::{ActivityKey, NativeActivityIdentity, Result, message};
 use culprit_protocol::{
@@ -13,14 +16,8 @@ pub use reader::{capture, validate_origin};
 pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
 /// The session's own setup, two three-query identity bounds, two actor points and progress, within a short deadline.
-pub(super) const LIMIT: CollectionBudget = CollectionBudget {
-    max_snapshot_rows: 1,
-    page_rows: 1,
-    max_queries: 10,
-    statement_timeout_ms: 1_000,
-    total_timeout_ms: 5_000,
-    ..CollectionBudget::upper_limits()
-};
+pub(super) const LIMIT: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: 1, page_rows: 1, max_queries: 10, ..TELEMETRY };
 
 /// The clocks of the selected request are parameters, so any request has the same statements.
 pub(super) fn statements(_: &Registration, server: &probe::Probe) -> Result<Vec<String>> {

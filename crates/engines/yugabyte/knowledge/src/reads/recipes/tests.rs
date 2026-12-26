@@ -271,29 +271,28 @@ fn a_probe_knows_what_the_samples_of_this_server_say_about_a_request() {
     assert_eq!(known("f", "t"), AshRequests::Unknown);
 }
 
+/// The most questions of each read that the collector starts by itself, with the setup of the session.
 #[test]
-fn only_activity_and_progress_use_short_telemetry_deadlines() {
+fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
+    let mut counted = vec![];
     for read in REGISTRATIONS {
-        match read.route {
-            Route::Activity | Route::MaintenanceProgress => (),
-            Route::Operational | Route::Snapshot(_) => {
-                let rows = match read.route {
-                    Route::Snapshot(PageRead::Statements) => MAX_LISTED,
-                    _ => CollectionBudget::upper_limits().max_snapshot_rows,
-                };
-                assert_eq!(
-                    read.limit,
-                    CollectionBudget { max_snapshot_rows: rows, ..CollectionBudget::upper_limits() }
-                );
-                continue;
-            }
-        };
         read.limit.validate().unwrap();
-        // A poll asks once who the server is, and not which views it has.
-        let queries = if matches!(read.route, Route::Activity) { 6 } else { 10 };
-        assert_eq!(read.limit.max_queries, queries);
-        assert_eq!((read.limit.statement_timeout_ms, read.limit.total_timeout_ms), (1_000, 5_000));
+        let limits = (read.limit.statement_timeout_ms, read.limit.total_timeout_ms);
+        if read.is_guarded() || matches!(read.route, Route::MaintenanceProgress) {
+            assert_eq!(limits, (1_000, 5_000), "{}", read.id);
+            counted.push((read.id, read.limit.max_queries, read.limit.max_snapshot_rows));
+        } else {
+            assert_eq!(read.limit, CollectionBudget::upper_limits(), "{}", read.id);
+        }
     }
+    let expected = [
+        ("yugabyte.activity", 6, 500),
+        ("yugabyte.maintenance-progress", 10, 1),
+        ("yugabyte.statement-counters", 11, MAX_LISTED),
+        ("yugabyte.tables", 8, 10_000),
+        ("yugabyte.indexes", 8, 10_000),
+    ];
+    assert_eq!(counted, expected);
 }
 
 #[test]

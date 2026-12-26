@@ -159,6 +159,9 @@ macro_rules! reads {
 }
 
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
+/// A read that the collector starts by itself gives up early, so a slow node keeps its capacity for its own work.
+pub(super) const TELEMETRY: CollectionBudget =
+    CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 5_000, ..PAGES };
 
 /// What other logins do on the node, and what only an administrator of the cluster sees: the CPU and memory of the hosts, or
 /// who waits for whom. Each right opens its own part.
@@ -169,12 +172,12 @@ reads! {
     "yugabyte.activity", 9, Baseline, [Route::Activity], measured::NEWEST, activity::LIMIT, STATS_AND_CLUSTER, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], measured::NONE, progress::LIMIT, ALL_STATS, progress::statements;
     "yugabyte.operational", 3, Baseline, [Route::Operational], measured::NONE, PAGES, STATS_AND_CLUSTER, operational::statements;
-    "yugabyte.statement-counters", 4, Baseline, [Route::Snapshot(Statements)], measured::NONE, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
+    "yugabyte.statement-counters", 5, Baseline, [Route::Snapshot(Statements)], measured::NEWEST, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "yugabyte.statement-definitions", 1, Investigation, [Route::Snapshot(Definitions)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "yugabyte.retained-plans", 1, Investigation, [Route::Snapshot(Plans)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "yugabyte.settings", 2, Baseline, [Route::Snapshot(Schema(Settings))], measured::NONE, PAGES, OPEN, paged::statements;
-    "yugabyte.tables", 1, Baseline, [Route::Snapshot(Schema(Tables))], measured::NONE, PAGES, OPEN, paged::statements;
-    "yugabyte.indexes", 1, Baseline, [Route::Snapshot(Schema(Indexes))], measured::NONE, PAGES, OPEN, paged::statements;
+    "yugabyte.tables", 2, Baseline, [Route::Snapshot(Schema(Tables))], measured::NEWEST, paged::CATALOG_LIMIT, OPEN, paged::statements;
+    "yugabyte.indexes", 2, Baseline, [Route::Snapshot(Schema(Indexes))], measured::NEWEST, paged::CATALOG_LIMIT, OPEN, paged::statements;
     "yugabyte.columns", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Columns)))], measured::NONE, PAGES, OPEN, paged::statements;
     "yugabyte.foreign-keys", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::ForeignKeys)))], measured::NONE, PAGES, OPEN, paged::statements;
     // Only a scan asks for the unvalidated constraints alone.
