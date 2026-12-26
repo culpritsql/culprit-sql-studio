@@ -141,32 +141,6 @@ impl CollectionDescription {
         Some(self.target.engine())
     }
 
-    /// Bind an unadorned completed snapshot to its declared read. The capture name and
-    /// registered read key can differ, so the owner supplies the key together with its scope.
-    pub(crate) fn declared_snapshot<Scope>(
-        &self,
-        dataset: SnapshotDataset,
-        bind: impl FnOnce(Option<&crate::facts::EngineFact>) -> Result<(culprit_model::SourceId, Scope)>,
-    ) -> Result<culprit_protocol::CollectionDescriptionFields<Scope>> {
-        let SourceObservation::Snapshot { snapshot, header: None, scope } = &self.observation else {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        if snapshot.dataset != dataset || matches!(self.target, CollectionTarget::ConfiguredConnection(_)) {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let (source, scope) = bind(scope.as_ref())?;
-        let description = culprit_protocol::CollectionDescriptionFields {
-            target: self.target.clone(),
-            partition: self.partition.clone(),
-            source,
-            observation: snapshot.observation_frame()?,
-            continuity: self.continuity.clone(),
-            scope,
-        };
-        description.validate()?;
-        Ok(description)
-    }
-
     /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.
     pub fn resource_sample_records(&self) -> Option<u32> {
         let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation else {

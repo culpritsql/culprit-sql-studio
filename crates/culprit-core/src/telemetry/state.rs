@@ -220,21 +220,6 @@ mod paging_tests {
         }
     }
     #[test]
-    fn only_a_completed_matching_snapshot_can_bind_a_declared_read() {
-        let before = source();
-        let bind = |_: Option<&crate::facts::EngineFact>| Ok((culprit_model::SourceId::from_static("read-source"), ()));
-        assert!(before.declared_snapshot(SnapshotDataset::Operational, bind).is_err());
-        let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();
-        assert!(completed.declared_snapshot(SnapshotDataset::Tables, bind).is_err());
-        let read = completed.declared_snapshot(SnapshotDataset::Operational, bind).unwrap();
-        assert_eq!(read.target, before.target);
-        assert_eq!(read.partition, before.partition);
-        assert_eq!(read.source.as_str(), "read-source");
-        assert_eq!(read.observation, completion().observation_frame().unwrap());
-        assert_eq!(read.continuity, before.continuity);
-    }
-
-    #[test]
     fn completion_adds_final_counts_and_times_without_changing_source_identity_or_scope() {
         let before = source();
         let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();

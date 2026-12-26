@@ -104,13 +104,6 @@ impl SnapshotDraft {
             .and_then(ObservationBody::engine_fact_mut))
     }
 
-    pub(super) fn take_singleton(&mut self, select: Select) -> Result<Option<EngineFact>> {
-        match self.take_body(|body| body.engine_fact().is_some_and(select))? {
-            Some(ObservationBody::Engine(fact)) => Ok(Some(fact)),
-            _ => Ok(None),
-        }
-    }
-
     /// Validate a replacement before removing any originals. An explicit clear
     /// or a valid replacement also repairs duplicate entries in a draft.
     fn replace_body(
@@ -315,7 +308,6 @@ macro_rules! snapshot_field {
     ($owner:ident, $fact:ident::$variant:ident($ty:ty) => $get:ident
         $(, via $($select:ident)::+)?
         $(, edit $(#[$edit_attr:meta])* $edit:ident)?
-        $(, take $take:ident)?
         $(, set $(#[$set_attr:meta])* $set:ident($input:ty))?
     ) => {
         mod $get {
@@ -334,15 +326,6 @@ macro_rules! snapshot_field {
             $(#[$edit_attr])*
             pub fn $edit(snapshot: &mut Snapshot) -> Option<&mut $ty> {
                 match snapshot.singleton_mut($get::SELECT).ok()?? {
-                    $crate::facts::EngineFact::$owner($fact::$variant(value)) => Some(value),
-                    _ => None,
-                }
-            }
-        )?
-
-        $(
-            pub fn $take(snapshot: &mut Snapshot) -> Option<Box<$ty>> {
-                match snapshot.take_singleton($get::SELECT).ok()?? {
                     $crate::facts::EngineFact::$owner($fact::$variant(value)) => Some(value),
                     _ => None,
                 }

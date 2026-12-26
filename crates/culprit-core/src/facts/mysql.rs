@@ -14,15 +14,6 @@ use culprit_mysql_knowledge::galera::ClusterHealth;
 pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
 
-impl EngineFact {
-    pub(crate) fn statement_event_work(
-        &self,
-    ) -> Option<&culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation> {
-        let Self::Mysql(fact) = self else { return None };
-        fact.current_request_work()
-    }
-}
-
 snapshot_field!(Mysql, MysqlFact::ClusterHealth(ClusterHealth) => cluster_health,
     edit cluster_health_mut,
     set set_cluster_health(ClusterHealth)
