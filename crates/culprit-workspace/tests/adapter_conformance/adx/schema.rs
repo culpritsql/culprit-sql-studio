@@ -177,7 +177,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
     let schema = Schema::from_logical(logical).unwrap();
     let wire = wire(&schema, &TelemetryRecord::QueryRuntime(native.clone()));
     let RuntimeMeasurement {
-        key: NativeMeasurementKey { native: NativeIdentity { id, qualifiers, original: None }, cohort, references },
+        key: NativeMeasurementKey { native: NativeIdentity { id, qualifiers, original }, cohort, references },
         executions,
         metrics: native_metrics,
         page_server_reads,
@@ -185,6 +185,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
         first_execution_at,
         last_execution_at,
     } = native;
+    assert!(original.is_none(), "a name that nobody withheld has no original beside it");
     assert_eq!(wire["NativeRowId"], id);
     assert_eq!(json_cell(&wire, "NativeDimensions"), json!(qualifiers));
     assert_eq!(json_cell(&wire, "NativeReferences"), json!(references));
