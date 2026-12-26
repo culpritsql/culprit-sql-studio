@@ -1074,13 +1074,20 @@ impl MissingRight {
 pub struct SourceFailure {
     code: ErrorCode,
     missing_right: Option<MissingRight>,
+    time_limit_ms: Option<u32>,
 }
 
 impl SourceFailure {
     /// The owner of the read knows that the login may not see everything. `rights` are those that it declares for this one
     /// source, not for its whole read, each a `DeclaredRight` or its name.
     pub fn missing(rights: &[impl Display]) -> Self {
-        Self { code: ErrorCode::PermissionDenied, missing_right: Some(MissingRight::named(rights)) }
+        let right = Some(MissingRight::named(rights));
+        Self { missing_right: right, ..ErrorCode::PermissionDenied.into() }
+    }
+
+    /// The server ended the statement of this one source at its time limit. The session goes on.
+    pub fn not_in_time(limit: std::time::Duration) -> Self {
+        Self { time_limit_ms: u32::try_from(limit.as_millis()).ok(), ..ErrorCode::Timeout.into() }
     }
 
     /// An error that names its right knows better than the declaration of the source. One that isn't about a right gets
@@ -1089,7 +1096,7 @@ impl SourceFailure {
         let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
         match refusal {
             Some(SourceRefusal::MissingRight { rights }) => {
-                Self { code: error.code, missing_right: Some(MissingRight::Named { rights: rights.clone() }) }
+                Self { missing_right: Some(MissingRight::Named { rights: rights.clone() }), ..error.code.into() }
             }
             None if error.is_about_a_right() => Self::missing(rights),
             _ => error.code.into(),
@@ -1108,7 +1115,8 @@ impl SourceFailure {
 
 impl From<ErrorCode> for SourceFailure {
     fn from(code: ErrorCode) -> Self {
-        Self { code, missing_right: (code == ErrorCode::PermissionDenied).then_some(MissingRight::NotKnown) }
+        let missing_right = (code == ErrorCode::PermissionDenied).then_some(MissingRight::NotKnown);
+        Self { code, missing_right, time_limit_ms: None }
     }
 }
 
@@ -1173,6 +1181,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub missing_right: Option<MissingRight>,
+    /// How long the statement of this source was allowed to take. Set when it wasn't through by then, so there are no rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub time_limit_ms: Option<u32>,
     pub stopped: Option<CollectionStop>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<UnreadCount>>", optional)]
@@ -1245,10 +1257,12 @@ impl StateSourceCoverage {
 
     /// What the source did deliver stays.
     pub fn failure(&self) -> Option<SourceFailure> {
-        self.error_code.map(|code| SourceFailure { code, missing_right: self.missing_right.clone() })
+        let (missing_right, time_limit_ms) = (self.missing_right.clone(), self.time_limit_ms);
+        self.error_code.map(|code| SourceFailure { code, missing_right, time_limit_ms })
     }
 
     pub fn with_failure(mut self, failure: Option<SourceFailure>) -> Self {
+        self.time_limit_ms = failure.as_ref().and_then(|failure| failure.time_limit_ms);
         let (code, right) = failure.map(|failure| (failure.code, failure.missing_right)).unzip();
         (self.error_code, self.missing_right) = (code, right.flatten());
         self
@@ -1425,8 +1439,13 @@ impl StateSourceCoverage {
     ) -> Option<crate::i18n::Message> {
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let right = || self.missing_right.as_ref().and_then(MissingRight::message);
+        let not_in_time = |limit| {
+            let limit = crate::format::duration(f64::from(limit));
+            crate::message!("collection.not_in_time", source = self.source.as_str(), limit = limit)
+        };
         refused
             .or_else(right)
+            .or_else(|| self.time_limit_ms.map(not_in_time))
             .or_else(|| self.stopped.map(CollectionStop::message))
             .or_else(|| self.error_code.map(on_error))
     }
@@ -1452,6 +1471,7 @@ impl StateSourceCoverage {
             complete_scope,
             error_code: None,
             missing_right: None,
+            time_limit_ms: None,
             stopped: None,
             unread_counts: Vec::new(),
             part: None,
@@ -1469,59 +1489,17 @@ impl StateSourceCoverage {
             server_started_at: None,
             all_rows: None,
         }
+    }
+    /// Without any rows of the source, for a reason that `state` names.
+    fn without_rows(source: String, state: SourceState) -> Self {
+        Self { state, ..Self::observed(source, 0, false) }
     }
     pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
-        let SourceFailure { code, missing_right } = failure.into();
-        Self {
-            source,
-            state: SourceState::Unavailable,
-            records: 0,
-            complete_scope: false,
-            error_code: Some(code),
-            missing_right,
-            stopped,
-            unread_counts: Vec::new(),
-            part: None,
-            costliest: None,
-            failure_kinds: None,
-            calls_without_entry: None,
-            refused: None,
-            unread_log: None,
-            unread_lock_waits: None,
-            unplaced: None,
-            unread_blockers: None,
-            unread_transactions: None,
-            unread_texts: None,
-            unknown_rest: false,
-            server_started_at: None,
-            all_rows: None,
-        }
+        let unread = Self { stopped, ..Self::without_rows(source, SourceState::Unavailable) };
+        unread.with_failure(Some(failure.into()))
     }
     pub fn not_applicable(source: String) -> Self {
-        Self {
-            source,
-            state: SourceState::NotApplicable,
-            records: 0,
-            complete_scope: false,
-            error_code: None,
-            missing_right: None,
-            stopped: None,
-            unread_counts: Vec::new(),
-            part: None,
-            costliest: None,
-            failure_kinds: None,
-            calls_without_entry: None,
-            refused: None,
-            unread_log: None,
-            unread_lock_waits: None,
-            unplaced: None,
-            unread_blockers: None,
-            unread_transactions: None,
-            unread_texts: None,
-            unknown_rest: false,
-            server_started_at: None,
-            all_rows: None,
-        }
+        Self::without_rows(source, SourceState::NotApplicable)
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
     /// when the original coverage declares at least one.
@@ -1549,6 +1527,9 @@ impl StateSourceCoverage {
                 .missing_right
                 .as_ref()
                 .is_none_or(|right| self.error_code == Some(ErrorCode::PermissionDenied) && right.is_valid())
+            && self.time_limit_ms.is_none_or(|limit| {
+                limit > 0 && self.state == SourceState::Unavailable && self.error_code == Some(ErrorCode::Timeout)
+            })
             && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
             && self.costliest.is_none_or(|part| {
                 let leaves_out = part.read < part.of || part.read == part.of && self.has_more_than_listed();
@@ -1822,6 +1803,23 @@ mod tests {
             );
         }
         assert!(partial.with_failure(None).missing_right.is_none());
+    }
+
+    #[test]
+    fn a_source_that_took_too_long_says_how_long_it_was_allowed_to_take() {
+        let late = SourceFailure::not_in_time(std::time::Duration::from_millis(900));
+        let source = StateSourceCoverage::unavailable("tables".into(), late.clone(), None);
+        assert!(source.is_valid() && !source.fully_observed());
+        assert_eq!(source.failure(), Some(late));
+        let saved = serde_json::to_string(&source).unwrap();
+        assert_eq!(serde_json::from_str::<StateSourceCoverage>(&saved).unwrap(), source);
+        let outcome = read_outcome(&source, 0, true).unwrap();
+        assert!(outcome.reason_text().unwrap().contains("more than 900 ms for tables"));
+        // Only a source without rows can have been too slow.
+        let state = SourceState::Partial;
+        assert!(!StateSourceCoverage { state, ..source.clone() }.is_valid());
+        assert!(!StateSourceCoverage { error_code: Some(ErrorCode::QueryFailed), ..source.clone() }.is_valid());
+        assert!(source.with_failure(None).time_limit_ms.is_none());
     }
 
     #[test]

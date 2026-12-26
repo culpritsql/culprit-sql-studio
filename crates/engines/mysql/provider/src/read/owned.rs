@@ -545,14 +545,13 @@ async fn initialize(
             phase.optional_setup(client, statement.into()).await?;
         }
     }
-    let setting = crate::connect::session_timeout_sql(
-        flavor,
-        Duration::from_millis(phase.accounting.budget.statement_timeout_ms.into()),
-    );
+    let budget = &phase.accounting.budget;
     if person_started {
-        phase.optional_setup(client, setting).await?;
+        let limit = Duration::from_millis(budget.statement_timeout_ms.into());
+        phase.optional_setup(client, crate::connect::session_timeout_sql(flavor, limit)).await?;
     } else {
-        phase.setup(client, setting).await?;
+        let limit = culprit_mysql_knowledge::reads::session::statement_limit(budget);
+        phase.setup(client, crate::connect::session_timeout_sql(flavor, limit)).await?;
     }
     if let (Scope::Database, Some(database)) = (scope, &connector.database)
         && let Ok(quoted) = culprit_mysql_portable::PROFILE.grammar().quote_strict(database)

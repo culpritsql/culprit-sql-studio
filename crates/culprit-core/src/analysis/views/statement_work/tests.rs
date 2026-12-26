@@ -320,6 +320,7 @@ fn report_for(
             unknown_rest: false,
             server_started_at: None,
             all_rows: None,
+            time_limit_ms: None,
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

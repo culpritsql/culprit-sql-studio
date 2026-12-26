@@ -32,6 +32,24 @@ pub fn missing_reason(error: culprit_model::Error) -> Result<culprit_protocol::a
     })
 }
 
+/// The time that the server gets for one statement of the collector. The client waits a little longer: if the server ends
+/// the statement itself, the session goes on and the read can say what it didn't get. If the client has to end it, the
+/// session is gone as well.
+pub fn statement_limit(budget: &culprit_protocol::CollectionBudget) -> std::time::Duration {
+    std::time::Duration::from_millis(u64::from(budget.statement_timeout_ms) * 9 / 10)
+}
+
+/// The server itself ended this one statement at its time limit, so the session goes on. A lock that nobody released in
+/// time ends a statement as well, but that says nothing about how long the read itself takes.
+pub(crate) fn ended_at_time_limit(error: &culprit_model::Error) -> bool {
+    use culprit_model::error::{DatabaseCode, FailureClass::Database};
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    matches!(class, Some(Database { code: Some(DatabaseCode::Number(MYSQL_TIME_LIMIT | MARIADB_TIME_LIMIT)), .. }))
+}
+/// `ER_QUERY_TIMEOUT` and `ER_STATEMENT_TIMEOUT`.
+const MYSQL_TIME_LIMIT: u32 = 3024;
+const MARIADB_TIME_LIMIT: u32 = 1969;
+
 /// Only the endpoint identity is required for catalog and workload scope. No driver handles or credentials.
 #[derive(Clone, Copy)]
 pub struct Target<'a> {

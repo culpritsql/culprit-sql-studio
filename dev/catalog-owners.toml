@@ -3469,6 +3469,7 @@ keys = [
   "collection.more_rows",
   "collection.more_rows_of",
   "collection.no_connection",
+  "collection.not_in_time",
   "collection.question_rests",
   "collection.refused_column",
   "collection.refused_rows",

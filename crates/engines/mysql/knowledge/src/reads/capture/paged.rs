@@ -209,6 +209,12 @@ impl Recipe {
             && code == ErrorCode::PermissionDenied
     }
 
+    /// How long the read takes depends on how many objects there are. The digests need several statements about one moment,
+    /// so without one of them they say nothing.
+    fn can_be_too_slow(self) -> bool {
+        matches!(self, Self::Catalog(_) | Self::Operational(_))
+    }
+
     fn complete_scope(self, meta: &Metadata) -> bool {
         !matches!(self, Self::Catalog(_)) || meta.database_wide
     }
