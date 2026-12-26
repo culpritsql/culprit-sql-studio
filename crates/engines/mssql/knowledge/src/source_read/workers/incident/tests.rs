@@ -19,6 +19,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity,
     activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+    derived_diagnosis::participants::{DerivedHolding, HeldAmount, HeldUnit},
     source_read::SnapshotReceipts,
 };
 use serde_json::json;
@@ -111,6 +112,15 @@ fn lock_wait(owner: &str) -> Option<serde_json::Value> {
     }))
 }
 
+fn workers(amount: u64, total: u64) -> DerivedHolding {
+    DerivedHolding::Measured(HeldAmount::new(Counter::new(amount), Some(Counter::new(total)), HeldUnit::Workers))
+}
+
+fn held(incident: &IncidentExplanation, session: &str) -> Option<DerivedHolding> {
+    let is_it = |entry: &&DerivedParticipant| entry.actor.as_ref().unwrap().session().unwrap().id == session;
+    incident.participants.entries.iter().find(is_it).unwrap().sightings[0].held.clone()
+}
+
 fn sessions(incident: &IncidentExplanation, role: Role) -> Vec<String> {
     let taking_part = incident.participants.entries.iter().filter(|entry| entry.is(role));
     taking_part.map(|entry| entry.actor.as_ref().unwrap().session().unwrap().id).collect()
@@ -197,6 +207,21 @@ fn without_a_common_blocker_the_request_with_the_most_workers_comes_first() {
     let incident = server.worker(42, 0, None).worker(45, 0, None).worker(45, 0, None).worker(45, 0, None).explain();
     assert!(names(&incident, Holder::Request, "45", 3, 4), "{:?}", incident.claims);
     assert_eq!(sessions(&incident, Role::Contributor), ["45", "42"]);
+    assert_eq!(held(&incident, "45"), Some(workers(3, 4)));
+    assert_eq!(held(&incident, "42"), Some(workers(1, 4)));
+}
+
+/// Only the workers where others wait for one count, for the request as for all of them.
+#[test]
+fn a_request_holds_what_it_has_where_others_wait_and_whoever_waits_for_a_lock_holds_nothing() {
+    let mut server = Server::new();
+    server.session("42", None).session("43", lock_wait("44")).session("45", None);
+    server.worker(42, 0, None).worker(42, 0, None).worker(42, 1, None).worker(43, 0, Some(44)).worker(45, 1, None);
+    let incident = server.explain();
+    assert_eq!(held(&incident, "42"), Some(workers(2, 3)), "one of its three is on a scheduler without a queue");
+    for (session, why) in [("43", "it waits itself"), ("45", "nobody waits for a worker there")] {
+        assert_eq!(held(&incident, session), None, "{why}");
+    }
 }
 
 #[test]

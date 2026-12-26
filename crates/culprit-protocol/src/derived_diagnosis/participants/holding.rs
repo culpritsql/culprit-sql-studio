@@ -32,6 +32,8 @@ pub struct HeldAmount {
 #[engine_owners(api = culprit_model)]
 pub enum HeldUnit {
     Bytes,
+    /// Threads that run requests. The total counts those of all requests that were checked, not all that a server can have.
+    Workers,
 }
 
 /// Those who had so little of what ran short, beside others who had much more, that none of them stands out.

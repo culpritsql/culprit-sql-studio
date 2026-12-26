@@ -339,6 +339,8 @@
   "view.case.held.part_of": "{n, plural, one {It held {amount} of {total}.} other {Together they held {amount} of {total}.}}",
   "view.case.held.small_ones": "{n, plural, one {At {at}, {count} other request held {most}.} other {At {at}, {count} other requests held {most} each at most, {together} together.}}",
   "view.case.held.small_ones_of": "{n, plural, one {At {at}, {count} other request held {most}, {share} of it all.} other {At {at}, {count} other requests held {most} each at most, {share} together.}}",
+  "view.case.held.workers": "{n, plural, one {{count} worker} other {{count} workers}}",
+  "view.case.held.workers_checked": "{n, plural, one {the {count} that was checked} other {the {count} that were checked}}",
   "view.case.history.ambiguous": "Several queries of the query history fit: {queries}. Which one ran isn't known.",
   "view.case.history.family": "These queries of the query history have the same hash: {queries}. Which one ran isn't known.",
   "view.case.history.more": "{n, plural, one {{count} more query fits and isn't listed} other {{count} more queries fit and aren't listed}}.",

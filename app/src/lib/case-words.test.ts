@@ -98,6 +98,9 @@ test("a moment says how much of what ran short the session held", () => {
   expect(sightingWords(seen({ kind: "not-measured" }))).toBe(sightingWords(seen(null)));
   expect(sightingWords(seen(part("8388608"), "2097152"))).not.toContain("reserved");
   expect(sightingWords(seen(part("8388608"), "1048576"))).toContain("reserved");
+  const workers = sightingWords(seen({ kind: "measured", data: { amount: "300", total: "512", unit: "workers" } }, "300"));
+  expect(workers).toContain("It held 300 workers of the 512 that were checked.");
+  expect(workers).toContain("reserved");
 });
 
 test("a blocker that follows from the others is told as such", () => {

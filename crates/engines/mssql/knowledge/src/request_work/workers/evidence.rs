@@ -1,5 +1,6 @@
 //! Interpret the retained point once. Task units never substitute for assigned-worker identities.
 use super::*;
+use culprit_protocol::derived_diagnosis::participants::{DerivedHolding, HeldAmount, HeldUnit};
 use std::{cmp::Reverse, collections::BTreeMap};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,8 +239,23 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
         })
     }
 
+    /// The workers of all checked requests on the schedulers with a queue. The server can have more of them.
+    fn checked_workers(&self) -> u32 {
+        self.request_workers.iter().map(|row| row.assigned_workers).sum()
+    }
+
+    /// How many workers this request had on the schedulers with a queue.
+    pub(crate) fn held_by(&self, request: &ActivityKey) -> DerivedHolding {
+        let Some(row) = self.request_workers.iter().find(|row| row.request == *request) else {
+            return DerivedHolding::NotMeasured;
+        };
+        let workers = |count: u32| Counter::new(count.into());
+        let total = Some(workers(self.checked_workers()));
+        DerivedHolding::Measured(HeldAmount::new(workers(row.assigned_workers), total, HeldUnit::Workers))
+    }
+
     pub fn holder(&self) -> Option<WorkerHolder<'_, Owner>> {
-        let total = self.request_workers.iter().map(|row| row.assigned_workers).sum::<u32>();
+        let total = self.checked_workers();
         let (mut behind, mut counted) = (BTreeMap::new(), BTreeSet::new());
         for edge in &self.blocking {
             let is_new = counted.insert((&edge.affected, edge.queue_scheduler_id, edge.owner.session()));

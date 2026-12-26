@@ -306,12 +306,18 @@ export function partInCase({ roles, unseen }: DerivedParticipant): string {
   return [...parts, ...(unseen ? [unseenWords(unseen)] : [])].join(" ");
 }
 
-const heldAmount: Record<HeldUnit, (amount: number) => string> = { bytes };
+const workers = (amount: number) => t("view.case.held.workers", { n: amount, count: count(amount) });
+const workersChecked = (total: number) => t("view.case.held.workers_checked", { n: total, count: count(total) });
+/** What one had, and what all had together. The second follows an amount that already names the unit. */
+const HELD: Record<HeldUnit, { one: (amount: number) => string; all: (total: number) => string }> = {
+  bytes: { one: bytes, all: bytes },
+  workers: { one: workers, all: workersChecked },
+};
 
 function partHeld({ amount, total, unit }: HeldAmount): string {
-  const said = heldAmount[unit];
-  return total == null ? t("view.case.held.part", { n: 1, amount: said(Number(amount)) })
-    : t("view.case.held.part_of", { n: 1, amount: said(Number(amount)), total: said(Number(total)) });
+  const said = HELD[unit];
+  return total == null ? t("view.case.held.part", { n: 1, amount: said.one(Number(amount)) })
+    : t("view.case.held.part_of", { n: 1, amount: said.one(Number(amount)), total: said.all(Number(total)) });
 }
 
 export function sightingWords(seen: DerivedSighting): string {

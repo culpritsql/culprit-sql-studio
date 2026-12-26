@@ -267,8 +267,23 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
 }
 
 fn held(amount: Counter, unit: HeldUnit) -> MessageValue {
+    let amount = amount.get();
     match unit {
-        HeldUnit::Bytes => MessageValue::Bytes(amount.get() as f64),
+        HeldUnit::Bytes => MessageValue::Bytes(amount as f64),
+        HeldUnit::Workers => {
+            message!("view.case.held.workers", n = amount, count = MessageValue::Count(amount as f64)).into()
+        }
+    }
+}
+
+/// All that there was of it, after an amount that already names the unit.
+fn held_by_all(total: Counter, unit: HeldUnit) -> MessageValue {
+    match unit {
+        HeldUnit::Bytes => held(total, unit),
+        HeldUnit::Workers => {
+            let total = total.get();
+            message!("view.case.held.workers_checked", n = total, count = MessageValue::Count(total as f64)).into()
+        }
     }
 }
 
@@ -277,7 +292,7 @@ pub(super) fn part_held(part: &HeldAmount, holders: usize) -> Message {
     let amount = held(part.amount, part.unit);
     match part.total {
         Some(total) => {
-            message!("view.case.held.part_of", n = holders, amount = amount, total = held(total, part.unit))
+            message!("view.case.held.part_of", n = holders, amount = amount, total = held_by_all(total, part.unit))
         }
         None => message!("view.case.held.part", n = holders, amount = amount),
     }

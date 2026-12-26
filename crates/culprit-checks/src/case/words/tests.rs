@@ -387,6 +387,16 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
     let same = held(part(3, Some(8)));
     assert!(same.contains("It held 3.0 MB of 8.0 MB.") && !same.contains("reserved"), "one amount, said once: {same}");
     assert!(!held(Some(DerivedHolding::NotMeasured)).contains("held"));
+    let workers = |amount, total: Option<u64>| {
+        let part = HeldAmount::new(Counter::new(amount), total.map(Counter::new), HeldUnit::Workers);
+        Some(DerivedHolding::Measured(part))
+    };
+    let some = held(workers(300, Some(1_512)));
+    assert!(some.contains("It held 300 workers of the 1,512 that were checked."), "{some}");
+    assert!(some.contains("3.0 MB of memory reserved"), "workers aren't that memory: {some}");
+    let only = held(workers(1, Some(1)));
+    assert!(only.contains("It held 1 worker of the 1 that was checked."), "{only}");
+    assert!(held(workers(300, None)).contains("It held 300 workers of what ran short."));
     let mut wrote = |bytes| {
         seen.transaction.as_mut().unwrap().log_bytes = Some(Counter::new(bytes));
         said_of(&seen)
@@ -421,6 +431,11 @@ fn the_small_holders_are_one_line_with_or_without_the_whole() {
     assert!(of_all.contains(AT) && of_all.contains("135 other requests held 2.0 MB each at most, 27"), "{of_all}");
     assert!(line(135, None).contains("135 other requests held 2.0 MB each at most, 270"), "{}", line(135, None));
     assert!(line(1, Some(1_000)).contains("1 other request held 2.0 MB, "), "{}", line(1, Some(1_000)));
+    let one_each = HeldAmount::new(Counter::new(40), Some(Counter::new(400)), HeldUnit::Workers);
+    let small =
+        DerivedSmallHolders { observed_at: AT.into(), holders: 40, most_each: Counter::new(1), together: one_each };
+    let small = said(&[small_holders(&small)]);
+    assert!(small.contains("40 other requests held 1 worker each at most, 10"), "{small}");
 }
 
 /// The count is one of the whole cluster, and the names are those of one node. Nobody may add them up.
