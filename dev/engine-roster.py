@@ -1279,9 +1279,10 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            }",
             "        }",
             "",
-            *(line for variant, _, owner in having for line in (
-                f"        impl From<{owner}::Readings> for $readings {{",
-                f"            fn from(own: {owner}::Readings) -> Self {{",
+            # Only a name that needs no trait to be looked up tells the compiler that these are different types.
+            *(line for variant, module, _ in having for line in (
+                f"        impl From<{module}::own_histories::Readings> for $readings {{",
+                f"            fn from(own: {module}::own_histories::Readings) -> Self {{",
                 f"                Self::{variant}(own)",
                 "            }",
                 "        }",

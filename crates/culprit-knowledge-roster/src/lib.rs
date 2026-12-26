@@ -1199,14 +1199,14 @@ macro_rules! engine_histories {
             }
         }
 
-        impl From<<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings> for $readings {
-            fn from(own: <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings) -> Self {
+        impl From<$crate::postgres::own_histories::Readings> for $readings {
+            fn from(own: $crate::postgres::own_histories::Readings) -> Self {
                 Self::Postgres(own)
             }
         }
 
-        impl From<<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings> for $readings {
-            fn from(own: <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings) -> Self {
+        impl From<$crate::mysql::own_histories::Readings> for $readings {
+            fn from(own: $crate::mysql::own_histories::Readings) -> Self {
                 Self::Mysql(own)
             }
         }

@@ -13,6 +13,9 @@ use culprit_protocol::{
     own_histories::{FollowUp, HistoryCapture, HistoryRow, OwnHistories},
 };
 
+/// The host keeps them in a union with those of the other engines, and finds them there under this name.
+pub type Readings = PostgresErrorReadings;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostgresSeries {
     ReplicationErrors,
@@ -34,7 +37,7 @@ fn error_row<'a>(row: &HistoryRow<'a>) -> Option<PostgresErrorRow<'a>> {
 
 impl OwnHistories for PostgresFact<(), (), (), (), (), ()> {
     type Series = PostgresSeries;
-    type Readings = PostgresErrorReadings;
+    type Readings = Readings;
     type Change<'a> = &'a PostgresErrorInterval;
     type Incident = PostgresDiagnosticIncident;
 

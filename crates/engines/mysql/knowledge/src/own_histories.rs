@@ -38,6 +38,9 @@ impl CounterHistoryFamily for MysqlSeries {
     }
 }
 
+/// The host keeps them in a union with those of the other engines, and finds them there under this name.
+pub type Readings = MysqlReadings;
+
 #[derive(Clone, Debug)]
 pub enum MysqlReadings {
     Operational(OperationalReadings),
@@ -59,7 +62,7 @@ fn digests<'a>(row: &HistoryRow<'a>) -> impl Iterator<Item = DigestOriginal<'a>>
 
 impl OwnHistories for MysqlFact<(), (), ()> {
     type Series = MysqlSeries;
-    type Readings = MysqlReadings;
+    type Readings = Readings;
     type Change<'a> = MysqlChange<'a>;
     type Incident = MysqlDiagnosticIncident;
 
