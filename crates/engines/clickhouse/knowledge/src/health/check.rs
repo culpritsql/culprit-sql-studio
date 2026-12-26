@@ -14,7 +14,7 @@ use culprit_model::{
         Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
         SubjectKind,
     },
-    i18n::{Message, MessageValue},
+    i18n::Message,
     workload::Workload,
 };
 
@@ -211,11 +211,7 @@ pub(crate) fn words(case: &Case) -> Words {
     let example = case.point.summary_message();
     let says_how_often = matches!(&case.point, ClickHouseObservation::Failure(row) if row.counted.is_some());
     let mut summary = if case.observations > 1 && !says_how_often {
-        culprit_model::message!(
-            "provider.clickhouse.repeated",
-            example = example,
-            observations = MessageValue::Count(case.observations as f64)
-        )
+        culprit_model::message!("provider.clickhouse.repeated", example = example, observations = case.observations)
     } else {
         example
     };

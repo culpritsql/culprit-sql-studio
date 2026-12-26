@@ -104,10 +104,10 @@ impl ClickHousePartsMinute {
             "provider.clickhouse.part_flow",
             table = super::table_argument(&self.table),
             at = MessageValue::Timestamp(time),
-            created = MessageValue::Count(self.new_parts as f64),
+            created = self.new_parts,
             inserted = MessageValue::Count(self.inserted_rows as f64),
-            merged = MessageValue::Count(self.merged_parts as f64),
-            inputs = MessageValue::Count(self.merge_input_parts as f64)
+            merged = self.merged_parts,
+            inputs = self.merge_input_parts
         )
     }
 }

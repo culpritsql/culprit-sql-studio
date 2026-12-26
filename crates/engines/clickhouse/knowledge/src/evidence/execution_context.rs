@@ -106,7 +106,6 @@ impl ClickHouseReplica {
 }
 impl ClickHouseReplicationTask {
     pub(crate) fn postponement_message(&self) -> culprit_model::i18n::Message {
-        use culprit_model::i18n::MessageValue;
         let reason = match self.postpone_reason {
             Some(ClickHousePostponement::RetryBackoff) => culprit_model::message!("provider.clickhouse.postpone.retry"),
             Some(ClickHousePostponement::ConflictingPart) => {
@@ -124,7 +123,7 @@ impl ClickHouseReplicationTask {
             "provider.clickhouse.postpone.task",
             task = self.task_type.as_str(),
             entry = self.node_name.as_str(),
-            count = MessageValue::Count(self.num_postponed as f64),
+            count = self.num_postponed,
             reason = reason
         )
     }

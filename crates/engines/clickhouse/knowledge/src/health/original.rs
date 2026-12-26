@@ -155,7 +155,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
             culprit_model::message!(
                 "provider.clickhouse.context_family",
                 family = family.family.as_str(),
-                runs = MessageValue::Count(family.executions as f64),
+                runs = family.executions,
                 from = MessageValue::Timestamp(family.from.clone()),
                 until = MessageValue::Timestamp(family.until.clone())
             )
@@ -210,7 +210,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
         ClickHouseObservation::Parts(row) => culprit_model::message!(
             "provider.clickhouse.context_parts",
             partition = MessageValue::private_engine_text(&row.partition_id),
-            parts = MessageValue::Count(row.active_parts as f64)
+            parts = row.active_parts
         ),
         ClickHouseObservation::Merge(row) => culprit_model::message!(
             "provider.clickhouse.context_merge",
@@ -219,12 +219,12 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
         ClickHouseObservation::Replica(row) => culprit_model::message!(
             "provider.clickhouse.context_replica",
             replica = row.replica_name.as_str(),
-            tasks = MessageValue::Count(row.queue_size as f64)
+            tasks = row.queue_size
         ),
         ClickHouseObservation::Mutation(row) => culprit_model::message!(
             "provider.clickhouse.context_mutation",
             mutation = row.mutation_id.as_str(),
-            parts = MessageValue::Count(row.parts_to_do as f64)
+            parts = row.parts_to_do
         ),
         _ => return None,
     };

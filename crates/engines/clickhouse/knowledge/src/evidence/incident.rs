@@ -172,8 +172,8 @@ impl ClickHouseFailure {
         let Some(counted) = self.counted else { return example };
         let how_often = culprit_model::message!(
             "provider.clickhouse.counted_failures",
-            failures = MessageValue::Count(counted.failures as f64),
-            runs = MessageValue::Count(counted.runs as f64)
+            failures = counted.failures,
+            runs = counted.runs
         );
         Message::append_paragraph(example, how_often)
     }
@@ -305,9 +305,9 @@ impl ClickHouseObservation {
         {
             return Some(message!(
                 "provider.clickhouse.activity_context",
-                running = MessageValue::Count(row.running_queries as f64),
-                merges = MessageValue::Count(row.merges as f64),
-                mutations = MessageValue::Count(row.mutations as f64)
+                running = row.running_queries,
+                merges = row.merges,
+                mutations = row.mutations
             ));
         }
         let Self::NodeMinute(row) = context else { return None };
@@ -341,7 +341,7 @@ impl ClickHouseObservation {
                 family = row.family.as_str(),
                 earlier = MessageValue::Duration(row.earlier_ms as f64 / row.earlier_runs as f64),
                 recent = MessageValue::Duration(row.recent_ms as f64 / row.recent_runs as f64),
-                runs = MessageValue::Count(row.recent_runs as f64)
+                runs = row.recent_runs
             ),
             Self::ViewEvent(row) => row.summary_message(),
             Self::Replica(row) => culprit_model::message!(
@@ -349,7 +349,7 @@ impl ClickHouseObservation {
                 node = row.node.as_str(),
                 table = relation_label(&format!("{}.{}", row.database, row.table)),
                 replica = row.replica_name.as_str(),
-                tasks = MessageValue::Count(row.queue_size as f64),
+                tasks = row.queue_size,
                 lag = MessageValue::Duration(row.absolute_delay as f64 * 1000.)
             ),
             _ => self.table_summary(),
