@@ -156,6 +156,49 @@ fn a_refused_question_and_the_next_ones_wait_for_the_load() {
     assert_eq!(rest.map_or(0, |rest| rest.postponed_ms), 0);
 }
 
+/// The scheduler knows whose load was too high, but not which one, and not what a question uses. So a poll that is refused
+/// again and again keeps every question about its database back, for as long as that goes on.
+#[test]
+fn today_refused_polls_also_hold_back_a_question_that_its_source_would_let_through() {
+    let fleet = databases(1, &[ACTIVITY, DEADLOCKS]);
+    let mut run = Run::new(&fleet);
+    let refused = LoadCheck { refused_by: Some(MeasurementScope::Database), passed: vec![] };
+    let (mut refusals, mut question) = (0, None);
+    while run.now < 1_200 {
+        match run.start() {
+            Work::Scheduled(poll) if matches!(poll.schedule.collection, ScheduledCollection::Activity { .. }) => {
+                run.end(Outcome::Complete, ReadCost::default(), &LoadCheck::default());
+                if refusals == 1 && question.is_none() {
+                    let found = lock_wait(&fleet, 0, "blocking", run.now);
+                    run.found(&found);
+                    question = Some(found);
+                }
+            }
+            Work::Scheduled(_) => {
+                refusals += 1;
+                run.end(Outcome::Pressure, ReadCost::default(), &refused);
+            }
+            Work::Focused(_) => panic!("it went out after {} s and {refusals} refused polls", run.now),
+        }
+    }
+    let question = question.expect("an activity poll found a wait after the first refusal");
+    assert!(refusals >= 15, "{refusals} refused polls");
+
+    // The first poll that measures room lets it go.
+    let room = LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database, MeasurementScope::Server] };
+    let asked = loop {
+        match run.start() {
+            Work::Scheduled(poll) if matches!(poll.schedule.collection, ScheduledCollection::Activity { .. }) => {
+                run.end(Outcome::Complete, ReadCost::default(), &LoadCheck::default());
+            }
+            Work::Scheduled(_) => run.end(Outcome::Complete, ReadCost::default(), &room),
+            Work::Focused(asked) => break asked,
+        }
+    };
+    assert_eq!(asked.key, question.key);
+    assert!(run.now < 1_200 + 2 * 75, "{} s", run.now);
+}
+
 /// Nobody knows whether the read before it still runs.
 #[test]
 fn a_question_waits_for_unconfirmed_work_in_its_pool() {
