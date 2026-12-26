@@ -260,7 +260,7 @@ mod tests {
             assert!(!words.contains("left out"), "{words}");
             let of_a_longer_list = about(1234).finding(found).unwrap().render();
             assert!(of_a_longer_list.starts_with(&words), "{of_a_longer_list}");
-            assert!(of_a_longer_list.contains("Requests left out: 1,234."), "{of_a_longer_list}");
+            assert!(of_a_longer_list.contains("Requests left out: 1.2K."), "{of_a_longer_list}");
         }
         let holders = MssqlDiagnosticFocus::PageTaskHolders { focus: Box::new(holders) };
         assert_eq!(holders.finding(Some(1)), None, "its answer names the holder");

@@ -390,9 +390,16 @@ fn verified(unchanged: Result<bool>) -> Result<()> {
     unchanged?.then_some(()).ok_or_else(|| CollectionStop::SourceChanged.error())
 }
 
-/// The number of bound values and the row limit follow the budget and the rows that came before.
+/// The number of bound values and the row limit follow the budget and the rows that came before, and so do the amounts of
+/// work that a digest has to pass.
 fn shape(sql: &str) -> String {
-    let mut text = sql.to_owned();
+    let mut parts = sql.split('>');
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let after = part.trim_start_matches(|digit: char| digit.is_ascii_digit());
+        text += if after.len() < part.len() { ">n" } else { ">" };
+        text += after;
+    }
     while text.contains("?,?") {
         text = text.replace("?,?", "?");
     }
@@ -433,17 +440,17 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
 
 /// By that number, a poll that stops at its limit knows whether it still has everybody who waits for a lock.
 #[test]
-fn a_poll_hands_on_how_many_sessions_wait_if_the_release_counts_them() {
+fn a_poll_of_every_session_hands_on_how_many_wait_even_if_the_release_cannot_count_them() {
     let mut counted = BTreeSet::new();
     for version in VERSIONS {
         let host = Host { version, instrumented: true, ..Default::default() };
         let mut session = Session { host, sent: vec![], reads: 0 };
         let poll = complete(activity::capture(&mut session, &host, &CollectionBudget::default())).unwrap();
         let asks = session.sent.iter().any(|sql| sql.contains("AS waiting_sessions"));
-        assert_eq!(poll.snapshot.counted.waiting_for_lock, asks.then_some(1), "{version}");
+        assert_eq!(poll.snapshot.counted.waiting_for_lock, Some(1), "{version}");
         counted.insert(asks);
     }
-    assert!(counted.contains(&true));
+    assert_eq!(counted, BTreeSet::from([false, true]), "the server counts them, or the poll does");
 }
 
 #[test]

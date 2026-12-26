@@ -17,8 +17,8 @@ const COLUMNS: [&str; 6] = [
 ];
 /// 2020-01-01T00:00:00Z, long before the reads.
 const BEGAN: u64 = 1_577_836_800_000_000;
-/// Two records of five digests besides the one with the sums.
-const BUDGET: CollectionBudget = CollectionBudget { max_snapshot_rows: 3, page_rows: 5, ..STANDARD };
+/// Two records of five digests besides the one with the sums and the one for the SQL of some.
+const BUDGET: CollectionBudget = CollectionBudget { max_snapshot_rows: 4, page_rows: 5, ..STANDARD };
 const STANDARD: CollectionBudget = CollectionBudget::upper_limits();
 const PLACES: u32 = 10;
 

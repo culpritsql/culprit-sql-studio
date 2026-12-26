@@ -5,7 +5,10 @@ use crate::activity::reads::held::memory::fixture::{context, reader_with_identit
 use crate::activity::reads::held::{IdentityDetail, rows};
 use crate::request_work::memory::GrantStatementRelationship;
 use crate::row::{Val, replace};
-use crate::session::{ReadError, scripted::refusal};
+use crate::session::{
+    ReadError,
+    scripted::{Pinned, refusal},
+};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{Counter, ErrorCode, plan::DefinitionPayload};
 use culprit_protocol::activity::{ActivityWaitClass, AnswerPart, ChainMember};
@@ -220,7 +223,9 @@ async fn a_late_or_refused_text_costs_only_the_texts_and_never_the_grants() {
     for failure in [ReadError::Stopped(CollectionStop::TimedOut), refusal(ErrorCode::PermissionDenied, 300)] {
         let mut replies = replies(vec![native_row()], true);
         replies[4] = Err(failure);
-        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase);
+        // A question of the collector is approved, and only such a read keeps its session after a statement that was late.
+        let mut reader = reader_with_identity(replies, IdentityDetail::AzureDatabase)
+            .map_fixture_session(|session| session.with_binding(Pinned));
         let (capture, participants, texts) = reader.capture_grant_participants(&with_two_others()).await.unwrap();
         assert!(matches!(participants, GrantParticipants::Observed { .. }));
         assert_eq!(capture.observations.len(), 1);

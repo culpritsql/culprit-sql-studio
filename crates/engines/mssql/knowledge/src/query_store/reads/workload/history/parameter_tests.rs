@@ -262,7 +262,7 @@ fn relationship_metadata_has_no_runtime_population_or_payload_traversal() {
     use crate::query_store::reads::catalog_sql::definitions::{Kind, PayloadRead};
     let (sql, _) = Kind::Query.payloads(&[3], PayloadRead::Inline(512), true).unwrap();
     assert!(sql.contains("f.query_variant_query_id=ids.id"));
-    assert!(sql.contains("OPTION (MAXDOP 1)"));
+    assert!(sql.contains("OPTION (MAXDOP 1, LOOP JOIN)"));
     for absent in ["query_store_runtime_stats", "query_store_runtime_stats_interval", "SUM(", "GROUP BY", "query_plan)"]
     {
         assert!(!sql.contains(absent), "{absent}");
