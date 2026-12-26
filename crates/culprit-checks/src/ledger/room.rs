@@ -46,8 +46,8 @@ pub fn thin(page: &mut HourPage, keep: usize) {
     keep_largest(page, keep);
 }
 
-/// Keeps the subjects with the largest part of any measure and says how much the others had. One that had a large part of
-/// the hour at some time comes first.
+/// Keeps the subjects with the largest part of any measure and says how much the others had. The database itself comes
+/// first, and so does one that had a large part of the hour at some time.
 pub(super) fn keep_largest(page: &mut HourPage, keep: usize) {
     let mut whole = BTreeMap::<LedgerMeasure, f64>::new();
     let alone = || page.entries.iter().filter(|(key, _)| key.by.is_none());
@@ -62,6 +62,10 @@ pub(super) fn keep_largest(page: &mut HourPage, keep: usize) {
     }
     for key in &page.large_so_far {
         parts.insert(&key.subject, f64::INFINITY);
+    }
+    // The others are compared with it, whatever its own number is.
+    if let Some(part) = parts.get_mut(&CauseSubject::Database) {
+        *part = f64::INFINITY;
     }
     let mut ranked: Vec<_> = parts.into_iter().collect();
     ranked.sort_by(|(one, first), (other, second)| second.total_cmp(first).then_with(|| one.cmp(other)));

@@ -56,6 +56,18 @@ fn the_largest_part_of_any_measure_stays_and_the_rest_is_added_up() {
     assert_eq!((page.left_out[&LOCKS].subjects, subjects(&page)), (4, 1));
 }
 
+/// After a restart, the counters of the server are younger than what is known of most of its indexes.
+#[test]
+fn the_database_stays_in_a_page_with_larger_numbers() {
+    let unread = |subject| LedgerKey { subject, measure: LedgerMeasure::UnreadMinutes, by: None };
+    let database = unread(CauseSubject::Database);
+    let entries =
+        [(database.clone(), highest(5.0)), (unread(thing("a")), highest(900.0)), (unread(thing("b")), highest(800.0))];
+    let mut page = page(1, Covered::whole(), &entries);
+    thin(&mut page, 2);
+    assert_eq!(page.entries.into_keys().collect::<BTreeSet<_>>(), [database, unread(thing("a"))].into());
+}
+
 #[test]
 fn work_without_a_text_is_still_known_as_such_when_it_is_left_out() {
     let known = StatementId::HashAndText { hash: "0B".into(), schema: None, text_digest: "0".repeat(64) };
