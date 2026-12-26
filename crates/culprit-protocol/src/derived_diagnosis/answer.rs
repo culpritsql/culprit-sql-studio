@@ -180,7 +180,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
         let [seen_from, seen_until] = seen;
         RankedAnswer {
             kind: DerivedAnswerKind::Finding,
-            case_id: self.identity.id.to_string(),
+            case_id: self.identity.id.as_str().to_owned(),
             analysis_id: analysis_id.to_owned(),
             title: self.finding.title.clone(),
             headline: case.in_one_sentence(),
@@ -200,7 +200,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
     pub fn answer(&self) -> DerivedAnswer {
         DerivedAnswer {
             kind: DerivedAnswerKind::Finding,
-            case_id: self.identity.id.to_string(),
+            case_id: self.identity.id.as_str().to_owned(),
             title: self.finding.title.clone(),
             summary: self.finding.summary.clone(),
             statement: self.case.answered_statement(),
