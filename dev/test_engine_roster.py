@@ -395,6 +395,19 @@ class EngineRosterTests(unittest.TestCase):
             pairs = [line for line in diagnoses.splitlines() if f"(Self::{own}(own), " in line]
             self.assertEqual([f"$Signal::{own}(signal)" in line for line in pairs], [True] if path else [], owner.tag)
 
+    def test_every_engine_with_a_scheduler_of_its_own_says_what_its_runs_are(self):
+        text = roster.render_knowledge_union(self.manifest)
+        unions = text.split("macro_rules! engine_runs")[1].split("macro_rules!")[0]
+        for part, into in (("identity", "$union"), ("time", "$whole"), ("diagnostics", "$whole")):
+            union = unions.split(f"    ({part}")[1].split("\n    };")[0]
+            for owner in self.manifest.owners:
+                path = f"$crate::{owner.tag}::{getattr(owner.knowledge.runs, part, None)}"
+                own = 1 if getattr(owner.knowledge.runs, part, None) else 0
+                self.assertEqual(union.count(f"            {owner.variant}({path}),"), own, (part, owner.tag))
+                self.assertEqual(union.count(f"impl From<{path}> for {into} "), own, (part, owner.tag))
+                answered = 0 if part == "diagnostics" else own
+                self.assertEqual(union.count(f"Self::{owner.variant}(own) => "), answered, (part, owner.tag))
+
     def test_each_engine_has_a_place_only_where_it_knows_something_alone(self):
         unions = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_kept")[1]
         for place in roster.KEPT:
@@ -425,6 +438,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"recipe": None, "focus": "question::Question"}, "recipe must be the path of a Rust type"),
             ({"incidents": {"incident": "incidents::Own"}}, "incidents must be the paths of two Rust types"),
             ({"incidents": {"incident": "incidents::Own", "family": "own()"}}, "incidents must be the paths of two Rust types"),
+            ({"runs": {"time": "jobs::RunTime"}}, "runs must be the path of a Rust type"),
+            ({"runs": {"identity": "jobs::Run", "status": "jobs::Status"}}, "runs must be the path of a Rust type"),
             ({"kept": {"table": "table()"}}, "table must be the path of a Rust type"),
             ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query"),
             ({"conditions": {"family": "conditions::Family"}}, "conditions must be the path of a Rust type"),

@@ -789,8 +789,12 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             "namespace" => reference.acquisition.namespace = value,
             "clock" => reference.acquisition.observed_from = value,
             "native" => {
-                let JobExecutionIdentity::TimescaleHistory(
-                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity { run_id, .. },
+                let JobExecutionIdentity::Postgres(
+                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(
+                        culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
+                            run_id, ..
+                        },
+                    ),
                 ) = &mut reference.native
                 else {
                     panic!("expected Timescale history");

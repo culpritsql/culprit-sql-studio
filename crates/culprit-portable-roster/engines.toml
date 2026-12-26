@@ -105,6 +105,7 @@ signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
 focus = "focused_recipe::diagnostic::MssqlDiagnosticFocus"
 diagnosis = "diagnostic_report::MssqlDiagnosticReport"
+runs = { identity = "agent_jobs::recorded::AgentRunIdentity", time = "agent_jobs::recorded::AgentRunTime", diagnostics = "agent_jobs::recorded::AgentRunDiagnostics" }
 incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
 conditions = { condition = "diagnostic_signal::original::MssqlOriginalCondition", family = "dataset::IncidentFamily" }
 reports = "own_reports::MssqlReport"
@@ -133,6 +134,7 @@ datasets = { dataset = "source_question::PostgresDataset", question = "source_qu
 histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
 gauge = "replication::PostgresReplicationGauge"
+runs = { identity = "timescale::jobs::recorded::TimescaleRunIdentity", diagnostics = "timescale::jobs::recorded::TimescaleRunDiagnostics" }
 incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", family = "incident_history::PostgresIncidentFamily" }
 conditions = { condition = "own_conditions::PostgresOriginalCondition" }
 kept = { table = "timescale::HypertableStorage" }
@@ -180,6 +182,7 @@ answers = ["samples", "request_work", "jobs", "failures", "questions", "health",
 datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
 histories = true
 gauge = "replication_trends::MysqlReplicationGauge"
+runs = { identity = "jobs::recorded::EventRunIdentity", time = "jobs::recorded::EventRunTime" }
 incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily", verdict = "incidents::MysqlVerdict" }
 conditions = { condition = "own_conditions::MysqlOriginalCondition" }
 

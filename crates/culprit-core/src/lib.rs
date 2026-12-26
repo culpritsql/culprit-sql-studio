@@ -119,8 +119,9 @@ pub use crate::snapshot_opt_in::SnapshotOptIn;
 pub type IndexConfigurationReport =
     culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;
 pub use crate::reports::jobs_report::{
-    JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity,
-    JobExecutionProjection, JobExecutionReference, JobExecutionTime, JobsReport,
+    EngineRunDiagnostics, EngineRunTime, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics,
+    JobExecutionEvent, JobExecutionIdentity, JobExecutionProjection, JobExecutionReference, JobExecutionTime,
+    JobsReport,
 };
 pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};

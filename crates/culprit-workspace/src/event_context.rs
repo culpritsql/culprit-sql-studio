@@ -628,12 +628,13 @@ mod tests {
             assert!(event.job_execution_is_valid());
             event
         };
-        let foreign =
-            job(JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+        let foreign = job(JobExecutionIdentity::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunIdentity::Active(
+            culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
                 job_id: "orders".into(),
                 agent_session_id: "1".into(),
                 started_without_offset: "2026-01-01T10:01:00".into(),
-            }));
+            },
+        )));
         let events = workspace.timeline();
         let route = workspace.connections().saved_route(&info.name).unwrap();
         let request = changes::ChangeRequest { cloud: Some(false), ..Default::default() };
@@ -642,12 +643,14 @@ mod tests {
         assert_eq!(error.message, t!("collection.invalid_source"));
         assert!(output.events.is_empty());
 
-        let own = job(JobExecutionIdentity::TimescaleHistory(
-            culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
-                job_id: "orders".into(),
-                run_id: "1".into(),
-                started_at: times[1].into(),
-            },
+        let own = job(JobExecutionIdentity::Postgres(
+            culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(
+                culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
+                    job_id: "orders".into(),
+                    run_id: "1".into(),
+                    started_at: times[1].into(),
+                },
+            ),
         ));
         events.add_context(&route, &mut output, &request, vec![own.clone()], engine).await.unwrap();
         assert_eq!(output.events, vec![own]);

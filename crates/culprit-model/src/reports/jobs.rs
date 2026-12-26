@@ -3,7 +3,7 @@
 mod executions;
 pub use executions::{
     JobExecution, JobExecutionEvent, JobExecutionProjection, JobExecutionReference, JobSubject, JobTimeline,
-    NativeExecution, NativeJobIdentity,
+    NativeExecution, NativeJobIdentity, OwnRunTime, UtcRun,
 };
 
 use serde::{Deserialize, Serialize};

@@ -167,16 +167,23 @@ impl Synthesizer for JobChangeAnalysis {
         let [row] = output.changes.as_mut_slice() else { panic!("one Timescale job event") };
         let event = &mut row.change;
         let job = event.job_execution.as_mut().expect("verified native job");
-        assert!(matches!(job.reference.native, culprit_core::JobExecutionIdentity::TimescaleHistory(_)));
+        assert!(matches!(
+            job.reference.native,
+            culprit_core::JobExecutionIdentity::Postgres(
+                culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(_)
+            )
+        ));
         if self.foreign {
             // Keep the genuine source receipt and assessment so this still reaches
             // the selected roster's rejection of the substituted native identity.
-            job.reference.native = culprit_core::JobExecutionIdentity::MssqlAgentActive(
-                culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
-                    job_id: "orders".into(),
-                    agent_session_id: "1".into(),
-                    started_without_offset: "2020-01-01T10:00:00".into(),
-                },
+            job.reference.native = culprit_core::JobExecutionIdentity::Mssql(
+                culprit_mssql::agent_jobs::recorded::AgentRunIdentity::Active(
+                    culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+                        job_id: "orders".into(),
+                        agent_session_id: "1".into(),
+                        started_without_offset: "2020-01-01T10:00:00".into(),
+                    },
+                ),
             );
             job.status = culprit_model::JobExecutionStatus::InProgress;
             event.at.clone_from(&job.reference.acquisition.observed_from);

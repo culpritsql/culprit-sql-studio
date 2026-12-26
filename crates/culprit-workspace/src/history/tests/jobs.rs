@@ -72,8 +72,10 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
     };
     let mut false_job = job.clone();
     let false_receipt = false_job.job_execution.as_mut().unwrap();
-    let culprit_core::JobExecutionIdentity::TimescaleHistory(
-        culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity { run_id, .. },
+    let culprit_core::JobExecutionIdentity::Postgres(
+        culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(
+            culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity { run_id, .. },
+        ),
     ) = &mut false_receipt.reference.native
     else {
         panic!("Timescale history receipt");

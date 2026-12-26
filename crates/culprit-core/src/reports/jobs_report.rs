@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod executions;
 pub use executions::{
-    JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity, JobExecutionProjection,
-    JobExecutionReference, JobExecutionTime,
+    EngineRunDiagnostics, EngineRunTime, JobExecution, JobExecutionDiagnostics, JobExecutionEvent,
+    JobExecutionIdentity, JobExecutionProjection, JobExecutionReference, JobExecutionTime,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,12 +91,14 @@ mod job_execution_tests {
             },
             source: "timescale-job-runs".into(),
             observation_key: digest(b"original row"),
-            native: JobExecutionIdentity::TimescaleHistory(
-                culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
-                    job_id: "1001".into(),
-                    run_id: "123".into(),
-                    started_at: "2026-10-11T12:00:00Z".into(),
-                },
+            native: JobExecutionIdentity::Postgres(
+                culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleRunIdentity::History(
+                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
+                        job_id: "1001".into(),
+                        run_id: "123".into(),
+                        started_at: "2026-10-11T12:00:00Z".into(),
+                    },
+                ),
             ),
         };
         let mut event = ChangeEvent::new(
@@ -176,13 +178,15 @@ mod job_execution_tests {
         let original = event(JobExecutionStatus::Failed, "2026-10-11T14:00:01Z");
         let mut local = original.clone();
         local.job_execution.as_mut().unwrap().reference.native =
-            JobExecutionIdentity::MssqlAgentHistory(culprit_mssql::agent_jobs::recorded::AgentHistoryIdentity {
-                job_id: "a".into(),
-                history_id: "1".into(),
-                step_id: "1".into(),
-                run_date: "20261025".into(),
-                run_time: "33000".into(),
-            });
+            JobExecutionIdentity::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunIdentity::History(
+                culprit_mssql::agent_jobs::recorded::AgentHistoryIdentity {
+                    job_id: "a".into(),
+                    history_id: "1".into(),
+                    step_id: "1".into(),
+                    run_date: "20261025".into(),
+                    run_time: "33000".into(),
+                },
+            ));
         assert!(!local.job_execution_is_valid());
         assert!(in_range(vec![local], 0.0, f64::MAX).is_empty());
         let mut named = original.clone();
@@ -197,11 +201,13 @@ mod job_execution_tests {
         active.job_execution.as_mut().unwrap().status = JobExecutionStatus::InProgress;
         active.job_execution.as_mut().unwrap().reference.source = "mssql-agent-jobs".into();
         active.job_execution.as_mut().unwrap().reference.native =
-            JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
-                job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
-                agent_session_id: "2147483647".into(),
-                started_without_offset: "2026-10-11T16:59:00.000".into(),
-            });
+            JobExecutionIdentity::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunIdentity::Active(
+                culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+                    job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
+                    agent_session_id: "2147483647".into(),
+                    started_without_offset: "2026-10-11T16:59:00.000".into(),
+                },
+            ));
         active.id =
             format!("job-execution:{}:{}", active.job_execution.as_ref().unwrap().reference.key().unwrap(), active.at);
         assert!(active.job_execution_is_valid());
@@ -210,11 +216,13 @@ mod job_execution_tests {
         assert!(!missing_until.job_execution_is_valid());
         let mut fake_utc_start = active;
         fake_utc_start.job_execution.as_mut().unwrap().reference.native =
-            JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
-                job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
-                agent_session_id: "2147483647".into(),
-                started_without_offset: "2026-10-11T16:59:00.000Z".into(),
-            });
+            JobExecutionIdentity::Mssql(culprit_mssql::agent_jobs::recorded::AgentRunIdentity::Active(
+                culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+                    job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
+                    agent_session_id: "2147483647".into(),
+                    started_without_offset: "2026-10-11T16:59:00.000Z".into(),
+                },
+            ));
         assert!(!fake_utc_start.job_execution_is_valid());
     }
     #[test]

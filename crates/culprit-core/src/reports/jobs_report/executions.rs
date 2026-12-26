@@ -1,13 +1,6 @@
 //! Selected native records, not a complete execution count or a binding to today's job definition/SQL worker.
 
-use culprit_model::reports::jobs::{self as jobs, JobSubject, NativeJobIdentity};
-use culprit_mssql::agent_jobs::recorded::{
-    AgentActiveIdentity, AgentActiveTime, AgentExecutionDiagnostics, AgentHistoryIdentity, AgentHistoryTime,
-};
-use culprit_mysql_knowledge::jobs::recorded::{EventLocalTime, EventStartIdentity};
-use culprit_postgres_knowledge::timescale::jobs::recorded::{
-    TimescaleErrorIdentity, TimescaleExecutionDiagnostics, TimescaleHistoryIdentity,
-};
+use culprit_model::reports::jobs::{self as jobs, UtcRun};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -17,27 +10,13 @@ pub type JobExecutionProjection =
 pub type JobExecutionReference = jobs::JobExecutionReference<JobExecutionIdentity>;
 pub type JobExecutionEvent = jobs::JobExecutionEvent<JobExecutionIdentity>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum JobExecutionIdentity {
-    MssqlAgentHistory(AgentHistoryIdentity),
-    MssqlAgentActive(AgentActiveIdentity),
-    TimescaleHistory(TimescaleHistoryIdentity),
-    TimescaleError(TimescaleErrorIdentity),
-    MysqlLastStart(EventStartIdentity),
-}
-impl NativeJobIdentity for JobExecutionIdentity {
-    fn subject(&self) -> Option<JobSubject<'_>> {
-        match self {
-            Self::MssqlAgentHistory(point) => point.subject(),
-            Self::MssqlAgentActive(point) => point.subject(),
-            Self::TimescaleHistory(point) => point.subject(),
-            Self::TimescaleError(point) => point.subject(),
-            Self::MysqlLastStart(point) => point.subject(),
-        }
-    }
+culprit_knowledge_roster::engine_runs! {
+    identity:
+    /// The run that a scheduler's record stands for. Its fields already say whose record it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum JobExecutionIdentity
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -45,17 +24,49 @@ impl NativeJobIdentity for JobExecutionIdentity {
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum JobExecutionTime {
-    Utc { started_at: String, reported_until: Option<String> },
-    MssqlAgentActive(AgentActiveTime),
-    MssqlLocal(AgentHistoryTime),
-    EventLocal(EventLocalTime),
+    Utc {
+        started_at: String,
+        reported_until: Option<String>,
+    },
+    #[serde(untagged)]
+    Engine(EngineRunTime),
 }
+
+culprit_knowledge_roster::engine_runs! {
+    time in JobExecutionTime:
+    /// The clock of a scheduler that doesn't record its runs in UTC. Its fields already say whose clock it is.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    pub enum EngineRunTime
+}
+
+impl From<UtcRun> for JobExecutionTime {
+    fn from(run: UtcRun) -> Self {
+        Self::Utc { started_at: run.started_at, reported_until: run.reported_until }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum JobExecutionDiagnostics {
-    Mssql(AgentExecutionDiagnostics),
-    Postgres(TimescaleExecutionDiagnostics),
     Unavailable,
+    #[serde(untagged)]
+    Engine(EngineRunDiagnostics),
+}
+
+culprit_knowledge_roster::engine_runs! {
+    diagnostics in JobExecutionDiagnostics:
+    /// What the server itself said when a run ended. Its fields already say whose words they are.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    pub enum EngineRunDiagnostics
+}
+
+/// A scheduler that says nothing about how a run ended.
+impl From<()> for JobExecutionDiagnostics {
+    fn from((): ()) -> Self {
+        Self::Unavailable
+    }
 }

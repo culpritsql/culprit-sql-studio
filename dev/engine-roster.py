@@ -55,6 +55,14 @@ class Conditions:
 
 
 @dataclass(frozen=True)
+class Runs:
+    """What an engine's own scheduler records: which run it was, its clock unless that is UTC, and what the server said."""
+    identity: str
+    time: str | None = None
+    diagnostics: str | None = None
+
+
+@dataclass(frozen=True)
 class Knowledge:
     """The package with an engine's own facts, the types of the host they hold, and the questions they answer."""
     package: str
@@ -72,6 +80,7 @@ class Knowledge:
     diagnosis: str | None
     incidents: Incidents | None
     conditions: Conditions | None
+    runs: Runs | None
     kept: dict[str, str]
 
 
@@ -153,7 +162,7 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
@@ -191,11 +200,16 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         raise ValueError(f"{tag}: a focus needs the recipe that asks it, the signal that it follows and the diagnosis that it leads to")
     if diagnosis and not focus:
         raise ValueError(f"{tag}: a diagnosis needs the focus that asks for it")
+    runs = row.get("runs")
+    if "runs" in row and (not isinstance(runs, dict) or not {"identity"} <= runs.keys() <= {"identity", "time", "diagnostics"}
+                          or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in runs.values())):
+        raise ValueError(f"{tag}: runs must be the path of a Rust type, identity, and may have a time and diagnostics")
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus, diagnosis,
-                     Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None, kept)
+                     Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
+                     Runs(**runs) if runs else None, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -1275,6 +1289,52 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def runs() -> list[str]:
+        """What each engine's own scheduler records about a run. What it means is its owner's."""
+        jobs = "::culprit_model::reports::jobs"
+
+        def union(part: str, contract: str = "", head: str = "", call: str = "") -> list[str]:
+            """One union. That of the clocks and that of the server's words stand inside a type of the host."""
+            having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{getattr(owner.knowledge.runs, part)}")
+                      for owner in owners if owner.knowledge.runs and getattr(owner.knowledge.runs, part)]
+            whole = part != "identity"
+            answers = " ".join(f"Self::{variant}(own) => {jobs}::{contract}::{call}(own)," for variant, _ in having)
+            return [
+                f"    ({part}{' in $whole:ident' if whole else ''}: $(#[$meta:meta])* $vis:vis enum $union:ident) => {{",
+                "        $(#[$meta])*",
+                "        $vis enum $union {",
+                *(f"            {variant}({path})," for variant, path in having),
+                "        }",
+                *([
+                    "",
+                    f"        impl {jobs}::{contract} for $union {{",
+                    f"            fn {head} {{",
+                    f"                match self {{ {answers} }}",
+                    "            }",
+                    "        }",
+                ] if contract else []),
+                *(line for variant, path in having for line in (
+                    "",
+                    f"        impl From<{path}> for {'$whole' if whole else '$union'} {{",
+                    f"            fn from(own: {path}) -> Self {{",
+                    f"                {f'Self::Engine($union::{variant}(own))' if whole else f'Self::{variant}(own)'}",
+                    "            }",
+                    "        }",
+                )),
+                "    };",
+            ]
+
+        return [
+            "",
+            "/// Declare the closed unions of what the engines' own schedulers record about a run.",
+            "#[macro_export]",
+            "macro_rules! engine_runs {",
+            *union("identity", "NativeJobIdentity", f"subject(&self) -> ::std::option::Option<{jobs}::JobSubject<'_>>", "subject"),
+            *union("time", "OwnRunTime", "active_window(&self) -> ::std::option::Option<(&str, &str)>", "active_window"),
+            *union("diagnostics"),
+            "}",
+        ]
+
     def gauges() -> list[str]:
         """The numbers of each engine's replication that grow while a replica falls behind. What they mean is its owner's."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.gauge}")
@@ -1714,6 +1774,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
     if any(owner.knowledge.focus for owner in owners):
         lines.extend(focuses())
         lines.extend(diagnoses())
+    if any(owner.knowledge.runs for owner in owners):
+        lines.extend(runs())
     return "\n".join([*lines, ""])
 
 

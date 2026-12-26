@@ -125,11 +125,13 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
         assert_eq!(report.context, read.context);
         let typed = &report.executions.entries[0];
         assert_eq!(typed.status, expected_status);
-        let crate::JobExecutionTime::MssqlLocal(culprit_mssql::agent_jobs::recorded::AgentHistoryTime {
-            history_written_time,
-            duration_seconds,
-            ..
-        }) = &typed.time
+        let crate::JobExecutionTime::Engine(crate::EngineRunTime::Mssql(
+            culprit_mssql::agent_jobs::recorded::AgentRunTime::History(
+                culprit_mssql::agent_jobs::recorded::AgentHistoryTime {
+                    history_written_time, duration_seconds, ..
+                },
+            ),
+        )) = &typed.time
         else {
             panic!()
         };

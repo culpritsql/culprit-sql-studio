@@ -1,9 +1,6 @@
 use crate::analysis::views::jobs::executions::RecordedExecutions;
 use crate::analysis::views::jobs::outcome;
-use crate::{
-    JobEntry, JobEntryKind, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection, JobExecutionTime,
-    JobsReport, telemetry::MysqlEventsSnapshot,
-};
+use crate::{JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, telemetry::MysqlEventsSnapshot};
 use culprit_model::{Result, reports::jobs::MAX_JOB_EXECUTION_ENTRIES};
 use culprit_mysql_knowledge::jobs::ScheduledEventRecord;
 pub(crate) mod mysql_events;
@@ -18,11 +15,8 @@ impl crate::analysis::views::jobs::NativeSchedule for MysqlEventsSnapshot {
             &self.metadata.execution_namespace()?,
             |binding| {
                 let Some((_, _, point)) = binding.row.scheduled_event() else { return Ok(None) };
-                Ok(point.recorded_execution(self.metadata.session_time_zone.as_deref()).map(|record| {
-                    binding.attach(record, JobExecutionIdentity::MysqlLastStart, JobExecutionTime::EventLocal, |()| {
-                        JobExecutionDiagnostics::Unavailable
-                    })
-                }))
+                let record = point.recorded_execution(self.metadata.session_time_zone.as_deref());
+                Ok(record.map(|record| binding.attach(record)))
             },
         )
     }

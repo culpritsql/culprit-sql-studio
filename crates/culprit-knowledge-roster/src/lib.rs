@@ -1828,3 +1828,84 @@ macro_rules! engine_diagnoses {
         }
     };
 }
+
+/// Declare the closed unions of what the engines' own schedulers record about a run.
+#[macro_export]
+macro_rules! engine_runs {
+    (identity: $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::agent_jobs::recorded::AgentRunIdentity),
+            Postgres($crate::postgres::timescale::jobs::recorded::TimescaleRunIdentity),
+            Mysql($crate::mysql::jobs::recorded::EventRunIdentity),
+        }
+
+        impl ::culprit_model::reports::jobs::NativeJobIdentity for $union {
+            fn subject(&self) -> ::std::option::Option<::culprit_model::reports::jobs::JobSubject<'_>> {
+                match self { Self::Mssql(own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), Self::Postgres(own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), Self::Mysql(own) => ::culprit_model::reports::jobs::NativeJobIdentity::subject(own), }
+            }
+        }
+
+        impl From<$crate::mssql::agent_jobs::recorded::AgentRunIdentity> for $union {
+            fn from(own: $crate::mssql::agent_jobs::recorded::AgentRunIdentity) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        impl From<$crate::postgres::timescale::jobs::recorded::TimescaleRunIdentity> for $union {
+            fn from(own: $crate::postgres::timescale::jobs::recorded::TimescaleRunIdentity) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        impl From<$crate::mysql::jobs::recorded::EventRunIdentity> for $union {
+            fn from(own: $crate::mysql::jobs::recorded::EventRunIdentity) -> Self {
+                Self::Mysql(own)
+            }
+        }
+    };
+    (time in $whole:ident: $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::agent_jobs::recorded::AgentRunTime),
+            Mysql($crate::mysql::jobs::recorded::EventRunTime),
+        }
+
+        impl ::culprit_model::reports::jobs::OwnRunTime for $union {
+            fn active_window(&self) -> ::std::option::Option<(&str, &str)> {
+                match self { Self::Mssql(own) => ::culprit_model::reports::jobs::OwnRunTime::active_window(own), Self::Mysql(own) => ::culprit_model::reports::jobs::OwnRunTime::active_window(own), }
+            }
+        }
+
+        impl From<$crate::mssql::agent_jobs::recorded::AgentRunTime> for $whole {
+            fn from(own: $crate::mssql::agent_jobs::recorded::AgentRunTime) -> Self {
+                Self::Engine($union::Mssql(own))
+            }
+        }
+
+        impl From<$crate::mysql::jobs::recorded::EventRunTime> for $whole {
+            fn from(own: $crate::mysql::jobs::recorded::EventRunTime) -> Self {
+                Self::Engine($union::Mysql(own))
+            }
+        }
+    };
+    (diagnostics in $whole:ident: $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::agent_jobs::recorded::AgentRunDiagnostics),
+            Postgres($crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics),
+        }
+
+        impl From<$crate::mssql::agent_jobs::recorded::AgentRunDiagnostics> for $whole {
+            fn from(own: $crate::mssql::agent_jobs::recorded::AgentRunDiagnostics) -> Self {
+                Self::Engine($union::Mssql(own))
+            }
+        }
+
+        impl From<$crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics> for $whole {
+            fn from(own: $crate::postgres::timescale::jobs::recorded::TimescaleRunDiagnostics) -> Self {
+                Self::Engine($union::Postgres(own))
+            }
+        }
+    };
+}

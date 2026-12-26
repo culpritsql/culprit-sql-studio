@@ -31,7 +31,7 @@ DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
 DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
-ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineReport.ts EngineReportKind.ts EngineSignal.ts
+ElapsedTimeExplanation.ts EngineCondition.ts EngineConditionSource.ts EngineDiagnosis.ts EngineFact.ts EngineFocus.ts EngineIncident.ts EngineReport.ts EngineReportKind.ts EngineRunDiagnostics.ts EngineRunTime.ts EngineSignal.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
