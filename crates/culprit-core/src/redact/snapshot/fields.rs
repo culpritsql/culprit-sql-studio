@@ -55,10 +55,11 @@ impl SnapshotShare<'_> {
             evictions_before,
             sizes_before,
             sources,
+            closed,
             identity,
         } = shared;
         public((format, id, connection, environment, taken_at, duration_ms));
-        masked((runtime_populations, workload, resources, notes, pressure, sources));
+        masked((runtime_populations, workload, resources, notes, pressure, sources, closed));
 
         for observation in observations {
             self.observation_body(&mut observation.body);

@@ -371,6 +371,7 @@ fn snapshot(
         sizes_before: None,
         observations: Vec::new(),
         sources,
+        closed: vec![],
         identity: target.database().cloned(),
     })
 }
