@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.audit_log.mysql": "b95aaefa27494ae3fc8dd0989d49270140967fd3ee7132e06e52fdd3fa9397b4",
+      "check.audit_log.mysql": "04fc72e7f0c198419ad86d5a8641993ec66d3638d699014e6da975d926eee50e",
       "check.cluster_health.fix": "909c0ae4d02ea3de37410d3aaedaeaf1f2f767bd17a8d8b7c8143557284419f0",
       "check.cluster_health.fix_absent": "d0b9d53992c5e4d70b83580c9cbef546b487b3fb6e0a77e407b77bcfbc3184b0",
       "check.cluster_health.fix_none_to_spare": "114da4cc6fd385d84bb289662e059d3882ccf5cb65bda52b8e766b9b2ed0674d",
@@ -426,7 +426,7 @@
       "who.mysql.member_gone": "79630bb2c2de6ea7fb4b4c2378a965e83440e53d0aa7486daa048fe4bbd1182c"
     }
   },
-  "check.audit_log.mysql": "Schalten Sie das Audit-Plugin des Servers ein und leiten Sie das Log in dauerhaften Speicher. Auf Amazon RDS exportieren Sie das Audit-Log nach CloudWatch.",
+  "check.audit_log.mysql": "Schalten Sie das Audit-Plugin ein, das dieser Server hat: server_audit auf MariaDB, Amazon RDS und Aurora, audit_log auf MySQL Enterprise und Percona Server oder den Parameter audit_log_enabled auf Azure. Leiten Sie sein Log dann in dauerhaften Speicher. Auf Amazon RDS exportieren Sie das Audit-Log nach CloudWatch.",
   "check.cluster_health.fix": "Prüfen Sie Clustermitgliedschaft, Knotenlogs und State Transfer mit den Zuständigen für den Cluster. Prüfen Sie Netzwerk und Kapazität, und leiten Sie Traffic nur an geeignete Knoten. Bootstrappen Sie keine Komponente, deaktivieren Sie keine Flow Control und erzwingen Sie kein Quorum allein aufgrund dieser Beobachtung.",
   "check.cluster_health.fix_absent": "Lesen Sie das Fehlerlog dieses Mitglieds und beheben Sie die genannte Ursache, etwa das Netzwerk oder eine Transaktion, die nur dieses Mitglied hat. Führen Sie dort dann START GROUP_REPLICATION aus. Erzwingen Sie die Mitgliedschaft nicht, solange andere Mitglieder online sind.",
   "check.cluster_health.fix_none_to_spare": "Prüfen Sie, ob ein Mitglied fehlt. Wenn ja, lesen Sie dessen Fehlerlog, beheben Sie die Ursache und führen Sie dort START GROUP_REPLICATION aus, oder fügen Sie ein neues Mitglied hinzu. Mit drei Mitgliedern kann die Gruppe eines verlieren und nimmt weiter Schreibvorgänge an.",

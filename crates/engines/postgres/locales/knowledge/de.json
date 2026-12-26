@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.audit_log.postgres": "6eb4441e2a507d8f956040d4d5188cdeeec0c2a536f4f4b1603311c51563dd37",
+      "check.audit_log.postgres": "de2d3d21c22431f44dcef7b94b00a2681c10d285056ea2a6825109ac95d08a0d",
       "check.checkpoint_pressure.fix": "34da7f7afa3a90bf76478526ee8063d5e3c6c65b39c658932de2bb4dcb40f6b7",
       "check.checkpoint_pressure.fix_cost": "ce39bfb5be9f7ba5b089bd4acafdf0c723513a87066f3f2fac45c1bbece1683e",
       "check.checkpoint_pressure.impact": "df555d6b16a685f53ed48c4427880d1a077a5abad2dfb30921f43d287d642cf4",
@@ -506,7 +506,7 @@
       "view.waits.source.pg_stat_statements_since_reset": "ec8d2b736f8aa057fd6fdefdff0bf3c6ed6e9331edec37a8687047a8a435566e"
     }
   },
-  "check.audit_log.postgres": "Schalten Sie das Auditing mit der Erweiterung pgaudit ein und leiten Sie das Log in dauerhaften Speicher.",
+  "check.audit_log.postgres": "Setzen Sie log_statement auf ddl. Das Log enthält dann jede Anweisung, die eine Rolle, eine Berechtigung oder ein Objekt ändert, und das braucht keinen Neustart. Für ein eigenes Audit-Protokoll laden Sie die Erweiterung pgaudit mit shared_preload_libraries und setzen pgaudit.log auf 'ddl, role'. Leiten Sie das Log in dauerhaften Speicher.",
   "check.checkpoint_pressure.fix": "Prüfen Sie das Checkpoint-Log (log_checkpoints) unter normaler Last, bevor Sie etwas ändern. Bestätigt es häufige Checkpoints, weil WAL max_wal_size füllt, prüfen Sie den freien Speicherplatz und erwägen Sie, WAL mehr Platz zu geben: {how} Backups und manuelle Checkpoints brauchen keine Änderung der WAL-Größe.",
   "check.checkpoint_pressure.fix_cost": "WAL belegt mehr Speicherplatz, und die Wiederherstellung nach einem Absturz kann etwas länger dauern.",
   "check.checkpoint_pressure.impact": "{percent} % angefordert",

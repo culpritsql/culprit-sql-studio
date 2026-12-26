@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "check.audit_log.mssql": "7167d5693bfc210c73b343e143adaa747277c755c9ceeabd3dfe7190623af496",
+      "check.audit_log.mssql": "5dd7e481f87656680fe49ba2cfd7e49d1072caaf756ff66521d5888d3ca14f40",
       "check.compilation_policy.impact": "dc679d801fabd2bab20f912ba22dd47f03e1e3e01b35b8706fdb6cd38b09026e",
       "check.compilation_policy.info.description": "a6cfe2482243d1d5a6536f0b8c256d16564d0becbc6dbffacc63ea3defe2bc7e",
       "check.compilation_policy.info.title": "83fed8aedf9b29a242aa85f33958ef55bf281a30122993833680b73526f633fc",
@@ -2886,7 +2886,7 @@
       "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f"
     }
   },
-  "check.audit_log.mssql": "Schalten Sie SQL Server Audit ein, in Azure das Azure SQL Auditing, und schreiben Sie die Einträge in dauerhaften Speicher.",
+  "check.audit_log.mssql": "Erstellen Sie ein Server-Audit, das in dauerhaften Speicher schreibt, und in dieser Datenbank eine Audit-Spezifikation mit DATABASE_PERMISSION_CHANGE_GROUP, DATABASE_PRINCIPAL_CHANGE_GROUP und SCHEMA_OBJECT_CHANGE_GROUP. Schalten Sie dann beide ein. In Azure SQL Database schalten Sie stattdessen im Portal das Auditing ein.",
   "check.compilation_policy.impact": "Erfasster Kompilierungsaufwand",
   "check.compilation_policy.info.description": "Eine explizite Neukompilierungsanweisung geht mit aufwendigen wiederholten Kompilierungen während der Lebensdauer dieses gespeicherten Abfrageeintrags einher.",
   "check.compilation_policy.info.title": "Richtlinie für wiederholte Kompilierung",
