@@ -28,7 +28,7 @@ fn the_answer_counts_everybody_who_held_a_part_and_lists_a_few() {
     assert_eq!(counts(&judged), [(Role::Holder, 160)]);
     let headline = headline(&judged);
     assert!(headline.contains(" and 157 more kept 1 request waiting"), "{headline}");
-    assert!(headline.contains("Together they held 283.1 MB of 1.0 GB."), "{headline}");
+    assert!(headline.contains("Together they held 283 MB of 1.0 GB."), "{headline}");
 }
 
 /// The one before it kept only 31 of them.
