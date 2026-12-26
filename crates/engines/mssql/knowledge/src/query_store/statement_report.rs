@@ -65,6 +65,7 @@ fn payload_unavailable(reason: PayloadUnavailable) -> Message {
         PayloadUnavailable::KeptInOriginal => message!("engine.cached_plans.reason.in_original"),
         PayloadUnavailable::NotInTime => message!("engine.cached_plans.reason.not_in_time"),
         PayloadUnavailable::BeingChanged => message!("engine.cached_plans.reason.being_changed"),
+        PayloadUnavailable::SeveralStatements => message!("engine.cached_plans.reason.several_statements"),
     };
     message!("view.query_store_statement.unavailable", reason = reason)
 }

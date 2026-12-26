@@ -165,6 +165,7 @@
   "engine.cached_plans.reason.oversized": "larger than the capture limit",
   "engine.cached_plans.reason.redaction": "safe redaction unavailable",
   "engine.cached_plans.reason.restricted": "access restricted",
+  "engine.cached_plans.reason.several_statements": "sent together with other statements, so nobody knows which one it is",
   "engine.cached_plans.reason.source": "native source unavailable",
   "engine.cached_plans.summary": "Retained definitions inspected: {count}.",
   "engine.cached_plans.title": "Captured plan evidence",

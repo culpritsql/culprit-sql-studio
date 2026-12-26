@@ -41,6 +41,8 @@ pub enum PayloadUnavailable {
     NotInTime,
     /// The server holds it back while a session changes an object that it uses, such as its procedure or a table.
     BeingChanged,
+    /// The text that a session sent holds more than one statement, and nobody knows which of them it is.
+    SeveralStatements,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
