@@ -448,6 +448,45 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
     assert_eq!(first.snapshot.epoch, second.snapshot.epoch);
 }
 
+/// InnoDB opens a second transaction for a session that builds an index, and the poll refused itself for as long as that ran.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_session_that_builds_an_index_is_in_every_poll_once() {
+    use mysql_async::prelude::Queryable;
+    let provider = fixture();
+    let mut builder = provider.connector.connect_unconfigured().await.unwrap();
+    for sql in [
+        "USE culprit_smoke",
+        "DROP TABLE IF EXISTS culprit_index_build",
+        "CREATE TABLE culprit_index_build(id INT AUTO_INCREMENT PRIMARY KEY, value INT, padding CHAR(60))",
+        "INSERT INTO culprit_index_build(value, padding) VALUES (1, REPEAT('x', 60))",
+    ] {
+        builder.query_drop(sql).await.unwrap();
+    }
+    for _ in 0..17 {
+        let doubled = "INSERT INTO culprit_index_build(value, padding) SELECT value, padding FROM culprit_index_build";
+        builder.query_drop(doubled).await.unwrap();
+    }
+    let id = builder.id().to_string();
+    let building = tokio::spawn(async move {
+        for _ in 0..6 {
+            builder.query_drop("CREATE INDEX by_value ON culprit_index_build(value)").await.unwrap();
+            builder.query_drop("DROP INDEX by_value ON culprit_index_build").await.unwrap();
+        }
+        builder.query_drop("DROP TABLE culprit_index_build").await.unwrap();
+        builder.disconnect().await.unwrap();
+    });
+    let mut in_a_transaction = 0;
+    while !building.is_finished() {
+        let (frame, _) = activity(&provider).await;
+        let listed: Vec<_> = frame.rows.iter().filter(|row| row.key.session.id == id).collect();
+        assert!(listed.len() <= 1, "the same session {} times", listed.len());
+        in_a_transaction += listed.iter().filter(|row| row.open_transactions == Some(1)).count();
+    }
+    building.await.unwrap();
+    assert!(in_a_transaction > 0, "no poll met the build");
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_without_a_lock_walk() {

@@ -19,9 +19,9 @@ use crate::reads::sources;
 use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
 use crate::scan::pressure::{
     MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
-    PERFORMANCE_SCHEMA_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL,
-    WaitReading, decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql, peak_age_sql,
-    running_statements_sql,
+    PERFORMANCE_SCHEMA_SQL, STATUS_NAMES, Sampled, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading,
+    decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql, peak_age_sql, running_statements_sql,
+    sessions_sample_sql,
 };
 
 async fn wait_totals(conn: &mut impl QueryRead) -> Result<HashMap<String, (f64, f64)>> {
@@ -169,7 +169,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
     let mut observed: BTreeMap<(&'static str, String), f64> = BTreeMap::new();
     let ticks = seconds.max(1) + 1;
     for tick in 0..ticks {
-        for r in query(conn, SESSIONS_SAMPLE_SQL).await? {
+        for r in query(conn, &sessions_sample_sql()).await? {
             *observed.entry(observation(r.text("state"), r.text("trx_state"))).or_default() += 1.0;
         }
         if tick + 1 < ticks {

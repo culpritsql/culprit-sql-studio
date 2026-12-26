@@ -5,14 +5,20 @@ use culprit_model::{Counter, Result};
 
 use crate::{reads::NativeEvidenceRow, server_clock};
 
-/// Joins the open transaction to a row whose column `session` has the number of its session. A session has at most one.
+/// Joins the open transaction to a row whose column `session` has the number of its session.
+///
+/// While a session builds an index or a table again, InnoDB opens a second transaction for it, and the list has both. They
+/// count as one that waits if either does, and that is as old as the older one. Seen on MariaDB 10.6.
 ///
 /// The list has no index. The `LIMIT` makes the server read it once and keep it, instead of again for every session.
 /// Neither server lets in more than 100,000 sessions.
 pub(crate) fn join(session: &str) -> String {
     format!(
-        "LEFT JOIN (SELECT trx_mysql_thread_id,trx_id,trx_state,trx_started,trx_wait_started
-        FROM information_schema.INNODB_TRX LIMIT 100000) trx ON trx.trx_mysql_thread_id={session}"
+        "LEFT JOIN (SELECT trx_mysql_thread_id, MIN(trx_id) AS trx_id,
+        COALESCE(MAX(CASE WHEN trx_state='{LOCK_WAIT}' THEN trx_state END),MIN(trx_state)) AS trx_state,
+        MIN(trx_started) AS trx_started, MIN(trx_wait_started) AS trx_wait_started
+        FROM information_schema.INNODB_TRX GROUP BY trx_mysql_thread_id LIMIT 100000) trx
+        ON trx.trx_mysql_thread_id={session}"
     )
 }
 
@@ -82,16 +88,28 @@ mod tests {
             let poll = [true, false].map(|open| activity::instrumented_query(flavor, "11.8.2", 500, open));
             [true, false].map(|actions| activity::live_query(flavor, actions)).into_iter().chain(poll)
         });
-        let oldest = [true, false].map(pressure::oldest_sql);
-        for sql in sessions.chain(oldest).chain([lock_capture::INNODB_LOCK_WAITS_SQL.to_owned()]) {
+        let others = [pressure::sessions_sample_sql(), lock_capture::INNODB_LOCK_WAITS_SQL.to_owned()];
+        for sql in sessions.chain([true, false].map(pressure::oldest_sql)).chain(others) {
             let joined = sql.split("JOIN ").skip(1);
             // InnoDB lists only the locks that somebody waits for.
             let joined = joined.filter(|list| !list.starts_with("information_schema.INNODB_LOCKS "));
             for list in joined {
                 assert!(list.starts_with("(SELECT "), "{list}");
-                assert!(list.split_once(") ").unwrap().0.ends_with("LIMIT 100000"), "{list}");
+                assert!(list.contains(" LIMIT 100000) "), "{list}");
             }
         }
+    }
+
+    /// A second row would list the session twice, and a poll with the same session twice is refused as a whole.
+    #[test]
+    fn a_session_with_two_transactions_is_joined_once() {
+        let sql = join("t.PROCESSLIST_ID");
+        let (columns, list) = sql.split_once("FROM information_schema.INNODB_TRX ").unwrap();
+        assert!(list.starts_with("GROUP BY trx_mysql_thread_id LIMIT 100000) trx"), "{list}");
+        for column in ["trx_id", "trx_started", "trx_wait_started"] {
+            assert!(columns.contains(&format!("MIN({column}) AS {column}")), "{columns}");
+        }
+        assert!(columns.contains("MAX(CASE WHEN trx_state='LOCK WAIT' THEN trx_state END)"), "{columns}");
     }
 
     #[test]

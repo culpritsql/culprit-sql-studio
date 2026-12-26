@@ -82,11 +82,16 @@ pub const TRX_HISTORY_LEN_SQL: &str =
     "SELECT `COUNT` AS n FROM information_schema.INNODB_METRICS WHERE NAME = 'trx_rseg_history_len'";
 
 /// What each busy session is doing, from the process list: the state text and whether InnoDB has it waiting for a lock.
-pub const SESSIONS_SAMPLE_SQL: &str = "SELECT p.STATE AS state, t.trx_state AS trx_state
-   FROM information_schema.PROCESSLIST p
-   LEFT JOIN information_schema.INNODB_TRX t ON t.trx_mysql_thread_id = p.ID
-  WHERE p.ID <> CONNECTION_ID() AND p.COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
-    AND p.USER <> 'system user' AND (p.INFO IS NULL OR p.INFO NOT LIKE '%/* culprit */%')";
+pub fn sessions_sample_sql() -> String {
+    format!(
+        "SELECT p.STATE AS state, trx.trx_state AS trx_state
+           FROM information_schema.PROCESSLIST p
+           {}
+          WHERE p.ID <> CONNECTION_ID() AND p.COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
+            AND p.USER <> 'system user' AND (p.INFO IS NULL OR p.INFO NOT LIKE '%/* culprit */%')",
+        crate::innodb_transactions::join("p.ID")
+    )
+}
 
 pub const NOW_SQL: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now";
 pub const PERFORMANCE_SCHEMA_SQL: &str = "SELECT @@performance_schema AS ps";

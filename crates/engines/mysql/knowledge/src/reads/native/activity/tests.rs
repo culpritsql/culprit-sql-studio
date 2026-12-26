@@ -358,7 +358,7 @@ fn a_poll_with_every_session_counts_the_waiting_ones_itself_where_the_server_can
 fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session() {
     let sql = crate::activity::instrumented_query(Flavor::Mariadb, "11.8.0", 501, true);
     let requests = "performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0";
-    for list in [requests, "information_schema.INNODB_TRX"] {
+    for list in [requests, "information_schema.INNODB_TRX GROUP BY trx_mysql_thread_id"] {
         assert!(sql.contains(&format!("FROM {list} LIMIT 100000) ")), "{list} in {sql}");
         assert_eq!(sql.matches(list.split(' ').next().unwrap()).count(), 1, "{sql}");
     }
@@ -453,7 +453,7 @@ fn a_running_statement_is_maintenance_by_its_kind_without_its_text() {
 #[test]
 fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
     use crate::reads::capture::recipes::{DECLARED, Server};
-    let servers = ["8.4.6", "8.0.46", "11.8.9-MariaDB", "10.11.15-MariaDB", "10.6.24-MariaDB"];
+    let servers = ["8.4.6", "8.0.46", "5.7.44", "11.8.9-MariaDB", "10.11.15-MariaDB", "10.6.24-MariaDB"];
     let statements = servers.into_iter().flat_map(|version| {
         let flavor = Flavor::of_version(version);
         let server = Server { flavor, version, profiled: true };
@@ -461,6 +461,7 @@ fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
         let interactive = [
             crate::activity::live_query(flavor, true),
             crate::scan::pressure::oldest_sql(true),
+            crate::scan::pressure::sessions_sample_sql(),
             crate::lock_capture::INNODB_LOCK_WAITS_SQL.into(),
         ];
         declared.chain(interactive)
