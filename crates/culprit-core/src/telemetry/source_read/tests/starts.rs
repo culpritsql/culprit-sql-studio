@@ -8,7 +8,9 @@ use crate::telemetry::native_read_context::tests::read_context;
 use culprit_model::{NativeActivityIdentity, NativeQueryIdentity, time::TelemetryInterval};
 use culprit_mssql::dataset::LocalResourceRead;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
-use culprit_protocol::{DatasetFields, QueryHistoryDescription, QueryHistoryPopulationBinding};
+use culprit_protocol::{
+    DatasetFields, IntervalRecording, QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration,
+};
 
 type Dataset = DatasetFields<MssqlDataset>;
 
@@ -33,6 +35,10 @@ fn starts(question: MssqlQuestion) -> &'static [Start] {
     }
 }
 
+fn query_ids() -> QueryIdGeneration {
+    QueryIdGeneration::Known { id: "state-of-the-database".into() }
+}
+
 fn source(start: &Start) -> CollectionDescription {
     let context = read_context();
     let (partition, observation) = match start {
@@ -45,6 +51,8 @@ fn source(start: &Start) -> CollectionDescription {
                     from: "2020-01-01T10:00:00Z".into(),
                     until: "2020-01-01T11:00:00Z".into(),
                 },
+                recording: IntervalRecording::Throughout,
+                query_ids: query_ids(),
                 acquisition_owner: Some(Box::new(context.clone())),
                 population_catalog: None,
                 population_binding: QueryHistoryPopulationBinding::Unknown,
@@ -80,6 +88,7 @@ fn prerequisite(question: MssqlQuestion) -> Option<MssqlPrerequisite> {
     Some(match question {
         MssqlQuestion::CompilationHistory => MssqlPrerequisite::ObservedQueryHistoryFailure {
             query: NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() },
+            query_ids: query_ids(),
         },
         MssqlQuestion::TemporarySpaceContributors => {
             MssqlPrerequisite::ObservedCleanupBoundary { session: native("57"), transaction: native("1001") }
