@@ -11,8 +11,8 @@ use crate::collector::analytical::test_support::CurrentRoute;
 use crate::collector::{
     capture::{CollectionAdmissionWindow, ReadAdmission},
     fleet::{
-        FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
-        UnsettledReads,
+        FleetBackend, FleetCaptureOutcome, FleetJournal, FleetMetadataFailure, FleetMetadataResult,
+        FleetSourceAdmission, UnsettledReads, saved_inventory,
     },
     outbox::{CompletedCaptureBudget, IssuedQualification, OutboxDelivery, UnsettledCapture},
     synthesis::Synthesizer,
@@ -353,6 +353,28 @@ fn a_connection_that_breaks_between_two_starts_changes_nothing_for_the_others() 
     let corrected = start(&mut Host::default(), &config, healthy.inventory.clone()).unwrap();
     assert_eq!(saved(&corrected), saved(&healthy));
     assert!(unusable(&corrected).is_empty());
+}
+
+/// The others have more of the server's time then, so they are read more often again. The saved state takes both.
+#[tokio::test]
+async fn a_dead_database_can_be_taken_out_of_the_list() {
+    let names = (0..20).map(|number| format!("db{number:02}")).collect::<Vec<_>>();
+    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let slowest = |enrollment: &Enrollment| {
+        let reads = enrollment.summary.automatic.iter().map(|read| (read.recipe_id.clone(), read.every_seconds));
+        reads.filter(|(recipe, _)| recipe != "mysql.settings").map(|(_, every)| every).max().unwrap()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("fleet");
+    let before = start(&mut Host::default(), &standard(&names), None).unwrap();
+    drop(FleetJournal::open(&state, before.inventory.as_ref().unwrap(), "alpha").await.unwrap());
+
+    let dead = saved_inventory(&state, "alpha").unwrap();
+    let after = start(&mut Host::default(), &standard(&names[1..]), dead).unwrap();
+    assert!(slowest(&after) < slowest(&before), "{} and {}", slowest(&after), slowest(&before));
+    let journal = FleetJournal::open(&state, after.inventory.as_ref().unwrap(), "alpha").await.unwrap();
+    let left = journal.left_connections().await.unwrap();
+    assert_eq!(left, BTreeMap::from([("db00".into(), "server".into())]));
 }
 
 #[test]

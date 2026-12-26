@@ -1381,9 +1381,16 @@ doesn't show them. The metric `culprit_collector_monitoring_gaps` counts their t
 isn't enrolled or that a server refuses.
 `culprit collect service validate` still fails on the first connection that is wrong.
 
-An inventory may add targets and schedules to a saved state. The new ones start like those of a new collector, and the
-others keep their progress. Automatic periods can grow, because more targets share the same time. An inventory that
-leaves out or changes a saved target or schedule is refused, so no checkpoint and no pending work is lost.
+An inventory may add targets and schedules to a saved state, and it may leave targets out. New ones start like those of a
+new collector. A target that is left out takes its progress and its open questions with it, and everything that was
+collected of it stays in the archive. If it comes back later, it starts over. The others keep their progress. Automatic
+periods follow the number of targets, because the targets share the same time: with more of them each read comes less
+often, and with fewer it comes more often again.
+
+If the last read of a target that left may still run on its server, the other databases of its pool wait until it has
+ended, as if the target were still in the list. An inventory that gives a saved target another connection, or that
+changes or drops one of its schedules, is refused, so no progress and no pending work is lost. Give such a target a new
+`id` instead: then it starts over.
 
 Credential profiles are independent from source and destination selection. The example names four Azure profiles:
 `source`, `recovery`, `analytics` and `ingestion`. `source_credentials` maps saved connection names to their own

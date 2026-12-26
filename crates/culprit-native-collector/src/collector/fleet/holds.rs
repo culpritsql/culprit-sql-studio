@@ -1,5 +1,5 @@
 //! While a read may still run on a server, none of the databases that share it starts another one.
-use super::{FleetBackend, schedule::Scheduler, scheduler};
+use super::{FleetBackend, FleetJournal, schedule::Scheduler, scheduler};
 use crate::collector::outbox::Outbox;
 use culprit_collector::service::{DatabaseChange, GroupWait, SourceNotice, UnreadableRecord, WaitReason};
 use culprit_core::telemetry::BuiltinCaptureFiles;
@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 mod changed;
+mod left;
 mod trials;
 mod wait;
 
@@ -72,6 +73,8 @@ pub(super) struct Holds {
     reported: BTreeSet<PathBuf>,
     /// By target. Each waits alone, and only a person can end the wait.
     changed: BTreeMap<String, DatabaseChange>,
+    /// By connection, the group of each that has left the inventory and whose last read may still run.
+    left: BTreeMap<String, String>,
     trials: trials::Trials,
 }
 #[derive(Clone)]
@@ -134,19 +137,25 @@ impl Holds {
     pub async fn check(
         &mut self,
         backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &FleetJournal,
         outbox: &mut Outbox,
         scheduler: &mut Scheduler,
         lost: Option<&str>,
         now: Duration,
     ) -> Result<Vec<SourceNotice>> {
-        let is_lost =
-            |read: &UnsettledRead| lost == Some(&read.connection) || self.reads.contains_key(&read.observation_id);
+        // This run reads nothing over a connection that has left, so whoever owns such a record doesn't end its read.
+        let is_lost = |read: &UnsettledRead| {
+            lost == Some(&read.connection)
+                || self.reads.contains_key(&read.observation_id)
+                || self.left.contains_key(&read.connection)
+        };
         let UnsettledReads { reads: unsettled, unreadable } = settle(backend, outbox, is_lost).await?;
+        self.forget_left(journal, &unsettled).await?;
         let wall = std::time::SystemTime::now();
         let mut reads = BTreeMap::new();
         for read in unsettled {
             // This shard doesn't read a connection without a group, so nothing has to wait for it here.
-            let Some(group) = scheduler.resource_of(&read.connection) else { continue };
+            let Some(group) = self.group_of(scheduler, &read.connection) else { continue };
             let UnsettledRead { observation_id, connection, unreadable, started_unix_seconds, sessions, .. } = read;
             // Without a record, the wait counts from the first time that this run saw it.
             let known = self.reads.get(&observation_id);

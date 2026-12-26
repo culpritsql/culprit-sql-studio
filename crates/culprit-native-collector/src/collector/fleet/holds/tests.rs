@@ -94,6 +94,78 @@ async fn a_restart_holds_the_pool_again_before_its_first_read() {
     assert_eq!(changes.first(), Some(&("second".to_owned(), true)));
 }
 
+/// Somebody took a dead database out of the list, and nobody knows whether its last read still runs.
+#[tokio::test(start_paused = true)]
+async fn a_database_that_left_holds_its_pool_until_its_last_read_has_ended() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let mut inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+    drop(FleetJournal::open(&state, &inventory, "one").await.unwrap());
+    inventory.targets.retain(|target| target.id != "first");
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    backend.unsettled.lock().unwrap().push(UnsettledRead {
+        connection: "first".into(),
+        observation_id: "a".repeat(32),
+        started_unix_seconds: Some(0),
+        unreadable: None,
+        // Somebody looks at the record while the collector starts.
+        owned: true,
+        sessions: RecordedSessions::default(),
+    });
+    let (stop, mut changes) = (CancellationToken::new(), Vec::new());
+    let report = |_: &FleetCollectionEvent| {
+        let reads = backend.reads.lock().unwrap();
+        if reads.iter().filter(|read| *read == "other").count() == 3 {
+            let mut unsettled = backend.unsettled.lock().unwrap();
+            assert!(unsettled.is_empty() || reads.iter().all(|read| read == "other"), "the pool waits: {reads:?}");
+            unsettled.clear();
+        }
+        if reads.iter().any(|read| read == "second") {
+            stop.cancel();
+        }
+        Ok(())
+    };
+    let held = |notice: &SourceNotice| {
+        let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
+        changes.push((wait.group.clone(), wait.connection.clone(), wait.next.is_some()));
+        Ok(())
+    };
+    let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
+    runner.run_reporting(&stop, None, |_| Ok(()), held, report).await.unwrap();
+    let pool = |waits| ("pool".to_owned(), "first".to_owned(), waits);
+    assert_eq!((changes.first(), changes.last()), (Some(&pool(true)), Some(&pool(false))));
+    assert!(journal.left_connections().await.unwrap().is_empty(), "nobody waits for it any more");
+}
+
+/// Then nobody waits for its last read. It stays known in case another database of the pool joins before that has ended.
+#[tokio::test(start_paused = true)]
+async fn the_last_database_of_a_pool_leaves_without_a_hold() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let mut inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+    drop(FleetJournal::open(&state, &inventory, "one").await.unwrap());
+    inventory.targets.retain(|target| target.id == "other");
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    backend.unsettled.lock().unwrap().push(UnsettledRead {
+        connection: "first".into(),
+        observation_id: "a".repeat(32),
+        started_unix_seconds: Some(0),
+        unreadable: None,
+        owned: false,
+        sessions: RecordedSessions::default(),
+    });
+    let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
+    let nothing = |_: &SourceNotice| panic!("nobody shares anything with it");
+    let ran = runner.run_reporting(&CancellationToken::new(), Some(1), |_| Ok(()), nothing, |_| Ok(())).await.unwrap();
+    assert_eq!(ran.complete, 1);
+    let left = journal.left_connections().await.unwrap();
+    assert_eq!(left, BTreeMap::from([("first".into(), "pool".into())]), "nothing of the second one runs");
+}
+
 /// The queue remembers a lost read and nothing says which group to hold. The run goes on, and nobody asks in a loop.
 #[tokio::test(start_paused = true)]
 async fn a_connection_that_the_queue_refuses_never_ends_the_run_and_waits_longer_each_time() {

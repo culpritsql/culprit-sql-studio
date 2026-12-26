@@ -121,7 +121,7 @@ async fn restarting_preserves_pressure_backoff_and_serves_an_independent_resourc
     assert_eq!(periodic_job(again.take(Duration::from_secs(110)).unwrap().unwrap()).target, "fixture");
 }
 
-/// The wait belongs to the assignment it was saved with. Another set of groups never takes it over.
+/// The wait belongs to its own group. The groups that stay never take it over.
 #[tokio::test]
 async fn a_removed_group_takes_its_wait_with_it() {
     let root = tempfile::tempdir().unwrap();
@@ -139,10 +139,10 @@ async fn a_removed_group_takes_its_wait_with_it() {
     drop(journal);
 
     inventory.targets.remove(0);
-    let error = FleetJournal::open(&directory, &inventory, "one").await.err().unwrap();
-    assert_eq!(error.message, culprit_model::t!("fleet.assignment_changed"));
-    let mut remaining = Scheduler::new(&inventory, "one").unwrap();
-    assert!(remaining.restore(saved, Duration::ZERO, clock(1)).is_err());
+    let unchanged = Scheduler::new(&inventory, "one").unwrap().restore(saved, Duration::ZERO, clock(1));
+    assert!(unchanged.is_err(), "a schedule with the rows of another inventory is damaged");
+    let journal = FleetJournal::open(&directory, &inventory, "one").await.unwrap();
+    let mut remaining = restore(&journal, &inventory, 1).await;
     assert_eq!(periodic_job(remaining.take(Duration::ZERO).unwrap().unwrap()).target, "other");
 }
 

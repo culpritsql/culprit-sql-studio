@@ -457,6 +457,10 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn resource_of(&self, connection: &str) -> Option<&str> {
         self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
     }
+    /// Whether this shard reads anything of this resource.
+    pub fn reads_from(&self, resource: &str) -> bool {
+        self.resources.contains_key(resource)
+    }
     pub fn is_all_held(&self) -> bool {
         self.jobs.iter().all(|pending| self.is_held(&pending.job))
     }

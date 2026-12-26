@@ -298,6 +298,7 @@ impl<'a> FleetRunner<'a> {
         self.resume(restored_retry).await.map_err(Ended::unrecorded)?;
         let expires = self.restore_retention().await;
         self.storage.outbox.records().turn(Stage::Schedule, is_service, expires).await?;
+        self.holds.remember_left(self.journal).await.map_err(Ended::unconfirmed)?;
         self.holds.look_again(self.journal, &self.scheduler).await.map_err(Ended::unconfirmed)?;
         self.plan_room().await.map_err(Ended::at_start)?;
         let owned =
@@ -520,7 +521,8 @@ impl<'a> FleetRunner<'a> {
         let now = self.started.elapsed();
         self.holds.ask(self.backend, now).await;
         self.holds.end_by_time(self.backend, now).await;
-        let checked = self.holds.check(self.backend, self.storage.outbox, &mut self.scheduler, lost, now).await;
+        let (journal, outbox) = (self.journal, &mut *self.storage.outbox);
+        let checked = self.holds.check(self.backend, journal, outbox, &mut self.scheduler, lost, now).await;
         for change in checked.map_err(Ended::unconfirmed)? {
             told(notice(&change))?;
         }

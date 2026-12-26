@@ -126,6 +126,21 @@ impl<N: Clone + Eq> Scheduler<N> {
         Ok(())
     }
 
+    /// A read that comes more often than it did when this was saved doesn't wait for longer than its new period allows. A
+    /// longer wait than that is refused as damage when the schedule is restored.
+    pub fn shorten(&self, saved: &mut ScheduleState) -> Result<()> {
+        for pending in &self.jobs {
+            let Some(state) = saved.jobs.get_mut(&pending.job.key) else { continue };
+            let longest = maximum_job_delay(&pending.job);
+            state.fit(longest, catalog::grace(&pending.job.schedule));
+            state.early_by_ms = state.early_by_ms.min(Delay::remaining_ms(pending.usual_wait(), Duration::ZERO)?);
+            if let Some(family) = saved.families.get_mut(&pending.job.family) {
+                *family = family.at_most(longest);
+            }
+        }
+        Ok(())
+    }
+
     fn interrupted_work(&self, state: &ScheduleState) -> Result<Option<Work<N>>> {
         match &state.clock.pending_job {
             Some(WorkKey::Scheduled { key }) => {

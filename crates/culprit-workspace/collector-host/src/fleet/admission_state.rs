@@ -195,6 +195,11 @@ impl Delay {
         now.checked_add(Duration::from_millis(self.remaining_ms).saturating_sub(elapsed))
             .ok_or_else(|| locate_error!(state_failed()))
     }
+    /// The same wait, if it isn't longer than this.
+    pub(super) fn at_most(&self, longest: Duration) -> Self {
+        let longest = u64::try_from(longest.as_millis()).unwrap_or(u64::MAX);
+        Self { remaining_ms: self.remaining_ms.min(longest), ..self.clone() }
+    }
     /// How long it had been over when the schedule was last saved. The time without a collector doesn't count.
     pub fn late_by(&self, clock: &ScheduleClock) -> Duration {
         let passed = (clock.wall - self.observed_at).to_std().unwrap_or_default();
@@ -225,6 +230,11 @@ pub struct JobState {
     pub took_ms: Option<u64>,
 }
 impl JobState {
+    pub(super) fn fit(&mut self, longest: Duration, grace: Duration) {
+        self.delay = self.delay.at_most(longest);
+        self.protected_deadline =
+            self.protected_deadline.at_most(Duration::from_millis(self.delay.remaining_ms).saturating_add(grace));
+    }
     pub fn restore_deadlines(
         &self,
         clock: &ScheduleClock,

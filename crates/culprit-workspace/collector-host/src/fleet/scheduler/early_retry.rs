@@ -25,9 +25,11 @@ impl<N> ScheduledJob<N> {
 
     /// Whether a saved wait can have been shortened by so much.
     pub(super) fn can_be_early_by(&self, early_by: Duration, failures: u32) -> bool {
+        early_by.is_zero() || (failures > 0 && early_by <= self.usual_wait())
+    }
+    pub(super) fn usual_wait(&self) -> Duration {
         let schedule = &self.job.schedule;
-        let usual = u64::from(schedule.every_seconds) + u64::from(schedule.jitter_seconds);
-        early_by.is_zero() || (failures > 0 && early_by <= Duration::from_secs(usual))
+        Duration::from_secs(u64::from(schedule.every_seconds) + u64::from(schedule.jitter_seconds))
     }
 
     /// Whether a read that starts now is an extra one. Once its period is over it is due anyway.

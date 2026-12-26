@@ -17,6 +17,7 @@ mod changes;
 mod definitions;
 mod gaps;
 mod investigations;
+mod left;
 mod scheduler;
 mod statements;
 pub use assignment::saved_inventory;
@@ -126,6 +127,15 @@ fn write_checkpoint(connection: &Connection, key: &str, json: &str) -> Result<()
     Ok(())
 }
 
+/// Forget how far this job got, and the definitions that it kept. Its recorded gaps stay, and so does everything in the
+/// archive.
+fn forget_progress(connection: &Connection, job: &str) -> Result<()> {
+    connection
+        .execute("DELETE FROM jobs WHERE id=?1", [job])
+        .map_err(|error| journal_failure(locate_error!(state_failed()), &error))?;
+    definitions::forget(connection, job)
+}
+
 fn encode_state(value: &impl Serialize, max_bytes: usize) -> Result<String> {
     let json = serde_json::to_string(value).map_err(|_| locate_error!(state_failed()))?;
     if json.len() > max_bytes {
@@ -213,6 +223,7 @@ impl<D: ScheduleDomain> Files<D> {
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             definitions::install(&transaction)?;
             changes::install(&transaction)?;
+            left::install(&transaction)?;
             assignment::install(&transaction, inventory, shard)?;
             transaction
                 .commit()
