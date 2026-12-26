@@ -638,6 +638,12 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"                if let Self::{owner.variant}(fact) = self {{ Some(fact) }} else {{ None }}",
             "            }",
             "        }",
+            "",
+            f"        impl ::culprit_protocol::own_rows::LendsMut<{fact(owner)}> for $union {{",
+            f"            fn lend_mut(&mut self) -> Option<&mut {fact(owner)}> {{",
+            f"                if let Self::{owner.variant}(fact) = self {{ Some(fact) }} else {{ None }}",
+            "            }",
+            "        }",
         ])
     lines.extend([
         "    };",

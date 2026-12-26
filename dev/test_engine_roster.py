@@ -186,6 +186,7 @@ class EngineRosterTests(unittest.TestCase):
         every = asked.split("    (")[1]
         for owner in self.manifest.owners:
             self.assertEqual(declared.count(f"            {owner.variant}($crate::"), 1)
+            self.assertEqual(declared.count(f"own_rows::LendsMut<$crate::{owner.tag}::"), 1)
             self.assertIn(f"$($union)+::{owner.variant}($fact) => $answer,", every)
             self.assertEqual(asked.count(f"::{owner.variant}($fact)"), 1 + len(owner.knowledge.answers))
         self.assertNotIn("_ =>", every)

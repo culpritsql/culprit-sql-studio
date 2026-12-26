@@ -5,11 +5,17 @@
 //! traits that it needs.
 
 use crate::{
-    CollectionDescriptionFields, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, ObservedSample,
-    SourcePartition, captured_snapshot::OperationalSource, source_observation::CollectionSource,
+    CapturedRange, CollectionDescriptionFields, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext,
+    ObservedSample, SourcePartition,
+    activity::{ActivityLock, RequestSession},
+    captured_snapshot::OperationalSource,
+    source_observation::CollectionSource,
 };
 use culprit_model::{
-    Result, SourceId, SourceState, catalog::NativeCatalogCounters, locate_error, native_counters::NativeCounterSet,
+    Result, SourceId, SourceState,
+    catalog::NativeCatalogCounters,
+    locate_error,
+    native_counters::{NativeCounterSample, NativeCounterSet},
     workload::StatementRuntimeDistribution,
 };
 
@@ -40,7 +46,7 @@ pub struct MemberReads<Dataset> {
 }
 
 /// The host's union of all engines' facts lends each engine its own, without a copy and without naming the engine.
-/// `None` if the fact is another engine's.
+/// `None` if the fact is another engine's. The host's row and its capture lend what they keep.
 pub trait Lends<Own> {
     fn lend(&self) -> Option<&Own>;
 }
@@ -86,6 +92,7 @@ pub enum SharedBody<'a> {
     Counters(&'a NativeCounterSet),
     /// The counters of one object of the catalog.
     Catalog(&'a NativeCatalogCounters),
+    Gauge(&'a NativeCounterSample),
     RuntimeDistribution(&'a StatementRuntimeDistribution),
 }
 
@@ -94,6 +101,23 @@ pub trait StoredRow {
     fn sample(&self) -> ObservedSample<'_>;
     fn is_valid(&self) -> bool;
     fn shared_body(&self) -> Option<SharedBody<'_>>;
+}
+
+/// The host's own types inside an engine's facts. With them, an engine names its fact from the host's row alone, and the
+/// row lends it.
+pub trait HostRow: StoredRow + Clone {
+    type Session: RequestSession;
+    type Lock: ActivityLock;
+    type Source;
+}
+
+/// The host's capture with its rows. It lends the scope that a snapshot or a bounded history recorded, unless the
+/// read answered a question of its own.
+pub trait HostSource: RowSource<<Self as HostSource>::Row, Record: From<<Self as HostSource>::Row>> + Sized {
+    type Row: HostRow<Source = Self>;
+    /// Whether the capture holds what its request asked for.
+    fn covers_request(&self) -> bool;
+    fn captured_range(&self) -> Result<CapturedRange>;
 }
 
 /// A row, and the engine's own fact in it. `own` is `None` for a shared body and for a fact of another engine.

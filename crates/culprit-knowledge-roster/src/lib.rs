@@ -77,6 +77,12 @@ macro_rules! engine_facts {
             }
         }
 
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> {
+                if let Self::Mssql(fact) = self { Some(fact) } else { None }
+            }
+        }
+
         impl From<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
             fn from(fact: $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>) -> Self {
                 Self::Postgres(fact)
@@ -85,6 +91,12 @@ macro_rules! engine_facts {
 
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
             fn lend(&self) -> Option<&$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
+                if let Self::Postgres(fact) = self { Some(fact) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
                 if let Self::Postgres(fact) = self { Some(fact) } else { None }
             }
         }
@@ -101,6 +113,12 @@ macro_rules! engine_facts {
             }
         }
 
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> {
+                if let Self::Yugabyte(fact) = self { Some(fact) } else { None }
+            }
+        }
+
         impl From<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
             fn from(fact: $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>) -> Self {
                 Self::Mysql(fact)
@@ -109,6 +127,12 @@ macro_rules! engine_facts {
 
         impl ::culprit_protocol::own_rows::Lends<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
             fn lend(&self) -> Option<&$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
+                if let Self::Mysql(fact) = self { Some(fact) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
                 if let Self::Mysql(fact) = self { Some(fact) } else { None }
             }
         }
@@ -125,6 +149,12 @@ macro_rules! engine_facts {
             }
         }
 
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::sqlite::evidence::SqliteFact> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::sqlite::evidence::SqliteFact> {
+                if let Self::Sqlite(fact) = self { Some(fact) } else { None }
+            }
+        }
+
         impl From<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             fn from(fact: $crate::clickhouse::evidence::ClickhouseFact) -> Self {
                 Self::Clickhouse(fact)
@@ -133,6 +163,12 @@ macro_rules! engine_facts {
 
         impl ::culprit_protocol::own_rows::Lends<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             fn lend(&self) -> Option<&$crate::clickhouse::evidence::ClickhouseFact> {
+                if let Self::Clickhouse(fact) = self { Some(fact) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::clickhouse::evidence::ClickhouseFact> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::clickhouse::evidence::ClickhouseFact> {
                 if let Self::Clickhouse(fact) = self { Some(fact) } else { None }
             }
         }
