@@ -20,6 +20,8 @@ pub fn measurement(target: &CollectionTarget, partition: &SourcePartition, sourc
 pub struct FailedAgentRun<'a> {
     pub job: &'a str,
     pub run: &'a str,
+    /// On the Agent's clock, which has no offset.
+    pub started: Option<String>,
 }
 
 pub struct AgentOriginal<'a> {
@@ -52,8 +54,11 @@ impl AgentOriginal<'_> {
     /// individual step may add context but cannot establish a failed run.
     pub fn failed_run<'row>(&self, row: &'row impl AgentObservation) -> Option<FailedAgentRun<'row>> {
         let run = self.history(row)?;
-        (run.step_id == "0" && run.run_status == 0)
-            .then_some(FailedAgentRun { job: &run.job_id, run: &run.instance_id })
+        (run.step_id == "0" && run.run_status == 0).then(|| FailedAgentRun {
+            job: &run.job_id,
+            run: &run.instance_id,
+            started: run.local_start(),
+        })
     }
 }
 

@@ -5,7 +5,7 @@ use crate::{
 };
 use culprit_model::{NativeQueryIdentity, i18n::Message};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentRecovery {
     /// It was over before anybody read about it, as a job that failed.
     Moment,

@@ -94,7 +94,7 @@ where
             return None;
         };
         let run = agent_jobs(read)?.failed_run(row.row)?;
-        Some(Moment::numbered(run.instance_id.parse().ok()?, run.local_start()))
+        Some(Moment::numbered(run.run.parse().ok()?, run.started))
     }
 
     fn is_over(family: Family, _: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
