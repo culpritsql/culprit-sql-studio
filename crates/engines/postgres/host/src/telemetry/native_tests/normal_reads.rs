@@ -90,7 +90,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
 }
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
-async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_login() {
+async fn owned_normal_dropped_query_has_ended_on_the_server_before_the_next_one_starts() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     let cancel = CancellationToken::new();
     let specification = specification(&cancel).await;
@@ -99,19 +99,25 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
         culprit_postgres_provider::native_test_support::inspection::connector(&specification, owner)
     }
     .unwrap();
-    let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
+    // Enough for another login. Without that time the next query is refused, however the first one ended.
+    let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(30));
     let mut reader = ReadSession::application(connection.clone(), COLLECTOR, scope);
-    let completed = case::finish(Duration::from_secs(15), &cancel, async {
+    let completed = case::finish(Duration::from_secs(35), &cancel, async {
         let result = async {
-            case::admitted(&cancel, reader.query("SELECT 1 AS warm", 1)).await?;
+            let first = case::admitted(&cancel, reader.query("SELECT pg_backend_pid()::text AS pid", 1)).await?;
+            let first = first[0].text("pid").expect("the server names its own process");
             case::require_active(&cancel)?;
             let dropped =
                 tokio::time::timeout(Duration::from_millis(100), reader.query("SELECT pg_catalog.pg_sleep(30)", 1))
                     .await
                     .is_err();
             let before = reader.queries();
-            let replacement = case::admitted(&cancel, reader.query("SELECT 2 AS replacement", 1)).await;
-            Ok::<_, culprit_model::error::Error>((dropped, before, replacement, reader.queries()))
+            let running = format!(
+                "SELECT pg_backend_pid()::text AS pid,EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity
+                    WHERE pid={first} AND state='active')::text AS first_still_runs"
+            );
+            let next = case::admitted(&cancel, reader.query(&running, 1)).await?;
+            Ok::<_, culprit_model::error::Error>((dropped, before, first, next, reader.queries()))
         }
         .await;
         let shutdown = reader.close().await;
@@ -123,11 +129,11 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert_eq!(connection.source_shutdown(), SourceShutdown::Quiescent);
     owned_fixture::assert_settled(&metrics, queries);
-    let (dropped, before, replacement, after) = result.unwrap();
+    let (dropped, before, first, next, after) = result.unwrap();
     assert!(dropped);
-    let Err(error) = replacement else { panic!("an original active response cannot be replaced") };
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
-    assert_eq!((queries, before, after), (3, 3, 3));
+    assert_eq!(next[0].text("first_still_runs").as_deref(), Some("false"));
+    assert_ne!(next[0].text("pid"), Some(first), "a late request to stop could still hit the first session");
+    assert_eq!((queries, before, after), (5, 3, 5), "the new session has a setup of its own");
     assert_eq!(metrics.templates.iter().map(|template| template.cancellations).sum::<u32>(), 1);
 }
 

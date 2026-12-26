@@ -309,6 +309,25 @@ async fn a_read_that_its_caller_gave_up_doesnt_cost_the_next_one() {
     }
 }
 
+/// Nobody knows whether the first statement still runs. That must never look like an ordinary timeout, after which the
+/// caller may ask again.
+#[tokio::test]
+async fn a_read_that_its_caller_gave_up_and_that_may_still_run_lets_nothing_follow_it() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let server = Server::start(|sql| if sql.contains("slow") { Reply::RefuseStops } else { Reply::Empty }).await;
+    let connector = crate::connect::loopback(server.port);
+    let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default()).continuing_after_a_stop();
+    reader.initialize().await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(200), reader.query("slow", 1)).await.is_err());
+    for _ in 0..2 {
+        let next = reader.query("next", 1).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&next), CollectionStop::CancellationUnconfirmed);
+    }
+    assert!(server.log().iter().all(|sent| !sent.contains("next")), "{:?}", server.log());
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+    assert_eq!(connector.source_shutdown(), SourceShutdown::Unconfirmed);
+}
+
 #[tokio::test]
 async fn a_refused_login_isnt_tried_again_by_the_next_read() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
