@@ -88,21 +88,14 @@ pub async fn observe(
     }
     let mut tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
     let mut indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session).await).unwrap_or_default();
-    let columns = coverage.read_rows(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
+    let columns = coverage.read_bounded(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
     let foreign_keys =
-        coverage.read_rows(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
+        coverage.read_bounded(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
     let settings = coverage
         .read_rows(&sources::SETTINGS, catalog::settings(session, probe.node.as_deref()).await)
         .unwrap_or_default();
     let constraints = catalog::constraints(session, probe.compatibility).await;
-    let truncated = constraints.as_ref().is_ok_and(|(_, truncated)| *truncated);
-    let constraints = coverage.read_rows(&sources::CONSTRAINTS, constraints.map(|(rows, _)| rows)).unwrap_or_default();
-    if truncated {
-        coverage.partial(
-            &sources::CONSTRAINTS,
-            culprit_model::message!("provider.yugabyte.coverage.constraints_truncated"),
-        );
-    }
+    let constraints = coverage.read_bounded(&sources::CONSTRAINTS, constraints).unwrap_or_default();
     let mut workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
     let storage = catalog::details(session, &mut tables, &mut indexes, &mut coverage).await;
     let (index_population, uptime_hours) = index_usage::read(session, &probe, &mut indexes, &mut coverage).await;

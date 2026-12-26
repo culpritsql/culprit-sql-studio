@@ -99,7 +99,7 @@ fn query(
 
 fn decode(recipe: Recipe, row: &Row, meta: &Metadata, budget: &CollectionBudget) -> Result<PageRow> {
     match recipe {
-        Recipe::Schema(kind) => schema::decode(kind, row, meta, budget.max_snapshot_rows as usize + 1),
+        Recipe::Schema(kind) => schema::decode(kind, row, meta),
         Recipe::Plans => native::plans::decode(row, meta, budget.max_plan_bytes as usize).map(PageRow::RetainedPlan),
         Recipe::Statements => {
             // These rows share a record, see `PageCapture::decode`.

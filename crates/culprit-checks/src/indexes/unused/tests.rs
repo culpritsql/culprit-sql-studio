@@ -145,6 +145,12 @@ fn a_foreign_key_and_the_definitions_come_with_the_advice() {
     let plain = caveats(|scan| scan);
     assert_eq!(caveats(|scan| scan.foreign_key("orders", "ix_a_key", "customers", |_| {})), plain + 1);
     assert_eq!(caveats(|scan| scan.foreign_key("orders", "other", "customers", |_| {})), plain);
+    assert_eq!(
+        caveats(|scan| scan.source(sources::FOREIGN_KEYS, SourceState::Partial)),
+        plain + 1,
+        "a key can be missing"
+    );
+    assert_eq!(caveats(|scan| scan.source(sources::FOREIGN_KEYS, SourceState::Unavailable)), plain + 1);
     let defined = |scan: ScanFixture| {
         scan.with(|fields| fields.indexes[0].definition = Some("CREATE INDEX ix_a ON app.orders (a)".into()))
     };

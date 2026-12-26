@@ -185,6 +185,8 @@ impl Serialize for Source {
 #[derive(Debug)]
 pub struct Bounded<T> {
     rows: Vec<T>,
+    /// How many rows the read kept, whatever a reader makes of them.
+    read: usize,
     more: bool,
 }
 
@@ -192,7 +194,25 @@ impl<T> Bounded<T> {
     pub fn of(mut rows: Vec<T>, limit: usize) -> Self {
         let more = rows.len() > limit;
         rows.truncate(limit);
-        Self { rows, more }
+        Self { read: rows.len(), rows, more }
+    }
+
+    /// Like [`Self::of`], for rows that say something together, as the columns of a table do. A group that the limit
+    /// cuts is left out: its last rows would be missing without a word.
+    pub fn of_groups(mut rows: Vec<T>, limit: usize, same: impl Fn(&T, &T) -> bool) -> Self {
+        rows.truncate(limit.saturating_add(1));
+        let next = if rows.len() > limit { rows.pop() } else { None };
+        if let Some(next) = &next {
+            while rows.last().is_some_and(|last| same(last, next)) {
+                rows.pop();
+            }
+        }
+        Self { read: rows.len(), rows, more: next.is_some() }
+    }
+
+    /// What a reader makes of the rows. Whether there are more stays as it was read.
+    pub fn read_as<U, E>(self, read: impl FnOnce(Vec<T>) -> Result<Vec<U>, E>) -> Result<Bounded<U>, E> {
+        Ok(Bounded { rows: read(self.rows)?, read: self.read, more: self.more })
     }
 
     /// The rows, and whether there are more.
@@ -415,17 +435,17 @@ impl Coverage {
 
     /// A successful empty catalog is evidence too; a failed catalog is never an empty one.
     pub fn read_rows<T>(&mut self, source: &Source, result: Result<Vec<T>, Error>) -> Option<Vec<T>> {
-        self.read_bounded(source, result.map(|rows| Bounded { rows, more: false }))
+        self.read_bounded(source, result.map(|rows| Bounded { read: rows.len(), rows, more: false }))
     }
 
     /// The rows of a read with a limit. If there are more, the source is partial: a row that is missing isn't gone.
     pub fn read_bounded<T>(&mut self, source: &Source, result: Result<Bounded<T>, Error>) -> Option<Vec<T>> {
         match result {
-            Ok(Bounded { rows, more: true }) => {
-                self.partial(source, crate::message!("collection.more_rows", rows = rows.len(), source = source.name));
+            Ok(Bounded { rows, read, more: true }) => {
+                self.partial(source, crate::message!("collection.more_rows", rows = read, source = source.name));
                 Some(rows)
             }
-            Ok(Bounded { rows, more: false }) => {
+            Ok(Bounded { rows, more: false, .. }) => {
                 self.recorded(source, if rows.is_empty() { SourceState::Empty } else { SourceState::Collected }, None);
                 Some(rows)
             }

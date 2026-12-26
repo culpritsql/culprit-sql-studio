@@ -16,7 +16,8 @@ use crate::{
 };
 use culprit_check_kit::workload_family::families_left_out;
 use culprit_model::{
-    Capability, Coverage, Environment, QueryFamilyGrouping, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
+    Bounded, Capability, Coverage, Environment, QueryFamilyGrouping, Result, SnapshotBase, SnapshotBaseFields,
+    UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat},
     snapshot_options::SnapshotOptions,
     workload::QueryFamily,
@@ -38,8 +39,8 @@ pub struct Scan<'a> {
 pub struct CatalogReads {
     tables: Result<Sized<TableStat>>,
     indexes: Result<Sized<IndexStat>>,
-    foreign_keys: Result<Vec<ForeignKey>>,
-    columns: Result<Vec<ColumnInfo>>,
+    foreign_keys: Result<Bounded<ForeignKey>>,
+    columns: Result<Bounded<ColumnInfo>>,
 }
 
 pub struct ServerReads {
@@ -153,8 +154,8 @@ impl CatalogReads {
         ScanCatalog {
             tables,
             indexes: sized(&sources::INDEXES, indexes, coverage),
-            foreign_keys: coverage.read_rows(&sources::FOREIGN_KEYS, foreign_keys).unwrap_or_default(),
-            columns: coverage.read_rows(&sources::COLUMNS, columns).unwrap_or_default(),
+            foreign_keys: coverage.read_bounded(&sources::FOREIGN_KEYS, foreign_keys).unwrap_or_default(),
+            columns: coverage.read_bounded(&sources::COLUMNS, columns).unwrap_or_default(),
             statistics,
             ..Default::default()
         }

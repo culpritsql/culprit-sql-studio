@@ -317,6 +317,13 @@ fn a_list_that_one_side_did_not_read_is_named_instead_of_compared() {
     };
     let neither = compare(without_indexes("staging"), without_indexes("prod")).summary;
     assert_eq!(neither.matches("Not fully compared: indexes.").count(), 2, "{neither}");
+    let cut = |connection, at: usize| {
+        let scan = whole(connection).with(|fields| drop(fields.foreign_keys.remove(at)));
+        scan.source(sources::FOREIGN_KEYS, SourceState::Partial)
+    };
+    let both_cut = compare(cut("staging", 0), cut("prod", 1));
+    assert_eq!(told(&both_cut), [], "each one ended at its limit, and lacks other keys");
+    assert_eq!(both_cut.summary.matches("Not fully compared: foreign keys.").count(), 2, "{}", both_cut.summary);
     let more = compare(shop("staging"), without_indexes("prod").table("visits", |table| table.rows = Some(7.0)));
     let visits = more.items.iter().find(|item| item.subject.ends_with("visits")).unwrap();
     assert_eq!(visits.b.as_deref(), Some("7 rows"), "how many indexes it has isn't known");

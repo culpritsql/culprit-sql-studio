@@ -65,13 +65,10 @@ pub(super) fn query(
             profile,
         ),
         Recipe::Settings => Ok(native::settings::capture_query(limit)),
-        Recipe::Catalog(kind) => Ok(native::catalog::DefinitionRead::new(
-            kind,
-            meta.version,
-            native::catalog::DefinitionText::Withheld,
-            limit,
-        )
-        .sql()),
+        Recipe::Catalog(kind) => {
+            Ok(native::catalog::DefinitionRead::new(kind, meta.version, native::catalog::DefinitionText::Withheld)
+                .sql(limit))
+        }
         Recipe::Sequences => Ok(crate::catalog_scan::sequence_query(Some(limit))),
         Recipe::Cleanup => crate::retention::read::capture_query(meta.version, meta.standby, limit),
         Recipe::Replication => native::replication::query(
@@ -120,7 +117,6 @@ pub(super) fn decode(
     recipe: Recipe,
     row: &Row,
     meta: &Metadata,
-    budget: &CollectionBudget,
     grammar: &GrammarProfile,
     qualified: bool,
 ) -> Result<PageRow> {
@@ -141,12 +137,8 @@ pub(super) fn decode(
         }
         Recipe::Settings => PageRow::Setting(native::settings::decode(row)?.into_observation(None)?),
         Recipe::Catalog(kind) => {
-            let declaration = native::catalog::DefinitionRead::new(
-                kind,
-                meta.version,
-                native::catalog::DefinitionText::Withheld,
-                budget.max_snapshot_rows as usize + 1,
-            );
+            let declaration =
+                native::catalog::DefinitionRead::new(kind, meta.version, native::catalog::DefinitionText::Withheld);
             let catalog = declaration.decode(row)?.bind(kind, &meta.database_oid_string())?;
             let evidence = if kind == culprit_protocol::CatalogDefinitionKind::Statistics {
                 catalog.measured(culprit_model::MeasurementScope::Database, vec![])

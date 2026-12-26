@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Counter, Result,
+    Bounded, Counter, Result,
     catalog::{ColumnInfo, ConstraintIssue, ConstraintKind, ForeignKey},
 };
 
@@ -48,7 +48,6 @@ pub struct DefinitionRead {
     kind: DefinitionKind,
     version: u32,
     text: DefinitionText,
-    sql_rows: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,12 +57,12 @@ pub enum DefinitionText {
 }
 
 impl DefinitionRead {
-    pub fn new(kind: DefinitionKind, version: u32, text: DefinitionText, sql_rows: usize) -> Self {
-        Self { kind, version, text, sql_rows }
+    pub fn new(kind: DefinitionKind, version: u32, text: DefinitionText) -> Self {
+        Self { kind, version, text }
     }
 
-    pub fn sql(self) -> String {
-        definitions(self.kind, self.version, self.text == DefinitionText::Observed, self.sql_rows)
+    pub fn sql(self, limit: usize) -> String {
+        definitions(self.kind, self.version, self.text == DefinitionText::Observed, limit)
     }
 
     pub fn decode(self, row: &impl culprit_protocol::NativeRow) -> Result<CatalogRow> {
@@ -97,33 +96,22 @@ impl DefinitionRead {
         Ok(CatalogRow { native_id, properties, definition, has_definition })
     }
 
-    pub async fn acquire<R, F>(self, query: impl FnOnce(String, usize) -> F) -> Result<Vec<CatalogRow>>
+    /// The rows in the order of their tables. The read asks for no more rows than a session takes: one more would stop the
+    /// statement, and end its connection.
+    pub async fn acquire<R, F>(self, query: impl FnOnce(String, usize) -> F) -> Result<Bounded<CatalogRow>>
     where
         R: culprit_protocol::NativeRow,
         F: std::future::Future<Output = Result<Vec<R>>>,
     {
         let limit = culprit_model::limits::MAX_RESULT_ROWS;
-        let rows = query(self.sql(), limit).await?;
+        let rows = query(self.sql(limit), limit).await?;
         if rows.len() > limit {
             return Err(culprit_protocol::CollectionStop::RowLimit.error());
         }
-        rows.iter().map(|row| self.decode(row)).collect()
-    }
-
-    /// The lookahead is a coverage witness. It is never interpreted as an observed row.
-    pub async fn acquire_prefix<R, F>(
-        self,
-        limit: usize,
-        query: impl FnOnce(String, usize) -> F,
-    ) -> Result<crate::session::ReadRows<CatalogRow>>
-    where
-        R: culprit_protocol::NativeRow,
-        F: std::future::Future<Output = Result<Vec<R>>>,
-    {
-        let rows = query(self.sql(), limit.saturating_add(1)).await?;
-        let complete = rows.len() <= limit;
-        let rows = rows.iter().take(limit).map(|row| self.decode(row)).collect::<Result<_>>()?;
-        Ok(crate::session::ReadRows { rows, complete })
+        let rows = rows.iter().map(|row| self.decode(row)).collect::<Result<_>>()?;
+        Ok(Bounded::of_groups(rows, limit - 1, |a: &CatalogRow, b| {
+            a.relation().is_some() && a.relation() == b.relation()
+        }))
     }
 }
 
@@ -179,6 +167,11 @@ pub struct CatalogRow {
 }
 
 impl CatalogRow {
+    /// The table that the row belongs to.
+    fn relation(&self) -> Option<&str> {
+        self.properties.get("relation_oid").map(String::as_str)
+    }
+
     /// Bind one selected family row to its admitted database. Retained catalogs never carry private DDL.
     pub fn bind(
         self,
@@ -362,8 +355,20 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
             JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname=s.attname
             WHERE s.schemaname NOT IN ('pg_catalog','information_schema')".into(),
     };
+    // Two reads that end at the limit have the same first rows.
+    let order = match kind {
+        DefinitionKind::Columns => "a.attrelid,a.attnum",
+        DefinitionKind::ForeignKeys => "c.conrelid,c.oid",
+        DefinitionKind::Checks | DefinitionKind::UnvalidatedChecks | DefinitionKind::UnvalidatedConstraints => {
+            "k.conrelid,k.oid"
+        }
+        DefinitionKind::Objects | DefinitionKind::Partitions => "c.oid",
+        DefinitionKind::Triggers => "t.tgrelid,t.oid",
+        DefinitionKind::Statistics => "c.oid,a.attnum,s.inherited",
+    };
     format!(
-        "SELECT native_id,native_values::text,definition,has_definition FROM ({relation}) native_catalog LIMIT {limit}"
+        "SELECT native_id,native_values::text,definition,has_definition
+         FROM ({relation} ORDER BY {order} LIMIT {limit}) native_catalog"
     )
 }
 
@@ -385,6 +390,14 @@ where
     let rows = query(statistics_visibility_sql(), 2).await?;
     let [row] = rows.as_slice() else { return Err(invalid()) };
     flag(row, "visible")
+}
+
+pub fn project_columns(rows: Vec<CatalogRow>) -> Result<Vec<ColumnInfo>> {
+    rows.into_iter().map(|row| project_column(&row.properties, row.definition).ok_or_else(invalid)).collect()
+}
+
+pub fn project_foreign_keys(rows: Vec<CatalogRow>) -> Result<Vec<ForeignKey>> {
+    rows.iter().map(|row| project_foreign_key(&row.properties).ok_or_else(invalid)).collect()
 }
 
 /// Project a column with its explicitly supplied definition, if available.
@@ -502,21 +515,23 @@ mod tests {
 
     #[test]
     fn one_declared_acquisition_decodes_live_and_withheld_catalog_rows() {
-        let scan = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Observed, 1_000);
-        let capture = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Withheld, 1_000);
+        let scan = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Observed);
+        let capture = DefinitionRead::new(DefinitionKind::Columns, 160_000, DefinitionText::Withheld);
         let values =
             r#"{"ordinal":"1","schema_name":"public","table_name":"items","column_name":"id","collation_oid":null}"#;
         let native = ready(scan.acquire(|sql, limit| {
             assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
-            assert!(sql.ends_with("LIMIT 1000"));
+            assert!(sql.ends_with("ORDER BY a.attrelid,a.attnum LIMIT 10000) native_catalog"));
             assert_eq!(limit, culprit_model::limits::MAX_RESULT_ROWS);
             std::future::ready(Ok(vec![WireRow { values, definition: Some("private-default") }]))
         }))
         .unwrap()
+        .into_parts()
+        .0
         .pop()
         .unwrap();
 
-        assert!(!capture.sql().contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
+        assert!(!capture.sql(1_000).contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
         let selected = capture.decode(&WireRow { values, definition: None }).unwrap();
         assert_eq!(native.properties, selected.properties);
         assert!(native.definition.is_some() && selected.definition.is_none() && selected.has_definition);
@@ -529,20 +544,28 @@ mod tests {
     }
 
     #[test]
-    fn the_prefix_and_native_failure_do_not_fabricate_complete_coverage() {
+    fn a_list_that_was_cut_has_whole_tables_and_a_failed_read_has_nothing() {
         use culprit_protocol::CollectionStop;
-        let read = DefinitionRead::new(DefinitionKind::UnvalidatedConstraints, 150_000, DefinitionText::Withheld, 2);
-        let batch = ready(read.acquire_prefix(1, |sql, limit| {
-            assert!(sql.ends_with("LIMIT 2"));
-            assert_eq!(limit, 2);
-            std::future::ready(Ok(vec![
-                WireRow { values: r#"{"name":"amount"}"#, definition: None },
-                WireRow { values: "invalid unseen row", definition: None },
-            ]))
-        }))
-        .unwrap();
-        assert!(!batch.complete);
-        assert_eq!(batch.rows.len(), 1);
+        let read = DefinitionRead::new(DefinitionKind::UnvalidatedConstraints, 150_000, DefinitionText::Withheld);
+        let of = |table: &'static str| WireRow { values: table, definition: None };
+        let [orders, lines] = [r#"{"relation_oid":"42"}"#, r#"{"relation_oid":"43"}"#].map(|table| move || of(table));
+        let limit = culprit_model::limits::MAX_RESULT_ROWS;
+        let kept = |rows: Vec<WireRow<'static>>| {
+            ready(read.acquire(|_, _| std::future::ready(Ok(rows)))).map(|rows| {
+                let (rows, more) = rows.into_parts();
+                (rows.len(), more)
+            })
+        };
+        let sent = |first: usize, second: usize| {
+            std::iter::repeat_with(orders).take(first).chain(std::iter::repeat_with(lines).take(second)).collect()
+        };
+        assert_eq!(kept(sent(limit - 1, 0)).unwrap(), (limit - 1, false));
+        assert_eq!(kept(sent(limit - 1, 1)).unwrap(), (limit - 1, true), "the last row only says that there are more");
+        assert_eq!(kept(sent(limit - 3, 3)).unwrap(), (limit - 3, true), "the second table can have a fourth row");
+        assert_eq!(
+            kept(sent(limit, 1)).map_err(|error| CollectionStop::from_error(&error)),
+            Err(CollectionStop::RowLimit)
+        );
         for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
             let error =
                 ready(read.acquire(|_, _| std::future::ready(Err::<Vec<WireRow<'_>>, _>(stop.error())))).unwrap_err();

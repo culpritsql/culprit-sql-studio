@@ -231,6 +231,20 @@ mod tests {
         let said = "Only the first 2 rows of indexes were read. There are more.".to_owned();
         assert_eq!(read(vec![1, 2, 3]), (vec![1, 2], true, SourceState::Partial, Some(said)));
 
+        let tables = |rows: &[(char, u8)]| {
+            let whole = Bounded::of_groups(rows.to_vec(), 3, |a, b| a.0 == b.0);
+            whole.read_as(|rows| Ok::<_, Error>(rows.into_iter().map(|row| row.1).collect::<Vec<_>>())).unwrap()
+        };
+        assert_eq!(tables(&[('a', 1), ('a', 2), ('b', 1)]).into_parts(), (vec![1, 2, 1], false));
+        assert_eq!(tables(&[('a', 1), ('a', 2), ('b', 1), ('c', 1)]).into_parts(), (vec![1, 2, 1], true));
+        assert_eq!(tables(&[('a', 1), ('b', 1), ('b', 2), ('b', 3), ('c', 1)]).into_parts(), (vec![1], true));
+
+        let mut coverage = Coverage::default();
+        let read = Bounded::of(vec![1, 2, 3], 2).read_as(|_| Ok::<_, Error>(vec!["the one issue"]));
+        assert_eq!(coverage.read_bounded(&INDEXES, read).unwrap(), ["the one issue"]);
+        let said = "Only the first 2 rows of indexes were read. There are more.";
+        assert_eq!(coverage.outcomes()[0].reason_text(), Some(said), "it counts what was read");
+
         let mut coverage = Coverage::default();
         assert!(coverage.read_bounded::<u8>(&INDEXES, Err(Error::internal("refused"))).is_none());
         assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);

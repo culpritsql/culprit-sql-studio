@@ -8,7 +8,7 @@ use crate::scan::pressure::ScanPressure as Pressure;
 use crate::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
 use crate::statements as pg_statements;
 use culprit_model::catalog::{ConstraintIssue, Setting, TableStorage};
-use culprit_model::{Coverage, resources::FileIo};
+use culprit_model::{Bounded, Coverage, resources::FileIo};
 use culprit_protocol::text_query::ArrayParameter;
 use culprit_protocol::text_query::{QueryRead, query, query_one};
 
@@ -50,7 +50,7 @@ pub async fn collect(
             }
         }
     }
-    if let Some(list) = coverage.read(&sources::CONSTRAINTS, constraints(client).await) {
+    if let Some(list) = coverage.read_bounded(&sources::CONSTRAINTS, constraints(client).await) {
         catalog.constraints = list;
     }
     for setting in coverage.read(&sources::ADVICE_SETTINGS, advice_settings(client).await).unwrap_or_default() {
@@ -136,13 +136,16 @@ async fn bloat(client: &mut impl QueryRead) -> culprit_model::Result<HashMap<(St
     Ok(maintenance::bloat_estimates(&rows))
 }
 
-async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<ConstraintIssue>> {
-    use crate::family::catalog::{DefinitionKind, DefinitionRead, DefinitionText};
+async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Bounded<ConstraintIssue>> {
+    use crate::family::catalog::{CatalogRow, DefinitionKind, DefinitionRead, DefinitionText};
 
-    let rows = DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld, 100_001)
+    DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
-        .await?;
-    Ok(rows.into_iter().filter_map(|row| crate::catalog_scan::project_check_constraint(&row.properties)).collect())
+        .await?
+        .read_as(|rows| {
+            let issue = |row: CatalogRow| crate::catalog_scan::project_check_constraint(&row.properties);
+            Ok(rows.into_iter().filter_map(issue).collect())
+        })
 }
 
 async fn advice_settings(client: &mut impl QueryRead) -> culprit_model::Result<Vec<Setting>> {

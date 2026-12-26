@@ -206,8 +206,11 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
        ANALYZE culprit_native.child; ANALYZE culprit_native.parent;
        SELECT pg_catalog.pg_create_physical_replication_slot('culprit_native_slot',false);")).await.unwrap();
     let mut read = BorrowedQuery(&admin);
-    let columns =
-        culprit_postgres_provider::native_test_support::inspection::columns(&mut read, 180_000).await.unwrap();
+    let (columns, more) = culprit_postgres_provider::native_test_support::inspection::columns(&mut read, 180_000)
+        .await
+        .unwrap()
+        .into_parts();
+    assert!(!more);
     assert!(columns.iter().any(|column| column.schema == "culprit_native"
         && column.name == "note"
         && column.default.as_deref().is_some_and(|value| value.contains("private-literal"))));
@@ -215,6 +218,8 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         culprit_postgres_provider::native_test_support::inspection::foreign_keys(&mut read)
             .await
             .unwrap()
+            .into_parts()
+            .0
             .iter()
             .any(|key| key.schema == "culprit_native" && key.ref_table == "parent")
     );

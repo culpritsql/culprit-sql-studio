@@ -319,14 +319,7 @@ impl PageObservation {
         }
         rows.iter()
             .map(|row| {
-                rows::decode(
-                    request.recipe,
-                    row,
-                    &self.metadata,
-                    &request.budget,
-                    request.owner.grammar(),
-                    self.acquisition.is_some(),
-                )
+                rows::decode(request.recipe, row, &self.metadata, request.owner.grammar(), self.acquisition.is_some())
             })
             .collect()
     }

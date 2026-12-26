@@ -308,6 +308,56 @@ fn a_list_read_in_part_does_not_show_what_came_or_went() {
     assert_eq!(NEXT_DAY.told(shop(), part(uncounted)), ["NotCompared indexes"], "one counter couldn't be read");
 }
 
+/// A list that was cut at its limit can't show that a later row is gone. When both were cut, a new row pushes another one
+/// out, and a row that went lets another one in.
+#[test]
+fn a_list_that_was_cut_shows_no_row_as_gone_or_new() {
+    let issue = |table: &str| ConstraintIssue {
+        schema: "app".into(),
+        table: table.into(),
+        name: format!("{table}_paid"),
+        kind: ConstraintKind::Check,
+        disabled: false,
+        inheritance_child: false,
+    };
+    let whole = || {
+        shop()
+            .foreign_key("orders", "note", "lines", |_| {})
+            .foreign_key("lines", "id", "orders", |_| {})
+            .with(|fields| fields.constraints.extend([issue("orders"), issue("lines")]))
+    };
+    // The columns are cut between two tables.
+    type Cut = fn(&mut culprit_model::SnapshotBaseFields);
+    let without_the_last: [(&'static str, Cut); 5] = [
+        (sources::TABLES, |fields| drop(fields.tables.pop())),
+        (sources::COLUMNS, |fields| fields.columns.retain(|column| column.table != "lines")),
+        (sources::INDEXES, |fields| drop(fields.indexes.pop())),
+        (sources::FOREIGN_KEYS, |fields| drop(fields.foreign_keys.pop())),
+        (sources::CONSTRAINTS, |fields| drop(fields.constraints.pop())),
+    ];
+    for (name, cut) in without_the_last {
+        let cut = || whole().with(cut).source(name, SourceState::Partial);
+        for told in [NEXT_DAY.told(whole(), cut()), NEXT_DAY.told(cut(), whole())] {
+            assert!(told.contains(&format!("NotCompared {name}")), "{told:?}");
+            assert!(told.iter().all(|event| event.starts_with("NotCompared")), "{told:?}");
+        }
+    }
+    let without_the_first: [(&'static str, Cut); 3] = [
+        (sources::COLUMNS, |fields| fields.columns.retain(|column| column.table != "orders")),
+        (sources::FOREIGN_KEYS, |fields| drop(fields.foreign_keys.remove(0))),
+        (sources::CONSTRAINTS, |fields| drop(fields.constraints.remove(0))),
+    ];
+    for (name, other) in without_the_first {
+        let (_, last) = without_the_last[without_the_last.iter().position(|(list, _)| *list == name).unwrap()];
+        let cut = |cut: Cut| whole().with(cut).source(name, SourceState::Partial);
+        assert_eq!(NEXT_DAY.told(cut(last), cut(other)), [""; 0], "{name}");
+        assert_eq!(NEXT_DAY.told(cut(other), cut(last)), [""; 0], "{name}");
+    }
+    let columns = |scan: ScanFixture| scan.source(sources::COLUMNS, SourceState::Partial);
+    let dropped = columns(whole().with(|fields| drop(fields.columns.remove(1))));
+    assert_eq!(NEXT_DAY.told(columns(whole()), dropped), ["Table Changed app.orders"], "a table is there as a whole");
+}
+
 /// A read of recorded changes that failed is told for the time between the two scans, whenever it happened.
 #[test]
 fn a_failed_read_of_recorded_changes_is_dated_between_the_scans() {

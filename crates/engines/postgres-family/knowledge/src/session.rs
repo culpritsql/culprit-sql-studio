@@ -10,11 +10,6 @@ use culprit_protocol::{
 pub mod actions;
 pub mod planner;
 
-pub struct ReadRows<Row> {
-    pub rows: Vec<Row>,
-    pub complete: bool,
-}
-
 /// Without proof of an ordinary role, observation must use the stricter privilege path.
 pub async fn elevated(reader: &mut dyn QueryRead) -> Result<bool> {
     let sql = format!("SELECT {} AS elevated", crate::elevated_sql());

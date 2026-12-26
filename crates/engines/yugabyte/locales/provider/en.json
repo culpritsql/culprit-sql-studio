@@ -16,7 +16,6 @@
   "provider.yugabyte.capability.statements.unavailable": "YSQL statement statistics are unavailable",
   "provider.yugabyte.capability.statements.visibility_changed": "Statement statistics visibility changed during collection",
   "provider.yugabyte.coverage.activity_partial": "Activity observations are partial: retention reached 10,000 rows/8 MiB, a contributor warned or changed, or some samples could not be decoded.",
-  "provider.yugabyte.coverage.constraints_truncated": "Unvalidated constraints reached the 10,000-row or 8 MiB retention budget. This is not a complete constraint inventory.",
   "provider.yugabyte.coverage.contributors_changed": "YSQL contributors or reset epochs changed, or a node was skipped during collection. The retained totals cannot establish complete cluster history.",
   "provider.yugabyte.coverage.costs_need_global_settings": "Cluster native costs require an administrator-configured global pg_settings view. The connected node's flags cannot prove whether a remote zero was measured.",
   "provider.yugabyte.coverage.costs_partial": "Some nodes are not collecting native statement costs. Only metric families enabled on every contributing node are retained.",

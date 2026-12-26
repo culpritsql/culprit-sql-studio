@@ -2,14 +2,13 @@
 use crate::probe::Probe;
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::{
-    Error, Result,
+    Bounded, Error, Result,
     catalog::{ColumnInfo, ForeignKey, Setting},
 };
 use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::text_query::{query, query_one};
 
 use crate::family::catalog::{self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText};
-use crate::family::row_helpers::invalid;
 
 /// The rows, and why their sizes are only the page counts of the last VACUUM or ANALYZE, where they are. Reading an exact
 /// size takes a lock on the table, which another session can hold up.
@@ -54,22 +53,18 @@ pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Sized
     Ok((indexes, None))
 }
 
-pub async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Vec<ColumnInfo>> {
-    DefinitionRead::new(DefinitionKind::Columns, version, DefinitionText::Observed, 100_001)
+pub async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Bounded<ColumnInfo>> {
+    DefinitionRead::new(DefinitionKind::Columns, version, DefinitionText::Observed)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
         .await?
-        .into_iter()
-        .map(|row| family_catalog::project_column(&row.properties, row.definition).ok_or_else(invalid))
-        .collect()
+        .read_as(family_catalog::project_columns)
 }
 
-pub async fn foreign_keys(client: &mut impl QueryRead) -> Result<Vec<ForeignKey>> {
-    DefinitionRead::new(DefinitionKind::ForeignKeys, 110_000, DefinitionText::Withheld, 100_001)
+pub async fn foreign_keys(client: &mut impl QueryRead) -> Result<Bounded<ForeignKey>> {
+    DefinitionRead::new(DefinitionKind::ForeignKeys, 110_000, DefinitionText::Withheld)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
         .await?
-        .into_iter()
-        .map(|row| family_catalog::project_foreign_key(&row.properties).ok_or_else(invalid))
-        .collect()
+        .read_as(family_catalog::project_foreign_keys)
 }
 
 pub async fn settings(
@@ -133,7 +128,7 @@ mod tests {
     impl QueryRead for CatalogSession {
         async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
             assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
-            assert!(sql.ends_with("LIMIT 100000"));
+            assert!(sql.ends_with("ORDER BY a.attrelid,a.attnum LIMIT 10000) native_catalog"));
             assert_eq!(limit, culprit_model::limits::MAX_RESULT_ROWS);
             std::mem::replace(&mut self.0, Err(CollectionStop::InvalidPage.error()))
         }
@@ -149,7 +144,9 @@ mod tests {
             ("has_definition".into(), Some("t".into())),
             ("definition".into(), Some("'local default'::text".into())),
         ]);
-        let list = columns(&mut CatalogSession(Ok(vec![row])), 160_000).await.unwrap();
+        let list = columns(&mut CatalogSession(Ok(vec![row.clone()])), 160_000).await.unwrap();
+        let (list, more) = list.into_parts();
+        assert!(!more);
         assert_eq!(list[0].default.as_deref(), Some("'local default'::text"));
         assert!(!list[0].nullable);
 

@@ -1,5 +1,9 @@
 use super::*;
 use culprit_check_kit::evidence::requirements::Requirement;
+use culprit_model::{
+    SourceState,
+    coverage::{source_outcome, sources},
+};
 
 pub const UPKEEP_A_DAY: f64 = 100_000.0;
 
@@ -47,6 +51,8 @@ pub struct UnreadIndexes<'s> {
     days: Option<f64>,
     /// Those that lead with a foreign key's columns, with the key.
     foreign_keys: Vec<(&'s IndexStat, &'s ForeignKey)>,
+    /// Not every foreign key was read, so an index can support one that isn't among them.
+    keys_missing: bool,
     severity: Severity,
     score: f64,
     confidence: Confidence,
@@ -184,6 +190,9 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
             n = backers.len()
         ));
     }
+    if u.keys_missing {
+        words.caveats.push(t!("check.unused_index.caveat.foreign_keys_missing"));
+    }
     if let Some(defs) = definitions(&u.indexes) {
         words.caveats.push(t!("check.unused_index.caveat.definitions", definitions = defs));
     }
@@ -200,6 +209,8 @@ pub(super) fn cases<'a>(
     let fields = base.fields();
     let since = fields.taken_at.as_str();
     let unused = catalog.unused();
+    let keys_missing = source_outcome(&fields.sources, sources::FOREIGN_KEYS)
+        .is_some_and(|read| matches!(read.state, SourceState::Partial | SourceState::Unavailable));
     let Ok(server) = profile.server_policy(&fields.server) else {
         return Vec::new();
     };
@@ -262,6 +273,7 @@ pub(super) fn cases<'a>(
                 youngest,
                 days,
                 foreign_keys,
+                keys_missing,
                 severity,
                 score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
                 // A week of counting is what makes them unread; a month also covers a monthly job.
