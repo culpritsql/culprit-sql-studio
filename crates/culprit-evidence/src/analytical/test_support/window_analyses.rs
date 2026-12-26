@@ -148,7 +148,7 @@ fn answer(kind: DerivedAnswerKind, row: &Values, seen: [&str; 2], is_open: bool)
         analysis_id: text(row, "AnalysisId").into(),
         title: String::new(),
         headline: None,
-        statement: None,
+        statements: None,
         status: DerivedAttributionStatus::Unestablished,
         confidence: Confidence::Low,
         score: row["Score"].as_f64().unwrap(),

@@ -3,8 +3,8 @@
 //! What one look shows doesn't count for another look, unless the server's own facts say that the same thing was still
 //! held. That a session has the same number then says nothing about what it had.
 use super::{
-    DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedStatementSupport, DerivedWaitResource, Role,
-    bounded, utc,
+    DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedStatementSupport, DerivedWaitEdge,
+    DerivedWaitResource, Role, bounded, utc,
 };
 use crate::{DiagnosticCaptureRef, NativeRecordIdentity};
 use culprit_model::{
@@ -78,12 +78,9 @@ impl DerivedStatementProof {
 impl DerivedStatementSupport {
     pub fn shown_for(&self) -> ShownFor {
         match self {
-            Self::WaitedInRing
-            | Self::WritesLog
-            | Self::WritesLogAlone
-            | Self::OwnPlan
-            | Self::MeasuredWork
-            | Self::FoundByCheck => ShownFor::ThatTime,
+            Self::WritesLog | Self::WritesLogAlone | Self::OwnPlan | Self::MeasuredWork | Self::FoundByCheck => {
+                ShownFor::ThatTime
+            }
             Self::HeldScarceResource => ShownFor::TheRequest,
             Self::WritesBlockedObject
             | Self::OwnTransaction
@@ -267,21 +264,52 @@ impl DerivedParticipants {
 
     /// Whether the waits of that moment lead from this participant back to it.
     pub fn waits_in_ring(&self, id: &str, when: &DerivedWhen) -> bool {
-        let next = |of: &str| -> Vec<&str> {
-            let waits = self.edges.iter().filter(|edge| edge.waiter == of && when.is_look_at(&edge.observed_at));
-            waits.filter_map(super::DerivedWaitEdge::blocker_id).collect()
-        };
+        self.waits_lead(id, id, when)
+    }
+
+    fn waits_lead(&self, from: &str, to: &str, when: &DerivedWhen) -> bool {
         let mut seen = BTreeSet::new();
-        let mut ahead = next(id);
+        let mut ahead: Vec<_> = self.waited_for_by(from, when).collect();
         while let Some(one) = ahead.pop() {
-            if one == id {
+            if one == to {
                 return true;
             }
             if seen.insert(one) {
-                ahead.extend(next(one));
+                ahead.extend(self.waited_for_by(one, when));
             }
         }
         false
+    }
+
+    /// Those who waited for each other at that moment, each one before the one that it waited for. It begins with the most
+    /// important of them, because a ring has no first one. Empty if there was none.
+    pub fn ring_at(&self, when: &DerivedWhen) -> Vec<&DerivedParticipant> {
+        let Some(first) = self.entries.iter().find(|entry| self.waits_in_ring(entry.id(), when)) else {
+            return Vec::new();
+        };
+        let mut ring: Vec<&DerivedParticipant> = Vec::new();
+        let mut ahead = vec![first.id()];
+        while let Some(id) = ahead.pop() {
+            // Somebody for whom a member waits as well can be behind the ring, and not in it.
+            if ring.iter().any(|known| known.id() == id) || !self.waits_lead(id, first.id(), when) {
+                continue;
+            }
+            ring.extend(self.get(id));
+            ahead.extend(self.waited_for_by(id, when));
+        }
+        ring
+    }
+
+    /// The last ring that anybody saw, and when. `None` if there was none.
+    pub fn last_ring(&self) -> Option<(&DerivedWhen, Vec<&DerivedParticipant>)> {
+        let looks = self.entries.iter().flat_map(|entry| &entry.roles).map(|at| &at.when);
+        let rings = looks.map(|when| (when, self.ring_at(when))).filter(|(_, ring)| !ring.is_empty());
+        rings.max_by(|(one, _), (other, _)| one.in_order(other))
+    }
+
+    fn waited_for_by<'a>(&'a self, id: &'a str, when: &'a DerivedWhen) -> impl Iterator<Item = &'a str> {
+        let waits = self.edges.iter().filter(move |edge| edge.waiter == id && when.is_look_at(&edge.observed_at));
+        waits.filter_map(DerivedWaitEdge::blocker_id)
     }
 
     /// Whether one of these relations counts for a time at which the participant had a role that fits.

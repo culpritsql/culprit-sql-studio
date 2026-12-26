@@ -12,7 +12,10 @@ use culprit_evidence::{
     delivery::recovery::reopen,
 };
 use culprit_model::derived_diagnosis::AnsweredStatementKind;
-use culprit_protocol::{PublishedResourceWindow, WarehouseWindowView, derived_diagnosis::RankedAnswer};
+use culprit_protocol::{
+    PublishedResourceWindow, WarehouseWindowView,
+    derived_diagnosis::{ListedStatements, RankedAnswer, RankedStatement},
+};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -62,13 +65,21 @@ impl Collector {
     }
 }
 
+/// The statement to look at first. Those who waited for each other have none.
+fn first(answer: &RankedAnswer) -> Option<&RankedStatement> {
+    match answer.statements.as_ref()? {
+        ListedStatements::First(statement) => Some(statement),
+        ListedStatements::Ring(_) => None,
+    }
+}
+
 /// What the statement of an answer is in its case.
 pub(super) fn role(answer: &RankedAnswer) -> Option<AnsweredStatementKind> {
-    answer.statement.as_ref().map(|statement| statement.kind)
+    first(answer).map(|statement| statement.kind)
 }
 
 pub(super) fn sql(answer: &RankedAnswer) -> Option<&str> {
-    answer.statement.as_ref()?.sql.as_deref()
+    first(answer)?.sql.as_deref()
 }
 
 /// The last answer about each case, the worst first. An open case is on every page that has an analysis of it.

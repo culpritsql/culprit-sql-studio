@@ -235,6 +235,38 @@ fn without_sql(id: &str, role: Role, evidence: culprit_protocol::DiagnosticEvide
     participant
 }
 
+/// A row of the activity names one session, so each session has a row of its own.
+fn activity_row(incident: &DerivedIncident, id: &str) -> culprit_protocol::DiagnosticEvidenceRef {
+    let session = culprit_model::NativeActivityIdentity { id: id.into(), generation: "login".into() };
+    let key = culprit_model::ActivityKey { session, request: None, transaction: None };
+    culprit_protocol::DiagnosticEvidenceRef {
+        origin: Default::default(),
+        native_key: culprit_protocol::NativeRecordIdentity::Activity(key),
+        record_id: digest(id.as_bytes()).into(),
+        row_ordinal: id.parse().unwrap(),
+        ..incident.revision_reference.clone()
+    }
+}
+
+fn waits(waiter: &str, blocker: &str, evidence: culprit_protocol::DiagnosticEvidenceRef) -> DerivedWaitEdge {
+    DerivedWaitEdge {
+        waiter: waiter.into(),
+        blocker: DerivedWaitBlocker::Participant { id: blocker.into() },
+        observed_at: "2020-01-01T12:00:00Z".into(),
+        wait_type: Some("PAGELATCH_EX".into()),
+        mode: None,
+        held_mode: None,
+        resource: None,
+        object: None,
+        object_kind: None,
+        being_changed: None,
+        index: None,
+        elapsed_ms: Some(Counter::new(4_200)),
+        basis: DerivedWaitBasis::EngineReported,
+        evidence: vec![evidence],
+    }
+}
+
 pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdentity) -> IncidentReadReport {
     let sample: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -924,18 +956,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
     let host = Host::new();
     let mut report = report(&host.database());
     let incident = &mut report.incidents[0];
-    // A row of the activity names one session, so each session has a row of its own.
-    let row_of = |id: &str| {
-        let session = culprit_model::NativeActivityIdentity { id: id.into(), generation: "login".into() };
-        let key = culprit_model::ActivityKey { session, request: None, transaction: None };
-        culprit_protocol::DiagnosticEvidenceRef {
-            origin: Default::default(),
-            native_key: culprit_protocol::NativeRecordIdentity::Activity(key),
-            record_id: digest(id.as_bytes()).into(),
-            row_ordinal: id.parse().unwrap(),
-            ..incident.revision_reference.clone()
-        }
-    };
+    let row_of = |id: &str| activity_row(incident, id);
     let mut waiter = without_sql("75", Role::Affected, row_of("75"));
     waiter.client = Some(ActivityClient {
         application: Some("nightly-import".into()),
@@ -971,23 +992,8 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
     for participant in [waiter, without_sql("61", Role::Holder, row_of("61"))] {
         case.add(participant).unwrap();
     }
-    case.connect(DerivedWaitEdge {
-        waiter: "75".into(),
-        blocker: DerivedWaitBlocker::Participant { id: "61".into() },
-        observed_at: "2020-01-01T12:01:00Z".into(),
-        wait_type: Some("PAGELATCH_EX".into()),
-        mode: None,
-        held_mode: None,
-        resource: None,
-        object: None,
-        object_kind: None,
-        being_changed: None,
-        index: None,
-        elapsed_ms: Some(Counter::new(4_200)),
-        basis: DerivedWaitBasis::EngineReported,
-        evidence: vec![row_of("75")],
-    })
-    .unwrap();
+    let at = "2020-01-01T12:01:00Z".into();
+    case.connect(DerivedWaitEdge { observed_at: at, ..waits("75", "61", row_of("75")) }).unwrap();
     let judged = case.judge(culprit_checks::case::who::LOCK_HOLDER);
     incident.case = DerivedCase::new(judged.verdict, Vec::new(), judged.participants);
     let value = presentation::value(&report).unwrap();
@@ -1002,6 +1008,44 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
     let edge = &row["edges"]["items"][0];
     assert_eq!((&edge["waiter"], &edge["blocker"]["id"]), (&json!("75"), &json!("61")));
     assert!(edge["meaning"][0].as_str().unwrap().contains("Session 61"), "{edge}");
+}
+
+/// An agent repeats what it reads. So nobody in a deadlock may look like the one to blame, also not the one that was ended.
+#[test]
+fn those_who_waited_for_each_other_arrive_with_what_each_waited_with_and_without_a_culprit() {
+    let host = Host::new();
+    let mut report = report(&host.database());
+    let incident = &mut report.incidents[0];
+    let mut case = culprit_checks::case::Case::default();
+    for (id, role) in [("82", Role::Ended), ("81", Role::IntermediateBlocker)] {
+        let mut member = without_sql(id, role, activity_row(incident, id));
+        member.roles[0].roles.insert(Role::IntermediateBlocker);
+        let sql = DefinitionPayload::from_redacted_text(format!("UPDATE t{id} SET n = ?"));
+        let statement =
+            DerivedStatement { observed_at: Some("2020-01-01T12:00:00Z".into()), ..DerivedStatement::new(sql) };
+        member.statements.push(DerivedParticipantStatement::Suffered { statement });
+        case.add(member).unwrap();
+    }
+    case.connect(waits("82", "81", activity_row(incident, "82"))).unwrap();
+    case.connect(waits("81", "82", activity_row(incident, "81"))).unwrap();
+    let judged = case.judge(culprit_checks::case::who::DEADLOCK);
+    incident.case = DerivedCase::new(judged.verdict, Vec::new(), judged.participants);
+    let value = presentation::value(&report).unwrap();
+    let row = &value["incidents"][0];
+    assert_eq!(row["attribution_status"], "ring");
+    let members = row["participants"]["items"].as_array().unwrap();
+    let roles = members.iter().map(|one| &one["roles"][0]["roles"]).collect::<Vec<_>>();
+    assert_eq!(roles, [&json!(["ended", "intermediate-blocker"]), &json!(["intermediate-blocker"])]);
+    for (member, id) in members.iter().zip(["82", "81"]) {
+        let [statement] = member["statements"]["items"].as_array().unwrap().as_slice() else { panic!("{member}") };
+        assert_eq!(
+            (&statement["kind"], &statement["support"], &statement["proof"]),
+            (&json!("in-ring"), &json!([]), &Value::Null)
+        );
+        assert_eq!(statement["in_rings"].as_array().unwrap().len(), 1);
+        assert_eq!(statement["sql"]["text"], format!("UPDATE t{id} SET n = ?"));
+        assert_eq!(statement["meaning"][0], culprit_model::t!("view.case.statement.in_ring"));
+    }
 }
 
 #[test]

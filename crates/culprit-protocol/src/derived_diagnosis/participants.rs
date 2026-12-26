@@ -515,6 +515,11 @@ impl DerivedParticipant {
         self.roles.iter().any(|at| at.roles.contains(&role))
     }
 
+    /// At any time, something happened to it.
+    pub fn is_victim(&self) -> bool {
+        self.all_roles().into_iter().any(Role::is_victim)
+    }
+
     pub fn all_roles(&self) -> BTreeSet<Role> {
         self.roles.iter().flat_map(|at| &at.roles).copied().collect()
     }
@@ -740,14 +745,20 @@ impl DerivedParticipants {
     /// another time.
     pub fn allows(&self, status: Status) -> bool {
         type Known = DerivedParticipantStatement;
-        let had_part =
-            |at: &DerivedRolesAt| at.roles.iter().any(|role| !matches!(role, Role::Affected | Role::Context));
+        // Nobody in a ring is the one to blame, whatever is known of its statements.
+        let in_ring = |entry: &DerivedParticipant, at: &DerivedRolesAt| self.waits_in_ring(entry.id(), &at.when);
+        let had_part_of = |entry: &DerivedParticipant, at: &DerivedRolesAt| {
+            at.roles.iter().any(|role| role.had_part()) && !in_ring(entry, at)
+        };
         match status {
             Status::Unestablished => true,
-            Status::ActorOnly => {
-                self.entries.iter().any(|entry| entry.is_identified() && entry.roles.iter().any(had_part))
-            }
+            Status::ActorOnly => self
+                .entries
+                .iter()
+                .any(|entry| entry.is_identified() && entry.roles.iter().any(|at| had_part_of(entry, at))),
+            Status::Ring => self.entries.iter().any(|entry| entry.roles.iter().any(|at| in_ring(entry, at))),
             Status::CandidatesOnly => self.entries.iter().any(|entry| {
+                let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
                 entry.statements.iter().any(|known| match known {
                     Known::Supported { support, .. } => support
                         .iter()
@@ -755,16 +766,20 @@ impl DerivedParticipants {
                     Known::Responsible { statement } | Known::Disputed { statement, .. } => {
                         self.counts_in(entry, statement.relations(), statement.proof().shown_for(), had_part)
                     }
-                    Known::Suffered { .. } | Known::Current { .. } | Known::Previous { .. } => false,
+                    Known::Suffered { .. } | Known::Current { .. } | Known::Previous { .. } | Known::InRing { .. } => {
+                        false
+                    }
                 })
             }),
             Status::Narrowed => self.entries.iter().any(|entry| {
+                let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
                 entry.narrowed.iter().any(|few| self.counts_in(entry, &few.relations, few.shown_for(), had_part))
             }),
             Status::PartConfirmed => self.parts.iter().any(|part| match part.proof() {
                 DerivedPartProof::RanAsParticipant { participant, when } => {
                     let worked = |at: &DerivedRolesAt| when.iter().any(|when| when.is_same(&at.when));
-                    self.get(participant).is_some_and(|worker| worker.roles.iter().any(|at| worked(at) && had_part(at)))
+                    self.get(participant)
+                        .is_some_and(|worker| worker.roles.iter().any(|at| worked(at) && had_part_of(worker, at)))
                 }
                 DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {
                     true
@@ -773,7 +788,6 @@ impl DerivedParticipants {
             Status::StatementConfirmed => self.entries.iter().any(|entry| {
                 let ends = |at: &DerivedRolesAt| {
                     [Role::HeadBlocker, Role::Holder, Role::Contributor].iter().any(|role| at.roles.contains(role))
-                        || (at.roles.contains(&Role::IntermediateBlocker) && self.waits_in_ring(entry.id(), &at.when))
                 };
                 entry.statements.iter().any(|known| {
                     matches!(known, Known::Responsible { statement }

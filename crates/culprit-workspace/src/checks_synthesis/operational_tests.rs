@@ -1147,10 +1147,11 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     let incident = &incident_gold.incidents[0];
     assert!(incident.victim_summary.contains("dbo.Orders"), "{}", incident.victim_summary);
     assert!(incident.claimed().contains("IX_Orders_CustomerId"));
-    assert!(incident.only(DerivedParticipantRole::Affected).sql().is_some());
+    assert!(incident.only(DerivedParticipantRole::Ended).sql().is_some());
     let both = incident.with(DerivedParticipantRole::IntermediateBlocker);
-    assert!(both.len() == 2 && both.iter().all(|one| one.is_supported()), "each held what the other needed");
-    assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
+    assert!(both.len() == 2 && both.iter().all(|one| one.is_in_ring()), "each held what the other needed");
+    assert!(incident.blames_no_statement());
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Ring);
 
     let (base_db, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let db_source = CollectionDescription {
@@ -1760,7 +1761,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     );
     let reference = db_basis.reference(0).unwrap();
     let [victim, other] = incident_explanation.participants.entries.as_slice() else { panic!("two took part") };
-    assert!(victim.is(DerivedParticipantRole::Affected) && !other.is(DerivedParticipantRole::Affected));
+    assert!(victim.is(DerivedParticipantRole::Ended) && !other.is(DerivedParticipantRole::Ended));
     assert!(incident_explanation.blames_no_statement());
     for participant in [victim, other] {
         assert!(participant.receipts().count() > 0 && participant.receipts().all(|receipt| *receipt == reference));

@@ -405,6 +405,8 @@ pub enum DerivedAttributionStatus {
     Unestablished,
     /// The responsible session, transaction or task is known, its statement isn't.
     ActorOnly,
+    /// Several waited for each other in a ring, such as a deadlock. Each of them had a part, and none is the one to blame.
+    Ring,
     /// Statements that may be responsible, each with a reason. None of them is confirmed.
     CandidatesOnly,
     /// By text and plan, only 1 to 16 named statements can have taken the lock. The server doesn't say that one of them did.
@@ -419,10 +421,18 @@ impl DerivedAttributionStatus {
     pub fn is_about_a_proven_statement(self) -> bool {
         match self {
             Self::StatementConfirmed => true,
-            Self::Unestablished | Self::ActorOnly | Self::CandidatesOnly | Self::Narrowed | Self::PartConfirmed => {
-                false
-            }
+            Self::Unestablished
+            | Self::ActorOnly
+            | Self::Ring
+            | Self::CandidatesOnly
+            | Self::Narrowed
+            | Self::PartConfirmed => false,
         }
+    }
+
+    /// Whoever shows the case shows those who waited for each other together, and calls none of them responsible.
+    pub fn is_about_a_ring(self) -> bool {
+        self == Self::Ring
     }
 }
 
@@ -439,6 +449,11 @@ pub enum AnsweredStatementKind {
     SupportedBatch,
     /// One of a few statements is responsible, and nothing says which. Or two proofs name different ones.
     Possible,
+    /// It took part in a ring: it waited for somebody else, while others waited for what its session had. Nobody in a ring
+    /// is the one to blame.
+    InRing,
+    /// The same about a whole batch. Nobody knows which of its statements waited.
+    InRingBatch,
     /// It waited or failed.
     Suffered,
     /// The session of a participant ran it at that moment. It isn't blamed for anything.
@@ -447,10 +462,29 @@ pub enum AnsweredStatementKind {
 }
 
 impl AnsweredStatementKind {
+    /// Whether it says or suspects that this statement is the cause. A reader is told so only by a kind that does.
+    pub fn blames(self) -> bool {
+        match self {
+            Self::Responsible | Self::Supported | Self::SupportedBatch | Self::Possible => true,
+            Self::InRing | Self::InRingBatch | Self::Suffered | Self::Current | Self::Previous => false,
+        }
+    }
+
+    /// Its text is a whole batch.
+    pub fn is_a_batch(self) -> bool {
+        matches!(self, Self::SupportedBatch | Self::InRingBatch)
+    }
+
     /// A proof is about one wait. Whether it settles the case is what the status of the case says, and nobody may say
     /// more than that.
     pub fn in_case(self, status: DerivedAttributionStatus) -> Self {
-        if self == Self::Responsible && !status.is_about_a_proven_statement() { Self::Supported } else { self }
+        if status.is_about_a_ring() && self.blames() {
+            Self::Current
+        } else if self == Self::Responsible && !status.is_about_a_proven_statement() {
+            Self::Supported
+        } else {
+            self
+        }
     }
 }
 
@@ -476,6 +510,8 @@ pub enum DerivedClaimKind {
 pub enum DerivedParticipantRole {
     /// It waited, failed or was slow.
     Affected,
+    /// The server ended it so that the others could go on. That doesn't make it responsible.
+    Ended,
     /// Others waited for it while it waited itself.
     IntermediateBlocker,
     /// Others waited for it, and a complete reading shows that it waited for nobody.
@@ -488,6 +524,26 @@ pub enum DerivedParticipantRole {
     Contributor,
     /// It was there. Nothing says that it had a part in the cause.
     Context,
+}
+
+impl DerivedParticipantRole {
+    /// Something happened to it. That alone gives it no part in the cause.
+    pub fn is_victim(self) -> bool {
+        match self {
+            Self::Affected | Self::Ended => true,
+            Self::IntermediateBlocker
+            | Self::HeadBlocker
+            | Self::LastKnownBlocker
+            | Self::Holder
+            | Self::Contributor
+            | Self::Context => false,
+        }
+    }
+
+    /// It didn't only wait, or was only there.
+    pub fn had_part(self) -> bool {
+        !self.is_victim() && self != Self::Context
+    }
 }
 
 /// What can be responsible without being a statement or a session.
@@ -647,16 +703,32 @@ mod tests {
         match status {
             Unestablished => 0,
             ActorOnly => 1,
-            CandidatesOnly => 2,
-            Narrowed => 3,
-            PartConfirmed => 4,
-            StatementConfirmed => 5,
+            Ring => 2,
+            CandidatesOnly => 3,
+            Narrowed => 4,
+            PartConfirmed => 5,
+            StatementConfirmed => 6,
+        }
+    }
+
+    #[test]
+    fn no_statement_is_blamed_in_a_case_that_is_a_ring() {
+        use super::AnsweredStatementKind::*;
+        let blamed = [Responsible, Supported, SupportedBatch, Possible];
+        let others = [InRing, InRingBatch, Suffered, Current, Previous];
+        for kind in blamed {
+            assert!(kind.blames() && !kind.in_case(Ring).blames(), "{kind:?}");
+            assert!(kind.in_case(CandidatesOnly).blames(), "{kind:?}");
+        }
+        for kind in others {
+            assert!(!kind.blames(), "{kind:?}");
+            assert_eq!(kind.in_case(Ring), kind);
         }
     }
 
     #[test]
     fn each_status_says_more_than_the_one_before() {
-        let all = [StatementConfirmed, Narrowed, Unestablished, PartConfirmed, ActorOnly, CandidatesOnly];
+        let all = [StatementConfirmed, Narrowed, Ring, Unestablished, PartConfirmed, ActorOnly, CandidatesOnly];
         for one in all {
             for other in all {
                 assert_eq!(one.cmp(&other), place(one).cmp(&place(other)), "{one:?} and {other:?}");

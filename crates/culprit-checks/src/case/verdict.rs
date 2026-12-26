@@ -70,7 +70,7 @@ pub(super) fn verdict(case: &Case, waits: Waits, rule: Responsibility) -> CaseVe
 fn level(status: Status) -> Confidence {
     match status {
         Status::StatementConfirmed | Status::PartConfirmed => Confidence::High,
-        Status::Narrowed | Status::CandidatesOnly | Status::ActorOnly => Confidence::Medium,
+        Status::Narrowed | Status::CandidatesOnly | Status::Ring | Status::ActorOnly => Confidence::Medium,
         Status::Unestablished => Confidence::Low,
     }
 }
@@ -143,7 +143,7 @@ fn limits_of_the_look(case: &DerivedParticipants) -> Vec<Message> {
 /// Everybody who was seen waiting, by the time of the look.
 pub(super) fn moments(case: &DerivedParticipants) -> BTreeMap<String, Moment> {
     let mut moments: BTreeMap<String, Moment> = BTreeMap::new();
-    let waits = |entry: &&DerivedParticipant| entry.is(Role::Affected) || entry.is(Role::IntermediateBlocker);
+    let waits = |entry: &&DerivedParticipant| entry.is_victim() || entry.is(Role::IntermediateBlocker);
     for entry in case.entries.iter().filter(waits) {
         // One request can stand in a sighting and in several edges of the same moment.
         let mut at: BTreeMap<&str, Option<Counter>> = BTreeMap::new();
@@ -292,27 +292,27 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     {
         return words::responsible_part(part, case).into_iter().next();
     }
+    if status == Status::Ring {
+        return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring)));
+    }
     let ends = judged.ends();
     let place = |role: Role| match role {
         Role::HeadBlocker => 3,
         Role::LastKnownBlocker => 2,
         Role::Holder => 1,
-        Role::IntermediateBlocker | Role::Contributor | Role::Affected | Role::Context => 0,
+        Role::IntermediateBlocker | Role::Contributor | Role::Affected | Role::Ended | Role::Context => 0,
     };
     let waited = |end: &End| waits.at(end.when).map_or(0, |moment| moment.requests);
     let rank = |end: &End| (end.status(), place(end.role), waited(end));
     let first = ends
         .iter()
-        .filter(|end| end.role != Role::Contributor)
+        .filter(|end| !matches!(end.role, Role::Contributor | Role::IntermediateBlocker))
         .max_by(|one, other| rank(one).cmp(&rank(other)).then_with(|| one.when.in_order(other.when)))?;
     let mut named: Vec<_> = ends.iter().filter(|end| end.role == first.role && end.when == first.when).collect();
     named.sort_by_key(|end| Reverse(end.status()));
     let named: Vec<_> = named.iter().map(|end| end.entry).collect();
     let is_named = |end: &&End| named.iter().any(|entry| entry.id() == end.entry.id());
     let who = names(&named);
-    if first.role == Role::IntermediateBlocker {
-        return Some(message!("view.case.headline.ring", who = who));
-    }
     // The ones who waited can have been read at another moment than who held them up. That is no doubt if nobody else did.
     let is_only_end = ends.iter().all(|end| is_named(&end));
     let overall = waits.impact.waiting.as_ref().filter(|_| is_only_end);

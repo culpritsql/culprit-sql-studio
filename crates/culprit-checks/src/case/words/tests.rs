@@ -6,13 +6,13 @@ use culprit_model::{
     error::{DeclaredRight, SourceRefusal},
     error_detail::CollectionStop,
     identity::NativeActivityIdentity,
-    plan::{DefinitionPayload, digest},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
     workload::share::{ShareOf, WorkMeasure},
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
-    activity::CountedWaiters,
+    activity::{CodeContent, CodeIdentity, CodePhase, CountedWaiters, RequestCode},
     derived_diagnosis::participants::{
         DerivedEarlierText, DerivedHistoryPlan, DerivedHolding, DerivedReason, DerivedSightingWait,
         DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity, DerivedTransaction, DerivedWaitCount,
@@ -75,6 +75,7 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
         [
             Status::Unestablished,
             Status::ActorOnly,
+            Status::Ring,
             Status::CandidatesOnly,
             Status::Narrowed,
             Status::PartConfirmed,
@@ -82,9 +83,10 @@ fn every_status_and_every_role_has_a_sentence_of_its_own() {
         ]
         .map(status),
     );
-    assert_eq!(statuses[5], "The responsible statement is known.");
+    assert_eq!(statuses[6], "The responsible statement is known.");
     let roles = [
         Role::Affected,
+        Role::Ended,
         Role::IntermediateBlocker,
         Role::HeadBlocker,
         Role::LastKnownBlocker,
@@ -173,6 +175,16 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         observed_at: Some(AT.into()),
         ..DerivedStatement::new(DefinitionPayload::from_redacted_text("SELECT total FROM orders".into()))
     };
+    let text = DefinitionPayload::from_redacted_text("SET NOCOUNT ON; UPDATE orders SET n = ?".into());
+    let batch = DerivedStatement {
+        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::SeveralStatements },
+        code: Some(RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("0x0c")),
+            content: CodeContent::Batch { text },
+            phase: CodePhase::Unknown,
+        }),
+        ..ran.clone()
+    };
     let of = seen(None, [Role::Holder]);
     let supported = |why: DerivedStatementSupport| {
         let support = vec![DerivedReason { why, relations: relations() }];
@@ -185,7 +197,6 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ConcludedFromTransaction },
         DerivedStatementSupport::SeenOnObject { observed_at: AT.into(), evidence: vec![receipt()] },
         DerivedStatementSupport::LastRequestChangesObject,
-        DerivedStatementSupport::WaitedInRing,
         DerivedStatementSupport::HeldScarceResource,
         DerivedStatementSupport::WritesLog,
         DerivedStatementSupport::WritesLogAlone,
@@ -220,10 +231,41 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
     let context = [
         Statement::Suffered { statement: ran.clone() },
         Statement::Current { statement: ran.clone() },
-        Statement::Previous { statement: ran },
+        Statement::Previous { statement: ran.clone() },
+        Statement::InRing { statement: ran, relations: relations() },
+        Statement::InRing { statement: batch, relations: relations() },
     ];
     let context = all_differ(context.iter().map(|known| Message::from(said(&statement(known, &of)))));
-    assert!(context.iter().all(|text| !text.contains("is responsible")), "{context:#?}");
+    assert!(context[..3].iter().all(|text| !text.contains("is responsible")), "{context:#?}");
+    let (what, how) = ("waited for something that another one had", "None of them alone is responsible.");
+    let ends = |text: &String| {
+        text.contains(what) && text.to_lowercase().contains(&how.to_lowercase()) && text.ends_with(&when)
+    };
+    assert!(context[3..].iter().all(ends), "{context:#?}");
+}
+
+#[test]
+fn each_of_those_who_waited_for_each_other_says_what_it_waited_with_and_nobody_is_blamed() {
+    let member = |id: &str, sql: Option<&str>, was_ended| ListedMember {
+        actor: Some(DerivedActor::Activity(key(id))),
+        sql: sql.map(Into::into),
+        is_only_a_batch: false,
+        was_ended,
+    };
+    let told = |member: &ListedMember| said(&member_of_ring(member));
+    assert_eq!(
+        told(&member("82", Some("UPDATE a SET n = ?"), true)),
+        "Session 82 waited with this statement. The server ended it so that the others could go on."
+    );
+    assert_eq!(told(&member("81", Some("UPDATE b SET n = ?"), false)), "Session 81 waited with this statement.");
+    assert_eq!(told(&member("83", None, false)), "Session 83 waited too. The text of its statement isn't known.");
+    let batch =
+        ListedMember { is_only_a_batch: true, ..member("84", Some("SET NOCOUNT ON; UPDATE c SET n = ?"), false) };
+    assert_eq!(told(&batch), "Session 84 waited in this batch. Which of its statements waited isn't known.");
+    let more = |count| more_in_ring(count).as_ref().map(Message::render);
+    assert_eq!(more(0), None);
+    assert_eq!(more(1).unwrap(), "And 1 more waited in the same circle.");
+    assert_eq!(more(3).unwrap(), "And 3 more waited in the same circle.");
 }
 
 /// Otherwise nobody can find the other statement among all those that a session ran.

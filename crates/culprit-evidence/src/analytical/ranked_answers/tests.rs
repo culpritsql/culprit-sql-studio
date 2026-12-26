@@ -26,7 +26,7 @@ pub(super) fn reading(kind: Kind, case_id: &str, score: f64, seen: [u32; 2]) -> 
             analysis_id: format!("analysis-{}", seen[1]),
             title: String::new(),
             headline: None,
-            statement: None,
+            statements: None,
             status: DerivedAttributionStatus::Unestablished,
             confidence: Confidence::Low,
             score,

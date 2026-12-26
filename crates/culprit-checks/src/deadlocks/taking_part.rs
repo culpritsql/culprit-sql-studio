@@ -133,7 +133,8 @@ impl Case<'_> {
         // A query whose own processes waited for each other held up nobody else.
         let held_up_others = self.sessions.len() > 1;
         let is_affected = session.is_victim() || !held_up_others;
-        let roles = [is_affected.then_some(Role::Affected), held_up_others.then_some(Role::IntermediateBlocker)];
+        let happened = if session.is_victim() { Role::Ended } else { Role::Affected };
+        let roles = [is_affected.then_some(happened), held_up_others.then_some(Role::IntermediateBlocker)];
         let when = self.at.clone().map_or(DerivedWhen::Unknown, DerivedWhen::look);
         let mut participant = DerivedParticipant::new(session.actor(), when, roles.into_iter().flatten());
         if let Some(statement) = session.0.iter().find_map(|process| self.waited_with(process)) {

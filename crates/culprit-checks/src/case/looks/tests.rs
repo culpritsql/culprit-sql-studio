@@ -361,7 +361,7 @@ fn all_waits_of_a_ring_stay_together() {
         chain
     };
     let kept = judged([outside(0), outside(1), ring(2), ring(3), ring(4), outside(5), outside(6)]);
-    assert_eq!(kept.verdict.status, Status::CandidatesOnly);
+    assert_eq!(kept.verdict.status, Status::Ring);
     let at =
         |minute_of: u32| kept.participants.edges.iter().filter(|edge| edge.observed_at == minute(minute_of)).count();
     assert_eq!([0, 1, 2, 3, 4, 5, 6].map(at), [1, 0, 3, 0, 3, 0, 1]);

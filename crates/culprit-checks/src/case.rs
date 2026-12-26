@@ -186,30 +186,37 @@ impl Case {
         self.participants.get(participant).is_some_and(|worker| worker.roles.iter().any(held_up_others))
     }
 
-    /// A proof or a reason that counts for no time at which its session had a part leaves only what the session ran.
+    /// A proof or a reason that counts for no time at which its session had a part leaves only what the session ran. Nobody in
+    /// a ring is the one to blame, so none counts for a ring. Which few statements can have taken a lock is no blame.
     fn drop_what_counts_for_nothing(&mut self) {
         let case = &self.participants;
         let stands: Vec<(Vec<bool>, Vec<bool>)> = case
             .entries
             .iter()
             .map(|entry| {
-                let counts = |relations: &[DerivedRelation], shown_for, fits: &dyn Fn(Role) -> bool| {
-                    let at = |at: &DerivedRolesAt| at.roles.iter().any(|role| fits(*role));
+                let in_ring = |when: &DerivedWhen| case.waits_in_ring(entry.id(), when);
+                let blames = |relations: &[DerivedRelation], shown_for, fits: &dyn Fn(Role) -> bool| {
+                    let at = |at: &DerivedRolesAt| at.roles.iter().any(|role| fits(*role)) && !in_ring(&at.when);
                     case.counts_in(entry, relations, shown_for, at)
                 };
                 let statements = entry.statements.iter().map(|known| match known {
                     Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => true,
+                    Statement::InRing { relations, .. } => relations.iter().any(|ring| in_ring(&ring.when)),
                     // Whoever doubts a proof has to see both.
-                    Statement::Disputed { .. } => true,
+                    Statement::Disputed { statement, .. } => {
+                        !statement.relations().iter().all(|relation| in_ring(&relation.when))
+                    }
                     Statement::Supported { support, .. } => {
-                        support.iter().any(|reason| counts(&reason.relations, reason.why.shown_for(), &had_part))
+                        support.iter().any(|reason| blames(&reason.relations, reason.why.shown_for(), &Role::had_part))
                     }
                     Statement::Responsible { statement } => {
                         let proof = statement.proof();
-                        counts(statement.relations(), proof.shown_for(), &|role| proves(proof, role))
+                        blames(statement.relations(), proof.shown_for(), &|role| proves(proof, role))
                     }
                 });
-                let narrowed = entry.narrowed.iter().map(|few| counts(&few.relations, few.shown_for(), &holds));
+                let holds_at = |at: &DerivedRolesAt| at.roles.iter().any(|role| holds(*role));
+                let narrowed = entry.narrowed.iter();
+                let narrowed = narrowed.map(|few| case.counts_in(entry, &few.relations, few.shown_for(), holds_at));
                 (statements.collect(), narrowed.collect())
             })
             .collect();
@@ -232,17 +239,13 @@ fn fits_its_roles(entry: &DerivedParticipant) -> bool {
     let had = |fits: &dyn Fn(Role) -> bool| entry.all_roles().into_iter().any(fits);
     let statements = entry.statements.iter().all(|known| match known {
         Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => true,
-        Statement::Supported { .. } => had(&had_part),
+        Statement::InRing { .. } => had(&|role| role == Role::IntermediateBlocker),
+        Statement::Supported { .. } => had(&Role::had_part),
         Statement::Responsible { statement } | Statement::Disputed { statement, .. } => {
             had(&|role| proves(statement.proof(), role))
         }
     });
     statements && (entry.narrowed.is_empty() || had(&holds))
-}
-
-/// It didn't only wait, or was only there.
-fn had_part(role: Role) -> bool {
-    !matches!(role, Role::Affected | Role::Context)
 }
 
 /// Others waited for what it had.

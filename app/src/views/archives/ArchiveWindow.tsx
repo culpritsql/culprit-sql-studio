@@ -1,9 +1,11 @@
+import { Fragment } from "react";
 import { ArchiveTelemetryPanels } from "../../components/ProviderEvidencePanels";
 import { archivePanels } from "../engine-panels";
 import type { InspectArtifacts } from "../../lib/archive-artifacts";
 import { PlanView } from "../../components/PlanView";
 import type { DerivedIncident } from "../../gen/DerivedIncident";
 import type { Sha256Digest } from "../../gen/Sha256Digest";
+import type { ListedStatements } from "../../gen/ListedStatements";
 import type { RankedAnswers } from "../../gen/RankedAnswers";
 import type { WarehouseWindowReport } from "../../gen/WarehouseWindowReport";
 import type { WindowPublishedFinding } from "../../gen/WindowPublishedFinding";
@@ -11,7 +13,7 @@ import type { WindowPublishedChange } from "../../gen/WindowPublishedChange";
 import { ObservationList } from "../../components/ObservationList";
 import { ChangesSummary } from "../../components/WhatChanged";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
-import { answeredStatement } from "../../lib/case-words";
+import { answeredStatement, memberOfRing, moreInRing } from "../../lib/case-words";
 import { count, duration } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { ArchiveIncident } from "./ArchiveIncident";
@@ -58,9 +60,25 @@ function Answers({ listed: { cases, worst } }: { listed: RankedAnswers }) {
       <strong>{text(answer.title)}</strong>
       {answer.moments && <p><Happened moments={answer.moments} /></p>}
       {answer.headline && <p>{text(answer.headline)}</p>}
-      {answer.statement?.sql && <><p>{answeredStatement(answer.statement.kind)}</p><pre>{text(answer.statement.sql)}</pre></>}
+      {answer.statements && <Statements listed={answer.statements} />}
     </li>)}</ol>
   </section>;
+}
+
+/** The statement to look at first. Those who waited for each other stand together, because none of them is the one to blame. */
+function Statements({ listed }: { listed: ListedStatements }) {
+  if (listed.form === "first") {
+    const { kind, sql } = listed.data;
+    return sql ? <><p>{answeredStatement(kind)}</p><pre>{text(sql)}</pre></> : null;
+  }
+  const { first, more } = listed.data;
+  return <>
+    {first.map((member, index) => <Fragment key={index}>
+      <p>{memberOfRing(member)}</p>
+      {member.sql && <pre>{text(member.sql)}</pre>}
+    </Fragment>)}
+    {more > 0 && <p>{moreInRing(more)}</p>}
+  </>;
 }
 
 function Finding({ row, incidents, onArtifacts }: { row: WindowPublishedFinding; incidents: DerivedIncident[]; onArtifacts?: InspectArtifacts }) {

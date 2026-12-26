@@ -28,6 +28,7 @@ import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
 import type { DerivedWaiting } from "../gen/DerivedWaiting";
 import type { DerivedWhen } from "../gen/DerivedWhen";
 import type { KnownClient } from "../gen/KnownClient";
+import type { ListedMember } from "../gen/ListedMember";
 import type { HeldAmount } from "../gen/HeldAmount";
 import type { HeldUnit } from "../gen/HeldUnit";
 import type { RecordedShare } from "../gen/RecordedShare";
@@ -47,6 +48,7 @@ const waited = (ms: string) => duration(Number(ms));
 
 const ROLE: Record<DerivedParticipantRole, string> = {
   affected: key("view.case.role.affected"),
+  ended: key("view.case.role.ended"),
   "intermediate-blocker": key("view.case.role.intermediate_blocker"),
   "head-blocker": key("view.case.role.head_blocker"),
   "last-known-blocker": key("view.case.role.last_known_blocker"),
@@ -80,10 +82,12 @@ const CONCLUDED: Record<DerivedWaitBasis, string | null> = {
   concluded: key("view.case.wait.concluded"),
   "only-candidate": key("view.case.wait.only_candidate"),
 };
+const IN_RING_BATCH = key("view.case.statement.in_ring_batch");
 const STATEMENT: Record<DerivedParticipantStatement["kind"], string> = {
   suffered: key("view.case.statement.suffered"),
   current: key("view.case.statement.current"),
   previous: key("view.case.statement.previous"),
+  "in-ring": key("view.case.statement.in_ring"),
   supported: key("view.case.statement.supported"),
   disputed: key("view.case.statement.disputed"),
   responsible: key("view.case.statement.responsible"),
@@ -93,6 +97,8 @@ const ANSWERED: Record<AnsweredStatementKind, string> = {
   supported: STATEMENT.supported,
   "supported-batch": key("view.case.statement.supported_batch"),
   possible: key("view.case.statement.possible"),
+  "in-ring": STATEMENT["in-ring"],
+  "in-ring-batch": IN_RING_BATCH,
   suffered: STATEMENT.suffered,
   current: STATEMENT.current,
   previous: STATEMENT.previous,
@@ -102,7 +108,6 @@ const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request"
   "own-transaction": key("view.case.support.own_transaction"),
   "last-request-changes-object": key("view.case.support.last_request_changes_object"),
   "seen-on-object": key("view.case.support.seen_on_object"),
-  "waited-in-ring": key("view.case.support.waited_in_ring"),
   "held-scarce-resource": key("view.case.support.held_scarce_resource"),
   "writes-log": key("view.case.support.writes_log"),
   "writes-log-alone": key("view.case.support.writes_log_alone"),
@@ -255,7 +260,9 @@ function shareWords({
   ];
 }
 
-export function participantName({ actor }: DerivedParticipant): string {
+export const participantName = ({ actor }: DerivedParticipant): string => actorName(actor);
+
+function actorName(actor: DerivedParticipant["actor"]): string {
   switch (actor?.kind) {
     case undefined:
       return t("view.case.who.measured");
@@ -370,14 +377,28 @@ export const statementOf = (known: DerivedParticipantStatement): DerivedStatemen
 /** The same in a list, which shows one statement of each case. */
 export const answeredStatement = (kind: AnsweredStatementKind): string => t(ANSWERED[kind]);
 
+/** What a list says of one of those who waited for each other, before the SQL if there is any. */
+export function memberOfRing({ actor, sql, is_only_a_batch, was_ended }: ListedMember): string {
+  const waited = sql == null ? key("view.case.ring.unread") : is_only_a_batch ? key("view.case.ring.batch") : key("view.case.ring.statement");
+  return [t(waited, { who: actorName(actor) }), ...(was_ended ? [t(ROLE.ended)] : [])].join(" ");
+}
+
+export const moreInRing = (more: number): string => t("view.case.ring.more", { n: more, count: count(more) });
+
+const isOnlyABatch = ({ sql, code }: DerivedStatement): boolean =>
+  sql.state !== "available" && code?.content.kind === "batch" && code.content.text.state === "available";
+
 export function statementWords(known: DerivedParticipantStatement, participant: DerivedParticipant): string {
-  const words = [t(STATEMENT[known.kind], known.kind === "disputed" ? {
+  const isBatchInRing = known.kind === "in-ring" && isOnlyABatch(known.statement);
+  const words = [t(isBatchInRing ? IN_RING_BATCH : STATEMENT[known.kind], known.kind === "disputed" ? {
     this: statementName(participant, known.statement.statement.identity),
     others: known.against.map((other) => statementName(participant, other)).join(", "),
   } : {})];
   if (known.kind === "supported") {
     words.push(...known.support.map(({ why }) => supportWords(why)));
     words.push(seenAt(known.support.flatMap((reason) => timesOf(reason.relations))));
+  } else if (known.kind === "in-ring") {
+    words.push(seenAt(timesOf(known.relations)));
   } else if (known.kind === "responsible" || known.kind === "disputed") {
     const { proof, relations } = known.statement;
     words.push(t(proof.kind === "statement-transaction" ? LOCK[proof.basis] : PROOF[proof.kind]), seenAt(timesOf(relations)));

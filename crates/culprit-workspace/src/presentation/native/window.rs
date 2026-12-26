@@ -1,8 +1,9 @@
 //! Plain bounded archive presentation reuses the existing incident, workload and native comparison text owners.
+use super::cases::sentences;
 use culprit_checks::case::words;
 use culprit_core::{WarehouseWindowReport, WindowWorkload};
 use culprit_model::{error::Result, error_detail::DeliveryProblem, format, t};
-use culprit_protocol::derived_diagnosis::{RankedAnswers, RankedStatement};
+use culprit_protocol::derived_diagnosis::{ListedRing, ListedStatements, RankedAnswers, RankedStatement};
 const TEXT_CHARS: usize = 2048;
 fn text(value: &str) -> String {
     format::escaped_preview(value, TEXT_CHARS).text
@@ -117,8 +118,18 @@ fn answers(listed: &RankedAnswers) -> Vec<String> {
         paragraphs.push(t!("window.cli.answer", rank = rank, title = text(&answer.title)));
         paragraphs.extend(answer.moments.as_ref().map(|moments| culprit_checks::moments::listed(moments).render()));
         paragraphs.extend(answer.headline.as_deref().map(text));
-        if let Some(RankedStatement { kind, sql: Some(sql) }) = &answer.statement {
-            paragraphs.extend([words::answered(*kind).render(), statement(sql)]);
+        match &answer.statements {
+            Some(ListedStatements::First(RankedStatement { kind, sql: Some(sql) })) => {
+                paragraphs.extend([words::answered(*kind).render(), statement(sql)]);
+            }
+            Some(ListedStatements::Ring(ListedRing { first, more })) => {
+                for member in first {
+                    paragraphs.push(sentences(&words::member_of_ring(member)));
+                    paragraphs.extend(member.sql.as_deref().map(statement));
+                }
+                paragraphs.extend(words::more_in_ring(*more).map(|more| more.render()));
+            }
+            Some(ListedStatements::First(RankedStatement { sql: None, .. })) | None => {}
         }
     }
     paragraphs
@@ -165,44 +176,89 @@ mod tests {
         finding::Confidence,
         t,
     };
-    use culprit_protocol::derived_diagnosis::{DerivedAnswerKind, RankedAnswer, RankedAnswers, RankedStatement};
+    use culprit_protocol::{
+        ActivityWaitOwner,
+        derived_diagnosis::{
+            DerivedAnswerKind, ListedMember, ListedRing, ListedStatements, RankedAnswer, RankedAnswers,
+            RankedStatement, participants::DerivedActor,
+        },
+    };
+
+    fn listed(statements: ListedStatements) -> Vec<String> {
+        let at = UtcInstant::parse("2020-01-01T12:00:00Z").unwrap();
+        let answer = RankedAnswer {
+            kind: DerivedAnswerKind::Incident,
+            case_id: "case".into(),
+            analysis_id: "analysis".into(),
+            title: "Requests wait for a lock".into(),
+            headline: None,
+            statements: Some(statements),
+            status: DerivedAttributionStatus::CandidatesOnly,
+            confidence: Confidence::Low,
+            score: 40.0,
+            action: None,
+            is_open: true,
+            moments: None,
+            seen_from: at.clone(),
+            seen_until: at,
+            readings: 1,
+        };
+        super::answers(&RankedAnswers { cases: 1, worst: vec![answer] })
+    }
 
     /// Somebody who reads only this list must not take a statement that waited for the one that is responsible.
     #[test]
     fn a_statement_in_the_list_says_first_what_it_is_in_its_case() {
-        let at = UtcInstant::parse("2020-01-01T12:00:00Z").unwrap();
         for (kind, role) in [
             (Kind::Responsible, t!("view.case.statement.responsible")),
             (Kind::Supported, t!("view.case.statement.supported")),
             (Kind::SupportedBatch, t!("view.case.statement.supported_batch")),
             (Kind::Possible, t!("view.case.statement.possible")),
+            (Kind::InRing, t!("view.case.statement.in_ring")),
+            (Kind::InRingBatch, t!("view.case.statement.in_ring_batch")),
             (Kind::Suffered, t!("view.case.statement.suffered")),
             (Kind::Current, t!("view.case.statement.current")),
             (Kind::Previous, t!("view.case.statement.previous")),
         ] {
-            let listed = |sql: Option<&str>| {
-                let answer = RankedAnswer {
-                    kind: DerivedAnswerKind::Incident,
-                    case_id: "case".into(),
-                    analysis_id: "analysis".into(),
-                    title: "Requests wait for a lock".into(),
-                    headline: None,
-                    statement: Some(RankedStatement { kind, sql: sql.map(str::to_owned) }),
-                    status: DerivedAttributionStatus::CandidatesOnly,
-                    confidence: Confidence::Low,
-                    score: 40.0,
-                    action: None,
-                    is_open: true,
-                    moments: None,
-                    seen_from: at.clone(),
-                    seen_until: at.clone(),
-                    readings: 1,
-                };
-                super::answers(&RankedAnswers { cases: 1, worst: vec![answer] })
-            };
-            assert_eq!(listed(Some("SELECT 1"))[2..], [role.clone(), "SELECT 1".into()], "{kind:?}");
-            assert_eq!(listed(None).len(), 2, "a role without a text says nothing here");
+            let first =
+                |sql: Option<&str>| listed(ListedStatements::First(RankedStatement { kind, sql: sql.map(Into::into) }));
+            assert_eq!(first(Some("SELECT 1"))[2..], [role.clone(), "SELECT 1".into()], "{kind:?}");
+            assert_eq!(first(None).len(), 2, "a role without a text says nothing here");
         }
+    }
+
+    #[test]
+    fn those_who_waited_for_each_other_stand_together_and_the_one_that_the_server_ended_says_so() {
+        let member = |id: &str, sql: Option<&str>| ListedMember {
+            actor: Some(DerivedActor::WaitOwner(ActivityWaitOwner::Session { id: id.into(), generation: None })),
+            sql: sql.map(Into::into),
+            is_only_a_batch: false,
+            was_ended: false,
+        };
+        let ended = ListedMember { was_ended: true, ..member("82", Some("UPDATE b SET n = ?")) };
+        let ring = |first: Vec<ListedMember>, more| {
+            let shown = listed(ListedStatements::Ring(ListedRing { first, more }))[2..].to_vec();
+            assert!(!shown.iter().any(|said| said.contains("may be responsible")), "{shown:#?}");
+            shown
+        };
+        let both = [
+            "Session 82 waited with this statement. The server ended it so that the others could go on.",
+            "UPDATE b SET n = ?",
+            "Session 81 waited with this statement.",
+            "UPDATE a SET n = ?",
+        ];
+        let first = || vec![ended.clone(), member("81", Some("UPDATE a SET n = ?"))];
+        assert_eq!(ring(first(), 0), both);
+        assert_eq!(ring(first(), 1), [&both[..], &["And 1 more waited in the same circle."]].concat());
+        let batch = ListedMember { is_only_a_batch: true, ..member("83", Some("SET NOCOUNT ON; UPDATE c SET n = ?")) };
+        assert_eq!(
+            ring(vec![batch, member("84", None)], 0),
+            [
+                "Session 83 waited in this batch. Which of its statements waited isn't known.",
+                "SET NOCOUNT ON; UPDATE c SET n = ?",
+                "Session 84 waited too. The text of its statement isn't known.",
+            ]
+        );
     }
 
     #[test]

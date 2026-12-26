@@ -1,6 +1,7 @@
 use super::*;
 use crate::derived_diagnosis::{
     CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
+    ListedRing, ListedStatements,
 };
 use crate::{
     Look, NativeRecordIdentity, TelemetryStream, TransactionWaitOwner,
@@ -859,6 +860,7 @@ fn a_status_needs_somebody_who_can_carry_it() {
         [
             Status::Unestablished,
             Status::ActorOnly,
+            Status::Ring,
             Status::CandidatesOnly,
             Status::Narrowed,
             Status::PartConfirmed,
@@ -911,6 +913,78 @@ fn a_status_needs_somebody_who_can_carry_it() {
     );
     limited.blame(limit.unwrap()).unwrap();
     assert_eq!(can_carry(&limited), [Status::Unestablished, Status::PartConfirmed]);
+}
+
+fn verdict(status: Status) -> CaseVerdict {
+    let confidence = DerivedConfidence { level: Confidence::Medium, reasons: vec![] };
+    let impact = DerivedImpact { score: 40.0, waiting: None, shares: vec![], over_day: vec![] };
+    CaseVerdict { status, headline: None, confidence, impact }
+}
+
+/// The members of a ring with what each of them waited with. The server ended the first one.
+fn ring(sessions: &[&str]) -> DerivedParticipants {
+    let took_part = |(at, session): (usize, &&str)| {
+        let mut member = seen(session, Role::IntermediateBlocker, FIRST, Some(true));
+        if at == 0 {
+            member.roles[0].roles.insert(Role::Ended);
+        }
+        let statement = DerivedStatement::new(sql(&format!("UPDATE t{session} SET n = ?")));
+        member.statements = vec![DerivedParticipantStatement::InRing { statement, relations: at_first() }];
+        member
+    };
+    case(sessions.iter().enumerate().map(took_part))
+}
+
+fn waits_for(mut case: DerivedParticipants, waits: &[(&str, &str)]) -> DerivedParticipants {
+    for (waiter, blocker) in waits {
+        case.connect(edge(waiter, blocker, 5)).unwrap();
+    }
+    case
+}
+
+#[test]
+fn whoever_waited_in_a_ring_is_never_the_one_to_blame() {
+    let around = [("61", "62"), ("62", "61")];
+    let only_a_ring = |case: &DerivedParticipants| {
+        assert!(case.is_valid() && case.allows(Status::Ring));
+        for claimed in [Status::ActorOnly, Status::CandidatesOnly, Status::Narrowed, Status::StatementConfirmed] {
+            assert!(!case.allows(claimed), "{claimed:?}: {case:?}");
+        }
+    };
+    only_a_ring(&waits_for(ring(&["61", "62"]), &around));
+    // Whatever somebody saved beside it.
+    for known in [supported("s"), responsible(native("s"), DerivedStatementProof::RunningTask)] {
+        let mut blamed = ring(&["61", "62"]);
+        blamed.entries[0].statements.push(known);
+        only_a_ring(&waits_for(blamed, &around));
+    }
+    let mut chain = ring(&["61", "62"]);
+    chain.connect(edge("61", "62", 5)).unwrap();
+    assert!(!chain.allows(Status::Ring), "the waits don't lead back");
+}
+
+#[test]
+fn a_list_has_two_of_those_who_waited_for_each_other_in_the_order_of_their_waits() {
+    let listed = |participants| {
+        let case = DerivedCase::new(verdict(Status::Ring), vec![], participants);
+        let Some(ListedStatements::Ring(ListedRing { first, more })) = case.listed_statements() else {
+            panic!("{:?}", case.listed_statements())
+        };
+        let told = first.into_iter().map(|one| {
+            let session = one.actor.as_ref().and_then(DerivedActor::session).unwrap().id;
+            (session, one.sql.unwrap(), one.was_ended)
+        });
+        (told.collect::<Vec<_>>(), more)
+    };
+    let told = |session: &str, was_ended| (session.to_owned(), format!("UPDATE t{session} SET n = ?"), was_ended);
+    let two = waits_for(ring(&["82", "81"]), &[("82", "81"), ("81", "82")]);
+    assert_eq!(listed(two), (vec![told("82", true), told("81", false)], 0));
+    // 82 waited for 83, although 81 stands before that one in the case. 90 only waits, and 70 is behind them.
+    let mut three = ring(&["82", "81", "83"]);
+    three.add(affected("90")).unwrap();
+    three.add(head("70")).unwrap();
+    let three = waits_for(three, &[("90", "82"), ("82", "83"), ("83", "81"), ("83", "70"), ("81", "82")]);
+    assert_eq!(listed(three), (vec![told("82", true), told("83", false)], 1));
 }
 
 /// Whoever worked for the job has to have held up somebody at that same look.
@@ -1150,11 +1224,7 @@ fn an_answer_shows_the_last_batch_of_an_idle_session_and_says_that_it_is_a_whole
         DerivedParticipant::from_activity(&idle, [Role::HeadBlocker], FIRST, Some(false), receipt("61"))
     };
     let answered = |blocker: DerivedParticipant| {
-        let status = Status::CandidatesOnly;
-        let confidence = DerivedConfidence { level: Confidence::Medium, reasons: vec![] };
-        let impact = DerivedImpact { score: 40.0, waiting: None, shares: vec![], over_day: vec![] };
-        let verdict = CaseVerdict { status, headline: None, confidence, impact };
-        let case = DerivedCase::new(verdict, vec![], case([affected("62"), blocker]));
+        let case = DerivedCase::new(verdict(Status::CandidatesOnly), vec![], case([affected("62"), blocker]));
         (case.first_statement().unwrap().0, case.first_sql().map(|sql| sql.into_owned()))
     };
     let suspected = |blocker: DerivedParticipant| {

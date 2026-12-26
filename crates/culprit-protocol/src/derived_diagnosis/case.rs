@@ -4,7 +4,7 @@ use super::{DerivedParticipants, valid_derived_utc, validation::valid_prose};
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity,
-    derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus, DerivedClaimKind},
+    derived_diagnosis::{DerivedAttributionStatus, DerivedClaimKind},
     dialect::grammar::GrammarProfile,
     finding::Confidence,
     i18n::Message,
@@ -143,7 +143,7 @@ impl DerivedCase {
     /// says that.
     pub fn first_sql(&self) -> Option<std::borrow::Cow<'_, str>> {
         let (kind, statement) = self.first_statement()?;
-        if kind == AnsweredStatementKind::SupportedBatch { statement.batch()? } else { &statement.sql }.shown_text()
+        if kind.is_a_batch() { statement.own_or_batch_text() } else { statement.sql.shown_text() }
     }
 
     /// The same text for a comparison with other statements. A cut one could be the beginning of several.

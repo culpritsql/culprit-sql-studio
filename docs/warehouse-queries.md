@@ -53,7 +53,7 @@ FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTER
 |---|---|
 | `Title`, `Summary` | What happened, and to whom |
 | `Headline`, `ResponsibleParts`, `AttributionStatus` | Who or what is responsible, and how far that is known |
-| `Sql`, `SqlKind`, `QueryIds`, `PlanIds` | The statement to look at first, without its values, and what it is in this case: `responsible`, `supported`, `supported-batch` (the text is a whole batch, and nobody knows which of its statements it was), `possible`, `suffered`, `current` or `previous` |
+| `Sql`, `SqlKind`, `QueryIds`, `PlanIds` | The statement to look at first, without its values, and what it is in this case: `responsible`, `supported`, `supported-batch` (the text is a whole batch, and nobody knows which of its statements it was), `possible`, `in-ring` or `in-ring-batch` (it waited for others that waited for it, as in a deadlock, and nobody alone is responsible), `suffered`, `current` or `previous` |
 | `Confidence`, `ConfidenceReasons`, `Caveats` | How sure the answer is, why, and what isn't known |
 | `Shares`, `SharesOverDay`, `Waiting`, `Score` | What it cost, in the newest hour that was measured and over the last day. A share has both numbers that it comes from |
 | `Claims` | The sentences about the cause. Each says whether it was observed, is supported or is only a hypothesis |
@@ -211,7 +211,8 @@ SELECT * FROM PilotRecordedIncidentAlertsDuring(resource='Orders production',
 ```
 
 Each row says which statement to look at first. `SqlKind` says what that statement is in its case, so print it with the
-statement: one that only waited has `suffered` and isn't the cause.
+statement: one that only waited has `suffered` and isn't the cause. Of a deadlock the row has the statement of one of
+those who waited for each other, with `in-ring`. `Participants` and `WaitEdges` have all of them.
 
 In an existing alert system, use a positive row count as a recorded-incident notification and retain deduplication
 state using `TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Do not reset this key for a
@@ -296,7 +297,8 @@ A missing headline, client, query text or fix remains unavailable; string presen
 semantics in ADX.
 
 Incidents and findings say who or what is responsible in the same columns. `AttributionStatus` says how far that is
-known: `unestablished`, `actor-only`, `candidates-only`, `narrowed`, `part-confirmed` or `statement-confirmed`.
+known: `unestablished`, `actor-only`, `candidates-only`, `narrowed`, `part-confirmed` or `statement-confirmed`. A
+deadlock has `ring`: everyone in it waited for the next one, so nobody alone is responsible.
 
 | Column | What it holds |
 |---|---|

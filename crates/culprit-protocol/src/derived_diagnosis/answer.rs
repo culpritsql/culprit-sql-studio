@@ -2,17 +2,23 @@
 //! know the difference. It only puts together what is saved.
 use super::{
     DerivedCase, DerivedFinding, DerivedIncident, RecordedFinding,
-    participants::{DerivedHistoryMatch, DerivedParticipantStatement, DerivedStatement},
+    participants::{
+        DerivedActor, DerivedHistoryMatch, DerivedParticipant, DerivedParticipantStatement, DerivedStatement,
+        DerivedWhen,
+    },
 };
 use crate::diagnostic_revision::Moments;
 use culprit_model::{
     NativePlanIdentity, NativeQueryIdentity, UtcInstant,
-    derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus},
+    derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus, DerivedParticipantRole},
     finding::Confidence,
     format,
 };
 use serde::{Deserialize, Serialize};
-use std::cmp::{Ordering, Reverse};
+use std::{
+    borrow::Cow,
+    cmp::{Ordering, Reverse},
+};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -36,6 +42,41 @@ pub struct RankedStatement {
     pub sql: Option<String>,
 }
 
+/// One of those who waited for each other.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct ListedMember {
+    pub actor: Option<DerivedActor>,
+    /// The beginning of what it waited with, without values. `None` if nobody could read it.
+    pub sql: Option<String>,
+    /// The text is a whole batch, and nobody knows which of its statements waited.
+    pub is_only_a_batch: bool,
+    /// The server ended it so that the others could go on. That doesn't make it responsible.
+    pub was_ended: bool,
+}
+
+/// Those who waited for each other. A list shows them together, because whoever stands there alone looks like the one to
+/// blame.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct ListedRing {
+    /// The first ones, each before the one that it waited for.
+    pub first: Vec<ListedMember>,
+    /// So many more took part.
+    pub more: u32,
+}
+
+/// What a list shows of the SQL of a case.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "form", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub enum ListedStatements {
+    First(RankedStatement),
+    Ring(ListedRing),
+}
+
 /// One line of the list that a reader sees first. The whole answer is in the incident or the finding with this ID.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -48,7 +89,7 @@ pub struct RankedAnswer {
     pub title: String,
     /// Who or what is responsible, or that it isn't known. `None` if the title says it.
     pub headline: Option<String>,
-    pub statement: Option<RankedStatement>,
+    pub statements: Option<ListedStatements>,
     pub status: DerivedAttributionStatus,
     pub confidence: Confidence,
     /// From 0 to 100. Incidents and findings are on the same scale.
@@ -118,6 +159,10 @@ pub struct DerivedAnswer {
 fn kind_of(known: &DerivedParticipantStatement) -> AnsweredStatementKind {
     match known {
         DerivedParticipantStatement::Responsible { .. } => AnsweredStatementKind::Responsible,
+        DerivedParticipantStatement::InRing { statement, .. } if statement.is_only_a_batch() => {
+            AnsweredStatementKind::InRingBatch
+        }
+        DerivedParticipantStatement::InRing { .. } => AnsweredStatementKind::InRing,
         DerivedParticipantStatement::Supported { statement, .. } if statement.is_only_a_batch() => {
             AnsweredStatementKind::SupportedBatch
         }
@@ -131,6 +176,29 @@ fn kind_of(known: &DerivedParticipantStatement) -> AnsweredStatementKind {
 
 /// A list shows the beginning of a statement only.
 const MOST_SQL_CHARACTERS: usize = 400;
+/// So many of those who waited for each other stand in a list. The opened case has all of them.
+const MOST_MEMBERS: usize = 2;
+
+impl ListedMember {
+    fn of(member: &DerivedParticipant, when: &DerivedWhen) -> Self {
+        let waited = member.statements.iter().find_map(|known| match known {
+            DerivedParticipantStatement::InRing { statement, relations } => {
+                relations.iter().any(|ring| ring.when.is_same(when)).then_some(statement)
+            }
+            _ => None,
+        });
+        Self {
+            actor: member.actor.clone(),
+            sql: waited.and_then(DerivedStatement::own_or_batch_text).map(excerpt),
+            is_only_a_batch: waited.is_some_and(DerivedStatement::is_only_a_batch),
+            was_ended: member.is(DerivedParticipantRole::Ended),
+        }
+    }
+}
+
+fn excerpt(sql: Cow<'_, str>) -> String {
+    format::text_excerpt(&sql, MOST_SQL_CHARACTERS)
+}
 
 impl DerivedCase {
     /// Whatever is blamed comes first, and then what waited: what somebody else ran at that moment is only context. The
@@ -140,10 +208,11 @@ impl DerivedCase {
             let own = participant.statements.iter();
             let own = own.map(|known| (kind_of(known).in_case(self.status), known.statement()));
             let few = participant.narrowed.iter().flat_map(|narrowing| &narrowing.statements);
-            own.chain(few.map(|statement| (AnsweredStatementKind::Possible, statement)))
+            let few = few.map(|statement| (AnsweredStatementKind::Possible.in_case(self.status), statement));
+            own.chain(few)
         });
         known.filter(|(_, statement)| statement.is_known()).min_by_key(|(kind, statement)| {
-            let has_text = statement.sql.is_available() || *kind == AnsweredStatementKind::SupportedBatch;
+            let has_text = statement.sql.is_available() || kind.is_a_batch();
             (*kind.min(&AnsweredStatementKind::Suffered), !has_text, *kind)
         })
     }
@@ -153,10 +222,16 @@ impl DerivedCase {
         self.headline.as_ref().or(self.confidence.reasons.first()).map(|said| said.text().to_string())
     }
 
-    fn ranked_statement(&self) -> Option<RankedStatement> {
+    pub(super) fn listed_statements(&self) -> Option<ListedStatements> {
+        if self.status.is_about_a_ring()
+            && let Some((when, ring)) = self.participants.last_ring()
+        {
+            let first: Vec<_> = ring.iter().take(MOST_MEMBERS).map(|member| ListedMember::of(member, when)).collect();
+            let more = u32::try_from(ring.len() - first.len()).unwrap_or(u32::MAX);
+            return Some(ListedStatements::Ring(ListedRing { first, more }));
+        }
         let (kind, _) = self.first_statement()?;
-        let sql = self.first_sql().map(|sql| format::text_excerpt(&sql, MOST_SQL_CHARACTERS));
-        Some(RankedStatement { kind, sql })
+        Some(ListedStatements::First(RankedStatement { kind, sql: self.first_sql().map(excerpt) }))
     }
 
     fn answered_statement(&self) -> Option<AnsweredStatement> {
@@ -180,7 +255,7 @@ impl DerivedIncident {
             analysis_id: self.analysis_id.clone(),
             title: self.entry.title.as_str().to_owned(),
             headline: case.in_one_sentence(),
-            statement: case.ranked_statement(),
+            statements: case.listed_statements(),
             status: case.status,
             confidence: case.confidence.level,
             score: case.impact.score,
@@ -219,7 +294,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             analysis_id: analysis_id.to_owned(),
             title: self.finding.title.clone(),
             headline: case.in_one_sentence(),
-            statement: case.ranked_statement(),
+            statements: case.listed_statements(),
             status: case.status,
             confidence: case.confidence.level,
             score: case.impact.score,

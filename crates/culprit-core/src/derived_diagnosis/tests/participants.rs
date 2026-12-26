@@ -9,10 +9,13 @@ use culprit_model::{
 };
 use culprit_protocol::{
     activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
-    derived_diagnosis::participants::{
-        DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
-        DerivedReason, DerivedRelation, DerivedSighting, DerivedSightingWait, DerivedStatement,
-        DerivedStatementIdentity, DerivedStatementSupport, DerivedUnproven, DerivedWaitResource, DerivedWhen,
+    derived_diagnosis::{
+        ListedStatements,
+        participants::{
+            DerivedActor, DerivedHistoryMatch, DerivedNarrowing, DerivedParticipant, DerivedParticipantStatement,
+            DerivedReason, DerivedRelation, DerivedSighting, DerivedSightingWait, DerivedStatement,
+            DerivedStatementIdentity, DerivedStatementSupport, DerivedUnproven, DerivedWaitResource, DerivedWhen,
+        },
     },
 };
 
@@ -219,7 +222,11 @@ fn the_whole_last_batch_of_an_idle_session_is_shown_without_its_values_and_only_
     assert!(row.is_valid());
     let everything = serde_json::to_string(&row).unwrap();
     assert!(!everything.contains("private-canary") && !everything.contains("7341"), "{everything}");
-    let shown = row.ranked().statement.unwrap();
+    let first = |row: &DerivedIncident| match row.ranked().statements {
+        Some(ListedStatements::First(statement)) => statement,
+        other => panic!("{other:?}"),
+    };
+    let shown = first(&row);
     assert_eq!(shown.kind, AnsweredStatementKind::SupportedBatch);
     assert!(shown.sql.as_ref().unwrap().contains("UPDATE dbo.orders SET note = "), "{shown:?}");
     assert_eq!(row.answer().statement.unwrap().sql, shown.sql);
@@ -227,7 +234,7 @@ fn the_whole_last_batch_of_an_idle_session_is_shown_without_its_values_and_only_
     // Not even a case that claims too much makes more of it.
     row.case.status = DerivedAttributionStatus::StatementConfirmed;
     assert!(!row.is_valid());
-    assert_eq!(row.ranked().statement.unwrap().kind, AnsweredStatementKind::SupportedBatch);
+    assert_eq!(first(&row).kind, AnsweredStatementKind::SupportedBatch);
 }
 
 #[test]

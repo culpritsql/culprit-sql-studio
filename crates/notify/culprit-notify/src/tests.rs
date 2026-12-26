@@ -1309,6 +1309,7 @@ fn statement(kind: Kind, sql: &str) -> CaseStatement {
         Kind::Responsible => DerivedAttributionStatus::StatementConfirmed,
         Kind::Supported | Kind::SupportedBatch => DerivedAttributionStatus::CandidatesOnly,
         Kind::Possible => DerivedAttributionStatus::Narrowed,
+        Kind::InRing | Kind::InRingBatch => DerivedAttributionStatus::Ring,
         Kind::Suffered | Kind::Current | Kind::Previous => DerivedAttributionStatus::Unestablished,
     };
     CaseStatement { sql: sql.into(), kind, status }
@@ -1339,6 +1340,11 @@ fn an_alert_calls_a_statement_responsible_only_if_its_case_has_proven_it() {
             "This batch may be responsible, not confirmed. Which of its statements it was isn't known",
         ),
         (Kind::Possible, "One of a few statements that may be responsible"),
+        (Kind::InRing, "One of the statements that waited for each other. None of them alone is responsible"),
+        (
+            Kind::InRingBatch,
+            "One of the batches that waited for each other. Which of its statements waited isn't known",
+        ),
         (Kind::Suffered, "This statement waited or failed"),
         (Kind::Current, "A session that took part was running this statement"),
         (Kind::Previous, "A session that took part ran this statement last"),
@@ -1348,6 +1354,11 @@ fn an_alert_calls_a_statement_responsible_only_if_its_case_has_proven_it() {
     let boasts =
         CaseStatement { status: DerivedAttributionStatus::ActorOnly, ..statement(Kind::Responsible, "SELECT 1") };
     assert_eq!(label(Some(boasts)).as_deref(), Some("This statement may be responsible, not confirmed"));
+    // In a deadlock nobody is the one, so not even a suspicion stands there.
+    for kind in [Kind::Responsible, Kind::Supported, Kind::SupportedBatch, Kind::Possible] {
+        let blames = CaseStatement { status: DerivedAttributionStatus::Ring, ..statement(kind, "SELECT 1") };
+        assert_eq!(label(Some(blames)).as_deref(), Some("A session that took part was running this statement"));
+    }
     assert_eq!(label(None), None);
 }
 

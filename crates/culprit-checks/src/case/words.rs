@@ -22,7 +22,7 @@ use culprit_protocol::{
     activity::CountedWaiters,
     blocking::{ClientWait, Contended, KnownClient},
     derived_diagnosis::{
-        DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
+        DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting, ListedMember,
         participants::{
             DerivedActor, DerivedHistoryMatch, DerivedHolding, DerivedNarrowing, DerivedPartProof, DerivedParticipant,
             DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation, DerivedSharedWait,
@@ -137,6 +137,7 @@ pub fn status(status: Status) -> Message {
     match status {
         Status::Unestablished => message!("view.case.status.unestablished"),
         Status::ActorOnly => message!("view.case.status.actor_only"),
+        Status::Ring => message!("view.case.status.ring"),
         Status::CandidatesOnly => message!("view.case.status.candidates_only"),
         Status::Narrowed => message!("view.case.status.narrowed"),
         Status::PartConfirmed => message!("view.case.status.part_confirmed"),
@@ -149,10 +150,46 @@ pub(super) fn contributed(sessions: usize) -> Message {
     message!("view.case.status.contributed", n = sessions, count = MessageValue::Count(sessions as f64))
 }
 
+/// Those who waited for each other. Nobody is the head of a ring, so the sentence is about all of them.
+pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: Message) -> Message {
+    let waited_with = |known: &Statement| match known {
+        Statement::InRing { statement, relations } => {
+            statement.is_known() && relations.iter().any(|ring| ring.when.is_same(when))
+        }
+        _ => false,
+    };
+    let (n, count) = (members.len(), MessageValue::Count(members.len() as f64));
+    if members.iter().all(|member| member.statements.iter().any(waited_with)) {
+        message!("view.case.headline.ring", n = n, count = count, who = who)
+    } else {
+        message!("view.case.headline.ring_of_sessions", n = n, count = count, who = who)
+    }
+}
+
+/// What a list says of one of them, before the SQL if there is any.
+pub fn member_of_ring(member: &ListedMember) -> Vec<Message> {
+    let who = called(member.actor.as_ref());
+    let waited = match (&member.sql, member.is_only_a_batch) {
+        (Some(_), false) => message!("view.case.ring.statement", who = who),
+        (Some(_), true) => message!("view.case.ring.batch", who = who),
+        (None, _) => message!("view.case.ring.unread", who = who),
+    };
+    std::iter::once(waited).chain(member.was_ended.then(|| role_message(Role::Ended))).collect()
+}
+
+/// `None` if the list has all of them.
+pub fn more_in_ring(more: u32) -> Option<Message> {
+    (more > 0).then(|| message!("view.case.ring.more", n = more, count = MessageValue::Count(f64::from(more))))
+}
+
 /// What a participant is called.
 pub fn who(participant: &DerivedParticipant) -> Message {
+    called(participant.actor.as_ref())
+}
+
+fn called(actor: Option<&DerivedActor>) -> Message {
     let session = |id: &str| message!("view.case.who.session", id = MessageValue::name(id));
-    match &participant.actor {
+    match actor {
         Some(DerivedActor::Activity(key)) => session(&key.session.id),
         Some(DerivedActor::Shared { key, .. }) => {
             message!("view.case.who.shared", id = MessageValue::name(&key.session.id))
@@ -218,6 +255,7 @@ pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
 fn role_message(role: Role) -> Message {
     match role {
         Role::Affected => message!("view.case.role.affected"),
+        Role::Ended => message!("view.case.role.ended"),
         Role::IntermediateBlocker => message!("view.case.role.intermediate_blocker"),
         Role::HeadBlocker => message!("view.case.role.head_blocker"),
         Role::LastKnownBlocker => message!("view.case.role.last_known_blocker"),
@@ -330,6 +368,7 @@ fn waited_for(waiters: CountedWaiters) -> Message {
 pub fn statement(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
     let relations: Vec<&DerivedRelation> = match known {
         Statement::Suffered { .. } | Statement::Current { .. } | Statement::Previous { .. } => Vec::new(),
+        Statement::InRing { relations, .. } => relations.iter().collect(),
         Statement::Supported { support, .. } => support.iter().flat_map(|reason| &reason.relations).collect(),
         Statement::Disputed { statement, .. } | Statement::Responsible { statement } => {
             statement.relations().iter().collect()
@@ -346,6 +385,10 @@ pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
         Statement::Suffered { .. } => vec![message!("view.case.statement.suffered")],
         Statement::Current { .. } => vec![message!("view.case.statement.current")],
         Statement::Previous { .. } => vec![message!("view.case.statement.previous")],
+        Statement::InRing { statement, .. } if statement.is_only_a_batch() => {
+            vec![answered(AnsweredStatementKind::InRingBatch)]
+        }
+        Statement::InRing { .. } => vec![answered(AnsweredStatementKind::InRing)],
         Statement::Supported { support, .. } => std::iter::once(message!("view.case.statement.supported"))
             .chain(support.iter().map(|reason| support_message(&reason.why)))
             .collect(),
@@ -370,6 +413,8 @@ pub fn answered(kind: AnsweredStatementKind) -> Message {
         AnsweredStatementKind::Supported => message!("view.case.statement.supported"),
         AnsweredStatementKind::SupportedBatch => message!("view.case.statement.supported_batch"),
         AnsweredStatementKind::Possible => message!("view.case.statement.possible"),
+        AnsweredStatementKind::InRing => message!("view.case.statement.in_ring"),
+        AnsweredStatementKind::InRingBatch => message!("view.case.statement.in_ring_batch"),
         AnsweredStatementKind::Suffered => message!("view.case.statement.suffered"),
         AnsweredStatementKind::Current => message!("view.case.statement.current"),
         AnsweredStatementKind::Previous => message!("view.case.statement.previous"),
@@ -422,7 +467,6 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
         DerivedStatementSupport::SeenOnObject { observed_at, .. } => {
             message!("view.case.support.seen_on_object", at = MessageValue::name(observed_at))
         }
-        DerivedStatementSupport::WaitedInRing => message!("view.case.support.waited_in_ring"),
         DerivedStatementSupport::HeldScarceResource => message!("view.case.support.held_scarce_resource"),
         DerivedStatementSupport::WritesLog => message!("view.case.support.writes_log"),
         DerivedStatementSupport::WritesLogAlone => message!("view.case.support.writes_log_alone"),

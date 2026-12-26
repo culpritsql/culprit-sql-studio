@@ -268,6 +268,12 @@ fn known(entry: &DerivedParticipant) -> Vec<Known<'_>> {
                 shown_for: statement.proof().shown_for(),
                 counts_for: roles(&|role| proves(statement.proof(), role)),
             }),
+            Statement::InRing { relations, .. } => all.push(Known {
+                owner,
+                relations: relations.iter().collect(),
+                shown_for: ShownFor::ThatTime,
+                counts_for: roles(&|role| role == Role::IntermediateBlocker),
+            }),
             Statement::Supported { support, .. } => {
                 let mut kinds = Vec::new();
                 for reason in support {
@@ -279,7 +285,7 @@ fn known(entry: &DerivedParticipant) -> Vec<Known<'_>> {
                             owner,
                             relations: alike.flat_map(|reason| &reason.relations).collect(),
                             shown_for: reason.why.shown_for(),
-                            counts_for: roles(&|role| !matches!(role, Role::Affected | Role::Context)),
+                            counts_for: roles(&Role::had_part),
                         });
                     }
                 }
@@ -338,6 +344,7 @@ fn keep_waits(entry: &mut DerivedParticipant, needed: &[Vec<DerivedRelation>]) {
                     *statement = fewer;
                 }
             }
+            Statement::InRing { relations, .. } => relations.retain(|relation| needed.contains(relation)),
             Statement::Supported { support, .. } => {
                 for reason in support.iter_mut() {
                     reason.relations.retain(|relation| needed.contains(relation));

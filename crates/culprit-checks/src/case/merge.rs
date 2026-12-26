@@ -377,8 +377,9 @@ fn absorb_sighting(known: &mut DerivedSighting, later: DerivedSighting) {
 fn strength(statement: &Statement) -> u8 {
     match statement {
         Statement::Suffered { .. } | Statement::Previous { .. } | Statement::Current { .. } => 0,
-        Statement::Supported { .. } => 1,
-        Statement::Disputed { .. } | Statement::Responsible { .. } => 2,
+        Statement::InRing { .. } => 1,
+        Statement::Supported { .. } => 2,
+        Statement::Disputed { .. } | Statement::Responsible { .. } => 3,
     }
 }
 
@@ -404,7 +405,19 @@ fn is_same_statement(known: &Statement, later: &Statement) -> bool {
             Statement::Suffered { .. } | Statement::Current { .. },
         )
         | (Statement::Previous { .. }, Statement::Previous { .. }) => true,
+        // Whoever takes part in a ring waits as well.
+        (Statement::InRing { .. }, Statement::Suffered { .. })
+        | (Statement::Suffered { .. }, Statement::InRing { .. }) => true,
         (Statement::Suffered { .. }, _) | (_, Statement::Suffered { .. }) => false,
+        // The part in a ring and the blame for another wait are two answers about the same statement, and both stay.
+        (
+            Statement::InRing { .. },
+            Statement::Supported { .. } | Statement::Responsible { .. } | Statement::Disputed { .. },
+        )
+        | (
+            Statement::Supported { .. } | Statement::Responsible { .. } | Statement::Disputed { .. },
+            Statement::InRing { .. },
+        ) => false,
         // A reason for one time and a proof for another are two answers about the same statement, and both stay.
         (
             Statement::Supported { support, .. },
@@ -486,6 +499,12 @@ fn joined(known: Statement, later: Statement) -> Option<Statement> {
         Statement::Suffered { statement } => Statement::Suffered { statement: with_details(statement, more) },
         Statement::Current { statement } => Statement::Current { statement: with_details(statement, more) },
         Statement::Previous { statement } => Statement::Previous { statement: with_details(statement, more) },
+        Statement::InRing { statement, mut relations } => {
+            if let Statement::InRing { relations: rings, .. } = &weaker {
+                add_new(&mut relations, rings);
+            }
+            Statement::InRing { statement: with_details(statement, more), relations }
+        }
         Statement::Supported { statement, mut support } => {
             if let Statement::Supported { support: reasons, .. } = weaker {
                 for reason in reasons {

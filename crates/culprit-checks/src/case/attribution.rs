@@ -62,7 +62,7 @@ impl Case {
                     // A ring has no end, so each of its members counts as one.
                     Role::IntermediateBlocker => self.participants.waits_in_ring(entry.id(), when),
                     Role::Holder | Role::Contributor => is_free,
-                    Role::Affected | Role::Context => false,
+                    Role::Affected | Role::Ended | Role::Context => false,
                 };
                 let is_concluded = self.follows_only_from(DerivedWaitBasis::is_concluded, entry, when);
                 let is_only_candidate =
@@ -142,6 +142,10 @@ impl End<'_> {
         if self.role == Role::LastKnownBlocker || self.is_only_candidate {
             let is_candidate = has_candidates || self.is_only_candidate && !proven.is_empty();
             return if is_candidate { Status::CandidatesOnly } else { Status::Unestablished };
+        }
+        // Only a ring makes one of these an end, and what is known of one member says nothing about the others.
+        if self.role == Role::IntermediateBlocker {
+            return Status::Ring;
         }
         if !proven.is_empty() {
             // What the statement did is certain, and that the others waited for it isn't.

@@ -91,6 +91,7 @@ fn proofs(entry: &DerivedParticipant) -> impl Iterator<Item = (usize, &Responsib
         Statement::Suffered { .. }
         | Statement::Current { .. }
         | Statement::Previous { .. }
+        | Statement::InRing { .. }
         | Statement::Supported { .. } => None,
     })
 }

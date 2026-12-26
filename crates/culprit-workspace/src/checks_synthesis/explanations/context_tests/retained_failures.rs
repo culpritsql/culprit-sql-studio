@@ -159,7 +159,8 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
             assert!(others.iter().all(|other| other.session_id().is_some()), "only a deadlock names another session");
             assert!(others.is_empty() || case == Case::PostgresFailure, "{case:?}: {others:?}");
             if names_the_failed {
-                let failed = incident.only(Role::Affected);
+                let mut victims = incident.case.participants.entries.iter().filter(|one| one.is_victim());
+                let (Some(failed), None) = (victims.next(), victims.next()) else { panic!("{case:?}: {incident:?}") };
                 let identified = failed.actor.as_ref().is_some_and(DerivedActor::is_identified);
                 assert!(!identified, "no session generation is invented");
                 if matches!(case, Case::MssqlExtendedEvent | Case::MssqlDatabaseExtendedEvent) {

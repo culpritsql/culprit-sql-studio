@@ -1,6 +1,6 @@
 //! Who held up a statement that was slow or that failed. The measurements of an hour only say that it waited, and an error
 //! only that it didn't get a lock. Another read can have seen it wait, and then it also saw for whom.
-use super::{Case, DerivedActor, DerivedWaitEdge, Role, Statement, looks::shown_at};
+use super::{Case, DerivedActor, DerivedWaitEdge, Statement, looks::shown_at};
 use culprit_check_kit::sections::failures::{LockFailure, RecordedFailure};
 use culprit_model::{
     Counter, GrammarProfile, NativeQueryIdentity, Result, UtcInstant, WaitClass,
@@ -48,7 +48,7 @@ impl<'a> HeldUp<'a> {
     /// count, because they can be other statements.
     pub(super) fn of(queries: &[&NativeQueryIdentity], seen: &'a [SeenWait]) -> Self {
         Self::longest_first(seen.iter().filter_map(|wait| {
-            let took_part = wait.taken.entries.iter().filter(|entry| entry.is(Role::Affected));
+            let took_part = wait.taken.entries.iter().filter(|entry| entry.is_victim());
             let waited = took_part.filter(|entry| was_running(entry, queries));
             let waited = waited.map(|entry| waited_ms(&wait.taken, entry)).max()?;
             Some(Wait { waited, at: wait.at.clone(), taken: Cow::Borrowed(&wait.taken) })

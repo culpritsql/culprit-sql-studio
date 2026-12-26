@@ -33,11 +33,7 @@ pub(crate) trait TakingPart {
 
     /// Everybody except those who only suffered.
     fn others(&self) -> Vec<&DerivedParticipant> {
-        self.taking_part()
-            .entries
-            .iter()
-            .filter(|one| one.all_roles().iter().any(|role| *role != Role::Affected))
-            .collect()
+        self.taking_part().entries.iter().filter(|one| one.all_roles().iter().any(|role| !role.is_victim())).collect()
     }
 
     fn session(&self, id: &str) -> &DerivedParticipant {
@@ -102,6 +98,8 @@ pub(crate) trait Ran {
     /// The text of its only statement, if anybody could read it.
     fn sql(&self) -> Option<&DefinitionPayload>;
     fn is_supported(&self) -> bool;
+    /// It took part in a ring, and nobody blames it for that.
+    fn is_in_ring(&self) -> bool;
     fn is_responsible(&self) -> bool;
 }
 
@@ -120,6 +118,10 @@ impl Ran for DerivedParticipant {
 
     fn is_supported(&self) -> bool {
         self.statements.iter().any(|known| matches!(known, Statement::Supported { .. }))
+    }
+
+    fn is_in_ring(&self) -> bool {
+        self.statements.iter().any(|known| matches!(known, Statement::InRing { .. }))
     }
 
     fn is_responsible(&self) -> bool {

@@ -134,7 +134,7 @@ fn append_detail(output: &mut String, line: String) {
     output.push_str(&line);
 }
 
-fn sentences(messages: &[Message]) -> String {
+pub(super) fn sentences(messages: &[Message]) -> String {
     messages.iter().map(|message| preview(&message.render())).collect::<Vec<_>>().join(" ")
 }
 

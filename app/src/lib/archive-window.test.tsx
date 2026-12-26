@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FindingFacts } from "../gen/FindingFacts";
+import type { ListedMember } from "../gen/ListedMember";
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
 import { ArchiveWindow } from "../views/archives/ArchiveWindow";
 import { partial } from "../test/fixtures";
@@ -33,6 +34,21 @@ test("foreign namespaces changed windows cutoffs policies and incident resource 
     (value: ReturnType<typeof warehouseWindowCase>) => { value.request.view = "compatible-workload"; },
     (value: ReturnType<typeof warehouseWindowCase>) => { value.incidents.database = "c".repeat(64); },
   ]) { const result = warehouseWindowCase(structuredClone(request)); mutate(result); expect(matchesWindowRequest(result, request)).toBe(false); }
+});
+test("those who waited for each other stand together in the list, and the one that the server ended says so", () => {
+  const value = warehouseWindowCase(structuredClone(request));
+  const member = (id: string, sql: string | null, was_ended: boolean): ListedMember => ({
+    actor: { kind: "wait-owner", data: { kind: "session", id, generation: null } }, sql, is_only_a_batch: false, was_ended });
+  value.answers.worst[0]!.statements = { form: "ring", data: { more: 1,
+    first: [member("82", "UPDATE b SET n = ?", true), member("81", "UPDATE a SET n = ?", false)] } };
+  const html = renderToStaticMarkup(<ArchiveWindow value={value} />);
+  expect(html).toContain("<p>Session 82 waited with this statement. The server ended it so that the others could go on.</p><pre>UPDATE b SET n = ?</pre>"
+    + "<p>Session 81 waited with this statement.</p><pre>UPDATE a SET n = ?</pre><p>And 1 more waited in the same circle.</p>");
+  expect(html).not.toContain(t("view.case.statement.supported"));
+  value.answers.worst[0]!.statements = { form: "ring", data: { more: 0, first: [{ ...member("83", "SET NOCOUNT ON; UPDATE c SET n = ?", false), is_only_a_batch: true }, member("84", null, false)] } };
+  const batch = renderToStaticMarkup(<ArchiveWindow value={value} />);
+  expect(batch).toContain("Session 83 waited in this batch. Which of its statements waited isn&#x27;t known.</p><pre>SET NOCOUNT ON; UPDATE c SET n = ?</pre>");
+  expect(batch).toContain("<p>Session 84 waited too. The text of its statement isn&#x27;t known.</p>");
 });
 test("a published page renders findings changes retained resolved incidents and unknown lineage as read-only text", () => {
   const value = warehouseWindowCase(structuredClone(request));

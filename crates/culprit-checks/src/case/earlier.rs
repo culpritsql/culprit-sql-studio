@@ -1,5 +1,5 @@
 //! What an incident's answer takes over from the one before it. An original that the earlier one read can be gone by now.
-use super::{Before, CaseExplanation, had_part};
+use super::{Before, CaseExplanation, Role};
 use culprit_model::{Result, i18n::Message, message};
 use culprit_protocol::derived_diagnosis::{
     DerivedImpact,
@@ -52,7 +52,8 @@ pub enum Originals {
 /// Whether an answer is still true for a later poll: everybody who held others up is still there, as the same session in
 /// the same transaction. The number of a session alone can be used again.
 pub fn still_holds(answer: &DerivedParticipants, now: Option<&DerivedParticipants>) -> bool {
-    let held_others_up = |one: &&DerivedParticipant| one.actor.is_some() && one.all_roles().into_iter().any(had_part);
+    let held_others_up =
+        |one: &&DerivedParticipant| one.actor.is_some() && one.all_roles().into_iter().any(Role::had_part);
     answer.entries.iter().filter(held_others_up).all(|then| {
         let session = |one: &DerivedParticipant| one.actor.as_ref().and_then(DerivedActor::session);
         let is_same = |now: &&DerivedParticipant| session(then).is_some() && session(now) == session(then);

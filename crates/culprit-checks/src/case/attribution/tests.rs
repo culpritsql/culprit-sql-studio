@@ -235,7 +235,7 @@ fn a_wait_that_has_to_go_takes_the_confirmation_with_it() {
 }
 
 #[test]
-fn a_member_of_a_ring_is_confirmed_only_by_a_proof_for_that_ring() {
+fn no_proof_confirms_one_member_of_a_ring_against_the_others() {
     let ring = || {
         let member = |id| seen(id, Role::IntermediateBlocker, FIRST, Some(true));
         let mut ring = case([member("61"), member("62")]);
@@ -244,15 +244,15 @@ fn a_member_of_a_ring_is_confirmed_only_by_a_proof_for_that_ring() {
         ring
     };
     let queued = |at| proven_for(look(at), native("s"), DerivedStatementProof::QueuedRequest);
-    for judged in both(&ring(), &case([with(middle(LATER), queued(LATER))])) {
-        assert_eq!(judged.verdict.status, Status::CandidatesOnly);
-        // Which statement each of them waited with is known for the ring, whatever was read first.
-        for entry in &judged.participants.entries {
-            let mut supported = entry.statements.iter().filter(|known| matches!(known, Statement::Supported { .. }));
-            assert!(supported.next().is_some(), "{entry:?}");
+    for at in [LATER, FIRST] {
+        for judged in both(&ring(), &case([with(middle(at), queued(at))])) {
+            assert_eq!(judged.verdict.status, Status::Ring);
+            // Which statement each of them waited with is known for the ring, whatever was read first.
+            for entry in &judged.participants.entries {
+                assert!(entry.statements.iter().any(|known| matches!(known, Statement::InRing { .. })), "{entry:?}");
+            }
         }
     }
-    assert_eq!(statuses(&ring(), &case([with(middle(FIRST), queued(FIRST))])), [Status::StatementConfirmed; 3]);
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn a_reason_for_one_look_stays_beside_the_proof_for_another() {
     let ran = |at, role, waited| seen("61", role, at, waited);
     let reason = |at| Statement::Supported {
         statement: responsible(native("s"), RUNNING).statement().clone(),
-        support: vec![DerivedReason { why: DerivedStatementSupport::WaitedInRing, relations: vec![look(at)] }],
+        support: vec![DerivedReason { why: DerivedStatementSupport::WritesBlockedObject, relations: vec![look(at)] }],
     };
     let first = case([with(ran(FIRST, Role::HeadBlocker, Some(false)), reason(FIRST))]);
     let later =

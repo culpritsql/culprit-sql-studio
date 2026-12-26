@@ -4,11 +4,8 @@ use culprit_check_kit::sections::{
     failures::{NativeFailureBuffer, RecordedFailure},
 };
 use culprit_model::{
-    Engine, Error, Result, SourceOutcome,
-    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
-    format, locate_error, message,
-    plan::DefinitionPayload,
-    t,
+    Engine, Error, Result, SourceOutcome, derived_diagnosis::DerivedClaimKind, format, locate_error, message,
+    plan::DefinitionPayload, t,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -85,7 +82,7 @@ fn who_failed(failed: &RecordedFailure<'_>, receipt: &DiagnosticEvidenceRef) -> 
 
 /// The one that failed is the victim of the deadlock, if the graph names a single one. The graph has its session.
 fn add_failed(taken: &mut DerivedParticipants, failed: DerivedParticipant) -> Result<()> {
-    let mut victims = taken.entries.iter_mut().filter(|entry| entry.is(Role::Affected));
+    let mut victims = taken.entries.iter_mut().filter(|entry| entry.is_victim());
     let (Some(victim), None) = (victims.next(), victims.next()) else { return taken.add(failed).map(drop) };
     if victim.client.is_none() {
         victim.client = failed.client;

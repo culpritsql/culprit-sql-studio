@@ -72,7 +72,8 @@ fn both_sessions_and_both_locks_are_named_and_nobody_is_the_head() {
     let taken = of(&two_updates(AT));
     let [victim, other] = taken.entries.as_slice() else { panic!("two sessions") };
     assert_eq!((victim.id(), other.id()), ("62", "61"));
-    assert!(victim.is(Role::Affected) && !other.is(Role::Affected));
+    assert!(victim.is(Role::Ended) && !other.is(Role::Ended));
+    assert!(taken.entries.iter().all(|one| !one.is(Role::Affected)), "each of them had a part");
     assert!(taken.entries.iter().all(|one| one.is(Role::IntermediateBlocker) && !one.is(Role::HeadBlocker)));
     assert!(matches!(victim.statements.as_slice(), [DerivedParticipantStatement::Suffered { .. }]));
     assert_eq!(other.client.as_ref().unwrap().user.as_deref(), Some("login61"));
@@ -118,7 +119,7 @@ fn the_processes_of_one_parallel_query_are_one_session_that_held_up_nobody_else(
     }
     let taken = of(&graph);
     let [only] = taken.entries.as_slice() else { panic!("one session") };
-    assert_eq!((only.id(), only.all_roles()), ("70", [Role::Affected].into()));
+    assert_eq!((only.id(), only.all_roles()), ("70", [Role::Ended].into()));
     assert_eq!((only.statements.len(), edges(&taken).len(), taken.omitted_edges), (1, 0, 0));
 }
 

@@ -40,6 +40,13 @@ pub enum DerivedParticipantStatement {
     Previous {
         statement: DerivedStatement,
     },
+    /// It took part in a ring, such as a deadlock: its session waited with it for something that another one had, while others
+    /// waited for what its session had. Nobody in a ring is the one to blame, whoever the server ended.
+    InRing {
+        statement: DerivedStatement,
+        /// The rings. It counts for nothing else.
+        relations: Vec<DerivedRelation>,
+    },
     /// It may be responsible, for the reasons given. None of them is a proof.
     Supported {
         statement: DerivedStatement,
@@ -72,6 +79,7 @@ impl DerivedParticipantStatement {
             Self::Suffered { statement }
             | Self::Current { statement }
             | Self::Previous { statement }
+            | Self::InRing { statement, .. }
             | Self::Supported { statement, .. } => statement,
             Self::Disputed { statement, .. } | Self::Responsible { statement } => &statement.statement,
         }
@@ -81,6 +89,7 @@ impl DerivedParticipantStatement {
     pub fn relations(&self) -> impl Iterator<Item = &DerivedRelation> {
         let (reasons, proven): (&[DerivedReason], &[DerivedRelation]) = match self {
             Self::Suffered { .. } | Self::Current { .. } | Self::Previous { .. } => (&[], &[]),
+            Self::InRing { relations, .. } => (&[], relations),
             Self::Supported { support, .. } => (support, &[]),
             Self::Disputed { statement, .. } | Self::Responsible { statement } => (&[], &statement.relations),
         };
@@ -90,6 +99,7 @@ impl DerivedParticipantStatement {
     pub(super) fn relations_mut(&mut self) -> impl Iterator<Item = &mut DerivedRelation> {
         let (reasons, proven): (&mut [DerivedReason], &mut [DerivedRelation]) = match self {
             Self::Suffered { .. } | Self::Current { .. } | Self::Previous { .. } => (&mut [], &mut []),
+            Self::InRing { relations, .. } => (&mut [], relations),
             Self::Supported { support, .. } => (support, &mut []),
             Self::Disputed { statement, .. } | Self::Responsible { statement } => (&mut [], &mut statement.relations),
         };
@@ -100,6 +110,10 @@ impl DerivedParticipantStatement {
         match self {
             Self::Suffered { statement } | Self::Current { statement } | Self::Previous { statement } => {
                 statement.redact(grammar);
+            }
+            Self::InRing { statement, relations } => {
+                statement.redact(grammar);
+                relations.iter_mut().for_each(DerivedRelation::redact);
             }
             Self::Supported { statement, support } => {
                 statement.redact(grammar);
@@ -141,6 +155,7 @@ impl DerivedParticipantStatement {
             Self::Suffered { statement }
             | Self::Current { statement }
             | Self::Previous { statement }
+            | Self::InRing { statement, .. }
             | Self::Supported { statement, .. } => statement,
             Self::Disputed { statement, .. } | Self::Responsible { statement } => &mut statement.statement,
         }
@@ -168,6 +183,7 @@ impl DerivedParticipantStatement {
             Self::Suffered { statement } | Self::Current { statement } | Self::Previous { statement } => {
                 statement.is_valid()
             }
+            Self::InRing { statement, relations } => statement.is_valid() && are_named(relations),
             Self::Supported { statement, support } => {
                 statement.is_valid()
                     && !support.is_empty()
@@ -253,12 +269,17 @@ impl DerivedStatement {
     }
 
     /// The server named the batch and none of its statements, and the batch can be read.
-    pub(in crate::derived_diagnosis) fn is_only_a_batch(&self) -> bool {
+    pub fn is_only_a_batch(&self) -> bool {
         !self.sql.is_available() && self.batch().is_some_and(DefinitionPayload::is_available)
     }
 
-    pub(in crate::derived_diagnosis) fn batch(&self) -> Option<&DefinitionPayload> {
+    fn batch(&self) -> Option<&DefinitionPayload> {
         self.code.as_ref().and_then(RequestCode::batch)
+    }
+
+    /// Whoever shows it has to say if it's the text of a whole batch.
+    pub(in crate::derived_diagnosis) fn own_or_batch_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        if self.is_only_a_batch() { self.batch()? } else { &self.sql }.shown_text()
     }
 
     /// Whether anything tells which statement it is. Without that there is nothing that could be responsible.
@@ -455,8 +476,6 @@ pub enum DerivedStatementSupport {
     LastRequestChangesObject,
     /// The same transaction was seen with it on that object earlier.
     SeenOnObject { observed_at: String, evidence: Vec<DiagnosticEvidenceRef> },
-    /// It waited in a ring, such as a deadlock: for something that another one had, while others waited for what it had.
-    WaitedInRing,
     /// It held part of what ran short, such as memory, workers or temporary space.
     HeldScarceResource,
     /// It was writing to the log, whose rate ran short. An earlier statement of its transaction can have written a part of
@@ -478,7 +497,6 @@ impl DerivedStatementSupport {
             Self::WritesBlockedObject
             | Self::OwnTransaction
             | Self::LastRequestChangesObject
-            | Self::WaitedInRing
             | Self::HeldScarceResource
             | Self::WritesLog
             | Self::WritesLogAlone
@@ -496,7 +514,6 @@ impl DerivedStatementSupport {
             | Self::OwnTransaction
             | Self::InLastRequest { .. }
             | Self::LastRequestChangesObject
-            | Self::WaitedInRing
             | Self::HeldScarceResource
             | Self::WritesLog
             | Self::WritesLogAlone

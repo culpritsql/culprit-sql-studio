@@ -9,7 +9,10 @@ use ts_rs::TS;
 use crate::DiagnosticCaptureRef;
 
 mod answer;
-pub use answer::{AnsweredStatement, DerivedAnswer, DerivedAnswerKind, RankedAnswer, RankedAnswers, RankedStatement};
+pub use answer::{
+    AnsweredStatement, DerivedAnswer, DerivedAnswerKind, ListedMember, ListedRing, ListedStatements, RankedAnswer,
+    RankedAnswers, RankedStatement,
+};
 mod case;
 mod changes;
 mod description;

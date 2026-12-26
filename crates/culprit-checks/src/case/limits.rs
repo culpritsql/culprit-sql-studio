@@ -72,14 +72,20 @@ impl Case {
     /// that waited longer. Equals keep the order in which they were added.
     fn rank(&self, entry: &DerivedParticipant) -> (u8, Reverse<Option<Counter>>, Reverse<u64>) {
         let case = &self.participants;
-        let affected = |entry: &&DerivedParticipant| entry.is(Role::Affected);
+        let affected = |entry: &&DerivedParticipant| entry.is_victim();
         let longest = case.entries.iter().filter(affected).min_by_key(|entry| Reverse(self.waited_ms(entry)));
         let blocks_affected = case
             .edges
             .iter()
             .any(|edge| edge.blocker_id() == Some(entry.id()) && case.get(&edge.waiter).as_ref().is_some_and(affected));
         let proves = entry.statements.iter().any(|known| {
-            matches!(known, Statement::Responsible { .. } | Statement::Disputed { .. } | Statement::Supported { .. })
+            matches!(
+                known,
+                Statement::Responsible { .. }
+                    | Statement::Disputed { .. }
+                    | Statement::Supported { .. }
+                    | Statement::InRing { .. }
+            )
         }) || !entry.narrowed.is_empty();
         let is_end = [Role::HeadBlocker, Role::LastKnownBlocker, Role::Holder].iter().any(|role| entry.is(*role));
         let waited_longest = longest.is_some_and(|longest| longest.id() == entry.id());
@@ -91,7 +97,7 @@ impl Case {
             2
         } else if entry.is(Role::IntermediateBlocker) || entry.is(Role::Contributor) {
             3
-        } else if entry.is(Role::Affected) {
+        } else if entry.is_victim() {
             4
         } else {
             5

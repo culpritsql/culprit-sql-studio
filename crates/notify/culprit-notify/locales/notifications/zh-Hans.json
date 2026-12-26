@@ -1,6 +1,8 @@
 {
   "_meta": {
     "source_hashes": {
+      "notify.event.statement.in_ring": "5b535e8ba79a9d2660c33c11ed46d83e1a5d9807c280a434786b3b8a05d06446",
+      "notify.event.statement.in_ring_batch": "f3644a2b0ed9babf93e41e69d5edae4170142267ae038304e8b489b6b143816b",
       "notify.github.created_unknown": "9730fd1b131f30b0ec9b6dff279d739704204d3d58ccefce04278e506779a427",
       "notify.github.forbidden_hint": "d2e78baee3e93707a9ad2419b6d3c0df7896d6d36df41f3f254a90339d11b3ce",
       "notify.github.invalid_list": "898c18adf58d9042f24a28c1eb95c55a0759e57fb93a50de50191342a7d91ed4",
@@ -20,6 +22,8 @@
       "notify.store.preserved": "1ab44af7ce141ef4362e564aad85aea62b37ae4d2c428e7046dc69bad9c68754"
     }
   },
+  "notify.event.statement.in_ring": "互相等待的语句之一。责任不在其中任何单独一条",
+  "notify.event.statement.in_ring_batch": "互相等待的批处理之一。不知道是其中哪条语句在等待",
   "notify.github.created_unknown": "GitHub 已为告警创建议题，但 Culprit 未能读取议题编号。请找到新议题并确认它带有 {label} 标签，以便 Culprit 在告警解除时关闭该议题。",
   "notify.github.forbidden_hint": "请检查仓库访问权限，并确认令牌有权写入议题。",
   "notify.github.invalid_list": "无法读取 GitHub 返回的议题列表。Culprit 未能确定此告警是否已有处于打开状态的议题。",
