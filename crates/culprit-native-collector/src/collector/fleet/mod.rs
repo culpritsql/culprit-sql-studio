@@ -218,10 +218,11 @@ impl<'a> FleetRunner<'a> {
         outbox: &'a mut Outbox,
     ) -> Result<Self> {
         let mut scheduler = Scheduler::new(inventory, shard)?;
-        declared::Declared::new(backend, &scheduler).tell_uses(&mut scheduler)?;
-        journal.validate_assignment(inventory, shard)?;
         let connections = inventory.targets.iter().filter(|target| target.shard == shard);
         let connections = connections.map(|target| target.connection.as_str()).collect::<BTreeSet<_>>();
+        let declared = declared::Declared::new(backend, connections.iter().copied());
+        declared.tell_uses(&mut scheduler)?;
+        journal.validate_assignment(inventory, shard)?;
         let refusal = |connection: &&str| Some((connection.to_string(), backend.validate_target(connection).err()?));
         let mut unusable = connections.iter().filter_map(refusal).collect::<BTreeMap<_, _>>();
         // The backend refuses each of their reads before it starts. Without any other connection there is nothing to do.
@@ -234,7 +235,7 @@ impl<'a> FleetRunner<'a> {
                 continue;
             }
             // What is wrong with the reads of one engine costs only its connections.
-            let recipes = backend.telemetry_recipes(&connection);
+            let recipes = declared.recipes(&connection);
             if let Err(error) = recipes.and_then(|recipes| diagnostics.set_recipes(&connection, recipes)) {
                 unusable.insert(connection, error);
             }
@@ -244,6 +245,7 @@ impl<'a> FleetRunner<'a> {
             backend,
             journal,
             storage: CaptureStorage::local(outbox),
+            retention: expiring::Retention::declared(&declared, &scheduler),
             scheduler,
             started: tokio::time::Instant::now(),
             initialized: false,
@@ -252,7 +254,6 @@ impl<'a> FleetRunner<'a> {
             investigations: investigations::Investigations::new(inventory, shard),
             holds: holds::Holds::default(),
             between: between::Between::default(),
-            retention: expiring::Retention::default(),
             unobserved: unobserved::Unobserved::default(),
             resting: resting::RestingPools::default(),
             unusable: unusable.into_iter().map(|(connection, error)| (connection, error.message)).collect(),

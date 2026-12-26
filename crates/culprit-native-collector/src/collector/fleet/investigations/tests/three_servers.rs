@@ -187,7 +187,7 @@ pub(super) async fn run(
         Ok(())
     };
     let notice = |notice: &SourceNotice| {
-        let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
+        let SourceNotice::Wait(wait) = notice else { panic!("nothing else is wrong here: {notice:?}") };
         let WaitReason::MayStillRun { answer, .. } = wait.reason else { panic!("no hold ends by time here") };
         holds.push((wait.connection.clone(), answer, wait.next.is_none()));
         Ok(())
