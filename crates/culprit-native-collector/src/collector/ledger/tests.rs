@@ -4,7 +4,7 @@ use culprit_checks::ledger::{DailyLedger, Ledger};
 use culprit_model::{
     Digest, NativeQueryIdentity, SharedResourceIdentity, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
-    ledger::{Covered, LedgerKey, LedgerMeasure, LedgerValue, NotRead, PlanInHour, Reading},
+    ledger::{Covered, LastingQueryId, LedgerKey, LedgerMeasure, LedgerValue, NotRead, PlanInHour, Reading},
     workload::{
         family::{
             FamilyBasis, FamilyMember, FollowedAs, RecordedPeriod, RecordedWork, StatementFamily, StatementId,
