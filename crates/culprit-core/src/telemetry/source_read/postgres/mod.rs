@@ -1,8 +1,5 @@
 use crate::telemetry::ActivityObservation;
 
-mod followups;
-mod transaction_metadata_continuation;
-
 pub type TransactionMetadataContinuation =
     culprit_postgres_knowledge::transaction_metadata::continuation::TransactionMetadataContinuation<
         ActivityObservation,

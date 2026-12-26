@@ -16,6 +16,7 @@ use ts_rs::TS;
 
 mod answer;
 pub mod continuation;
+mod followups;
 pub mod incident;
 pub mod prerequisite;
 pub use answer::{PostgresAnswer, TransactionMetadataAnswer};

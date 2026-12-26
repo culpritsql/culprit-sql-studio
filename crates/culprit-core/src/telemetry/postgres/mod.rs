@@ -5,6 +5,4 @@
 mod retention_tests;
 pub(in crate::telemetry) mod transaction_metadata;
 
-pub use transaction_metadata::{
-    PostgresSubtransactionCache, PostgresTransactionMetadata, transaction_metadata_fits_source,
-};
+pub use transaction_metadata::{PostgresSubtransactionCache, PostgresTransactionMetadata};

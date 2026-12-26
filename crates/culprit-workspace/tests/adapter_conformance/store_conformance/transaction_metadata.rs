@@ -44,7 +44,7 @@ pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_n
             else {
                 panic!()
             };
-            assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, capture.source()));
+            assert!(point.answers(capture.source()));
             assert_eq!(point.slrus[0].blocks_hit, Some(Counter::new(9_223_372_036_854_775_807)));
             assert_eq!(point.retention.holders[0].horizons[0].native_value, "1234");
         }
@@ -127,7 +127,7 @@ pub async fn retained_slru_pair_corpus_preserves_native_bigints_resets_independe
                 panic!()
             };
             assert_eq!(point.slrus.len(), 3);
-            assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, capture.source()));
+            assert!(point.answers(capture.source()));
         }
     }
 }

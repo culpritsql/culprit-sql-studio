@@ -21,7 +21,7 @@ pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequ
     )?;
     let records = point
         .map(|point| {
-            if !transaction_metadata_fits_source(&point, &description) {
+            if !point.answers(&description) {
                 return Err(CollectionStop::InvalidPage.error());
             }
             Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(

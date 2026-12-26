@@ -178,7 +178,7 @@ pub(super) fn point(
         retainer_rows: 0,
         retainer_limited: false,
     };
-    assert!(crate::telemetry::transaction_metadata_fits_source(&point, &source));
+    assert!(point.answers(&source));
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         POSTGRES_TRANSACTION_METADATA_SOURCE,
         point.key().unwrap(),

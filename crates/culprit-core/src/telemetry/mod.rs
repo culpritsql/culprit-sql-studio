@@ -104,7 +104,7 @@ mod performance_counters;
 mod postgres;
 #[cfg(test)]
 pub(in crate::telemetry) use postgres::transaction_metadata;
-pub use postgres::{PostgresSubtransactionCache, PostgresTransactionMetadata, transaction_metadata_fits_source};
+pub use postgres::{PostgresSubtransactionCache, PostgresTransactionMetadata};
 #[cfg(test)]
 mod query_history_completion {
     mod tests;

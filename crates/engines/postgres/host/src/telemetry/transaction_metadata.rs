@@ -52,7 +52,8 @@ fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRea
     Ok((focus, execution))
 }
 fn participant(focus: &SourceReadFocus) -> Result<(&ActivityKey, &NativeIdentity)> {
-    let (key, statement_identity, _) = focus.transaction_metadata_participant().ok_or_else(invalid)?;
+    let SourceReadPrerequisite::Postgres(proof) = &focus.prerequisite else { return Err(invalid()) };
+    let (key, statement_identity, _) = proof.participant();
     let pid = key.session.id.parse::<u32>().map_err(|_| invalid())?;
     if pid == 0 || pid > i32::MAX as u32 || pid.to_string() != key.session.id {
         return Err(invalid());
