@@ -262,6 +262,26 @@ async fn an_analyzed_hour_opens_the_incident_of_its_statement_once() {
     assert_eq!((incidents(&outbox).await, diagnoses(&outbox).await), (opened, saved));
 }
 
+/// The counters of an hour are captured first. The texts that are missing then are only in the next capture of it.
+#[tokio::test]
+async fn an_hour_that_is_captured_again_brings_its_incident_to_the_new_capture() {
+    let temp = tempfile::tempdir().unwrap();
+    let automatic = analysis(plan().query, &[0]);
+    let (_, mut outbox) = box_at(&temp);
+    install(&mut outbox, &automatic).await;
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        read_hour(&mut outbox, &automatic, 0).await;
+        diagnose(&mut outbox).await;
+        assert!(follow(&mut outbox).await.unwrap());
+        seen.extend(incidents(&outbox).await);
+    }
+    let [opened, now] = seen.as_slice() else { panic!("one incident after each capture") };
+    assert_eq!((&now.id, &now.first, &now.last_seen_at), (&opened.id, &opened.first, &opened.last_seen_at));
+    assert_eq!((&opened.latest, opened.lifecycle), (&opened.first, now.lifecycle));
+    assert_ne!(now.latest.capture, opened.latest.capture, "its SQL is looked up where it was read last");
+}
+
 #[tokio::test]
 async fn an_incident_that_is_over_comes_back_after_a_restart_in_the_pause() {
     let temp = tempfile::tempdir().unwrap();
