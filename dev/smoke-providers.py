@@ -530,7 +530,10 @@ SELECT 1;"""
         fixture = self.fixture
         if fixture.engine == "postgres":
             preload = "timescaledb,pg_stat_statements" if fixture.name == "timescale" else "pg_stat_statements"
-            command = ["-c", f"shared_preload_libraries={preload}", "-c", "track_io_timing=on"]
+            # The image of TimescaleDB chooses the number of sessions by the memory of the container. A test with a crowd
+            # of sessions needs PostgreSQL's own default on every server.
+            command = ["-c", f"shared_preload_libraries={preload}", "-c", "track_io_timing=on",
+                       "-c", "max_connections=100"]
             if fixture.name in ("postgres-subscription-errors", "postgres-vacuum-horizon"):
                 command += ["-c", "wal_level=logical"]
             if fixture.name in ("timescale", "postgres", "postgres-subscription-errors", "postgres-vacuum-horizon"):

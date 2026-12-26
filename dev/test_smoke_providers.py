@@ -515,6 +515,7 @@ class TimescaleJobsOwnership(unittest.TestCase):
                 if fixture.engine == "postgres":
                     self.assertEqual(environment["POSTGRES_DB"], fixture.database)
                     self.assertIn("track_io_timing=on", command)
+                    self.assertIn("max_connections=100", command)
                 if fixture.name == "timescale":
                     self.assertIn("shared_preload_libraries=timescaledb,pg_stat_statements", command)
 
