@@ -2,6 +2,7 @@
 //! Unfinished work always reserves the full start, timeout, shutdown and failure delay.
 use super::{CollectionBudget, Duration, FleetSchedule, RESOURCE_GAP, ScheduledCollection};
 
+use culprit_admission::rest_after;
 use culprit_protocol::{RestReason, read_metrics::ReadCost};
 
 const MIN_HEALTHY_GAP: Duration = Duration::from_secs(2);
@@ -12,12 +13,6 @@ const MAX_POLL_TOTAL_MS: u32 = 15_000;
 /// A read that sends more statements is too much for each minute, so it waits with the background reads and loses its
 /// precedence over them. The largest poll is MySQL's deadlock read with 25.
 const MAX_POLL_QUERIES: u32 = 25;
-const STATEMENT_CHARGE: Duration = Duration::from_millis(100);
-const BYTES_PER_SECOND_OF_REST: u64 = 8 * 1024 * 1024;
-// Healthy background pacing, capped at the existing resource gap. Polls keep
-// their reserved deadline even when a background read exhausts this allowance.
-const CPU_MS_PER_SECOND_OF_REST: u64 = 20;
-const LOGICAL_READS_PER_SECOND_OF_REST: u64 = 5_000;
 pub(super) const CONTINUATION_DELAY: Duration = Duration::from_secs(30);
 /// Between a follow-up in a database and the first question about a new incident of that kind. Chosen, not measured.
 pub(super) const FIRST_FOLLOWUP_REST: Duration = Duration::from_secs(15);
@@ -99,18 +94,11 @@ impl Spacing {
     }
 }
 
-/// The longest rest that a read asks for, and what asks for it.
+/// The rest after a read, at least the pause of its kind and at most the resource gap. Polls keep their reserved deadline even
+/// when a background read exhausts this allowance.
 fn measured_rest(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> (Duration, RestReason) {
-    let delay =
-        |amount: Option<u64>, rate| amount.map_or(Duration::ZERO, |amount| Duration::from_secs(amount.div_ceil(rate)));
-    let asked = [
-        (elapsed, RestReason::Duration),
-        (STATEMENT_CHARGE.saturating_mul(cost.statements), RestReason::Statements),
-        (delay(cost.bytes, BYTES_PER_SECOND_OF_REST), RestReason::Bytes),
-        (delay(cost.cpu_ms, CPU_MS_PER_SECOND_OF_REST), RestReason::Cpu),
-        (delay(cost.logical_reads, LOGICAL_READS_PER_SECOND_OF_REST), RestReason::LogicalReads),
-    ];
     let least = (ScheduleClass::minimum_rest(budget), RestReason::Pause);
-    let (rest, reason) = asked.into_iter().fold(least, |most, next| if next.0 > most.0 { next } else { most });
+    let asked = rest_after(elapsed, cost);
+    let (rest, reason) = if asked.0 > least.0 { asked } else { least };
     (rest.min(RESOURCE_GAP), reason)
 }
