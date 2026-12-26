@@ -735,6 +735,8 @@ pub enum SourcePart {
     Costliest(CostliestPart),
     /// The first rows up to a row limit. The source has more, and the server didn't say how many.
     FirstRows,
+    /// The first rows up to a limit of bytes. The next one had no room any more.
+    FirstBytes,
 }
 
 /// What a read left out of a log that is too long for it. It takes the newest entries first.
@@ -1005,6 +1007,10 @@ impl StateSourceCoverage {
                 self.stopped = Some(CollectionStop::RowLimit);
                 (None, None)
             }
+            Some(SourcePart::FirstBytes) => {
+                self.stopped = Some(CollectionStop::ByteLimit);
+                (None, None)
+            }
             None => (None, None),
         };
         self
@@ -1042,7 +1048,8 @@ impl StateSourceCoverage {
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
-    /// What a source that ended at a row limit says about the rows that it lacks, unless it knows more about them.
+    /// What a source that ended at a limit of rows or bytes says about the rows that it lacks, unless it knows more about
+    /// them.
     fn first_rows_message(&self) -> Option<crate::i18n::Message> {
         if self.part.is_some()
             || self.costliest.is_some()
@@ -1051,8 +1058,8 @@ impl StateSourceCoverage {
         {
             return None;
         }
-        let stop =
-            self.stopped.filter(|stop| self.state == SourceState::Partial && *stop == CollectionStop::RowLimit)?;
+        let is_limit = |stop: &CollectionStop| matches!(stop, CollectionStop::RowLimit | CollectionStop::ByteLimit);
+        let stop = self.stopped.filter(|stop| self.state == SourceState::Partial && is_limit(stop))?;
         Some(if self.records == 0 {
             stop.message()
         } else {
@@ -1287,14 +1294,19 @@ mod tests {
 
     #[test]
     fn a_source_with_only_its_first_rows_says_so_and_proves_no_absence() {
-        for (rows, words) in [
-            (500, "Only the first 500 rows of tables were read. There are more."),
-            (0, "The telemetry source stopped before the read completed."),
+        let (many, none) = (
+            "Only the first 500 rows of tables were read. There are more.",
+            "The telemetry source stopped before the read completed.",
+        );
+        for (rows, words, part, stop) in [
+            (500, many, SourcePart::FirstRows, CollectionStop::RowLimit),
+            (0, none, SourcePart::FirstRows, CollectionStop::RowLimit),
+            (500, many, SourcePart::FirstBytes, CollectionStop::ByteLimit),
+            (0, none, SourcePart::FirstBytes, CollectionStop::ByteLimit),
         ] {
-            let first =
-                StateSourceCoverage::observed("tables".into(), rows, true).with_part(Some(SourcePart::FirstRows));
+            let first = StateSourceCoverage::observed("tables".into(), rows, true).with_part(Some(part));
             assert!(first.is_valid() && !first.fully_observed());
-            assert_eq!((first.state, first.stopped), (SourceState::Partial, Some(CollectionStop::RowLimit)));
+            assert_eq!((first.state, first.stopped), (SourceState::Partial, Some(stop)));
             let outcome = read_outcome(&first, rows as usize, true).unwrap();
             assert_eq!(outcome.state, SourceState::Partial);
             assert_eq!(outcome.reason_text().unwrap(), words);

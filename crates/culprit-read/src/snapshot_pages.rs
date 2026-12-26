@@ -1,8 +1,13 @@
 //! Snapshot accounting spans native batches. Public page boundaries never reset admission limits.
-use crate::{ReadBatch, SnapshotBuffer, invalid_source};
+use crate::{
+    ReadBatch, SnapshotBuffer,
+    capture_buffer::{Measured, RecordEnvelope},
+    invalid_source,
+};
 use culprit_model::{
     Result,
     coverage::{SourcePart, StateSourceCoverage},
+    error_detail::CollectionStop,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionReadFields, PagedSnapshotDescription, SnapshotRecord, SnapshotScope,
@@ -17,13 +22,13 @@ struct SourceCount {
     incomplete_scope: bool,
     /// At least one row had to wait until the last source has come.
     held: bool,
-    /// At least one row didn't fit.
-    cut: bool,
+    /// Why at least one row didn't fit.
+    cut: Option<SourcePart>,
 }
 
 impl SourceCount {
     fn has_come(&self) -> bool {
-        self.rows > 0 || self.held || self.cut
+        self.rows > 0 || self.held || self.cut.is_some()
     }
 
     fn coverage(&self, scope: SnapshotScope) -> Result<StateSourceCoverage> {
@@ -37,7 +42,7 @@ impl SourceCount {
             SnapshotScope::Available { source, complete, failure, unread_counts, part } => {
                 Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
                     .with_unread_counts(unread_counts)
-                    .with_part(part.or(self.cut.then_some(SourcePart::FirstRows)))
+                    .with_part(part.or_else(|| self.cut.clone()))
                     .with_failure(failure))
             }
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
@@ -45,58 +50,118 @@ impl SourceCount {
     }
 }
 
+/// Rows, and the bytes that they take in the file.
+#[derive(Clone, Copy, Default)]
+struct Room {
+    rows: usize,
+    bytes: usize,
+}
+
+impl Room {
+    fn of<R>(row: &Measured<R>) -> Self {
+        Self { rows: 1, bytes: RecordEnvelope::default().around(row.bytes) }
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self { rows: self.rows + other.rows, bytes: self.bytes.saturating_add(other.bytes) }
+    }
+
+    fn without(self, other: Self) -> Self {
+        Self { rows: self.rows - other.rows, bytes: self.bytes - other.bytes }
+    }
+
+    /// Which of these limits this is over.
+    fn over(self, limit: Self) -> Option<SourcePart> {
+        if self.rows > limit.rows {
+            Some(SourcePart::FirstRows)
+        } else {
+            (self.bytes > limit.bytes).then_some(SourcePart::FirstBytes)
+        }
+    }
+}
+
 /// The rows that a capture keeps. A source with more rows than fit keeps its first ones, and only that source is partial.
 /// A capture whose rows all fit keeps all of them, however they are spread over its sources.
 struct KeptRows<R> {
-    limit: u32,
-    kept: u32,
+    limit: Room,
+    /// A larger row fits on no page.
+    page_bytes: usize,
+    kept: Room,
     /// What each source that hasn't come yet can count on, so a long list doesn't push out the ones after it.
-    share: u32,
+    share: Room,
     /// Rows in the place of sources that haven't come yet. What these don't need goes to them at the end.
-    held: VecDeque<SnapshotRecord<R>>,
+    held: VecDeque<Measured<SnapshotRecord<R>>>,
+    held_room: Room,
     counts: BTreeMap<String, SourceCount>,
 }
 
 impl<R> KeptRows<R> {
-    fn new(limit: u32, sources: &[String]) -> Self {
-        let share = limit / (2 * sources.len().max(1) as u32);
+    fn new(budget: &CollectionBudget, sources: &[String]) -> Self {
+        let limit = Room { rows: budget.max_snapshot_rows as usize, bytes: budget.total_bytes as usize };
+        let parts = 2 * sources.len().max(1);
+        let share = Room { rows: limit.rows / parts, bytes: limit.bytes / parts };
         let counts = sources.iter().map(|source| (source.clone(), SourceCount::default())).collect();
-        Self { limit, kept: 0, share, held: VecDeque::new(), counts }
+        Self {
+            limit,
+            page_bytes: budget.page_bytes as usize,
+            kept: Room::default(),
+            share,
+            held: VecDeque::new(),
+            held_room: Room::default(),
+            counts,
+        }
     }
 
     /// The row, if it can be sent now. Behind a row that is held or left out, the later ones of its source are too.
-    fn place(&mut self, row: SnapshotRecord<R>) -> Option<SnapshotRecord<R>> {
+    fn place(&mut self, row: SnapshotRecord<R>) -> Result<Option<Measured<SnapshotRecord<R>>>>
+    where
+        R: Serialize,
+    {
         let waiting = self.counts.iter().filter(|(source, count)| **source != row.source && !count.has_come()).count();
-        let reserved = self.share * waiting as u32;
+        let reserved = Room { rows: self.share.rows * waiting, bytes: self.share.bytes * waiting };
         let count = self.counts.entry(row.source.clone()).or_default();
-        if count.cut {
-            return None;
+        if count.cut.is_some() {
+            return Ok(None);
         }
+        let row = Measured::new(row, self.page_bytes)?.filter(|row| Room::of(row).bytes <= self.page_bytes);
+        let Some(row) = row else {
+            count.cut = Some(SourcePart::FirstBytes);
+            return Ok(None);
+        };
+        let room = Room::of(&row);
         let mut sent = None;
-        if count.held || self.kept + reserved >= self.limit {
+        if count.held || self.kept.and(reserved).and(room).over(self.limit).is_some() {
             count.held = true;
             self.held.push_back(row);
+            self.held_room = self.held_room.and(room);
         } else {
             sent = Some(self.keep(row));
         }
-        while self.kept as usize + self.held.len() > self.limit as usize {
+        while let Some(part) = self.kept.and(self.held_room).over(self.limit) {
             let Some(row) = self.held.pop_back() else { break };
-            self.counts.entry(row.source).or_default().cut = true;
+            self.held_room = self.held_room.without(Room::of(&row));
+            self.counts.entry(row.value.source).or_default().cut = Some(part);
         }
-        sent
+        Ok(sent)
     }
 
-    fn keep(&mut self, row: SnapshotRecord<R>) -> SnapshotRecord<R> {
-        let count = self.counts.entry(row.source.clone()).or_default();
+    fn keep(&mut self, row: Measured<SnapshotRecord<R>>) -> Measured<SnapshotRecord<R>> {
+        let count = self.counts.entry(row.value.source.clone()).or_default();
         count.rows += 1;
-        count.incomplete_scope |= !row.complete_scope;
-        self.kept += 1;
+        count.incomplete_scope |= !row.value.complete_scope;
+        self.kept = self.kept.and(Room::of(&row));
         row
     }
 
+    /// Not even the first row fits. That says nothing about the server, so it's a failure and no empty capture.
+    fn has_room_for_nothing(&self) -> bool {
+        self.kept.rows == 0 && self.counts.values().any(|count| matches!(count.cut, Some(SourcePart::FirstBytes)))
+    }
+
     /// After the last source: the next row that was held. All of them fit.
-    fn release(&mut self) -> Option<SnapshotRecord<R>> {
+    fn release(&mut self) -> Option<Measured<SnapshotRecord<R>>> {
         let row = self.held.pop_front()?;
+        self.held_room = self.held_room.without(Room::of(&row));
         Some(self.keep(row))
     }
 }
@@ -104,7 +169,6 @@ impl<R> KeptRows<R> {
 /// A driver can return more rows than fit on one page. No subsequent batch is admitted before the current one drains.
 pub struct SnapshotPages<R> {
     budget: CollectionBudget,
-    remaining_bytes: usize,
     emitted: u32,
     rows: KeptRows<R>,
     pending: Option<SnapshotBuffer<R>>,
@@ -116,9 +180,8 @@ impl<R> SnapshotPages<R> {
         budget.validate()?;
         Ok(Self {
             budget: budget.clone(),
-            remaining_bytes: budget.total_bytes as usize,
             emitted: 0,
-            rows: KeptRows::new(budget.max_snapshot_rows, sources),
+            rows: KeptRows::new(budget, sources),
             pending: None,
             native_complete: false,
         })
@@ -136,16 +199,18 @@ impl<R> SnapshotPages<R> {
         if !self.needs_batch() || batch.rows.is_empty() && !batch.complete {
             return Err(invalid_source());
         }
-        let mut decoded = batch.rows.into_iter().map(decode);
-        let mut rows = std::iter::from_fn(|| {
-            let placed = decoded.by_ref().find_map(|row| row.map(|row| self.rows.place(row)).transpose());
-            placed.or_else(|| if batch.complete { self.rows.release().map(Ok) } else { None })
-        })
-        .peekable();
-        if batch.complete || rows.peek().is_some() {
-            let buffer = SnapshotBuffer::measure(rows, &self.budget, self.remaining_bytes)?;
-            self.remaining_bytes -= buffer.payload_bytes();
-            self.pending = Some(buffer);
+        let mut rows = VecDeque::new();
+        for row in batch.rows.into_iter().map(decode) {
+            rows.extend(self.rows.place(row?)?);
+        }
+        if batch.complete {
+            rows.extend(std::iter::from_fn(|| self.rows.release()));
+            if self.rows.has_room_for_nothing() {
+                return Err(CollectionStop::ByteLimit.error());
+            }
+        }
+        if batch.complete || !rows.is_empty() {
+            self.pending = Some(SnapshotBuffer::of(rows, &self.budget));
         }
         self.native_complete = batch.complete;
         Ok(())
