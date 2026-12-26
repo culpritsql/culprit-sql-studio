@@ -173,7 +173,7 @@ mod tests {
             for owner in [false, true] {
                 let error = repository::Journal::open(&journal_path, &id, owner).err().unwrap();
                 assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
-                assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
+                assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.journal.format_supported"));
             }
             assert_eq!(std::fs::read(&journal_path).unwrap(), before);
         }
@@ -219,7 +219,7 @@ mod tests {
                 assert_eq!(error.detail, expected.detail);
                 assert!(error.message.contains(&says), "{}", error.message);
                 assert_eq!(error.hint, expected.hint);
-                assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
+                assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.journal.format_supported"));
                 assert_eq!(sidecars(&database), before);
             }
         }
@@ -244,7 +244,7 @@ mod tests {
                 Files::open(crate::collector::capture::test_capture_admission(), &path).err().unwrap()
             };
             assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
-            assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
+            assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.journal.format_supported"));
             assert!(error.message.contains("(format 37, this version needs "), "{}", error.message);
             assert_wal_preserved(&before, &sidecars(&database));
         }

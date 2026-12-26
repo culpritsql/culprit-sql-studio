@@ -185,7 +185,7 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
         (unrequested, "telemetry.request.history_request_bounds"),
     ] {
         let refusal = source.matches_request(&request).unwrap_err();
-        let name = refusal.diagnostic().unwrap().locator().unwrap();
+        let name = refusal.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(name, expected);
         assert!(rules.insert(name.to_owned()), "{name}");
     }
@@ -221,7 +221,7 @@ fn a_changed_waiter_statement_cannot_become_a_focused_activity_frame() {
     assert!(rows[0].is_valid());
     assert!(!result.accepts_row(&rows[0]));
     let refusal = export(&rows[0]).unwrap_err();
-    assert_eq!(refusal.diagnostic().unwrap().locator(), Some("telemetry.export.focused_blocking_row_matches"));
+    assert_eq!(refusal.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.focused_blocking_row_matches"));
     assert!(ActivityFrameEvidence::census(&source, &rows, true).is_err());
     assert!(ActivityFrameEvidence::new(&source, &borrowed(&rows[..1]), false).is_err());
     assert!(ActivityFrameEvidence::live_census(&source, &rows, true).is_err());

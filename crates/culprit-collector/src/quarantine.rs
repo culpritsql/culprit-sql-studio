@@ -17,8 +17,6 @@ pub fn code_rule(error: &Error) -> Option<NamedRule> {
 }
 
 /// The rule under which a capture is quarantined whose copy in the archive is lost. The queue has the only one.
-pub const ONLY_COPY: &str = "delivery.archive.only_copy";
-
 pub fn only_copy() -> Option<NamedRule> {
     code_rule(&locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.only_copy"))
 }
@@ -26,7 +24,7 @@ pub fn only_copy() -> Option<NamedRule> {
 /// Whether deleting the capture would delete the last copy. Of the reason only its rule is saved, so this is the one
 /// place that decides by it.
 pub fn is_only_copy(rule: Option<&NamedRule>) -> bool {
-    rule.is_some_and(|rule| rule.as_str() == ONLY_COPY)
+    rule.is_some() && rule == only_copy().as_ref()
 }
 
 pub fn read_rule(value: ValueRef<'_>) -> Option<NamedRule> {

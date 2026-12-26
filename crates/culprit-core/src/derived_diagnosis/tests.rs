@@ -407,7 +407,7 @@ fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_
         )
         .err()
         .unwrap();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(names.insert(rule.to_owned()), "{rule}");
     }

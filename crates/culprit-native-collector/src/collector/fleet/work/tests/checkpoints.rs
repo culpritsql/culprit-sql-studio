@@ -46,7 +46,7 @@ async fn a_complete_artifact_with_a_short_tail_pins_the_target_but_cannot_comple
         let Err(Refusal::Capture(error)) = checkpoint.after_capture(&job, &manifest, now()) else {
             panic!("a changed request cannot be retried as an accepted capture");
         };
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("fleet.capture.manifest_matches_request"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("fleet.capture.manifest_matches_request"));
     }
 }
 

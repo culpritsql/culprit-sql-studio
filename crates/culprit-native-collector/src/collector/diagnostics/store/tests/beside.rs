@@ -117,7 +117,7 @@ async fn a_database_whose_history_keeps_moving_leaves_the_others_their_diagnoses
     drain_pending_in(&mut queue, &cancellation).await.unwrap();
     assert_eq!(queue.tried[RELOADS_AND_FIRST - 1..], [first.clone(), others[1].clone(), later]);
     let stale = health.stale_input().await.unwrap().unwrap();
-    assert_eq!(stale.moved.unwrap().as_str(), "diagnostic.commit.head");
+    assert_eq!(stale.moved.unwrap().to_string(), "diagnostic.commit.head");
     assert!(stale.collected_until_ms.is_some());
     drop(health);
 

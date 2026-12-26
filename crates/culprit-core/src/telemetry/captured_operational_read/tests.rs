@@ -293,7 +293,7 @@ fn rejected_original_positions_distinguish_the_rule_and_keep_the_shared_error() 
     let mut wrong_ordinal = original.clone();
     wrong_ordinal.origin.positions[0].row_ordinal = u32::MAX;
     let ordinal_error = wrong_ordinal.captured_references().unwrap_err();
-    let ordinal_locator = ordinal_error.diagnostic().unwrap().locator().unwrap();
+    let ordinal_locator = ordinal_error.diagnostic().unwrap().locator_in_test().unwrap();
     let (module, line) = ordinal_locator.rsplit_once(':').unwrap();
     assert_eq!(module, "culprit_protocol::captured_snapshot");
     assert!(line.parse::<u32>().unwrap() > 0);
@@ -301,7 +301,10 @@ fn rejected_original_positions_distinguish_the_rule_and_keep_the_shared_error() 
     let mut wrong_digest = original;
     wrong_digest.origin.positions[0].payload_sha256 = digest(b"other-original-row").into();
     let digest_error = wrong_digest.captured_references().unwrap_err();
-    assert_eq!(digest_error.diagnostic().unwrap().locator(), Some("telemetry.captured_snapshot.payload_digest"));
+    assert_eq!(
+        digest_error.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.captured_snapshot.payload_digest")
+    );
 
     let original_error = serde_json::to_value(CollectionStop::InvalidPage.error()).unwrap();
     for error in [ordinal_error, digest_error] {

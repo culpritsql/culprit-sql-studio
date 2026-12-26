@@ -200,7 +200,7 @@ fn a_journal_error_names_the_statement_that_failed() {
     let root = tempfile::tempdir().unwrap();
     let journal = journal(root.path(), 1 << 30);
     journal.conn.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE captures").unwrap();
-    let step = |error: culprit_model::Error| error.diagnostic().unwrap().locator().unwrap().to_owned();
+    let step = |error: culprit_model::Error| error.diagnostic().unwrap().locator_in_test().unwrap().to_owned();
     let [count, next] = [
         step(journal.with_conn(connection_control::pending_count).unwrap_err()),
         step(journal.with_conn(connection_control::next).unwrap_err()),
@@ -320,7 +320,7 @@ fn an_existing_queue_takes_new_limits_as_long_as_they_hold_what_is_in_it() {
 
     let error = journal.set_limits(&OutboxLimits { max_bytes: held - 1, max_captures: 1 }).unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::InvalidLimits)));
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.limits.hold_the_queue"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.limits.hold_the_queue"));
     drop(journal);
     reopened(held, 1);
 }

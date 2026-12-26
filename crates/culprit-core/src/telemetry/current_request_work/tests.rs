@@ -292,8 +292,11 @@ fn current_request_work_requires_database_scope_on_the_snapshot_export_and_reope
     let wrong = crate::telemetry::TelemetryRecord::Operational(input.observations.remove(0));
     let export = wrong.clone().into_export(&source, profile).err().unwrap();
     let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
-    assert_eq!(export.diagnostic().unwrap().locator(), Some("telemetry.export.current_request_work_matches_source"));
-    assert_eq!(reopened.diagnostic().unwrap().locator(), export.diagnostic().unwrap().locator());
+    assert_eq!(
+        export.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.export.current_request_work_matches_source")
+    );
+    assert_eq!(reopened.diagnostic().unwrap().locator_in_test(), export.diagnostic().unwrap().locator_in_test());
 }
 
 #[test]
@@ -539,7 +542,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
         budget: CollectionBudget::default(),
     };
     let error = source.matches_request(&request).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.history_request_bounds"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.request.history_request_bounds"));
 
     let (focused_source, mut focused_request) = focused_snapshot_request_fixture();
     assert!(focused_source.matches_request(&focused_request).is_ok());
@@ -552,7 +555,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     };
     focus.parent.manifest_sha256 = digest(b"another admitted original").into();
     let error = focused_source.matches_request(&focused_request).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.focused_snapshot_focus_matches"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.request.focused_snapshot_focus_matches"));
 
     let mut wrong_label = input.observations[0].clone();
     wrong_label.source = "unlisted".into();
@@ -586,7 +589,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
             .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     }

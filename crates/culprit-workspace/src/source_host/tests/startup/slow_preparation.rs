@@ -39,8 +39,8 @@ impl ServiceReporter for Log {
             self.polls.lock().unwrap().push(event.status.clone());
         } else {
             self.asked.lock().unwrap().push(event.schedule.clone());
-            let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.code_rule());
-            let rule = rule.map(|rule| rule.as_str().to_owned());
+            let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator_in_test());
+            let rule = rule.map(str::to_owned);
             self.questions.lock().unwrap().push((event.status.clone(), rule));
         }
         Ok(())

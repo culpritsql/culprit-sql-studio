@@ -90,7 +90,10 @@ fn generic_object_definitions_refuse_the_old_foreign_dataset() {
                 ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
                 let refusal = ExportedRecord::new_in(&foreign, &capture, record.clone(), owner).unwrap_err();
                 assert_eq!(refusal.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
-                assert_eq!(refusal.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+                assert_eq!(
+                    refusal.diagnostic().unwrap().locator_in_test(),
+                    Some("telemetry.export.owner_matches_capture")
+                );
             }
         }
     }

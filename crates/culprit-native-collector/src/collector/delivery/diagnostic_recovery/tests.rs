@@ -373,7 +373,7 @@ async fn validation_precedence_staged_checks_receipt_before_missing_investigatio
         }
         let error = fixture.commit(&fixture.revision(event)).await.err().unwrap();
         assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
-        locators.push(error.diagnostic().and_then(|diagnostic| diagnostic.locator()).unwrap().to_owned());
+        locators.push(error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()).unwrap().to_owned());
         assert_eq!(fixture.store.checkpoint_head().await.unwrap(), Some(fixture.native.range_id.clone()));
     }
     assert_eq!(

@@ -177,7 +177,7 @@ impl DeliveryChanges {
                 let diagnosis = DeliveryDiagnosis {
                     code: error.code,
                     detail: error.detail,
-                    locator: diagnostic.locator().map(str::to_owned),
+                    locator: diagnostic.locator().map(|place| place.to_string()),
                     class: diagnostic.class.map(|class| class.label()),
                     storage_code: diagnostic.class.and_then(culprit_model::error::FailureClass::storage_code),
                 };
@@ -958,9 +958,7 @@ mod tests {
         let records = read_events(output);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["kind"], "collection");
-        let rule = event.diagnostic.unwrap().code_rule().expect("a stable source refusal rule");
-        assert_eq!(rule.as_str(), "telemetry.request.match_target_accepted");
-        assert_eq!(records[0]["event"]["diagnostic"]["locator"], rule.as_str());
+        assert_eq!(records[0]["event"]["diagnostic"]["locator"], "telemetry.request.match_target_accepted");
     }
 
     #[tokio::test]

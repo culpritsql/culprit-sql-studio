@@ -391,6 +391,6 @@ async fn an_unconfirmed_stop_says_that_no_request_got_through() {
     let (stops, error, shutdown) = stopped(culprit_pgwire::scripted_server::Reply::RefuseStops).await;
     assert!(stops.len() > 1 && stops.iter().all(|stop| *stop == "refused"), "{stops:?}");
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("pgwire.stop.not_delivered"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("pgwire.stop.not_delivered"));
     assert_eq!(shutdown, SourceShutdown::Unconfirmed);
 }

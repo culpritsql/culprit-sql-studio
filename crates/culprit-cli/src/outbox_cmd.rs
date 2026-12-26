@@ -1,6 +1,6 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_model::error::Result;
+use culprit_model::error::{NamedRule, Result};
 use culprit_native_collector::collector::{
     fleet::settle_outbox,
     outbox::{Outbox, failed_work_sentence, is_only_copy, unread_sentences},
@@ -143,11 +143,11 @@ pub(crate) fn omitted_quarantine_line(count: u32) -> Option<String> {
     })
 }
 
-pub(crate) fn rule_text(rule: Option<&culprit_model::error::NamedRule>) -> String {
-    rule.map_or_else(|| culprit_model::t!("collector.quarantine.unknown"), |rule| rule.as_str().to_owned())
+pub(crate) fn rule_text(rule: Option<&NamedRule>) -> String {
+    rule.map_or_else(|| culprit_model::t!("collector.quarantine.unknown"), NamedRule::to_string)
 }
 
-pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
+pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&NamedRule>) -> String {
     culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
 }
 
@@ -201,7 +201,7 @@ pub(crate) fn quarantine_counts_lines(counts: &QuarantineCounts) -> impl Iterato
     counts
         .by_rule
         .iter()
-        .map(|(rule, count)| (rule.as_str().to_owned(), *count))
+        .map(|(rule, count)| (rule.to_string(), *count))
         .chain([
             (rule_text(None), counts.unknown),
             (culprit_model::t!("collector.quarantine.overflow"), counts.overflow),

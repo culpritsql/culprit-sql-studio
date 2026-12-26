@@ -115,13 +115,13 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
             .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        assert_eq!(outer.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
+        assert_eq!(outer.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.stream_allowed"));
         let replay = record.validate_retained_native_row(&source).unwrap_err();
-        assert_eq!(replay.diagnostic().unwrap().locator(), outer.diagnostic().unwrap().locator());
+        assert_eq!(replay.diagnostic().unwrap().locator_in_test(), outer.diagnostic().unwrap().locator_in_test());
         let error = record
             .normalize_for_source(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .unwrap_err();
-        assert_eq!(error.diagnostic().unwrap().locator(), Some(expected));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some(expected));
     }
 }
 

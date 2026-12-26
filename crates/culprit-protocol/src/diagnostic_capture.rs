@@ -292,7 +292,7 @@ impl DiagnosisRefusal {
 
     /// The rule that this error is about.
     pub fn rule_of(error: &culprit_model::Error) -> Option<String> {
-        error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned)
+        error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(|place| place.to_string())
     }
 
     /// A stable name for logs and metrics.

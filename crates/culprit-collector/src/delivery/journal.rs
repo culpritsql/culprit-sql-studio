@@ -1041,7 +1041,7 @@ mod quarantine_tests {
         let before = std::fs::read(&path).unwrap();
         let error = Journal::open(root.path(), contract()).err().unwrap();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("delivery.journal.format_supported"));
         assert_eq!(error.message, other_version(&path, 0, JOURNAL_VERSION).render());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(!root.path().join("delivery.sqlite3-wal").exists());
@@ -1058,7 +1058,7 @@ mod quarantine_tests {
         let before = sidecars(&database);
         let error = DeliveryJournal::open(&path, contract()).err().unwrap();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("delivery.journal.format_supported"));
         assert_wal_preserved(&before, &sidecars(&database));
     }
 
@@ -1075,7 +1075,7 @@ mod quarantine_tests {
         let error = io_failure_at(locate_error!(integrity()), &cause, &failed_file);
         let detail = culprit_model::error::local_operation_error_detail(&error).unwrap();
         assert!(detail.contains("private-delivery-path-canary"));
-        let line = error.diagnostic().unwrap().locator().unwrap().to_owned();
+        let line = error.diagnostic().unwrap().locator_in_test().unwrap().to_owned();
         assert!(line.contains(':'));
         let entry = journal.load::<FixtureDomain>(id).await.unwrap();
         let reported =
@@ -1129,7 +1129,7 @@ mod quarantine_tests {
             ) -> Result<()> {
                 assert_eq!(entries.len(), 128);
                 assert!(entries[0].quarantine_rule.is_none());
-                assert_eq!(entries[127].quarantine_rule.as_ref().unwrap().as_str(), "forged.rule_126");
+                assert_eq!(entries[127].quarantine_rule.as_ref().unwrap().to_string(), "forged.rule_126");
                 assert_eq!(backlog.quarantined, 134);
                 assert_eq!(backlog.quarantine_rules.unknown, 1);
                 assert_eq!(backlog.quarantine_rules.by_rule.len(), 128);

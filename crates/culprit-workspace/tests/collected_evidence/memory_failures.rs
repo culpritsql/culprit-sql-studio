@@ -350,7 +350,7 @@ fn a_settings_header_cannot_drop_the_original_memory_failure_rows() {
             refusal.detail,
             Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
         );
-        assert_eq!(refusal.diagnostic().unwrap().locator(), Some("telemetry.fixture.stream_matches_capture"));
+        assert_eq!(refusal.diagnostic().unwrap().locator_in_test(), Some("telemetry.fixture.stream_matches_capture"));
     }
 }
 

@@ -799,7 +799,7 @@ impl CollectorHealth {
                 .map_err(|_| locate_error!(metric_error()))?;
         }
         if let Some(input) = &state.stale_input {
-            let moved = input.moved.as_ref().map_or("unknown", |rule| rule.as_str());
+            let moved = input.moved.as_ref().map_or_else(|| "unknown".to_owned(), ToString::to_string);
             writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")
                 .map_err(|_| locate_error!(metric_error()))?;
             write_oldest(&mut body, "diagnosis", "pending", input.collected_until_ms)?;
@@ -917,7 +917,7 @@ impl State {
         if let Some(diagnostic) = diagnostic {
             let labels = FailureLabels {
                 operation,
-                locator: diagnostic.locator().unwrap_or_default().into(),
+                locator: diagnostic.locator().map(|place| place.to_string()).unwrap_or_default(),
                 class: diagnostic.class.map_or("", |class| class.label()),
                 storage_code: diagnostic.class.and_then(FailureClass::storage_code),
             };
@@ -961,8 +961,8 @@ fn write_quarantines(body: &mut impl std::io::Write, owner: &str, counts: &Quara
     for (rule, count) in counts
         .by_rule
         .iter()
-        .map(|(rule, count)| (rule.as_str(), *count))
-        .chain([("unknown", counts.unknown), ("overflow", counts.overflow)])
+        .map(|(rule, count)| (rule.to_string(), *count))
+        .chain([("unknown".into(), counts.unknown), ("overflow".into(), counts.overflow)])
     {
         writeln!(body, "culprit_collector_quarantined_current{{owner=\"{owner}\",rule=\"{rule}\"}} {count}")
             .map_err(|_| locate_error!(metric_error()))?;

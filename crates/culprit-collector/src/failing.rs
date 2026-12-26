@@ -103,7 +103,7 @@ fn is_ahead(until_ms: i64, now_ms: i64) -> bool {
 /// The place in the code that reported the error, which never names any data. Without one, only the kind of the error.
 pub fn rule_of(error: &Error) -> String {
     let place = error.diagnostic().and_then(|diagnostic| diagnostic.locator());
-    place.map_or_else(|| format!("{:?}", error.code), str::to_owned)
+    place.map_or_else(|| format!("{:?}", error.code), |place| place.to_string())
 }
 
 /// The last failures of one stage since something went well.

@@ -413,7 +413,7 @@ fn a_question_that_a_capture_did_not_ask_is_refused_and_the_refusal_names_its_ow
     let mut places = std::collections::BTreeSet::new();
     for refusal in &refusals {
         assert_eq!(refusal.code, reason);
-        places.insert(refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()).unwrap());
+        places.insert(refusal.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()).unwrap());
     }
     assert_eq!(places.len(), refusals.len());
     // The counters are refused by the scope that they were read in, which names no place.

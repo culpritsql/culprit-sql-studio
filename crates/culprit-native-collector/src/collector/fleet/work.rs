@@ -542,7 +542,7 @@ mod tests {
         .unwrap();
         assert_eq!(failure.event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
         let diagnostic = failure.event.diagnostic.as_ref().unwrap();
-        assert_eq!(diagnostic.locator(), Some("capture.test.shutdown_unconfirmed"));
+        assert_eq!(diagnostic.locator_in_test(), Some("capture.test.shutdown_unconfirmed"));
         let health = crate::collector::health::tests::health();
         health.collection(&failure.event).unwrap();
         let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();

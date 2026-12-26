@@ -521,7 +521,7 @@ async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyze
                     .find(|entry| entry.capture == manifest.capture)
                     .unwrap();
                 assert_eq!(
-                    entry.quarantine_rule.as_ref().map(|rule| rule.as_str()),
+                    entry.quarantine_rule.map(|rule| rule.to_string()).as_deref(),
                     Some("telemetry.export.owner_matches_capture")
                 );
             }

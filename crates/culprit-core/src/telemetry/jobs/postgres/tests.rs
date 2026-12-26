@@ -386,7 +386,7 @@ fn scoped_response_requires_the_selected_dataset_and_inclusive_row_budget() {
         refused.validate().unwrap();
         let error = source.matches_request(&refused).unwrap_err();
         assert_eq!(
-            error.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+            error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()),
             Some("telemetry.request.scoped_snapshot_matches")
         );
     }

@@ -24,7 +24,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     let mut references = ObservationReferences::default();
     let mut seen = BTreeSet::new();
     let mut check = |error: culprit_model::Error, expected| {
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     };
@@ -173,7 +173,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
 }
 
 fn assert_rule(error: culprit_model::Error, expected: &str) {
-    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some(expected));
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()), Some(expected));
 }
 
 #[test]

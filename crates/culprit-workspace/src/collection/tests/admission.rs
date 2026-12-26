@@ -543,7 +543,7 @@ async fn a_read_that_waits_too_long_for_an_earlier_one_says_so_and_opens_nothing
     let late = connections.observed_provider_admitted("pilot", &admission, &budget, workspace.roster()).await;
     let error = late.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("source.admission.deadline"), "it names the step");
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("source.admission.deadline"), "it names the step");
     assert_no_source(&state);
 }
 
@@ -561,7 +561,7 @@ async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_
     tokio::time::advance(culprit_native_collector::collector::capture::SOURCE_ADMISSION_START_WINDOW).await;
     let error = provider.await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("source.open.deadline"), "it names the step");
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("source.open.deadline"), "it names the step");
     assert_eq!(state.authentication.load(Ordering::SeqCst), 1);
     assert_eq!(state.authenticated.load(Ordering::SeqCst), 0);
     assert!(!state.active_authentication.load(Ordering::SeqCst));
@@ -635,7 +635,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
     assert_eq!((late.source_work, late.attempt), (SourceWorkState::NotStarted, None));
     let error = late.result.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::AdmissionExpired);
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("capture.open.deadline"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("capture.open.deadline"));
     assert_eq!(state.authenticated.load(Ordering::SeqCst), 0);
     assert!(!state.active_authentication.load(Ordering::SeqCst));
     assert_no_source(&state);

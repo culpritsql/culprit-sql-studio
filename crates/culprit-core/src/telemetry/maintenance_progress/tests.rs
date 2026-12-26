@@ -503,8 +503,11 @@ fn maintenance_progress_requires_database_scope_on_the_snapshot_export_and_reope
     let wrong = crate::telemetry::TelemetryRecord::Operational(input.observations.remove(0));
     let export = wrong.clone().into_export(&source, profile).err().unwrap();
     let reopened = wrong.validate_retained_native_row(&source).unwrap_err();
-    assert_eq!(export.diagnostic().unwrap().locator(), Some("telemetry.export.maintenance_progress_matches_source"));
-    assert_eq!(reopened.diagnostic().unwrap().locator(), export.diagnostic().unwrap().locator());
+    assert_eq!(
+        export.diagnostic().unwrap().locator_in_test(),
+        Some("telemetry.export.maintenance_progress_matches_source")
+    );
+    assert_eq!(reopened.diagnostic().unwrap().locator_in_test(), export.diagnostic().unwrap().locator_in_test());
 }
 
 #[test]

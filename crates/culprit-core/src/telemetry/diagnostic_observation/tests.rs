@@ -1244,7 +1244,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
             .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     }

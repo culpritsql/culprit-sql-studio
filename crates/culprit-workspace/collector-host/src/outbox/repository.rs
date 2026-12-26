@@ -697,7 +697,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 bytes_to_sql(bytes)?,
                 capture.identity.observation_id,
                 terminal_manifest_sha,
-                rule.map(NamedRule::as_str),
+                rule.map(NamedRule::to_string),
                 (state == OutboxCaptureState::Quarantined).then(|| culprit_collector::clock::now().to_rfc3339())
             ],
         )
@@ -1397,7 +1397,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             forget(&capture_tx, capture)?;
             tx.execute(
                 "INSERT INTO discarded_quarantines VALUES(?1,?2,?3)",
-                params![id, capture.quarantine_rule.as_ref().map(NamedRule::as_str), capture.quarantined_at],
+                params![id, capture.quarantine_rule.as_ref().map(NamedRule::to_string), capture.quarantined_at],
             )
             .map_err(failed_here!())?;
             tx.execute("DELETE FROM range_heads WHERE observation_id=?1", [id]).map_err(failed_here!())?;

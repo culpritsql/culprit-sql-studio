@@ -216,7 +216,7 @@ async fn the_archive_takes_an_incident_of_counters_that_goes_on_and_ends_after_a
 
 fn assert_rule(refused: Result<DiagnosticEpisode>, rule: &str) {
     let error = refused.expect_err("the capture of another server");
-    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some(rule));
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()), Some(rule));
 }
 
 #[tokio::test]

@@ -323,7 +323,7 @@ fn assert_foreign_facts_are_refused(plan: &Plan) {
         assert!(matches!(&error, PlanReadError::Invalid(_)));
         let error = error.into_error();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
-        assert!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()).is_none());
+        assert!(error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()).is_none());
     }
 }
 

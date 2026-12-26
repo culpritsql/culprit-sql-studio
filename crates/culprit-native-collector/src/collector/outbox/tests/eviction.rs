@@ -238,10 +238,10 @@ async fn retire_a_released_baseline(lost: bool) {
     let left = left.iter().map(|entry| (&entry.capture.observation_id, entry.state)).collect::<Vec<_>>();
     assert_eq!(left, [(&first.capture.observation_id, OutboxCaptureState::Quarantined)]);
     let told = delivery.take_quarantined();
-    let told = told.iter().map(|(id, rule)| (id, rule.as_ref().unwrap().as_str())).collect::<Vec<_>>();
+    let told = told.iter().map(|(id, rule)| (id, rule.clone())).collect::<Vec<_>>();
     assert_eq!(
         told,
-        [(&first.capture.observation_id, culprit_collector::quarantine::ONLY_COPY)],
+        [(&first.capture.observation_id, culprit_collector::quarantine::only_copy())],
         "once, although it stays"
     );
 }
@@ -363,7 +363,7 @@ async fn archive_acknowledgement_and_independent_eviction_both_refuse_changed_ca
             delivery.evict(&committed).await.unwrap_err()
         };
         assert_eq!(kind(&error), OutboxProblem::Integrity, "archive acknowledgement={acknowledgement}");
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.record_file.file.matches_descriptor"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.record_file.file.matches_descriptor"));
         assert!(directory.exists());
         assert!(delivery.archive_range(&manifest.capture.observation_id).await.unwrap().is_none());
         let status = outbox.status(50, None).await.unwrap();

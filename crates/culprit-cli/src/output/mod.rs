@@ -62,7 +62,7 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
         _ => None,
     };
     [
-        locator.map(|locator| t!("cli.error.locator", locator = locator)),
+        locator.map(|locator| t!("cli.error.locator", locator = locator.to_string())),
         class.map(|class| t!("cli.error.class", class = class.label())),
         class.and_then(FailureClass::storage_code).map(|code| {
             let number = code.number().to_string();

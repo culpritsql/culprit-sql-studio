@@ -21,4 +21,5 @@ serde.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

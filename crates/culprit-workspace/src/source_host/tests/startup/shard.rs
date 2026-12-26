@@ -702,8 +702,8 @@ impl<Log: Accepted + Default> Shard<Log> {
 
 /// Another writer took the last slot, so this read hasn't started and stays due.
 pub(super) fn found_no_slot(event: &FleetCollectionEvent) -> bool {
-    let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.code_rule());
-    rule.is_some_and(|rule| rule.as_str() == "outbox.room.captures")
+    let rule = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator_in_test());
+    rule == Some("outbox.room.captures")
 }
 
 /// Every sample has to be complete.
@@ -747,7 +747,7 @@ impl ServiceReporter for Samples {
         Ok(())
     }
     fn capture_quarantined(&self, observation: &str, rule: Option<&NamedRule>) -> Result<()> {
-        self.quarantined.lock().unwrap().push((observation.into(), rule.unwrap().as_str().into()));
+        self.quarantined.lock().unwrap().push((observation.into(), rule.unwrap().to_string()));
         Ok(())
     }
     fn outbox_full(&self, error: &Error, _: HeldCaptures) -> Result<()> {

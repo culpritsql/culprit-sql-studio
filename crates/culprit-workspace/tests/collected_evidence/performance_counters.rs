@@ -280,7 +280,7 @@ async fn authenticated_counter_sets_with_contradictory_native_semantics_are_refu
             .err()
             .expect("counter and envelope scope must agree before publication");
             assert_eq!(
-                error.diagnostic().unwrap().locator(),
+                error.diagnostic().unwrap().locator_in_test(),
                 Some("telemetry.export.unscoped_operational_row_matches")
             );
 

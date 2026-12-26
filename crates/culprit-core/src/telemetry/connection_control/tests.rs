@@ -205,7 +205,7 @@ fn configured_control_cannot_be_rebound_to_database_native_rows_or_other_subject
     wrong_attempt.revision.as_mut().unwrap().sequence = "3".into();
     request.selection = CollectionSelection::CollectorConnection { attempt: wrong_attempt };
     let error = source.matches_request(&request).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.connection_attempt_matches"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.request.connection_attempt_matches"));
     request.selection = CollectionSelection::plain_activity();
     assert!(request.validate().is_err());
     request.selection = CollectionSelection::CollectorConnection { attempt: row.original.capture.clone() };

@@ -1023,7 +1023,7 @@ fn a_refused_record_tells_a_second_identity_from_a_malformed_one_and_from_a_wron
         files.describe(description()).unwrap();
         let stop = pages.iter().find_map(|page| files.write_page(0, page).unwrap()).expect("a refused record");
         assert_eq!(stop.reason, CollectionStop::InvalidPage);
-        stop.diagnostic().unwrap().locator().unwrap().to_owned()
+        stop.diagnostic().unwrap().locator_in_test().unwrap().to_owned()
     };
     let mut malformed = measurement(1);
     let TelemetryRecord::QueryRuntime(row) = &mut malformed else { unreachable!() };

@@ -296,7 +296,7 @@ async fn a_busy_native_permit_cannot_admit_factory_or_observe_after_start_expiry
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
     let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
-    assert_eq!(diagnostic.unwrap().locator(), Some("capture.admission.deadline"), "it names the step");
+    assert_eq!(diagnostic.unwrap().locator_in_test(), Some("capture.admission.deadline"), "it names the step");
     assert_eq!(probe.open_calls.load(Ordering::SeqCst), 0);
     assert_no_native(&probe);
     drop(prior);
@@ -317,7 +317,7 @@ async fn slow_authentication_is_canceled_at_the_original_start_deadline_without_
     tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
     let CaptureResult { manifest, diagnostic } = capture.await.unwrap().unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::AdmissionExpired));
-    assert_eq!(diagnostic.unwrap().locator(), Some("capture.open.deadline"), "it names the step");
+    assert_eq!(diagnostic.unwrap().locator_in_test(), Some("capture.open.deadline"), "it names the step");
     tokio::time::advance(Duration::from_secs(30)).await;
     assert_eq!(probe.open_calls.load(Ordering::SeqCst), 1);
     assert_eq!(probe.created_sources.load(Ordering::SeqCst), 0);
@@ -427,7 +427,7 @@ async fn unconfirmed_close_fences_following_native_work_after_the_bounded_shutdo
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     // What ended the read stays on record, not only that nobody confirmed the stop.
     let diagnostic = diagnostic.unwrap();
-    assert_eq!(diagnostic.locator(), Some("capture.observe.cancelled"));
+    assert_eq!(diagnostic.locator_in_test(), Some("capture.observe.cancelled"));
     let stopped = StoppedRead { stop_confirmed: false, ..stopped_at_a_page() };
     assert_eq!((&diagnostic.stopped_read, &manifest.stopped_read), (&Some(stopped.clone()), &Some(stopped)));
     assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);

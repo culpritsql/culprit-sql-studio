@@ -202,7 +202,7 @@ async fn limits_below_what_open_incidents_hold_are_refused_and_let_go_of_it() {
     let held = outbox.status(1, None).await.unwrap().captures;
     let lower = OutboxLimits { max_captures: held - 1, ..OutboxLimits::default() };
     let refused = outbox.set_limits(&lower).await.unwrap_err();
-    assert_eq!(refused.diagnostic().unwrap().locator(), Some("outbox.limits.finish_the_queue"));
+    assert_eq!(refused.diagnostic().unwrap().locator_in_test(), Some("outbox.limits.finish_the_queue"));
     drop(outbox);
     let files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
     let mut fixture = Fixture { root, files, store, owner, contract, head }.restarted().await;

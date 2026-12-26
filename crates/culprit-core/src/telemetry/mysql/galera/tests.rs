@@ -202,7 +202,10 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
         if change == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();
             let native = specimen.clone().into_export(&source, owner.spec()).expect_err(change);
-            assert_eq!(native.diagnostic().unwrap().locator(), Some("telemetry.export.scoped_operational_row_matches"));
+            assert_eq!(
+                native.diagnostic().unwrap().locator_in_test(),
+                Some("telemetry.export.scoped_operational_row_matches")
+            );
         }
         let error = ExportedRecord::new_in(
             &source,
@@ -212,7 +215,7 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
         )
         .expect_err(change);
         if change == "engine" {
-            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+            assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
         }
     }
 }

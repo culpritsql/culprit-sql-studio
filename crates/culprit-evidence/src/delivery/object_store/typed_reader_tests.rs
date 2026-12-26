@@ -125,11 +125,11 @@ async fn typed_recovery_authenticates_the_manifest_bytes_before_decoding() {
 
     let invalid_json = b"{".to_vec();
     let error = reader(&index, invalid_json.clone()).manifest(&index).await.unwrap_err();
-    assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("evidence.committed_manifest.digest"));
+    assert_eq!(error.diagnostic().and_then(|d| d.locator_in_test()), Some("evidence.committed_manifest.digest"));
 
     index.manifest_digest = digest(&invalid_json);
     let error = reader(&index, invalid_json).manifest(&index).await.unwrap_err();
-    assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("evidence.committed_manifest.header_json"));
+    assert_eq!(error.diagnostic().and_then(|d| d.locator_in_test()), Some("evidence.committed_manifest.header_json"));
     let mut contract = serde_json::to_value(&range.contract).unwrap();
     contract["export_format"] = serde_json::json!(92);
     let header = serde_json::to_vec(&serde_json::json!({ "contract": contract })).unwrap();

@@ -236,13 +236,13 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
         if refused_by.is_some() {
             let owner = roster.require(&source.target.engine()).unwrap();
             let native = row.clone().into_export(&source, owner.spec()).expect_err(invalid);
-            assert_eq!(native.diagnostic().unwrap().locator(), refused_by, "{invalid}");
+            assert_eq!(native.diagnostic().unwrap().locator_in_test(), refused_by, "{invalid}");
         }
         let error =
             ExportedRecord::new_in(&source, &capture, row.clone(), crate::test_support::engine(&roster, &owner_id))
                 .expect_err(invalid);
         if invalid == "engine" {
-            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+            assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
         }
     }
 }

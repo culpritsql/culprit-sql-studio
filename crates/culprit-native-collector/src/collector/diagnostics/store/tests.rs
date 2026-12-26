@@ -667,7 +667,7 @@ fn moved_history_asks_for_a_fresh_read_while_changed_evidence_still_stops() {
             error.detail,
             Some(culprit_model::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Conflict))
         );
-        error.diagnostic().unwrap().code_rule().unwrap().as_str().to_owned()
+        error.diagnostic().unwrap().locator_in_test().unwrap().to_owned()
     };
     let input = files.diagnostic_input(&capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let update = start(&input);

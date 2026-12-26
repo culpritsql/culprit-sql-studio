@@ -11,7 +11,7 @@ doctest = false
 
 [features]
 default = []
-test-support = []
+test-support = ["culprit-model/test-support"]
 
 [dependencies]
 culprit-model.workspace = true

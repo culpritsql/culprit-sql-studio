@@ -173,7 +173,7 @@ mod job_execution_tests {
             }
             *at = value;
             let error = read(&row).unwrap_err();
-            (error.message.clone(), error.diagnostic().unwrap().locator().map(str::to_owned))
+            (error.message.clone(), error.diagnostic().unwrap().locator_in_test().map(str::to_owned))
         };
         let in_shared = damaged("record.at", json!([]));
         assert_eq!(in_shared.1.as_deref(), Some("evidence.export.row_json"));

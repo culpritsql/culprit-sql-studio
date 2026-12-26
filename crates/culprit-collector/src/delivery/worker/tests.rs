@@ -459,7 +459,7 @@ async fn a_range_that_cannot_be_read_takes_one_step_and_one_that_cannot_be_saved
     for (range, (_, rule)) in damaged.iter().zip(damages) {
         let entry = machine.analytical.status(&range.range_id).await.unwrap();
         assert_eq!((entry.phase, entry.problem), (DeliveryPhase::Quarantined, Some(DeliveryProblem::Integrity)));
-        assert_eq!((entry.quarantine_rule.as_ref().map(|rule| rule.as_str()), steps(range)), (Some(rule), 1));
+        assert_eq!((entry.quarantine_rule.unwrap().to_string().as_str(), steps(range)), (rule, 1));
     }
     assert!((30..=40).contains(&steps(unsaved)), "{} steps with 5 seconds between them", steps(unsaved));
     assert!(healthy.iter().all(|range| steps(range) == 0 && warehouse.sent(&range.range_id).len() == 1));
@@ -471,8 +471,8 @@ async fn a_range_that_cannot_be_read_takes_one_step_and_one_that_cannot_be_saved
 /// The rule of each failure and of each quarantine that is reported.
 fn rule_of(result: &Result<DeliveryEntry>) -> Option<String> {
     match result {
-        Ok(entry) => entry.quarantine_rule.as_ref().map(|rule| rule.as_str().into()),
-        Err(error) => error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned),
+        Ok(entry) => entry.quarantine_rule.as_ref().map(ToString::to_string),
+        Err(error) => error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()).map(str::to_owned),
     }
 }
 /// Archives until nothing waits any more, and returns the rules that were reported.
@@ -562,7 +562,7 @@ async fn a_capture_that_cannot_be_archived_is_quarantined_and_the_next_one_goes_
     let quarantined = outbox.quarantined.lock().unwrap();
     let expected = [(id(0), digest), (id(1), files), (id(2), files), (id(3), state)];
     for (observation, rule) in &expected {
-        assert_eq!(quarantined[observation].as_ref().map(|rule| rule.as_str()), Some(*rule));
+        assert_eq!(quarantined[observation].as_ref().unwrap().to_string(), *rule);
     }
     assert_eq!(quarantined.len(), expected.len());
     assert_eq!(store.commits(), 2, "the last capture, and the one that was damaged after its commit");
@@ -603,7 +603,7 @@ async fn a_capture_that_always_fails_costs_only_itself_over_two_restarts() {
         machine = machine.restarted(root.path());
     }
     let quarantined = outbox.quarantined.lock().unwrap();
-    assert_eq!(quarantined[strange].as_ref().map(|rule| rule.as_str()), Some("delivery.test.unplanned"));
+    assert_eq!(quarantined[strange].as_ref().unwrap().to_string(), "delivery.test.unplanned");
     assert!(quarantined.len() == 1 && outbox.is_empty());
 }
 
@@ -630,7 +630,7 @@ async fn a_range_that_always_fails_costs_only_itself_over_two_restarts() {
     }
     let entry = machine.analytical.status(strange).await.unwrap();
     assert_eq!(entry.phase, DeliveryPhase::Quarantined);
-    assert_eq!(entry.quarantine_rule.as_ref().map(|rule| rule.as_str()), Some("delivery.test.unplanned"));
+    assert_eq!(entry.quarantine_rule.unwrap().to_string(), "delivery.test.unplanned");
     let failing = machine.analytical.health_reader().failing();
     assert!(failing.given_up(Stage::Delivery, strange).is_some() && failing.given_up_in_all(Stage::Delivery) == 1);
 }

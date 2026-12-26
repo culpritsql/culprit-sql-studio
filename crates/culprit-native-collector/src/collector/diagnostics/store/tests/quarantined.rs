@@ -62,7 +62,7 @@ async fn a_damaged_capture_loses_only_its_own_diagnosis_and_is_named_once() {
 
         let id = samples[2].clone();
         let rule = outbox.files.run(|| move |files| Ok(files.journal.capture(&id)?.quarantine_rule)).await.unwrap();
-        let refusal = DiagnosisRefusal::Quarantined { rule: Some(rule.as_ref().unwrap().as_str().into()) };
+        let refusal = DiagnosisRefusal::Quarantined { rule: Some(rule.as_ref().unwrap().to_string()) };
         let delivery = outbox.delivery();
         assert_eq!(delivery.newest_refusals(), BTreeMap::from([(("fixture".to_owned(), refusal), 1)]));
         let told = if is_known { vec![] } else { vec![(samples[2].clone(), rule)] };

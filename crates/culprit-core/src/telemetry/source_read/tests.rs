@@ -488,7 +488,7 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
         (ordinary, "telemetry.request.snapshot_read_shape"),
     ] {
         let error = description.matches_request(&request).unwrap_err();
-        let actual = error.diagnostic().unwrap().locator().unwrap();
+        let actual = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(actual, rule);
         assert!(seen.insert(actual.to_owned()), "{actual}");
     }

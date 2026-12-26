@@ -12,7 +12,7 @@ use culprit_collector_host::outbox::room::{Entrant, Kept, QueueRoom, Space};
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
-    error::{NamedRule, RuleLocator},
+    error::RuleLocator,
     error_detail::{CollectionStop, DeliveryProblem},
 };
 use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
@@ -168,15 +168,16 @@ impl CaptureStore {
 
     /// What is wrong with this answer, if nobody can use it. One in quarantine whose diagnosis was made before was used.
     pub(super) fn unusable_answer(&self, id: &str) -> Result<Option<UnusableAnswer>> {
-        let broken = |rule: &str| locate_error!(integrity()).with_locator(RuleLocator::reported(rule));
+        let broken = |rule: RuleLocator| locate_error!(integrity()).with_locator(rule);
         if let Some(rule) = self.journal.with_conn(|conn| stored::broken_rule(conn, id))? {
-            return Ok(Some(UnusableAnswer::Misfit(broken(&rule))));
+            return Ok(Some(UnusableAnswer::Misfit(broken(RuleLocator::reported(&rule)))));
         }
         if !self.is_quarantined(id)? || self.journal.with_conn(|conn| stored::acknowledgement(conn, id))?.is_some() {
             return Ok(None);
         }
         let rule = self.journal.capture(id)?.quarantine_rule;
-        Ok(Some(UnusableAnswer::Damaged(broken(rule.as_ref().map_or("", NamedRule::as_str)))))
+        let rule = rule.as_ref().map_or_else(|| RuleLocator::reported(""), RuleLocator::from);
+        Ok(Some(UnusableAnswer::Damaged(broken(rule))))
     }
 
     /// Whose input this is and why its capture is in quarantine, if it is.
@@ -184,7 +185,7 @@ impl CaptureStore {
         if !self.is_quarantined(id)? {
             return Ok(None);
         }
-        let rule = self.journal.capture(id)?.quarantine_rule.map(|rule| rule.as_str().to_owned());
+        let rule = self.journal.capture(id)?.quarantine_rule.map(|rule| rule.to_string());
         let input = self
             .journal
             .with_conn(|conn| stored::contents(conn, id))?

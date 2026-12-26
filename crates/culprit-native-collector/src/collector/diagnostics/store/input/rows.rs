@@ -193,8 +193,8 @@ mod tests {
             let missing = Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture));
             assert_eq!(read.unwrap_err().detail, missing);
             assert_eq!(losses.quarantined.len(), told, "whoever finds it says so once");
-            let rules = losses.quarantined.iter().map(|(capture, rule)| (capture, rule.as_ref().unwrap().as_str()));
-            assert!(rules.into_iter().all(|found| found == (&id, "outbox.diagnostic_rows.source_present")));
+            let rules = losses.quarantined.iter().map(|(capture, rule)| (capture, rule.as_ref().unwrap().to_string()));
+            assert!(rules.into_iter().all(|found| found == (&id, "outbox.diagnostic_rows.source_present".to_owned())));
         }
         let status = outbox.status(1, None).await.unwrap();
         assert_eq!(status.entries[0].capture.observation_id, id);

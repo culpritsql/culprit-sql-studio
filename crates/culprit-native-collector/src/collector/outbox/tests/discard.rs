@@ -178,7 +178,7 @@ async fn a_quarantined_capture_leaves_with_its_unfinished_analysis_but_not_while
     let files = fs::read_dir(&directory).unwrap().count();
 
     let refused = outbox.discard_quarantined(&id).await.unwrap_err();
-    assert_eq!(refused.diagnostic().unwrap().locator(), Some("outbox.discard.still_referenced"));
+    assert_eq!(refused.diagnostic().unwrap().locator_in_test(), Some("outbox.discard.still_referenced"));
     assert_eq!(fs::read_dir(&directory).unwrap().count(), files, "nothing is deleted before the journal agrees");
     drop(outbox);
     let mut outbox = Outbox::open(test_capture_admission(), &path).unwrap();

@@ -137,7 +137,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
             };
             let phase = match result {
                 Err(error) => {
-                    assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.operation.deadline"));
+                    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("delivery.operation.deadline"));
                     assert_eq!(problem(error), DeliveryProblem::Transport);
                     timeouts += 1;
                     let saved = journal.load::<NativeRange>(&id).await.unwrap().state;

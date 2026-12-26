@@ -175,7 +175,7 @@ async fn a_question_makes_room_like_a_diagnosis_and_never_ends_the_run() {
             assert!(gone >= older.len() / 5 && gone <= older.len() / 3, "{gone} of {}", older.len());
         } else {
             let Err(Rejected::Rule(refused)) = changed else { panic!("{changed:?}") };
-            assert_eq!(refused.diagnostic().unwrap().locator(), Some("diagnostic.commit.size"));
+            assert_eq!(refused.diagnostic().unwrap().locator_in_test(), Some("diagnostic.commit.size"));
             assert_eq!(after, before);
         }
     }

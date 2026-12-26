@@ -109,7 +109,7 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
         (bad_interval.matches_request(&different_window), "telemetry.request.query_history_valid"),
     ] {
         let error = result.unwrap_err();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     }
@@ -162,7 +162,7 @@ fn plain_activity_reports_earliest_refusal_and_admits_a_poll_that_says_it_was_cu
         (describe(overflow.clone()), "telemetry.request.activity_native_row_limit"),
     ] {
         let error = source.matches_request(&request).unwrap_err();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     }
@@ -176,7 +176,7 @@ fn plain_activity_reports_earliest_refusal_and_admits_a_poll_that_says_it_was_cu
         assert!(cut_off(Some(CollectionStop::RowLimit)).is_ok(), "{native_rows}");
         for other in [None, Some(CollectionStop::TimedOut)] {
             let error = cut_off(other).unwrap_err();
-            let rule = error.diagnostic().unwrap().locator();
+            let rule = error.diagnostic().unwrap().locator_in_test();
             assert_eq!(rule, Some("telemetry.request.activity_native_row_limit"), "{native_rows}");
         }
     }
@@ -231,7 +231,7 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
         "telemetry.request.diagnostics_row_limit",
     ] {
         let error = source.matches_request(&requested).unwrap_err();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, name);
         assert!(seen.insert(rule.to_owned()), "{rule}");
         let CollectionSelection::Diagnostics { parent, controller_version, step_id } = &mut requested.selection else {
@@ -253,7 +253,7 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
         unreachable!()
     };
     let error = invalid.matches_step(parent, *controller_version, step_id, &requested.budget).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.diagnostics_description_valid"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.request.diagnostics_description_valid"));
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
         ),
     ] {
         let error = result.unwrap_err();
-        let rule = error.diagnostic().unwrap().locator().unwrap();
+        let rule = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");
     }
@@ -341,7 +341,7 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
 
 fn assert_rule(result: Result<()>, expected: &str) {
     let error = result.unwrap_err();
-    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some(expected));
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()), Some(expected));
 }
 
 #[test]

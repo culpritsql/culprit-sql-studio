@@ -1,5 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt};
 use ts_rs::TS;
 
 /// A stable quarantine rule obtained from a code-owned locator or validated on read.
@@ -8,11 +8,13 @@ use ts_rs::TS;
 #[ts(export, type = "string")]
 pub struct NamedRule(Cow<'static, str>);
 
-impl NamedRule {
-    pub fn as_str(&self) -> &str {
-        &self.0
+impl fmt::Display for NamedRule {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
     }
+}
 
+impl NamedRule {
     /// Treat malformed journal data as an absent rule.
     pub fn read<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Self>, D::Error> {
         #[derive(Deserialize)]
@@ -35,7 +37,7 @@ impl<'de> Deserialize<'de> for NamedRule {
         impl serde::de::Visitor<'_> for SavedName {
             type Value = NamedRule;
 
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str("a named rule")
             }
 
@@ -98,9 +100,27 @@ impl RuleLocator {
     }
 }
 
+/// An error that names the rule of an earlier one, which was saved without the rest of it.
+impl From<&NamedRule> for RuleLocator {
+    fn from(rule: &NamedRule) -> Self {
+        Self::reported(&rule.0)
+    }
+}
+
 impl Serialize for RuleLocator {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
+    }
+}
+
+/// The name of the place that reported an error. It can only be shown and saved. What an error means is its type.
+#[derive(Clone, Copy, Serialize)]
+#[serde(transparent)]
+pub struct ErrorPlace<'a>(pub(super) &'a RuleLocator);
+
+impl fmt::Display for ErrorPlace<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.0.as_str())
     }
 }
 
@@ -196,16 +216,16 @@ mod tests {
     fn only_a_named_code_locator_yields_a_quarantine_rule() {
         let code = locate_error!(Error::internal("fixture"), "collector.test.named_rule");
         let named = code.diagnostic().unwrap().code_rule().unwrap();
-        assert_eq!(named.as_str(), "collector.test.named_rule");
+        assert_eq!(named.to_string(), "collector.test.named_rule");
         let line = locate_error!(Error::internal("fixture"));
         assert!(line.diagnostic().unwrap().code_rule().is_none());
-        let reported: ErrorDiagnostic = serde_json::from_value(json!({"locator": named.as_str()})).unwrap();
-        assert_eq!(reported.locator(), Some(named.as_str()));
+        let reported: ErrorDiagnostic = serde_json::from_value(json!({"locator": named})).unwrap();
+        assert_eq!(reported.locator_in_test(), Some("collector.test.named_rule"));
         assert!(reported.code_rule().is_none());
-        let saved = Error::internal("fixture").with_locator(RuleLocator::reported(named.as_str()));
-        assert_eq!(saved.diagnostic().unwrap().locator(), Some(named.as_str()));
+        let saved = Error::internal("fixture").with_locator(RuleLocator::from(&named));
+        assert_eq!(saved.diagnostic().unwrap().locator_in_test(), Some("collector.test.named_rule"));
         assert!(saved.diagnostic().unwrap().code_rule().is_none());
         let broken = Error::internal("fixture").with_locator(RuleLocator::reported("SELECT 1"));
-        assert_eq!(broken.diagnostic().unwrap().locator(), Some("unknown"));
+        assert_eq!(broken.diagnostic().unwrap().locator_in_test(), Some("unknown"));
     }
 }

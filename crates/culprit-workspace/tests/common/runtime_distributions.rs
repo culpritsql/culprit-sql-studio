@@ -181,7 +181,7 @@ mod tests {
                     Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
                 );
                 assert_eq!(
-                    refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+                    refusal.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()),
                     Some("telemetry.export.owner_matches_capture"),
                 );
             }

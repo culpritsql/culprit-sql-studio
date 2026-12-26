@@ -328,7 +328,7 @@ async fn a_start_takes_the_configured_limits_unless_the_queue_holds_more() {
     let reporter = EnrollmentReporter::default();
     let error =
         runtime.run(&config, SourceMode::DeliveryOnly, &reporter.cancellation, None, &reporter).await.unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.limits.hold_the_queue"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("outbox.limits.hold_the_queue"));
     assert!(error.message.contains("Captures: 2,"), "{}", error.message);
     assert_eq!(local.recovery.root().await.unwrap().1, etag, "the archive has no new owner");
     assert_eq!(saved().await, 2);

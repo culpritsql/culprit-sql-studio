@@ -879,7 +879,7 @@ async fn mismatched_native_authority_blocks_initial_binding_and_final_verificati
     profiled.read_page(STREAM_A, None).await.unwrap();
     let err = profiled.finish().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&err), CollectionStop::SourceChanged);
-    assert_eq!(err.diagnostic().unwrap().locator(), Some("capture.context.approved"));
+    assert_eq!(err.diagnostic().unwrap().locator_in_test(), Some("capture.context.approved"));
     assert!(guard.checked_binding().is_err());
     assert_eq!(profiled.close().await, SourceShutdown::Quiescent);
 }
@@ -911,7 +911,7 @@ async fn a_reader_that_binds_its_own_approval_must_describe_the_context_it_bound
         let described = profiled.describe().await;
         if let Some(rule) = refused {
             let error = described.unwrap_err();
-            assert_eq!(error.diagnostic().unwrap().locator(), Some(rule));
+            assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some(rule));
             assert!(profiled.read_page(STREAM_A, None).await.is_err());
         } else {
             assert_eq!(described.unwrap().execution.database_writable, role, "the description stays as it was");

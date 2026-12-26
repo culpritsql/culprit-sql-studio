@@ -511,7 +511,7 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
         panic!("expected a permission failure with a storage code");
     };
     assert_eq!((code.namespace(), code.number()), ("sqlite", rusqlite::ffi::SQLITE_READONLY));
-    assert!(diagnostic.locator().unwrap().starts_with("culprit_collector_host::outbox::repository:"));
+    assert!(diagnostic.locator_in_test().unwrap().starts_with("culprit_collector_host::outbox::repository:"));
     let local = local_operation_error_detail(&error).unwrap();
     assert!(local.contains(&native_text));
     assert!(!local.contains("private-path-canary"));
@@ -1059,7 +1059,7 @@ async fn recovery_reports_the_rule_that_it_committed_and_inspect_preserves_it() 
     assert_eq!(report.quarantined, 1);
     let detail = &report.quarantine_details[0];
     assert_eq!(detail.observation_id, manifest.capture.observation_id);
-    assert_eq!(detail.rule.as_ref().unwrap().as_str(), "outbox.record_file.size_matches");
+    assert_eq!(detail.rule.as_ref().unwrap().to_string(), "outbox.record_file.size_matches");
     assert_eq!(report.quarantine_rules.by_rule.get(detail.rule.as_ref().unwrap()), Some(&1));
     drop(outbox);
     let status = Outbox::inspect(&path, 1, None).await.unwrap();
@@ -1084,7 +1084,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
             assert_eq!(omitted, 0);
             assert_eq!(rules.by_rule.values().copied().collect::<Vec<_>>(), [2]);
             for entry in entries {
-                assert_eq!(entry.rule.as_ref().unwrap().as_str(), "outbox.record_file.size_matches");
+                assert_eq!(entry.rule.as_ref().unwrap().to_string(), "outbox.record_file.size_matches");
                 ids.push(entry.observation_id.clone());
             }
             Ok(())

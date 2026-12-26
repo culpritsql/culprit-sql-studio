@@ -1152,10 +1152,10 @@ fn wire_locators_are_validated_and_failure_metrics_have_a_cardinality_cap() {
         serde_json::Value::Null,
     ] {
         let event = record(bad);
-        assert_eq!(event.diagnostic.unwrap().locator(), Some("unknown"));
+        assert_eq!(event.diagnostic.unwrap().locator_in_test(), Some("unknown"));
     }
     let valid = record(serde_json::json!("core::fleet:42"));
-    assert_eq!(valid.diagnostic.unwrap().locator(), Some("core::fleet:42"));
+    assert_eq!(valid.diagnostic.unwrap().locator_in_test(), Some("core::fleet:42"));
 
     record(serde_json::json!("fixture.last"));
     record(serde_json::json!("fixture.excess1"));

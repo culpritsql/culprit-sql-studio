@@ -7,9 +7,9 @@ mod stopped_read;
 
 use crate::i18n::Message;
 pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure, StorageCode};
-pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
+pub use locator::{ErrorPlace, NamedRule};
 pub use pressure::PressureReading;
 pub use refusal::{ASKED_AGAIN_AFTER, DeclaredRight, SourceRefusal};
 pub use refused_answer::{ExpectedValue, FoundValue, RefusedAnswer};
@@ -91,7 +91,13 @@ impl ErrorDiagnostic {
         self.locator.as_ref().and_then(RuleLocator::code_rule)
     }
 
-    pub fn locator(&self) -> Option<&str> {
+    pub fn locator(&self) -> Option<ErrorPlace<'_>> {
+        self.locator.as_ref().map(ErrorPlace)
+    }
+
+    /// Only a test may ask whether an error comes from one certain place.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn locator_in_test(&self) -> Option<&str> {
         self.locator.as_ref().map(RuleLocator::as_str)
     }
 
@@ -591,12 +597,12 @@ mod tests {
         let invocation_line = line!() + 1;
         let located = crate::locate_error!(original.clone());
         assert_eq!(
-            located.diagnostic().unwrap().locator(),
+            located.diagnostic().unwrap().locator_in_test(),
             Some(format!("{}:{invocation_line}", module_path!()).as_str())
         );
         let named = crate::locate_error!(located, "snapshot.selection.shape")
             .with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None });
-        assert_eq!(named.diagnostic().unwrap().locator(), Some("snapshot.selection.shape"));
+        assert_eq!(named.diagnostic().unwrap().locator_in_test(), Some("snapshot.selection.shape"));
         assert_eq!(CollectionStop::from_error(&named), CollectionStop::InvalidPage);
         assert_eq!(serde_json::to_value(named).unwrap(), serde_json::to_value(original).unwrap());
     }

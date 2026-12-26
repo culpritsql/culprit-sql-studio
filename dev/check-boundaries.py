@@ -3955,6 +3955,8 @@ def verify_family_read_ownership(root, rust):
 
 
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
+# What an error means is its type. Its text is for people. The one exception reads the answer of a cloud's program.
+ERROR_TEXT = re.compile(r"\b(?:error|err|failure|cause|problem)\.message(?:_source\(\))?\s*(?:[!=]=|\.(?:\w+_with|contains)\b)")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
 LOCATOR_ERROR = Path("crates/culprit-model/src/error.rs")
@@ -4281,37 +4283,6 @@ def explicit_error_locators(rel, body, syntax):
             yield literal, left
 
 
-LOCATOR_DECISION = re.compile(
-    r"\bmatch\b[^;{]*\.\s*(?:locator|code_rule)\s*\(\s*\)|"
-    r"\.\s*(?:locator|code_rule|message_source)\s*\(\s*\)[^;{,]*?(?:[!=]=|\.\s*(?:starts_with|ends_with|contains|eq)\b)|"
-    r"\b(?:error|err|failure|cause|problem)\s*\.\s*message\s*\.\s*(?:starts_with|ends_with|contains)\b"
-)
-# The saved rule is all that is left of the reason why a capture was quarantined. The other one reads a cloud's answer.
-RULE_READER = "crates/culprit-collector/src/quarantine.rs"
-FOREIGN_TEXT_READER = "crates/culprit-cloud/src/metrics/azure.rs"
-
-
-def verify_no_decision_by_name(root, rust, names):
-    """What an error means is its type. The name of its place and its text are for people, and both may change."""
-    for path in sorted(rust.modules):
-        rel = path.relative_to(root)
-        body = rust.read(path).code
-        syntax = mask_tokens(body, literals=True)
-        decision = LOCATOR_DECISION.search(syntax)
-        if decision and rel.as_posix() != FOREIGN_TEXT_READER:
-            site = location(rel, body, decision.start(), "")
-            raise RuntimeError(f"decision by the name or the text of an error at {site}; give the error a type")
-        if not names or rel.as_posix() == RULE_READER:
-            continue
-        calls = [(call.start(), after_balanced(syntax, call.end(), TOKEN_GROUP_END[call[1]], call[1]))
-                 for call in LOCATE_ERROR.finditer(syntax)]
-        for literal in RUST_TOKENS.finditer(body):
-            named = literal[0].strip('"') in names
-            if named and not any(start < literal.start() < end for start, end in calls):
-                site = location(rel, body, literal.start(), literal[0])
-                raise RuntimeError(f"name of an error outside locate_error! at {site}; give the error a type")
-
-
 def verify_unique_production_error_locators(root, rust):
     # Load production targets and their external modules. The source walk keeps possible
     # feature branches and masks test-only items without shifting source line numbers.
@@ -4324,16 +4295,17 @@ def verify_unique_production_error_locators(root, rust):
     seen = {}
     for path in sorted(rust.modules):
         body = rust.read(path).code
+        rel, syntax = path.relative_to(root), mask_tokens(body, literals=True)
+        if (told := ERROR_TEXT.search(syntax)) and rel.as_posix() != "crates/culprit-cloud/src/metrics/azure.rs":
+            raise RuntimeError(f"decision by an error's text at {location(rel, body, told.start(), '')}; give it a type")
         if "locate_error" not in body:
             continue
-        rel = path.relative_to(root)
-        for literal, offset in explicit_error_locators(rel, body, mask_tokens(body, literals=True)):
+        for literal, offset in explicit_error_locators(rel, body, syntax):
             name = rust_ascii_string(literal)
             site = location(rel, body, offset, "locate_error!")
             if name in seen:
                 raise RuntimeError(f"duplicate production error locator {name!r} at {site}; first used at {seen[name]}")
             seen[name] = site
-    verify_no_decision_by_name(root, rust, seen)
 
 
 def verify_named_rule_constructor(root):

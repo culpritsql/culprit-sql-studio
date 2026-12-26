@@ -279,7 +279,10 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
         let mut other = original.clone();
         other.observation = SourceObservation::engine_snapshot(snapshot.clone(), scope);
         let error = record.clone().into_export(&other, profile).unwrap_err();
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.scoped_operational_row_matches"));
+        assert_eq!(
+            error.diagnostic().unwrap().locator_in_test(),
+            Some("telemetry.export.scoped_operational_row_matches")
+        );
     }
 }
 #[test]

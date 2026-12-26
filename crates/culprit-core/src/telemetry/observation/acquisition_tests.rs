@@ -398,6 +398,6 @@ fn validation_precedence_request_rejects_invalid_request_and_source_before_snaps
         (&unnamed, &invalid_request, invalid_budget),
     ] {
         let error = source.matches_request(request).unwrap_err();
-        assert_eq!(error.diagnostic().unwrap().locator(), Some(expected));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some(expected));
     }
 }

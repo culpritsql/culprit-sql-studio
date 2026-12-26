@@ -124,14 +124,14 @@ async fn a_wrong_native_pool_result_cannot_pin_or_advance_the_expected_subject()
     let (inventory, event) = test_support::rejected_pool_capture().await;
     assert_eq!(event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     let diagnostic = event.diagnostic.as_ref().unwrap();
-    let rule = diagnostic.code_rule().expect("a stable source refusal rule");
-    assert_eq!(rule.as_str(), "telemetry.request.match_target_accepted");
+    let rule = diagnostic.locator_in_test().expect("a stable source refusal rule");
+    assert_eq!(rule, "telemetry.request.match_target_accepted");
     let health = crate::collector::health::CollectorHealth::new(&inventory, "one").unwrap();
     health.collection(&event).unwrap();
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let series = format!(
         r#"culprit_collector_failure_diagnostics_total{{operation="collection",locator="{}",class=""}} 1"#,
-        rule.as_str()
+        rule
     );
     assert!(metrics.lines().any(|line| line == series));
     assert!(!metrics.contains("unrelated-pool"));

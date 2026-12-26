@@ -281,7 +281,7 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
         .unwrap();
     assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
     assert_ne!(error.diagnostic(), invalid_time.diagnostic());
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.stream_allowed"));
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
             .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        let actual = error.diagnostic().unwrap().locator().unwrap();
+        let actual = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(actual, rule);
         assert!(rules.insert(actual.to_owned()), "{actual}");
     }
@@ -591,7 +591,7 @@ fn export_checks_history_instants_before_native_history_membership() {
             .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
-        let actual = error.diagnostic().unwrap().locator().unwrap();
+        let actual = error.diagnostic().unwrap().locator_in_test().unwrap();
         assert_eq!(actual, expected);
         assert!(seen.insert(actual.to_owned()), "{actual}");
     }
@@ -666,7 +666,10 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
             let refused = ExportedRecord::new_in(&broken, &capture, native_row.clone(), owner).err().unwrap();
             assert_eq!(refused.code, expected.code);
             assert_eq!(refused.detail, expected.detail);
-            assert_eq!(refused.diagnostic().unwrap().locator(), Some("telemetry.export.source_partition_valid"));
+            assert_eq!(
+                refused.diagnostic().unwrap().locator_in_test(),
+                Some("telemetry.export.source_partition_valid")
+            );
         }
     }
 
@@ -680,7 +683,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
             [ExportedRecord::new_in(&source, &capture, row.clone(), pg), ExportedRecord::new(&source, &capture, row)]
         {
             let refused = result.expect_err("the source and native row must agree on their owner");
-            assert_eq!(refused.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+            assert_eq!(refused.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
         }
     }
 }
@@ -742,12 +745,12 @@ fn export_checks_conflicting_observation_carriers_before_admitting_owners() {
         let error = ExportedRecord::new_in(&source, &capture, record.clone(), engine).unwrap_err();
         assert_eq!(error.code, expected.code);
         assert_eq!(error.detail, expected.detail);
-        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.source_partition_valid"));
+        assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.source_partition_valid"));
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
     }
 
     let SourceObservation::Snapshot { header, .. } = &mut source.observation else { unreachable!() };
     *header = None;
     let error = ExportedRecord::new_in(&source, &capture, record, postgres).unwrap_err();
-    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
 }

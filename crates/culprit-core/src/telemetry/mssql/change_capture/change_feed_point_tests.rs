@@ -166,12 +166,12 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
         if refused_by.is_some() {
             let owner = roster.require(&s.target.engine()).unwrap();
             let native = bad.clone().into_export(&s, owner.spec()).expect_err(mutation);
-            assert_eq!(native.diagnostic().unwrap().locator(), refused_by, "{mutation}");
+            assert_eq!(native.diagnostic().unwrap().locator_in_test(), refused_by, "{mutation}");
         }
         let error = ExportedRecord::new_in(&s, &capture, bad, crate::test_support::engine(&roster, &owner_id))
             .expect_err(mutation);
         if mutation == "vendor" {
-            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+            assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.owner_matches_capture"));
         }
     }
 }

@@ -92,7 +92,7 @@ impl OriginalRefusal {
     fn named(self, refusal: &culprit_model::Error, rule: Option<&str>) {
         assert!(rule.is_some(), "{self:?} has no rule for a row");
         assert_eq!(
-            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator_in_test()),
             rule,
             "an unrelated refusal cannot be used to manufacture a historical original",
         );

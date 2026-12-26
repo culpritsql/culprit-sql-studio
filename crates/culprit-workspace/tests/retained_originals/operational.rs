@@ -337,7 +337,10 @@ async fn a_mismatched_empty_header_is_refused_before_any_warehouse_row_is_reques
             .err(),
     ] {
         let error = refusal.expect("a foreign header is invalid before selecting rows");
-        assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("telemetry.export.owner_matches_capture"));
+        assert_eq!(
+            error.diagnostic().and_then(|d| d.locator_in_test()),
+            Some("telemetry.export.owner_matches_capture")
+        );
     }
 }
 

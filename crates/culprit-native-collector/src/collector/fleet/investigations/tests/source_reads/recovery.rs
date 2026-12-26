@@ -109,7 +109,7 @@ async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() 
             assert_eq!((recovered.committed, recovered.quarantined), (0, 2), "{damage}: {recovered:?}");
             assert_eq!(entry.state, OutboxCaptureState::Quarantined, "{damage}");
             assert_eq!(
-                entry.quarantine_rule.as_ref().unwrap().as_str(),
+                entry.quarantine_rule.as_ref().unwrap().to_string(),
                 "outbox.investigation.prerequisite_quarantined"
             );
             assert_eq!(recovered.quarantine_rules, status.quarantine_rules);

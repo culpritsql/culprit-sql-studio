@@ -227,9 +227,9 @@ impl Outbox {
         self.room.refused(error)
     }
     pub(crate) fn left_stale(&self, input: Option<(String, Error)>) {
-        self.stale_input.send_replace(input.map(|(observation, moved)| {
-            (observation, moved.diagnostic().and_then(|diagnostic| diagnostic.code_rule()))
-        }));
+        self.stale_input.send_replace(
+            input.map(|(observation, moved)| (observation, crate::collector::quarantine::code_rule(&moved))),
+        );
     }
     /// With a queue that is never empty no turn ends, so what is settled since counts at once.
     pub(crate) fn got_past(&self, observation: &str) {

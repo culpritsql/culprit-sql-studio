@@ -2357,7 +2357,7 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     let refused =
         <TelemetryRecord as culprit_protocol::CaptureExport>::export(&wrong_dataset, &row.capture, row.record.clone())
             .unwrap_err();
-    assert_eq!(refused.diagnostic().unwrap().locator(), Some("telemetry.replay.catalog_dataset_matches"));
+    assert_eq!(refused.diagnostic().unwrap().locator_in_test(), Some("telemetry.replay.catalog_dataset_matches"));
 
     // A current writer cannot seal that mismatch. Reopen the real rows under the
     // substituted header and its own scope so a stale scope cannot mask the error.

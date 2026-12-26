@@ -164,7 +164,7 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
     assert_eq!(summary.incomplete, 1);
     let [event] = events.as_slice() else { panic!("expected exactly one capture event") };
     assert_eq!(event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
-    assert_eq!(event.diagnostic.as_ref().unwrap().locator(), Some("capture.stream.cursor_present"));
+    assert_eq!(event.diagnostic.as_ref().unwrap().locator_in_test(), Some("capture.stream.cursor_present"));
     assert!(outbox.status(100, None).await.unwrap().entries.iter().any(|entry| {
         Some(&entry.capture) == event.capture.as_ref() && entry.state == OutboxCaptureState::Incomplete
     }));

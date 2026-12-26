@@ -112,7 +112,10 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
     for roster in [narrow, culprit_portable_roster::builtin_roster()] {
         let error = service(&fixture, roster).fleet(&request, budget, &cancellation).await.unwrap_err();
         assert_eq!(error.detail, culprit_protocol::CollectionStop::InvalidPage.error().detail);
-        assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("telemetry.export.owner_matches_capture"));
+        assert_eq!(
+            error.diagnostic().and_then(|d| d.locator_in_test()),
+            Some("telemetry.export.owner_matches_capture")
+        );
     }
 }
 

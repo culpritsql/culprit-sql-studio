@@ -760,7 +760,7 @@ fn a_database_gauge_cannot_be_sealed_with_a_server_envelope() {
     assert_eq!(row.scope, MeasurementScope::Server);
     row.body = backlog_gauge(MeasurementScope::Database);
     let error = rows[0].validate_retained_native_row(&source).unwrap_err();
-    assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("telemetry.export.normalized_record_valid"));
+    assert_eq!(error.diagnostic().and_then(|d| d.locator_in_test()), Some("telemetry.export.normalized_record_valid"));
 }
 
 #[tokio::test]
