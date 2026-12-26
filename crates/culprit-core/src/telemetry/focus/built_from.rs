@@ -4,10 +4,22 @@ use crate::{
     facts::EngineFact,
     telemetry::{ActivityFrameEvidence, SourceObservation, TelemetryRecord},
 };
+use culprit_model::CaptureIdentity;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     own_focus::{BuildsOn, BuiltFrom, LaterRow, Provable},
 };
+
+/// The captures that a read goes back to. The ledger keeps them until the read has its diagnosis. A question names its
+/// own. Only a read for the requests of a whole poll, and its answer, don't tell which question it was for. The engine
+/// then names the poll.
+pub fn originals_of_read(question: Option<&DiagnosticFocus>, read_for: Option<&EngineFact>) -> Vec<CaptureIdentity> {
+    if let Some(question) = question {
+        return question.references().map(|reference| reference.capture.clone()).collect();
+    }
+    let Some(from) = read_for.and_then(BuildsOn::built_from) else { return Vec::new() };
+    std::iter::once(from.poll.capture).chain(from.row.map(|row| row.capture.clone())).collect()
+}
 
 /// Something that an engine can check against captures of this host.
 pub trait ProvableHere: Provable<CollectionDescription, ActivityObservation, EngineFact> {}

@@ -18,7 +18,7 @@ use culprit_model::{
 use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
 use culprit_protocol::{
     CollectionTarget, DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
-    TelemetryStream, own_focus::BuildsOn,
+    TelemetryStream,
 };
 mod rows;
 pub(super) use rows::RowSelection;
@@ -794,14 +794,10 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
         return Ok(());
     }
 
+    // Nobody reserved it here, so it keeps its originals itself, by the same rule as a reservation.
     let owner = format!("focus:{id}");
-    if let Some(from) = input.source.own_scope().and_then(BuildsOn::built_from) {
-        for capture in [&from.poll.capture].into_iter().chain(from.row.map(|row| &row.capture)) {
-            capture_journal::pin(tx, &owner, &capture.observation_id)?;
-        }
-    }
     let observed;
-    let focus = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
+    let question = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
         if let Some(shared) = &intent.shared_owner {
             capture_journal::pin(tx, &owner, &shared.capture.observation_id)?;
         }
@@ -810,10 +806,8 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
         observed = input.source.diagnostic_focus();
         observed.as_ref()
     };
-    if let Some(focus) = focus {
-        for reference in focus.references() {
-            capture_journal::pin(tx, &owner, &reference.capture.observation_id)?;
-        }
+    for capture in originals_of_read(question, input.source.own_scope()) {
+        capture_journal::pin(tx, &owner, &capture.observation_id)?;
     }
     Ok(())
 }

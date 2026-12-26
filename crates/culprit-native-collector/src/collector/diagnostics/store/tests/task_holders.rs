@@ -131,16 +131,35 @@ fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for
     assert_eq!(reopened.journal.capture(&capture.observation_id).unwrap().source_work, SourceWorkState::Unconfirmed);
 }
 
+/// The answer about the tasks of a whole poll doesn't tell which question it was for. If the archive has it without that
+/// question, only the answer itself names the poll that its diagnosis needs.
 #[test]
-fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_substituted_page_receipt() {
+fn an_answer_about_a_whole_poll_that_comes_back_without_its_question_keeps_that_poll() {
     let root = tempfile::tempdir().unwrap();
-    let mut files = Files::create(
-        crate::collector::capture::test_capture_admission(),
-        &root.path().join("outbox"),
-        OutboxLimits::default(),
-    )
-    .unwrap();
-    let input = original(&mut files, None);
+    let admission = crate::collector::capture::test_capture_admission;
+    let mut files = Files::create(admission(), &root.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let poll = original(&mut files, None);
+    let answer = answer_about_the_tasks(&mut files, &poll);
+    assert!(answer.investigation.is_none() && answer.source.diagnostic_focus().is_none());
+
+    let store_id = digest(b"archive");
+    let path = root.path().join("cold");
+    let mut cold = Files::create_remote(admission(), &path, OutboxLimits::default(), &store_id).unwrap();
+    cold.recover().unwrap();
+    let rows = answer.rows.iter().map(|row| (row.reference.row_ordinal, row.row.clone())).collect();
+    let (parent, source) = (answer.parent.clone(), answer.source.clone());
+    let restored = RestoredInput { store_id, parent, source, investigation: None, connection: "fixture".into(), rows };
+    cold.restore_diagnostic_input(restored).unwrap();
+    let kept = |owner: String| -> Vec<String> {
+        let conn = cold.journal.test_conn();
+        let mut query = conn.prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1").unwrap();
+        query.query_map([&owner], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    assert_eq!(kept(format!("focus:{}", answer.parent.capture.observation_id)), [poll.parent.capture.observation_id]);
+}
+
+/// The page read that a poll was followed by, without the question that asked for it.
+fn answer_about_the_tasks(files: &mut Files, poll: &DiagnosticInput) -> DiagnosticInput {
     let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
     let SourceObservation::Snapshot {
         scope:
@@ -153,19 +172,25 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
     else {
         panic!()
     };
-    *original_activity = Some(input.parent.clone());
-    let page = seal(
-        &mut files,
-        request(
-            input.parent.clone(),
-            input.activity_frame().unwrap().context().clone(),
-            MssqlDiagnosticFocus::page_wait_task_requests(&input.activity_frame().unwrap()).unwrap().longest_waits(),
-        ),
-        fixture.page_source,
-        fixture.page_rows,
-        None,
-    );
-    let page = files.diagnostic_input(&page.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+    *original_activity = Some(poll.parent.clone());
+    let frame = poll.activity_frame().unwrap();
+    let asked = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().longest_waits();
+    let request = request(poll.parent.clone(), frame.context().clone(), asked);
+    let page = seal(files, request, fixture.page_source, fixture.page_rows, None);
+    files.diagnostic_input(&page.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap()
+}
+
+#[test]
+fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_substituted_page_receipt() {
+    let root = tempfile::tempdir().unwrap();
+    let mut files = Files::create(
+        crate::collector::capture::test_capture_admission(),
+        &root.path().join("outbox"),
+        OutboxLimits::default(),
+    )
+    .unwrap();
+    let input = original(&mut files, None);
+    let page = answer_about_the_tasks(&mut files, &input);
     let DiagnosticFocusPlan::Ready(question) = plan_page_task_holder_focus(
         &page.source,
         &page.rows[0].row.record,

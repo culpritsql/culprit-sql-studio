@@ -1,13 +1,14 @@
 //! The native selection supplies its existing prerequisite captures to the outbox.
 use crate::telemetry::ReadWorkMetrics;
 use crate::telemetry::{BuiltinCaptureFiles, CollectionRequest, SourceCompletion};
-use crate::telemetry::{CollectionDescription, DiagnosticFocus, ObservationReferences, TelemetryRecord};
+use crate::telemetry::{
+    CollectionDescription, DiagnosticFocus, ObservationReferences, TelemetryRecord, originals_of_read,
+};
 use crate::telemetry::{DiagnosticInvestigationIntent, DiagnosticInvestigationLineage};
 use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
     ReferenceCoverage,
     collector_outbox::{CaptureReadDomain, CaptureReferences, RecordReferences},
-    own_focus::BuildsOn,
 };
 
 impl RecordReferences<TelemetryRecord> for ObservationReferences {
@@ -36,14 +37,9 @@ impl CaptureReadDomain for BuiltinCaptureFiles {
         if let Some(focus) = request.focus() {
             visit(&focus.parent.capture);
         }
-        if let Some(focus) = DiagnosticFocus::from_selection(&request.selection) {
-            for reference in focus.references() {
-                visit(&reference.capture);
-            }
-        }
-        if let Some(from) = request.selection.snapshot_target().and_then(BuildsOn::built_from) {
-            visit(&from.poll.capture);
-            from.row.into_iter().for_each(|row| visit(&row.capture));
+        let question = DiagnosticFocus::from_selection(&request.selection);
+        for capture in originals_of_read(question.as_ref(), request.selection.snapshot_target()) {
+            visit(&capture);
         }
     }
 
