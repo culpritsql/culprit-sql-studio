@@ -617,12 +617,14 @@ macro_rules! engine_reports {
                 ::std::iter::empty().chain($crate::mssql::own_reports::MssqlReportKind::ALL.iter().copied().map(Self::Mssql)).chain($crate::yugabyte::own_reports::YugabyteReportKind::ALL.iter().copied().map(Self::Yugabyte)).chain($crate::mysql::own_reports::MysqlReportKind::ALL.iter().copied().map(Self::Mysql))
             }
 
-            /// How a later scan keeps a whole capture of this report. `None` if no scan does.
-            $vis fn keep(self) -> Option<::culprit_protocol::saved_report::Keep<$scan, $read>> {
+            /// How a later scan keeps a whole capture of this dataset for this report. `None` if no scan does.
+            $vis fn keep(self, dataset: ::culprit_protocol::DatasetFields<$datasets>)
+                -> Option<::culprit_protocol::saved_report::Keep<$scan, $read>>
+            {
                 match self {
-                    Self::Mssql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, own),
-                    Self::Yugabyte(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None }, own),
-                    Self::Mysql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None }, own),
+                    Self::Mssql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None }, own, dataset),
+                    Self::Yugabyte(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None }, own, dataset),
+                    Self::Mysql(own) => ::culprit_protocol::saved_report::keep(|fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None }, own, dataset),
                 }
             }
         }

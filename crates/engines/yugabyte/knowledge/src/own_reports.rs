@@ -59,7 +59,10 @@ impl<Read: 'static> SavedReports for YugabyteFact<Read> {
     }];
 
     /// A scan reads the nodes itself.
-    fn keep<Scan: ScanFacts<Self>>(kind: YugabyteReportKind) -> Option<Keep<Scan, Read>> {
+    fn keep<Scan: ScanFacts<Self>>(
+        kind: YugabyteReportKind,
+        _: DatasetFields<Self::Dataset>,
+    ) -> Option<Keep<Scan, Read>> {
         match kind {
             YugabyteReportKind::NodeResources => None,
         }

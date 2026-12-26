@@ -38,13 +38,17 @@ pub enum ReportPlace {
     Database,
     /// What several databases share. It never says anything about one of them.
     Shared(&'static [SharedResourceKind]),
+    /// Either of the two. The report says itself which one was read.
+    DatabaseOr(&'static [SharedResourceKind]),
 }
 
 impl ReportPlace {
     fn holds(self, target: &CollectionTarget) -> bool {
         match (self, target) {
-            (Self::Database, target) => target.database().is_some(),
-            (Self::Shared(kinds), CollectionTarget::Shared(resource)) => kinds.contains(&resource.kind),
+            (Self::Shared(kinds) | Self::DatabaseOr(kinds), CollectionTarget::Shared(resource)) => {
+                kinds.contains(&resource.kind)
+            }
+            (Self::Database | Self::DatabaseOr(_), target) => target.database().is_some(),
             (Self::Shared(_), _) => false,
         }
     }
@@ -123,17 +127,29 @@ pub trait SavedReports: FactOwner<Dataset: Sync + 'static> + 'static {
     type Read;
     const SAVED: &'static [SavedReportDecl<Self>];
 
-    /// How a later scan keeps a capture of this report. `None` if no scan does.
-    fn keep<Scan: ScanFacts<Self>>(kind: Self::Kind) -> Option<Keep<Scan, Self::Read>>;
+    /// How a later scan keeps a capture that this report is made from. `None` if no scan does. One report can be made
+    /// from several datasets, and a scan needn't have a place for each.
+    fn keep<Scan: ScanFacts<Self>>(
+        kind: Self::Kind,
+        dataset: DatasetFields<Self::Dataset>,
+    ) -> Option<Keep<Scan, Self::Read>>;
 }
 
-/// The answer of the engine whose facts `_fact` lends. Its host knows the engine only by that place in its union.
-pub fn keep<Own, Fact, Scan>(_fact: fn(&Fact) -> Option<&Own>, kind: Own::Kind) -> Option<Keep<Scan, Own::Read>>
+/// The answer of the engine whose facts `_fact` lends. Its host knows the engine only by that place in its union, and
+/// asks about a dataset of its own union. A dataset that the report isn't made from is kept by no scan.
+pub fn keep<Own, Fact, Dataset, Scan>(
+    _fact: fn(&Fact) -> Option<&Own>,
+    kind: Own::Kind,
+    dataset: DatasetFields<Dataset>,
+) -> Option<Keep<Scan, Own::Read>>
 where
-    Own: SavedReports,
+    Own: SavedReports<Kind: PartialEq>,
+    Dataset: From<Own::Dataset> + PartialEq,
     Scan: ScanFacts<Own>,
 {
-    Own::keep(kind)
+    let declared = Own::SAVED.iter().find(|declared| declared.kind == kind)?;
+    let own = declared.datasets.iter().find(|own| own.map_native(Dataset::from) == dataset)?;
+    Own::keep(kind, *own)
 }
 
 type HostExplain<Fact, Dataset, Report> = Box<dyn Fn(&SavedRead<'_, Fact, Dataset>) -> Result<Report> + Send + Sync>;

@@ -314,7 +314,10 @@ where
         },
     ];
 
-    fn keep<Scan: ScanFacts<Self>>(kind: MssqlReportKind) -> Option<Keep<Scan, Self::Read>> {
+    fn keep<Scan: ScanFacts<Self>>(
+        kind: MssqlReportKind,
+        _: DatasetFields<MssqlDataset>,
+    ) -> Option<Keep<Scan, Self::Read>> {
         match kind {
             MssqlReportKind::Cdc => Some(change_capture::keep::<CdcReport, _, _>),
             MssqlReportKind::ChangeFeed => Some(change_capture::keep::<ChangeFeedReport, _, _>),

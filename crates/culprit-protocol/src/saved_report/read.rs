@@ -101,9 +101,12 @@ impl<'a, Fact, Dataset: Copy + 'a> SavedRead<'a, Fact, Dataset> {
             }
             None => &header.sources,
         };
+        let declared =
+            |row: &Row| header.sources.iter().any(|coverage| coverage.source == row.sample().source.as_str());
         let rows = rows
             .into_iter()
-            .filter(|row| only.is_none_or(|only| row.sample().source.as_str() == only))
+            // A row of a source that nobody declared is lent, and `kept` refuses the capture for it.
+            .filter(|row| only.is_none_or(|only| row.sample().source.as_str() == only || !declared(row)))
             .map(|row| {
                 let own = fact(row).map(ReadBody::Own);
                 let body = own.or_else(|| row.shared_body().map(ReadBody::Shared));

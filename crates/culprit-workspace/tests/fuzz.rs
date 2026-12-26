@@ -749,8 +749,9 @@ mod leak {
             let cpu = serde_json::from_str(include_str!("../../../fixtures/process-cpu.sample.json")).unwrap();
             snapshot.pressure.as_mut().unwrap().native.resource_counters.get_or_insert_default().push(cpu);
         } else if engine == &engine_ids::MYSQL {
-            let keep = |kind, snapshot: &mut _, read| {
-                EngineReportKind::Mysql(kind).keep().unwrap()(snapshot, Box::new(read)).unwrap()
+            let keep = |kind, snapshot: &mut _, read: culprit_core::telemetry::CapturedOperationalRead| {
+                let dataset = read.description.observation.snapshot().unwrap().dataset;
+                EngineReportKind::Mysql(kind).keep(dataset).unwrap()(snapshot, Box::new(read)).unwrap()
             };
             let (source, rows) = group_replication::group_replication_evidence(GroupReplicationCase::Queued);
             keep(MysqlReportKind::GroupReplication, snapshot, captured_read(source, rows, 1));

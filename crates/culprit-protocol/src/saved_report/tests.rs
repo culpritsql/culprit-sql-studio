@@ -136,7 +136,7 @@ impl SavedReports for RiverFact {
         SavedReportDecl {
             kind: RiverReport::Mouth,
             datasets: &[LOCKS],
-            place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+            place: ReportPlace::DatabaseOr(&[SharedResourceKind::Instance]),
             sources: ReadSources::Only("lower"),
             archive: Archive::NoRoute,
             local: None,
@@ -151,13 +151,13 @@ impl SavedReports for RiverFact {
         },
     ];
 
-    fn keep<Scan: ScanFacts<Self>>(kind: RiverReport) -> Option<Keep<Scan, u32>> {
-        match kind {
-            RiverReport::Flood => Some(|scan, level| {
+    fn keep<Scan: ScanFacts<Self>>(kind: RiverReport, dataset: DatasetFields<RiverDataset>) -> Option<Keep<Scan, u32>> {
+        match (kind, dataset) {
+            (RiverReport::Flood, _) | (RiverReport::Basin, LOCKS) => Some(|scan, level| {
                 scan.add("gauges", MeasurementScope::Database, RiverFact::Level(*level));
                 Ok(())
             }),
-            RiverReport::Basin | RiverReport::Mouth => None,
+            (RiverReport::Basin | RiverReport::Mouth, _) => None,
         }
     }
 }
@@ -403,6 +403,17 @@ fn a_capture_of_something_else_is_refused_before_its_rows_are_read() {
 }
 
 #[test]
+fn a_report_about_a_database_or_an_instance_takes_both_and_nothing_else_that_is_shared() {
+    let mut capture = Capture::basin();
+    for target in [shared(SharedResourceKind::Instance), database()] {
+        capture.source.target = target;
+        assert_eq!(capture.explain(RiverReport::Mouth, true).unwrap().1, ["south 7"]);
+    }
+    capture.source.target = shared(SharedResourceKind::Pool);
+    assert_refused(capture.explain(RiverReport::Mouth, true), DeliveryProblem::UnsupportedSchema);
+}
+
+#[test]
 fn one_report_can_explain_captures_of_several_datasets() {
     let mut capture = Capture::basin();
     capture.source.snapshot.dataset = DatasetFields::Operational;
@@ -443,6 +454,8 @@ fn a_row_of_a_source_that_nobody_declared_refuses_the_capture() {
     let mut capture = Capture::flood();
     capture.rows[1].saved.source = "wells".into();
     assert_refused(capture.lend(false), DeliveryProblem::Integrity);
+    // Also if the report isn't about that row.
+    assert_refused(capture.lend_source(Some("gauges"), false), DeliveryProblem::Integrity);
 }
 
 #[test]
@@ -455,9 +468,17 @@ fn a_report_of_one_source_refuses_a_capture_of_two() {
 #[test]
 fn a_later_scan_keeps_a_capture_beside_its_own_facts_if_the_engine_says_how() {
     let mut scan = Scan(vec![HostFact::Well, HostFact::River(RiverFact::Level(3))]);
-    keep(river, RiverReport::Flood).unwrap()(&mut scan, Box::new(7)).unwrap();
+    let kept = |kind, dataset: DatasetFields<RiverDataset>| {
+        keep::<_, _, _, Scan>(river, kind, dataset.map_native(HostDataset::from))
+    };
+    kept(RiverReport::Flood, FLOOD).unwrap()(&mut scan, Box::new(7)).unwrap();
     assert_eq!(scan.facts().collect::<Vec<_>>(), [&RiverFact::Level(3), &RiverFact::Level(7)]);
-    assert!(keep::<_, _, Scan>(river, RiverReport::Basin).is_none());
+    assert!(kept(RiverReport::Mouth, LOCKS).is_none());
+    // One report, two datasets, and only one has a place in a scan.
+    assert!(kept(RiverReport::Basin, LOCKS).is_some());
+    assert!(kept(RiverReport::Basin, DatasetFields::Operational).is_none());
+    // The engine isn't asked about a dataset that the report isn't made from.
+    assert!(kept(RiverReport::Flood, LOCKS).is_none());
 }
 
 #[test]

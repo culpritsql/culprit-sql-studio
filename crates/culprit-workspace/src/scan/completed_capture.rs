@@ -34,10 +34,12 @@ impl CompletedCaptureAnalysis {
         };
         match self.analysis {
             LocalCaptureAnalysisKind::Mssql(kind) => mssql::attachment(kind, dataset),
-            LocalCaptureAnalysisKind::Engine(kind) if kind.keep().is_some() => Ok(Attachment::Snapshot {
-                dataset: dataset.ok_or_else(unsupported)?,
-                decode: Box::new(move |capture, owner| completed_own(kind, capture, owner)),
-            }),
+            LocalCaptureAnalysisKind::Engine(kind) => {
+                let dataset = dataset.ok_or_else(unsupported)?;
+                kind.keep(dataset).ok_or_else(unsupported)?;
+                let decode = Box::new(move |capture, owner| completed_own(kind, capture, owner));
+                Ok(Attachment::Snapshot { dataset, decode })
+            }
             _ => Err(unsupported()),
         }
     }

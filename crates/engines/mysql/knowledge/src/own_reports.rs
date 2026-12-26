@@ -136,7 +136,7 @@ where
         },
     ];
 
-    fn keep<Scan: ScanFacts<Self>>(kind: MysqlReportKind) -> Option<Keep<Scan, Read>> {
+    fn keep<Scan: ScanFacts<Self>>(kind: MysqlReportKind, _: DatasetFields<Self::Dataset>) -> Option<Keep<Scan, Read>> {
         match kind {
             MysqlReportKind::GroupReplication => Some(members::keep::<GroupReplicationReport, Row, Read, Focus, Scan>),
             MysqlReportKind::Galera => Some(members::keep::<GaleraReport, Row, Read, Focus, Scan>),
