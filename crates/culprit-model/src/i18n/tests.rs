@@ -76,15 +76,6 @@ fn catalog_tags_allow_scripts_regions_and_variants_with_canonical_spelling() {
     }
 }
 
-#[test]
-fn browser_catalog_payload_requires_ascii_digit_lengths() {
-    assert_eq!(browser_catalog_payload("2:{}"), Some("{}"));
-    assert_eq!(browser_catalog_payload("2:é"), Some("é"));
-    for frame in ["+2:{}", "-2:{}", "２:{}", ":{}", "1:é"] {
-        assert_eq!(browser_catalog_payload(frame), None, "{frame:?}");
-    }
-}
-
 #[cfg(not(culprit_browser_catalog))]
 #[test]
 fn english_fallback_keeps_its_reading_direction_inside_an_rtl_language() {

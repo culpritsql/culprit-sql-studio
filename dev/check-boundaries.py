@@ -1019,57 +1019,36 @@ def verify_wasm_report(root, files):
     verify_wasm_model_closure(files, set(names))
 
 
-WASM_CATALOG_MARKER = b"\x1eculprit-browser-catalog.v2\0"
+# Model's build puts this among the browser's messages, and no function asks for it.
+WASM_UNASKED_MESSAGE = "No function of the browser asks for this message."
 
 
-def reject_non_json_constant(spelling):
-    raise ValueError(f"{spelling} is not a JSON value")
-
-
-def unique_json_properties(pairs):
-    properties = dict(pairs)
-    if len(properties) != len(pairs):
-        raise ValueError("duplicate JSON property in browser catalog")
-    return properties
-
-
-def packaged_browser_catalog(wasm):
-    frames = list(re.finditer(re.escape(WASM_CATALOG_MARKER) + rb"([0-9]+):", wasm))
-    if len(frames) != 1:
-        return None
-    frame, = frames
-    try:
-        length = int(frame[1])
-        payload = wasm[frame.end():frame.end() + length]
-        if len(payload) == length:
-            return json.loads(payload.decode("utf-8"), parse_constant=reject_non_json_constant,
-                              object_pairs_hook=unique_json_properties)
-    except ValueError:
-        return None
-    return None
-
-
-def verify_wasm_catalog(root, wasm):
+def verify_wasm_catalog(root, wasm, sources):
+    """Each key brings its message, so the linker keeps a message only for a function that asks for it."""
     inputs = BrowserInputs(root)
-    keys = inputs.path("wasm", "catalog_keys").read_text().splitlines()
+    if sources != {name: hashlib.sha256(inputs.path("catalog", name).read_bytes()).hexdigest()
+                   for name in inputs.groups["catalog"]}:
+        raise RuntimeError("packaged Wasm was built from other messages than the ones in the repository")
+    if json.dumps(WASM_UNASKED_MESSAGE) not in (root / "crates/culprit-model/build.rs").read_text():
+        raise RuntimeError("the browser build has no message that nobody asks for; without it this check finds nothing")
+    if WASM_UNASKED_MESSAGE.encode() in wasm:
+        raise RuntimeError("packaged Wasm holds messages that none of its functions asks for: something names every key")
     english = json.loads(inputs.path("viewer", "english").read_text())
     english["_meta"].pop("source_hashes", None)
-    expected = {"_meta": english["_meta"], **{key: english[key] for key in keys}}
-    # Check the whole byte span the loader parses. Separately count any
-    # catalog-shaped objects, including those with different metadata.
+    # What English is called and how it writes numbers. A catalog of messages would hold the unasked ones, too.
+    expected = {"_meta": english["_meta"]}
     contents = wasm.decode("utf-8", errors="replace")
     decoder = json.JSONDecoder()
     catalogs = []
     for candidate in re.finditer(r'\{\s*"', contents):
-        start = candidate.start()
         try:
-            catalog, _ = decoder.raw_decode(contents, start)
+            catalog, _ = decoder.raw_decode(contents, candidate.start())
         except ValueError:
             continue
         if "_meta" in catalog:
             catalogs.append(catalog)
-    if packaged_browser_catalog(wasm) != expected or catalogs != [expected]:
-        raise RuntimeError("packaged Wasm English messages must match the browser catalog manifest and source wording")
+    if catalogs != [expected]:
+        raise RuntimeError("packaged Wasm must hold the facts about English and no catalog of messages")
 
 
 def verify_wasm_artifacts(root=ROOT):
@@ -1090,7 +1069,7 @@ def verify_wasm_artifacts(root=ROOT):
     binary = files["native/culprit_wasm_bg.wasm"].read_bytes()
     if any(marker in binary for marker in WASM_CONNECTION_MARKERS):
         raise RuntimeError("packaged Wasm contains native connection profile data")
-    verify_wasm_catalog(root, binary)
+    verify_wasm_catalog(root, binary, json.loads(files["build-report.json"].read_text()).get("catalog"))
     print("culprit-wasm: closed standalone package, generated models and executable digests verified")
 
 

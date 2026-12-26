@@ -135,7 +135,7 @@ impl Message {
         let mut arguments: BTreeMap<_, _> =
             arguments.iter().map(|(name, value)| (name.to_string(), value.clone())).collect();
         // What a select reads is one of the words its message declares, never a value of its own.
-        let branches = super::catalog_select_branches(super::catalog_key_text(borrow_catalog_key(&key)));
+        let branches = super::catalog_select_branches(borrow_catalog_key(&key));
         for (name, declared) in branches.unwrap_or_default() {
             if let Some(value) = arguments.get_mut(&name)
                 && let MessageValue::Text(word) | MessageValue::Keyword(MessageKeyword(word)) = value
@@ -246,8 +246,7 @@ impl Message {
         match self {
             Self::Text { text } => text.clone(),
             Self::Catalog { key, arguments } => {
-                let key_str = super::catalog_key_text(borrow_catalog_key(key));
-                let branches = super::catalog_select_branches(key_str);
+                let branches = super::catalog_select_branches(borrow_catalog_key(key));
                 let arguments: Vec<_> = arguments
                     .iter()
                     .map(|(name, value)| {
@@ -273,9 +272,9 @@ impl Message {
     }
 
     /// Borrow the catalog key and arguments if this message is a `Catalog` variant.
-    pub(crate) fn as_catalog(&self) -> Option<(&str, &BTreeMap<String, MessageValue>)> {
+    pub(crate) fn as_catalog(&self) -> Option<(CatalogKey<'_>, &BTreeMap<String, MessageValue>)> {
         match self {
-            Self::Catalog { key, arguments } => Some((super::catalog_key_text(borrow_catalog_key(key)), arguments)),
+            Self::Catalog { key, arguments } => Some((borrow_catalog_key(key), arguments)),
             Self::Text { .. } | Self::Sequence { .. } => None,
         }
     }
@@ -321,7 +320,7 @@ impl Message {
                 let key_str = super::catalog_key_text(borrow_catalog_key(key));
                 let list = role.filter(|_| key_str.starts_with("common.list."));
                 let branches = if let Some(placeholder) = redact_placeholder {
-                    let Some(branches) = super::catalog_select_branches(key_str) else {
+                    let Some(branches) = super::catalog_select_branches(borrow_catalog_key(key)) else {
                         *self = Self::Text { text: placeholder.into() };
                         return;
                     };

@@ -10,7 +10,8 @@ use serde_json::{Map, Value};
 #[path = "src/i18n/language_code.rs"]
 mod language_code;
 
-const BROWSER_CATALOG_MARKER: &str = "\u{1e}culprit-browser-catalog.v2\0";
+/// No function asks for this message. If a browser module has it, something holds every message of the catalog.
+const UNASKED: (&str, &str) = ("browser.unasked", "No function of the browser asks for this message.");
 
 fn browser_keys(manifest: &Path, translations: bool) -> Option<BTreeSet<String>> {
     if translations
@@ -65,13 +66,16 @@ fn key_constant_name(key: &str) -> String {
     name
 }
 
-fn browser_policy(keys: &BTreeSet<String>) -> String {
-    let mut policy = format!("const BROWSER_CATALOG_MARKER: &str = {BROWSER_CATALOG_MARKER:?};\n");
+fn browser_policy(messages: &Map<String, Value>) -> String {
+    let mut policy = String::new();
     let mut matcher = String::from("#[doc(hidden)]\n#[macro_export]\nmacro_rules! __browser_catalog_key {\n");
     policy.push_str("#[allow(non_upper_case_globals)]\nimpl self::key::BrowserCatalogKey<'static> {\n");
-    for key in keys {
+    let messages = messages.iter().filter(|(key, _)| key.as_str() != "_meta");
+    let messages = messages.map(|(key, text)| (key.as_str(), text.as_str().expect("catalog text")));
+    for (key, text) in messages.chain([UNASKED]) {
         let name = key_constant_name(key);
-        writeln!(policy, "    #[doc(hidden)]\n    pub const {name}: Self = Self({key:?});").unwrap();
+        let message = format!("self::key::EnglishMessage {{ key: {key:?}, text: {text:?} }}");
+        writeln!(policy, "    #[doc(hidden)]\n    pub const {name}: Self = Self(&{message});").unwrap();
         writeln!(matcher, "    ({key:?}) => {{ $crate::i18n::CatalogKey::{name} }};").unwrap();
     }
     matcher.push_str(
@@ -176,14 +180,9 @@ impl CatalogInputs {
     }
 }
 
-fn write_catalog(out: &mut String, code: &str, catalog: &Value, framed: bool) {
+fn write_catalog(out: &mut String, code: &str, catalog: &Value) {
     let json = serde_json::to_string(catalog).expect("serialize catalog messages");
-    if framed {
-        let payload = format!("{BROWSER_CATALOG_MARKER}{}:{json}", json.len());
-        writeln!(out, "    ({code:?}, {payload:?}),").expect("write catalog payload");
-    } else {
-        writeln!(out, "    ({code:?}, {json:?}),").expect("write catalog payload");
-    }
+    writeln!(out, "    ({code:?}, {json:?}),").expect("write catalog payload");
 }
 
 fn write_storage_wire(manifest: &Path, target: &Path) {
@@ -232,7 +231,9 @@ fn main() {
     let mut out = String::from("pub(crate) static CATALOGS: &[(&str, &str)] = &[\n");
     for code in inputs.languages(translations) {
         if code == "en" {
-            write_catalog(&mut out, &code, &english, browser_keys.is_some());
+            // In the browser each key brings its message, and only the language's own facts are left for the table.
+            let facts = browser_keys.is_some().then(|| serde_json::json!({ "_meta": english["_meta"] }));
+            write_catalog(&mut out, &code, facts.as_ref().unwrap_or(&english));
         } else {
             let (catalog, translated) = inputs.assemble(&code);
             for (key, owner) in translated {
@@ -242,7 +243,7 @@ fn main() {
                     "{code}: {key} has no English message in the {owner} fragment"
                 );
             }
-            write_catalog(&mut out, &code, &catalog, false);
+            write_catalog(&mut out, &code, &catalog);
         }
     }
     out.push_str("];\npub(super) const CATALOG_KEY_OWNERS: &[(&str, &str)] = &[\n");
@@ -254,8 +255,9 @@ fn main() {
     let target = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     std::fs::write(target.join("catalogs.rs"), out).expect("write catalogs.rs");
     write_storage_wire(&manifest, &target);
-    if let Some(keys) = browser_keys {
+    if browser_keys.is_some() {
         println!("cargo:rustc-cfg=culprit_browser_catalog");
-        std::fs::write(target.join("catalog_policy.rs"), browser_policy(&keys)).expect("write catalog_policy.rs");
+        std::fs::write(target.join("catalog_policy.rs"), browser_policy(english.as_object().expect("catalog object")))
+            .expect("write catalog_policy.rs");
     }
 }

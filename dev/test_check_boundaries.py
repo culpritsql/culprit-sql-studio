@@ -254,57 +254,37 @@ class BrowserCatalogTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
                 BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
 
-    def test_packaged_catalog_requires_every_original_template_and_no_extras(self):
+    def test_packaged_wasm_holds_no_message_that_no_function_asks_for(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            spec = root / "dev/browser-inputs.toml"
-            spec.parent.mkdir()
-            spec.write_text('[wasm]\ncatalog_keys = "keys"\n[viewer]\nenglish = "en.json"\n')
-            (root / "keys").write_text("browser.used\n")
+            for path in ("dev", "crates/culprit-model"):
+                (root / path).mkdir(parents=True)
+            (root / "dev/browser-inputs.toml").write_text('[viewer]\nenglish = "en.json"\n[catalog]\nmodel = "model.json"\n')
+            (root / "model.json").write_text('{"browser.used": "Used café"}')
+            sources = {"model": hashlib.sha256((root / "model.json").read_bytes()).hexdigest()}
+            build = root / "crates/culprit-model/build.rs"
+            build.write_text(f"const UNASKED: &str = {json.dumps(BOUNDARIES.WASM_UNASKED_MESSAGE)};")
             meta = {"name": "English"}
-            used = {"browser.used": "Used café"}
-            (root / "en.json").write_text(json.dumps({
-                "_meta": {**meta, "source_hashes": {}}, **used, "native.only": "Native",
-            }))
+            (root / "en.json").write_text(json.dumps({"_meta": {**meta, "source_hashes": {}}, "browser.used": "Used café"}))
 
-            def embedded(messages, mark=True, suffix=b"", length_delta=0):
-                payload = json.dumps({"_meta": meta, **messages}, separators=(",", ":"), ensure_ascii=False).encode()
-                payload += suffix
-                header = BOUNDARIES.WASM_CATALOG_MARKER + f"{len(payload) + length_delta}:".encode() if mark else b""
-                return b"\x00asm" + header + payload + b"\xff"
+            def module(*texts):
+                return b"\x00asm" + b"\xff".join(text.encode() for text in texts) + b"\xff"
 
-            BOUNDARIES.verify_wasm_catalog(root, embedded(used))
-            for messages in ({}, {"browser.used": "Changed"}, {**used, "native.only": "Native"}):
-                with self.subTest(messages=messages):
-                    with self.assertRaisesRegex(RuntimeError, "match the browser catalog manifest"):
-                        BOUNDARIES.verify_wasm_catalog(root, embedded(messages))
-
-            valid = embedded(used)
-            decoy = b'{"browser.used": "Used", "_meta": {"name": "Other metadata"}}'
-            for wasm in (embedded(used, mark=False), valid + decoy, decoy + valid, valid + valid,
-                         valid.replace(BOUNDARIES.WASM_CATALOG_MARKER, BOUNDARIES.WASM_CATALOG_MARKER + b"+", 1),
-                         embedded(used, suffix=b"garbage"), embedded(used, length_delta=-1),
-                         embedded(used, length_delta=2)):
-                with self.subTest(wasm=wasm):
-                    with self.assertRaisesRegex(RuntimeError, "match the browser catalog manifest"):
-                        BOUNDARIES.verify_wasm_catalog(root, wasm)
-
-    @staticmethod
-    def framed(payload):
-        return BOUNDARIES.WASM_CATALOG_MARKER + f"{len(payload)}:".encode() + payload
-
-    def test_browser_catalog_rejects_non_json_constants(self):
-        for constant in (b"NaN", b"Infinity", b"-Infinity"):
-            with self.subTest(constant=constant):
-                self.assertIsNone(BOUNDARIES.packaged_browser_catalog(self.framed(b'{"message":' + constant + b'}')))
-
-    def test_browser_catalog_rejects_duplicate_properties(self):
-        for payload in (b'{"message":"first","message":"second"}',
-                        b'{"_meta":{"name":"first","name":"second"}}',
-                        b'{"message":NaN,"message":"valid"}',
-                        br'{"message":"\ud800","message":"valid"}'):
-            with self.subTest(payload=payload):
-                self.assertIsNone(BOUNDARIES.packaged_browser_catalog(self.framed(payload)))
+            facts = json.dumps({"_meta": meta})
+            BOUNDARIES.verify_wasm_catalog(root, module(facts, "browser.used", "Used café"), sources)
+            for other in (None, {}, {"model": "0" * 64}):
+                with self.assertRaisesRegex(RuntimeError, "built from other messages"):
+                    BOUNDARIES.verify_wasm_catalog(root, module(facts), other)
+            with self.assertRaisesRegex(RuntimeError, "messages that none of its functions asks for"):
+                BOUNDARIES.verify_wasm_catalog(root, module(facts, BOUNDARIES.WASM_UNASKED_MESSAGE), sources)
+            for changed in ((), (facts, facts), (json.dumps({"_meta": meta, "browser.used": "Used café"}),),
+                            (json.dumps({"_meta": {"name": "Deutsch"}}),)):
+                with self.subTest(changed=changed):
+                    with self.assertRaisesRegex(RuntimeError, "no catalog of messages"):
+                        BOUNDARIES.verify_wasm_catalog(root, module(*changed), sources)
+            build.write_text("")
+            with self.assertRaisesRegex(RuntimeError, "without it this check finds nothing"):
+                BOUNDARIES.verify_wasm_catalog(root, module(facts), sources)
 
 
 class BrowserWorkflowInputTests(unittest.TestCase):
@@ -2106,7 +2086,8 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
                        "cargo_lock_sha256": self.digest(self.root / "Cargo.lock"),
                        "tools": {"locked_bindgen_versions": ["0.2.129"], "bindgen_cli_version": "0.2.129"},
                        "artifacts": {name: {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
-                                     for name, body in files.items() if name.endswith((".js", ".wasm"))}, "models": []}
+                                     for name, body in files.items() if name.endswith((".js", ".wasm"))},
+                       "catalog": {"model": "digest"}, "models": []}
         for name in sorted(BOUNDARIES.WASM_MODEL_ROOTS):
             self.declare_model(name)
         self.save_report()
@@ -2136,7 +2117,7 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
         # a minimal distribution to exercise the other checks independently.
         with patch.object(BOUNDARIES, "verify_wasm_catalog") as catalog, redirect_stdout(StringIO()):
             BOUNDARIES.verify_wasm_artifacts(self.root)
-        catalog.assert_called_once_with(self.root, b"\x00asm\x01\x00\x00\x00")
+        catalog.assert_called_once_with(self.root, b"\x00asm\x01\x00\x00\x00", {"model": "digest"})
 
     def test_manifest_and_digests_cannot_authorize_unreachable_models(self):
         self.declare_model("Orphan", "Extra")
