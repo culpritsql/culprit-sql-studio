@@ -1,6 +1,6 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
 use super::{
-    DiagnosticReport, EpisodeHistory, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
+    DiagnosticReport, EpisodeHistory, Miss, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
     history::observed_lifecycle, moments,
 };
 use crate::{
@@ -110,6 +110,8 @@ pub struct OriginalGroups<Signal, Verdict> {
     groups: BTreeMap<String, Group<Signal, Verdict>>,
     /// What this read, together with the one before it, shows to be over.
     improved: BTreeMap<String, Comparison>,
+    /// Whether anybody has compared its counters with those of the read before.
+    is_compared: bool,
 }
 
 pub struct GroupReport<'a, Signal, Verdict, Native> {
@@ -283,7 +285,8 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             };
             groups.insert(key, group);
         }
-        Ok(Self { input: originals.input().clone(), acquisition, groups, improved: BTreeMap::new() })
+        let improved = BTreeMap::new();
+        Ok(Self { input: originals.input().clone(), acquisition, groups, improved, is_compared: false })
     }
 
     pub fn input(&self) -> &DiagnosticCaptureRef {
@@ -319,6 +322,21 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             return None;
         }
         inventory.proof(&self.input, scope, history, recovered, self.improved.get(&key))
+    }
+
+    /// What this read says about an incident that it doesn't show.
+    pub fn miss<Source: DiagnosticSource, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        recovered: impl FnOnce(&ReplicationPressureTrigger<Signal::Gauge>) -> Option<ReplicationPressurePoint>,
+    ) -> Miss {
+        if let Some(proof) = self.recovery_proof(scope, history, recovered) {
+            return Miss::Over(proof);
+        }
+        let is_shown = history.signal.key().is_ok_and(|key| self.groups.contains_key(&key));
+        let OriginalAcquisition::Snapshot(inventory) = &self.acquisition else { return Miss::Open };
+        Miss::without_proof((!is_shown).then(|| inventory.lacks(scope, history, self.is_compared)).flatten())
     }
 
     /// The same for one incident and what somebody else has compared.
@@ -365,6 +383,11 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         };
         slot.insert(group);
         Ok(())
+    }
+
+    /// The read before this one is at hand, so what only two reads show is there or it isn't.
+    pub fn compare_with_the_read_before(&mut self) {
+        self.is_compared = true;
     }
 
     /// The counters show that this is over.
@@ -486,6 +509,7 @@ mod tests {
             acquisition: OriginalAcquisition::Point(Some(at(6))),
             groups: BTreeMap::new(),
             improved: BTreeMap::new(),
+            is_compared: false,
         };
         let rows = |now: &str| Comparison { observation: evidence(now), compared_with: evidence("before") };
         let happened = || Moment::between("2026-10-01T10:01:00Z", "2026-10-01T10:06:00Z").ok();

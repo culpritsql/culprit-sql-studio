@@ -74,6 +74,11 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
         waiting_on_lock: None,
     }
 }
+/// So many seconds after the first poll.
+fn polled_at(second: u32) -> String {
+    format!("2026-11-14T{:02}:{:02}:{:02}Z", 8 + second / 3600, second / 60 % 60, second % 60)
+}
+
 pub(super) fn baseline(
     files: &mut Files,
     rows: Vec<ActivityObservation>,
@@ -104,9 +109,9 @@ pub(super) fn baseline(
             database_writable: None,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
             epoch: Some("native-epoch".into()),
-            observed_from: format!("2026-11-14T08:00:{second:02}Z"),
-            observed_until: format!("2026-11-14T08:00:{:02}Z", second + 1),
-            at: format!("2026-11-14T08:00:{second:02}Z"),
+            observed_from: polled_at(second),
+            observed_until: polled_at(second + 1),
+            at: polled_at(second),
             scope: culprit_model::MeasurementScope::Database,
             native_rows: rows.len() as u32,
             counted: Default::default(),

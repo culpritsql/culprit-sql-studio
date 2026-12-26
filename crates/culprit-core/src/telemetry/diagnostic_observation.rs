@@ -12,8 +12,9 @@ use culprit_checks::blocking::{
     long_requests, longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for, waits_for_lock,
     watch_pauses, watched, worth_a_case,
 };
+use culprit_checks::following::is_unseen_for_long;
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
-use culprit_protocol::diagnostic_revision::{Absence, RevisionEpisode, RevisionSignal, UnseenEnd};
+use culprit_protocol::diagnostic_revision::{Absence, Miss, ReadLacks, RevisionEpisode, RevisionSignal};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     activity::SessionKind,
@@ -194,10 +195,10 @@ pub fn observe_diagnostic_activity<'l>(
     let clock_went_back = batch.clock_went_back();
     // The poll can be the first read of a new process. Then it speaks for everything that lived in the one before, also for
     // what another source saw there.
-    batch.review_absences(|episode| {
+    batch.review_absences(is_unseen_for_long, |episode| {
         if let Some(ended) = episode.history().ended_by_new_process(&scope, input, &at, native.server_started_at()) {
             let issue = (episode.owes_primary_analysis() && !was_answered(episode)).then(|| too_late(episode));
-            return Some(Absence { recovery: Some(ended), issue, unseen_end: None });
+            return Some(Absence { miss: Miss::Over(ended), issue });
         }
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             return None;
@@ -218,11 +219,12 @@ pub fn observe_diagnostic_activity<'l>(
             matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
                 .then_some(DiagnosticAnalysisIssue::PolicyChanged)
         };
-        Some(Absence {
-            recovery: gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
-            issue,
-            unseen_end: if is_about_these && !gone { UnseenEnd::of(native) } else { None },
-        })
+        let miss = if gone {
+            Miss::Over(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() })
+        } else {
+            Miss::without_proof(is_about_these.then(|| ReadLacks::of_poll(native)).flatten())
+        };
+        Some(Absence { miss, issue })
     });
     Ok(DiagnosticObservationUpdate { short_waits: too_short, ..batch.finish()?.with_focuses(focuses) })
 }

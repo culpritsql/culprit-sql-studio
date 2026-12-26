@@ -696,7 +696,10 @@ pure observer selects symptoms under an explicit `ActivityPolicy`, references ex
 retains episode lifecycle separately from analysis status. Recovery can precede diagnosis without erasing historical
 analysis debt. Revisions are separate operational facts; the full working-set checkpoint and input acknowledgement
 commit atomically in a derived capture. There are no inline blocker, activity-incident or activity-checkpoint streams.
-Missing or partial observations preserve uncertainty. Absence-based recovery is scoped to the native source,
+Missing or partial observations preserve uncertainty. A read only says what it lacks to show an end (`ReadLacks`), and
+[`UnseenEnd`](../crates/culprit-protocol/src/diagnostic_revision/unseen_end.rs) keeps since when. After
+`following::UNSEEN_FOR`, the incident ends without a proof, as it does for a database that nobody reads. Absence-based
+recovery is scoped to the native source,
 epoch, population and measurement scope; what a different native epoch no longer shows doesn't resolve the old source.
 
 [`IncidentRecovery`](../crates/culprit-protocol/src/diagnostic_revision/incident.rs) says for each kind of trouble what

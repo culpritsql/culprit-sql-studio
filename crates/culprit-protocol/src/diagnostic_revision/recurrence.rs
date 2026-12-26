@@ -158,8 +158,8 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
     /// When it ended and for how many hours a later sample can still use it. It may come back, or a new incident may
     /// name it. `None` if it goes on, or if nobody needs it any more.
     fn used_after_its_end(&self) -> Option<(UtcInstant, i64)> {
-        let not_followed = self.not_followed.as_ref().map(|ended| (ended.since.clone(), HOURS_TO_NAME_THE_EARLIER));
-        not_followed.or_else(|| self.quiet_hours().map(|quiet| (quiet.until, HOURS_TO_COME_BACK)))
+        let unproven = self.ended_unproven_at().map(|ended| (ended.clone(), HOURS_TO_NAME_THE_EARLIER));
+        unproven.or_else(|| self.quiet_hours().map(|quiet| (quiet.until, HOURS_TO_COME_BACK)))
     }
 
     /// When it ended, if it has a place in the checkpoint nevertheless.

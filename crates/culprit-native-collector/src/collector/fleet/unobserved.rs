@@ -3,13 +3,11 @@
 
 use super::*;
 use crate::collector::diagnostics::stop_observing;
+use culprit_checks::following::UNSEEN_FOR;
 use culprit_collector::failing::{Failed, is_its_own};
 use culprit_protocol::{CollectionTarget, diagnostic_checkpoint_key};
 use std::sync::Arc;
 
-/// Until then, somebody may still correct the configuration. The time counts only while this collector runs, so one that
-/// was off for a night ends nothing when it starts again.
-const UNREAD_FOR: Duration = Duration::from_secs(60 * 60);
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
@@ -38,7 +36,9 @@ impl Unobserved {
                 (key, since)
             })
             .collect();
-        let is_over = |since: Duration| now.saturating_sub(since) >= UNREAD_FOR;
+        // Until then, somebody may still correct the configuration. The time counts only while this collector runs, so
+        // one that was off for a night ends nothing when it starts again.
+        let is_over = |since: Duration| now.saturating_sub(since) >= UNSEEN_FOR;
         self.since.iter().filter(|(_, since)| is_over(**since)).map(|(key, _)| key.clone()).collect()
     }
 }

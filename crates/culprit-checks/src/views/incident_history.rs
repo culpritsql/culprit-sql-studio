@@ -332,12 +332,6 @@ pub fn shortened_list(listed: usize, more: u32) -> Message {
     )
 }
 
-/// Nobody saw this trouble end. Its answer says so too, because it still tells what to do.
-pub fn no_longer_observed(last_seen_at: &UtcInstant) -> Message {
-    let last = MessageValue::Timestamp(last_seen_at.to_string());
-    message!("view.incident_history.no_longer_observed", last = last)
-}
-
 /// Nobody read that the trouble was over. It lived in a process that is gone, and the new one started at this time.
 pub fn ended_by_restart(at: &UtcInstant) -> Message {
     message!("view.incident_history.ended_by_restart", at = MessageValue::Timestamp(at.to_string()))
@@ -355,11 +349,7 @@ fn recorded_reasons<E: ReportedEpisode>(
     predecessor_selected: bool,
 ) -> Vec<Message> {
     let episode = revision.episode.history();
-    if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
-        reasons.push(no_longer_observed(&episode.last_seen_at));
-    }
-    reasons.extend(episode.not_followed.as_ref().map(|ended| following::ended(ended, &episode.last_seen_at)));
-    reasons.extend(episode.unseen_end.as_ref().map(following::end_is_unseen));
+    reasons.extend(following::open_end(episode));
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }

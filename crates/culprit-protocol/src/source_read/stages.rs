@@ -6,7 +6,7 @@ use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, Source
 use crate::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::{NotFollowed, RevisionEpisode, RevisionSignal},
+    diagnostic_revision::{NotFollowed, RevisionEpisode, RevisionSignal, UnseenEnd},
     invalid_page,
 };
 use culprit_model::Result;
@@ -188,10 +188,11 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
             || self.source_reads.iter().any(|stage| matches!(stage.state, SourceReadStageState::Collecting))
     }
 
-    /// Nobody reads its database any more, so it ends without a proof that the trouble is over. If the database is read
-    /// again later, its trouble opens a new incident, because nobody saw what happened in between. Its questions end with
-    /// this reason, except for one that is being read right now. An incident of a single capture has nothing else that
-    /// could end. The caller says whether the general question is still open.
+    /// Nobody reads its database any more, or the reads have missed the trouble for so long that nobody waits for its
+    /// end, so it ends without a proof that the trouble is over. If a later read shows the trouble, that opens a new
+    /// incident, because nobody saw what happened in between. Its questions end with this reason, except for one that
+    /// is being read right now. An incident of a single capture has nothing else that could end. The caller says
+    /// whether the general question is still open.
     pub fn stop_observing(&mut self, asks_in_general: bool, issue: &DiagnosticAnalysisIssue) -> Result<()>
     where
         Signal: RevisionSignal,
@@ -244,7 +245,10 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         self.source_reads.stop_unasked(issue, self.lifecycle)?;
         if self.can_end() {
             self.lifecycle = lifecycle;
-            self.unseen_end = None;
+            // How long the reads missed it is the reason of such an end. Any other one needs none.
+            let is_this_end =
+                |unseen: &UnseenEnd| lifecycle == DiagnosticLifecycle::NoLongerObserved && unseen.until.is_some();
+            self.unseen_end = self.unseen_end.take().filter(is_this_end);
         }
         Ok(())
     }

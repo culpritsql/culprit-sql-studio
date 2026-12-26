@@ -139,6 +139,9 @@ impl DiagnosticOriginalEvidence {
         let Some(current) = self.counter_history.as_ref() else { return Ok(self) };
         let mut changes: Vec<_> = current.changes_since(preceding).into_iter().map(ProviderIncident::Engine).collect();
         let before = current.directly_before(preceding);
+        if before.is_some() {
+            self.groups.compare_with_the_read_before();
+        }
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
             let Some(opened) = episode.signal.counter_interval() else { continue };
             if episode.lifecycle.has_ended() || opened.series().is_none() || !episode.history().is_known_in(&self.scope)
@@ -315,6 +318,7 @@ impl DiagnosticOriginalEvidence {
             &self.groups,
             |trigger| self.pressure.as_ref()?.recovery(trigger),
             culprit_checks::blocking::case_of,
+            culprit_checks::following::is_unseen_for_long,
         )?;
         Ok(commit.with_focuses(Vec::new()))
     }

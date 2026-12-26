@@ -1,65 +1,157 @@
-//! A poll that doesn't show a trouble any more can still lack the session that has it. Its incident then stays open and
-//! says why.
-use crate::activity::ActivitySnapshotDescription;
-use culprit_model::coverage::MissingRight;
+//! A read that doesn't show a trouble any more can still lack what would show that it's over. Its incident then stays
+//! open and says why. If no read for a long time shows more, nobody waits for the end any more. `culprit-checks`
+//! decides how long that is.
+use crate::{DiagnosticRecoveryProof, activity::ActivitySnapshotDescription};
+use culprit_model::{
+    UtcInstant,
+    coverage::{MissingRight, SourceState, StateSourceCoverage},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// Why the last poll can't show whether the trouble is over.
+/// What a read says about an incident whose trouble it doesn't show.
+pub enum Miss {
+    /// The trouble is over.
+    Over(DiagnosticRecoveryProof),
+    /// It looked for the trouble, and it can't show that it's over.
+    Unseen(ReadLacks),
+    /// It didn't look for the trouble, or it saw something that can still belong to it.
+    Open,
+}
+
+impl Miss {
+    /// `None` if nothing keeps the read from showing the end, but the trouble can still be there.
+    pub fn without_proof(lacks: Option<ReadLacks>) -> Self {
+        lacks.map_or(Self::Open, Self::Unseen)
+    }
+}
+
+/// Why a read can't show whether the trouble is over.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "reason", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub enum UnseenEnd {
-    /// It stopped at its limit after so many sessions, and the server had more.
+pub enum ReadLacks {
+    /// The poll stopped at its limit after so many sessions, and the server had more.
     Limit { taken: u32 },
-    /// The login can't see every session.
+    /// The login can't see everything.
     Right { right: MissingRight },
-    /// The server doesn't say that it showed every session and what each one does.
+    /// The server doesn't say that it showed everything of this kind.
     Part,
+    /// The read has everything, but nothing any more of what the incident is about. Its engine says that this alone
+    /// doesn't show that the trouble is over.
+    Row,
+    /// Only two reads together show the trouble, and these two can't.
+    Comparison,
 }
 
-impl UnseenEnd {
-    /// `None` if the poll had everybody. A higher limit doesn't help a login that can't see every session, so the
-    /// missing right comes first.
-    pub fn of(poll: &ActivitySnapshotDescription) -> Option<Self> {
-        if poll.coverage.fully_observed() {
-            return None;
-        }
-        Some(match (&poll.coverage.missing_right, poll.cut_off()) {
-            (Some(right), _) => Self::Right { right: right.clone() },
-            (None, Some((taken, _))) => Self::Limit { taken },
-            (None, None) => Self::Part,
+impl ReadLacks {
+    /// `None` if the poll had everybody, or if it failed.
+    pub fn of_poll(poll: &ActivitySnapshotDescription) -> Option<Self> {
+        Some(match (Self::of_source(&poll.coverage)?, poll.cut_off()) {
+            (Self::Part, Some((taken, _))) => Self::Limit { taken },
+            (lacks, _) => lacks,
         })
     }
 
+    /// `None` if the read has everything of this source, or nothing because it failed. A higher limit doesn't help a
+    /// login that can't see everything, so the missing right comes first.
+    pub fn of_source(coverage: &StateSourceCoverage) -> Option<Self> {
+        let failed = matches!(coverage.state, SourceState::Unavailable | SourceState::NotApplicable);
+        if failed || coverage.fully_observed() {
+            return None;
+        }
+        Some(coverage.missing_right.clone().map_or(Self::Part, |right| Self::Right { right }))
+    }
+
     /// The reason after `before`. That the next poll took one session more or less is no news.
-    pub(super) fn after(self, before: Option<Self>) -> Self {
+    fn after(self, before: Self) -> Self {
         match (before, self) {
-            (Some(before @ Self::Limit { .. }), Self::Limit { .. }) => before,
+            (before @ Self::Limit { .. }, Self::Limit { .. }) => before,
             (_, now) => now,
         }
     }
 }
 
+/// Since when no read has shown the trouble, although none could show that it's over. The times are the server's.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct UnseenEnd {
+    /// The first read that missed it.
+    pub since: UtcInstant,
+    /// The read with which that had lasted for so long that nobody waits for the end any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub until: Option<UtcInstant>,
+    /// What the last read lacked.
+    pub why: ReadLacks,
+}
+
+impl UnseenEnd {
+    /// After one more read that looked for the trouble in vain. Only such a read can be the last one, so a time in
+    /// which nobody looked never ends an incident by itself.
+    pub(super) fn next(
+        before: Option<Self>,
+        why: ReadLacks,
+        at: &UtcInstant,
+        is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
+    ) -> Self {
+        let Some(Self { since, until, why: known }) = before else {
+            return Self { since: at.clone(), until: None, why };
+        };
+        let until = until.or_else(|| is_long(&since, at).then(|| at.clone()));
+        Self { since, until, why: why.after(known) }
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
+        self.until.as_ref().is_none_or(|until| self.since < *until)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::UnseenEnd;
-    use crate::{CollectionStop, activity::tests::description};
-    use culprit_model::coverage::SourceFailure;
+    use super::{ReadLacks, UnseenEnd};
+    use crate::{CollectionStop, activity::tests::description, source_read::tests::at};
+    use culprit_model::{ErrorCode, StateSourceCoverage, coverage::SourceFailure};
 
     #[test]
     fn a_poll_with_everybody_has_no_reason_and_a_missing_right_comes_before_the_limit() {
-        assert_eq!(UnseenEnd::of(&description(500, true)), None);
-        assert_eq!(UnseenEnd::of(&description(500, false)), Some(UnseenEnd::Part));
+        assert_eq!(ReadLacks::of_poll(&description(500, true)), None);
+        assert_eq!(ReadLacks::of_poll(&description(500, false)), Some(ReadLacks::Part));
         let mut poll = description(500, false);
         (poll.native_rows, poll.coverage.stopped) = (700, Some(CollectionStop::RowLimit));
-        assert_eq!(UnseenEnd::of(&poll), Some(UnseenEnd::Limit { taken: 500 }));
+        assert_eq!(ReadLacks::of_poll(&poll), Some(ReadLacks::Limit { taken: 500 }));
         // The server counted its sessions. That a poll can end some incidents says nothing about the others.
         poll.counted.waiting = Some(5);
-        assert_eq!(UnseenEnd::of(&poll), Some(UnseenEnd::Limit { taken: 500 }));
+        assert_eq!(ReadLacks::of_poll(&poll), Some(ReadLacks::Limit { taken: 500 }));
         poll.coverage = poll.coverage.with_failure(Some(SourceFailure::missing(&["PROCESS"])));
-        let Some(UnseenEnd::Right { right }) = UnseenEnd::of(&poll) else { panic!("a higher limit doesn't help") };
+        let Some(ReadLacks::Right { right }) = ReadLacks::of_poll(&poll) else { panic!("a higher limit doesn't help") };
         assert_eq!(right.names().unwrap().render(), "PROCESS");
+    }
+
+    #[test]
+    fn a_read_that_failed_or_was_refused_did_not_look() {
+        let refused = [SourceFailure::missing(&["PROCESS"]), ErrorCode::QueryFailed.into()];
+        for failure in refused {
+            let failed = StateSourceCoverage::unavailable("waits".into(), failure, None);
+            assert_eq!(ReadLacks::of_source(&failed), None, "{failed:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_miss_stays_and_only_a_read_that_looked_long_after_it_is_the_last_one() {
+        let next = |before, why, minute| {
+            UnseenEnd::next(before, why, &at(minute), |since, now| (since, now) >= (&at(1), &at(5)))
+        };
+        let first = next(None, ReadLacks::Limit { taken: 500 }, 1);
+        assert_eq!(first, UnseenEnd { since: at(1), until: None, why: ReadLacks::Limit { taken: 500 } });
+        assert_eq!(next(Some(first.clone()), ReadLacks::Limit { taken: 498 }, 2), first, "nothing new is written");
+        let last = next(Some(first.clone()), ReadLacks::Part, 6);
+        assert_eq!(last, UnseenEnd { since: at(1), until: Some(at(6)), why: ReadLacks::Part });
+        assert!(first.is_valid() && last.is_valid());
+        assert_eq!(next(Some(last), ReadLacks::Part, 7).until, Some(at(6)));
+        assert!(!UnseenEnd { until: Some(at(1)), ..first }.is_valid());
     }
 }

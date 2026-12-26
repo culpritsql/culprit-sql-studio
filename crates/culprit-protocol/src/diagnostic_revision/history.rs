@@ -1,7 +1,7 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
 use super::{
-    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, Moments, NotFollowed, OldMoment, Recurrence,
+    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, Miss, Moments, NotFollowed, OldMoment, Recurrence,
     RevisionEpisode, StatementPause, UnseenEnd,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
@@ -107,11 +107,13 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub not_followed: Option<NotFollowed>,
-    /// Only of an uncertain incident, if the last poll didn't show its trouble and can't show either that it's over.
+    /// Set when reads that looked for the trouble don't show it any more, and none of them could show that it's over.
+    /// The incident is uncertain then, or it has ended with this as its reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unseen_end: Option<UnseenEnd>,
-    /// The one before it about the same trouble, if that one ended so. It is known when this incident opens.
+    /// The one before it about the same trouble, if that one ended without a proof. It is known when this incident
+    /// opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earlier: Option<EarlierIncident>,
@@ -290,20 +292,26 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 
     /// Recovery is permanent, except that quiet hours can be a pause. A later recurrence of anything else needs an
-    /// independent opening receipt.
+    /// independent opening receipt. `is_long` says whether reads have missed the trouble for so long that nobody waits
+    /// for its end any more.
     pub fn mark_absent(
         &mut self,
-        recovery: Option<DiagnosticRecoveryProof>,
-        unseen_end: Option<UnseenEnd>,
+        miss: Miss,
+        at: &UtcInstant,
+        is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
     ) -> culprit_model::Result<()> {
         if self.lifecycle.has_ended() {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
         }
-        self.lifecycle =
-            if recovery.is_some() { DiagnosticLifecycle::Resolved } else { DiagnosticLifecycle::Uncertain };
-        let before = self.unseen_end.take();
-        self.unseen_end = unseen_end.filter(|_| recovery.is_none()).map(|why| why.after(before));
-        self.recovery = recovery;
+        (self.lifecycle, self.recovery) = (DiagnosticLifecycle::Uncertain, None);
+        match miss {
+            Miss::Over(proof) => {
+                (self.lifecycle, self.recovery) = (DiagnosticLifecycle::Resolved, Some(proof));
+                self.unseen_end = None;
+            }
+            Miss::Unseen(why) => self.unseen_end = Some(UnseenEnd::next(self.unseen_end.take(), why, at, is_long)),
+            Miss::Open => (),
+        }
         Ok(())
     }
 
@@ -595,7 +603,8 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         let shows_nothing_new = self.latest == next.latest && self.peak == next.peak;
         let ends_differently = next.lifecycle != self.lifecycle
             || self.recovery != next.recovery
-            || self.not_followed != next.not_followed;
+            || self.not_followed != next.not_followed
+            || self.unseen_end != next.unseen_end;
         if self.lifecycle.has_ended() && !came_back && (ends_differently || !shows_nothing_new && !happened_again)
             || next.lifecycle.ended_without_proof() && !shows_nothing_new
         {

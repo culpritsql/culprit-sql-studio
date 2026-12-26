@@ -5,6 +5,7 @@ use crate::telemetry::{
     read_context,
 };
 use culprit_checks::{
+    following::is_unseen_for_long,
     ledger::{Ledger, hours_to_follow},
     query_family::recorded::TEXT_RULES,
 };
@@ -30,7 +31,7 @@ use culprit_protocol::{
     CollectionTarget, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     DiagnosticLifecycle, QueryHistoryDescription, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
     QueryIdGeneration, RecordedHour, SourcePartition,
-    diagnostic_revision::{Absence, Recurrence},
+    diagnostic_revision::{Absence, Miss, Recurrence},
     query_definitions::NativeDefinitionIdentity,
     runtime_population::{NativeRuntimePopulation, NativeRuntimePopulationCatalog},
 };
@@ -398,7 +399,7 @@ fn an_incident_that_breaks_a_rule_costs_the_others_of_its_hour_nothing() {
         });
         assert!(!batch.observe(&orders.0, orders.1, |_, _| Err(locate_error!(invalid()))).unwrap());
         assert!(!sees_stock || batch.observe(&stock.0, stock.1, |_, _| Ok(())).unwrap());
-        batch.review_absences(|_| Some(Absence { recovery: None, issue: None, unseen_end: None }));
+        batch.review_absences(is_unseen_for_long, |_| Some(Absence { miss: Miss::Open, issue: None }));
         batch.finish().unwrap()
     };
     let hour = busy(0);

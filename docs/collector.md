@@ -2686,9 +2686,8 @@ of each kind:
 | ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
 
 If the poll has as many sessions of a kind as it counted, nobody of that kind is missing. If one is missing, the
-incident stays open. An uncertain incident says why the last poll couldn't show its end: the poll stopped at its limit,
-the login lacks a right, or the server doesn't say that it showed every session. A higher `max_snapshot_rows` lets a
-poll take more sessions. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
+incident stays open and [says why](#when-no-read-can-show-the-end). A higher `max_snapshot_rows` lets a poll take more
+sessions. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
 `track_activities` off, leaves the number unknown. On PostgreSQL, so does a blocker that the poll had left out and then
 read on its own, for the kinds that it belongs to by then.
 
@@ -2809,6 +2808,24 @@ still apply. These policies establish bounded admission, rather than measured pr
 retain their declared measured or unqualified status; the presence of a recipe never enables it automatically.
 Saving an episode does not establish a completed root-cause investigation. Existing explicit page-target collection
 remains separately bounded.
+
+### When no read can show the end
+
+An incident ends as `resolved` only when a read shows that the trouble is over. A read that doesn't show the trouble can
+be unable to show that, and the incident becomes `uncertain`. It says why:
+
+- The poll stopped at its limit, or can't say that it saw everything.
+- The login lacks a right.
+- The server no longer lists what the incident is about. That alone doesn't always mean that the trouble is over.
+- Only two reads that follow each other could show that it got better, and these two can't tell.
+
+If no read shows the trouble again for an hour, the incident ends as `no-longer-observed`. It says when the trouble was
+last seen, which reads looked for it in vain, and that nobody knows whether it's over. The hour begins with the first of
+these reads, and only another read that looked for the trouble ends it. A read that failed, or that the server refused,
+counts for nothing. A read that shows the trouble starts the hour again. An incident whose database nobody reads for an
+hour ends the same way.
+
+If the trouble shows up later, it's a new incident. For a day after the end, the new one names the one before it.
 
 ### Finite questions from retained signals
 

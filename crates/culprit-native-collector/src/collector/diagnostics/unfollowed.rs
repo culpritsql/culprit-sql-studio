@@ -1,6 +1,7 @@
 //! What it costs an incident that its step breaks a rule of Culprit or finds no room: only that step. The other
 //! incidents of the diagnosis have theirs. If a few samples in a row break a rule, nobody follows this incident any
-//! more, so none stays open for ever with nothing new in it. One without room is tried again with each sample.
+//! more, so none stays open for ever with nothing new in it. One without room is tried again with each sample. The same
+//! step ends the incidents whose trouble no read has shown for long.
 use super::transition::{commit_revision, lose_only_the_change};
 use super::*;
 use crate::collector::outbox::Files;
@@ -64,7 +65,8 @@ fn stays_as_it_was(incident: &str, error: &Error) -> DiagnosisRefusal {
 }
 
 /// Counts whose step broke a rule, now that the diagnosis is saved, and ends those that nobody can follow. One without
-/// room isn't counted, and its count doesn't start again either. Returns everything that the diagnosis misses.
+/// room isn't counted, and its count doesn't start again either. Then it ends those that this sample was the last one
+/// to look for. Returns everything that the diagnosis misses.
 pub(super) fn give_up(
     files: &mut Files,
     input: &DiagnosticInput,
@@ -86,15 +88,21 @@ pub(super) fn give_up(
     let open = open.map(|episode| (episode.id.as_str(), episode)).collect::<BTreeMap<_, _>>();
     let database = update.checkpoint.target.telemetry_id()?;
     let counted = files.refused_in_a_row.count(database, &open.keys().copied().collect(), &went_on, refused.keys());
+    let at = &update.analyzed_at;
+    let mut end = |incident: &str, step: &dyn Fn(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>| {
+        let input = files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+        let ended = commit_revision(files, &input, incident, step);
+        refusals.extend(lose_only_the_change(&input, incident, ended)?.map(|(_, _, refusal)| refusal));
+        Result::Ok(())
+    };
     for (incident, times) in counted {
         let (Some(episode), Some(rule)) = (open.get(incident.as_str()), refused.get(&incident)) else { continue };
-        if !following::stops(times, episode.earlier.as_ref(), &update.analyzed_at) {
-            continue;
+        if following::stops(times, episode.earlier.as_ref(), at) {
+            end(&incident, &|episode| episode.stop_following(rule.clone(), at))?;
         }
-        let input = files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        let end = |episode: &DiagnosticEpisode| episode.stop_following(rule.clone(), &update.analyzed_at);
-        let ended = commit_revision(files, &input, &incident, end);
-        refusals.extend(lose_only_the_change(&input, &incident, ended)?.map(|(_, _, refusal)| refusal));
+    }
+    for (incident, _) in open.iter().filter(|(_, episode)| episode.is_unseen_for_long()) {
+        end(incident, &|episode| episode.stop_observing(at.as_str()))?;
     }
     Ok(refusals)
 }

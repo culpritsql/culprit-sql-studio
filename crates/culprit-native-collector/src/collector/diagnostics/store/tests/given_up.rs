@@ -1,5 +1,5 @@
-//! An incident whose steps keep breaking a rule of Culprit. The others open, go on and end, and this one doesn't stay
-//! open for ever.
+//! An incident whose steps keep breaking a rule of Culprit, or whose end no poll can show. The others open, go on and end,
+//! and this one doesn't stay open for ever.
 use super::*;
 use crate::collector::{
     capture::test_capture_admission,
@@ -67,11 +67,16 @@ impl Polls {
     }
 
     async fn see(&mut self, sessions: &[&str]) -> BTreeSet<DiagnosisRefusal> {
+        self.poll(sessions, true).await
+    }
+
+    /// `is_complete` says whether nobody else can be there.
+    async fn poll(&mut self, sessions: &[&str], is_complete: bool) -> BTreeSet<DiagnosisRefusal> {
         let (second, rows) = (self.second, sessions.iter().map(|session| activity(session)).collect::<Vec<_>>());
         self.second += 2;
         let poll = || {
             let rows = rows.clone();
-            move |files: &mut Files| Ok(baseline(files, rows, true, second))
+            move |files: &mut Files| Ok(baseline(files, rows, is_complete, second))
         };
         self.outbox().files.run(poll).await.unwrap();
         let policies =
@@ -108,6 +113,53 @@ impl Polls {
         found.retain(|incident| session(incident) == of && incident.lifecycle == lifecycle);
         let [found] = found.try_into().unwrap_or_else(|found| panic!("one {lifecycle:?} incident: {found:?}"));
         found
+    }
+}
+
+/// Without this end, it would stay open for as long as its database is read.
+#[tokio::test]
+async fn one_that_incomplete_polls_miss_for_an_hour_ends_and_the_next_one_names_it() {
+    const MINUTE: u32 = 60;
+    let mut polls = Polls::of(&["41", "42"]).await;
+    polls.poll(&["42"], false).await;
+    let missed = polls.only("41", DiagnosticLifecycle::Uncertain).await;
+    let since = missed.unseen_end.clone().unwrap().since;
+    polls.second += 58 * MINUTE;
+    polls.poll(&["42"], false).await;
+    assert_eq!(polls.open().await, ["41", "42"], "two minutes are missing");
+    polls.restart().await;
+    polls.second += 2 * MINUTE;
+    assert_eq!(polls.poll(&["42"], false).await, BTreeSet::new());
+    let ended = polls.only("41", DiagnosticLifecycle::NoLongerObserved).await;
+    let unseen = ended.unseen_end.clone().unwrap();
+    assert_eq!((&ended.id, &unseen.since, ended.recovery.is_some()), (&missed.id, &since, false));
+    assert!(!ended.has_owed_question());
+    assert_eq!(polls.open().await, ["42"]);
+
+    // It was there all the time. The second poll that sees it at work opens an incident.
+    polls.poll(&["41", "42"], false).await;
+    polls.poll(&["41", "42"], false).await;
+    let next = polls.only("41", DiagnosticLifecycle::Active).await;
+    let earlier = next.earlier.clone().unwrap();
+    assert_eq!((earlier.id, earlier.lifecycle), (ended.id, DiagnosticLifecycle::NoLongerObserved));
+    assert_eq!(Some(earlier.ended_at), unseen.until);
+}
+
+#[tokio::test]
+async fn a_poll_that_shows_the_trouble_again_starts_the_hour_again() {
+    const MINUTE: u32 = 60;
+    let mut polls = Polls::of(&["41"]).await;
+    for (minutes, sessions, is_open) in [
+        (1, &[][..], true),
+        (40, &["41"][..], true),
+        (0, &["41"], true),
+        (40, &[], true),
+        (59, &[], true),
+        (1, &[], false),
+    ] {
+        polls.second += minutes * MINUTE;
+        polls.poll(sessions, false).await;
+        assert_eq!(!polls.open().await.is_empty(), is_open, "after {minutes} more minutes with {sessions:?}");
     }
 }
 
@@ -174,7 +226,7 @@ async fn the_third_poll_in_a_row_ends_it_and_the_next_one_opens_an_incident_that
     let next = polls.only("41", DiagnosticLifecycle::Active).await;
     let earlier = next.earlier.clone().unwrap();
     assert_eq!((&earlier.id, &earlier.first_seen_at), (&ended.id, &ended.first_seen_at));
-    assert_eq!(earlier.not_followed_since, why.since);
+    assert_eq!((earlier.lifecycle, &earlier.ended_at), (DiagnosticLifecycle::NotFollowed, &why.since));
     assert_eq!(polls.only("42", DiagnosticLifecycle::Active).await.earlier, None);
 
     // The rule breaks again. One cause doesn't open and end an incident every few polls.

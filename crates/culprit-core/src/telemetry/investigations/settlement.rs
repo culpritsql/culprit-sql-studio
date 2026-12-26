@@ -165,13 +165,23 @@ impl DiagnosticEpisode {
         DiagnosticRevision::with_inputs(Some(self), next, at, &[])
     }
 
-    /// Nobody reads its database any more, so nobody can say what became of the trouble. None if there is nothing left to
-    /// end. A question that is being read right now keeps its place, and the next call ends it if it got no answer.
+    /// Nobody reads its database any more, or nobody waits for its end any more, so nobody can say what became of the
+    /// trouble. None if there is nothing left to end. A question that is being read right now keeps its place, and the
+    /// next call ends it if it got no answer.
     pub fn stop_observing(&self, at: &str) -> Result<Option<DiagnosticRevision>> {
         let mut next = self.clone();
-        let unread = Issue::SourceUnavailable { code: None, stopped: None };
-        next.history_mut().stop_observing(self.states_general_question(), &unread)?;
+        let why = if self.is_unseen_for_long() {
+            Issue::NativeContextGone
+        } else {
+            Issue::SourceUnavailable { code: None, stopped: None }
+        };
+        next.history_mut().stop_observing(self.states_general_question(), &why)?;
         DiagnosticRevision::between(Some(self), next, at)
+    }
+
+    /// No read has shown its trouble for long, and none could show that it's over. It is still open.
+    pub fn is_unseen_for_long(&self) -> bool {
+        !self.lifecycle.has_ended() && self.unseen_end.as_ref().is_some_and(|unseen| unseen.until.is_some())
     }
 
     /// The last samples broke this rule when they said something about it, so nobody follows it any more. None if there

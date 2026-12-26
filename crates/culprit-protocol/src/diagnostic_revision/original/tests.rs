@@ -15,6 +15,7 @@ fn read(from: u32, until: u32) -> RecoveryInventory {
         from: at(from),
         until: at(until),
         complete: [("waits".to_owned(), SourceState::Collected)].into(),
+        partial: BTreeMap::new(),
         declared: 1,
         healthy: HashMap::new(),
         undecided: HashSet::new(),
@@ -81,4 +82,34 @@ fn what_only_two_reads_show_is_over_when_two_later_ones_show_it() {
     seen_since.last_seen_at = at(7);
     assert_eq!(compared(&read(5, 6), &seen_since, Some(&rows)), None, "an older read came later");
     assert_eq!(compared(&read(5, 6), &incident(Signal::Waits), Some(&rows)), None, "nobody compares this one");
+}
+
+/// Why a read can't show the end of an incident that it doesn't show. The read has everything unless a test says less.
+#[test]
+fn a_read_says_what_it_lacks_only_if_it_looked_for_the_trouble() {
+    let lacks =
+        |read: &RecoveryInventory, open: &HistoryOf<Episode>, is_compared| read.lacks(&open.scope, open, is_compared);
+    let waits = incident(Signal::Waits);
+    assert_eq!(lacks(&read(5, 6), &waits, false), Some(ReadLacks::Row), "its engine doesn't take that for the end");
+    let mut undecided = read(5, 6);
+    undecided.undecided.insert(TASK.clone());
+    assert_eq!(lacks(&undecided, &waits, false), None, "its row is still there");
+
+    let right = ReadLacks::Right { right: culprit_model::coverage::MissingRight::NotKnown };
+    for why in [ReadLacks::Part, right] {
+        let partial = [("waits".to_owned(), why.clone())].into();
+        let part = RecoveryInventory { complete: BTreeMap::new(), partial, ..read(5, 6) };
+        assert_eq!(lacks(&part, &waits, false), Some(why.clone()));
+        assert_eq!(lacks(&part, &incident(Signal::Listed), false), Some(why));
+    }
+    let failed = RecoveryInventory { complete: BTreeMap::new(), ..read(5, 6) };
+    assert_eq!(lacks(&failed, &waits, false), None, "it didn't look");
+    assert_eq!(lacks(&read(5, 6), &incident(Signal::Listed), false), None, "that proves the end");
+
+    let compared = incident(Signal::Compared);
+    assert_eq!(lacks(&read(5, 6), &compared, true), Some(ReadLacks::Comparison));
+    assert_eq!(lacks(&read(5, 6), &compared, false), None, "the read before is missing, so nobody compared");
+    let mut seen_since = waits.clone();
+    seen_since.last_seen_at = at(7);
+    assert_eq!(lacks(&read(5, 6), &seen_since, false), None, "an older read came later");
 }

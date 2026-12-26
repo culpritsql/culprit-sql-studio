@@ -3,7 +3,7 @@ use crate::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     blocking::CaseLink,
-    diagnostic_revision::{EarlierIncident, EpisodeRevision, NotFollowed, TransitionViolation},
+    diagnostic_revision::{EarlierIncident, EpisodeRevision, NotFollowed, ReadLacks, TransitionViolation, UnseenEnd},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use culprit_model::{
@@ -214,9 +214,19 @@ fn it_can_come_back_for_two_days() {
     assert!(ended.is_over_for_good(&at(5 + HOURS_TO_NAME_THE_EARLIER)));
     let earlier = ended.as_earlier(&at(4 + HOURS_TO_NAME_THE_EARLIER)).unwrap();
     assert!(ended.is_named_by(&earlier) && !open().is_named_by(&earlier));
-    let since = EarlierIncident { not_followed_since: at(3), ..earlier.clone() };
+    let since = EarlierIncident { ended_at: at(3), ..earlier.clone() };
     assert!(!ended.is_named_by(&since) && !ended.is_named_by(&EarlierIncident { id: digest("another"), ..earlier }));
     assert_eq!((ended.as_earlier(&at(5 + HOURS_TO_NAME_THE_EARLIER)), open().as_earlier(&at(1))), (None, None));
+
+    // The same goes for one whose end no read could show. If nobody reads its database, no new one follows it soon.
+    let missed = |until| Some(UnseenEnd { since: at(2), until, why: ReadLacks::Part });
+    let lost = |unseen_end| History { lifecycle: DiagnosticLifecycle::NoLongerObserved, unseen_end, ..open() };
+    let earlier = lost(missed(Some(at(4)))).as_earlier(&at(4 + HOURS_TO_NAME_THE_EARLIER)).unwrap();
+    assert_eq!((earlier.lifecycle, &earlier.ended_at), (DiagnosticLifecycle::NoLongerObserved, &at(4)));
+    assert!(lost(missed(Some(at(4)))).is_named_by(&earlier) && !ended.is_named_by(&earlier));
+    assert_eq!((lost(None).as_earlier(&at(5)), lost(None).ended_but_kept()), (None, None));
+    let uncertain = History { lifecycle: DiagnosticLifecycle::Uncertain, unseen_end: missed(None), ..open() };
+    assert_eq!((uncertain.as_earlier(&at(5)), uncertain.ended_but_kept()), (None, None), "it goes on");
 }
 
 #[test]

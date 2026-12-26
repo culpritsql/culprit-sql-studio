@@ -1,5 +1,6 @@
 use super::{
-    DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord,
+    CaseExplanation, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal, IncidentExplanations, NativeProjection,
+    TelemetryRecord,
 };
 use crate::telemetry::{EngineSignal, SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
@@ -9,7 +10,7 @@ use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{
     ActivityCondition,
     collector_fleet::ActivityPolicy,
-    diagnostic_revision::{EarlierIncident, NotFollowed, UnseenEnd},
+    diagnostic_revision::{EarlierIncident, NotFollowed, ReadLacks, UnseenEnd},
 };
 
 mod blocking;
@@ -257,8 +258,12 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let mut unobserved = episode.clone();
     unobserved.lifecycle = DiagnosticLifecycle::NoLongerObserved;
     let last = IncidentExplanations::new(&[&poll]).for_episode_in(&unobserved, &roster).unwrap().explanation;
-    let nobody_looked = culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at);
-    assert!(!explanation.limitations.contains(&nobody_looked) && last.limitations.contains(&nobody_looked));
+    let says_all_of = |explanation: &CaseExplanation, episode: &DiagnosticEpisode| {
+        let said = culprit_checks::following::open_end(episode.history());
+        assert!(!said.is_empty());
+        said.iter().all(|sentence| explanation.limitations.contains(sentence))
+    };
+    assert!(!says_all_of(&explanation, &unobserved) && says_all_of(&last, &unobserved));
     assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
 
     // The same when Culprit itself can't go on with it.
@@ -266,22 +271,22 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let mut ended = episode.clone();
     (ended.lifecycle, ended.not_followed) = (DiagnosticLifecycle::NotFollowed, Some(stopped.clone()));
     let last = IncidentExplanations::new(&[&poll]).for_episode_in(&ended, &roster).unwrap().explanation;
-    assert!(last.limitations.contains(&culprit_checks::following::ended(&stopped, &episode.last_seen_at)));
+    assert!(says_all_of(&last, &ended));
     assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
 
     // As long as a poll can't show the end, the open incident gives the reason.
     let mut open = episode.clone();
-    let why = UnseenEnd::Limit { taken: 500 };
-    let unseen = culprit_checks::following::end_is_unseen(&why);
-    (open.lifecycle, open.unseen_end) = (DiagnosticLifecycle::Uncertain, Some(why));
+    let missed = UnseenEnd { since: episode.last_seen_at.clone(), until: None, why: ReadLacks::Limit { taken: 500 } };
+    (open.lifecycle, open.unseen_end) = (DiagnosticLifecycle::Uncertain, Some(missed));
     let last = IncidentExplanations::new(&[&poll]).for_episode_in(&open, &roster).unwrap().explanation;
-    assert!(!explanation.limitations.contains(&unseen) && last.limitations.contains(&unseen));
+    assert!(!says_all_of(&explanation, &open) && says_all_of(&last, &open));
 
     // The incident after one that nobody could follow names it.
     let earlier = EarlierIncident {
         id: ended.id.clone(),
         first_seen_at: ended.first_seen_at.clone(),
-        not_followed_since: stopped.since.clone(),
+        lifecycle: ended.lifecycle,
+        ended_at: stopped.since.clone(),
     };
     let mut next = episode.clone();
     next.earlier = Some(earlier.clone());

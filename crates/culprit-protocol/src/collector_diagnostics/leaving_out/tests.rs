@@ -146,7 +146,8 @@ fn a_new_incident_only_names_one_that_really_ended_so() {
     let truth = EarlierIncident {
         id: ended.0.id.clone(),
         first_seen_at: ended.0.first_seen_at.clone(),
-        not_followed_since: at(1),
+        lifecycle: DiagnosticLifecycle::NotFollowed,
+        ended_at: at(1),
     };
     let named = |before: &Episode, earlier: &EarlierIncident| {
         let mut new = opened("new");
@@ -161,7 +162,8 @@ fn a_new_incident_only_names_one_that_really_ended_so() {
     assert_eq!(named(&ended, &truth).0, Ok(()));
     let wrong = [
         named(&opened("one"), &truth),
-        named(&ended, &EarlierIncident { not_followed_since: at(0), ..truth.clone() }),
+        named(&ended, &EarlierIncident { ended_at: at(0), ..truth.clone() }),
+        named(&ended, &EarlierIncident { lifecycle: DiagnosticLifecycle::NoLongerObserved, ..truth.clone() }),
         named(&ended, &EarlierIncident { id: opened("another").0.id, ..truth.clone() }),
     ];
     for (checked, untrue) in wrong {

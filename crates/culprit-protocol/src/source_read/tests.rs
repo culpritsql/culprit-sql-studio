@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     ActivityPopulation, DiagnosticAnalysisStatus as Status, DiagnosticRecoveryProof, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue as Issue,
-    diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, NotFollowed, TransitionViolation},
+    diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, Miss, NotFollowed, TransitionViolation},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use DiagnosticLifecycle::{Active, Happened, NoLongerObserved, Resolved, Uncertain};
@@ -117,10 +117,9 @@ fn an_incident_that_nobody_observed_never_goes_on() {
         assert_eq!(next(&|next| next.lifecycle = again, &ended), Err(TransitionViolation::Recovery), "{again:?}");
     }
     assert!(ended.clone().observe(&at(1), &evidence("second")).is_err());
-    assert!(ended.clone().mark_absent(None, None).is_err());
-    assert!(
-        before.clone().observe(&at(1), &evidence("second")).is_ok() && before.clone().mark_absent(None, None).is_ok()
-    );
+    let missed = |mut incident: HistoryOf<Episode>| incident.mark_absent(Miss::Open, &at(1), |_, _| false);
+    assert!(missed(ended).is_err());
+    assert!(before.clone().observe(&at(1), &evidence("second")).is_ok() && missed(before).is_ok());
 }
 
 /// It ends like one that nobody observes, and it says which rule broke. Its questions say the same.
@@ -201,7 +200,7 @@ fn both_kinds_of_questions_end_in_one_step_and_a_running_read_keeps_its_place() 
 fn over(before: &HistoryOf<Episode>) -> HistoryOf<Episode> {
     let mut after = Episode(before.clone());
     let proof = DiagnosticRecoveryProof::CompleteScope { capture: evidence("quiet").capture_ref() };
-    after.0.mark_absent(Some(proof), None).unwrap();
+    after.0.mark_absent(Miss::Over(proof), &at(1), |_, _| false).unwrap();
     let mut after = after.settle_recovery().unwrap().0;
     (after.analysis, after.issue) = (Status::Unresolved, Some(Issue::NativeContextGone));
     after

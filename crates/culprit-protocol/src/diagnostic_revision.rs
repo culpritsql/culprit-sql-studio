@@ -40,7 +40,7 @@ pub use moments::{EarlierMoments, Moment, MomentTime, Moments};
 mod not_followed;
 pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
 mod unseen_end;
-pub use unseen_end::UnseenEnd;
+pub use unseen_end::{Miss, ReadLacks, UnseenEnd};
 mod recurrence;
 pub(crate) use recurrence::are_valid;
 pub use recurrence::{

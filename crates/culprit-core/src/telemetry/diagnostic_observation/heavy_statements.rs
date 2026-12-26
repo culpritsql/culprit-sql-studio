@@ -6,6 +6,7 @@ use super::{
     Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticReport, recorded_history::CapturedHistory};
+use culprit_checks::following::is_unseen_for_long;
 use culprit_checks::ledger::{
     AfterHour, Ledger, OpenIncident, after_hour, comes_back, is_known_beside, opening, whole_hour,
 };
@@ -22,7 +23,7 @@ use culprit_model::{
 use culprit_protocol::{
     CountedStatements, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticOriginals, QueryExecutionPopulation,
     QueryHistoryDescription, RecordedHour, RecordedText, StatementCounterSample, StatementObservation, StatementPoint,
-    diagnostic_revision::{Absence, ObservationBatch},
+    diagnostic_revision::{Absence, Miss, ObservationBatch, ReadLacks},
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -128,28 +129,27 @@ impl<'a> HeavyStatementEvidence<'a> {
         for episode in others.into_iter().filter(|episode| !self.whole_hour(episode).is_empty()) {
             batch.amend(episode, |episode| self.finish(episode));
         }
-        batch.review_absences(|episode| {
+        batch.review_absences(is_unseen_for_long, |episode| {
             if self.history.scope().replaces(&episode.scope) {
                 // An hour from before the restore can be read after it.
                 return (episode.last_seen_at <= self.recorded.until).then(|| Absence {
-                    recovery: Some(DiagnosticRecoveryProof::HistoryReplaced {
+                    miss: Miss::Over(DiagnosticRecoveryProof::HistoryReplaced {
                         capture: self.input.clone(),
                         at: self.recorded.until.clone(),
                     }),
                     issue: None,
-                    unseen_end: None,
                 });
             }
-            let recovery = match after.get(&episode.id)? {
+            let miss = match after.get(&episode.id)? {
                 AfterHour::GoesOn | AfterHour::Known | AfterHour::Undecided => return None,
-                AfterHour::Lost => None,
-                AfterHour::Over { quiet } => Some(DiagnosticRecoveryProof::QuietHours {
+                AfterHour::Lost => Miss::Unseen(ReadLacks::Row),
+                AfterHour::Over { quiet } => Miss::Over(DiagnosticRecoveryProof::QuietHours {
                     capture: self.input.clone(),
                     since: quiet.start.start()?,
                     until: quiet.end.start()?,
                 }),
             };
-            Some(Absence { recovery, issue: None, unseen_end: None })
+            Some(Absence { miss, issue: None })
         });
         let update = batch.finish()?.with_focuses(Vec::new());
         Ok((!update.revisions.is_empty() || !update.refusals.is_empty()).then_some(update))

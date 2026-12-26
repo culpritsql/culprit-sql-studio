@@ -545,14 +545,8 @@ struct SeenInPoll {
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has seen how it went on.
 fn say_if_the_end_is_unseen(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
-    if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
-        case.add_limitation(culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at));
-    }
-    if let Some(ended) = &episode.not_followed {
-        case.add_limitation(culprit_checks::following::ended(ended, &episode.last_seen_at));
-    }
-    if let Some(why) = &episode.unseen_end {
-        case.add_limitation(culprit_checks::following::end_is_unseen(why));
+    for said in culprit_checks::following::open_end(episode.history()) {
+        case.add_limitation(said);
     }
 }
 

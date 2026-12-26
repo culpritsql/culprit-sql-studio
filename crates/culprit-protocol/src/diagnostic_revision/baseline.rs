@@ -1,12 +1,12 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
-    GroupReport, HistoryOf, Moment, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
-    StatementRecurrence, UnseenEnd, history::episode_id, moments, recurrence,
+    GroupReport, HistoryOf, Miss, Moment, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
+    StatementRecurrence, history::episode_id, moments, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticRecoveryProof, MAX_DIAGNOSTIC_EPISODES,
+    DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
     collector_diagnostics::may_go,
     collector_fleet::DiagnosticAnalysisIssue,
@@ -19,11 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Evidence for an admitted episode that was missing from an observed population.
 pub struct Absence {
-    pub recovery: Option<DiagnosticRecoveryProof>,
-    /// With a recovery, why the open question about it can't be answered any more.
+    pub miss: Miss,
+    /// If the trouble is over, why the open question about it can't be answered any more.
     pub issue: Option<DiagnosticAnalysisIssue>,
-    /// Without a recovery, why this observation can't show one.
-    pub unseen_end: Option<UnseenEnd>,
 }
 
 /// One observation can advance a given episode at most once. Unchanged episodes stay borrowed until publication.
@@ -151,14 +149,14 @@ where
         Ok(self.ended.iter().rev().find(|ended| ended.scope == scope && ended.statement == *statement))
     }
 
-    /// The last incident about this trouble that nobody could follow. Whoever reads the new one sees that it's the
+    /// The last incident about this trouble that ended without a proof. Whoever reads the new one sees that it's the
     /// same.
-    fn not_followed(&self, signal: &Episode::Signal) -> Option<EarlierIncident> {
+    fn ended_unproven(&self, signal: &Episode::Signal) -> Option<EarlierIncident> {
         let ended = self.prior.values().map(|episode| episode.history()).filter_map(|history| {
             let earlier = history.as_earlier(self.at)?;
             (history.scope.same_scope(self.scope) && history.signal.is_same_trouble(signal)).then_some(earlier)
         });
-        ended.max_by(|one, other| one.not_followed_since.cmp(&other.not_followed_since))
+        ended.max_by(|one, other| one.ended_at.cmp(&other.ended_at))
     }
 
     pub fn is_ongoing(&self, signal: &Episode::Signal) -> bool {
@@ -258,30 +256,45 @@ where
             let returned = StatementRecurrence { earlier: Some(earlier.clone()), ..Default::default() };
             history.recurrence = Some(Recurrence::Statement(returned));
         }
-        history.earlier = self.not_followed(signal);
+        history.earlier = self.ended_unproven(signal);
         Episode::from_history(history)
     }
 
     /// The inventory supplies the recovery proof. A change in the selection policy alone only records uncertainty.
-    pub fn review_absences(&mut self, assess: impl Fn(&Episode) -> Option<Absence>) {
+    /// `is_long` says whether reads have missed a trouble for so long that nobody waits for its end any more.
+    pub fn review_absences(
+        &mut self,
+        is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
+        assess: impl Fn(&Episode) -> Option<Absence>,
+    ) {
         let refused = self.clock_went_back();
         for episode in self.unobserved() {
-            if let Some(absence) = assess(episode) {
-                let had_proof = absence.recovery.is_some();
-                let recovery =
-                    absence.recovery.filter(|proof| !refused && episode.history().is_ended_by(proof, self.at));
-                // Without its proof, the request may still be there, so the reason that came with it doesn't hold.
-                let issue = absence.issue.filter(|_| recovery.is_some() == had_proof);
+            if let Some(Absence { miss, issue }) = assess(episode) {
+                let (miss, issue) = match miss {
+                    Miss::Over(proof) if !refused && episode.history().is_ended_by(&proof, self.at) => {
+                        (Miss::Over(proof), issue)
+                    }
+                    // Without its proof, the request may still be there, so the reason that came with it doesn't hold.
+                    Miss::Over(_) => (Miss::Open, None),
+                    // Its time is before the trouble was last seen.
+                    Miss::Unseen(_) if refused => (Miss::Open, issue),
+                    miss => (miss, issue),
+                };
                 let history = episode.history();
-                let next = Self::absent(episode, Absence { recovery, issue, ..absence });
+                let next = self.absent(episode, Absence { miss, issue }, &is_long);
                 self.follow(history.id.clone(), &history.signal, next);
             }
         }
     }
 
-    fn absent(episode: &Episode, Absence { recovery, issue, unseen_end }: Absence) -> Result<Episode> {
+    fn absent(
+        &self,
+        episode: &Episode,
+        Absence { miss, issue }: Absence,
+        is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
+    ) -> Result<Episode> {
         let mut next = episode.clone();
-        next.history_mut().mark_absent(recovery, unseen_end)?;
+        next.history_mut().mark_absent(miss, self.at, is_long)?;
         if next.history().lifecycle == DiagnosticLifecycle::Resolved {
             next = next.settle_recovery()?;
             if issue.is_some() {
@@ -299,6 +312,7 @@ where
     /// Reconcile fragments once per group. Only the exact original scope can settle a missing group.
     ///
     /// `case_of` finds the case of the polls that already speaks for a wait. A second one for it would say less.
+    /// `is_long` is the same as in [`Self::review_absences`].
     pub fn originals<Verdict: Copy + PartialEq, Native: NativeAnswer>(
         mut self,
         groups: &OriginalGroups<Episode::Signal, Verdict>,
@@ -306,6 +320,7 @@ where
             &crate::replication_pressure::ReplicationPressureTrigger<<Episode::Signal as RevisionSignal>::Gauge>,
         ) -> Option<crate::replication_pressure::ReplicationPressurePoint>,
         case_of: impl Fn(&PollWatch, &SampledWait) -> Option<CaseLink>,
+        is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
     ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
         Episode: RevisionEpisode<Report = DiagnosticReport<Verdict, Native>>,
@@ -335,17 +350,14 @@ where
             self.follow(id, signal, next);
         }
         let scope = self.scope;
-        self.review_absences(|episode| {
+        self.review_absences(is_long, |episode| {
             let history = episode.history();
             if history.signal.original_span().is_none() {
                 return None;
             }
-            let ended = groups.new_process_proof(scope, history);
-            (ended.is_some() || history.is_known_in(scope)).then(|| Absence {
-                recovery: ended.or_else(|| groups.recovery_proof(scope, history, &recovered)),
-                issue: None,
-                unseen_end: None,
-            })
+            let ended = groups.new_process_proof(scope, history).map(Miss::Over);
+            let miss = ended.or_else(|| history.is_known_in(scope).then(|| groups.miss(scope, history, &recovered)))?;
+            Some(Absence { miss, issue: None })
         });
         let (scope, at) = (scope.key()?, self.at);
         let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {

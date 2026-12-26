@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticRecoveryProof, TelemetryStream,
     collector_fleet::DiagnosticAttemptReceipt,
-    diagnostic_revision::{DiagnosticInvestigationEvent, NotFollowed, UnseenEnd},
+    diagnostic_revision::{DiagnosticInvestigationEvent, NotFollowed, ReadLacks, UnseenEnd},
 };
 use episode::{Question, Report, after, at, opened, reference, waiting_in};
 
@@ -218,7 +218,7 @@ fn an_incident_that_nobody_observes_says_when_it_was_last_seen_and_not_that_it_i
     };
     let now = |lifecycle| after(&opened(), |history| history.lifecycle = lifecycle);
     let (phase, says_why) = told(&now(DiagnosticLifecycle::NoLongerObserved));
-    let expected = "Its database is no longer read, so nobody knows whether the trouble is over.";
+    let expected = "Culprit doesn't look for it any more, so nobody knows whether the trouble is over.";
     assert!(phase.starts_with(expected) && says_why, "{phase}");
     for other in [opened(), now(DiagnosticLifecycle::Uncertain)] {
         assert!(!told(&other).1, "{other:?}");
@@ -236,35 +236,46 @@ fn an_incident_that_nobody_follows_names_the_rule_and_not_that_it_is_over() {
     let entry = imported(&revision, true).entries.remove(0);
     let expected = "Culprit doesn't follow it any more, so nobody knows whether the trouble is over.";
     assert!(entry.phase.to_string().starts_with(expected), "{}", entry.phase);
-    assert!(entry.reasons.contains(&crate::following::ended(&ended, &entry.last_seen_at).into()));
+    assert!(entry.reasons.iter().any(|reason| reason.to_string().contains("(rule diagnostic.history.groups)")));
 }
 
-/// Without the reason, a person would only read that it's uncertain.
+/// Without the reason, a person would only read that it's uncertain, or that nobody looks for it any more.
 #[test]
-fn an_uncertain_incident_says_why_the_last_poll_cannot_show_its_end() {
-    let reasons = |why: Option<UnseenEnd>| {
+fn an_incident_whose_end_no_read_can_show_says_why_and_what_follows() {
+    let reasons = |lifecycle, unseen: Option<UnseenEnd>| {
         let revision = after(&opened(), |history| {
-            history.lifecycle = DiagnosticLifecycle::Uncertain;
-            history.unseen_end = why;
+            history.lifecycle = lifecycle;
+            history.unseen_end = unseen;
         });
         imported(&revision, true).entries.remove(0).reasons.iter().map(ToString::to_string).collect::<Vec<_>>()
     };
+    let missed = |until, why: &ReadLacks| Some(UnseenEnd { since: at(1), until, why: why.clone() });
     let named = MissingRight::Named { rights: vec!["PROCESS".into()] };
     for (why, begins) in [
+        (ReadLacks::Limit { taken: 500 }, "The last read stopped at its limit after 500 sessions"),
         (
-            UnseenEnd::Limit { taken: 500 },
-            "The last poll stopped at its limit after 500 sessions, and the server had more.",
+            ReadLacks::Right { right: named },
+            "The login can't read everything that this incident needs, because it lacks PROCESS.",
         ),
-        (UnseenEnd::Right { right: named }, "The login can't see every session, because it lacks PROCESS."),
-        (UnseenEnd::Right { right: MissingRight::NotKnown }, "The last poll can't say that it saw every session"),
-        (UnseenEnd::Part, "The last poll can't say that it saw every session"),
+        (ReadLacks::Right { right: MissingRight::NotKnown }, "The last read can't say that it saw everything"),
+        (ReadLacks::Part, "The last read can't say that it saw everything"),
+        (ReadLacks::Row, "The last read no longer lists what this incident is about."),
+        (ReadLacks::Comparison, "The last two reads don't show the trouble any more"),
     ] {
-        let said = reasons(Some(why));
-        let said = said.iter().filter(|reason| reason.starts_with(begins)).collect::<Vec<_>>();
-        let [said] = said[..] else { panic!("{begins}: {said:?}") };
-        assert!(said.contains("Culprit can't see whether the trouble is over, and the incident stays open."), "{said}");
+        for (lifecycle, until, follows) in [
+            (DiagnosticLifecycle::Uncertain, None, "for 1 h, the incident ends without an answer."),
+            (DiagnosticLifecycle::NoLongerObserved, Some(at(5)), "So Culprit ended this incident"),
+        ] {
+            let said = reasons(lifecycle, missed(until, &why));
+            assert_eq!(said.iter().filter(|reason| reason.starts_with(begins)).count(), 1, "{begins}: {said:?}");
+            assert_eq!(said.iter().filter(|reason| reason.contains(follows)).count(), 1, "{follows}: {said:?}");
+            assert!(said.iter().all(|reason| !reason.contains("doesn't read this database")), "it does: {said:?}");
+        }
     }
-    assert!(reasons(None).iter().all(|reason| !reason.contains("whether the trouble is over")));
+    let is_unknown = |reason: &String| reason.contains("nobody knows whether");
+    assert!(!reasons(DiagnosticLifecycle::Uncertain, None).iter().any(is_unknown));
+    let unread = reasons(DiagnosticLifecycle::NoLongerObserved, None);
+    assert!(unread.iter().any(|reason| reason.contains("Culprit doesn't read this database any more")), "{unread:?}");
 }
 
 /// A refused question names the right that it needs. A failure of any other kind doesn't.

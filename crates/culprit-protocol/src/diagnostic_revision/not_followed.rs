@@ -21,7 +21,7 @@ pub struct NotFollowed {
     pub since: UtcInstant,
 }
 
-/// The incident about the same trouble that nobody follows any more.
+/// The incident about the same trouble that ended without a proof that the trouble was over.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -29,13 +29,15 @@ pub struct NotFollowed {
 pub struct EarlierIncident {
     pub id: String,
     pub first_seen_at: UtcInstant,
-    pub not_followed_since: UtcInstant,
+    /// How it ended.
+    pub lifecycle: DiagnosticLifecycle,
+    pub ended_at: UtcInstant,
 }
 
 impl EarlierIncident {
     /// Whether it ended so short a time ago that this is still the same trouble.
     pub fn is_recent(&self, at: &UtcInstant) -> bool {
-        is_recent(&self.not_followed_since, at)
+        is_recent(&self.ended_at, at)
     }
 }
 
@@ -44,14 +46,28 @@ fn is_recent(since: &UtcInstant, at: &UtcInstant) -> bool {
 }
 
 impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
-    /// What a new incident about the same trouble says about this one. `None` if this one is followed, or if it ended
-    /// too long ago.
+    /// When it ended without a proof, if a new incident about the same trouble says so. One whose database nobody reads
+    /// any more has no such time, because the next read may come much later.
+    pub(super) fn ended_unproven_at(&self) -> Option<&UtcInstant> {
+        match self.lifecycle {
+            DiagnosticLifecycle::NotFollowed => self.not_followed.as_ref().map(|ended| &ended.since),
+            DiagnosticLifecycle::NoLongerObserved => self.unseen_end.as_ref().and_then(|unseen| unseen.until.as_ref()),
+            DiagnosticLifecycle::Active
+            | DiagnosticLifecycle::Uncertain
+            | DiagnosticLifecycle::Resolved
+            | DiagnosticLifecycle::Happened => None,
+        }
+    }
+
+    /// What a new incident about the same trouble says about this one. `None` if this one goes on or was over, or if it
+    /// ended too long ago.
     pub(super) fn as_earlier(&self, at: &UtcInstant) -> Option<EarlierIncident> {
-        let ended = self.not_followed.as_ref().filter(|ended| is_recent(&ended.since, at))?;
+        let ended_at = self.ended_unproven_at().filter(|ended| is_recent(ended, at))?;
         Some(EarlierIncident {
             id: self.id.clone(),
             first_seen_at: self.first_seen_at.clone(),
-            not_followed_since: ended.since.clone(),
+            lifecycle: self.lifecycle,
+            ended_at: ended_at.clone(),
         })
     }
 
@@ -59,14 +75,28 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
     pub(crate) fn is_named_by(&self, link: &EarlierIncident) -> bool {
         self.id == link.id
             && self.first_seen_at == link.first_seen_at
-            && self.not_followed.as_ref().is_some_and(|ended| ended.since == link.not_followed_since)
+            && self.lifecycle == link.lifecycle
+            && self.ended_unproven_at() == Some(&link.ended_at)
     }
 
-    /// Only such an incident says why nobody follows it, and none comes after itself. Only an uncertain one says why
-    /// nobody sees its end.
+    /// Only such an incident says why nobody follows it, and none comes after itself. One whose end nobody can see says
+    /// why, and it ends that way only after the last read that anybody waited for.
     pub fn following_is_consistent(&self) -> bool {
+        let says_what_it_is = self.unseen_end.as_ref().is_none_or(|unseen| {
+            unseen.is_valid()
+                && match self.lifecycle {
+                    DiagnosticLifecycle::Uncertain => true,
+                    DiagnosticLifecycle::NoLongerObserved => unseen.until.is_some(),
+                    DiagnosticLifecycle::Active
+                    | DiagnosticLifecycle::Resolved
+                    | DiagnosticLifecycle::NotFollowed
+                    | DiagnosticLifecycle::Happened => false,
+                }
+        });
         self.not_followed.is_some() == (self.lifecycle == DiagnosticLifecycle::NotFollowed)
-            && (self.unseen_end.is_none() || self.lifecycle == DiagnosticLifecycle::Uncertain)
-            && self.earlier.as_ref().is_none_or(|earlier| valid_digest(&earlier.id) && earlier.id != self.id)
+            && says_what_it_is
+            && self.earlier.as_ref().is_none_or(|earlier| {
+                valid_digest(&earlier.id) && earlier.id != self.id && earlier.lifecycle.ended_without_proof()
+            })
     }
 }

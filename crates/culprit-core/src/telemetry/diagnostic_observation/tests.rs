@@ -2,7 +2,7 @@ use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
     CollectionDescription, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal,
-    TelemetryRecord, UnseenEnd, observe_diagnostic_activity,
+    ReadLacks, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -828,7 +828,7 @@ fn a_poll_that_lacks_sessions_says_why_the_incident_that_it_misses_stays_open() 
     let first = observe(&frame(1, vec![lock_wait_actor()], true), None);
     let told = |update: &DiagnosticObservationUpdate| {
         let episode = &update.checkpoint.episodes[0];
-        (episode.lifecycle, episode.unseen_end.clone())
+        (episode.lifecycle, episode.unseen_end.as_ref().map(|unseen| unseen.why.clone()))
     };
     assert_eq!(told(&first), (DiagnosticLifecycle::Active, None));
     let lacks = |sequence, change: Change| {
@@ -845,8 +845,8 @@ fn a_poll_that_lacks_sessions_says_why_the_incident_that_it_misses_stays_open() 
         (poll.native_rows, poll.coverage.stopped) = (700, Some(culprit_protocol::CollectionStop::RowLimit));
         poll.counted.running = Some(700);
     };
-    let limit = UnseenEnd::Limit { taken: 0 };
-    for (change, why) in [(at_its_limit, limit.clone()), (all_run, limit), (|_| (), UnseenEnd::Part)] {
+    let limit = ReadLacks::Limit { taken: 0 };
+    for (change, why) in [(at_its_limit, limit.clone()), (all_run, limit), (|_| (), ReadLacks::Part)] {
         let missed = observe(&lacks(2, change), Some(&first.checkpoint));
         assert_eq!(told(&missed), (DiagnosticLifecycle::Uncertain, Some(why)));
         assert!(observe(&lacks(3, change), Some(&missed.checkpoint)).revisions.is_empty(), "it says nothing new");

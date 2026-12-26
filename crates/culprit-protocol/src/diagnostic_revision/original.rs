@@ -1,6 +1,6 @@
 //! A qualified native inventory describes recovery for every episode observed by the same collection.
 //! Event and history timestamps alone never prove that a current condition cleared.
-use super::{Comparison, EpisodeHistory, RecoveryBasis, RevisionSignal};
+use super::{Comparison, EpisodeHistory, ReadLacks, RecoveryBasis, RevisionSignal};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRecoveryProof, NativeRecordIdentity,
     StateSnapshotDescription,
@@ -8,7 +8,7 @@ use crate::{
     invalid_page,
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
-use culprit_model::{Result, UtcInstant, coverage::SourceState};
+use culprit_model::{Result, StateSourceCoverage, UtcInstant, coverage::SourceState};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Event history may carry an acquisition time but cannot establish a current population.
@@ -52,6 +52,8 @@ pub struct RecoveryInventory {
     from: UtcInstant,
     until: UtcInstant,
     complete: BTreeMap<String, SourceState>,
+    /// What the others lack that were read at all.
+    partial: BTreeMap<String, ReadLacks>,
     declared: usize,
     healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
     /// What still has a row, but none that can tell.
@@ -72,10 +74,13 @@ impl RecoveryInventory {
             .filter(|coverage| coverage.fully_observed())
             .map(|coverage| (coverage.source.clone(), coverage.state))
             .collect();
+        let lacks = |coverage: &StateSourceCoverage| Some((coverage.source.clone(), ReadLacks::of_source(coverage)?));
+        let partial = snapshot.sources.iter().filter_map(lacks).collect();
         Ok(Self {
             from: UtcInstant::parse(&snapshot.observed_from)?,
             until: UtcInstant::parse(&snapshot.observed_until)?,
             complete,
+            partial,
             declared: snapshot.sources.len(),
             healthy: HashMap::new(),
             undecided: HashSet::new(),
@@ -147,6 +152,48 @@ impl RecoveryInventory {
                 if self.cleared_source.as_ref() == Some(source))
     }
 
+    /// Without one and the same run of the server, nothing but the time says which of two reads was the later one.
+    fn was_read_after<Source: DiagnosticSource, Signal, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+    ) -> bool {
+        let is_same_run = scope.native_epoch.is_some() && history.scope.native_epoch == scope.native_epoch;
+        let last_seen = history.last_seen_at.datetime();
+        last_seen <= self.until.datetime() && (is_same_run || last_seen <= self.from.datetime())
+    }
+
+    /// Why this read can't show whether a trouble is over that it doesn't show. `None` if it didn't look for it, or if
+    /// its row is still there and only doesn't say enough. `is_compared` says whether the read before was at hand.
+    pub(super) fn lacks<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages>(
+        &self,
+        scope: &DiagnosticScope<Source>,
+        history: &EpisodeHistory<Source, Signal, Report, Stages>,
+        is_compared: bool,
+    ) -> Option<ReadLacks> {
+        let key = history.signal.original_identity()?;
+        let (NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) = key
+        else {
+            return None;
+        };
+        if !self.was_read_after(scope, history) {
+            return None;
+        }
+        if let Some(lacks) = self.partial.get(source) {
+            return Some(lacks.clone());
+        }
+        self.complete.get(source)?;
+        let has_row = self.undecided.contains(key) || self.population_recovered(key);
+        match history.signal.recovery_basis() {
+            RecoveryBasis::Compared => is_compared.then_some(ReadLacks::Comparison),
+            RecoveryBasis::Population { .. } | RecoveryBasis::Subject(_) | RecoveryBasis::Replication(_) => {
+                (!has_row).then_some(ReadLacks::Row)
+            }
+            // The missing row of a list shows that it's over, and the other two end in ways of their own.
+            RecoveryBasis::Listed(_) | RecoveryBasis::PointOnly | RecoveryBasis::QuietHours => None,
+        }
+    }
+
     /// The episode checks the recovery basis, epoch and evidence receipts. The inventory
     /// independently verifies that the named native source could establish this observation.
     pub fn supports<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages>(
@@ -167,9 +214,7 @@ impl RecoveryInventory {
         if last_seen > self.until.datetime() {
             return false;
         }
-        // Without one and the same run of the server, nothing but the time says which of two reads was the later one.
-        let is_same_run = scope.native_epoch.is_some() && history.scope.native_epoch == scope.native_epoch;
-        let read_afterwards = || is_same_run || last_seen <= self.from.datetime();
+        let read_afterwards = || self.was_read_after(scope, history);
         // The counters of one subject are exact, whatever the read had no room for.
         if let DiagnosticRecoveryProof::ObservedHealthySubject { compared_with: Some(_), observed_at, .. } = proof {
             return observed_at == &self.until && read_afterwards();
