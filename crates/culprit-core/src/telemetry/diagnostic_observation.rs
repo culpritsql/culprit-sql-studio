@@ -6,6 +6,7 @@ use super::{
 };
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
     RunLimits, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each,
     running_limit_ms, runs_are_over, waits_for_lock, watch_pauses, watched, worth_a_case,

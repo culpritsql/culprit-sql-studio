@@ -22,7 +22,9 @@ use super::{
     EarlierAnswers, Engine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
-use culprit_model::{derived_diagnosis::DerivedClaimKind, locate_error, workload::heavy::HeavyStatement};
+use culprit_model::{
+    derived_diagnosis::DerivedClaimKind, i18n::Message, locate_error, workload::heavy::HeavyStatement,
+};
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticLifecycle,
