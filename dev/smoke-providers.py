@@ -207,6 +207,12 @@ MYSQL_AUTOMATIC_ROW_LOCK = MySqlAcceptancePolicy(
     MYSQL_AUTOMATIC_BLOCKING.test_features,
     seed_current_statements=True,
 )
+MYSQL_ROW_OWNERS = MySqlAcceptancePolicy(
+    "row-owners",
+    "source_host::tests::monitoring::mysql_native_tests::row_owners::normal_builtin_mysql_row_owner_",
+    MYSQL_AUTOMATIC_BLOCKING.test_features,
+    seed_current_statements=True,
+)
 MYSQL_AUTOMATIC_RECOVERY = MySqlAcceptancePolicy(
     "automatic-recovery",
     "source_host::tests::monitoring::mysql_native_tests::normal_builtin_mysql_incident_resolves_",
@@ -248,6 +254,8 @@ MYSQL_ACCEPTANCE_CASES = {
     "mariadb-automatic-blocking": ("mariadb-11.8", MYSQL_AUTOMATIC_BLOCKING),
     "mysql-automatic-row-lock": ("mysql", MYSQL_AUTOMATIC_ROW_LOCK),
     "mariadb-automatic-row-lock": ("mariadb-11.8", MYSQL_AUTOMATIC_ROW_LOCK),
+    "mysql-row-owners": ("mysql", MYSQL_ROW_OWNERS),
+    "mariadb-row-owners": ("mariadb-11.8", MYSQL_ROW_OWNERS),
     "mysql-automatic-recovery": ("mysql", MYSQL_AUTOMATIC_RECOVERY),
     "mariadb-automatic-recovery": ("mariadb-11.8", MYSQL_AUTOMATIC_RECOVERY),
     "mysql-metadata-context": ("mysql", MYSQL_METADATA_CONTEXT),

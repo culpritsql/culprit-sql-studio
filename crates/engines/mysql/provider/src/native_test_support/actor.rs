@@ -153,6 +153,17 @@ impl Actor {
         self.uncertain = result.is_err();
         result
     }
+    /// Go as a client goes whose connection breaks. Nothing ends its transaction.
+    pub async fn leave(mut self) -> Result<()> {
+        self.require_idle()?;
+        for connection in [self.client.take(), self.control.take()].into_iter().flatten() {
+            tokio::time::timeout(CONTROL_TIMEOUT, connection.disconnect())
+                .await
+                .map_err(|_| unknown())?
+                .map_err(map_error)?;
+        }
+        Ok(())
+    }
     pub async fn retire(&mut self) -> bool {
         let settled = self.stop_original().await;
         if settled && !self.uncertain && self.client.is_some() {

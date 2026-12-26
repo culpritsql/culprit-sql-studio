@@ -22,6 +22,7 @@ use culprit_protocol::{
 use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 
 const CONNECTION: &str = "owned-builtin-mysql";
+mod row_owners;
 mod settings;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Completion {
