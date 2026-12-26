@@ -203,7 +203,13 @@ impl SqlServerSession for ScriptedSession {
         if self.lacks.contains(&OptionalPart::Transactions) {
             let unknown =
                 ["transaction_id", "transaction_start", "transaction_opened_by_user", "transaction_log_bytes"];
-            rows = rows.iter().map(|row| replace(row, &unknown.map(|column| (column, Val::Null)))).collect();
+            let without = |row: &Rec| {
+                let row = replace(row, &unknown.map(|column| (column, Val::Null)));
+                // The database of the transaction comes first, and then the one of its session.
+                let is_listed_for_it = crate::read::integer(&row, "scope_basis").is_ok_and(|basis| basis == 2);
+                if is_listed_for_it { replace(&row, &[("scope_basis", Val::Int(3))]) } else { row }
+            };
+            rows = rows.iter().map(without).collect();
         }
         Ok(rows)
     }

@@ -2,7 +2,8 @@ mod instance;
 use super::{Reader as HeldReader, *};
 use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
-use culprit_mssql_knowledge::activity::reads::held::fixture::metadata;
+use culprit_model::ActivityScopeBasis;
+use culprit_mssql_knowledge::activity::reads::held::fixture::{census_row, metadata};
 use culprit_mssql_knowledge::activity::reads::{
     census_scope::CensusScope,
     held::telemetry::participants::{Census, MAX_BASELINE_READER_QUERIES, MAX_POLL_QUERIES},
@@ -108,21 +109,46 @@ fn session(database_wide: i64) -> Rec {
     Server::Boxed(16).reports(&replace(&metadata(42), &values))
 }
 
-/// What the views fill is unknown then, and never zero.
+/// A session with a transaction of this database, while it runs a request and while it is idle.
+fn in_transaction() -> [Rec; 2] {
+    let since = Val::Text("2020-01-01T07:58:30".into());
+    let open = [
+        ("scope_basis", Val::Int(2)),
+        ("open_transaction_count", Val::Int(1)),
+        ("transaction_id", Val::Int(123)),
+        ("transaction_start", since),
+        ("transaction_opened_by_user", Val::Bool(true)),
+    ];
+    let idle = replace(&census_row(42, None, "sleeping"), &open);
+    [census_row(42, Some(0), "running"), idle].map(|row| Server::Boxed(16).reports(&row))
+}
+
+/// What the views fill is unknown then, and never zero. Everything else about a session stays: since when it is there, its
+/// state, its client, what it runs and waits for, and that it has a transaction open.
 #[tokio::test]
 async fn a_poll_without_the_transactions_lists_everybody_and_names_the_right_that_it_lacks() {
-    let healthy = poll(&session(1), &[], None).await.unwrap().snapshot;
-    assert_eq!(healthy.coverage.unread_transactions, None);
-    for lacks in [REFUSED[2], REFUSED[3]] {
-        let read = poll(&session(1), lacks, None).await.unwrap();
-        assert_eq!(read.rows.len(), 1);
-        assert!(read.rows[0].session_context.as_ref().unwrap().native.as_ref().unwrap().transaction.is_none());
-        assert_eq!(read.rows[0].transaction_age_ms, None);
-        let coverage = &read.snapshot.coverage;
-        assert!(coverage.is_valid() && coverage.fully_observed(), "nobody is missing");
-        assert_eq!(read.snapshot.counted.idle_in_transaction, None);
-        let said = coverage.missing_rows_message().unwrap().render();
-        assert!(said.contains("which transactions") && said.contains("VIEW SERVER STATE"), "{said}");
+    for session in in_transaction() {
+        let healthy = poll(&session, &[], None).await.unwrap();
+        assert_eq!(healthy.snapshot.coverage.unread_transactions, None);
+        let mut known = healthy.rows;
+        let [one] = known.as_mut_slice() else { panic!("{known:?}") };
+        let native = one.session_context.as_mut().unwrap().native.as_mut().unwrap();
+        assert!(native.transaction.take().is_some() && one.transaction_age_ms.take().is_some());
+        // Nobody knows then that an idle session is here because of its transaction.
+        assert_eq!(one.key.transaction.take().is_some(), one.idle);
+        if one.idle {
+            one.scope = ActivityScopeBasis::SessionDatabase;
+        }
+        assert_eq!(one.open_transactions, Some(1));
+        for lacks in [REFUSED[2], REFUSED[3]] {
+            let read = poll(&session, lacks, None).await.unwrap();
+            assert_eq!(read.rows, known, "only the transaction is missing");
+            let coverage = &read.snapshot.coverage;
+            assert!(coverage.is_valid() && coverage.fully_observed(), "nobody is missing");
+            assert_eq!(read.snapshot.counted.idle_in_transaction, None);
+            let said = coverage.missing_rows_message().unwrap().render();
+            assert!(said.contains("which transactions") && said.contains("VIEW SERVER STATE"), "{said}");
+        }
     }
 }
 
