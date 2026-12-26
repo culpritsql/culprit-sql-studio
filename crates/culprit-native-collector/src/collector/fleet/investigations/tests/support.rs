@@ -9,7 +9,7 @@ use culprit_mssql::request_work::page_waits::{
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::activity::AskedChain;
-use culprit_protocol::recipes::{RecipeSubject, Trigger};
+use culprit_protocol::recipes::{Asks, RecipeSubject, Trigger};
 
 use super::super::{
     RouteBindings,
@@ -184,6 +184,8 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) shrunk: AtomicBool,
     pub(in crate::collector::fleet::investigations) recipe: RecipeDescriptor,
     pub(in crate::collector::fleet::investigations) additional_recipes: Vec<RecipeDescriptor>,
+    /// The engine declares that nothing on the server says more about an incident.
+    pub(in crate::collector::fleet::investigations) is_whole_story: bool,
     /// The catalog was valid when the run began, and isn't any more.
     pub(in crate::collector::fleet::investigations) loses_catalog: Option<AtomicBool>,
     pub(in crate::collector::fleet::investigations) component: ComponentVersion,
@@ -294,8 +296,13 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         Ok(std::iter::once(recipe).chain(self.additional_recipes.iter().cloned()).collect())
     }
     /// These tests make up the names of their reads, so no engine declares them.
-    fn asks(&self, _: &str, _: Trigger, _: &str) -> Result<bool> {
-        Ok(true)
+    fn asks(&self, _: &str, _: Trigger) -> Result<Asks> {
+        if self.is_whole_story {
+            return Ok(Asks::OwnReport);
+        }
+        let recipes = std::iter::once(&self.recipe).chain(&self.additional_recipes);
+        let names: Vec<&str> = recipes.map(|recipe| &*recipe.id.clone().leak()).collect();
+        Ok(Asks::Reads(names.leak()))
     }
     fn route_revision(&self, _: &str) -> Result<Option<String>> {
         if let Some(error) = &self.route_error {
@@ -917,6 +924,7 @@ impl Harness {
                 shrunk: AtomicBool::new(false),
                 recipe,
                 additional_recipes,
+                is_whole_story: false,
                 loses_catalog: None,
                 component: fixture.intent.qualification.component().clone(),
                 revision,

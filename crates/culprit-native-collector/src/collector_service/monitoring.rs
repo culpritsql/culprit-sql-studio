@@ -17,7 +17,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::recipes::Trigger;
+use culprit_protocol::recipes::{Asks, Trigger};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
     MonitoringScheduleSummary, SourcePartition, SourceWorkState,
@@ -523,8 +523,8 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
         }
         self.host.telemetry_recipes(connection)
     }
-    fn asks(&self, connection: &str, trigger: Trigger, recipe: &str) -> Result<bool> {
-        self.host.asks(connection, trigger, recipe)
+    fn asks(&self, connection: &str, trigger: Trigger) -> Result<Asks> {
+        self.host.asks(connection, trigger)
     }
     fn route_revision(&self, connection: &str) -> Result<Option<String>> {
         if self.unusable.contains_key(connection) {

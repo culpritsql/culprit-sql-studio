@@ -319,12 +319,16 @@ impl Runtime {
         issue
     }
 
-    /// How often the only incident was written down so far. Each one goes to the archive and to the warehouse.
-    pub(super) async fn written(&self) -> u64 {
+    pub(super) async fn only_incident(&self) -> DiagnosticEpisode {
         let page = self.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
         let episodes = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect::<Vec<_>>();
-        let [episode] = &episodes[..] else { panic!("one incident") };
-        episode.revision.get()
+        let [episode] = <[_; 1]>::try_from(episodes).expect("one incident");
+        episode
+    }
+
+    /// How often the only incident was written down so far. Each one goes to the archive and to the warehouse.
+    pub(super) async fn written(&self) -> u64 {
+        self.only_incident().await.revision.get()
     }
 
     /// The incidents in the order in which a round of planning goes through them, and what each says.

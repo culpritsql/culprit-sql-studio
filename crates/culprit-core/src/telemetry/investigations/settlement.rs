@@ -111,6 +111,16 @@ impl DiagnosticEpisode {
         DiagnosticRevision::between(Some(self), next, at)
     }
 
+    /// Its engine has nothing to ask: what opened the incident is the whole story. An answer that came before stays.
+    pub fn close_general_question(&self, at: &str) -> Result<Option<DiagnosticRevision>> {
+        if !self.states_general_question() || !self.analysis.needs_work() || self.analysis.has_partial_answer() {
+            return Ok(None);
+        }
+        let mut next = self.clone();
+        (next.analysis, next.issue) = (Status::Recorded, None);
+        DiagnosticRevision::between(Some(self), next, at)
+    }
+
     /// The result arrived but can't be used. Another read would bring the same, so the question ends without an answer.
     pub fn leave_unanswered(
         &self,

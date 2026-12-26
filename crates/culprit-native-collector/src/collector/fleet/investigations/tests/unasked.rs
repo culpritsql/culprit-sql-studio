@@ -17,7 +17,10 @@ use culprit_collector::failing::Stage;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
-use culprit_protocol::{CollectionBudget, DiagnosisRefusal, SourcePartition, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    CollectionBudget, DiagnosisRefusal, DiagnosticAnalysisStatus, SourcePartition,
+    collector_fleet::DiagnosticAnalysisIssue,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicBool, Ordering},
@@ -60,6 +63,23 @@ async fn a_question_that_can_not_be_asked_tells_its_incident_why() {
         assert!(!runtime.enroll().await, "{cause}");
         assert_eq!(runtime.only_issue().await, Some(expected), "{cause}");
         assert_eq!(runtime.native_calls(), before, "{cause}");
+    }
+}
+
+/// The engine declares that the poll itself tells who is responsible. The incident then doesn't blame the server for a
+/// question that nobody has.
+#[tokio::test]
+async fn an_incident_that_is_the_whole_story_has_no_open_question() {
+    let mut runtime = Runtime::new().await;
+    let rows = runtime.fixture.backend.activity.records.clone();
+    runtime.fixture.backend.is_whole_story = true;
+    for poll in 0..2 {
+        let before = runtime.native_calls();
+        assert!(!runtime.enroll().await, "poll {poll}");
+        assert_eq!(runtime.native_calls(), before, "poll {poll}");
+        let incident = runtime.only_incident().await.into_history();
+        assert_eq!((incident.analysis, incident.issue), (DiagnosticAnalysisStatus::Recorded, None), "poll {poll}");
+        runtime.next_baseline(rows.clone()).await;
     }
 }
 

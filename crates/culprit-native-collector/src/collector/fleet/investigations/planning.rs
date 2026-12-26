@@ -10,7 +10,7 @@ use super::{
 };
 use crate::collector::delivery::recovery::{RecoveryStore, unreachable};
 use crate::collector::diagnostics::{
-    Rejected, leave_unasked, lose_question, record_investigation, resolve_evidence, rule_broken,
+    Rejected, close_general_question, leave_unasked, lose_question, record_investigation, resolve_evidence, rule_broken,
 };
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
@@ -25,7 +25,7 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::recipes::recipe_catalog_is_valid;
+use culprit_protocol::recipes::{Asks, recipe_catalog_is_valid};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, SourceWorkState,
     capture_digest,
@@ -75,6 +75,8 @@ impl QuestionNote {
 enum Unasked {
     /// There is nothing to ask, or a later round can tell more.
     NotNow,
+    /// Its engine declares that what opened the incident is the whole story.
+    NothingToAsk,
     /// As things are, it can't be asked. Its incident says why.
     Never(DiagnosticAnalysisIssue),
     Failed(Rejected),
@@ -481,6 +483,11 @@ impl<'a> Questions<'a> {
                         return Ok(true);
                     }
                     Err(Unasked::NotNow) => {}
+                    Err(Unasked::NothingToAsk) => {
+                        if close_general_question(outbox, sample, episode).await? {
+                            self.evidence.round.finished_one();
+                        }
+                    }
                     Err(Unasked::Never(issue)) => {
                         self.explain(outbox, sample, target, episode, question, issue, &mut said).await?;
                     }
@@ -559,6 +566,9 @@ impl<'a> Questions<'a> {
     ) -> Planned<PreparedInvestigation> {
         let journal = self.evidence.journal;
         let requested = question.selector();
+        if question.reason_for() == Some(ReasonFor::Incident) && self.declared(target, episode)? == Asks::OwnReport {
+            return Err(Unasked::NothingToAsk);
+        }
         self.declared_route(target, binding, episode, &requested)?;
         if let EpisodeQuestion::Followup(stage) = question
             && matches!(
@@ -676,12 +686,15 @@ impl<'a> Questions<'a> {
         selector: &RecipeSelector,
     ) -> Planned<SelectedRoute> {
         let route = self.route(target, binding, selector)?;
-        let backend = self.evidence.backend;
-        let declared = metadata(backend.asks(&target.connection, episode.trigger(), &route.recipe.id))?;
-        if declared != Some(true) {
+        if !self.declared(target, episode)?.includes(&route.recipe.id) {
             return Err(Unasked::Never(DiagnosticAnalysisIssue::Unsupported));
         }
         Ok(route)
+    }
+
+    fn declared(&self, target: &FleetTarget, episode: &DiagnosticEpisode) -> Planned<Asks> {
+        let asks = metadata(self.evidence.backend.asks(&target.connection, episode.trigger()))?;
+        asks.ok_or(Unasked::Never(DiagnosticAnalysisIssue::Unsupported))
     }
 
     fn route(

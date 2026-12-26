@@ -68,18 +68,40 @@ pub(crate) async fn leave_unasked(
     if matches!(episode.leave_unasked(followup, issue.clone(), &at), Ok(None)) {
         return Ok(false);
     }
+    let followup = followup.cloned();
+    revise(outbox, sample, episode, move |episode| episode.leave_unasked(followup.as_ref(), issue, &at)).await
+}
+
+/// Say in its incident that its engine has nothing to ask about it. False if the incident can't take it now.
+pub(crate) async fn close_general_question(
+    outbox: &mut Outbox,
+    sample: &DiagnosticCaptureRef,
+    episode: &DiagnosticEpisode,
+) -> Result<bool> {
+    let at = culprit_collector::clock::now().to_rfc3339();
+    if matches!(episode.close_general_question(&at), Ok(None)) {
+        return Ok(false);
+    }
+    revise(outbox, sample, episode, move |episode| episode.close_general_question(&at)).await
+}
+
+/// Change an incident without an attempt to ask anything. False if it can't take the change now.
+async fn revise(
+    outbox: &mut Outbox,
+    sample: &DiagnosticCaptureRef,
+    episode: &DiagnosticEpisode,
+    change: impl FnOnce(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>> + Send + 'static,
+) -> Result<bool> {
     // The next poll brings another sample.
     let Some(sample) = sample_for(outbox, episode, sample).await? else { return Ok(false) };
     let refused = outbox
         .files
         .run(|| {
-            let (sample, episode_id, followup) = (sample.clone(), episode.id.clone(), followup.cloned());
+            let episode_id = episode.id.clone();
             move |files| {
                 files.finish_leftovers()?;
                 let input = files.diagnostic_input(&sample.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-                let changed = commit_revision(files, &input, &episode_id, |episode| {
-                    episode.leave_unasked(followup.as_ref(), issue, &at)
-                });
+                let changed = commit_revision(files, &input, &episode_id, change);
                 lose_only_the_change(&input, &episode_id, changed)
             }
         })
