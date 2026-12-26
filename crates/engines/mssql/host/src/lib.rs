@@ -11,6 +11,8 @@ mod baseline_profile;
 mod builtin_safety;
 mod declared;
 #[cfg(test)]
+mod history_after_a_restart;
+#[cfg(test)]
 mod outbox_capture;
 #[cfg(all(test, debug_assertions))]
 mod performance_routes;

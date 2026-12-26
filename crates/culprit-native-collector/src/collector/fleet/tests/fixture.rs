@@ -407,6 +407,9 @@ pub async fn rejected_pool_capture() -> (FleetInventory, FleetCollectionEvent) {
     (inventory, result.event)
 }
 
+#[path = "fixture/simulation.rs"]
+pub mod simulation;
+
 #[path = "fixture/incomplete_capture.rs"]
 mod incomplete_capture;
 pub use incomplete_capture::incomplete_capture_events;

@@ -2,21 +2,19 @@
 //! of Query Store ranks them, and the test ranks them again from the workload itself.
 mod server;
 
-use super::history_turns::{Simulated, at, fleet, simulate};
-use super::*;
-use crate::collector::{
-    capture::{CaptureAdmission, SourceFactory, collect_diagnosed, test_capture_admission},
-    outbox::{Outbox, UnsettledCapture},
-};
+use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_admission::SourceGate;
 use culprit_core::{
     facts::mssql::QueryStoreHistoryBinding,
-    telemetry::{BuiltinCaptureFiles, ExportedRecord, TelemetryRecord, TelemetrySource},
+    telemetry::{
+        BuiltinCaptureFiles, CollectionManifest, CollectionRequest, CollectionSelection, ExportedRecord,
+        FleetInventory, FleetSchedule, ScheduledCollection, TelemetryRecord, TelemetrySource,
+    },
 };
 use culprit_model::{
-    DatabaseIdentity, TelemetryInterval,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    DatabaseIdentity, Result, TelemetryInterval,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_mssql::{
     database_identity::acquisition::DatabaseAcquisition,
@@ -25,8 +23,17 @@ use culprit_mssql::{
         reads::history::{HistoryRead, HistorySelection, read_bodies},
     },
 };
+use culprit_native_collector::collector::{
+    capture::{CaptureAdmission, SourceFactory, collect_diagnosed, test_capture_admission},
+    fleet::{
+        FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
+        UnsettledReads,
+        test_support::simulation::{Simulated, at, fleet, simulate},
+    },
+    outbox::{Outbox, UnsettledCapture},
+};
 use culprit_protocol::{
-    SourceDomain, SourcePartition, SourceShutdown, TelemetryStream,
+    CollectionStatus, SourceDomain, SourcePartition, SourceShutdown, SourceWorkState, TelemetryStream,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
     lost_read::ReadEnd,
     query_definitions::hydration::{BodyBatch, BodyKind, BodyRequest},
@@ -39,6 +46,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+use tokio_util::sync::CancellationToken;
 
 const HOST: &str = "loopback.invalid";
 const TOP: usize = 20;

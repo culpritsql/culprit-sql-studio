@@ -11,7 +11,6 @@ mod history_turns;
 mod readiness;
 mod remote_receipts;
 mod scheduler_persistence;
-mod top_queries;
 mod unusable;
 
 #[tokio::test]
