@@ -15,23 +15,10 @@ use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown, text_query::ReadBinding,
 };
-use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch};
-use std::sync::{Arc, Mutex, PoisonError};
+use culprit_read::{LastRead, NativePagedCapture, NativeProfileGuard, ReadBatch};
 
-/// The last complete read of the statement counters. All reads of one provider share it. A new provider starts without
-/// one, so its first read lists every statement.
-#[derive(Clone, Default)]
-pub struct LastStatements(Arc<Mutex<Option<Arc<EarlierStatements>>>>);
-
-impl LastStatements {
-    fn get(&self) -> Option<Arc<EarlierStatements>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    fn set(&self, read: Arc<EarlierStatements>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
-    }
-}
+/// The last complete read of the statement counters. Without one a read lists every statement.
+pub type LastStatements = LastRead<EarlierStatements>;
 
 pub struct PostgresSnapshotReader<R = ReadSession> {
     io: R,

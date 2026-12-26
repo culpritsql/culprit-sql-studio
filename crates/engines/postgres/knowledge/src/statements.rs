@@ -37,10 +37,6 @@ pub const TEMP_WRITE_TIME_COLUMN: &str = "temp_blk_write_time";
 const TEMP_BLOCK_BYTES: &str = "temp_block_bytes";
 /// Since when the server counts an entry. Version 1.11 of the extension brought it.
 const ENTRY_START: &str = "stats_since";
-/// When the server last set the counters of all statements to zero, and how often it has removed the ones that ran least
-/// to make room.
-const ALL_RESET: &str = "all_reset";
-const REMOVALS: &str = "removals";
 
 pub static HOURS: CountedSource =
     CountedSource { name: crate::paged_capture::POSTGRES_STATEMENT_COUNTERS_SOURCE, history };
@@ -540,11 +536,7 @@ impl PointRead<'_> {
             columns.extend(family::DefinitionColumn::Query.columns(max_sql_bytes));
         } else {
             if catalog.info {
-                // The server answers both once for the whole read, after it has gone through the entries. An entry that it
-                // removed before then is in the number.
-                let info = QuotedRelation::qualified(profile, &catalog.schema, "pg_stat_statements_info")?;
-                columns.push(format!("(SELECT {} FROM {info} i) AS {ALL_RESET}", iso_micros("i.stats_reset")));
-                columns.push(format!("(SELECT i.dealloc::text FROM {info} i) AS {REMOVALS}"));
+                columns.extend(family::epoch_columns(profile, &catalog.schema)?);
             }
             for spec in metrics(block_bytes, &layout) {
                 if catalog.columns.contains(spec.column) {
@@ -651,26 +643,16 @@ fn totals(row: &impl NativeRow, block_bytes: u32, layout: &Layout) -> Result<Vec
     Ok(totals)
 }
 
-fn reset_marker(row: &impl NativeRow, name: &str) -> Result<ResetMarker> {
-    opt_text(row, name)
-        .map(|value| canonical_time(&value).map(ResetMarker::At))
-        .transpose()
-        .map(|value| value.unwrap_or(ResetMarker::Unknown))
-}
-
 /// What each row of a read says about the counters of all statements. Before version 1.9 the extension doesn't say it.
 pub fn counter_epoch(row: &impl NativeRow, meta: &Metadata) -> Result<CounterEpoch> {
-    if !catalog(meta)?.info {
-        return Ok(CounterEpoch::UNKNOWN);
-    }
-    Ok(CounterEpoch { reset: reset_marker(row, ALL_RESET)?, removals: family::integer(row, REMOVALS)? })
+    if catalog(meta)?.info { family::counter_epoch(row) } else { Ok(CounterEpoch::UNKNOWN) }
 }
 
 pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounterSample> {
     let layout = Layout::detect(catalog(meta)?, meta.version)?;
     let totals = totals(row, meta.block_bytes, &layout)?;
-    let reset = reset_marker(row, "stats_since")?;
-    let extrema_reset = reset_marker(row, "minmax_stats_since")?;
+    let reset = family::reset_marker(row, "stats_since")?;
+    let extrema_reset = family::reset_marker(row, "minmax_stats_since")?;
     let mut distributions = vec![];
     for (key, mean, min, max, stddev) in [
         (RuntimeMetricKey::Duration, layout.mean, layout.min, layout.max, layout.stddev),

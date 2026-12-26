@@ -14,6 +14,8 @@ mod frozen;
 pub use frozen::{BindFrozenFrame, FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, ObservationReader};
 mod history_capture;
 mod journal;
+mod last_read;
+pub use last_read::LastRead;
 #[cfg(test)]
 mod lifecycle_tests;
 mod observation;
