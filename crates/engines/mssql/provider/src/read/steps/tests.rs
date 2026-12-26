@@ -127,10 +127,15 @@ async fn a_refused_answer_names_the_statement_that_gave_it() {
 #[tokio::test(start_paused = true)]
 async fn a_read_of_one_frame_names_the_part_in_which_its_declaration_was() {
     use culprit_mssql_knowledge::session::scripted::FakeRead;
-    let mut io = Stepped::new(FakeRead::new(vec![Ok(vec![]), Ok(vec![])]).with_generation(3));
+    let uses = culprit_protocol::recipes::ReadUse { workers: false, ..culprit_protocol::recipes::ReadUse::EVERYTHING };
+    let mut io = Stepped::new(FakeRead::new(vec![Ok(vec![]), Ok(vec![])]).with_generation(3).declaring(uses));
     assert_eq!((io.stopped_read().step, io.connection_generation()), (None, Some(3)));
-    io.passed_loads(&[culprit_model::MeasurementScope::Pool]);
-    assert_eq!(io.session.passed_loads, [culprit_model::MeasurementScope::Pool]);
+    let load = culprit_model::MeasuredLoad {
+        scope: culprit_model::MeasurementScope::Pool,
+        resource: culprit_model::LimitedResource::Cpu,
+    };
+    io.passed_loads(&[load]);
+    assert_eq!((io.declared_use(), io.session.passed_loads.as_slice()), (uses, [load].as_slice()));
     for (step, took) in [(ReadStep::Describe, 100), (ReadStep::Page, 200)] {
         io.begin_step(step);
         tokio::time::advance(ms(took)).await;

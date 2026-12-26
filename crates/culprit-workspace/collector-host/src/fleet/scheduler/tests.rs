@@ -1,3 +1,4 @@
+use super::pressure::AskedRead;
 use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{TelemetryCollection, collector_fleet::ActivityPolicy};
@@ -20,6 +21,10 @@ type Job = super::Job<Native>;
 fn scheduled(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected scheduled source") };
     job
+}
+/// It adds to everything.
+pub(super) fn background(target: &str) -> AskedRead<'_> {
+    AskedRead { target, uses: ReadUse::EVERYTHING, is_poll: false, has_check: true }
 }
 pub(super) fn seconds(value: u64) -> Duration {
     Duration::from_secs(value)
@@ -386,7 +391,7 @@ fn a_full_pool_is_asked_once_a_minute_and_its_other_reads_rest_longer_each_time(
         scheduler.take(seconds(time)).unwrap().map(scheduled).unwrap();
         scheduler.finish(seconds(time), Outcome::Pressure).unwrap();
         for target in ["a", "b"] {
-            assert_eq!(scheduler.resources["shared"].pressure.rests_until(target), seconds(time + rest));
+            assert_eq!(scheduler.resources["shared"].pressure.rests_until(background(target)), seconds(time + rest));
         }
     }
 }
@@ -403,7 +408,11 @@ fn a_timeout_does_not_shorten_the_rest_of_a_full_pool() {
         }
         scheduler.take(seconds(180)).unwrap().map(scheduled).unwrap();
         scheduler.finish(seconds(180), Outcome::after_stop(CollectionStop::TimedOut, None, source_work)).unwrap();
-        assert_eq!(scheduler.resources["shared"].pressure.rests_until("a"), seconds(360), "{source_work:?}");
+        assert_eq!(
+            scheduler.resources["shared"].pressure.rests_until(background("a")),
+            seconds(360),
+            "{source_work:?}"
+        );
         assert!(scheduler.take(seconds(239)).unwrap().is_none(), "{source_work:?}");
         assert!(scheduler.take(seconds(240)).unwrap().is_some(), "{source_work:?}");
     }

@@ -383,7 +383,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let mut questions = self.focused.values().filter(|pending| {
             pending.job.resource == resource
                 && pending.status == FocusStatus::Pending
-                && pool.pressure.rests_until(&pending.job.target) <= now
+                && pool.pressure.rests_until(self.asked(&pending.job)) <= now
                 && !self.holds(resource, &pending.job.target)
         });
         let goes_first = |pending: &FocusedAdmission| last.question_goes_first_at(pending).is_some_and(|at| at <= now);

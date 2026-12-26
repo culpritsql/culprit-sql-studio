@@ -1,8 +1,16 @@
 //! Connected-instance optional-read safety. Queues/flags are native point facts, not Azure utilization,
 //! database pressure grades, owner attribution or source-cost approval. The caller owns identity and shutdown.
+use crate::resources::load_check::{self, Reading};
 use crate::row::{NativeRow as Rec, Val};
-use culprit_model::{Error, MeasurementScope::Server, error::PressureReading, time::canonical_time};
-use culprit_protocol::CollectionStop;
+use culprit_model::{
+    Error,
+    LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers},
+    MeasuredLoad,
+    MeasurementScope::Server,
+    error::PressureReading,
+    time::canonical_time,
+};
+use culprit_protocol::{CollectionStop, recipes::ReadUse};
 
 mod observation;
 mod sql;
@@ -118,35 +126,45 @@ impl InstancePressurePoint {
     pub fn is_complete(&self) -> bool {
         self.observation().is_ok_and(|point| point.has_complete_population())
     }
-    /// The point comes straight from the server, so its sample is always new.
-    pub fn admit(&self) -> Result<(), Error> {
+    /// The loads that have room, if a read that uses this may go on. The point comes straight from the server, so its
+    /// sample is always new.
+    pub fn admit(&self, uses: ReadUse) -> Result<Vec<MeasuredLoad>, Error> {
         if !self.is_complete() {
             return Err(PressureReading::without_sample(Server, Some(0)).refusal());
         }
+        load_check::admit(uses, &self.readings(), 0).map_err(PressureReading::refusal)
+    }
+    /// A pending I/O can be for the data as well as for the log, and so can a wait for one. So both are taken for full.
+    fn readings(&self) -> Vec<Reading> {
         let runnable_limit = self.schedulers.observed_rows.saturating_mul(RUNNABLE_TASKS_PER_SCHEDULER);
-        for (metric, value, limit) in [
-            ("runnable_tasks", self.schedulers.runnable_tasks, runnable_limit),
-            ("worker_queue", self.schedulers.worker_queue, 1),
-            ("failed_worker_creations", self.schedulers.failed_worker_creations, 1),
-            ("process_physical_low", self.memory.process_physical_low.map(u64::from), 1),
-            ("process_virtual_low", self.memory.process_virtual_low.map(u64::from), 1),
-            ("system_memory_low", self.memory.system_low.map(u64::from), 1),
-            ("grant_waiters", Some(self.grant_waiters), 1),
-            ("os_pending_io", self.pending_io.os_pending, OS_PENDING_IO_PRESSURE),
-            ("longest_io_related_wait_ms", self.io_waits.longest_wait_ms, IO_RELATED_WAIT_PRESSURE_MS),
-        ] {
-            if let Some(value) = value.filter(|value| *value >= limit) {
-                let reading = PressureReading {
-                    scope: Server,
-                    metric: Some(metric.into()),
-                    value: Some(value as f64),
-                    limit: Some(limit as f64),
-                    sample_age_seconds: Some(0),
-                };
-                return Err(reading.refusal());
-            }
-        }
-        Ok(())
+        let flag = |low: Option<bool>| low.map(u64::from);
+        let numbers: [(&'static str, &[LimitedResource], _, _); 9] = [
+            ("runnable_tasks", &[Cpu], self.schedulers.runnable_tasks, runnable_limit),
+            ("worker_queue", &[Workers], self.schedulers.worker_queue, 1),
+            ("failed_worker_creations", &[Workers], self.schedulers.failed_worker_creations, 1),
+            // A large grant that others wait for makes the server say this of its process.
+            ("process_physical_low", &[MemoryGrants], flag(self.memory.process_physical_low), 1),
+            ("process_virtual_low", &[ServerMemory], flag(self.memory.process_virtual_low), 1),
+            ("system_memory_low", &[ServerMemory], flag(self.memory.system_low), 1),
+            ("grant_waiters", &[MemoryGrants], Some(self.grant_waiters), 1),
+            ("os_pending_io", &[DataReads, LogWrites], self.pending_io.os_pending, OS_PENDING_IO_PRESSURE),
+            (
+                "longest_io_related_wait_ms",
+                &[DataReads, LogWrites],
+                // Without such a wait there is no longest one.
+                self.io_waits.longest_wait_ms.or(Some(0)),
+                IO_RELATED_WAIT_PRESSURE_MS,
+            ),
+        ];
+        let readings = numbers.into_iter().flat_map(|(metric, resources, value, limit)| {
+            resources.iter().map(move |resource| Reading {
+                load: MeasuredLoad { scope: Server, resource: *resource },
+                metric,
+                value: value.map(|value| value as f64),
+                limit: limit as f64,
+            })
+        });
+        readings.collect()
     }
 }
 fn value<'a>(row: &'a Rec, name: &str) -> Option<&'a Val> {

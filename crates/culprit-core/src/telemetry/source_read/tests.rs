@@ -631,6 +631,7 @@ fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVer
             budget: CollectionBudget::default(),
             admission: RecipeAdmission::Measured(Box::new(receipt)),
             keeps_seconds: None,
+            uses: None,
         },
         component,
     )

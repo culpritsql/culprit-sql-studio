@@ -26,6 +26,7 @@ fn recipe(id: &str) -> RecipeDescriptor {
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     }
 }
 fn registration(

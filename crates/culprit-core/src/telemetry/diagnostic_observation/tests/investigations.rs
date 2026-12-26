@@ -170,6 +170,7 @@ fn scenario() -> Scenario {
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
         keeps_seconds: None,
+        uses: None,
     };
     Scenario { episode, focus, recipe, component, cost_source, cost_row }
 }

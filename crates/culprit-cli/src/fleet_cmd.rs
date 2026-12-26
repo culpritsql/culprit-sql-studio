@@ -337,11 +337,12 @@ mod tests {
     #[test]
     fn a_read_that_was_put_off_shows_the_load_that_decided_and_the_next_attempt() {
         use culprit_model::{
-            MeasurementScope,
+            LimitedResource, MeasurementScope,
             error::{DatabaseCode, DatabaseFailure, PressureReading},
         };
         let reading = PressureReading {
             scope: MeasurementScope::Server,
+            resource: Some(LimitedResource::Cpu),
             metric: Some("avg_instance_cpu_percent".into()),
             value: Some(78.4),
             limit: Some(70.0),

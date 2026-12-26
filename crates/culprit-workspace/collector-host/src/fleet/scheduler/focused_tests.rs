@@ -1,7 +1,8 @@
-use super::tests::{FleetInventory, FleetSchedule, Scheduler, SnapshotDataset, Work, inventory, seconds};
+use super::pressure::AskedRead;
+use super::tests::{FleetInventory, FleetSchedule, Scheduler, SnapshotDataset, Work, background, inventory, seconds};
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
-use culprit_model::CaptureRevision;
+use culprit_model::{CaptureRevision, LimitedResource, MeasuredLoad, MeasurementScope};
 
 fn wall(seconds: i64) -> DateTime<Utc> {
     "2026-11-14T12:00:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::seconds(seconds)
@@ -81,8 +82,14 @@ fn save(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64) {
     let update = scheduler.completion_checkpoint(seconds(at), wall(at as i64)).unwrap();
     persist(scheduler, state, update);
 }
-fn background(target: &str) -> AskedRead<'_> {
-    AskedRead { target, is_poll: false, has_check: true }
+/// The processor of these was measured, and it has room.
+fn with_room(scopes: &[MeasurementScope]) -> LoadCheck {
+    let low = |scope: &MeasurementScope| MeasuredLoad { scope: *scope, resource: LimitedResource::Cpu };
+    LoadCheck { refused_by: None, passed: scopes.iter().map(low).collect() }
+}
+/// The processor of this one was too busy.
+fn busy(scope: MeasurementScope) -> LoadCheck {
+    LoadCheck { refused_by: Some(RefusedBy { scope, resource: Some(LimitedResource::Cpu) }), passed: vec![] }
 }
 /// How often each load of this pool was too high.
 fn refusals(state: &ScheduleState, pool: &str) -> Vec<u32> {
@@ -633,7 +640,7 @@ fn a_failure_of_a_reads_own_cannot_release_an_existing_pool_pressure_delay() {
         let mut resumed = Scheduler::new(&inventory, "one").unwrap();
         resumed.restore(state, Duration::ZERO, wall(120)).unwrap();
         // The background reads still rest for two minutes after the second refusal.
-        assert_eq!(resumed.resources["shared"].pressure.rests_until("a"), seconds(60));
+        assert_eq!(resumed.resources["shared"].pressure.rests_until(background("a")), seconds(60));
         assert_eq!(resumed.jobs[0].failures, 1, "a refusal is no failure of the read");
         assert_eq!(resumed.wait(Duration::ZERO), seconds(60));
     }
@@ -650,7 +657,7 @@ fn unavailable_sources_do_not_clear_or_escalate_existing_backoff_on_restart() {
     let mut resumed = Scheduler::new(&inventory, "one").unwrap();
     assert_eq!(refusals(&state, "shared"), [2]);
     resumed.restore(state, Duration::ZERO, wall(120)).unwrap();
-    assert_eq!(resumed.resources["shared"].pressure.rests_until("a"), seconds(60));
+    assert_eq!(resumed.resources["shared"].pressure.rests_until(background("a")), seconds(60));
     assert_eq!(resumed.jobs[0].failures, 0);
     assert_eq!(resumed.wait(Duration::ZERO), seconds(60));
     assert!(resumed.take(seconds(59)).unwrap().is_none());

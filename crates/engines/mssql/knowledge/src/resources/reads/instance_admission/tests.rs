@@ -2,6 +2,8 @@ use super::*;
 use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
+use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
+use culprit_protocol::recipes::ReadUse;
 
 #[tokio::test]
 async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_or_retry() {
@@ -9,7 +11,7 @@ async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_o
     let point = read_instance_pressure(&mut reader).await.unwrap();
     assert_eq!(point.observed_at, "2026-11-18T12:00:00.000000000Z");
     assert!(point.is_complete());
-    assert!(point.admit().is_ok());
+    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, 1);
     assert!(reader.calls[0].parameters.is_empty());
@@ -43,35 +45,70 @@ async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_o
     assert!(sql.ends_with("OPTION(MAXDOP 1)"));
 }
 
+/// One change at a time that puts a number at its limit, and what that number measures.
+fn full() -> [(Vec<(&'static str, Val)>, &'static [LimitedResource]); 9] {
+    [
+        (vec![("runnable_tasks", Val::Int(2))], &[Cpu]),
+        (vec![("worker_queue", Val::Int(1))], &[Workers]),
+        (vec![("failed_worker_creations", Val::Int(1))], &[Workers]),
+        (vec![("process_physical_low", Val::Int(1))], &[MemoryGrants]),
+        (vec![("process_virtual_low", Val::Int(1))], &[ServerMemory]),
+        (vec![("system_memory_low", Val::Int(1))], &[ServerMemory]),
+        (vec![("grant_rows", Val::Int(1)), ("grant_waiters", Val::Int(1))], &[MemoryGrants]),
+        // Both can be for the data as well as for the log.
+        (vec![("pending_io_rows", Val::Int(32)), ("os_pending_io", Val::Int(32))], &[DataReads, LogWrites]),
+        (
+            vec![
+                ("io_waiter_population_rows", Val::Int(1)),
+                ("io_waiter_rows", Val::Int(1)),
+                ("longest_io_related_wait_ms", Val::Int(1000)),
+            ],
+            &[DataReads, LogWrites],
+        ),
+    ]
+}
+
 #[tokio::test]
 async fn every_native_pressure_dimension_refuses_optional_work_independently() {
-    for changes in [
-        vec![("runnable_tasks", Val::Int(2))],
-        vec![("worker_queue", Val::Int(1))],
-        vec![("failed_worker_creations", Val::Int(1))],
-        vec![("process_physical_low", Val::Int(1))],
-        vec![("process_virtual_low", Val::Int(1))],
-        vec![("system_memory_low", Val::Int(1))],
-        vec![("grant_rows", Val::Int(1)), ("grant_waiters", Val::Int(1))],
-        vec![("pending_io_rows", Val::Int(32)), ("os_pending_io", Val::Int(32))],
-        vec![
-            ("io_waiter_population_rows", Val::Int(1)),
-            ("io_waiter_rows", Val::Int(1)),
-            ("longest_io_related_wait_ms", Val::Int(1000)),
-        ],
-    ] {
+    for (changes, resources) in full() {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
         let refused = admit_instance_resources(&mut reader).await.unwrap_err();
         assert_eq!(refused.stop(), Some(CollectionStop::Pressure));
         let reading = refused.into_error().diagnostic().unwrap().pressure.clone().unwrap();
         let (metric, Val::Int(value)) = changes.last().unwrap() else { panic!("a native count") };
-        assert_eq!(reading.metric.as_deref(), Some(*metric));
+        assert_eq!((reading.metric.as_deref(), reading.resource), (Some(*metric), resources.first().copied()));
         assert_eq!(
             (reading.value, reading.limit),
             (Some(*value as f64), Some(*value as f64)),
             "each stands at its limit"
         );
-        assert_eq!(reader.calls.len(), 1);
+        assert_eq!((reader.calls.len(), reader.passed_loads.as_slice()), (1, [].as_slice()));
+    }
+}
+
+/// So the question about a shortage is asked while it lasts, and the others still wait for that load.
+#[tokio::test]
+async fn a_server_that_is_short_of_one_resource_answers_the_reads_that_add_nothing_to_it() {
+    const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+    let uses = |resource| ReadUse {
+        workers: resource == Workers,
+        data_reads: resource == DataReads,
+        log_writes: resource == LogWrites,
+        memory_grants: resource == MemoryGrants,
+    };
+    for (changes, resources) in full() {
+        let row = replace(&instance_pressure_row(), &changes);
+        let mut reader = FakeRead::new(vec![Ok(vec![row.clone()])]).declaring(NOTHING);
+        let answered = admit_instance_resources(&mut reader).await.is_ok();
+        assert_eq!(answered, !resources.iter().any(|resource| NOTHING.adds_to(*resource)), "{changes:?}");
+        let full = |load: &&culprit_model::MeasuredLoad| resources.contains(&load.resource);
+        assert_eq!(reader.passed_loads.iter().find(full), None, "{changes:?}");
+        assert_eq!(reader.passed_loads.len(), if answered { 6 - resources.len() } else { 0 });
+        for resource in [Workers, DataReads, LogWrites, MemoryGrants] {
+            let mut reader = FakeRead::new(vec![Ok(vec![row.clone()])]).declaring(uses(resource));
+            let expected = answered && !resources.contains(&resource);
+            assert_eq!(admit_instance_resources(&mut reader).await.is_ok(), expected, "{changes:?} {resource:?}");
+        }
     }
 }
 
@@ -99,7 +136,7 @@ async fn documented_wait_and_os_pending_counts_keep_their_independent_thresholds
     let point = read_instance_pressure(&mut reader).await.unwrap();
     assert_eq!(point.pending_io.os_pending, Some(0));
     assert_eq!(point.pending_io.completion_pending, Some(32));
-    assert!(point.admit().is_ok());
+    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
 }
 
 #[tokio::test]
@@ -146,7 +183,10 @@ async fn bounded_overflow_and_missing_native_populations_cannot_be_admitted() {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert!(!point.is_complete());
-        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
+        assert_eq!(
+            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::PressureUnavailable
+        );
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -176,7 +216,10 @@ async fn native_null_flags_and_partial_summaries_remain_unknown_with_accessible_
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert_eq!(point.memory.physical_used_kib, Some(32768));
-        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
+        assert_eq!(
+            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::PressureUnavailable
+        );
     }
 }
 
@@ -199,7 +242,7 @@ async fn optional_native_memory_detail_keeps_exact_large_zero_and_null_without_r
     assert_eq!(point.memory.virtual_available_kib, None);
     assert_eq!(point.memory.system_total_kib, None);
     assert_eq!(point.memory.system_available_kib, Some(0));
-    assert!(point.admit().is_ok());
+    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
     let row = replace(
         &instance_pressure_row(),
         &[
@@ -317,7 +360,10 @@ async fn a_quiet_matching_prefix_never_hides_an_oversized_full_native_population
         assert_eq!(point.io_waits.observed_rows, 0);
         assert_eq!(point.io_waits.longest_wait_ms, None);
         assert!(!point.is_complete());
-        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
+        assert_eq!(
+            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::PressureUnavailable
+        );
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -341,7 +387,7 @@ async fn complete_unrelated_native_populations_keep_independent_matching_counts(
     assert_eq!(point.io_waits.population_rows, 256);
     assert_eq!(point.io_waits.observed_rows, 0);
     assert!(point.is_complete());
-    assert!(point.admit().is_ok());
+    assert!(point.admit(ReadUse::EVERYTHING).is_ok());
 }
 
 #[tokio::test]
@@ -352,7 +398,10 @@ async fn unknown_metadata_in_an_unmatched_native_task_prefix_is_still_unavailabl
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
         assert_eq!(point.io_waits.observed_rows, 0);
-        assert_eq!(CollectionStop::from_error(&point.admit().unwrap_err()), CollectionStop::PressureUnavailable);
+        assert_eq!(
+            CollectionStop::from_error(&point.admit(ReadUse::EVERYTHING).unwrap_err()),
+            CollectionStop::PressureUnavailable
+        );
     }
 }
 
@@ -394,23 +443,24 @@ fn a_wait_that_begins_after_the_clock_was_read_has_lasted_for_no_time() {
     );
 }
 
-/// 300 tasks that wait for a lock aren't in the census, so the load is known. As many that wait for I/O don't fit, and
-/// nothing is read while nobody knows the load.
+/// 300 tasks that wait for a lock aren't in the census, so its load is known. As many that wait for I/O don't fit, and
+/// an unknown load stops also the read that adds to nothing.
 #[tokio::test]
 async fn a_blocked_server_has_a_known_load_and_more_waits_for_io_than_fit_make_it_unknown() {
     let waits = |tasks: i64, longest| {
         let longest = ("longest_io_related_wait_ms", longest);
         [("io_waiter_population_rows", Val::Int(tasks)), ("io_waiter_rows", Val::Int(tasks)), longest]
     };
-    for (changes, expected) in [
-        (waits(0, Val::Null), Ok(())),
-        (waits(256, Val::Int(999)), Ok(())),
-        (waits(256, Val::Int(1000)), Err(CollectionStop::Pressure)),
-        (waits(257, Val::Int(1)), Err(CollectionStop::PressureUnavailable)),
+    let nothing = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+    for (changes, everything, frugal) in [
+        (waits(0, Val::Null), Ok(()), Ok(())),
+        (waits(256, Val::Int(999)), Ok(()), Ok(())),
+        (waits(256, Val::Int(1000)), Err(CollectionStop::Pressure), Ok(())),
+        (waits(257, Val::Int(1)), Err(CollectionStop::PressureUnavailable), Err(CollectionStop::PressureUnavailable)),
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&instance_pressure_row(), &changes)])]);
         let point = read_instance_pressure(&mut reader).await.unwrap();
-        let answer = point.admit().map(drop).map_err(|error| CollectionStop::from_error(&error));
-        assert_eq!(answer, expected, "{changes:?}");
+        let answer = |uses| point.admit(uses).map(drop).map_err(|error| CollectionStop::from_error(&error));
+        assert_eq!((answer(ReadUse::EVERYTHING), answer(nothing)), (everything, frugal), "{changes:?}");
     }
 }

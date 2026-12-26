@@ -109,7 +109,7 @@ fn a_pool_under_pressure_makes_a_new_incident_wait_too() {
     enqueue(&mut scheduler, &mut state, incident(&fleet, "newer", "page-target", 4), 4);
     assert!(scheduler.take(seconds(62)).unwrap().is_none(), "the pool rests a minute after its first refusal");
     assert_eq!(started(reserve(&mut scheduler, &mut state, 63)).key, job(&fleet, "newer", "page-target").key);
-    let measured = LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database] };
+    let measured = with_room(&[MeasurementScope::Database]);
     settle(&mut scheduler, &mut state, 64, Outcome::FocusedComplete { result: result("newer") }, &measured);
     // Nothing was asked about the older one, so it is still a first question and rests no longer than one.
     let refused = &state.focused[&job(&fleet, "older", "blocker").key];

@@ -639,6 +639,7 @@ fn export_protocol_declarations() {
     connection_control::CollectorConnectionObservation::export(&config).unwrap();
     connection_control::CollectorConnectionOriginalEvidence::export(&config).unwrap();
     recipes::RecipeSubject::export(&config).unwrap();
+    recipes::ReadUse::export(&config).unwrap();
     recipes::BuiltinRecipeSafety::<()>::export(&config).unwrap();
     recipes::RecipeAdmission::<(), (), ()>::export(&config).unwrap();
     recipes::RecipeCostReceipt::<(), (), ()>::export(&config).unwrap();

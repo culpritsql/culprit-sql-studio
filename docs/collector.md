@@ -1679,8 +1679,9 @@ An investigation that is refused doesn't hold up the next question about the sam
 a busy server doesn't start this wait.
 
 Before every read but an activity poll, the collector asks a SQL Server for its load. A read that finds the load too
-high ends there. That isn't a failure of the read: it stays due and waits only for this load. The answer says whose load
-it is: of one database, of its elastic pool or of the server. Only the databases that share it wait.
+high ends there. That isn't a failure of the read: it stays due and waits only for this load. The answer says what the
+server is short of and whose load it is: of one database, of its elastic pool or of the server. Only the databases that
+share it wait.
 
 - One poll a minute, usually for deadlocks, asks whether the load is lower again. It sends five short questions and
   stops at the answer. A load of one database is asked for by that database alone, and any other load once for the whole
@@ -1688,10 +1689,12 @@ it is: of one database, of its elastic pool or of the server. Only the databases
 - All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
   A refusal more than 15 minutes after the last wait ended counts as the first one again.
 - Activity polls don't ask for the load. They go on every minute, and a good one ends no wait.
-- On Azure SQL Database two questions of an incident go out even while the writes to the log are at their limit: who
-  holds a lock, and what limits the log rate on Hyperscale. They write nothing to that log, and somebody needs their
-  answer just then. CPU, workers and data reads at their limit still stop them, and so does a load that couldn't be
-  measured. They don't end a wait for the log, and a wait that another read has started holds them up as well.
+- A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
+  server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
+  Every read uses CPU and memory of the server, so these two stop all of them. What else a read uses was measured on a
+  real server. One that nobody has measured counts as using everything.
+- A read that goes out in spite of a shortage doesn't end the wait of the others.
+- A load that couldn't be measured stops every read that asks for it, whatever the read uses.
 
 Only a read that asked for the same load and was let through ends the wait, never an activity poll and never a load that
 couldn't be measured. Then the overdue polls go first, one after the other, and the other reads follow. The first
@@ -1699,9 +1702,9 @@ deadlock read covers the time since the last one as far as its window reaches, a
 restart neither shortens nor extends the waits.
 
 SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
-10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits in the same way. If an
-activity poll was refused like that, the other activity polls of the group wait for the next try as well, until one is
-answered. Error 40613 is about one database that isn't available, so it counts as an ordinary failure.
+10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its reads use.
+If an activity poll was refused like that, the other activity polls of the group wait for the next try as well, until
+one is answered. Error 40613 is about one database that isn't available, so it counts as an ordinary failure.
 
 SQL Server lets small, cheap statements take their memory from a queue of their own. A statement that asks for more, or
 that the optimizer prices higher, waits in the other queue, together with the requests of a memory incident, and reaches

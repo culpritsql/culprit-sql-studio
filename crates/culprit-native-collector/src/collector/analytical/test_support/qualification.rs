@@ -88,6 +88,7 @@ impl QualificationFixture {
                 budget: CollectionBudget::default(),
                 admission: RecipeAdmission::Unqualified,
                 keeps_seconds: None,
+                uses: None,
             },
             source,
             component: receipt.component,

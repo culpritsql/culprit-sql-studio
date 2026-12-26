@@ -102,7 +102,7 @@ fn a_statement_counts_as_known_for_ten_minutes_and_only_to_the_same_kind_of_ques
 /// like every other one.
 #[test]
 fn after_a_refusal_the_short_pause_comes_back_only_when_the_load_was_measured_as_low_enough() {
-    let measured = LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database] };
+    let measured = with_room(&[MeasurementScope::Database]);
     for (load, pause) in [(LoadCheck::default(), 60), (measured, 15)] {
         let fleet = single_target(3_600);
         let (mut scheduler, mut state) = initialize(&fleet);
@@ -111,7 +111,7 @@ fn after_a_refusal_the_short_pause_comes_back_only_when_the_load_was_measured_as
             enqueue(&mut scheduler, &mut state, ask(&fleet, name, slow(since, 2, None)), 100);
         }
         reserve(&mut scheduler, &mut state, 100);
-        let refused = LoadCheck { refused_by: Some(MeasurementScope::Database), passed: vec![] };
+        let refused = busy(MeasurementScope::Database);
         let pressed = Outcome::FocusedRetry {
             reason: FocusRetry::Pressure,
             attempt: None,

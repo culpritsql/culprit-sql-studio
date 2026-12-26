@@ -10,6 +10,7 @@ use culprit_model::{
     Result, SharedResourceKind,
     error::{ReadStep, StoppedRead},
 };
+use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 #[cfg(test)]
 use culprit_mssql_knowledge::resources::history::ResourceHistoryInventory;
 use culprit_mssql_knowledge::resources::history::{ResourceHistoryHeader, ResourceHistoryPage, ResourceHistorySample};
@@ -43,15 +44,14 @@ pub type ResourceHistoryCapture = Box<
 
 pub(crate) fn open(
     pool: Arc<Pool>,
+    read: &CaptureRead,
     selection: ResourceHistorySelection,
     host: String,
     port: u16,
     profile: Option<NativeProfileGuard>,
 ) -> Result<ResourceHistoryCapture> {
     let budget = selection.budget();
-    let limit = culprit_mssql_knowledge::capture_recipes::limits::RESOURCE_HISTORY;
-    let bounded = crate::capture_budgets::bind(limit, budget);
-    let session = Session::bounded_collection(pool, budget, bounded, profile)?;
+    let (session, _) = Session::declared(pool, read, budget, profile)?;
     if selection.is_database() {
         Ok(Box::new(ResourceReader::new(session, selection, DatabaseScope::new(host, port))))
     } else {

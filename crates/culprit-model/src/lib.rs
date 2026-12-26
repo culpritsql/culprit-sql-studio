@@ -184,7 +184,7 @@ pub use ids::ConnectionName;
 pub use ids::{CheckId, FindingId, MetricKey, SourceId, StoreKind};
 pub use index_state::IndexState;
 pub use live_values::*;
-pub use measurement::MeasurementScope;
+pub use measurement::{LimitedResource, MeasuredLoad, MeasurementScope};
 pub use original_digest::OriginalDigest;
 pub use plan::Deadlock;
 #[cfg(culprit_browser_catalog)]

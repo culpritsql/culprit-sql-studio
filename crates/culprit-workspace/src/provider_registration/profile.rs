@@ -40,6 +40,7 @@ fn a_measured_profile_cannot_authorize_a_changed_recipe_with_the_same_receipt() 
         budget: receipt.tested_budget.clone(),
         admission: RecipeAdmission::Measured(Box::new(receipt.clone())),
         keeps_seconds: None,
+        uses: None,
     };
     assert!(recipe.is_valid());
     assert!(profile.matches_recipe(&recipe));

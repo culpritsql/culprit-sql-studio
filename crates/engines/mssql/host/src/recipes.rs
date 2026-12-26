@@ -47,6 +47,7 @@ impl Registration {
             admission: RecipeAdmission::builtin(builtin_safety::policy(self.read, self.selector.clone(), &budget)),
             budget,
             keeps_seconds: self.read.selects.keeps_seconds(),
+            uses: Some(self.read.uses.added()),
         }
     }
     fn accepts(&self, request: &CollectionRequest) -> bool {

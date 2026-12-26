@@ -1,11 +1,11 @@
 //! Fair, serial source admission. A completed read schedules future work from completion, never from missed ticks.
 
 use culprit_model::{CaptureIdentity, ErrorCode, Result, error_detail::CollectionStop, locate_error, plan::digest};
-use culprit_protocol::read_metrics::ReadCost;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, PoolRest, RestReason, SourceWorkState,
     collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
+use culprit_protocol::{read_metrics::ReadCost, recipes::ReadUse};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -34,8 +34,8 @@ use deadlines::{LastReads, PeriodicDeadlines, Rank};
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
 use moment::Moment;
-pub use pressure::LoadCheck;
-use pressure::{AskedRead, Pressure};
+use pressure::Pressure;
+pub use pressure::{LoadCheck, RefusedBy};
 
 pub(super) type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
 pub(super) type FleetTarget<N> = collector_fleet::FleetTarget<DatasetFields<N>>;
@@ -96,6 +96,8 @@ struct ScheduledJob<N> {
     /// How many of its last admissions in a row expired before it could start.
     expired: u32,
     has_load_check: bool,
+    /// What it adds to. Not saved, because the engine of this run says it.
+    uses: ReadUse,
     /// When its source drops the oldest data that nobody has read yet, as far as that is known.
     loses_at: Option<Duration>,
 }
@@ -332,6 +334,8 @@ pub struct Scheduler<N> {
     statements: BTreeMap<(String, String), Duration>,
     /// How long each kind of question held the slot at most in this run, by its recipe.
     questions: BTreeMap<String, Duration>,
+    /// What each kind of question adds to, by its recipe. The engine of this run says it.
+    question_uses: BTreeMap<String, ReadUse>,
     /// When each database was last asked in this run what a lock wait can't wait for.
     asked_before_polls: BTreeMap<String, Duration>,
     sequence: u64,
@@ -418,6 +422,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             took: None,
                             expired: 0,
                             has_load_check,
+                            uses: ReadUse::EVERYTHING,
                             loses_at: None,
                         });
                     }
@@ -439,6 +444,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             families,
             statements: BTreeMap::new(),
             questions: BTreeMap::new(),
+            question_uses: BTreeMap::new(),
             asked_before_polls: BTreeMap::new(),
             sequence,
             active: None,
@@ -697,8 +703,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 resource.retry_due = now.saturating_add(early_retry::POOL_GAP);
             }
         }
-        let read = AskedRead { target: &pending.job.target, is_poll, has_check: pending.has_load_check };
-        resource.learn(kind, load, read, now);
+        resource.learn(kind, load, pending.asked(), now);
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }

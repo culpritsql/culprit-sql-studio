@@ -141,7 +141,7 @@ fn a_refused_question_and_the_next_ones_wait_for_the_load() {
     run.found(&lock_wait(&fleet, 0, "blocking", run.now));
     let (_, _, question) = run.asked();
     let (reason, source_work) = (FocusRetry::Pressure, SourceWorkState::Quiescent);
-    let refused = LoadCheck { refused_by: Some(MeasurementScope::Database), passed: vec![] };
+    let refused = busy(MeasurementScope::Database);
     run.end(Outcome::FocusedRetry { reason, attempt: None, source_work }, ReadCost::default(), &refused);
     let refused_at = run.now;
     let removed = run.scheduler.cancel_focused(&question.key, seconds(run.now), wall(run.now as i64)).unwrap();
@@ -162,7 +162,7 @@ fn a_refused_question_and_the_next_ones_wait_for_the_load() {
 fn today_refused_polls_also_hold_back_a_question_that_its_source_would_let_through() {
     let fleet = databases(1, &[ACTIVITY, DEADLOCKS]);
     let mut run = Run::new(&fleet);
-    let refused = LoadCheck { refused_by: Some(MeasurementScope::Database), passed: vec![] };
+    let refused = busy(MeasurementScope::Database);
     let (mut refusals, mut question) = (0, None);
     while run.now < 1_200 {
         match run.start() {
@@ -185,7 +185,7 @@ fn today_refused_polls_also_hold_back_a_question_that_its_source_would_let_throu
     assert!(refusals >= 15, "{refusals} refused polls");
 
     // The first poll that measures room lets it go.
-    let room = LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database, MeasurementScope::Server] };
+    let room = with_room(&[MeasurementScope::Database, MeasurementScope::Server]);
     let asked = loop {
         match run.start() {
             Work::Scheduled(poll) if matches!(poll.schedule.collection, ScheduledCollection::Activity { .. }) => {

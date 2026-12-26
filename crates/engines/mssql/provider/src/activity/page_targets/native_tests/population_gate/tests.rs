@@ -15,6 +15,9 @@ impl SqlServerSession for OriginalRead {
         self.observations += 1;
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }

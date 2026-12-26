@@ -1,7 +1,7 @@
 //! Bounded, engine-aware accounting shared by owned native readers. No driver or scheduling dependencies.
 use crate::ReadProgress;
 use culprit_model::{
-    MeasurementScope, Result,
+    MeasuredLoad, Result,
     dialect::GrammarProfile,
     error::{StoppedRead, StoppedStatement, TimeLimit},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -39,12 +39,12 @@ struct State {
     untracked: u32,
     shortest: Option<Duration>,
     last: Option<LastStatement>,
-    passed_loads: Vec<MeasurementScope>,
+    passed_loads: Vec<MeasuredLoad>,
     templates: BTreeMap<String, Accumulator>,
 }
 impl State {
     /// Each page asks again, and each load is named once.
-    fn passed_loads(&mut self, loads: &[MeasurementScope]) {
+    fn passed_loads(&mut self, loads: &[MeasuredLoad]) {
         for load in loads {
             if !self.passed_loads.contains(load) {
                 self.passed_loads.push(*load);
@@ -179,7 +179,7 @@ impl ReadMetricsRecorder {
         }
     }
     /// The source measured these loads, and they were low enough to go on.
-    pub fn passed_loads(&self, loads: &[MeasurementScope]) {
+    pub fn passed_loads(&self, loads: &[MeasuredLoad]) {
         if let Ok(mut state) = self.state.lock() {
             state.passed_loads(loads);
         }

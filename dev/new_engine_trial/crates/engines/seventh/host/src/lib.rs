@@ -50,6 +50,7 @@ fn settings_read() -> RecipeDescriptor {
         budget: CollectionBudget::upper_limits(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     }
 }
 

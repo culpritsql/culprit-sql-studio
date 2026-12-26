@@ -11,6 +11,7 @@ use culprit_model::{
     Result,
     error::{ReadStep, StoppedRead},
 };
+use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 #[cfg(test)]
 use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::deadlock_history::{
@@ -62,13 +63,14 @@ pub type DeadlockCapture = Box<
 >;
 pub(crate) fn open(
     pool: Arc<Pool>,
+    read: &CaptureRead,
     selection: DeadlockSelection,
     host: String,
     port: u16,
     approval: Option<ActivityApproval>,
     record_size: fn(&DeadlockEvent) -> Result<usize>,
 ) -> Result<DeadlockCapture> {
-    let mut io = ReadSession::collection(pool, selection.0.budget().clone())?;
+    let mut io = ReadSession::collection(pool, selection.0.budget().clone())?.answering(read);
     if let Some(approval) = &approval {
         io = io.with_profile(approval.guard().clone());
     }

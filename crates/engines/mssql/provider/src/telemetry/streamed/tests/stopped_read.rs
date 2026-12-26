@@ -36,6 +36,9 @@ struct SlowServer {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for SlowServer {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.io.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.io.engine()
     }

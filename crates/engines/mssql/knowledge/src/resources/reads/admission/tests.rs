@@ -3,7 +3,7 @@ use crate::{
     row::{NativeRow, Val, replace},
     session::scripted::FakeRead,
 };
-use culprit_model::MeasurementScope::Server;
+use culprit_model::{LimitedResource, MeasurementScope::Server};
 
 /// An idle database whose server is as busy as `server`, sampled 12 seconds ago.
 fn idle_database(server: Val) -> NativeRow {
@@ -38,6 +38,7 @@ async fn a_busy_server_that_puts_off_an_idle_database_is_named_with_its_number()
     assert_eq!(stop, CollectionStop::Pressure);
     let expected = PressureReading {
         scope: Server,
+        resource: Some(Cpu),
         metric: Some("avg_instance_cpu_percent".into()),
         value: Some(78.0),
         limit: Some(70.0),
@@ -54,6 +55,7 @@ async fn a_missing_number_an_old_sample_and_no_sample_are_told_apart() {
             vec![idle_database(Val::Null)],
             PressureReading {
                 scope: Server,
+                resource: None,
                 metric: Some("avg_instance_cpu_percent".into()),
                 value: None,
                 limit: Some(70.0),
@@ -67,98 +69,101 @@ async fn a_missing_number_an_old_sample_and_no_sample_are_told_apart() {
     }
 }
 
+/// What each check measures, by the owner of the load.
+const OF_A_DATABASE: [(MeasurementScope, LimitedResource); 5] =
+    [(Database, Cpu), (Server, Cpu), (Database, Workers), (Database, DataReads), (Database, LogWrites)];
+
+fn loads(measured: impl IntoIterator<Item = (MeasurementScope, LimitedResource)>) -> Vec<MeasuredLoad> {
+    measured.into_iter().map(|(scope, resource)| MeasuredLoad { scope, resource }).collect()
+}
+
 /// Once the load is low enough again, only a read that measured it may say so.
 #[tokio::test]
-async fn a_check_names_the_loads_that_it_measured_only_if_all_of_them_have_room() {
+async fn a_check_names_the_loads_that_it_measured_only_if_the_read_goes_on() {
     use crate::resources::reads::{
         history::{fixture::instance_pressure_row, pool::fixture::row as pool_row},
         instance_admission,
     };
-    let distinct = |io: FakeRead| {
-        let mut passed = io.passed_loads;
-        passed.sort_by_key(|scope| format!("{scope:?}"));
-        passed.dedup();
-        passed
-    };
+    use LimitedResource::{MemoryGrants, ServerMemory};
     let mut idle = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(10.0))])]);
     admit_resources(&mut idle).await.unwrap();
-    assert_eq!(distinct(idle), [Database, Server]);
+    assert_eq!(idle.passed_loads, loads(OF_A_DATABASE));
     let mut busy = FakeRead::new(vec![Ok(vec![idle_database(Val::Float(78.0))])]);
     assert!(admit_resources(&mut busy).await.is_err());
-    assert_eq!(distinct(busy), [], "its database is idle, but the read didn't go on");
+    assert_eq!(busy.passed_loads, [], "its database is idle, but the read didn't go on");
 
-    for (server, expected) in [(10.0, vec![Pool, Server]), (78.0, vec![])] {
+    let of_a_pool = [(Pool, Cpu), (Server, Cpu), (Pool, Workers), (Pool, DataReads), (Pool, LogWrites)];
+    for (server, expected) in [(10.0, loads(of_a_pool)), (78.0, vec![])] {
         let changes = [("avg_data_io_percent", Val::Float(0.0)), ("avg_instance_cpu_percent", Val::Float(server))];
         let row = replace(&pool_row("2020-01-01T06:01:48Z"), &changes);
         let observed = ("observed_at", Val::Text("2020-01-01T06:02:00Z".into()));
         let row = NativeRow::new(row.columns().map(|(name, value)| (name, value.clone())).chain([observed]));
         let mut pool = FakeRead::new(vec![Ok(vec![row])]);
         assert_eq!(admit_pool_resources(&mut pool).await.is_ok(), !expected.is_empty());
-        assert_eq!(distinct(pool), expected);
+        assert_eq!(pool.passed_loads, expected);
     }
 
     let mut instance = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
     instance_admission::admit_instance_resources(&mut instance).await.unwrap();
-    assert_eq!(distinct(instance), [Server]);
+    let of_a_server = [Cpu, Workers, MemoryGrants, ServerMemory, DataReads, LogWrites];
+    assert_eq!(instance.passed_loads, loads(of_a_server.map(|resource| (Server, resource))));
     let mut report = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
     instance_admission::read_instance_pressure(&mut report).await.unwrap();
-    assert_eq!(distinct(report), [], "it reports the numbers, whatever they are");
+    assert_eq!(report.passed_loads, [], "it reports the numbers, whatever they are");
 }
 
-const WRITES_NO_LOG: ReadUse = ReadUse { log: LogUse::WritesNone };
+const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
 
-/// How the check ends for a read that says this about itself, and which loads it names as low enough.
-async fn checked(uses: ReadUse, load: &[(&str, Val)]) -> (ReadResult<()>, Vec<MeasurementScope>) {
+/// How the check ends for a read that uses this, and which loads it names as low enough.
+async fn checked(uses: ReadUse, load: &[(&str, Val)]) -> (ReadResult<()>, Vec<MeasuredLoad>) {
     let row = replace(&idle_database(Val::Float(0.5)), load);
     let mut reader = FakeRead::new(vec![Ok(vec![row])]).declaring(uses);
     let ended = admit_resources(&mut reader).await;
-    let named = |scope: &MeasurementScope| reader.passed_loads.contains(scope);
-    (ended, [Database, Server].into_iter().filter(named).collect())
+    (ended, reader.passed_loads)
 }
 
 fn reading(refused: ReadResult<()>) -> PressureReading {
     refused.unwrap_err().into_error().diagnostic().unwrap().pressure.clone().unwrap()
 }
 
-/// The others wait for the log, and only a read that found room there may end that. This one didn't find any.
+/// Each number of the check stops a read at its limit exactly if the read adds to what the number measures.
 #[tokio::test]
-async fn a_read_that_writes_no_log_goes_on_while_the_log_is_full_and_doesnt_say_that_there_is_room() {
-    const LOG: &str = "avg_log_write_percent";
-    for (percent, room) in [(79.9, vec![Database, Server]), (80.0, vec![Server]), (100.0, vec![Server])] {
-        let load = [(LOG, Val::Float(percent))];
-        let (ended, passed) = checked(WRITES_NO_LOG, &load).await;
-        ended.unwrap();
-        assert_eq!(passed, room, "{percent}");
-
-        let (ended, passed) = checked(ReadUse::UNDECLARED, &load).await;
-        if percent < 80.0 {
+async fn each_limit_stops_the_reads_that_add_to_what_it_measures_and_no_other() {
+    for (metric, limit, load) in [
+        ("avg_cpu_percent", 70.0, (Database, Cpu)),
+        ("avg_instance_cpu_percent", 70.0, (Server, Cpu)),
+        ("max_worker_percent", 50.0, (Database, Workers)),
+        ("avg_data_io_percent", 80.0, (Database, DataReads)),
+        ("avg_log_write_percent", 80.0, (Database, LogWrites)),
+    ] {
+        let room_without_it = loads(OF_A_DATABASE.into_iter().filter(|measured| *measured != load));
+        for uses in [NOTHING, ReadUse::EVERYTHING] {
+            let (ended, passed) = checked(uses, &[(metric, Val::Float(limit - 0.1))]).await;
             ended.unwrap();
-            assert_eq!(passed, room);
-        } else {
-            let reading = reading(ended);
-            assert_eq!((reading.metric.as_deref(), reading.value), (Some(LOG), Some(percent)));
+            assert_eq!(passed, loads(OF_A_DATABASE), "{metric}");
+
+            let (ended, passed) = checked(uses, &[(metric, Val::Float(limit))]).await;
+            if uses.adds_to(load.1) {
+                let reading = reading(ended);
+                assert_eq!((reading.metric.as_deref(), reading.value), (Some(metric), Some(limit)));
+                assert_eq!((reading.scope, reading.resource), (load.0, Some(load.1)));
+                assert_eq!(passed, []);
+            } else {
+                ended.unwrap();
+                assert_eq!(passed, room_without_it, "the others still wait for {metric}");
+            }
+
+            let (ended, passed) = checked(uses, &[(metric, Val::Null)]).await;
+            assert_eq!(ended.unwrap_err().stop(), Some(CollectionStop::PressureUnavailable), "nobody knows {metric}");
             assert_eq!(passed, []);
         }
     }
-    let (ended, passed) = checked(WRITES_NO_LOG, &[(LOG, Val::Null)]).await;
-    assert_eq!(ended.unwrap_err().stop(), Some(CollectionStop::PressureUnavailable), "nobody knows how full it is");
-    assert_eq!(passed, []);
 }
 
 #[tokio::test]
-async fn a_read_that_writes_no_log_waits_for_every_other_load() {
-    for (metric, limit) in [
-        ("avg_cpu_percent", 70.0),
-        ("avg_instance_cpu_percent", 70.0),
-        ("max_worker_percent", 50.0),
-        ("avg_data_io_percent", 80.0),
-    ] {
-        for log in [0.5, 100.0] {
-            let load = [("avg_log_write_percent", Val::Float(log)), (metric, Val::Float(limit))];
-            let (ended, passed) = checked(WRITES_NO_LOG, &load).await;
-            let reading = reading(ended);
-            assert_eq!((reading.metric.as_deref(), reading.value), (Some(metric), Some(limit)));
-            assert_eq!(passed, []);
-        }
-    }
+async fn a_read_that_passes_one_full_load_still_waits_for_the_next_one() {
+    let writes_no_log = ReadUse { log_writes: false, ..ReadUse::EVERYTHING };
+    let load = [("avg_log_write_percent", Val::Float(100.0)), ("max_worker_percent", Val::Float(50.0))];
+    let (ended, passed) = checked(writes_no_log, &load).await;
+    assert_eq!((reading(ended).resource, passed), (Some(Workers), vec![]));
 }

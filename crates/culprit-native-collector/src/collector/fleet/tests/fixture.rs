@@ -144,6 +144,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             budget: CollectionBudget::default(),
             admission: RecipeAdmission::Unqualified,
             keeps_seconds,
+            uses: None,
             late_by_seconds: 0,
         });
         let recipes = self.recipes.lock().unwrap();

@@ -22,6 +22,9 @@ struct RefusedRead(u32);
 
 #[async_trait::async_trait]
 impl SqlServerSession for RefusedRead {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> Engine {
         FakeRead::new(Vec::new()).engine()
     }

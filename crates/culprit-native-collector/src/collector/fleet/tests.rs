@@ -4,6 +4,7 @@ use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
 use tokio_util::sync::CancellationToken;
 mod completion;
+mod declared;
 mod definitions;
 mod expiring;
 mod failing;

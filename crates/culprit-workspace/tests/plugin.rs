@@ -52,6 +52,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     };
     let registration = culprit_workspace::ProviderRegistration::new(
         engine_ids::POSTGRES,

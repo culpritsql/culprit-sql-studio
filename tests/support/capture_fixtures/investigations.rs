@@ -171,6 +171,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
         keeps_seconds: None,
+        uses: None,
     };
     let intent =
         DiagnosticInvestigationIntent::new(&episode, &recipe, focus, &component, &CollectionBudget::default()).unwrap();

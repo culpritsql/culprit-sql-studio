@@ -1,7 +1,7 @@
 //! Persisted admission is independent of native schedules and probes.
 //! Delays use monotonic elapsed time. The wall anchor is only for restart.
 use chrono::{DateTime, Datelike, Utc};
-use culprit_model::{CaptureIdentity, Result, locate_error, plan::digest, valid_digest};
+use culprit_model::{CaptureIdentity, LimitedResource, Result, locate_error, plan::digest, valid_digest};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticCaptureRef, RestReason, SourceWorkState,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
@@ -300,6 +300,8 @@ impl Load {
 #[serde(deny_unknown_fields)]
 pub struct RestState {
     pub load: Load,
+    /// What of it was too high. None if nobody knows.
+    pub resource: Option<LimitedResource>,
     pub refusals: u32,
     /// Whether not even the reads that ask for no load may start before the next try.
     pub holds_all: bool,
@@ -385,9 +387,9 @@ impl ResourceState {
         Delay { observed_at: self.delays.observed_at, remaining_ms }.restore(clock, now, wall, maximum, false)
     }
 
-    /// Each load once, and none that more reads were refused for than there were.
+    /// Each load and resource once, and none that more reads were refused for than there were.
     pub fn has_valid_rests(&self) -> bool {
-        let loads = self.rests.iter().map(|rest| &rest.load).collect::<BTreeSet<_>>();
+        let loads = self.rests.iter().map(|rest| (&rest.load, rest.resource)).collect::<BTreeSet<_>>();
         loads.len() == self.rests.len()
             && self.rests.iter().all(|rest| rest.refusals > 0 && u64::from(rest.refusals) <= self.attempts)
             && self.rests.iter().all(|rest| rest.until_ms <= rest.remembered_ms)

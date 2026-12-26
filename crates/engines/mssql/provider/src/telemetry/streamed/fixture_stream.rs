@@ -20,6 +20,9 @@ impl SqlServerSession for StreamingRead {
         self.native.read_binding()
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.native.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.native.engine()
     }
@@ -83,6 +86,9 @@ pub(super) mod observed {
     }
     #[async_trait::async_trait]
     impl SqlServerSession for ObservedStream {
+        fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+            self.io.declared_use()
+        }
         fn engine(&self) -> culprit_model::Engine {
             self.io.engine()
         }

@@ -287,6 +287,9 @@ impl SqlServerSession for RecordingRead {
         self.work.observe(observation);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::test_support::engine()
     }

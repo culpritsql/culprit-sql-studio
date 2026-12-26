@@ -249,18 +249,24 @@ impl MssqlProvider {
         telemetry::discover_resources(self.pool.clone(), kind, budget).await
     }
 
-    pub fn open_managed_instance(&self, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
-        telemetry::open_managed_instance(self.pool.clone(), selection)
+    pub fn open_managed_instance(
+        &self,
+        read: &capture_recipes::CaptureRead,
+        selection: ManagedInstanceSelection,
+    ) -> Result<ManagedInstanceCapture> {
+        telemetry::open_managed_instance(self.pool.clone(), read, selection)
     }
 
     pub fn open_deadlocks(
         &self,
+        read: &capture_recipes::CaptureRead,
         selection: DeadlockSelection,
         approval: Option<ActivityApproval>,
         record_size: fn(&culprit_protocol::DeadlockEvent) -> Result<usize>,
     ) -> Result<DeadlockCapture> {
         telemetry::open_deadlocks(
             self.pool.clone(),
+            read,
             selection,
             self.endpoint_host.clone(),
             self.endpoint_port,
@@ -271,11 +277,13 @@ impl MssqlProvider {
 
     pub fn open_resource_history(
         &self,
+        read: &capture_recipes::CaptureRead,
         selection: ResourceHistorySelection,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<ResourceHistoryCapture> {
         telemetry::open_resource_history(
             self.pool.clone(),
+            read,
             selection,
             self.endpoint_host.clone(),
             self.endpoint_port,
@@ -285,6 +293,7 @@ impl MssqlProvider {
 
     pub fn open_query_history(
         &self,
+        read: &capture_recipes::CaptureRead,
         selection: HistorySelection,
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<
@@ -297,6 +306,7 @@ impl MssqlProvider {
     > {
         telemetry::open_query_history(
             self.pool.clone(),
+            read,
             selection,
             profile,
             self.endpoint_host.clone(),

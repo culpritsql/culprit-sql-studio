@@ -75,6 +75,9 @@ impl<R: crate::read::NativeRead> SqlServerSession for AdmittedRead<'_, R> {
         self.reader.observe_session_work(observation);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.reader.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.reader.engine()
     }

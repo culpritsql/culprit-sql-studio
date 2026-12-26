@@ -4,7 +4,9 @@ use culprit_protocol::CollectionBudget;
 
 mod declared;
 pub mod limits;
+mod uses;
 pub use declared::{CaptureRead, DECLARED, DECLARED_READS, Reader, Selects};
+pub use uses::{Most, Uses};
 
 /// Source limits count the native queries before session setup. Inclusive limits
 /// already constrain the complete request, including the driver's session batch.
@@ -31,7 +33,6 @@ mod tests {
     use super::*;
     use crate::dataset::MssqlDataset;
     use crate::platform::EngineEdition;
-    use crate::read_use::ReadUse;
     use crate::source_read;
     use culprit_protocol::DatasetFields;
 
@@ -56,15 +57,6 @@ mod tests {
         let unread: Vec<_> = every.split(" | ").filter(|name| !filled.iter().any(|dataset| dataset == name)).collect();
         assert!(every.contains(" | "), "{every}");
         assert_eq!(unread, [""; 0], "datasets that no recipe in declared.rs fills");
-    }
-
-    /// Such a read goes on while the log is full, so a new one needs a reason. One of these two asks what holds the log
-    /// up, the other one who holds a lock, and they change nothing in the database.
-    #[test]
-    fn only_the_two_questions_about_the_log_say_that_they_write_none() {
-        let says_something = DECLARED.iter().filter(|read| read.uses != ReadUse::UNDECLARED);
-        let says_something: Vec<_> = says_something.map(|read| read.id).collect();
-        assert_eq!(says_something, ["mssql.blocking", "mssql.hyperscale-log-components"]);
     }
 
     #[test]

@@ -19,8 +19,9 @@ pub async fn read_instance_pressure<R: SqlServerSession>(reader: &mut R) -> Read
 }
 /// The source owner chooses the instance profile and retains shutdown; pressure inspection grants no source rights.
 pub async fn admit_instance_resources<R: SqlServerSession>(reader: &mut R) -> ReadResult<()> {
-    read_instance_pressure(reader).await?.admit().map_err(ReadError::Source)?;
-    reader.passed_loads(&[Server]);
+    let point = read_instance_pressure(reader).await?;
+    let room = point.admit(reader.declared_use()).map_err(ReadError::Source)?;
+    reader.passed_loads(&room);
     Ok(())
 }
 

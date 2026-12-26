@@ -101,6 +101,7 @@ fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
         budget: registration.limit.clone(),
         admission: RecipeAdmission::builtin(builtin_safety::policy(registration, selector)),
         keeps_seconds: None,
+        uses: None,
     }
 }
 fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {

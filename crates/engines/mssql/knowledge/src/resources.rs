@@ -9,6 +9,7 @@ pub mod database_history;
 pub mod files;
 pub mod history;
 pub mod instance;
+mod load_check;
 pub mod log_rates;
 pub mod managed_instance;
 pub mod memory_clerks;

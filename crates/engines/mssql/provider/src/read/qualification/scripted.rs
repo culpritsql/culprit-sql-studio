@@ -77,10 +77,13 @@ impl SqlServerSession for ScriptedSession {
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.work.observe(observation);
     }
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
         self.metrics.passed_loads(loads);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.io.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.io.engine()
     }
@@ -107,6 +110,13 @@ impl SqlServerSession for ScriptedSession {
         let shutdown = self.io.close().await;
         self.work.close(shutdown, self.generation);
         shutdown
+    }
+}
+
+#[cfg(test)]
+impl ScriptedSession {
+    pub(in crate::read::qualification) fn declare(&mut self, uses: culprit_protocol::recipes::ReadUse) {
+        self.io = std::mem::replace(&mut self.io, FakeRead::new(vec![])).declaring(uses);
     }
 }
 

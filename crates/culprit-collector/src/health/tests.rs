@@ -396,7 +396,8 @@ async fn a_load_that_was_too_high_is_shown_wherever_it_counts_until_a_refused_re
     for (scope, reason) in [(MeasurementScope::Server, Some("pressure")), (MeasurementScope::Database, None)] {
         let health = CollectorHealth::new(&WEST, "alpha").unwrap();
         let (metric, value) = (Some("avg_cpu_percent".to_owned()), Some(90.0));
-        let load = PressureReading { scope, metric, value, limit: Some(70.0), sample_age_seconds: Some(12) };
+        let (resource, limit, sample_age_seconds) = (Some(culprit_model::LimitedResource::Cpu), Some(70.0), Some(12));
+        let load = PressureReading { scope, resource, metric, value, limit, sample_age_seconds };
         let diagnostic = load.refusal().diagnostic().cloned();
         let report = |database: &str, status| {
             let (target, connection) = (database.into(), database.into());

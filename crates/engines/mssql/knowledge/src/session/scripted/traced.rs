@@ -60,6 +60,9 @@ impl SqlServerSession for TracedRead {
     fn read_binding(&self) -> Option<&dyn ReadBinding> {
         self.inner.read_binding()
     }
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.inner.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }

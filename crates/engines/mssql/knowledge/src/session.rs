@@ -3,7 +3,6 @@
 //! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
 //! typed parameters, strict rows and settlement of the original connection.
 use crate::{
-    read_use::ReadUse,
     row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
 };
@@ -12,7 +11,9 @@ use culprit_model::{
     error::{DeclaredRight, ReadStep},
     time::canonical_time,
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, activity::MissingReason};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, activity::MissingReason, recipes::ReadUse,
+};
 use std::time::Duration;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -231,13 +232,11 @@ pub trait SqlServerSession: Send {
 
     /// Report original-socket work to the transport's accounting owner when observation is enabled.
     fn observe_session_work(&mut self, _observation: crate::session_work::Observation) {}
-    /// What the row of the read on this session says about it. A session that doesn't know says nothing, and the load
-    /// check then stops the read at every limit.
-    fn declared_use(&self) -> ReadUse {
-        ReadUse::UNDECLARED
-    }
+    /// What the read on this session adds to, as its row says. The check of the load goes by it. A session around another
+    /// one asks that one, and a read without a row uses everything.
+    fn declared_use(&self) -> ReadUse;
     /// The load check of this read measured these loads and lets it go on. A session around another one tells that one.
-    fn passed_loads(&mut self, _loads: &[culprit_model::MeasurementScope]) {}
+    fn passed_loads(&mut self, _loads: &[culprit_model::MeasuredLoad]) {}
     /// The next statements belong to this part of the read. An early end then names the part it stopped in.
     fn begin_step(&mut self, _step: ReadStep) {}
     fn engine(&self) -> culprit_model::Engine;

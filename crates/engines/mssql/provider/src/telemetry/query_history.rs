@@ -7,6 +7,7 @@ use culprit_model::{
     Result,
     error::{ReadStep, StoppedRead},
 };
+use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 pub use culprit_mssql_knowledge::query_store::reads::history::HistorySelection;
 use culprit_mssql_knowledge::query_store::{
     history::{HistoryMetadata, HistoryPage, HistoryRecheck, HistoryRow},
@@ -17,13 +18,14 @@ use culprit_read::{NativeHistoryCapture, NativeProfileGuard};
 use std::sync::Arc;
 pub(crate) fn open(
     pool: Arc<Pool>,
+    read: &CaptureRead,
     request: HistorySelection,
     profile: Option<NativeProfileGuard>,
     host: String,
     port: u16,
 ) -> Result<HistoryReader<ReadSession>> {
     let session = ReadSession::collection_with_profile(pool, request.budget().clone(), profile)?;
-    Ok(HistoryReader::with_io(session, request, host, port))
+    Ok(HistoryReader::with_io(session.answering(read), request, host, port))
 }
 
 pub(crate) struct HistoryReader<R> {

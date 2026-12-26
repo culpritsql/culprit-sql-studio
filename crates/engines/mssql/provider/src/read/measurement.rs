@@ -430,6 +430,9 @@ impl SqlServerSession for MeasuredRead {
         self.owner.observe_session_work(observation);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.owner.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.owner.engine()
     }

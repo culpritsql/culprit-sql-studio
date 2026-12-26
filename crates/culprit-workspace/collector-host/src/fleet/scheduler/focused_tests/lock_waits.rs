@@ -91,8 +91,8 @@ fn replay(pools: &[usize], [poll_takes, question_takes]: [u64; 2], finds_every: 
                 *gap = (*gap).max(polls.insert(poll.key, now).map_or(0, |last| now - last));
                 now += poll_takes;
                 let cost = ReadCost { cpu_ms: Some(60), ..ReadCost::default() };
-                let passed = if finds { vec![] } else { vec![MeasurementScope::Database, MeasurementScope::Server] };
-                let load = LoadCheck { refused_by: None, passed };
+                let measured: &[_] = if finds { &[] } else { &[MeasurementScope::Database, MeasurementScope::Server] };
+                let load = with_room(measured);
                 scheduler.settle(seconds(now), Outcome::Complete, cost, &load).unwrap();
                 save(&mut scheduler, &mut state, now);
                 if poll.target != fleet.targets[0].id {

@@ -337,10 +337,10 @@ impl<N: Clone + Eq> Scheduler<N> {
             route.connection == job.connection && route.subject == job.subject && route.resource == job.resource
         })
     }
-    /// While a load is too high, a question about a live request waits like every other one.
+    /// While a load is too high that it adds to, a question about a live request waits like every other one.
     pub(super) fn may_hurry(&self, pending: &FocusedAdmission) -> bool {
         let pool = self.resources.get(&pending.job.resource);
-        pending.live().is_some() && pool.is_none_or(|pool| !pool.pressure.is_high(&pending.job.target))
+        pending.live().is_some() && pool.is_none_or(|pool| !pool.pressure.is_high(self.asked(&pending.job)))
     }
     pub(super) fn focus_ready_at(&self, pending: &FocusedAdmission) -> Duration {
         self.question_held_until(pending).max(self.pool_ready_for_question(pending))
@@ -352,7 +352,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let family = self.focused_families.get(&pending.job.family);
         pending
             .due
-            .max(pool.map_or(Duration::ZERO, |state| state.pressure.rests_until(&pending.job.target)))
+            .max(pool.map_or(Duration::ZERO, |state| state.pressure.rests_until(self.asked(&pending.job))))
             .max(family.map_or(Duration::ZERO, |family| if first { family.first_due } else { family.due }))
     }
     /// What a poll has just found can be over in seconds, and a poll without cached plans asks for a rest of ten and more.
@@ -458,8 +458,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         if reached || matches!(kind, OutcomeKind::Pressure) {
             resource.refused_question = !reached;
         }
-        let read = AskedRead { target: &pending.job.target, is_poll: false, has_check: true };
-        resource.learn(kind, load, read, now);
+        resource.learn(kind, load, self.asked(&pending.job), now);
         Ok(FocusCompletion { pending, resource, family })
     }
     pub(super) fn finish_focus(

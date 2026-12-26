@@ -10,6 +10,7 @@ use culprit_protocol::{
 mod admission;
 mod between;
 use culprit_collector_host::fleet::{admission_state, scheduler};
+mod declared;
 mod expiring;
 mod history;
 mod holds;
@@ -214,7 +215,8 @@ impl<'a> FleetRunner<'a> {
         journal: &'a FleetJournal,
         outbox: &'a mut Outbox,
     ) -> Result<Self> {
-        let scheduler = Scheduler::new(inventory, shard)?;
+        let mut scheduler = Scheduler::new(inventory, shard)?;
+        declared::Declared::new(backend, &scheduler).tell_uses(&mut scheduler)?;
         journal.validate_assignment(inventory, shard)?;
         let connections = inventory.targets.iter().filter(|target| target.shard == shard);
         let connections = connections.map(|target| target.connection.as_str()).collect::<BTreeSet<_>>();

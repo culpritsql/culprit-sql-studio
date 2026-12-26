@@ -6,9 +6,9 @@ use ts_rs::{Config, ExportError, TS};
 use crate::{
     Ability, Capability, CapabilityAction, CleanupEvidence, ClientName, CloudProvider, Connect, ConnectionSecurityMode,
     ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts, EvidencePresentation, FileKind, Fix,
-    IndexState, MaintenanceKind, MeasurementScope, MissingCapability, PartitionTail, PlanningStep, Platform,
-    ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMaintenance,
-    StatementMetrics, StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
+    IndexState, LimitedResource, MaintenanceKind, MeasuredLoad, MeasurementScope, MissingCapability, PartitionTail,
+    PlanningStep, Platform, ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope,
+    StatementMaintenance, StatementMetrics, StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
 };
 
 use crate::{
@@ -331,6 +331,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     StatementMetrics::export(&config)?;
     Fix::export(&config)?;
     MeasurementScope::export(&config)?;
+    LimitedResource::export(&config)?;
+    MeasuredLoad::export(&config)?;
     WaitScope::export(&config)?;
     SignalScope::export(&config)?;
     FileKind::export(&config)?;

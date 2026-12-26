@@ -1,0 +1,64 @@
+//! What a read uses at most of each resource that a limit measures, as its row says it.
+//!
+//! A row says what was measured. `measured_cost.json` holds the numbers, and a row that claims less fails its test. A read
+//! that nobody has measured counts as using everything, so every limit stops it.
+use culprit_protocol::recipes::ReadUse;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Most {
+    AtMost(u32),
+    /// Nothing, as its SQL shows. Only for a read that can't be measured, because no server that answers it can be set up
+    /// for that.
+    StatedNone {
+        reason: &'static str,
+    },
+    Unmeasured,
+}
+
+/// Every read uses the processor and the memory of its server, so a row can't say anything about these two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Uses {
+    /// At the same time.
+    pub workers: Most,
+    /// Pages that weren't in memory.
+    pub data_reads: Most,
+    /// Bytes for the log of the database that it asks. What it keeps in a table variable goes to the log of tempdb.
+    pub log_writes: Most,
+    /// KB that one of its statements asks for before it starts.
+    pub memory_grants: Most,
+}
+
+/// A read can't do without a worker for its short time. Only a second one makes a shortage worse.
+const OWN_WORKER: u32 = 1;
+
+impl Uses {
+    pub const UNMEASURED: Self = Self {
+        workers: Most::Unmeasured,
+        data_reads: Most::Unmeasured,
+        log_writes: Most::Unmeasured,
+        memory_grants: Most::Unmeasured,
+    };
+
+    /// Which of these resources the read adds to.
+    pub fn added(self) -> ReadUse {
+        ReadUse {
+            workers: self.workers.is_above(OWN_WORKER),
+            data_reads: self.data_reads.is_above(0),
+            log_writes: self.log_writes.is_above(0),
+            memory_grants: self.memory_grants.is_above(0),
+        }
+    }
+}
+
+impl Most {
+    fn is_above(self, free: u32) -> bool {
+        match self {
+            Self::AtMost(most) => most > free,
+            Self::StatedNone { .. } => false,
+            Self::Unmeasured => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

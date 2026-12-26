@@ -29,9 +29,13 @@ fn the_error_of_a_read_without_a_capture_says_where_it_stopped_and_whether_that_
 
 #[test]
 fn a_read_names_each_load_that_it_measured_once() {
-    use culprit_model::MeasurementScope::{Database, Server};
+    use culprit_model::{LimitedResource, MeasurementScope};
+    let load = |scope, resource| MeasuredLoad { scope, resource };
+    let cpu = load(MeasurementScope::Database, LimitedResource::Cpu);
+    let of_server = load(MeasurementScope::Server, LimitedResource::Cpu);
+    let workers = load(MeasurementScope::Database, LimitedResource::Workers);
     let mut state = State::default();
-    state.passed_loads(&[Database, Database, Server]);
-    state.passed_loads(&[Server]);
-    assert_eq!(state.passed_loads, [Database, Server]);
+    state.passed_loads(&[cpu, cpu, of_server]);
+    state.passed_loads(&[of_server, workers]);
+    assert_eq!(state.passed_loads, [cpu, of_server, workers]);
 }

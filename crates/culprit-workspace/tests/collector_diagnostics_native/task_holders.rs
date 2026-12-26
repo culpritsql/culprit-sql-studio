@@ -180,6 +180,7 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     };
     scenario.harness.policies =
         DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default())

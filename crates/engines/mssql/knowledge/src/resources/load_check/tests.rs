@@ -1,0 +1,63 @@
+use super::*;
+use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
+use culprit_model::MeasurementScope::{Database, Server};
+
+const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+const EVERY: [LimitedResource; 6] = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
+
+fn load(resource: LimitedResource) -> MeasuredLoad {
+    MeasuredLoad { scope: Database, resource }
+}
+fn reading(load: MeasuredLoad, value: Option<f64>) -> Reading {
+    Reading { load, metric: "a_number", value, limit: 80.0 }
+}
+/// Every load at 10, but this one.
+fn all_idle_but(busy: LimitedResource, value: Option<f64>) -> Vec<Reading> {
+    let value_of = |resource| if resource == busy { value } else { Some(10.0) };
+    EVERY.map(|resource| reading(load(resource), value_of(resource))).into()
+}
+
+#[test]
+fn a_limit_stops_only_the_reads_that_add_to_what_it_measures() {
+    for busy in EVERY {
+        for uses in [NOTHING, ReadUse::EVERYTHING] {
+            assert_eq!(admit(uses, &all_idle_but(busy, Some(79.9)), 3).unwrap(), EVERY.map(load));
+            let answer = admit(uses, &all_idle_but(busy, Some(80.0)), 3);
+            if uses.adds_to(busy) {
+                let refused = answer.unwrap_err();
+                assert_eq!((refused.load(), refused.value), (Some(load(busy)), Some(80.0)));
+                assert_eq!((refused.limit, refused.sample_age_seconds), (Some(80.0), Some(3)));
+            } else {
+                let others: Vec<_> = EVERY.into_iter().filter(|resource| *resource != busy).map(load).collect();
+                assert_eq!(answer.unwrap(), others, "the others still wait for it");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_number_that_nobody_knows_stops_every_read_and_names_no_resource() {
+    for unknown in EVERY {
+        for uses in [NOTHING, ReadUse::EVERYTHING] {
+            let mut readings = all_idle_but(unknown, None);
+            let refused = admit(uses, &readings, 3).unwrap_err();
+            assert_eq!((refused.load(), refused.resource, refused.value), (None, None, None));
+            assert_eq!(refused.metric.as_deref(), Some("a_number"));
+            // Too much of something else doesn't hide it, or the reads that don't use that would take it for the cause.
+            readings.insert(0, reading(MeasuredLoad { scope: Server, resource: Cpu }, Some(100.0)));
+            assert_eq!(admit(uses, &readings, 3).unwrap_err().resource, None);
+        }
+    }
+}
+
+#[test]
+fn a_load_with_two_numbers_has_room_only_if_both_are_low() {
+    let of_server = MeasuredLoad { scope: Server, resource: Workers };
+    let two = |first, second| {
+        let numbers = [(load(Workers), first), (of_server, 0.0), (load(Workers), second)];
+        admit(NOTHING, &numbers.map(|(load, value)| reading(load, Some(value))), 0).unwrap()
+    };
+    assert_eq!(two(1.0, 1.0), [load(Workers), of_server]);
+    assert_eq!(two(90.0, 1.0), [of_server]);
+    assert_eq!(two(1.0, 90.0), [of_server]);
+}

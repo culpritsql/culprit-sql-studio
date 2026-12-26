@@ -36,6 +36,9 @@ struct RecordedRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for RecordedRead {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.owner.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.owner.engine()
     }

@@ -87,6 +87,7 @@ async fn an_invalid_list_of_reads_costs_only_the_connection_of_its_engine() {
         budget: culprit_protocol::CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
         late_by_seconds: 0,
     };
     *backend.recipes.lock().unwrap() = Some(("first", vec![without_version]));

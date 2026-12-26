@@ -9,7 +9,7 @@ use culprit_admission::disk::slow::{self, Disk};
 use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionDescription, ReadWorkMetrics, SourceCompletion, TelemetryCollection, TelemetrySource,
 };
-use culprit_model::{ErrorCode, MeasurementScope, error::PressureReading};
+use culprit_model::{ErrorCode, LimitedResource, MeasuredLoad, MeasurementScope, error::PressureReading};
 use culprit_protocol::{CaptureSource, CollectionStatus, HeldCaptures, SourceShutdown, TelemetryStream};
 use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 use tokio::time::Instant;
@@ -58,6 +58,10 @@ impl CaptureSource<BuiltinCaptureFiles> for Broken {
     }
 }
 
+fn cpu_of(scope: MeasurementScope) -> MeasuredLoad {
+    MeasuredLoad { scope, resource: LimitedResource::Cpu }
+}
+
 /// A source that asks for the load before any read but an activity poll.
 struct Measured(Box<TelemetrySource>);
 #[async_trait::async_trait]
@@ -73,7 +77,7 @@ impl CaptureSource<BuiltinCaptureFiles> for Measured {
             connection_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
-            passed_loads: vec![MeasurementScope::Database, MeasurementScope::Server],
+            passed_loads: vec![cpu_of(MeasurementScope::Database), cpu_of(MeasurementScope::Server)],
             templates: vec![],
             native_session_work: None,
         })
@@ -168,7 +172,8 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
         if is_measured && BUSY.contains(&now) && ["broken", "sibling"].contains(&database) {
             let (scope, metric) = (MeasurementScope::Server, Some("avg_instance_cpu_percent".to_owned()));
             let (value, limit, sample_age_seconds) = (Some(97.0), Some(70.0), Some(12));
-            return Err(PressureReading { scope, metric, value, limit, sample_age_seconds }.refusal());
+            let resource = Some(LimitedResource::Cpu);
+            return Err(PressureReading { scope, resource, metric, value, limit, sample_age_seconds }.refusal());
         }
         let window = match &request.selection {
             CollectionSelection::ResourceHistory { from, until } => Some(("resources", from, until)),

@@ -66,6 +66,9 @@ impl SqlServerSession for RecordedStream {
         self.work.observe(observation);
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.native.declared_use()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.native.engine()
     }

@@ -4,7 +4,7 @@ use super::{
     history,
     journal::FleetJournal,
     schedule::{Job, recorded_cost},
-    scheduler::{HistoryLane, LoadCheck, Outcome},
+    scheduler::{HistoryLane, LoadCheck, Outcome, RefusedBy},
     storage::CaptureStorage,
     windows,
 };
@@ -58,7 +58,7 @@ pub(super) struct WorkResult {
     pub outcome: Outcome,
     pub cost: culprit_protocol::read_metrics::ReadCost,
     /// The loads that the source measured before it let the read go on.
-    pub passed: Vec<culprit_model::MeasurementScope>,
+    pub passed: Vec<culprit_model::MeasuredLoad>,
     /// The full queue that refused this read.
     pub refused: Option<Error>,
     /// The queue takes nothing more before it has settled what an earlier read left behind.
@@ -78,7 +78,9 @@ pub(super) enum Doubt {
 impl WorkResult {
     pub fn load_check(&self) -> LoadCheck {
         let pressure = self.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
-        LoadCheck { refused_by: pressure.map(|pressure| pressure.scope), passed: self.passed.clone() }
+        let refused_by = pressure
+            .map(|pressure| RefusedBy { scope: pressure.scope, resource: pressure.load().map(|load| load.resource) });
+        LoadCheck { refused_by, passed: self.passed.clone() }
     }
 }
 /// When one piece of work passed each of its steps.
@@ -328,7 +330,7 @@ pub(super) fn completed_for(
     })
 }
 /// The loads that a read measured and that let it come to its end. Any other read proves nothing about them.
-fn passed_loads(manifest: &CollectionManifest) -> Vec<culprit_model::MeasurementScope> {
+fn passed_loads(manifest: &CollectionManifest) -> Vec<culprit_model::MeasuredLoad> {
     let complete = manifest.read_metrics.as_ref().filter(|_| manifest.status == CollectionStatus::Complete);
     complete.map(|metrics| metrics.passed_loads.clone()).unwrap_or_default()
 }
@@ -469,12 +471,23 @@ mod tests {
         let full = failure_for(identity, FleetWork::Capture, full, None, Some(SourceWorkState::Quiescent)).unwrap();
         assert!(matches!(full.outcome, Outcome::Pressure));
         assert_eq!(full.load_check(), LoadCheck::default(), "the server named no load");
-        let pool = culprit_model::error::PressureReading::without_sample(culprit_model::MeasurementScope::Pool, None);
-        let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
-        let ended = Some(SourceWorkState::Quiescent);
-        let measured = failure_for(identity, FleetWork::Capture, pool.refusal(), None, ended).unwrap();
-        let expected = LoadCheck { refused_by: Some(culprit_model::MeasurementScope::Pool), passed: vec![] };
-        assert_eq!(measured.load_check(), expected);
+        let scope = culprit_model::MeasurementScope::Pool;
+        let unknown = culprit_model::error::PressureReading::without_sample(scope, None);
+        let workers = Some(culprit_model::LimitedResource::Workers);
+        let known = culprit_model::error::PressureReading {
+            resource: workers,
+            metric: Some("workers".into()),
+            value: Some(60.0),
+            limit: Some(50.0),
+            ..unknown.clone()
+        };
+        for (pool, resource) in [(unknown, None), (known, workers)] {
+            let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
+            let ended = Some(SourceWorkState::Quiescent);
+            let measured = failure_for(identity, FleetWork::Capture, pool.refusal(), None, ended).unwrap();
+            let expected = LoadCheck { refused_by: Some(RefusedBy { scope, resource }), passed: vec![] };
+            assert_eq!(measured.load_check(), expected);
+        }
         assert_eq!(full.event.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
         assert_eq!(full.event.diagnostic.unwrap().native_code(), code);
         let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();

@@ -30,13 +30,13 @@ use culprit_model::{
     Error, Result,
     error::{DatabaseFailure, StoppedRead, StoppedStatement, TimeLimit},
 };
+use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::session::one;
 use culprit_mssql_knowledge::session::{LOCK_WAIT_MS, lock_wait_ms, stops_remaining_reads};
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
-use culprit_mssql_knowledge::{capture_recipes::CaptureRead, read_use::ReadUse};
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionStop, recipes::ReadUse};
 use culprit_read::{Ended, until_ended};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -200,8 +200,7 @@ impl ReadSession {
         Ok(budget)
     }
 
-    /// The session of a declared read, and what the read may spend. Its row says both that and what the read uses of
-    /// the server, which the check of the load on this session goes by.
+    /// The session of a declared read, and what the read may spend. Its row says both.
     pub(crate) fn declared(
         pool: Arc<Pool>,
         read: &CaptureRead,
@@ -209,9 +208,14 @@ impl ReadSession {
         profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<(Self, CollectionBudget)> {
         let budget = crate::capture_budgets::bind(read.limit, requested);
-        let mut session = Self::bounded_collection(pool, requested, budget.clone(), profile)?;
-        session.uses = read.uses;
-        Ok((session, budget))
+        let session = Self::bounded_collection(pool, requested, budget.clone(), profile)?;
+        Ok((session.answering(read), budget))
+    }
+
+    /// The check of the load on this session goes by what the row of this read says that it uses of the server.
+    pub(crate) fn answering(mut self, read: &CaptureRead) -> Self {
+        self.uses = read.uses.added();
+        self
     }
 
     pub(crate) fn bounded_collection(
@@ -290,7 +294,8 @@ impl ReadSession {
             native_work: session_work::SessionWork::default(),
             admission: None,
             profile: None,
-            uses: ReadUse::UNDECLARED,
+            // As long as it answers no declared read.
+            uses: ReadUse::EVERYTHING,
             session_setup: observed.then(qualification::SetupWork::observation),
             observation,
         }
@@ -698,7 +703,7 @@ impl SqlServerSession for ReadSession {
         self.uses
     }
 
-    fn passed_loads(&mut self, loads: &[culprit_model::MeasurementScope]) {
+    fn passed_loads(&mut self, loads: &[culprit_model::MeasuredLoad]) {
         self.metrics.passed_loads(loads);
     }
 
@@ -955,9 +960,14 @@ mod tests {
         let mut ordinary = ReadSession::new(pool, budget);
         assert!(ordinary.admit().is_ok());
         assert_eq!(ordinary.queries(), 1, "ordinary reader-only allowances remain explicit");
-        ordinary.passed_loads(&[culprit_model::MeasurementScope::Server]);
+        let load = culprit_model::MeasuredLoad {
+            scope: culprit_model::MeasurementScope::Server,
+            resource: culprit_model::LimitedResource::Cpu,
+        };
+        ordinary.passed_loads(&[load]);
         let recorded = ordinary.source_metrics().unwrap().client.passed_loads;
-        assert_eq!(recorded, [culprit_model::MeasurementScope::Server], "its load check says what it measured");
+        assert_eq!(recorded, [load], "its load check says what it measured");
+        assert_eq!(ordinary.declared_use(), ReadUse::EVERYTHING, "it answers no declared read");
     }
 
     #[test]

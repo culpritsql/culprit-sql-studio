@@ -22,6 +22,7 @@ fn descriptor() -> RecipeDescriptor {
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     }
 }
 

@@ -33,7 +33,7 @@ pub struct ClientReadMetrics {
     pub active_tasks: u32,
     pub untracked_tasks: u32,
     /// The loads that the source measured and found low enough to go on.
-    pub passed_loads: Vec<culprit_model::MeasurementScope>,
+    pub passed_loads: Vec<culprit_model::MeasuredLoad>,
     pub templates: Vec<ReadQueryMetrics>,
 }
 impl ClientReadMetrics {
@@ -158,7 +158,7 @@ pub struct ReadWorkMetrics<Native> {
     pub active_tasks: u32,
     pub untracked_tasks: u32,
     /// The loads that the source measured and found low enough to go on. Only a source with such a check has any.
-    pub passed_loads: Vec<culprit_model::MeasurementScope>,
+    pub passed_loads: Vec<culprit_model::MeasuredLoad>,
     pub templates: Vec<ReadQueryMetrics>,
     /// Original source-issued native proof stays private in immutable capture/recovery metadata.
     pub native_session_work: Option<Box<Native>>,

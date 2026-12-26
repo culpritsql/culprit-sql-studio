@@ -14,8 +14,12 @@ use culprit_read::NativeFrozenCapture;
 
 pub type ManagedInstanceCapture =
     Box<dyn NativeFrozenCapture<Frame = ManagedInstanceHistoryFrame, Work = crate::SourceReadMetrics>>;
-pub(crate) fn open(pool: Arc<Pool>, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
-    let io = Session::collection(pool, selection.budget().clone())?;
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    read: &CaptureRead,
+    selection: ManagedInstanceSelection,
+) -> Result<ManagedInstanceCapture> {
+    let io = Session::collection(pool, selection.budget().clone())?.answering(read);
     Ok(Box::new(Reader { io, capture: Capture::new(selection), steps: Steps::default() }))
 }
 struct Reader<R: NativeStreamRead> {

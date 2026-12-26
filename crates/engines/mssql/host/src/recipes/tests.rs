@@ -99,6 +99,16 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
     );
 }
 
+/// A recipe that doesn't say it counts as one that adds to every shortage, and that's only right for an engine that
+/// never checks the load of its server.
+#[test]
+fn every_recipe_of_sql_server_says_what_its_row_adds_to() {
+    for recipe in declarations() {
+        let row = DECLARED.iter().find(|read| read.id == recipe.id && read.version == recipe.version).unwrap();
+        assert_eq!(recipe.uses, Some(row.uses.added()), "{}", recipe.id);
+    }
+}
+
 fn subject(kind: RecipeSubject) -> CollectionSubject {
     match kind {
         RecipeSubject::Database => CollectionSubject::Database,

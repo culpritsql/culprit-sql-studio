@@ -43,7 +43,7 @@ fn is_poll(work: &Work) -> bool {
 
 /// What the server measured before it let a read go on.
 fn measured() -> LoadCheck {
-    LoadCheck { refused_by: None, passed: vec![MeasurementScope::Database, MeasurementScope::Server] }
+    with_room(&[MeasurementScope::Database, MeasurementScope::Server])
 }
 
 /// How long it takes from the last refusal for lack of room until the first read that nobody refuses.
@@ -262,8 +262,8 @@ fn next_turns(answered: [Option<bool>; 2]) -> Vec<&'static str> {
             };
             // The source measures its load before it answers a question.
             let answers = matches!(outcome, Outcome::FocusedComplete { .. });
-            let passed = if answers { vec![MeasurementScope::Database] } else { vec![] };
-            settle(scheduler, state, now, outcome, &LoadCheck { refused_by: None, passed });
+            let measured: &[_] = if answers { &[MeasurementScope::Database] } else { &[] };
+            settle(scheduler, state, now, outcome, &with_room(measured));
             if !is_poll(&work) {
                 return Some(turn);
             }

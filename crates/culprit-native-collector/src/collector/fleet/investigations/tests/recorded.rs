@@ -50,6 +50,7 @@ pub(super) async fn failed_execution(
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     };
     let policy = BuiltinRecipeSafety {
         id: "fixture.recorded-policy".into(),

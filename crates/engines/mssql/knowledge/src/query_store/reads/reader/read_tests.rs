@@ -11,6 +11,9 @@ struct ReconnectingRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for ReconnectingRead {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         crate::test_support::engine()
     }
@@ -30,9 +33,14 @@ impl SqlServerSession for ReconnectingRead {
 
 #[test]
 fn the_load_that_a_read_measured_is_told_to_the_session_below() {
-    let mut reader = Reader::new(FakeRead::new(vec![]));
-    reader.passed_loads(&[culprit_model::MeasurementScope::Server]);
-    assert_eq!(reader.session().passed_loads, [culprit_model::MeasurementScope::Server]);
+    let uses = culprit_protocol::recipes::ReadUse { workers: false, ..culprit_protocol::recipes::ReadUse::EVERYTHING };
+    let mut reader = Reader::new(FakeRead::new(vec![]).declaring(uses));
+    let load = culprit_model::MeasuredLoad {
+        scope: culprit_model::MeasurementScope::Server,
+        resource: culprit_model::LimitedResource::Cpu,
+    };
+    reader.passed_loads(&[load]);
+    assert_eq!((reader.declared_use(), reader.session().passed_loads.as_slice()), (uses, [load].as_slice()));
 }
 
 #[tokio::test]

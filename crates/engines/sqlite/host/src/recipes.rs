@@ -16,6 +16,7 @@ fn descriptor(read: &Read) -> RecipeDescriptor {
         budget: CollectionBudget::upper_limits(),
         admission: RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     }
 }
 

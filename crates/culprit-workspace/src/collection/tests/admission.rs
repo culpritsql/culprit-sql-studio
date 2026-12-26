@@ -277,6 +277,7 @@ fn probe_recipe() -> culprit_core::telemetry::RecipeDescriptor {
         budget: CollectionBudget::default(),
         admission: culprit_core::telemetry::RecipeAdmission::Unqualified,
         keeps_seconds: None,
+        uses: None,
     }
 }
 fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {

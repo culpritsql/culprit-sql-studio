@@ -9,6 +9,7 @@ mod approval;
 mod asked;
 mod cost;
 mod execution;
+mod read_use;
 mod scope;
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ pub use approval::BuiltinRecipeSafety;
 pub use asked::{Asks, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
+pub use read_use::ReadUse;
 pub use scope::{RecipeCostScope, RecipeDiagnostic};
 
 /// What an engine declares about its reads. A host registers it with the provider.
@@ -140,6 +142,11 @@ pub struct RecipeDescriptor<S, Scope, Work> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keeps_seconds: Option<u32>,
+    /// What this read adds to. None only if no read of its engine checks the load of the server, because then nothing
+    /// stops one for a single resource.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uses: Option<ReadUse>,
 }
 
 impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {

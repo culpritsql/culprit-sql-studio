@@ -90,7 +90,9 @@ async fn a_window_that_a_busy_server_refused_grows_and_one_that_failed_is_asked_
 /// A server has room again once a read that measured its load came to its end.
 #[tokio::test]
 async fn only_a_complete_read_shows_that_a_load_has_room() {
-    use culprit_model::MeasurementScope::{Database, Server};
+    use culprit_model::{LimitedResource, MeasuredLoad, MeasurementScope};
+    let load = |scope| MeasuredLoad { scope, resource: LimitedResource::Cpu };
+    let loads = [load(MeasurementScope::Database), load(MeasurementScope::Server)];
     let root = tempfile::tempdir().unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let [_, job] = subject_jobs(&database_and_pool_inventory());
@@ -104,7 +106,7 @@ async fn only_a_complete_read_shows_that_a_load_has_room() {
         connection_work: None,
         active_tasks: 0,
         untracked_tasks: 0,
-        passed_loads: vec![Database, Server],
+        passed_loads: loads.to_vec(),
         templates: vec![],
         native_session_work: None,
     });
@@ -113,7 +115,7 @@ async fn only_a_complete_read_shows_that_a_load_has_room() {
         let ended = SourceWorkState::Quiescent;
         completed_for((&job).into(), capture, ended, None, Outcome::Complete).unwrap().load_check().passed
     };
-    assert_eq!(passed(CollectionStatus::Complete), [Database, Server]);
+    assert_eq!(passed(CollectionStatus::Complete), loads);
     for stop in [CollectionStop::TimedOut, CollectionStop::Pressure] {
         assert_eq!(passed(CollectionStatus::Incomplete(stop)), [], "{stop:?}");
     }

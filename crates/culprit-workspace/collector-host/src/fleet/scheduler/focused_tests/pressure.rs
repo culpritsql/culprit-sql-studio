@@ -3,6 +3,7 @@ use super::super::pressure::Pressure;
 use super::super::tests::pools;
 use super::*;
 use crate::fleet::admission_state::{Load, RestState};
+use culprit_model::LimitedResource::{Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
 use culprit_model::MeasurementScope::{self as Scope, Database, Pool, Server};
 
 const BUSY: std::ops::Range<u64> = 1_200..1_200 + 18 * 60;
@@ -10,10 +11,10 @@ const END: u64 = BUSY.end + 1_800;
 const LONGEST_GAP: u64 = 75;
 
 fn refused_by(scope: Option<Scope>) -> LoadCheck {
-    LoadCheck { refused_by: scope, passed: vec![] }
+    scope.map_or_else(LoadCheck::default, busy)
 }
-fn passed(scopes: &[Scope]) -> LoadCheck {
-    LoadCheck { refused_by: None, passed: scopes.to_vec() }
+fn refused_for(scope: Scope, resource: Option<LimitedResource>) -> LoadCheck {
+    LoadCheck { refused_by: Some(RefusedBy { scope, resource }), passed: vec![] }
 }
 
 /// One turn of a read.
@@ -68,7 +69,7 @@ fn replay(busy: Busy, restarts: &[u64]) -> Vec<Turn> {
         turns.push(Turn { at: now, pool: job.resource, target: job.target, schedule: job.schedule.id, refused });
         let (elapsed, outcome, load) = match refused {
             true => (1, Outcome::Pressure, refused_by(busy.says)),
-            false if measures => (3, Outcome::Complete, passed(&[Database, Server])),
+            false if measures => (3, Outcome::Complete, with_room(&[Database, Server])),
             false => (2, Outcome::Complete, LoadCheck::default()),
         };
         now += elapsed;
@@ -166,7 +167,8 @@ fn a_refusal_without_a_measurement_holds_the_whole_pool_only_until_another_datab
 /// The server is at 90 %. The activity poll is fine, and that says nothing about the load.
 #[test]
 fn a_good_activity_poll_ends_no_rest_and_a_measured_load_ends_only_its_own() {
-    let rests = |pressure: &Pressure| pressure.refusals().into_iter().map(|(load, _)| load.clone()).collect::<Vec<_>>();
+    let rests =
+        |pressure: &Pressure| pressure.refusals().into_iter().map(|(load, ..)| load.clone()).collect::<Vec<_>>();
     let mut fleet = FleetInventory { targets: (0..2).map(|index| pools::pool_member(index, "west")).collect() };
     fleet.targets.iter_mut().for_each(|target| target.schedules.truncate(3));
     let own = || Load::Database("0".into());
@@ -184,18 +186,19 @@ fn a_good_activity_poll_ends_no_rest_and_a_measured_load_ends_only_its_own() {
     ] {
         let mut resource = ResourceAdmission::default();
         resource.learn(OutcomeKind::Pressure, &refused_by(says), background("0"), seconds(10));
-        resource.learn(OutcomeKind::Complete, &passed(&measured), background("0"), seconds(20));
+        resource.learn(OutcomeKind::Complete, &with_room(&measured), background("0"), seconds(20));
         assert_eq!(rests(&resource.pressure), left, "{says:?} {measured:?}");
     }
     // What another database measured says nothing about this one, but a refusal without a number is its own then.
     for says in [Some(Database), None] {
         let mut resource = ResourceAdmission::default();
         resource.learn(OutcomeKind::Pressure, &refused_by(says), background("0"), seconds(10));
-        resource.learn(OutcomeKind::Complete, &passed(&[Database, Server]), background("1"), seconds(20));
+        resource.learn(OutcomeKind::Complete, &with_room(&[Database, Server]), background("1"), seconds(20));
         assert_eq!(rests(&resource.pressure), [own()], "{says:?}");
-        assert_eq!((resource.pressure.rests_until("0"), resource.pressure.rests_until("1")), (seconds(70), seconds(0)));
+        let until = |target| resource.pressure.rests_until(background(target));
+        assert_eq!((until("0"), until("1")), (seconds(70), seconds(0)));
         resource.learn(OutcomeKind::Pressure, &refused_by(None), background("0"), seconds(70));
-        assert_eq!(resource.pressure.refusals(), [(&own(), 2)], "{says:?}");
+        assert_eq!(resource.pressure.refusals().first(), Some(&(&own(), None, 2)), "{says:?}");
     }
 
     let (mut scheduler, mut state) = initialize(&fleet);
@@ -255,7 +258,7 @@ fn every_load_rests_longer_after_each_refusal_and_a_failed_try_is_repeated_in_a_
     let mut now = 0;
     for rest in [60, 120, 240, 480, 900, 900] {
         resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(now));
-        assert_eq!(resource.pressure.rests_until("1"), seconds(now + rest));
+        assert_eq!(resource.pressure.rests_until(background("1")), seconds(now + rest));
         now += rest;
     }
     let poll = |pool: &ResourceAdmission, has_load_check| {
@@ -266,39 +269,39 @@ fn every_load_rests_longer_after_each_refusal_and_a_failed_try_is_repeated_in_a_
     };
     // A poll that failed shows nothing. One that asks for no load has nothing to do with it, and neither has a read that
     // never started.
-    let until = resource.pressure.rests_until("0");
+    let until = resource.pressure.rests_until(background("0"));
     let failures = [OutcomeKind::LocalFailure, OutcomeKind::NotReady, OutcomeKind::Stopped];
     for kind in failures {
         now += 100;
         resource.learn(kind, &LoadCheck::default(), AskedRead { is_poll: true, ..background("0") }, seconds(now));
         assert_eq!((poll(&resource, true), poll(&resource, false)), (seconds(now + 60), Duration::ZERO));
-        let unchecked = AskedRead { target: "0", is_poll: true, has_check: false };
+        let unchecked = AskedRead { is_poll: true, has_check: false, ..background("0") };
         resource.learn(kind, &LoadCheck::default(), unchecked, seconds(now + 10));
         resource.learn(OutcomeKind::NotStarted, &LoadCheck::default(), background("0"), seconds(now + 10));
         assert_eq!(poll(&resource, true), seconds(now + 60));
-        assert_eq!(resource.pressure.rests_until("0"), until);
+        assert_eq!(resource.pressure.rests_until(background("0")), until);
     }
     // After any other read that failed, the next one rests as long as after the last refusal.
     for kind in failures {
         now += 600;
         resource.learn(kind, &LoadCheck::default(), background("0"), seconds(now));
-        assert_eq!(resource.pressure.rests_until("1"), seconds(now + 900));
+        assert_eq!(resource.pressure.rests_until(background("1")), seconds(now + 900));
         assert_eq!(poll(&resource, true), seconds(now + 60));
-        assert_eq!(resource.pressure.refusals(), [(&Load::Server, 6)]);
+        assert_eq!(resource.pressure.refusals(), [(&Load::Server, Some(Cpu), 6)]);
     }
 }
 
 /// A pool with activity polls only, or an engine without a check of its load.
 #[test]
 fn a_refusal_long_after_the_last_rest_counts_as_the_first_one_even_if_nothing_measures_the_load() {
-    let poll = AskedRead { target: "0", is_poll: true, has_check: false };
+    let poll = AskedRead { is_poll: true, has_check: false, ..background("0") };
     for (quiet, rest) in [(0, 240), (900, 240), (901, 60), (100_000, 60)] {
         for restart in [None, Some(200), Some(180 + quiet)] {
             let mut resource = ResourceAdmission::default();
             for refused in [0, 60] {
                 resource.learn(OutcomeKind::Pressure, &refused_by(None), poll, seconds(refused));
             }
-            assert_eq!(resource.pressure.rests_until("0"), seconds(180));
+            assert_eq!(resource.pressure.rests_until(background("0")), seconds(180));
             let (mut again, mut start) = (180 + quiet, 0);
             if let Some(restart) = restart.filter(|at| *at <= again) {
                 let saved = resource.pressure.state(seconds(restart)).unwrap();
@@ -312,7 +315,7 @@ fn a_refusal_long_after_the_last_rest_counts_as_the_first_one_even_if_nothing_me
                 (again, start) = (again - restart, restart);
             }
             resource.learn(OutcomeKind::Pressure, &refused_by(None), poll, seconds(again));
-            let until = resource.pressure.rests_until("0");
+            let until = resource.pressure.rests_until(background("0"));
             assert_eq!(until, seconds(again + rest), "{quiet} s after the last rest, restarted at {start}");
         }
     }
@@ -321,22 +324,22 @@ fn a_refusal_long_after_the_last_rest_counts_as_the_first_one_even_if_nothing_me
 /// The pool takes no more reads at all, which is no load that somebody measured.
 #[test]
 fn a_refused_activity_poll_holds_the_others_too_until_one_is_answered() {
-    let poll = |target| AskedRead { target, is_poll: true, has_check: false };
+    let poll = |target| AskedRead { is_poll: true, has_check: false, ..background(target) };
     let mut resource = ResourceAdmission::default();
     resource.learn(OutcomeKind::Pressure, &refused_by(None), poll("0"), seconds(10));
-    let next = |resource: &ResourceAdmission, target| resource.pressure.next_poll(target, false);
+    let next = |resource: &ResourceAdmission, target| resource.pressure.next_poll(poll(target));
     assert_eq!((next(&resource, "0"), next(&resource, "1")), (seconds(70), seconds(70)));
     // Another database of the same pool is refused, and that counts as the second time.
     resource.learn(OutcomeKind::Pressure, &refused_by(None), poll("1"), seconds(70));
-    assert_eq!((next(&resource, "0"), resource.pressure.rests_until("0")), (seconds(130), seconds(190)));
+    assert_eq!((next(&resource, "0"), resource.pressure.rests_until(background("0"))), (seconds(130), seconds(190)));
     // The load of one database is counted by itself.
     resource.learn(OutcomeKind::Pressure, &refused_by(Some(Database)), background("2"), seconds(80));
     let own = Load::Database("2".into());
-    assert!(resource.pressure.refusals().contains(&(&own, 1)), "{:?}", resource.pressure.refusals());
+    assert!(resource.pressure.refusals().contains(&(&own, Some(Cpu), 1)), "{:?}", resource.pressure.refusals());
     resource.learn(OutcomeKind::Complete, &LoadCheck::default(), poll("0"), seconds(130));
     assert_eq!((next(&resource, "0"), next(&resource, "1")), (seconds(0), seconds(0)));
-    assert_eq!(resource.pressure.next_poll("0", true), seconds(140));
-    assert_eq!(resource.pressure.rests_until("0"), seconds(190), "a good activity poll measured no load");
+    assert_eq!(resource.pressure.next_poll(background("0")), seconds(140));
+    assert_eq!(resource.pressure.rests_until(background("0")), seconds(190), "a good activity poll measured no load");
 }
 
 #[test]
@@ -374,7 +377,10 @@ fn a_restart_neither_shortens_nor_lengthens_nor_forgets_a_rest() {
             Ok(())
         })
         .unwrap();
-    assert_eq!(shown[&("0".to_owned(), "history".to_owned())], resumed.resources["west"].pressure.rests_until("0"));
+    assert_eq!(
+        shown[&("0".to_owned(), "history".to_owned())],
+        resumed.resources["west"].pressure.rests_until(background("0"))
+    );
     assert!(!shown.contains_key(&("0".to_owned(), "live".to_owned())), "{shown:?}");
 
     // A read that was interrupted says nothing about the load.
@@ -393,6 +399,8 @@ fn a_restart_neither_shortens_nor_lengthens_nor_forgets_a_rest() {
         Scheduler::new(&fleet, "one").unwrap().restore(state, Duration::ZERO, wall(at as i64))
     };
     assert!(west(|_| {}).is_ok());
+    // The same load for another resource is another rest.
+    assert!(west(|rests| rests.push(RestState { resource: Some(LogWrites), ..rests[0].clone() })).is_ok());
     let invalid: [fn(&mut Vec<RestState>); 7] = [
         |rests| rests.push(rests[0].clone()),
         |rests| rests[0].refusals = 0,
@@ -430,7 +438,7 @@ fn a_read_that_may_still_run_stops_even_the_activity_polls_of_a_busy_pool() {
         assert_ne!(job.resource, "west", "{} at {now}", job.schedule.id);
         others += 1;
         now += 1;
-        settle(&mut scheduler, &mut state, now, Outcome::Complete, &passed(&[Database, Server]));
+        settle(&mut scheduler, &mut state, now, Outcome::Complete, &with_room(&[Database, Server]));
     }
     assert!(others > 100, "{others}");
 }
@@ -445,18 +453,18 @@ fn a_rest_alone_brings_no_read_before_the_polls_that_waited_as_well() {
     let last = |resource: &ResourceAdmission| resource.last_reads.query_history.plus(Duration::ZERO);
     // The rest of one database doesn't stop the others.
     resource.learn(OutcomeKind::Pressure, &refused_by(Some(Database)), background("0"), seconds(200));
-    resource.learn(OutcomeKind::Complete, &passed(&[Database, Server]), background("0"), seconds(300));
+    resource.learn(OutcomeKind::Complete, &with_room(&[Database, Server]), background("0"), seconds(300));
     assert_eq!(last(&resource), seconds(100));
     resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(400));
     resource.learn(OutcomeKind::Pressure, &refused_by(Some(Pool)), background("0"), seconds(460));
-    resource.learn(OutcomeKind::Complete, &passed(&[Database, Server]), background("0"), seconds(700));
+    resource.learn(OutcomeKind::Complete, &with_room(&[Database, Server]), background("0"), seconds(700));
     assert_eq!(last(&resource), seconds(100), "the pool still rests");
-    resource.learn(OutcomeKind::Complete, &passed(&[Pool]), background("0"), seconds(1_000));
+    resource.learn(OutcomeKind::Complete, &with_room(&[Pool]), background("0"), seconds(1_000));
     assert_eq!(last(&resource), seconds(1_000 - 480));
     let mut rest = |last_read, from, until| {
         resource.last_reads.record(&history, seconds(last_read));
         resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(from));
-        resource.learn(OutcomeKind::Complete, &passed(&[Server]), background("0"), seconds(until));
+        resource.learn(OutcomeKind::Complete, &with_room(&[Server]), background("0"), seconds(until));
         until - last(&resource).as_secs()
     };
     assert_eq!(rest(1_100, 1_110, 1_200), 100, "a short rest changes nothing");
@@ -472,7 +480,126 @@ fn a_rest_alone_brings_no_read_before_the_polls_that_waited_as_well() {
         resource.last_reads.record(&history, seconds(6_000));
         resource.learn(OutcomeKind::Pressure, &refused_by(Some(Server)), background("0"), seconds(6_010));
         resource.learn(kind, &load, background("0"), seconds(9_000));
-        resource.learn(OutcomeKind::Complete, &passed(&[Server]), background("0"), seconds(9_100));
+        resource.learn(OutcomeKind::Complete, &with_room(&[Server]), background("0"), seconds(9_100));
         assert_eq!(last(&resource), seconds(9_100 - waited));
     }
+}
+
+const NOTHING: ReadUse = ReadUse { workers: false, data_reads: false, log_writes: false, memory_grants: false };
+const RESOURCES: [LimitedResource; 6] = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
+
+/// What the source of a read measured before that read went on: everything has room, but this.
+fn all_but(scope: Scope, full: Option<LimitedResource>) -> LoadCheck {
+    let low = RESOURCES.into_iter().filter(|resource| Some(*resource) != full);
+    LoadCheck { refused_by: None, passed: low.map(|resource| MeasuredLoad { scope, resource }).collect() }
+}
+
+/// So the question about a shortage is asked while it lasts, and its answer doesn't let the others make it worse.
+#[test]
+fn a_pause_holds_only_the_reads_that_add_to_its_resource_and_goes_on_after_the_others() {
+    for full in RESOURCES {
+        let mut pool = ResourceAdmission::default();
+        pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(full)), background("0"), seconds(10));
+        let frugal = AskedRead { uses: NOTHING, ..background("1") };
+        let is_held = NOTHING.adds_to(full);
+        let state = |pool: &ResourceAdmission, read| {
+            let pressure = &pool.pressure;
+            (pressure.rests_until(read), pressure.next_poll(read), pressure.is_high(read))
+        };
+        assert_eq!(state(&pool, background("1")), (seconds(70), seconds(70), true), "{full:?}");
+        let expected = if is_held { (seconds(70), seconds(70), true) } else { (seconds(0), seconds(0), false) };
+        assert_eq!(state(&pool, frugal), expected, "{full:?}");
+        if is_held {
+            continue;
+        }
+        // It goes on, whatever becomes of it, and the others wait as long as before.
+        let rest = pool.pressure.state(seconds(30)).unwrap();
+        for (kind, load) in [
+            (OutcomeKind::Complete, all_but(Server, Some(full))),
+            (OutcomeKind::LocalFailure, LoadCheck::default()),
+            (OutcomeKind::Stopped, LoadCheck::default()),
+        ] {
+            pool.learn(kind, &load, frugal, seconds(30));
+            assert_eq!(pool.pressure.state(seconds(30)).unwrap(), rest, "{full:?}");
+        }
+        // The same load for another resource is another rest, and each ends by itself.
+        let other = if full == LogWrites { DataReads } else { LogWrites };
+        pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(other)), background("0"), seconds(80));
+        let rests = |pool: &ResourceAdmission| {
+            pool.pressure.refusals().into_iter().map(|(_, resource, refusals)| (resource, refusals)).collect::<Vec<_>>()
+        };
+        let mut both = vec![(Some(full), 1), (Some(other), 1)];
+        both.sort();
+        assert_eq!(rests(&pool), both, "{full:?}");
+        pool.learn(OutcomeKind::Complete, &all_but(Server, Some(other)), background("0"), seconds(90));
+        assert_eq!(rests(&pool), [(Some(other), 1)], "{full:?}");
+        pool.learn(OutcomeKind::Complete, &all_but(Server, None), background("0"), seconds(100));
+        assert_eq!(state(&pool, background("0")), (seconds(0), seconds(0), false), "{full:?}");
+    }
+}
+
+#[test]
+fn a_pause_without_a_known_cause_holds_every_read_until_its_load_is_measured() {
+    let frugal = |target| AskedRead { uses: NOTHING, ..background(target) };
+    let unknown =
+        [LoadCheck::default(), refused_for(Server, None), refused_for(Pool, None), refused_for(Database, None)];
+    for unknown in unknown {
+        let mut pool = ResourceAdmission::default();
+        pool.learn(OutcomeKind::Pressure, &unknown, background("0"), seconds(10));
+        assert_eq!(pool.pressure.rests_until(frugal("0")), seconds(70), "{unknown:?}");
+        let scope = unknown.refused_by.map_or(Server, |by| by.scope);
+        // The next check knows the cause. That is no new shortage, so it counts as the second refusal.
+        let mut known = pool.clone();
+        known.learn(OutcomeKind::Pressure, &refused_for(scope, Some(Workers)), background("0"), seconds(70));
+        assert_eq!(known.pressure.rests_until(frugal("0")), seconds(0), "{unknown:?}");
+        assert_eq!(known.pressure.rests_until(background("0")), seconds(190), "{unknown:?}");
+        // The other way round, nobody knows any more whether it is still only that. If the server doesn't even say whose
+        // load it is, it counts as a new one.
+        known.learn(OutcomeKind::Pressure, &unknown, background("0"), seconds(130));
+        let rest = if unknown.refused_by.is_some() { 240 } else { 60 };
+        assert_eq!(known.pressure.rests_until(frugal("0")), seconds(130 + rest), "{unknown:?}");
+        // Or a read of the same database goes on.
+        pool.learn(OutcomeKind::Complete, &all_but(scope, Some(Workers)), frugal("0"), seconds(80));
+        assert_eq!(pool.pressure.refusals(), [], "{unknown:?}");
+    }
+    // The number of one database says nothing about why the server refused another one.
+    let mut pool = ResourceAdmission::default();
+    pool.learn(OutcomeKind::Pressure, &LoadCheck::default(), background("0"), seconds(10));
+    pool.learn(OutcomeKind::Pressure, &refused_for(Database, Some(Workers)), background("1"), seconds(20));
+    assert_eq!(pool.pressure.rests_until(frugal("1")), seconds(70));
+}
+
+/// Otherwise the read would be sent and refused again and again without a rest.
+#[test]
+fn a_read_that_is_refused_for_what_it_says_it_does_not_add_to_waits_like_for_an_unknown_load() {
+    let frugal = AskedRead { uses: NOTHING, ..background("0") };
+    let mut pool = ResourceAdmission::default();
+    pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(Workers)), frugal, seconds(10));
+    assert_eq!(pool.pressure.refusals(), [(&Load::Server, None, 1)]);
+    assert_eq!((pool.pressure.rests_until(frugal), pool.pressure.next_poll(frugal)), (seconds(70), seconds(70)));
+}
+
+/// Both kinds of work go by what the scheduler was told about them, and without that they wait.
+#[test]
+fn a_read_and_a_question_that_add_nothing_to_a_shortage_go_on_while_the_others_rest() {
+    let mut fleet = FleetInventory { targets: vec![pools::pool_member(0, "west")] };
+    fleet.targets[0].schedules.truncate(3);
+    let resting = |tell: fn(&mut Scheduler)| {
+        let (mut scheduler, mut state) = initialize(&fleet);
+        let question = job(&fleet, "shortage", "frugal");
+        enqueue(&mut scheduler, &mut state, question.clone(), 0);
+        tell(&mut scheduler);
+        let pool = scheduler.resources.get_mut("west").unwrap();
+        pool.learn(OutcomeKind::Pressure, &refused_for(Server, Some(Workers)), background("0"), seconds(0));
+        let read = scheduler.jobs.iter().find(|pending| pending.job.schedule.id == "history").unwrap();
+        (scheduler.load_allows_at(read), scheduler.focus_ready_at(&scheduler.focused[&question.key]))
+    };
+    assert_eq!(resting(|_| {}), (seconds(60), seconds(60)));
+    let told = |scheduler: &mut Scheduler| {
+        let read = scheduler.periodic_jobs().find(|job| job.schedule.id == "history").unwrap().key.clone();
+        scheduler.read_uses(&read, NOTHING).unwrap();
+        scheduler.question_uses("frugal", NOTHING);
+        assert!(scheduler.read_uses("another", NOTHING).is_err());
+    };
+    assert_eq!(resting(told), (seconds(0), seconds(0)));
 }

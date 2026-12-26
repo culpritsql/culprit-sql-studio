@@ -167,6 +167,9 @@ impl SqlServerSession for ScriptedSession {
         self.approval.as_ref().map(|approval| approval as _)
     }
 
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        culprit_protocol::recipes::ReadUse::EVERYTHING
+    }
     fn engine(&self) -> culprit_model::Engine {
         FakeRead::new(Vec::new()).engine()
     }

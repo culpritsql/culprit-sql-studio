@@ -27,6 +27,7 @@ impl ReadDeclaration {
             budget: self.budget(),
             admission: RecipeAdmission::Unqualified,
             keeps_seconds: None,
+            uses: None,
         };
         if self.is_guarded()
             && let Ok(digest) = fingerprint(self)
