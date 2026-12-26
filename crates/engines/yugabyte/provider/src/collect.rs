@@ -28,7 +28,8 @@ impl ScanDriver for YugabyteProvider {
     }
 
     async fn estimate(&self, sql: &str) -> Result<YugabytePlan> {
-        self.explain_ysql(sql, ExplainMode::Estimated).await
+        // The largest future of a scan, at its deepest place. Everybody above would keep room for it on the stack.
+        Box::pin(self.explain_ysql(sql, ExplainMode::Estimated)).await
     }
 
     async fn until<T: Send>(
