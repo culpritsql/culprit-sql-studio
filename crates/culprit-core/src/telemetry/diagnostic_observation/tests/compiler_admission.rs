@@ -301,7 +301,7 @@ fn a_batch_that_starts_to_run_stays_the_same_incident() {
         update.focuses.iter().any(|(_, focus)| {
             matches!(
                 focus,
-                DiagnosticFocus::own(crate::telemetry::MssqlDiagnosticFocus::CompilationAdmission { focus, .. })
+                DiagnosticFocus::Engine(EngineFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission { focus, .. }))
                     if focus.is_compilation_admission_focus()
             )
         })

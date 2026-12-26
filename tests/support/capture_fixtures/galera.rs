@@ -6,13 +6,13 @@ use super::{
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::GaleraCase;
 use culprit_model::Counter;
+use culprit_model::ErrorCode;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
-use culprit_model::{ErrorCode, SourceState};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
 use culprit_mysql_knowledge::galera::{MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint};
@@ -92,26 +92,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         ))]
     };
     let coverage = if case == GaleraCase::Disabled {
-        StateSourceCoverage {
-            source: MARIADB_GALERA_SOURCE.into(),
-            state: SourceState::NotApplicable,
-            records: 0,
-            complete_scope: false,
-            error_code: None,
-            missing_right: None,
-            stopped: None,
-            unread_counts: Vec::new(),
-            part: None,
-            costliest: None,
-            calls_without_entry: None,
-            refused: None,
-            unread_log: None,
-            unread_lock_waits: None,
-            unread_blockers: None,
-            unread_texts: None,
-            unknown_rest: false,
-            unplaced: None,
-        }
+        StateSourceCoverage::not_applicable(MARIADB_GALERA_SOURCE.into())
     } else if absent {
         StateSourceCoverage::unavailable(
             MARIADB_GALERA_SOURCE.into(),
