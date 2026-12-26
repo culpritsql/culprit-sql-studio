@@ -349,9 +349,13 @@ fn shared(rows: Vec<TelemetryRecord>) -> TelemetryRecord {
 }
 
 fn one_record(blocks: Vec<StatementCounterBlock>) -> TelemetryRecord {
+    one_record_of("pg_stat_statements", blocks)
+}
+
+fn one_record_of(view: &str, blocks: Vec<StatementCounterBlock>) -> TelemetryRecord {
     let [block] = <[_; 1]>::try_from(blocks).unwrap();
     TelemetryRecord::Operational(culprit_core::Observation::sample(
-        "pg_stat_statements",
+        view,
         block.key().unwrap(),
         culprit_core::ObservationBody::StatementCounterBlock(Box::new(block)),
     ))
@@ -388,15 +392,23 @@ fn compared(
             nested: UnlistedStatements::none(),
         }),
     };
+    let view = view_of(&source);
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
     snapshot.records = 2;
-    snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), 2, true)];
+    snapshot.sources = vec![StateSourceCoverage::observed(view.clone(), 2, true)];
     let all = culprit_core::Observation::sample(
-        "pg_stat_statements",
+        view.as_str(),
         StatementPopulation::KEY,
         culprit_core::ObservationBody::StatementPopulation(Box::new(all)),
     );
-    (source, vec![one_record(StatementCounterBlock::pack_changes(changes)), TelemetryRecord::Operational(all)])
+    let listed = one_record_of(&view, StatementCounterBlock::pack_changes(changes));
+    (source, vec![listed, TelemetryRecord::Operational(all)])
+}
+
+/// Where the server keeps the counters of its statements.
+fn view_of(counters: &CollectionDescription) -> String {
+    let [view] = counters.observation.snapshot().unwrap().sources.as_slice() else { panic!("one view") };
+    view.source.clone()
 }
 
 fn definition_capture_from(
@@ -405,8 +417,9 @@ fn definition_capture_from(
     until: &str,
     entries: Vec<(NativeQueryIdentity, StatementOrigin, DefinitionPayload)>,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let view = view_of(counter_source);
     let mut source = counter_source.clone();
-    source.source = "postgres-statement-definitions".into();
+    source.source = source.source.replace("statement-counters", "statement-definitions");
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
@@ -419,7 +432,7 @@ fn definition_capture_from(
     snapshot.observed_from = from.into();
     snapshot.observed_until = until.into();
     snapshot.records = entries.len() as u32;
-    snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), entries.len() as u32, true)];
+    snapshot.sources = vec![StateSourceCoverage::observed(view.clone(), entries.len() as u32, true)];
     execution.observed_from = from.into();
     execution.observed_until = until.into();
     let records = entries
@@ -427,11 +440,7 @@ fn definition_capture_from(
         .map(|(identity, origin, sql)| {
             let def = definition(&source, identity, origin, sql);
             TelemetryRecord::ObjectDefinition(
-                ObjectDefinitionRecord::new(
-                    "pg_stat_statements".into(),
-                    ObjectDefinitionFact::Statement(Box::new(def)),
-                )
-                .unwrap(),
+                ObjectDefinitionRecord::new(view.clone(), ObjectDefinitionFact::Statement(Box::new(def))).unwrap(),
             )
         })
         .collect();
@@ -1273,3 +1282,4 @@ async fn a_ranking_says_that_the_server_removed_statements_in_between() {
 }
 
 mod busy_hour;
+mod named_work;
