@@ -27,7 +27,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
     SnapshotScope, SourcePartition,
-    list_parts::{ListLimits, Took},
+    list_parts::{ListLimits, SlowStatement, Took},
     query_definitions::seen::SeenStatements,
     text_query::{ArrayParameter, QueryRead, ReadBinding, Row, left_out_rows},
 };
@@ -130,6 +130,7 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
         read: Duration::from_millis(budget.total_timeout_ms.into()),
         statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES),
         rows: budget.max_snapshot_rows as usize,
+        slow_statement: SlowStatement::EndsTheList,
     }
 }
 

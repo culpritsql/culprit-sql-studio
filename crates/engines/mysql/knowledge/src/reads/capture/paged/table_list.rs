@@ -13,9 +13,6 @@ use crate::{
 use culprit_model::{Error, Result, coverage::SourcePart, error_detail::CollectionStop};
 use culprit_protocol::list_parts::{Ask, ListInParts, ListLimits, Took};
 
-/// The names cost little and aren't saved, so a capture with fewer rows can still say how many tables there are.
-const MOST_TABLES: usize = culprit_model::limits::MAX_CAPTURE_ROWS as usize;
-
 pub(super) struct TableList {
     kind: Kind,
     parts: ListInParts<String>,
@@ -40,8 +37,8 @@ pub(super) struct Schema<'a> {
 /// The rows of these tables, or their names. Each statement has the same limit, whatever the list has already.
 fn query(kind: Kind, ask: Ask<'_, String>, schema: Schema<'_>, limit: usize) -> Statement {
     let of = match ask {
-        Ask::Tables => {
-            let row_limit = MOST_TABLES + 1;
+        // All names come at once.
+        Ask::Tables { limit: row_limit, .. } => {
             let sql = format!("/* culprit */ {TABLE_NAMES} LIMIT {row_limit}");
             let parameters = vec![Value::from(schema.name)];
             return Statement { sql, parameters, row_limit, pause: Default::default() };
@@ -58,9 +55,8 @@ fn query(kind: Kind, ask: Ask<'_, String>, schema: Schema<'_>, limit: usize) -> 
 
 /// Every statement that such a list can send.
 pub(super) fn declared(kind: Kind, flavor: Flavor, version: &str, limit: usize) -> [String; 4] {
-    let (schema, table) = (Schema { flavor, version, name: "" }, String::new());
-    [Ask::Tables, Ask::Every, Ask::Between(&table, &table), Ask::New(&[])]
-        .map(|ask| query(kind, ask, schema, limit).sql)
+    let schema = Schema { flavor, version, name: "" };
+    Ask::of_each_kind(&String::new()).map(|ask| query(kind, ask, schema, limit).sql)
 }
 
 impl TableList {
@@ -107,7 +103,7 @@ impl TableList {
     /// The saved row of each table or index that these rows complete.
     pub(super) fn rows(&mut self, rows: Vec<Rec>, last: bool, database: &str) -> Result<Vec<MysqlSnapshotRow>> {
         self.rows += rows.len();
-        if let Some(Ask::Tables) = self.parts.ask() {
+        if let Some(Ask::Tables { .. }) = self.parts.ask() {
             for row in &rows {
                 self.names.push(native::text(row, "name")?);
             }
@@ -141,8 +137,8 @@ impl TableList {
 
     /// The server has sent all rows of the statement.
     pub(super) fn complete(&mut self, took: Took) {
-        if let Some(Ask::Tables) = self.parts.ask() {
-            self.parts.tables(std::mem::take(&mut self.names), self.rows > MOST_TABLES, took);
+        if let Some(Ask::Tables { .. }) = self.parts.ask() {
+            self.parts.tables(std::mem::take(&mut self.names), took);
         } else if self.is_cut() {
             self.parts.cut(CollectionStop::RowLimit);
         } else {
@@ -155,7 +151,7 @@ impl TableList {
     /// If the server ended the statement at its time limit, the list keeps what it has. An error stays one if it has
     /// nothing, or doesn't know which tables there still are.
     pub(super) fn stop(&mut self, error: Error) -> Result<()> {
-        let asks_for_rows = !matches!(self.parts.ask(), Some(Ask::Tables));
+        let asks_for_rows = !matches!(self.parts.ask(), Some(Ask::Tables { .. }));
         if !(asks_for_rows && ended_at_time_limit(&error) && (self.has_rows || self.rows > 0)) {
             return Err(error);
         }

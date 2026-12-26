@@ -12,7 +12,10 @@ use crate::{
 };
 use culprit_check_kit::statement_changes::listed_within;
 use culprit_model::{ErrorCode, Result, error::DeclaredRight};
-use culprit_protocol::{CollectionBudget, SnapshotScope, list_parts::ListLimits};
+use culprit_protocol::{
+    CollectionBudget, SnapshotScope,
+    list_parts::{ListLimits, SlowStatement},
+};
 use std::{sync::Arc, time::Duration};
 
 mod context;
@@ -303,6 +306,7 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
         read: Duration::from_millis(budget.total_timeout_ms.into()),
         statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_WITH_VALUES,
         rows: budget.max_snapshot_rows as usize,
+        slow_statement: SlowStatement::EndsTheList,
     }
 }
 

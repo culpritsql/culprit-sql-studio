@@ -11,14 +11,21 @@ use culprit_model::{
     coverage::{ListedTables, SourcePart},
     error_detail::CollectionStop,
 };
-use std::{collections::BTreeSet, time::Duration};
+use std::{cmp::Ordering, collections::BTreeSet, fmt, time::Duration};
 
+/// The names cost little and aren't saved, so a capture with fewer rows can still say how many tables there are.
+const MOST_TABLES: usize = culprit_model::limits::MAX_CAPTURE_ROWS as usize;
 /// So many tables go into one statement. MariaDB opens each table for its part of the list: with 20,000 tables, the slowest
 /// part of 500 took 0.54 s, and one of 1,000 more than a second.
 const PART: usize = 500;
 /// So many new tables go into one statement. MariaDB compares the name of each of its tables with all of them: with 20,000
 /// tables, 200 new ones took up to 1.8 s, and 10 took 0.1 s.
-const NEW_PART: usize = 40;
+pub const NEW_PART: usize = 40;
+/// The first statements about a server that loses the list with a slow one: so many names, and the rows of so many tables.
+const CAREFUL_NAMES: usize = 1_000;
+const CAREFUL_PART: usize = 50;
+/// So much of its time may a read need for the names before it takes the rest of them for too many.
+const FOR_NAMES: u32 = 4;
 /// The statements of a list that aren't its first parts: its tables twice, what is new at the end, and more parts if some
 /// turn out to be too slow and are halved. A list with many tables gets larger parts instead of more of them.
 const OTHER_STATEMENTS: u32 = 10;
@@ -31,14 +38,26 @@ const CLOSING: Duration = Duration::from_secs(1);
 /// What the read asks the server for next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask<'a, Table> {
-    /// Which tables there are.
-    Tables,
+    /// Which tables there are, in their order: at most so many, and only those behind this one.
+    Tables { after: Option<&'a Table>, limit: usize },
     /// The rows of all tables. They are few enough for one statement, so these are the rows of one moment.
     Every,
     /// The rows of these two tables and of all between them.
     Between(&'a Table, &'a Table),
     /// The rows of these tables. They are new.
     New(&'a [Table]),
+}
+
+impl<'a, Table> Ask<'a, Table> {
+    /// One of each kind, for whoever lists the statements that a read can send.
+    pub fn of_each_kind(table: &'a Table) -> [Self; 4] {
+        [
+            Self::Tables { after: None, limit: MOST_TABLES + 1 },
+            Self::Every,
+            Self::Between(table, table),
+            Self::New(std::slice::from_ref(table)),
+        ]
+    }
 }
 
 /// A table of a list. Its order is one that the server can follow too, and two equal ones are the same table.
@@ -54,6 +73,49 @@ impl ListedTable for String {
     }
 }
 
+/// A table with a number that survives a rename, and the name that it had. The number alone says which table it is.
+#[derive(Clone, Debug)]
+pub struct Numbered<Number> {
+    pub number: Number,
+    pub name: String,
+}
+impl<Number: Ord> PartialEq for Numbered<Number> {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+    }
+}
+impl<Number: Ord> Eq for Numbered<Number> {}
+impl<Number: Ord> PartialOrd for Numbered<Number> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<Number: Ord> Ord for Numbered<Number> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.number.cmp(&other.number)
+    }
+}
+impl<Number: fmt::Display> fmt::Display for Numbered<Number> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.number.fmt(f)
+    }
+}
+impl<Number: Copy + Ord + fmt::Display> ListedTable for Numbered<Number> {
+    fn has_name_of(&self, now: &Self) -> bool {
+        self.name == now.name
+    }
+}
+
+/// What a statement costs the read if it reaches its time limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlowStatement {
+    /// The list ends there and keeps what it has. So its names come in one statement.
+    EndsTheList,
+    /// The server ends the session, and nobody can confirm any more what came before. So the read begins with a few names
+    /// and a few tables, and asks for more only after an answer that was quick.
+    LosesTheList,
+}
+
 /// How long the server may work on one statement, how long the whole read may take with its pauses, how many statements it
 /// may send for the list, and how many tables or indexes a capture may save.
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +124,22 @@ pub struct ListLimits {
     pub read: Duration,
     pub statements: u32,
     pub rows: usize,
+    pub slow_statement: SlowStatement,
+}
+
+impl ListLimits {
+    /// How much the next statement asks for, after one that asked for `size`.
+    fn next_size(&self, size: usize, largest: usize, took: Duration) -> usize {
+        if took * 2 > self.statement {
+            (size / 2).max(1)
+        } else if took * 16 < self.statement {
+            (size * 4).min(largest)
+        } else if took * 4 < self.statement {
+            (size * 2).min(largest)
+        } else {
+            size
+        }
+    }
 }
 
 /// How long a statement took, and how long ago the read began when it had ended.
@@ -91,18 +169,22 @@ pub struct ListInParts<Table> {
     tables: Vec<Table>,
     /// There are more than one read lists.
     has_more: bool,
+    /// Those that have come of the ones that there are now, how many the next statement asks for, and how long the server
+    /// worked and rested for them.
+    names: Vec<Table>,
+    names_size: usize,
+    to_ask: Duration,
     /// Everything about the first so many tables has come.
     read: usize,
     /// How many rows the capture has, and the table that the last one is about. Once it has no place for another row, it's
     /// the first table that lacks one.
     rows: usize,
     at: Option<Table>,
-    is_full: bool,
+    full: Option<CollectionStop>,
     /// How many tables the next part has, and at most.
     size: usize,
     largest: usize,
-    /// How long it took to ask which tables there are, how long the slowest part took, and what the server rests now.
-    to_ask: Duration,
+    /// How long the slowest part took, and what the server rests now.
     slowest: Duration,
     pause: Duration,
     /// Tables that weren't there at the beginning and still have rows.
@@ -115,19 +197,25 @@ pub struct ListInParts<Table> {
 
 impl<Table: ListedTable> ListInParts<Table> {
     pub fn new(limits: ListLimits) -> Self {
+        let (names_size, size) = match limits.slow_statement {
+            SlowStatement::EndsTheList => (MOST_TABLES + 1, PART),
+            SlowStatement::LosesTheList => (CAREFUL_NAMES, CAREFUL_PART),
+        };
         Self {
             limits,
             step: Step::Tables,
             asked: 0,
             tables: Vec::new(),
             has_more: false,
+            names: Vec::new(),
+            names_size,
+            to_ask: Duration::ZERO,
             read: 0,
             rows: 0,
             at: None,
-            is_full: false,
-            size: PART,
+            full: None,
+            size,
             largest: PART,
-            to_ask: Duration::ZERO,
             slowest: Duration::ZERO,
             pause: Duration::ZERO,
             came: BTreeSet::new(),
@@ -140,7 +228,7 @@ impl<Table: ListedTable> ListInParts<Table> {
     /// None once the list has ended.
     pub fn ask(&self) -> Option<Ask<'_, Table>> {
         Some(match self.step {
-            Step::Tables | Step::TablesAgain => Ask::Tables,
+            Step::Tables | Step::TablesAgain => Ask::Tables { after: self.names.last(), limit: self.names_limit() },
             Step::Every => Ask::Every,
             Step::Part(end) => Ask::Between(&self.tables[self.read], &self.tables[end - 1]),
             Step::New => Ask::New(self.next_new()),
@@ -153,20 +241,36 @@ impl<Table: ListedTable> ListInParts<Table> {
         self.pause
     }
 
-    /// The answer to [`Ask::Tables`]. `has_more` says that it ended at its limit of rows.
-    pub fn tables(&mut self, mut tables: Vec<Table>, has_more: bool, took: Took) {
-        tables.sort_unstable();
+    /// The answer to [`Ask::Tables`].
+    pub fn tables(&mut self, names: Vec<Table>, took: Took) {
         self.answered(took);
-        self.has_more |= has_more;
+        self.to_ask += took.statement;
+        let is_last = names.len() < self.names_limit();
+        self.names.extend(names);
+        if !is_last && self.names.len() <= MOST_TABLES {
+            // The server rests before it is asked for more names.
+            self.to_ask += took.statement;
+            self.names_size = self.limits.next_size(self.names_size, MOST_TABLES + 1, took.statement);
+            if self.has_time_for_names(took) {
+                return;
+            }
+            if let Step::TablesAgain = self.step {
+                return self.end_at(self.read, self.tables.len(), CollectionStop::TimedOut);
+            }
+        }
+        self.has_more |= !is_last;
+        let mut tables = std::mem::take(&mut self.names);
+        tables.sort_unstable();
         if let Step::TablesAgain = self.step {
             return self.compare(tables, took);
         }
-        self.to_ask = took.statement;
         let parts = self.limits.statements.saturating_sub(OTHER_STATEMENTS).max(1);
         self.largest = PART.max(tables.len().div_ceil(parts as usize));
-        self.size = self.largest;
+        if self.limits.slow_statement == SlowStatement::EndsTheList {
+            self.size = self.largest;
+        }
         self.tables = tables;
-        if self.has_more || self.tables.len() > PART {
+        if self.has_more || self.tables.len() > self.size.min(PART) {
             self.next_part(took);
         } else {
             self.step = Step::Every;
@@ -175,7 +279,7 @@ impl<Table: ListedTable> ListInParts<Table> {
 
     /// A row about this table has come.
     pub fn row_of(&mut self, table: &Table) {
-        if self.is_full || self.at.as_ref().is_some_and(|at| at == table) {
+        if self.full.is_some() || self.at.as_ref().is_some_and(|at| at == table) {
             return;
         }
         match self.tables.binary_search(table) {
@@ -188,34 +292,33 @@ impl<Table: ListedTable> ListInParts<Table> {
 
     /// Whether the capture has a place for this table, or for this index of it.
     pub fn takes(&mut self, table: &Table) -> bool {
-        if self.is_full {
-            return false;
+        if self.full.is_none() && self.rows == self.limits.rows {
+            self.has_no_room_for(table, CollectionStop::RowLimit);
         }
-        self.is_full = self.rows == self.limits.rows;
-        if self.is_full {
-            self.at = Some(table.clone());
-        } else {
-            self.rows += 1;
+        let takes = self.full.is_none();
+        self.rows += usize::from(takes);
+        takes
+    }
+
+    /// The capture is full, so it takes neither this row of the table nor any later one.
+    pub fn has_no_room_for(&mut self, table: &Table, limit: CollectionStop) {
+        if self.full.is_none() {
+            (self.full, self.at) = (Some(limit), Some(table.clone()));
         }
-        !self.is_full
     }
 
     /// Every row that this statement asked for has come.
     pub fn complete(&mut self, took: Took) {
         self.answered(took);
-        if self.is_full {
-            return self.cut(CollectionStop::RowLimit);
+        if let Some(limit) = self.full {
+            return self.cut(limit);
         }
         self.at = None;
         match self.step {
             Step::Part(end) => {
                 self.read = end;
                 self.slowest = self.slowest.max(took.statement);
-                if took.statement * 2 > self.limits.statement {
-                    self.size = (self.size / 2).max(1);
-                } else if took.statement * 4 < self.limits.statement {
-                    self.size = (self.size * 2).min(self.largest);
-                }
+                self.size = self.limits.next_size(self.size, self.largest, took.statement);
                 self.next_part(took);
             }
             Step::Every => self.end(None),
@@ -270,6 +373,17 @@ impl<Table: ListedTable> ListInParts<Table> {
         self.end((!gone.is_empty()).then_some(SourcePart::Tables(ListedTables::Without { gone })));
     }
 
+    fn names_limit(&self) -> usize {
+        self.names_size.min(MOST_TABLES + 1 - self.names.len())
+    }
+
+    /// Whether the read can go on asking for names. At its beginning, it needs most of its time for the rows, and as much
+    /// as now for the names at its end.
+    fn has_time_for_names(&self, took: Took) -> bool {
+        let is_early = !matches!(self.step, Step::Tables) || took.read * FOR_NAMES <= self.limits.read;
+        is_early && self.has_time(took, self.slowest.max(took.statement)) && self.asked < self.limits.statements
+    }
+
     fn has_time(&self, took: Took, needs: Duration) -> bool {
         took.read + self.pause + needs + CLOSING <= self.limits.read
     }
@@ -288,6 +402,7 @@ impl<Table: ListedTable> ListInParts<Table> {
         } else if self.has_more {
             self.end_at(self.read, self.tables.len(), CollectionStop::RowLimit);
         } else {
+            self.to_ask = Duration::ZERO;
             self.step = Step::TablesAgain;
         }
     }
@@ -341,37 +456,10 @@ mod tests {
         read: Duration::from_millis(15_000),
         statements: 110,
         rows: 100_000,
+        slow_statement: SlowStatement::EndsTheList,
     };
+    const CAREFUL: ListLimits = ListLimits { slow_statement: SlowStatement::LosesTheList, ..LIMITS };
 
-    /// Its number, and a name that a test can change.
-    #[derive(Clone, Copy, Debug)]
-    struct Numbered(u32, &'static str);
-    impl PartialEq for Numbered {
-        fn eq(&self, other: &Self) -> bool {
-            self.0 == other.0
-        }
-    }
-    impl Eq for Numbered {}
-    impl PartialOrd for Numbered {
-        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-            Some(self.cmp(other))
-        }
-    }
-    impl Ord for Numbered {
-        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-            self.0.cmp(&other.0)
-        }
-    }
-    impl std::fmt::Display for Numbered {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            self.0.fmt(f)
-        }
-    }
-    impl ListedTable for Numbered {
-        fn has_name_of(&self, now: &Self) -> bool {
-            self.1 == now.1
-        }
-    }
     impl ListedTable for u32 {
         fn has_name_of(&self, _: &Self) -> bool {
             true
@@ -387,7 +475,8 @@ mod tests {
         now: Duration,
         /// How long one table of a part takes.
         each: Duration,
-        /// How many tables each part had.
+        /// How many names each question about them brought, and how many tables each part had.
+        names: Vec<usize>,
         parts: Vec<usize>,
         /// Which tables have rows in the list.
         rows: Vec<u32>,
@@ -397,7 +486,8 @@ mod tests {
 
     impl Server {
         fn with(tables: u32, each: Duration) -> Self {
-            Self { tables: (0..tables).collect(), now: MS(0), each, parts: vec![], rows: vec![], change: None }
+            let tables = (0..tables).collect();
+            Self { tables, now: MS(0), each, names: vec![], parts: vec![], rows: vec![], change: None }
         }
 
         fn changing(tables: u32, after: usize, change: Change) -> Self {
@@ -410,13 +500,20 @@ mod tests {
         }
 
         fn list(&mut self) -> ListInParts<u32> {
-            let mut list = ListInParts::new(LIMITS);
+            self.list_within(LIMITS)
+        }
+
+        fn list_within(&mut self, limits: ListLimits) -> ListInParts<u32> {
+            let mut list = ListInParts::new(limits);
             while let Some(ask) = list.ask() {
                 self.now += list.pause();
                 let rows: Vec<u32> = match ask {
-                    Ask::Tables => {
+                    Ask::Tables { after, limit } => {
+                        let behind = after.map_or(0, |after| after + 1);
+                        let names: Vec<_> = self.tables.range(behind..).take(limit).copied().collect();
+                        self.names.push(names.len());
                         let took = self.took(MS(10));
-                        list.tables(self.tables.iter().copied().collect(), false, took);
+                        list.tables(names, took);
                         continue;
                     }
                     Ask::Every => self.tables.iter().copied().collect(),
@@ -473,11 +570,12 @@ mod tests {
         // A statement that runs into its own limit ends the list as well. What it has sent may be half a table.
         let mut list = ListInParts::new(LIMITS);
         let took = Took { statement: MS(10), read: MS(10) };
-        list.tables((0..2_000).collect(), false, took);
+        list.tables((0..2_000).collect(), took);
         list.complete(took);
         for (at, read) in [(None, 500), (Some(620), 620)] {
             let mut list = ListInParts {
                 tables: list.tables.clone(),
+                names: vec![],
                 came: BTreeSet::new(),
                 new: vec![],
                 gone: vec![],
@@ -494,7 +592,7 @@ mod tests {
     fn a_part_that_took_too_long_makes_the_next_ones_smaller_until_they_are_fast_again() {
         let mut list = ListInParts::new(LIMITS);
         let took = |statement| Took { statement: MS(statement), read: MS(1_000) };
-        list.tables((0..10_000).collect(), false, took(10));
+        list.tables((0..10_000).collect(), took(10));
         let mut size = |statement| {
             list.complete(took(statement));
             let Some(Ask::Between(first, last)) = list.ask() else { panic!("another part") };
@@ -538,7 +636,7 @@ mod tests {
         let took = |statement| Took { statement, read: MS(10) };
         let first = |statement| {
             let mut list = ListInParts::new(limits);
-            list.tables((0..40_000_u32).collect(), false, took(MS(1)));
+            list.tables((0..40_000_u32).collect(), took(MS(1)));
             let mut parts = vec![];
             while let Some(Ask::Between(first, last)) = list.ask() {
                 parts.push(last - first + 1);
@@ -559,7 +657,7 @@ mod tests {
     fn a_capture_without_a_place_for_the_next_index_ends_at_its_table() {
         let took = Took { statement: MS(1), read: MS(10) };
         let mut list = ListInParts::new(ListLimits { rows: 3, ..LIMITS });
-        list.tables((0..4).collect(), false, took);
+        list.tables((0..4).collect(), took);
         let saved = [0, 1, 1, 2, 3].map(|table| {
             list.row_of(&table);
             list.takes(&table)
@@ -573,17 +671,18 @@ mod tests {
     #[test]
     fn rows_under_a_name_that_their_table_no_longer_has_are_left_out_although_its_number_is_the_same() {
         let took = Took { statement: MS(1), read: MS(10) };
-        let gone = |read: &[Numbered], now: &[Numbered]| {
+        let table = |number, name: &str| Numbered { number, name: name.into() };
+        let gone = |read: &[Numbered<u32>], now: &[Numbered<u32>]| {
             let mut list = ListInParts::new(LIMITS);
-            let others = (10..700).map(|number| Numbered(number, "other"));
-            let all = |tables: &[Numbered]| tables.iter().copied().chain(others.clone()).collect::<Vec<_>>();
-            list.tables(all(&[Numbered(1, "orders"), Numbered(2, "orders_new")]), false, took);
+            let others = (10..700).map(|number| table(number, "other"));
+            let all = |tables: &[Numbered<u32>]| tables.iter().cloned().chain(others.clone()).collect::<Vec<_>>();
+            list.tables(all(&[table(1, "orders"), table(2, "orders_new")]), took);
             for row in read {
                 list.row_of(row);
             }
             list.complete(took);
             list.complete(took);
-            list.tables(all(now), false, took);
+            list.tables(all(now), took);
             assert!(list.ask().is_none());
             match list.part() {
                 Some(SourcePart::Tables(ListedTables::Without { gone })) => gone.clone(),
@@ -591,10 +690,10 @@ mod tests {
                 part => panic!("{part:?}"),
             }
         };
-        let swapped = [Numbered(1, "orders_old"), Numbered(2, "orders")];
+        let swapped = [table(1, "orders_old"), table(2, "orders")];
         // The first one was read before they were swapped, and the second one before or after it.
-        assert_eq!(gone(&[Numbered(1, "orders"), Numbered(2, "orders")], &swapped), ["1"]);
-        assert_eq!(gone(&[Numbered(1, "orders"), Numbered(2, "orders_new")], &swapped), ["1", "2"]);
+        assert_eq!(gone(&[table(1, "orders"), table(2, "orders")], &swapped), ["1"]);
+        assert_eq!(gone(&[table(1, "orders"), table(2, "orders_new")], &swapped), ["1", "2"]);
         assert!(gone(&swapped, &swapped).is_empty(), "both rows have the names of now");
     }
 
@@ -602,11 +701,11 @@ mod tests {
     fn a_table_that_came_and_went_during_the_read_is_named_too() {
         let mut list = ListInParts::new(LIMITS);
         let took = Took { statement: MS(1), read: MS(10) };
-        list.tables((0..600).map(|table| table * 2).collect(), false, took);
+        list.tables((0..600).map(|table| table * 2).collect(), took);
         list.row_of(&3);
         list.complete(took);
         list.complete(took);
-        list.tables((0..600).map(|table| table * 2).collect(), false, took);
+        list.tables((0..600).map(|table| table * 2).collect(), took);
         assert!(list.ask().is_none());
         assert_eq!(part(&list), Some(ListedTables::Without { gone: vec!["3".into()] }));
     }
@@ -617,11 +716,11 @@ mod tests {
             for new in [new - 1, new] {
                 let mut list = ListInParts::new(LIMITS);
                 let took = Took { statement: MS(1), read: MS(10) };
-                list.tables((0..tables).collect(), false, took);
+                list.tables((0..tables).collect(), took);
                 while let Some(Ask::Between(..)) = list.ask() {
                     list.complete(took);
                 }
-                list.tables((0..tables + new).collect(), false, took);
+                list.tables((0..tables + new).collect(), took);
                 if u64::from(new) > allowed {
                     let (changed, of) = (new.into(), tables.into());
                     assert_eq!(part(&list), Some(ListedTables::Changed { changed, of, allowed }));
@@ -636,9 +735,69 @@ mod tests {
     fn a_list_with_more_tables_than_a_read_asks_for_never_claims_to_know_how_many_there_are() {
         let mut list = ListInParts::new(LIMITS);
         let took = Took { statement: MS(1), read: MS(10) };
-        list.tables((0..100).collect(), true, took);
-        assert_eq!(list.ask(), Some(Ask::Between(&0, &99)));
-        list.complete(took);
+        list.tables((0..=MOST_TABLES as u32).collect(), took);
+        while let Some(Ask::Between(..)) = list.ask() {
+            list.complete(took);
+        }
         assert_eq!((list.ask(), list.part()), (None, Some(&SourcePart::FirstRows { of: None })));
+    }
+
+    /// SQL Server ends the session with a statement that takes too long.
+    #[test]
+    fn a_read_that_a_slow_statement_would_lose_begins_with_little_and_asks_for_more_after_a_quick_answer() {
+        let mut server = Server::with(6_000, MS(1) / 10);
+        assert!(part(&server.list_within(CAREFUL)).is_none());
+        // Before the parts, and again after them.
+        assert_eq!(server.names, [1_000, 4_000, 1_000, 6_000]);
+        assert_eq!((&server.parts[..4], server.parts[4..].iter().sum::<usize>()), (&[50, 200, 500, 500][..], 4_750));
+        let mut server = Server::with(50, MS(1) / 10);
+        assert!(part(&server.list_within(CAREFUL)).is_none());
+        assert_eq!((server.names, server.parts), (vec![50], vec![50]));
+        // Each table takes 4 ms, so that 200 would take almost the whole time of a statement.
+        let mut server = Server::with(600, MS(4));
+        assert!(part(&server.list_within(CAREFUL)).is_none());
+        assert_eq!(server.parts, [50, 100, 100, 100, 100, 100, 50]);
+    }
+
+    #[test]
+    fn a_read_that_needs_too_long_for_the_names_lists_the_tables_that_it_knows() {
+        let mut list = ListInParts::new(CAREFUL);
+        let mut now = MS(0);
+        let mut took = |statement| {
+            now += statement;
+            Took { statement, read: now }
+        };
+        let mut known = 0_u32;
+        while let Some(Ask::Tables { after, limit }) = list.ask() {
+            assert_eq!((after.copied(), limit), (known.checked_sub(1), 1_000));
+            list.tables((known..known + 1_000).collect(), took(MS(400)));
+            known += 1_000;
+        }
+        assert_eq!(known, 10_000, "a quarter of the time is over");
+        while let Some(Ask::Between(..)) = list.ask() {
+            list.complete(took(MS(10)));
+        }
+        assert_eq!(list.part(), Some(&SourcePart::FirstRows { of: None }));
+
+        // Every table has its rows, but the read can't find out any more which ones there still are.
+        let mut list = ListInParts::new(CAREFUL);
+        list.tables((0..600).collect(), took(MS(10)));
+        while let Some(Ask::Between(..)) = list.ask() {
+            list.complete(Took { statement: MS(100), read: MS(1_000) });
+        }
+        list.tables((0..1_000).collect(), Took { statement: MS(900), read: MS(13_500) });
+        assert_eq!(part(&list), Some(ListedTables::First { read: 599, of: 600, stopped: CollectionStop::TimedOut }));
+    }
+
+    #[test]
+    fn a_capture_without_room_for_the_bytes_of_a_row_ends_at_its_table_too() {
+        let took = Took { statement: MS(1), read: MS(10) };
+        let mut list = ListInParts::new(LIMITS);
+        list.tables((0..4).collect(), took);
+        assert!(list.takes(&0) && list.takes(&1));
+        list.has_no_room_for(&2, CollectionStop::ByteLimit);
+        assert!(!list.takes(&3));
+        list.complete(took);
+        assert_eq!(part(&list), Some(ListedTables::First { read: 2, of: 4, stopped: CollectionStop::ByteLimit }));
     }
 }
