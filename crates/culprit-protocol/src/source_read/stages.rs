@@ -6,7 +6,7 @@ use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, Source
 use crate::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::{RevisionEpisode, RevisionSignal},
+    diagnostic_revision::{NotFollowed, RevisionEpisode, RevisionSignal},
     invalid_page,
 };
 use culprit_model::Result;
@@ -196,6 +196,39 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
     where
         Signal: RevisionSignal,
     {
+        self.end_without_proof(DiagnosticLifecycle::NoLongerObserved, asks_in_general, issue)
+    }
+
+    /// Its steps keep breaking a rule, so it ends in the same way. If its trouble goes on, that opens a new incident.
+    /// No later sample says anything about an incident of a single capture, so that one stays as it is.
+    pub fn stop_following(&mut self, asks_in_general: bool, ended: NotFollowed) -> Result<()>
+    where
+        Signal: RevisionSignal,
+    {
+        if self.can_end() {
+            let issue = DiagnosticAnalysisIssue::NotPlanned { rule: ended.rule.clone() };
+            self.end_without_proof(DiagnosticLifecycle::NotFollowed, asks_in_general, &issue)?;
+            self.not_followed = Some(ended);
+        }
+        Ok(())
+    }
+
+    fn can_end(&self) -> bool
+    where
+        Signal: RevisionSignal,
+    {
+        !self.lifecycle.has_ended() && !self.signal.is_capture_point()
+    }
+
+    fn end_without_proof(
+        &mut self,
+        lifecycle: DiagnosticLifecycle,
+        asks_in_general: bool,
+        issue: &DiagnosticAnalysisIssue,
+    ) -> Result<()>
+    where
+        Signal: RevisionSignal,
+    {
         use DiagnosticAnalysisStatus::{Deferred, Partial, Pending, Unresolved};
         match self.analysis {
             Pending | Deferred if asks_in_general => {
@@ -209,8 +242,8 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
             _ => {}
         }
         self.source_reads.stop_unasked(issue, self.lifecycle)?;
-        if !self.lifecycle.has_ended() && !self.signal.is_capture_point() {
-            self.lifecycle = DiagnosticLifecycle::NoLongerObserved;
+        if self.can_end() {
+            self.lifecycle = lifecycle;
         }
         Ok(())
     }

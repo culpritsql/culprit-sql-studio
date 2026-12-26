@@ -1,5 +1,5 @@
 //! Incidents that come and go. `culprit-checks` decides what is still the same one.
-use super::EpisodeHistory;
+use super::{EpisodeHistory, HOURS_TO_NAME_THE_EARLIER};
 use crate::{
     DiagnosticLifecycle, DiagnosticRecoveryProof,
     blocking::{LongRuns, WaitRecurrence},
@@ -155,10 +155,22 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         }
     }
 
+    /// When it ended and for how many hours a later sample can still use it. It may come back, or a new incident may
+    /// name it. `None` if it goes on, or if nobody needs it any more.
+    fn used_after_its_end(&self) -> Option<(UtcInstant, i64)> {
+        let not_followed = self.not_followed.as_ref().map(|ended| (ended.since.clone(), HOURS_TO_NAME_THE_EARLIER));
+        not_followed.or_else(|| self.quiet_hours().map(|quiet| (quiet.until, HOURS_TO_COME_BACK)))
+    }
+
+    /// When it ended, if it has a place in the checkpoint nevertheless.
+    pub(crate) fn ended_but_kept(&self) -> Option<UtcInstant> {
+        self.used_after_its_end().map(|(ended, _)| ended)
+    }
+
     /// Whether too many hours have gone by since it ended.
     pub(super) fn is_over_for_good(&self, at: &UtcInstant) -> bool {
-        self.quiet_hours()
-            .is_some_and(|quiet| at.datetime() - quiet.until.datetime() > chrono::TimeDelta::hours(HOURS_TO_COME_BACK))
+        self.used_after_its_end()
+            .is_some_and(|(ended, hours)| at.datetime() - ended.datetime() > chrono::TimeDelta::hours(hours))
     }
 
     /// What this incident says after a pause that ends with this time. `None` if it wasn't over by then.

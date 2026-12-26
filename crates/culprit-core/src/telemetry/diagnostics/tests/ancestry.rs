@@ -84,7 +84,10 @@ fn qualified_recovery_names_its_empty_capture_without_manufacturing_a_representa
 fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_episode() {
     use crate::telemetry::DiagnosticRevision;
     use crate::{collector_diagnostics::DiagnosticUpdate, telemetry::DiagnosticCheckpoint};
-    use culprit_protocol::{collector_diagnostics::UpdateViolation, diagnostic_revision::TransitionViolation};
+    use culprit_protocol::{
+        collector_diagnostics::{IncidentViolation, UpdateViolation},
+        diagnostic_revision::TransitionViolation,
+    };
     let prior = super::episode();
     let row =
         DiagnosticRevision::between(Some(&prior), closed_revision().episode, "2026-11-14T08:01:00Z").unwrap().unwrap();
@@ -118,14 +121,23 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
     assert_eq!(transition.previous(&update.revisions[0].episode.id), previous.episodes.first());
     assert_eq!(
         update.checked_transition(None).err(),
-        Some(UpdateViolation::Transition(TransitionViolation::PreviousRevision))
+        Some(UpdateViolation::Incidents(
+            [(
+                update.revisions[0].episode.id.clone(),
+                IncidentViolation::Transition(TransitionViolation::PreviousRevision)
+            )]
+            .into()
+        ))
     );
 }
 
 #[test]
 fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_end() {
     use crate::{collector_diagnostics::DiagnosticUpdate, telemetry::DiagnosticCheckpoint};
-    use culprit_protocol::{collector_diagnostics::UpdateViolation, diagnostic_revision::TransitionViolation};
+    use culprit_protocol::{
+        collector_diagnostics::{IncidentViolation, UpdateViolation},
+        diagnostic_revision::TransitionViolation,
+    };
     let over = closed_revision().episode;
     let hour = reference("hour of the history").capture_ref();
     let row = over.with_query_history(&hour, "2026-11-14T09:01:00Z").unwrap().unwrap();
@@ -156,7 +168,9 @@ fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_en
     update.historical_episodes.clear();
     assert_eq!(
         update.checked_transition(Some(&empty)).err(),
-        Some(UpdateViolation::Transition(TransitionViolation::PreviousRevision))
+        Some(UpdateViolation::Incidents(
+            [(over.id.clone(), IncidentViolation::Transition(TransitionViolation::PreviousRevision))].into()
+        ))
     );
 }
 
@@ -166,7 +180,7 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
         collector_diagnostics::DiagnosticUpdate,
         telemetry::{DiagnosticCheckpoint, DiagnosticRevision},
     };
-    use culprit_protocol::collector_diagnostics::UpdateViolation;
+    use culprit_protocol::collector_diagnostics::{IncidentViolation, UpdateViolation};
     let row = DiagnosticRevision::between(None, super::episode(), "2026-11-14T08:01:00Z").unwrap().unwrap();
     let mut update = DiagnosticUpdate {
         step_id: digest(b"first observation"),
@@ -189,11 +203,13 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
     update.historical_episodes.push(update.revisions[0].episode.clone());
     assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::History));
     update.historical_episodes.clear();
+    let only_this =
+        UpdateViolation::Incidents([(update.revisions[0].episode.id.clone(), IncidentViolation::Revision)].into());
     update.revisions.push(update.revisions[0].clone());
-    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Revision));
+    assert_eq!(update.checked_transition(None).err().as_ref(), Some(&only_this));
     update.revisions.pop();
     update.analyzed_at = culprit_model::UtcInstant::parse("2026-11-14T08:01:00.000000001Z").unwrap();
-    assert_eq!(update.checked_transition(None).err(), Some(UpdateViolation::Revision));
+    assert_eq!(update.checked_transition(None).err(), Some(only_this));
 }
 
 #[test]

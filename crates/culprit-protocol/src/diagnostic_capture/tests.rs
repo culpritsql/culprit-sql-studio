@@ -183,7 +183,7 @@ fn a_refusal_says_whether_it_loses_the_whole_sample_and_whether_its_question_can
         (DiagnosisRefusal::Quarantined { rule: rule.clone() }, true, false),
         (DiagnosisRefusal::Question { question: name.clone(), rule: rule.clone() }, false, false),
         (DiagnosisRefusal::Incident { incident: name.clone(), rule: rule.clone() }, false, false),
-        (DiagnosisRefusal::Unfollowed { incident: name.clone(), rule }, false, false),
+        (DiagnosisRefusal::Unfollowed { incident: name.clone(), opened_by: "LockWait".into(), rule }, false, false),
         (DiagnosisRefusal::Forgotten { incident: name }, false, false),
     ] {
         assert_eq!(refusal.loses_sample(), loses_sample, "{refusal:?}");

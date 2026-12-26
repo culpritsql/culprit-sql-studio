@@ -26,11 +26,19 @@ pub enum DiagnosticLifecycle {
     Resolved,
     /// Nobody reads its database any more. Whether the trouble is over isn't known, and nobody will find out.
     NoLongerObserved,
+    /// Each further step of it broke one of Culprit's own rules, so nobody follows it any more. Whether the trouble is
+    /// over isn't known. If it goes on, it opens a new incident.
+    NotFollowed,
 }
 impl DiagnosticLifecycle {
+    /// Nobody can say whether the trouble is over. It is only that nothing more will be known about it here.
+    pub fn ended_without_proof(self) -> bool {
+        matches!(self, Self::NoLongerObserved | Self::NotFollowed)
+    }
+
     /// Nothing that is read later belongs to this incident. Only quiet hours can turn out to be a pause.
     pub fn has_ended(self) -> bool {
-        matches!(self, Self::Resolved | Self::NoLongerObserved)
+        self == Self::Resolved || self.ended_without_proof()
     }
 }
 
@@ -262,15 +270,20 @@ pub enum DiagnosisRefusal {
     Incident { incident: String, rule: Option<String> },
     /// The sample couldn't open one incident, or couldn't bring it up to date. An open one stays as it was, and the other
     /// incidents of the sample go on.
-    Unfollowed { incident: String, rule: Option<String> },
+    Unfollowed {
+        incident: String,
+        /// The kind of its trouble, by the name of its trigger. It never says anything about the database.
+        opened_by: String,
+        rule: Option<String>,
+    },
     /// The saved incidents had no room left, and this one had to go while the server was being asked about it. Nobody
     /// uses that answer. What was found before stays in the archive.
     Forgotten { incident: String },
 }
 
 impl DiagnosisRefusal {
-    pub fn unfollowed(incident: String, error: &culprit_model::Error) -> Self {
-        Self::Unfollowed { incident, rule: Self::rule_of(error) }
+    pub fn unfollowed(incident: String, opened_by: &str, error: &culprit_model::Error) -> Self {
+        Self::Unfollowed { incident, opened_by: opened_by.to_owned(), rule: Self::rule_of(error) }
     }
 
     /// The rule that this error is about.
@@ -333,17 +346,37 @@ impl DiagnosisRefusal {
         }
     }
 
+    /// What kind of trouble the incident is about that didn't take its step.
+    pub fn opened_by(&self) -> Option<&str> {
+        match self {
+            Self::Unfollowed { opened_by, .. } => Some(opened_by),
+            Self::ClockWentBack
+            | Self::HistoryMissing
+            | Self::Content { .. }
+            | Self::Answer { .. }
+            | Self::Quarantined { .. }
+            | Self::Question { .. }
+            | Self::Incident { .. }
+            | Self::Forgotten { .. } => None,
+        }
+    }
+
     pub fn cause(&self) -> RefusalCause {
-        RefusalCause { reason: self.reason().to_owned(), rule: self.rule().map(str::to_owned) }
+        RefusalCause {
+            reason: self.reason().to_owned(),
+            rule: self.rule().map(str::to_owned),
+            opened_by: self.opened_by().map(str::to_owned),
+        }
     }
 }
 
-/// What a collector counts refusals by for as long as it runs. There are only as many as Culprit has questions and
-/// rules. The incident isn't part of it, because new ones never stop coming.
+/// What a collector counts refusals by for as long as it runs. There are only as many as Culprit has questions, rules
+/// and kinds of incidents. The incident itself isn't part of it, because new ones never stop coming.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RefusalCause {
     reason: String,
     rule: Option<String>,
+    opened_by: Option<String>,
 }
 
 impl RefusalCause {
@@ -435,20 +468,29 @@ fn valid_checkpoint<Episode: CheckpointEpisode>(
     input: &DiagnosticCaptureRef,
     episodes: &[Episode],
 ) -> bool {
-    if version == 0 || !input.is_valid() || episodes.len() > MAX_DIAGNOSTIC_EPISODES {
+    if version == 0 || !input.is_valid() || target.telemetry_id().is_err() || episodes.len() > MAX_DIAGNOSTIC_EPISODES {
         return false;
     }
-    let Ok(owner) = target.telemetry_id() else { return false };
     let mut ids = BTreeSet::new();
     episodes.iter().all(|episode| {
-        let Some((id, target)) = episode.checkpoint_identity() else { return false };
-        // Each retained episode can span many earlier captures. Bound the inventory to one episode
-        // while checking every role that names the checkpoint input against that exact receipt.
-        let Some(mut receipts) = RevisionEvidence::for_checkpoint(input) else { return false };
-        ids.insert(id)
-            && target.telemetry_id().is_ok_and(|candidate| candidate == owner)
-            && episode.visit_checkpoint_originals(&mut receipts).is_ok()
+        episode.checkpoint_identity().is_some_and(|(id, _)| ids.insert(id)) && fits_checkpoint(target, input, episode)
     })
+}
+
+/// Whether the checkpoint of this input can hold this episode, whatever else is in it.
+pub(crate) fn fits_checkpoint<Episode: CheckpointEpisode>(
+    target: &CollectionTarget,
+    input: &DiagnosticCaptureRef,
+    episode: &Episode,
+) -> bool {
+    // Each retained episode can span many earlier captures. Bound the inventory to one episode
+    // while checking every role that names the checkpoint input against that exact receipt.
+    let Some(mut receipts) = RevisionEvidence::for_checkpoint(input) else { return false };
+    let is_of_target = |other: &CollectionTarget| {
+        target.telemetry_id().is_ok_and(|owner| other.telemetry_id().is_ok_and(|candidate| candidate == owner))
+    };
+    episode.checkpoint_identity().is_some_and(|(_, own)| is_of_target(own))
+        && episode.visit_checkpoint_originals(&mut receipts).is_ok()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

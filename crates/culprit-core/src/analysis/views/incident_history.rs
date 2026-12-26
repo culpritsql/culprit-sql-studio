@@ -89,6 +89,7 @@ impl ReportedEpisode for DiagnosticEpisode {
         }
         guidance.signal_reasons.extend(self.normal_by_now());
         guidance.signal_reasons.extend(self.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in));
+        guidance.signal_reasons.extend(self.earlier.as_ref().map(culprit_checks::following::goes_on_from));
         match &self.recovery {
             Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) => {
                 let over = self.signal.heavy_statement().map(|opened| incident::over(opened, since, until));

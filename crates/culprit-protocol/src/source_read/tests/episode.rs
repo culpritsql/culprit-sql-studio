@@ -19,11 +19,11 @@ use culprit_model::{
 
 const ENGINE: EngineId = EngineId::from_static("primary");
 
-pub(super) fn database() -> CollectionTarget {
+pub(crate) fn database() -> CollectionTarget {
     DatabaseIdentity::server(ENGINE, "orders", "db.invalid", 1000, None).into()
 }
 /// The row of this observation.
-pub(super) fn evidence(observation: &str) -> DiagnosticEvidenceRef {
+pub(crate) fn evidence(observation: &str) -> DiagnosticEvidenceRef {
     let digest = |name: &str| Digest::sha256(name.as_bytes()).into_string();
     let stream = TelemetryStream::OperationalSamples;
     let row = DiagnosticEvidenceRef {
@@ -48,7 +48,7 @@ pub(super) fn evidence(observation: &str) -> DiagnosticEvidenceRef {
 
 /// What this engine never records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) enum Never {}
+pub(crate) enum Never {}
 
 impl DiagnosticSource for Never {
     fn period(&self) -> DiagnosticPeriod {
@@ -104,7 +104,7 @@ impl ReadAnswer for Never {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) enum Question {
+pub(crate) enum Question {
     /// About work that has to go on.
     Live,
     /// About what the server has recorded.
@@ -134,10 +134,10 @@ impl ReadQuestion for Question {
 
 /// A question together with the row that led to it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(super) struct Asked(Question, DiagnosticEvidenceRef, CollectionTarget);
+pub(crate) struct Asked(Question, DiagnosticEvidenceRef, CollectionTarget);
 
 impl Asked {
-    pub(super) fn new(question: Question) -> Self {
+    pub(crate) fn new(question: Question) -> Self {
         Self(question, evidence("first"), database())
     }
 }
@@ -196,7 +196,7 @@ impl ReadFocus<Never> for Asked {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub(super) enum Signal {
+pub(crate) enum Signal {
     Waits,
     /// Every capture is an incident of its own.
     OneCapture,
@@ -226,11 +226,17 @@ impl RevisionSignal for Signal {
     fn statement(&self) -> Option<&StatementId> {
         None
     }
+    fn opened_by(&self) -> &'static str {
+        "MadeUp"
+    }
+    fn is_same_trouble(&self, other: &Self) -> bool {
+        self == other
+    }
 }
 
 /// The analysis has its own evidence.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(super) struct Report(pub(super) DiagnosticEvidenceRef);
+pub(crate) struct Report(pub(crate) DiagnosticEvidenceRef);
 
 impl DiagnosticReferences for Report {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -248,7 +254,7 @@ impl RevisionReport<Signal> for Report {
 
 /// Nothing is asked with it here.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub(super) enum Intent {}
+pub(crate) enum Intent {}
 
 impl DiagnosticReferences for Intent {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -279,7 +285,7 @@ impl FocusIntent for Intent {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(transparent)]
-pub(super) struct Episode(pub(super) HistoryOf<Self>);
+pub(crate) struct Episode(pub(crate) HistoryOf<Self>);
 
 impl crate::CheckpointEpisode for Episode {
     const CONTROLLER_VERSION: u32 = 1;

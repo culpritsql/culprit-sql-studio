@@ -19,7 +19,7 @@ pub use scope::{NoSharedResource, ReadAuthority, SharedReadAuthority, SourceRead
 mod stages;
 pub use stages::SourceReadStages;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Maximum source-read stages enrolled on a single diagnostic episode, including continuations.
 pub const MAX_SOURCE_READ_STAGES: usize = 12;
@@ -74,7 +74,7 @@ pub trait ReadQuestion: Copy + Eq {
         match lifecycle {
             DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain => true,
             DiagnosticLifecycle::Resolved => !self.requires_live_episode(),
-            DiagnosticLifecycle::NoLongerObserved => false,
+            DiagnosticLifecycle::NoLongerObserved | DiagnosticLifecycle::NotFollowed => false,
         }
     }
 }

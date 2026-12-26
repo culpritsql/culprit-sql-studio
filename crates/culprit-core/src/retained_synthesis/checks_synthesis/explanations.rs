@@ -181,7 +181,7 @@ impl<'a> IncidentExplanations<'a> {
             alone => alone?,
         };
         case.go_without_evidence();
-        say_if_unobserved(episode, &mut case);
+        say_if_nobody_looks(episode, &mut case);
         Ok((case.judge(episode.signal.responsible()), earlier))
     }
 
@@ -347,14 +347,16 @@ impl<'a> IncidentExplanations<'a> {
         };
         let whole_hour = culprit_checks::work_share::incident::whole_hour(&episode.whole_hour);
         let goes_on = episode.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in);
-        for sentence in whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now()).chain(goes_on) {
+        let earlier = episode.earlier.as_ref().map(culprit_checks::following::goes_on_from);
+        let sentences = whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now());
+        for sentence in sentences.chain(goes_on).chain(earlier) {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
         self.add_later_history(episode, roster, &mut case)?;
         for poll in episode.peak.iter().chain([&episode.latest]).filter(|poll| *poll != opened_in(episode)) {
             self.seen_later(episode, poll, roster)?.iter().for_each(|seen| case.seen_later(seen));
         }
-        say_if_unobserved(episode, &mut case);
+        say_if_nobody_looks(episode, &mut case);
         Ok(case.judge(episode.signal.responsible()))
     }
 
@@ -497,9 +499,12 @@ fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
 }
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.
-fn say_if_unobserved(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
+fn say_if_nobody_looks(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
     if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
         case.add_limitation(culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at));
+    }
+    if let Some(ended) = &episode.not_followed {
+        case.add_limitation(culprit_checks::following::ended(ended, &episode.last_seen_at));
     }
 }
 

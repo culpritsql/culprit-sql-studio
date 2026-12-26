@@ -37,7 +37,23 @@ pub fn from_original(
     read_complete: bool,
 ) -> Result<IncidentHistoryReport> {
     let revisions = bind_original(source, original, rows, read_complete)?;
-    explain_revisions(revisions.entries(), revisions.is_read_complete())
+    let mut report = explain_revisions(revisions.entries(), revisions.is_read_complete())?;
+    say_what_is_missing(source, &mut report)?;
+    Ok(report)
+}
+
+/// An incident that didn't take its step has no revision here. Without this, a reader would take the rest for
+/// everything.
+pub(super) fn say_what_is_missing(source: &CollectionDescription, report: &mut IncidentHistoryReport) -> Result<()> {
+    let missing = qualified_header(source)?.refusals.iter().filter_map(culprit_checks::following::missing_step);
+    report.limitations.extend(missing.map(|missing| missing.render()));
+    Ok(())
+}
+
+/// The answers about this sample say it too. Its history has the kind and the rule.
+pub(super) fn misses_an_incident(source: &CollectionDescription) -> bool {
+    let SourceObservation::Diagnostics(header) = &source.observation else { return false };
+    header.refusals.iter().any(|refusal| refusal.opened_by().is_some())
 }
 
 type BoundRevision<'a> = (&'a DiagnosticRevision, DiagnosticEvidenceRef);

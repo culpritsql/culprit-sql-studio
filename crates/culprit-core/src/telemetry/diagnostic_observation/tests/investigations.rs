@@ -893,12 +893,27 @@ fn an_incident_of_a_database_that_nobody_reads_ends_once_and_claims_nothing() {
     assert!(scenario.episode.retained_in_checkpoint() && !episode.retained_in_checkpoint());
     assert!(episode.stop_observing(at).unwrap().is_none(), "it ends once");
 
-    assert!(scenario.episode.ends_unobserved_with(&ended));
+    assert!(scenario.episode.ends_without_proof_with(&ended));
     let answered = scenario.episode.lose_history(&scenario.intent(), at).unwrap().unwrap();
-    assert!(!scenario.episode.ends_unobserved_with(&answered), "this one says more");
+    assert!(!scenario.episode.ends_without_proof_with(&answered), "this one says more");
     let mut claims_more = ended.clone();
     claims_more.episode.lifecycle = DiagnosticLifecycle::Uncertain;
-    assert!(!scenario.episode.ends_unobserved_with(&claims_more));
+    assert!(!scenario.episode.ends_without_proof_with(&claims_more));
+
+    // One that nobody can follow ends in the same way, and it names the rule.
+    let (rule, now) = (Some("diagnostic.commit.size".to_owned()), ended.analyzed_at.clone());
+    let given_up = scenario.episode.stop_following(rule.clone(), &now).unwrap().unwrap();
+    assert!(given_up.is_valid() && scenario.episode.ends_without_proof_with(&given_up));
+    let episode = &given_up.episode;
+    assert_eq!(episode.lifecycle, DiagnosticLifecycle::NotFollowed);
+    assert_eq!(episode.not_followed.as_ref().map(|ended| (&ended.rule, &ended.since)), Some((&rule, &now)));
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::NotPlanned { rule }));
+    assert_eq!((&episode.last_seen_at, &episode.latest), (&scenario.episode.last_seen_at, &scenario.episode.latest));
+    assert!(episode.retained_in_checkpoint(), "the next incident about this names it");
+    assert!(episode.stop_following(None, &now).unwrap().is_none() && episode.stop_observing(at).unwrap().is_none());
+    let mut with_a_sample = given_up.clone();
+    with_a_sample.episode.latest.row_ordinal += 1;
+    assert!(!scenario.episode.ends_without_proof_with(&with_a_sample), "a sample would have to show this");
 
     // A read that is on its way keeps its incident until its answer is there, or until the next look.
     let mut reading = scenario.episode.clone();

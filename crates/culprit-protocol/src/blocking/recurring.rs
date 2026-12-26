@@ -10,6 +10,7 @@ use culprit_model::{
     wait_resources::ObservedWaitResource,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use ts_rs::TS;
 
 /// So many cases that have ended can still be named by a later one.
@@ -195,6 +196,12 @@ impl PollWatch {
             self.ended.remove(0);
         }
         self.ended.push(case);
+    }
+
+    /// Some cases didn't take what this poll said about them: these didn't end, and those never opened.
+    pub(crate) fn take_back(&mut self, didnt_end: &BTreeSet<&str>, didnt_open: &BTreeSet<&str>) {
+        self.ended.retain(|case| !didnt_end.contains(case.id.as_str()));
+        self.spoken_for.retain(|one| !didnt_open.contains(one.case.id.as_str()));
     }
 }
 

@@ -151,6 +151,12 @@ impl RevisionSignal for Waits {
     fn statement(&self) -> Option<&StatementId> {
         None
     }
+    fn opened_by(&self) -> &'static str {
+        "MadeUp"
+    }
+    fn is_same_trouble(&self, other: &Self) -> bool {
+        self == other
+    }
 }
 
 /// The analysis has its own evidence.

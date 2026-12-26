@@ -35,6 +35,8 @@ pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
     episode_id,
 };
+mod not_followed;
+pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
 mod recurrence;
 pub(crate) use recurrence::are_valid;
 pub use recurrence::{

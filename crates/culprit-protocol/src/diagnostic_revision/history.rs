@@ -1,6 +1,8 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
-use super::{DiagnosticRevision, FocusIntent, Recurrence, RevisionEpisode, StatementPause};
+use super::{
+    DiagnosticRevision, EarlierIncident, FocusIntent, NotFollowed, Recurrence, RevisionEpisode, StatementPause,
+};
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof,
@@ -35,6 +37,7 @@ pub enum TransitionViolation {
     SourceRead,
     KeptAnswer,
     GoesOnIn,
+    EarlierIncident,
     Investigation,
 }
 
@@ -95,6 +98,14 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub goes_on_in: Option<CaseLink>,
+    /// Only of an incident that ended because nobody could follow it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub not_followed: Option<NotFollowed>,
+    /// The one before it about the same trouble, if that one ended so. It is known when this incident opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub earlier: Option<EarlierIncident>,
     /// The read of the query history that says most about the statements of this incident. It can come long after the
     /// incident is over.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +134,10 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn key(&self) -> culprit_model::Result<String>;
     /// The statement whose work this is about, if the incident isn't about sessions or a resource.
     fn statement(&self) -> Option<&StatementId>;
+    /// The kind of trouble, by the name of its trigger. It never says anything about the database.
+    fn opened_by(&self) -> &'static str;
+    /// Whether a new incident about this is about the same trouble as one with the other signal.
+    fn is_same_trouble(&self, other: &Self) -> bool;
 }
 
 /// Original reports follow the source row. A separate analysis can have its own receipt.
@@ -184,6 +199,8 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             has_every_text: false,
             can_be_named_later: false,
             goes_on_in: None,
+            not_followed: None,
+            earlier: None,
             query_history: None,
             investigation_event: None,
         })
@@ -257,9 +274,10 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         owes_question || !self.signal.is_capture_point() && !self.lifecycle.has_ended()
     }
 
-    /// One that ended with quiet hours stays for a while, because it can come back.
+    /// One that ended with quiet hours stays for a while, because it can come back. One that nobody could follow stays
+    /// too, because the next one about the same trouble names it.
     pub fn retained_in_checkpoint(&self, owes_question: bool) -> bool {
-        self.goes_on(owes_question) || !self.signal.is_capture_point() && self.quiet_hours().is_some()
+        self.goes_on(owes_question) || !self.signal.is_capture_point() && self.ended_but_kept().is_some()
     }
 }
 
@@ -290,6 +308,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
+            && self.following_is_consistent()
             && kept_answers::are_valid(&self.answers)
             && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
@@ -480,13 +499,17 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if self.goes_on_in.is_some() && next.goes_on_in.is_none() {
             return Err(TransitionViolation::GoesOnIn);
         }
+        if self.earlier != next.earlier {
+            return Err(TransitionViolation::EarlierIncident);
+        }
         // Later analysis can settle a pending question. A recurrence needs its own opening receipt, unless the quiet hours
         // were a pause.
         let shows_nothing_new = self.latest == next.latest && self.peak == next.peak;
-        if self.lifecycle.has_ended()
-            && !came_back
-            && (next.lifecycle != self.lifecycle || self.recovery != next.recovery || !shows_nothing_new)
-            || next.lifecycle == DiagnosticLifecycle::NoLongerObserved && !shows_nothing_new
+        let ends_differently = next.lifecycle != self.lifecycle
+            || self.recovery != next.recovery
+            || self.not_followed != next.not_followed;
+        if self.lifecycle.has_ended() && !came_back && (ends_differently || !shows_nothing_new)
+            || next.lifecycle.ended_without_proof() && !shows_nothing_new
         {
             return Err(TransitionViolation::Recovery);
         }
@@ -573,6 +596,8 @@ mod tests {
             can_be_named_later: false,
             has_every_text: false,
             goes_on_in: None,
+            not_followed: None,
+            earlier: None,
             query_history: None,
             investigation_event: None,
         }

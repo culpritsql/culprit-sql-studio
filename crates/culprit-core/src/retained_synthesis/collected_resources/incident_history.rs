@@ -1,7 +1,7 @@
 //! The selected authenticated diagnostic stream is read once; referenced application evidence is not reopened.
 use super::{EvidenceCapture, EvidenceFamily, Result, invalid};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
-use crate::retained_synthesis::incident_history::{explain_revisions, retained};
+use crate::retained_synthesis::incident_history::{explain_revisions, retained, say_what_is_missing};
 use culprit_evidence::original_projection::admit_records_in;
 use culprit_model::locate_error;
 use culprit_protocol::reports::incident_history_report::IncidentHistoryReport;
@@ -30,6 +30,7 @@ fn incident_history_impl(
     if let Some(roster) = roster {
         admit_records_in(capture.source(), capture.records().iter().map(|row| row.row()), roster)?;
     }
-    let report = explain_revisions(revisions.entries(), revisions.is_read_complete())?;
+    let mut report = explain_revisions(revisions.entries(), revisions.is_read_complete())?;
+    say_what_is_missing(capture.source(), &mut report)?;
     Ok(capture.with_report(Box::new(report)))
 }

@@ -1,6 +1,6 @@
 WITH Analyses AS (
     SELECT CaseId,Score,Revision,parseDateTime64BestEffort(NativeFirstSeenAt,9,'UTC') AS StartedAt,parseDateTime64BestEffort(NativeLastSeenAt,9,'UTC') AS EndedAt,
-        Lifecycle NOT IN ('resolved','no-longer-observed') AS GoesOn,$IS_CONFIGURED AS ConfiguredRules,RecordedAt,AnalysisId,RangeId,BatchId,RowOrdinal
+        Lifecycle NOT IN ('resolved','no-longer-observed','not-followed') AS GoesOn,$IS_CONFIGURED AS ConfiguredRules,RecordedAt,AnalysisId,RangeId,BatchId,RowOrdinal
     FROM CulpritIncidentsV1
     WHERE ContractId=$CONTRACT AND CollectedUntil<=$ASOF AND RangeId IN ($READS) AND StartedAt<$WINDOW_UNTIL
 ), Incidents AS (

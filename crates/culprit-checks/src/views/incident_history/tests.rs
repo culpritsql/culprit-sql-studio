@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticRecoveryProof, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
-    diagnostic_revision::DiagnosticInvestigationEvent,
+    diagnostic_revision::DiagnosticInvestigationEvent, diagnostic_revision::NotFollowed,
 };
 use episode::{Question, Report, after, at, opened, reference, waiting_in};
 
@@ -219,6 +219,20 @@ fn an_incident_that_nobody_observes_says_when_it_was_last_seen_and_not_that_it_i
     for other in [opened(), now(DiagnosticLifecycle::Uncertain)] {
         assert!(!told(&other).1, "{other:?}");
     }
+}
+
+/// This end is Culprit's own fault, so whoever reads it learns the rule and not that the trouble is over.
+#[test]
+fn an_incident_that_nobody_follows_names_the_rule_and_not_that_it_is_over() {
+    let ended = NotFollowed { rule: Some("diagnostic.history.groups".into()), since: opened().analyzed_at };
+    let revision = after(&opened(), |history| {
+        history.lifecycle = DiagnosticLifecycle::NotFollowed;
+        history.not_followed = Some(ended.clone());
+    });
+    let entry = imported(&revision, true).entries.remove(0);
+    let expected = "Culprit doesn't follow it any more, so nobody knows whether the trouble is over.";
+    assert!(entry.phase.to_string().starts_with(expected), "{}", entry.phase);
+    assert!(entry.reasons.contains(&crate::following::ended(&ended, &entry.last_seen_at).into()));
 }
 
 /// A refused question names the right that it needs. A failure of any other kind doesn't.

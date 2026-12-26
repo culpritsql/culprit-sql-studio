@@ -3,21 +3,21 @@ use super::*;
 use crate::{
     ActivityPopulation, DiagnosticAnalysisStatus as Status, DiagnosticRecoveryProof, SourcePartition,
     collector_fleet::DiagnosticAnalysisIssue as Issue,
-    diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, TransitionViolation},
+    diagnostic_revision::{DiagnosticRevision, EpisodeHistory, HistoryOf, NotFollowed, TransitionViolation},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use DiagnosticLifecycle::{Active, NoLongerObserved, Resolved, Uncertain};
 use culprit_model::{ErrorCode, MeasurementScope, UtcInstant};
 
-mod episode;
+pub(crate) mod episode;
 use episode::{Asked, Episode, Never, Question, Report, Signal, database, evidence};
 
 type State = SourceReadStageState<Never>;
 
-fn at(minute: u32) -> UtcInstant {
+pub(crate) fn at(minute: u32) -> UtcInstant {
     UtcInstant::parse(&format!("2026-10-01T10:{minute:02}:00Z")).unwrap()
 }
-fn incident(signal: Signal) -> HistoryOf<Episode> {
+pub(crate) fn incident(signal: Signal) -> HistoryOf<Episode> {
     let scope = DiagnosticScope {
         target: database(),
         partition: SourcePartition::Target,
@@ -100,6 +100,16 @@ fn an_incident_that_nobody_observed_never_goes_on() {
         next.last_seen_at = at(1);
     };
     assert_eq!(next(&with_a_sample, &before), Err(TransitionViolation::Recovery), "a sample means that somebody reads");
+    let not_followed = |next: &mut HistoryOf<Episode>| {
+        let stopped = NotFollowed { rule: None, since: at(2) };
+        next.stop_following(true, stopped).unwrap();
+    };
+    assert_eq!(next(&not_followed, &before), Ok(()));
+    let with_the_refused_sample = |next: &mut HistoryOf<Episode>| {
+        with_a_sample(next);
+        next.lifecycle = DiagnosticLifecycle::NotFollowed;
+    };
+    assert_eq!(next(&with_the_refused_sample, &before), Err(TransitionViolation::Recovery));
 
     assert_eq!(next(&|_| (), &ended), Ok(()));
     for again in [Active, Uncertain, Resolved] {
@@ -108,6 +118,38 @@ fn an_incident_that_nobody_observed_never_goes_on() {
     assert!(ended.clone().observe(&at(1), &evidence("second")).is_err());
     assert!(ended.clone().mark_absent(None).is_err());
     assert!(before.clone().observe(&at(1), &evidence("second")).is_ok() && before.clone().mark_absent(None).is_ok());
+}
+
+/// It ends like one that nobody observes, and it says which rule broke. Its questions say the same.
+#[test]
+fn an_incident_that_nobody_can_follow_ends_with_the_rule_that_broke() {
+    let stopped = NotFollowed { rule: Some("diagnostic.commit.size".into()), since: at(2) };
+    let not_planned = Issue::NotPlanned { rule: stopped.rule.clone() };
+    let end = |before: &HistoryOf<Episode>| {
+        let mut after = before.clone();
+        after.stop_following(true, stopped.clone()).unwrap();
+        after
+    };
+    let before = asking([State::Pending, State::Collecting]);
+    let ended = end(&before);
+    assert_eq!((ended.lifecycle, ended.not_followed.as_ref()), (DiagnosticLifecycle::NotFollowed, Some(&stopped)));
+    assert_eq!((ended.analysis, ended.issue.as_ref()), (Status::Unresolved, Some(&not_planned)));
+    let states = ended.source_reads.iter().map(|stage| stage.state.clone()).collect::<Vec<_>>();
+    assert_eq!(states, [State::Stopped { issue: not_planned }, State::Collecting], "one read is on the way");
+    assert_eq!((&ended.last_seen_at, &ended.latest), (&before.last_seen_at, &before.latest));
+    assert!(ended.following_is_consistent() && ended.recovery_is_consistent() && accepts(&before, &ended));
+    assert!(ended.retained_in_checkpoint(false), "the next incident about this names it");
+    assert_eq!(end(&ended), ended, "it ends once");
+    assert_eq!(unobserved(&ended), ended);
+
+    // The rule and the state only come together.
+    let without_a_rule = HistoryOf::<Episode> { not_followed: None, ..ended.clone() };
+    let still_open = HistoryOf::<Episode> { not_followed: Some(stopped.clone()), ..before.clone() };
+    assert!(before.following_is_consistent());
+    assert!(!without_a_rule.following_is_consistent() && !still_open.following_is_consistent());
+
+    let of_one_capture = incident(Signal::OneCapture);
+    assert_eq!(end(&of_one_capture), of_one_capture, "no other sample says anything about it");
 }
 
 #[test]
@@ -228,8 +270,9 @@ fn no_other_change_ends_both_kinds_of_questions_in_one_step() {
 #[test]
 fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_will_know() {
     for question in [Question::Live, Question::Recorded] {
-        let allowed = [Active, Uncertain, Resolved, NoLongerObserved].map(|state| question.can_start_during(state));
-        assert_eq!(allowed, [true, true, question == Question::Recorded, false], "{question:?}");
+        let states = [Active, Uncertain, Resolved, NoLongerObserved, DiagnosticLifecycle::NotFollowed];
+        let allowed = states.map(|state| question.can_start_during(state));
+        assert_eq!(allowed, [true, true, question == Question::Recorded, false, false], "{question:?}");
     }
     let owes = |lifecycle, analysis, report: bool, question| {
         let report = report.then(|| Report(evidence("report")));
@@ -238,7 +281,7 @@ fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_
     };
     for question in [EpisodeQuestion::Primary, EpisodeQuestion::Observation] {
         assert!(owes(Active, Status::Partial, true, question));
-        for ended in [Resolved, NoLongerObserved] {
+        for ended in [Resolved, NoLongerObserved, DiagnosticLifecycle::NotFollowed] {
             assert!(!owes(ended, Status::Partial, true, question), "{ended:?}");
             assert!(owes(ended, Status::Partial, false, question), "{ended:?}");
             assert!(owes(ended, Status::Pending, true, question), "{ended:?}");

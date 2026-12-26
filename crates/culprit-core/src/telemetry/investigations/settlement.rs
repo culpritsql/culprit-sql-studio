@@ -4,10 +4,11 @@ use super::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, R
 use crate::telemetry::{
     DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome as Outcome, DiagnosticRevision, SourceReadStageState,
 };
+use culprit_model::UtcInstant;
 use culprit_protocol::{
     DiagnosticAnalysisStatus as Status, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue as Issue, DiagnosticAttemptReceipt},
-    diagnostic_revision::{RevisionEpisode, primary_investigation_progress, record_investigation_attempt},
+    diagnostic_revision::{NotFollowed, RevisionEpisode, primary_investigation_progress, record_investigation_attempt},
 };
 
 impl DiagnosticInvestigationIntent {
@@ -173,9 +174,24 @@ impl DiagnosticEpisode {
         DiagnosticRevision::between(Some(self), next, at)
     }
 
-    /// Whether this revision says nothing but that nobody reads the database any more.
-    pub fn ends_unobserved_with(&self, revision: &DiagnosticRevision) -> bool {
-        self.stop_observing(revision.analyzed_at.as_str()).is_ok_and(|ended| ended.as_ref() == Some(revision))
+    /// The last samples broke this rule when they said something about it, so nobody follows it any more. None if there
+    /// is nothing left to end.
+    pub fn stop_following(&self, rule: Option<String>, at: &UtcInstant) -> Result<Option<DiagnosticRevision>> {
+        let mut next = self.clone();
+        let ended = NotFollowed { rule, since: at.clone() };
+        next.history_mut().stop_following(self.states_general_question(), ended)?;
+        DiagnosticRevision::between(Some(self), next, at.as_str())
+    }
+
+    /// Whether this revision says nothing but that nobody reads the database or follows the incident any more. No
+    /// sample has to show that.
+    pub fn ends_without_proof_with(&self, revision: &DiagnosticRevision) -> bool {
+        let at = &revision.analyzed_at;
+        let ended = match (&self.not_followed, &revision.episode.not_followed) {
+            (None, Some(ended)) => self.stop_following(ended.rule.clone(), at),
+            _ => self.stop_observing(at.as_str()),
+        };
+        ended.is_ok_and(|ended| ended.as_ref() == Some(revision))
     }
 
     /// None when the question has ended before.

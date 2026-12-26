@@ -302,6 +302,8 @@ pub enum DerivedContextIssue {
     PointOutsideObservationWindow,
     IndependentPointRole,
     AmbiguousPointContext,
+    /// The sample saw an incident that didn't take its step, because this broke a rule of Culprit.
+    RefusedIncident,
 }
 
 impl DerivedContextIssue {
@@ -329,6 +331,7 @@ impl DerivedContextIssue {
             Self::PointOutsideObservationWindow => crate::message!("view.synthesis.context.point_stale"),
             Self::IndependentPointRole => crate::message!("view.synthesis.context.point_role"),
             Self::AmbiguousPointContext => crate::message!("view.synthesis.context.point_ambiguous"),
+            Self::RefusedIncident => crate::message!("view.synthesis.context.refused_incident"),
         }
     }
 }

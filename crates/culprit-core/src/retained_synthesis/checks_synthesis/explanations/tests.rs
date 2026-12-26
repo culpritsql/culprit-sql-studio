@@ -6,7 +6,11 @@ use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::NativeActivityIdentity;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
-use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    ActivityCondition,
+    collector_fleet::ActivityPolicy,
+    diagnostic_revision::{EarlierIncident, NotFollowed},
+};
 
 mod blocking;
 mod log_rate;
@@ -254,4 +258,22 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let nobody_looked = culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at);
     assert!(!explanation.limitations.contains(&nobody_looked) && last.limitations.contains(&nobody_looked));
     assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
+
+    // The same when Culprit itself can't go on with it, and the incident after it names this one.
+    let stopped = NotFollowed { rule: Some("diagnostic.commit.size".into()), since: episode.last_seen_at.clone() };
+    let mut ended = episode.clone();
+    (ended.lifecycle, ended.not_followed) = (DiagnosticLifecycle::NotFollowed, Some(stopped.clone()));
+    let last = IncidentExplanations::new(&[&poll]).for_episode_in(&ended, &roster).unwrap().explanation;
+    assert!(last.limitations.contains(&culprit_checks::following::ended(&stopped, &episode.last_seen_at)));
+    assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
+    let earlier = EarlierIncident {
+        id: ended.id.clone(),
+        first_seen_at: ended.first_seen_at.clone(),
+        not_followed_since: stopped.since.clone(),
+    };
+    let mut next = episode.clone();
+    next.earlier = Some(earlier.clone());
+    let next = IncidentExplanations::new(&[&poll]).for_episode_in(&next, &roster).unwrap().explanation;
+    let link = culprit_checks::following::goes_on_from(&earlier);
+    assert!(next.claims.iter().any(|(_, claim)| *claim == link), "{:?}", next.claims);
 }

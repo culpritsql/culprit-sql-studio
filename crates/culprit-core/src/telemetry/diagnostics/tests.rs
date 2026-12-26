@@ -98,6 +98,40 @@ fn revision() -> DiagnosticRevision {
     revision.id = revision.expected_id().unwrap();
     revision
 }
+/// A new incident about this names the earlier one that nobody could follow. The next request that waits for the same can
+/// open it.
+#[test]
+fn the_same_trouble_is_the_same_kind_of_wait_for_the_same_thing() {
+    use culprit_protocol::{ActivityWaitOwner, blocking::WaitHead, diagnostic_revision::RevisionSignal};
+    let NativeRecordIdentity::Activity(first) = reference("baseline").native_key else { panic!() };
+    let mut second = first.clone();
+    second.session.id = "43".into();
+    let wait = |key: &ActivityKey, head: Option<&str>| DiagnosticSignal::LockWait {
+        key: key.clone(),
+        head: head.map(|id| WaitHead {
+            owner: ActivityWaitOwner::Session { id: id.into(), generation: Some("2020-01-01T07:00:00".into()) },
+            transaction: None,
+        }),
+    };
+    let same = |one: &DiagnosticSignal, other: &DiagnosticSignal| {
+        assert_eq!(one.is_same_trouble(other), other.is_same_trouble(one));
+        one.is_same_trouble(other)
+    };
+    assert!(same(&wait(&first, None), &wait(&first, None)));
+    assert!(!same(&wait(&first, None), &wait(&second, None)), "nobody knows whom they wait for");
+    assert!(same(&wait(&first, Some("7")), &wait(&second, Some("7"))));
+    assert!(!same(&wait(&first, Some("7")), &wait(&second, Some("8"))));
+    let page = |key: &ActivityKey, page: &str| {
+        let mut evidence = reference("baseline");
+        evidence.native_key = NativeRecordIdentity::Activity(key.clone());
+        page_signal(&evidence, page)
+    };
+    assert!(same(&page(&first, "5:1:42"), &page(&second, "5:1:42")));
+    assert!(!same(&page(&first, "5:1:42"), &page(&second, "5:1:43")));
+    assert!(!same(&page(&first, "5:1:42"), &wait(&first, None)), "another kind of trouble of the same request");
+    assert_eq!((wait(&first, None).opened_by(), page(&first, "5:1:42").opened_by()), ("LockWait", "PageWait"));
+}
+
 #[test]
 fn one_observation_cannot_move_the_episode_clock_on_a_detached_revision() {
     let mut row = revision();

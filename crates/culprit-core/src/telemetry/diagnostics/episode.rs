@@ -65,6 +65,19 @@ impl RevisionSignal for DiagnosticSignal {
     fn statement(&self) -> Option<&StatementId> {
         self.heavy_statement().map(|opened| &opened.statement)
     }
+
+    fn opened_by(&self) -> &'static str {
+        self.trigger().name()
+    }
+
+    /// The next request that waits for the same can open the new incident, or the next hour of the same statement.
+    fn is_same_trouble(&self, other: &Self) -> bool {
+        self.opened_by() == other.opened_by()
+            && (self.key().is_ok_and(|key| other.key().is_ok_and(|others| key == others))
+                || self.statement().is_some_and(|statement| other.statement() == Some(statement))
+                || self.contended().is_some_and(|thing| other.contended() == Some(thing))
+                || self.shared_trouble().is_some_and(|trouble| other.shared_trouble() == Some(trouble)))
+    }
 }
 
 impl RevisionReport<DiagnosticSignal> for DiagnosticReport {

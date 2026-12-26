@@ -199,11 +199,13 @@ impl SynthesisProjection for NativeReplay<'_> {
     fn context_issues(&self) -> Vec<DerivedContextIssue> {
         let catalogs =
             self.standalone_catalog.as_ref().map_or(self.catalogs.issues(), |catalog| catalog.issues.as_slice());
+        let misses_an_incident = super::incident_history::misses_an_incident(self.selection.primary().source());
         catalogs
             .iter()
             .chain(&self.change_issues)
             .copied()
             .chain(self.primary_settings.as_deref().and_then(SettingsProjection::role_limitation))
+            .chain(misses_an_incident.then_some(DerivedContextIssue::RefusedIncident))
             .collect()
     }
 

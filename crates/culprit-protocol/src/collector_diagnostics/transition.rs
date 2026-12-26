@@ -1,16 +1,24 @@
 //! Check the proposed history against one indexed view of its authenticated predecessors.
 use super::DiagnosticUpdate;
 use crate::{
-    DiagnosticCheckpoint, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
-    diagnostic_revision::{FocusIntent, RevisionEpisode, TransitionViolation},
+    DiagnosticAncestryReference, DiagnosticCheckpoint, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
+    diagnostic_revision::{DiagnosticRevision, EarlierIncident, FocusIntent, RevisionEpisode, TransitionViolation},
 };
 use culprit_model::UtcInstant;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What of an update breaks a rule of the history.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateViolation {
     Checkpoint,
     History,
+    /// Only the steps of these incidents do. The rest may hold without them, see [`DiagnosticUpdate::without`].
+    Incidents(BTreeMap<String, IncidentViolation>),
+}
+
+/// What the step of one incident breaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncidentViolation {
     Revision,
     Transition(TransitionViolation),
 }
@@ -51,7 +59,7 @@ fn continues<E: RevisionEpisode>(expected: &BTreeMap<&str, &E>, saved: &BTreeMap
 /// The incidents that may go when there is no room, from the first to the last.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum MayGo {
-    /// It is over, and all that could happen is that it comes back.
+    /// It is over. It could only come back, or be named in the next one.
     Over,
     Uncertain,
     /// The server is being asked about it, and without the incident its answer reaches nobody.
@@ -61,8 +69,8 @@ enum MayGo {
 /// What sorts the incidents that may go. `None` for every other incident.
 fn age<E: RevisionEpisode>(episode: &E) -> Option<(MayGo, UtcInstant, &str)> {
     let history = episode.history();
-    let (may_go, since) = match history.quiet_hours() {
-        Some(quiet) => (MayGo::Over, quiet.until),
+    let (may_go, since) = match history.ended_but_kept() {
+        Some(ended) => (MayGo::Over, ended),
         None if history.lifecycle == DiagnosticLifecycle::Uncertain => (MayGo::Uncertain, history.last_seen_at.clone()),
         None => return None,
     };
@@ -115,19 +123,20 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
         let prior = self.with_reconciled_history(&expected)?;
         let mut changed = BTreeSet::new();
         let mut captures = BTreeSet::new();
-        let target = self.checkpoint.target.telemetry_id().map_err(|_| UpdateViolation::Checkpoint)?;
+        let mut broken = BTreeMap::new();
         for revision in &self.revisions {
-            let history = revision.episode.history();
-            let id = history.id.as_str();
-            if revision.controller_version != self.checkpoint.controller_version
-                || revision.analyzed_at != self.analyzed_at
-                || history.scope.target.telemetry_id().map_err(|_| UpdateViolation::Revision)? != target
-                || !changed.insert(id)
-            {
-                return Err(UpdateViolation::Revision);
-            }
-            let links = revision.referenced_evidence().map_err(|_| UpdateViolation::Revision)?;
-            revision.check_predecessor(prior.get(id).copied()).map_err(UpdateViolation::Transition)?;
+            let id = revision.episode.history().id.as_str();
+            let links = match self.checked_step(revision, &prior) {
+                Ok(links) if changed.insert(id) => links,
+                Ok(_) => {
+                    broken.insert(id.to_owned(), IncidentViolation::Revision);
+                    continue;
+                }
+                Err(violation) => {
+                    broken.insert(id.to_owned(), violation);
+                    continue;
+                }
+            };
             captures.extend(links.into_iter().map(|link| link.observation_id()));
             // A stopped investigation may have a sealed attempt even without an answer.
             if let Some(attempt) = revision.investigation.as_ref().and_then(|event| event.attempt.as_ref())
@@ -141,6 +150,9 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
                 expected.remove(id);
             }
         }
+        if !broken.is_empty() {
+            return Err(UpdateViolation::Incidents(broken));
+        }
         if self.historical_episodes.iter().any(|episode| !changed.contains(episode.history().id.as_str())) {
             return Err(UpdateViolation::History);
         }
@@ -148,6 +160,35 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
             return Err(UpdateViolation::Checkpoint);
         }
         Ok(CheckedTransition { prior, captures })
+    }
+
+    /// What the step of one incident refers to.
+    fn checked_step<'a>(
+        &self,
+        revision: &'a DiagnosticRevision<E, I>,
+        prior: &BTreeMap<&str, &E>,
+    ) -> Result<Vec<DiagnosticAncestryReference<'a>>, IncidentViolation> {
+        let is_of_target = || {
+            let scope = revision.episode.history().scope.target.telemetry_id();
+            scope.is_ok_and(|scope| self.checkpoint.target.telemetry_id().is_ok_and(|target| scope == target))
+        };
+        if revision.controller_version != self.checkpoint.controller_version
+            || revision.analyzed_at != self.analyzed_at
+            || !is_of_target()
+        {
+            return Err(IncidentViolation::Revision);
+        }
+        let links = revision.referenced_evidence().map_err(|_| IncidentViolation::Revision)?;
+        let history = revision.episode.history();
+        let before = prior.get(history.id.as_str()).copied();
+        revision.check_predecessor(before).map_err(IncidentViolation::Transition)?;
+        let is_true = |link: &EarlierIncident| {
+            prior.get(link.id.as_str()).is_some_and(|earlier| earlier.history().is_named_by(link))
+        };
+        if before.is_none() && !history.earlier.as_ref().is_none_or(is_true) {
+            return Err(IncidentViolation::Transition(TransitionViolation::EarlierIncident));
+        }
+        Ok(links)
     }
 
     /// An incident that has left the checkpoint can still get a better answer through an explicit revision. It cannot
@@ -167,7 +208,8 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
             let id = episode.history().id.as_str();
             if prior.insert(id, episode).is_some() {
                 return Err(if active.contains_key(id) {
-                    UpdateViolation::Transition(TransitionViolation::PreviousRevision)
+                    let violation = IncidentViolation::Transition(TransitionViolation::PreviousRevision);
+                    UpdateViolation::Incidents(BTreeMap::from([(id.to_owned(), violation)]))
                 } else {
                     UpdateViolation::History
                 });

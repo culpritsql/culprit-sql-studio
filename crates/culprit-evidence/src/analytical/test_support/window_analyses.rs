@@ -116,7 +116,7 @@ pub fn window_analyses(
 }
 
 fn incident(range: &str, row: &Values) -> Reading {
-    let is_open = !["resolved", "no-longer-observed"].contains(&text(row, "Lifecycle"));
+    let is_open = !["resolved", "no-longer-observed", "not-followed"].contains(&text(row, "Lifecycle"));
     let seen = ["NativeFirstSeenAt", "NativeLastSeenAt"].map(|column| text(row, column));
     let revision = serde_json::from_value(row["Revision"].clone()).unwrap();
     Reading { revision: Some(revision), answer: answer(DerivedAnswerKind::Incident, range, row, seen, is_open) }

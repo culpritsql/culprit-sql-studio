@@ -1,4 +1,5 @@
 //! Render recorded controller history without replaying native decisions or reopening originals.
+use crate::following;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Result, UtcInstant, format, locate_error, t};
@@ -341,6 +342,7 @@ fn recorded_reasons<E: ReportedEpisode>(
     if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
         reasons.push(no_longer_observed(&episode.last_seen_at));
     }
+    reasons.extend(episode.not_followed.as_ref().map(|ended| following::ended(ended, &episode.last_seen_at)));
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }
@@ -399,6 +401,7 @@ fn lifecycle(value: DiagnosticLifecycle) -> &'static str {
         DiagnosticLifecycle::Uncertain => "uncertain",
         DiagnosticLifecycle::Resolved => "resolved",
         DiagnosticLifecycle::NoLongerObserved => "no-longer-observed",
+        DiagnosticLifecycle::NotFollowed => "not-followed",
     }
 }
 fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {

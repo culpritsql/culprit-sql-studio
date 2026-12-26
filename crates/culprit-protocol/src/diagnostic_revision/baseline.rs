@@ -1,14 +1,15 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
-    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EndedStatement, EpisodeHistory, GroupReport, HistoryOf,
-    NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal, StatementRecurrence,
-    history::episode_id, recurrence,
+    DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
+    GroupReport, HistoryOf, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
+    StatementRecurrence, history::episode_id, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     DiagnosticLifecycle, DiagnosticRecoveryProof,
     blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
     collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_capture::fits_checkpoint,
     diagnostic_scope::DiagnosticScope,
     invalid_page,
 };
@@ -131,6 +132,16 @@ where
         Ok(self.ended.iter().rev().find(|ended| ended.scope == scope && ended.statement == *statement))
     }
 
+    /// The last incident about this trouble that nobody could follow. Whoever reads the new one sees that it's the
+    /// same.
+    fn not_followed(&self, signal: &Episode::Signal) -> Option<EarlierIncident> {
+        let ended = self.prior.values().map(|episode| episode.history()).filter_map(|history| {
+            let earlier = history.as_earlier(self.at)?;
+            (history.scope.same_scope(self.scope) && history.signal.is_same_trouble(signal)).then_some(earlier)
+        });
+        ended.max_by(|one, other| one.not_followed_since.cmp(&other.not_followed_since))
+    }
+
     pub fn is_ongoing(&self, signal: &Episode::Signal) -> bool {
         signal.key().is_ok_and(|key| self.active.contains_key(&key))
     }
@@ -152,15 +163,15 @@ where
             plan(&mut next, before)?;
             Ok(next)
         });
-        Ok(self.follow(id, next))
+        Ok(self.follow(id, signal, next))
     }
 
     /// A step that breaks a rule costs only its own incident. The others of this input open, go on and end, and this one
     /// stays as it was. It counts as observed, because nothing says that it's over.
-    fn follow(&mut self, id: String, next: Result<Episode>) -> bool {
+    fn follow(&mut self, id: String, signal: &Episode::Signal, next: Result<Episode>) -> bool {
         let Err(error) = next.and_then(|next| self.record(next)) else { return true };
         self.observed.insert(id.clone());
-        self.refusals.push(DiagnosisRefusal::unfollowed(id, &error));
+        self.refusals.push(DiagnosisRefusal::unfollowed(id, signal.opened_by(), &error));
         false
     }
 
@@ -188,7 +199,7 @@ where
         let id = self.incident_of(Some(paused), &paused.history().signal, reference)?;
         let mut next = paused.clone();
         let step = next.history_mut().come_back(resumed, self.at, reference).and_then(|()| plan(&mut next));
-        self.follow(id, step.map(|()| next));
+        self.follow(id, &paused.history().signal, step.map(|()| next));
         Ok(())
     }
 
@@ -196,7 +207,7 @@ where
     pub fn amend(&mut self, episode: &Episode, change: impl FnOnce(&mut Episode)) {
         let mut next = episode.clone();
         change(&mut next);
-        self.follow(episode.history().id.clone(), Ok(next));
+        self.follow(episode.history().id.clone(), &episode.history().signal, Ok(next));
     }
 
     fn observed(
@@ -218,6 +229,7 @@ where
             let returned = StatementRecurrence { earlier: Some(earlier.clone()), ..Default::default() };
             history.recurrence = Some(Recurrence::Statement(returned));
         }
+        history.earlier = self.not_followed(signal);
         Episode::from_history(history)
     }
 
@@ -231,7 +243,8 @@ where
                     absence.recovery.filter(|proof| !refused && episode.history().is_ended_by(proof, self.at));
                 // Without its proof, the request may still be there, so the reason that came with it doesn't hold.
                 let issue = absence.issue.filter(|_| recovery.is_some() == had_proof);
-                self.follow(episode.history().id.clone(), Self::absent(episode, recovery, issue));
+                let history = episode.history();
+                self.follow(history.id.clone(), &history.signal, Self::absent(episode, recovery, issue));
             }
         }
     }
@@ -289,7 +302,7 @@ where
                 history.goes_on_in = case.or(history.goes_on_in.take());
                 episode
             });
-            self.follow(id, next);
+            self.follow(id, signal, next);
         }
         let scope = self.scope;
         self.review_absences(|episode| {
@@ -324,6 +337,10 @@ where
         }
         let before = self.prior.get(id).copied();
         if let Some(revision) = DiagnosticRevision::between(before, episode, self.analyzed_at)? {
+            let episode = &revision.episode;
+            if episode.checkpoint_identity().is_some() && !fits_checkpoint(&self.scope.target, self.input, episode) {
+                return Err(culprit_model::locate_error!(invalid_page()));
+            }
             self.revisions.push(revision);
         }
         Ok(())

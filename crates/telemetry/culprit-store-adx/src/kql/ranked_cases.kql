@@ -1,7 +1,7 @@
 let Incidents=CulpritIncidentsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
     | extend ConfiguredRules=$IS_CONFIGURED
-    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ("resolved","no-longer-observed"),ConfiguredRules,RecordedAt,AnalysisId,RangeId,BatchId,RowOrdinal
+    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ("resolved","no-longer-observed","not-followed"),ConfiguredRules,RecordedAt,AnalysisId,RangeId,BatchId,RowOrdinal
     | where StartedAt < window_until
     | order by CaseId asc,Revision asc,$SHOWN_FIRST,RangeId asc
     | extend Analysis=row_number(1,CaseId != prev(CaseId) or Revision != prev(Revision))

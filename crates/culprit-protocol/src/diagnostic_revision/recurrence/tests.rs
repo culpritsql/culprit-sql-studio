@@ -3,7 +3,7 @@ use crate::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     blocking::CaseLink,
-    diagnostic_revision::{EpisodeRevision, TransitionViolation},
+    diagnostic_revision::{EarlierIncident, EpisodeRevision, NotFollowed, TransitionViolation},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use culprit_model::{
@@ -81,6 +81,8 @@ fn open() -> History {
         can_be_named_later: false,
         has_every_text: false,
         goes_on_in: None,
+        not_followed: None,
+        earlier: None,
         investigation_event: None,
     }
 }
@@ -200,6 +202,18 @@ fn it_can_come_back_for_two_days() {
     assert!(!ended.is_over_for_good(&at(4 + HOURS_TO_COME_BACK)));
     assert!(ended.is_over_for_good(&at(5 + HOURS_TO_COME_BACK)));
     assert!(!open().is_over_for_good(&at(500)), "it's open");
+
+    // One that nobody could follow has its place for as long as a new incident can name it.
+    let not_followed = NotFollowed { rule: None, since: at(4) };
+    let ended = History { lifecycle: DiagnosticLifecycle::NotFollowed, not_followed: Some(not_followed), ..open() };
+    assert_eq!(ended.ended_but_kept(), Some(at(4)));
+    assert!(!ended.is_over_for_good(&at(4 + HOURS_TO_NAME_THE_EARLIER)));
+    assert!(ended.is_over_for_good(&at(5 + HOURS_TO_NAME_THE_EARLIER)));
+    let earlier = ended.as_earlier(&at(4 + HOURS_TO_NAME_THE_EARLIER)).unwrap();
+    assert!(ended.is_named_by(&earlier) && !open().is_named_by(&earlier));
+    let since = EarlierIncident { not_followed_since: at(3), ..earlier.clone() };
+    assert!(!ended.is_named_by(&since) && !ended.is_named_by(&EarlierIncident { id: digest("another"), ..earlier }));
+    assert_eq!((ended.as_earlier(&at(5 + HOURS_TO_NAME_THE_EARLIER)), open().as_earlier(&at(1))), (None, None));
 }
 
 #[test]

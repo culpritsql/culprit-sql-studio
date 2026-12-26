@@ -1109,6 +1109,34 @@ async fn exported_and_sparse_revision_rows_must_keep_the_original_controller_clo
     assert!(admitted.is_empty(), "changed analysis time accepted by {admitted:?}");
 }
 
+/// It has no revision there, so the rest would look like everything that the sample found.
+#[tokio::test]
+async fn a_history_names_the_incidents_that_did_not_take_their_step() {
+    use crate::retained_synthesis::incident_history::{
+        explain_revisions, misses_an_incident, retained, say_what_is_missing,
+    };
+    use culprit_protocol::DiagnosisRefusal;
+
+    let capture = revision_capture().await;
+    let original = capture.verified_original().unwrap();
+    let mut source = original.source().clone();
+    let SourceObservation::Diagnostics(header) = &mut source.observation else { panic!("expected a diagnosis") };
+    let (incident, rule) = ("a".repeat(64), Some(String::from("diagnostic.commit.size")));
+    let missing = DiagnosisRefusal::Unfollowed { incident: incident.clone(), opened_by: "LockWait".into(), rule };
+    let without_a_question = DiagnosisRefusal::Incident { incident, rule: None };
+    header.refusals = [without_a_question.clone()].into();
+    assert!(!misses_an_incident(&source) && !misses_an_incident(original.source()));
+    let SourceObservation::Diagnostics(header) = &mut source.observation else { unreachable!() };
+    header.refusals = [missing.clone(), without_a_question].into();
+    assert!(misses_an_incident(&source));
+    let mut report = explain_revisions(retained(&original).unwrap().entries(), true).unwrap();
+    let before = report.limitations.len();
+    say_what_is_missing(&source, &mut report).unwrap();
+    let said = culprit_checks::following::missing_step(&missing).unwrap().render();
+    assert!(said.contains("LockWait") && said.contains("diagnostic.commit.size"), "{said}");
+    assert_eq!(report.limitations[before..], [said]);
+}
+
 #[tokio::test]
 async fn reopened_incidents_require_the_original_history_links_and_source_metadata() {
     use crate::retained_synthesis::incident_history::{explain_revisions, retained};
