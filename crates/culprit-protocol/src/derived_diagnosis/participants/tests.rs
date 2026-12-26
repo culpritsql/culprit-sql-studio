@@ -415,7 +415,7 @@ fn a_session_number_without_its_generation_identifies_nobody() {
 
 #[test]
 fn a_session_number_is_enough_where_one_look_is_all_there_is() {
-    let engine = culprit_model::EngineId::new("made-up").unwrap();
+    let engine = culprit_model::EngineId::from_static("made-up");
     let look = |taken_at: &str| Look::live_view(&engine, taken_at).unwrap();
     let row = |look: &Look, session: &str, place| {
         look.row(NativeRecordIdentity::Operational { source: "sessions".into(), key: session.into() }, place).unwrap()
