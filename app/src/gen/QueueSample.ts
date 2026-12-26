@@ -9,10 +9,15 @@ export type QueueSample = { kind: QueueKind,
  */
 count: Counter, scope: MeasurementScope, 
 /**
- * Members of the shared native queue whose request database is unavailable. Coverage metadata only:
- * these are not this database's measurements and must not be summed across database captures.
+ * Members of the shared native queue whose request database is unavailable. These are not this database's
+ * measurements and must not be summed across database captures. A new connection that waits for a worker is one of
+ * them, because it has no request before it gets one.
  */
-unattributed_count: Counter, longest_wait_ms: Counter | null, 
+unattributed_count: Counter, 
+/**
+ * How long one of them has waited at most.
+ */
+unattributed_longest_wait_ms: Counter | null, longest_wait_ms: Counter | null, 
 /**
  * Native selection threshold, including when an observed count is zero.
  */

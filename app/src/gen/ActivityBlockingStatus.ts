@@ -3,4 +3,4 @@
 /**
  * Unknown blocking evidence cannot clear an incident previously established for the same request.
  */
-export type ActivityBlockingStatus = "known" | "unknown";
+export type ActivityBlockingStatus = "known" | "unknown" | "concluded";

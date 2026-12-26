@@ -21,7 +21,9 @@ import type { FindingStatement } from "./FindingStatement";
 import type { FixActionKind } from "./FixActionKind";
 import type { IndexAdviceRole } from "./IndexAdviceRole";
 import type { NothingToCheck } from "./NothingToCheck";
+import type { Outlook } from "./Outlook";
 import type { PlanBaseline } from "./PlanBaseline";
+import type { SampledHour } from "./SampledHour";
 import type { StatementEvidence } from "./StatementEvidence";
 import type { StatementGrantReference } from "./StatementGrantReference";
 import type { WorkloadDependency } from "./WorkloadDependency";
@@ -62,7 +64,15 @@ deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null,
 /**
  * The whole statement that the finding is about, as its source recorded it.
  */
-recorded_statement?: FindingStatement, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
+recorded_statement?: FindingStatement, 
+/**
+ * The hour that the finding is about, if only samples say how long the statement was active.
+ */
+sampled_hour?: SampledHour, 
+/**
+ * Set only when the finding is an early warning.
+ */
+outlook?: Outlook, plan_change: FindingPlanChange | null, recommended_plan: FindingPlanRecommendation | null, 
 /**
  * Recorded performance variation selects an investigation; it does not establish parameter sensitivity.
  */

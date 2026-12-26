@@ -13,7 +13,8 @@ import type { WaitHead } from "./WaitHead";
  */
 export type DiagnosticSignal = { "kind": "original-observation", condition: DiagnosticOriginalCondition, native_key: NativeRecordIdentity, } | { "kind": "activity", key: ActivityKey, condition: ActivityCondition, policy: ActivityPolicy, } | { "kind": "lock-wait", 
 /**
- * The request that waited longest when the case was opened. Others can carry the case on.
+ * The request that waited longest when the case was opened. Others can carry the case on. If the server only counted
+ * those who wait, it is the session that they wait for.
  */
 key: ActivityKey, 
 /**

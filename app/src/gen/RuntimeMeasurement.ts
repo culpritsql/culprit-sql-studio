@@ -10,6 +10,10 @@ export type RuntimeMeasurement<PageStatistics> = { key: NativeMeasurementKey, ex
  */
 page_server_reads?: PageStatistics, 
 /**
+ * Whether the plan was forced when the source was read. `None` if nobody read it.
+ */
+is_forced?: boolean, 
+/**
  * UTC instants, normalized at the shared export boundary without changing their nanosecond precision.
  */
 first_execution_at: string | null, last_execution_at: string | null, };

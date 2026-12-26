@@ -18,6 +18,12 @@ without_earlier: number,
  */
 totals: Array<StatementCounter>, 
 /**
- * At least this much if a statement may have lost a part of its work, or if nobody knows which part of it is new.
+ * For each of these counters, the most that one statement did. If the server counts it apart for each user, all of
+ * them together. Two counters can be from two statements.
+ */
+highest: Array<StatementCounter>, 
+/**
+ * At least this much if a statement may have lost a part of its work, or if nobody knows which part of it is new. Then
+ * one of them can also have done more than the highest.
  */
 extent: WorkExtent, };

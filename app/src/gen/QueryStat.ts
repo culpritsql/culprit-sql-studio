@@ -34,6 +34,10 @@ statement?: StatementId, requests: RequestEvidence | null,
  */
 resolved_write_target: string | null, id: string, query_hash: string | null, text: string, 
 /**
+ * The server keeps only the beginning of a long statement. What `text` doesn't show can still be in the statement.
+ */
+text_is_cut?: boolean, 
+/**
  * Statement-level recompile recorded from the original text at ingress. Absent stays unknown;
  * redaction never derives this from `text`.
  */
