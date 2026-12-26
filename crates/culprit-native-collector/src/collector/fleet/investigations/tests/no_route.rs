@@ -13,7 +13,7 @@ use culprit_core::telemetry::*;
 use culprit_model::SharedResourceKind;
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_protocol::{CollectionTarget, collector_fleet::DiagnosticAnalysisIssue};
-use std::time::Duration;
+use std::{pin::Pin, time::Duration};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -82,18 +82,27 @@ impl Place {
 
     /// An incident from there whose question can be asked at once.
     async fn incident(self) -> Runtime {
-        let shared = |kind| Box::pin(async move { Runtime::from_fixture(workers::shared_by(kind).await).await });
-        // Together they are too large for the stack of a test.
+        let shared = |kind| boxed(move || async move { Runtime::from_fixture(workers::shared_by(kind).await).await });
         match self {
-            Self::Poll => Box::pin(Runtime::new()).await,
-            Self::Hours => Runtime::from_captured_fixture(Box::pin(query_history::fixture()).await).await,
-            Self::DatabaseRead => Runtime::from_fixture(Box::pin(temporary::fixture(true, true)).await).await,
-            Self::EndedQueries => Box::pin(original_incident()).await.0,
+            Self::Poll => boxed(Runtime::new).await,
+            Self::Hours => {
+                boxed(|| async { Runtime::from_captured_fixture(query_history::fixture().await).await }).await
+            }
+            Self::DatabaseRead => {
+                boxed(|| async { Runtime::from_fixture(temporary::fixture(true, true).await).await }).await
+            }
+            Self::EndedQueries => boxed(|| async { original_incident().await.0 }).await,
             Self::Server => shared(SharedResourceKind::Instance).await,
             Self::Node => shared(SharedResourceKind::Node).await,
             Self::Pool => shared(SharedResourceKind::Pool).await,
         }
     }
+}
+
+/// Without optimization, whoever builds a future keeps its room on the stack while it waits. Here the room is free again
+/// before that. All these futures together are too large for the stack of a test.
+fn boxed<F: Future>(build: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(build())
 }
 
 impl Runtime {
