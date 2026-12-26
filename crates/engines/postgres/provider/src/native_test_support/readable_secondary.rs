@@ -28,6 +28,8 @@ const CONFLICT_JOIN_TIMEOUT: Duration = Duration::from_secs(140);
 const READER_STATEMENT_TIMEOUT: Duration = Duration::from_secs(270);
 const READER_IDLE_TIMEOUT: Duration = Duration::from_secs(275);
 const MAX_ORACLE_READS: u32 = 320;
+const READER: &str = "fixture-readable-secondary";
+const UNRELATED: &str = "fixture-unrelated-locks";
 const UNRELATED_LOCKS: u32 = 4096;
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -170,6 +172,7 @@ impl ReadableSecondaryFixture {
         let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         self.primary.execute("SET statement_timeout='1s';SET lock_timeout='1s'").await.unwrap();
+        self.remove_leftovers().await;
         self.schema_created = true;
         self.primary
             .execute(&format!(
@@ -186,11 +189,8 @@ impl ReadableSecondaryFixture {
         self.initial_conflicts = self.conflicts().await;
         let connector = crate::wire::connector(&self.specification, engine).unwrap();
         let marker = format!("culprit_replication_{}", super::owner());
-        self.unrelated = Some(
-            Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-unrelated-locks", &self.cancellation))
-                .await
-                .unwrap(),
-        );
+        self.unrelated =
+            Some(Box::pin(Actor::open(&connector, DATABASE, &marker, UNRELATED, &self.cancellation)).await.unwrap());
         self.unrelated.as_mut().unwrap().execute(&format!("SELECT pg_catalog.pg_advisory_lock(7315,number) FROM pg_catalog.generate_series(1,{UNRELATED_LOCKS}) number")).await.unwrap();
         let reader = Box::pin(self.open_reader(format!(
             "BEGIN;SELECT count(*) FROM (SELECT pg_catalog.generate_series(1,1000000000000) FROM {}.items
@@ -201,6 +201,19 @@ impl ReadableSecondaryFixture {
         self.reader_identity = reader.identity.clone();
         self.reader = Some(reader);
     }
+    /// A run that was cut off can leave its table, and a reader that still holds it. This server belongs to these tests
+    /// alone, and they run one after the other.
+    async fn remove_leftovers(&mut self) {
+        let readers = format!(
+            "SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity
+             WHERE application_name IN ('{READER}','{UNRELATED}')"
+        );
+        self.standby.execute(&readers).await.unwrap();
+        self.drop_schema().await.unwrap();
+    }
+    async fn drop_schema(&mut self) -> culprit_model::Result<()> {
+        self.primary.execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", quote_ident(&self.schema))).await
+    }
     /// It holds its lock on the table until its transaction ends.
     async fn open_reader(&self, work: String) -> Actor {
         let roster = crate::DRIVER.roster();
@@ -208,9 +221,7 @@ impl ReadableSecondaryFixture {
         let connector = crate::wire::connector(&self.specification, engine).unwrap();
         let marker = format!("culprit_replication_{}", super::owner());
         let mut reader =
-            Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-readable-secondary", &self.cancellation))
-                .await
-                .unwrap();
+            Box::pin(Actor::open(&connector, DATABASE, &marker, READER, &self.cancellation)).await.unwrap();
         reader
             .execute(&format!(
                 "SET statement_timeout='{}s';SET idle_in_transaction_session_timeout='{}s'",
@@ -418,17 +429,15 @@ impl ReadableSecondaryFixture {
     async fn cleanup(&mut self) -> bool {
         let mut settled = true;
         for reader in self.reader.iter_mut().chain(&mut self.sleepers) {
-            settled &= reader.retire().await;
+            // A test that failed leaves its reader at work. Once the server has stopped it, the table is free.
+            let is_stopped = !reader.is_at_work() || reader.cancel_and_rollback().await.is_ok();
+            settled &= reader.retire().await && is_stopped;
         }
         if let Some(actor) = &mut self.unrelated {
             settled &= actor.retire().await;
         }
         if settled && self.schema_created && !self.cancellation.is_cancelled() {
-            settled &= self
-                .primary
-                .execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", quote_ident(&self.schema)))
-                .await
-                .is_ok();
+            settled &= self.drop_schema().await.is_ok();
         }
         settled &= self.primary.retire().await;
         settled &= self.standby.retire().await;
