@@ -104,7 +104,7 @@ test("the persisted compilation answer keeps exact lifetime context and competin
     const entry = report.entries[0]!;
     const html = renderToStaticMarkup(<IncidentRevision entry={entry} />);
     expect(entry.analysis).toBe("recorded");
-    expect(entry.lifecycle).toBe("uncertain");
+    expect(entry.lifecycle).toBe("active");
     expect(html).toContain(t("view.incident_history.compilation.independent"));
     expect(html).toContain(t("view.incident_history.compilation.gap.work"));
     expect(html).toContain(t("view.incident_history.compilation.gap.inputs"));

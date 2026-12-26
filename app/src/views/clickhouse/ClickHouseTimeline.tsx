@@ -7,6 +7,7 @@ import type { ClickHouseDiskSpace } from "../../gen/ClickHouseDiskSpace";
 import { bytes, count, duration, percent, when } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { type Bucket, TimeChart, VH, rangeLabel } from "../../components/TimeChart";
+import { DISK_SPACE_OBSERVATION } from "./observation-sources";
 
 function pressureSummary(point: Extract<ClickHouseObservation, { kind: "node-pressure" }>["observation"]) {
   const { node, metric, values } = point;
@@ -56,7 +57,7 @@ function nodeHistory(rows: ClickHouseObservation[]) {
       continue;
     }
     if (row.kind === "node-pressure") node = row.observation.node;
-    if (row.kind === "disk-space") {
+    if (row.kind === DISK_SPACE_OBSERVATION) {
       disks.push(row.observation);
       node = row.observation.node;
     }
