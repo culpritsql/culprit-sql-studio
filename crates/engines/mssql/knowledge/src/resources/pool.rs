@@ -30,6 +30,16 @@ pub fn requires_pool_wait_authority(owner: &EngineId, scope: MeasurementScope) -
     owner == &crate::ID && scope == MeasurementScope::Pool
 }
 
+/// Whose counters a read of a pool has. They live in the process that serves the pool and go with it. If the server
+/// doesn't show when that process started, nobody can tell whether two reads reached the same one, and the read has only
+/// the pool's name.
+pub fn partition_of(pool: &SharedResourceIdentity, start: Option<&str>) -> SourcePartition {
+    match start {
+        Some(start) => SourcePartition::InstanceLocal { member: Some(pool.clone()), epoch: Some(start.to_owned()) },
+        None => SourcePartition::Target,
+    }
+}
+
 /// These native points bracket one current read; engine startup/reset and historical row ownership stay unknown.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -178,6 +188,10 @@ impl MssqlPoolCurrentAuthority {
         [scope, message!("view.pool_waits.original")]
     }
 
+    pub fn partition(&self) -> SourcePartition {
+        partition_of(&self.before.pool, self.native.as_ref().and_then(|native| native.before.start()))
+    }
+
     pub fn matches_original(
         &self,
         target: &CollectionTarget,
@@ -187,7 +201,7 @@ impl MssqlPoolCurrentAuthority {
     ) -> bool {
         let expected = if self.native.is_some() { MSSQL_POOL_OPERATIONAL_SOURCE } else { MSSQL_POOL_CURRENT_SOURCE };
         source == expected
-            && *partition == SourcePartition::Target
+            && *partition == self.partition()
             && *continuity == SourceContinuity::Unverified
             && matches!(target, CollectionTarget::Shared(pool) if pool == &self.before.pool)
     }
@@ -240,7 +254,7 @@ impl MssqlPoolCurrentAuthority {
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
             && context.is_valid()
-            && context.partition == SourcePartition::Target
+            && context.partition == self.partition()
             && context.target == CollectionTarget::Shared(self.before.pool.clone())
             && context.database_writable == Some(self.before.database_writable)
             && ObservationBounds::new(&self.before.observed_at, &context.observed_from).is_some()
@@ -255,33 +269,39 @@ pub mod fixture;
 mod tests {
     use super::*;
 
-    /// Two looks at the same member of a pool, one second apart.
+    const FROM: &str = "2026-01-01T00:00:00Z";
+    const UNTIL: &str = "2026-01-01T00:00:01Z";
+
     fn authority() -> MssqlPoolCurrentAuthority {
-        let point = |at: &str| MssqlPoolCurrentPoint {
-            pool: SharedResourceIdentity {
-                engine: crate::ID,
-                kind: SharedResourceKind::Pool,
-                namespace: NativeIdentity::new("server").qualified("kind", "azure-sql-logical-server"),
-                native: NativeIdentity::new("pool"),
-            },
-            member: NativeIdentity::new("server")
-                .qualified("logical_database_guid", "11111111-1111-1111-1111-111111111111")
-                .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
-            database_id: 5,
-            database_name: "shop".into(),
-            engine_edition: 5,
-            native_tier: Some("General Purpose".into()),
-            server_performance_state: Some(true),
-            database_writable: true,
-            observed_at: at.into(),
+        fixture::authority(FROM, UNTIL)
+    }
+
+    #[test]
+    fn the_counters_of_a_pool_belong_to_the_process_that_was_read() {
+        let read = fixture::of_process(FROM, UNTIL, Some("start"));
+        let own = CollectionTarget::Shared(read.before.pool.clone());
+        let accepts = |partition: &SourcePartition| {
+            let context = NativeReadContext {
+                target: own.clone(),
+                partition: partition.clone(),
+                observed_from: FROM.into(),
+                observed_until: UNTIL.into(),
+                database_writable: Some(true),
+            };
+            let continuity = SourceContinuity::Unverified;
+            let of_capture = read.matches_original(&own, MSSQL_POOL_OPERATIONAL_SOURCE, partition, &continuity);
+            assert_eq!(of_capture, read.matches_context(&context), "{partition:?}");
+            of_capture
         };
-        let authority = MssqlPoolCurrentAuthority {
-            before: point("2026-01-01T00:00:00Z"),
-            after: point("2026-01-01T00:00:01Z"),
-            native: None,
-        };
-        assert!(authority.is_valid());
-        authority
+        let start = read.native.as_ref().unwrap().before.start();
+        assert_eq!(read.partition().epoch_for_member(&read.before.pool), start);
+        assert!(accepts(&read.partition()));
+        let restarted = fixture::of_process(FROM, UNTIL, Some("another start")).partition();
+        for other in [SourcePartition::Target, restarted] {
+            assert!(!accepts(&other), "{other:?}");
+        }
+        let hidden = fixture::of_process(FROM, UNTIL, None);
+        assert_eq!(hidden.partition(), SourcePartition::Target, "nobody knows whose process it was");
     }
 
     #[test]

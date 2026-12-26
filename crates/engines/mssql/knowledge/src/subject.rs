@@ -44,9 +44,8 @@ impl Identity {
                 epoch: Some(context.capture_epoch()?),
             },
             Self::PoolServed(pool) => pool.partition(),
-            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
-                SourcePartition::Target
-            }
+            Self::PoolNative(context) => context.partition(),
+            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) => SourcePartition::Target,
         })
     }
     pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {

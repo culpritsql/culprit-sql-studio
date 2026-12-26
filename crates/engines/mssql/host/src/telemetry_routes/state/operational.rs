@@ -13,9 +13,7 @@ use culprit_model::{
 };
 use culprit_mssql::resources::space::StoragePopulation;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{
-    CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
-};
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 
 fn operational_request() -> CollectionRequest {
     CollectionRequest {
@@ -393,7 +391,7 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     assert!(authority.native.as_ref().unwrap().before.observed().is_some());
     let CollectionSubject::Shared { resource } = subject else { panic!() };
     assert_eq!(original.target, CollectionTarget::Shared(resource));
-    assert_eq!(original.partition, SourcePartition::Target);
+    assert_eq!(original.partition, authority.partition());
     assert_eq!(original.continuity, SourceContinuity::Unverified);
     for row in &rows {
         export_roundtrip(&original, "pool-native-scripted", row.clone());

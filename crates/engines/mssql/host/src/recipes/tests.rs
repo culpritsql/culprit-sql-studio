@@ -70,7 +70,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.backup-history", 3),
             ("mssql.operational", 14),
             ("mssql.shared-operational", 13),
-            ("mssql.pool-operational", 2),
+            ("mssql.pool-operational", 3),
             ("mssql.memory-failures", 4),
             ("mssql.native-failures", 2),
             ("mssql.plan-cache-summary", 2),

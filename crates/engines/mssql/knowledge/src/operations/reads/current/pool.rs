@@ -4,7 +4,7 @@ use crate::database_identity::profile;
 use crate::resources::pool::{MssqlPoolNativeLimitation, MssqlPoolNativeScope};
 use crate::resources::reads::history::pool::native::Context;
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::CollectionTarget;
 
 const FAMILIES: [point::Family; 5] = [
     point::Family::MemoryClerks,
@@ -71,7 +71,7 @@ pub(super) async fn read(
     Ok(OperationalFrame {
         context: NativeReadContext {
             target: CollectionTarget::Shared(before.current.point.pool.clone()),
-            partition: SourcePartition::Target,
+            partition: before.partition(),
             observed_from: before.current.point.observed_at.clone(),
             observed_until: after.current.point.observed_at.clone(),
             database_writable: None,

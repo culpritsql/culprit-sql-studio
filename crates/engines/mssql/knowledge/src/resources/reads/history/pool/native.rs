@@ -5,14 +5,14 @@ use super::CurrentContext;
 use crate::local_source::process;
 use crate::resources::pool::{
     MAX_MSSQL_POOL_MEMBERS, MssqlPoolCurrentAuthority, MssqlPoolNativeAuthority, MssqlPoolNativeLimitation,
-    MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification, operational_qualification,
+    MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification, operational_qualification, partition_of,
 };
 use crate::row::{invalid_data, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{NativeIdentity, Result};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, SourcePartition};
 
 pub const MEMBERS: &str = r#"SELECT /* culprit */ TOP (@P1) g.database_id,g.database_name,g.server_name,
  CONVERT(varchar(36),g.logical_database_guid) AS logical_database_guid,
@@ -95,6 +95,9 @@ impl Context {
     pub async fn recheck(&self, reader: &mut impl SqlServerSession) -> Result<Self> {
         let current = self.current.recheck_native(reader).await?;
         Self::with_current(reader, current).await
+    }
+    pub fn partition(&self) -> SourcePartition {
+        partition_of(&self.current.point.pool, self.scope.start())
     }
     pub fn confirms(&self, after: &Self, last_at: &str) -> bool {
         self.current.confirms_native(&after.current, last_at)

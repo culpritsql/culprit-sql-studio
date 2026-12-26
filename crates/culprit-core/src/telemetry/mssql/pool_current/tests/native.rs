@@ -31,6 +31,7 @@ fn native_source() -> CollectionDescription {
         }],
     };
     authority.native = Some(Box::new(MssqlPoolNativeAuthority { after: before.key().unwrap(), before }));
+    original.partition = authority.partition();
     snapshot.dataset = SnapshotDataset::Operational;
     snapshot.records = 0;
     snapshot.sources = MSSQL_POOL_OPERATIONAL_SOURCES

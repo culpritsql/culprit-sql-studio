@@ -884,7 +884,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.pool-operational",
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Operational),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],

@@ -3,6 +3,7 @@
 //! that an incident could be tied to.
 use super::*;
 use crate::local_source::process;
+use crate::resources::pool::partition_of;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -45,12 +46,7 @@ impl ServedPool {
     }
 
     pub fn partition(&self) -> SourcePartition {
-        match &self.process {
-            Some(start) => {
-                SourcePartition::InstanceLocal { member: Some(self.pool.identity.clone()), epoch: Some(start.clone()) }
-            }
-            None => SourcePartition::Target,
-        }
+        partition_of(&self.pool.identity, self.process.as_deref())
     }
 }
 

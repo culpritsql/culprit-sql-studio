@@ -52,7 +52,7 @@ pub fn explain_source_samples(
     report.native_source = Some(coverage.clone());
     report.native_rows = Some(coverage.records);
     report.read_complete = Some(read_complete);
-    report.source_reason = coverage.error_code.map(|_| message!("view.schedulers.source_error").into());
+    report.source_reason = coverage.failure_message(|_| message!("view.schedulers.source_error")).map(Into::into);
     if !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Empty | SourceState::Partial) {
         report.source_state = SourceState::Partial;
         report.limitations.push(t!("view.schedulers.limit.read"));
@@ -60,8 +60,8 @@ pub fn explain_source_samples(
     if !context.has_qualified_local_owner() {
         report.limitations.push(t!("view.schedulers.limit.owner"));
     }
-    if pool.is_some() {
-        report.limitations.push(t!("view.pool_operational.limit.scope"));
+    if let Some(native) = pool.and_then(|authority| authority.native.as_deref()) {
+        report.limitations.extend(native.before.limitations().iter().map(Message::render));
     }
     qualify(&mut report);
     Ok(report)
@@ -452,6 +452,27 @@ mod tests {
         assert!(report.entries.is_empty());
         assert_eq!(report.native_source.as_ref().unwrap().error_code, Some(ErrorCode::PermissionDenied));
         assert!(report.source_reason.is_some());
+    }
+
+    #[test]
+    fn a_pool_whose_schedulers_nobody_may_see_names_the_right_and_counts_nobody() {
+        let (from, until) = ("2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z");
+        let hidden = crate::resources::pool::fixture::of_process(from, until, None);
+        let context = NativeReadContext {
+            target: CollectionTarget::Shared(hidden.before.pool.clone()),
+            partition: hidden.partition(),
+            observed_from: from.into(),
+            observed_until: until.into(),
+            database_writable: Some(true),
+        };
+        let failure = culprit_model::SourceFailure::missing(crate::rights::POOL_STATE);
+        let coverage =
+            StateSourceCoverage::unavailable(crate::read_sources::resources::SCHEDULERS.id.into(), failure, None);
+        let report = explain_source_samples(context, &coverage, &[], true, Some(&hidden)).unwrap();
+        assert_eq!((report.source_state, report.entries.len()), (SourceState::Unavailable, 0));
+        assert_eq!(report.summary, t!("view.schedulers.summary.unavailable"), "that isn't an empty queue");
+        assert!(report.source_reason.unwrap().contains("##MS_ServerStateReader##"));
+        assert!(report.limitations.contains(&t!("view.pool_operational.limit.visibility")));
     }
 
     #[test]
