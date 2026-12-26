@@ -56,7 +56,7 @@ pub(crate) mod queries;
 pub(crate) mod signals;
 pub mod tuning;
 #[cfg(test)]
-mod unknown_values;
+mod unknown_values_tests;
 
 use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
 use culprit_mysql_knowledge::MysqlCheck as Mysql;
