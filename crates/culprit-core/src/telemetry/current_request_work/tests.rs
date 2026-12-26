@@ -1,6 +1,6 @@
 use super::{
     ActivityKey, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult, NativeIdentity,
-    StateSourceCoverage, bind_mysql_request_work,
+    StateSourceCoverage,
 };
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
@@ -157,8 +157,16 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![bind_mysql_request_work(mysql_point(), "mysql-current-request-work").unwrap()],
+        observations: vec![mysql_sample(mysql_point(), "mysql-current-request-work".into()).unwrap()],
     }
+}
+
+fn mysql_sample(
+    point: MysqlCurrentRequestWorkObservation,
+    source: culprit_protocol::ObservedSourceId,
+) -> culprit_model::Result<crate::Observation> {
+    let fact = crate::facts::MysqlFact::CurrentRequestWork(Box::new(point.clone()));
+    Ok(crate::Observation::engine_sample(source, point.key()?, fact.into()))
 }
 
 fn source(input: &CurrentRequestWorkSnapshot) -> CollectionDescription {
@@ -435,7 +443,7 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     let exported = ExportedRecord::new_in(
         &source(&input),
         &CaptureIdentity { observation_id: "current-work".into(), revision: None },
-        TelemetryRecord::Operational(bind_mysql_request_work(point.clone(), input.source.clone()).unwrap()),
+        TelemetryRecord::Operational(mysql_sample(point.clone(), input.source.as_str().into()).unwrap()),
         crate::test_support::engine(&roster, &source(&input).target.engine()),
     )
     .unwrap();
@@ -483,9 +491,7 @@ fn the_current_work_receipt_and_wire_rows_keep_the_original_request_and_populati
         outcome: original.result.outcome(),
         observations: vec![mysql_point()],
     };
-    let bind = |read| {
-        crate::adapter_capture::current_work_snapshot(read, original.result.focus.clone(), bind_mysql_request_work)
-    };
+    let bind = |read| crate::adapter_capture::current_work_snapshot(read, original.result.focus.clone(), mysql_sample);
     let snapshot = bind(read.clone()).unwrap();
     assert_eq!(snapshot, original);
     let frame = crate::adapter_capture::current_work_frame(snapshot);

@@ -95,8 +95,8 @@ pub(crate) use mssql::{
 };
 pub use mysql::MetadataLockContextReceipt;
 pub use mysql::{
-    MetadataLockContextDescription, bind_mariadb_thread_group, galera_context, galera_point_fits_source,
-    group_point_fits_source, group_replication_context,
+    MetadataLockContextDescription, galera_context, galera_point_fits_source, group_point_fits_source,
+    group_replication_context,
 };
 #[cfg(test)]
 mod native_failures;
@@ -185,8 +185,7 @@ pub use culprit_protocol::diagnostic_revision::DiagnosticInvestigationOutcome;
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 pub use current_request_work::{
-    CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_mysql_request_work, bind_postgres_copy,
-    mssql_request_work_observation,
+    CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_postgres_copy, mssql_request_work_observation,
 };
 pub(crate) fn plan_for_profile(raw: &str, profile: &culprit_model::Profile) -> culprit_model::plan::DefinitionPayload {
     culprit_plans::redact::plan_for_profile(raw, profile.plan, profile.grammar())

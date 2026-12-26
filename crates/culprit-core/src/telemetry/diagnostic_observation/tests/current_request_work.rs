@@ -186,7 +186,11 @@ fn result(
     let rows = if count == 0 {
         vec![]
     } else {
-        let row = crate::telemetry::bind_mysql_request_work(point, source.source.clone()).unwrap();
+        let row = crate::Observation::engine_sample(
+            source.source.as_str(),
+            point.key().unwrap(),
+            crate::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+        );
         let exported = ExportedRecord::new_in(
             &source,
             &input.capture,

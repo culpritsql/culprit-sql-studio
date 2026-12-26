@@ -2,7 +2,7 @@
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection,
     CurrentRequestWorkProfile, ExportedRecord, FocusedRequestResult, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, bind_mysql_request_work,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture};
 use culprit_clickhouse_knowledge::evidence::{
@@ -145,7 +145,11 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 stage,
             }),
         };
-        vec![TelemetryRecord::Operational(bind_mysql_request_work(point, SOURCE).unwrap())]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+            SOURCE,
+            point.key().unwrap(),
+            culprit_core::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+        ))]
     } else {
         vec![]
     };

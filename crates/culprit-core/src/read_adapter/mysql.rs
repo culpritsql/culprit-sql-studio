@@ -8,7 +8,7 @@ use crate::{
     telemetry::{
         ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, ObjectDefinitionFact,
         ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-        bind_event_acquisition, bind_mariadb_thread_group,
+        bind_event_acquisition,
     },
 };
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
@@ -20,6 +20,7 @@ use culprit_mysql_knowledge::{
     reads::capture::recipes::DECLARED,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::DiscoveredInstance,
+    thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
 };
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
@@ -249,13 +250,17 @@ pub fn bind_mysql_current_request(
     read: MysqlCurrentRequestRead,
     focus: Option<Box<ActivityRequestFocus>>,
 ) -> Result<crate::telemetry::CurrentRequestWorkSnapshot> {
-    use crate::telemetry::bind_mysql_request_work;
-
     let origin = focus.as_deref().map(ActivityRequestFocus::request_origin);
     if !valid_current_request_read(&read, origin) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    crate::adapter_capture::current_work_snapshot(read, focus, bind_mysql_request_work)
+    crate::adapter_capture::current_work_snapshot(read, focus, |point, source| {
+        Ok(Observation::engine_sample(source, point.key()?, MysqlFact::CurrentRequestWork(Box::new(point)).into()))
+    })
+}
+
+fn bind_thread_group(point: MariadbThreadGroup) -> Result<TelemetryRecord> {
+    Observation::from_counters(MARIADB_THREAD_POOL_GROUPS, point.counters()?).map(TelemetryRecord::Operational)
 }
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -318,7 +323,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
         FrozenCapture::ThreadPool { owner, groups, coverage } => {
             let header = InstanceHeader::thread_pool(&request.subject, owner, &groups, coverage)?;
             let description = instance_description(header, None);
-            let records = groups.into_iter().map(bind_mariadb_thread_group).collect::<Result<_>>()?;
+            let records = groups.into_iter().map(bind_thread_group).collect::<Result<_>>()?;
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::ScheduledEvents(acquisition) => {

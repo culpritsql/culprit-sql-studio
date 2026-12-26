@@ -8,10 +8,8 @@ use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::Native
 use culprit_protocol::NativeReadContext;
 
 mod mssql;
-mod mysql;
 mod native;
 pub use mssql::mssql_request_work_observation;
-pub use mysql::bind_mysql_request_work;
 mod postgres;
 pub use native::CurrentRequestWorkProfile;
 pub use postgres::bind_postgres_copy;

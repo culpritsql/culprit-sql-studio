@@ -63,9 +63,17 @@ impl Host {
     }
 }
 
+/// The reads that MySQL's default schedule repeats.
 fn catalog() -> Vec<RecipeDescriptor> {
     let component = ComponentVersion::package("culprit-mysql", "1.0.0", None);
-    culprit_core::read_adapter::mysql_read_catalog(component, |read| Ok(digest(read.id.as_bytes())))
+    let baseline = culprit_mysql_knowledge::reads::capture::recipes::DECLARED.iter();
+    baseline
+        .filter(|read| read.is_profiled_baseline())
+        .map(|read| {
+            let selector = RecipeSelector::Collection(read.kind.collection());
+            read.descriptor(|_| selector, &component, |read| Ok(digest(read.id.as_bytes())))
+        })
+        .collect()
 }
 
 #[async_trait::async_trait]
@@ -141,7 +149,7 @@ impl EnrollableSource for Declared {
         &self.recipes
     }
     fn supports_profile(&self, selector: &RecipeSelector) -> bool {
-        culprit_core::read_adapter::mysql_profile_selectors().contains(selector)
+        self.recipes.iter().any(|recipe| recipe.selector == *selector)
     }
     fn verify_builtin_safety(&self, _: &BuiltinRecipeSafety) -> Result<bool> {
         Ok(true)
