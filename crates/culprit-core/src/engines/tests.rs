@@ -26,6 +26,7 @@ fn recorded_capability_labels_match_english_defaults() {
         (Capability::EstimatedPlans, "Estimated plans (SHOWPLAN)"),
         (Capability::SlowLog, "Slow query log table"),
         (Capability::QueryLog, "Application query log"),
+        (Capability::TerminalQueryLog, "ClickHouse query log"),
     ] {
         assert_eq!(super::recorded_capability_label(capability), label);
     }

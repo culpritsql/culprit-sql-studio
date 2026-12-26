@@ -71,16 +71,14 @@ pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::
     &registry::builtin().policies
 }
 
-/// The label of a recorded capability. Branded capabilities identify their own contribution.
+/// The label of a recorded capability. An engine that has a name of its own for it says so in its profile. Every engine
+/// has one for its estimated plans, so there the first engine says it.
 pub fn recorded_capability_label(capability: culprit_model::Capability) -> String {
-    use culprit_model::Capability;
-    let profile = match capability {
-        Capability::IntervalHistory | Capability::EstimatedPlans => Some(&culprit_mssql_portable::PROFILE),
-        Capability::StatementStats => Some(&culprit_postgres_portable::PROFILE),
-        Capability::PerformanceSchema => Some(&culprit_mysql_portable::PROFILE),
-        _ => None,
+    let labels = |profile: &&culprit_model::Profile| {
+        capability == culprit_model::Capability::EstimatedPlans
+            || profile.capabilities.capability_labels.iter().any(|(labelled, _)| *labelled == capability)
     };
-    capability.label_for_profile(profile)
+    capability.label_for_profile(culprit_portable_roster::builtin_profiles().iter().copied().find(labels))
 }
 
 pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
