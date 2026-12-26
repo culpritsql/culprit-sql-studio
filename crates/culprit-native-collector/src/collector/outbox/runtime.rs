@@ -2,7 +2,7 @@
 
 use super::{
     Files, OutboxQuarantines, Reservation, SelectedInput, UnsettledCapture, extensions, problem,
-    records::connection_control as record, repository::JournalRead, room::Room,
+    records::connection_control as record, room::Room,
 };
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
@@ -307,7 +307,7 @@ impl Outbox {
                     if limits.max_captures < now.max_captures || limits.max_bytes < now.max_bytes {
                         // If the queue holds more, the archive can make the room before the next try.
                         files.journal.with_tx(super::records::diagnostics::release_open_incidents)?;
-                        let finishable = |conn: &JournalRead<'_>| {
+                        let finishable = |conn: &super::repository::JournalRead<'_>| {
                             QueueRoom::require_finishable(conn, &limits, DIAGNOSTIC_CONTROLLER_VERSION)
                         };
                         files.journal.with_conn(finishable)?;
