@@ -12,6 +12,12 @@ pub struct CatalogPolicy {
     pub numbers: Option<for<'a> fn(SavedObject<'a>) -> SavedNumbers<'a>>,
 }
 
+impl CatalogPolicy {
+    /// For an engine that saves no catalog, and for one that Culprit has no code for.
+    pub const NOTHING_SAVED: Self =
+        Self { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None };
+}
+
 /// What a saved row says about the object it describes.
 #[derive(Clone, Copy)]
 pub struct SavedObject<'a> {

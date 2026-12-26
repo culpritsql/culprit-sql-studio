@@ -171,26 +171,30 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
     }
 }
 
-struct Reading<'h, Own: SavedCatalog + SavedScans<CollectionDescription, Observation>> {
+type Catalog<Own> = <Own as SavedScans<CollectionDescription, Observation>>::Catalog;
+type Table<Own> = <Catalog<Own> as SavedCatalog<Own>>::Table;
+type Index<Own> = <Catalog<Own> as SavedCatalog<Own>>::Index;
+
+struct Reading<'h, Own: SavedScans<CollectionDescription, Observation>> {
     host: &'h Host<Own>,
-    left: Own::Reading,
+    left: <Catalog<Own> as SavedCatalog<Own>>::Reading,
 }
 
 impl<Own> ReadsCatalogs for Reading<'_, Own>
 where
-    Own: SavedCatalog + SavedScans<CollectionDescription, Observation>,
-    TableStat: From<Own::Table>,
-    IndexStat: From<Own::Index>,
-    for<'a> CatalogObjectRef: From<&'a Own::Table> + From<&'a Own::Index>,
+    Own: SavedScans<CollectionDescription, Observation>,
+    TableStat: From<Table<Own>>,
+    IndexStat: From<Index<Own>>,
+    for<'a> CatalogObjectRef: From<&'a Table<Own>> + From<&'a Index<Own>>,
 {
     fn read(&mut self, context: &mut CatalogContext, input: u16, original: &NativeProjection<'_>) -> Result<()> {
         check_read(original.source())?;
         let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        let Some(mut projected) = Own::project(&mut self.left, &self.host.selected(original)?)? else {
+        let Some(mut projected) = Catalog::<Own>::project(&mut self.left, &self.host.selected(original)?)? else {
             context.coverage.issue(Issue::PartialCatalog);
             return Ok(());
         };
-        match Own::SOURCES {
+        match Catalog::<Own>::SOURCES {
             CatalogSources::AsRead => {
                 let complete = context.provenance.append(input, projected, &mut context.rows)?;
                 context.coverage.record_native(native, input, complete)?;
@@ -205,7 +209,7 @@ where
     }
 
     fn finish(self, context: &mut CatalogContext) {
-        let options = Own::finish(self.left, &mut context.coverage, context.rows.constraints.is_empty());
+        let options = Catalog::<Own>::finish(self.left, &mut context.coverage, context.rows.constraints.is_empty());
         for option in options {
             let table = option.and_then(|(at, option)| Some((context.rows.tables.get_mut(at)?, option)));
             if let Some((table, option)) = table {
@@ -219,13 +223,13 @@ where
 
 impl<Own> CatalogRules for Host<Own>
 where
-    Own: SavedCatalog + SavedScans<CollectionDescription, Observation>,
-    TableStat: From<Own::Table>,
-    IndexStat: From<Own::Index>,
-    for<'a> CatalogObjectRef: From<&'a Own::Table> + From<&'a Own::Index>,
+    Own: SavedScans<CollectionDescription, Observation>,
+    TableStat: From<Table<Own>>,
+    IndexStat: From<Index<Own>>,
+    for<'a> CatalogObjectRef: From<&'a Table<Own>> + From<&'a Index<Own>>,
 {
     fn catalog_policy(&self) -> CatalogPolicy {
-        Own::POLICY
+        Catalog::<Own>::POLICY
     }
 
     fn read_catalogs(
@@ -234,7 +238,7 @@ where
         owner: &EngineId,
     ) -> Result<CatalogContext> {
         selection.require_complete_partitions(|original| {
-            self.selected(original).is_ok_and(|partitions| Own::has_every_partition(&partitions))
+            self.selected(original).is_ok_and(|partitions| Catalog::<Own>::has_every_partition(&partitions))
         });
         let catalogs = selection
             .originals()
@@ -242,10 +246,10 @@ where
             .filter(|(_, original)| original.source().observation.snapshot_dataset() != Some(SnapshotDataset::Settings))
             .map(|&(_, original)| self.selected(original))
             .collect::<Result<Vec<_>>>()?;
-        if !Own::saw_the_same_tables(&catalogs) {
+        if !Catalog::<Own>::saw_the_same_tables(&catalogs) {
             selection.withhold_changed_relations();
         }
-        CatalogContext::of(selection, owner, Reading { host: self, left: Own::Reading::default() })
+        CatalogContext::of(selection, owner, Reading { host: self, left: Default::default() })
     }
 
     fn catalog_section(
@@ -254,7 +258,7 @@ where
         records: &[&TelemetryRecord],
         complete: bool,
     ) -> Result<Option<GenericSection>> {
-        Own::section(&self.catalog_read(source, records.iter().copied(), complete)?)
+        Catalog::<Own>::section(&self.catalog_read(source, records.iter().copied(), complete)?)
     }
 }
 
@@ -272,7 +276,7 @@ impl ReadsCatalogs for Unread {
 
 impl CatalogRules for SharedCaptures {
     fn catalog_policy(&self) -> CatalogPolicy {
-        CatalogPolicy { requires_local_owner_without_incarnation: false, shares_cluster_catalog: false, numbers: None }
+        CatalogPolicy::NOTHING_SAVED
     }
 
     fn read_catalogs(

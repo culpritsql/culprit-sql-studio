@@ -6,6 +6,7 @@ use culprit_model::{
 use culprit_protocol::{
     DatasetFields::{self, *},
     own_rows::{Lends, RowSource, StoredRow},
+    saved_catalog::NoSavedCatalog,
     saved_scan::{
         CaptureSubject, ObservedFact, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture, SavedIndexReads,
         SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, StatementRow, rows_by_source,
@@ -65,6 +66,7 @@ where
     Row: StoredRow + Lends<Self> + 'static,
 {
     type Recorded = ClickhouseParts;
+    type Catalog = NoSavedCatalog;
 
     fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {
         match source {

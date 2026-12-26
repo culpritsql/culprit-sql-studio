@@ -35,6 +35,7 @@ where
     Row: TerminationSample + SavedRow + 'static,
 {
     type Recorded = Infallible;
+    type Catalog = Self;
 
     fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {
         match source {

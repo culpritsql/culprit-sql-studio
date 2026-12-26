@@ -2,7 +2,7 @@
 
 use crate::facts::SeventhFact;
 use culprit_model::Result;
-use culprit_protocol::own_rows::{FactOwner, MemberReads, OwnRows, RowFits, RowView, RowsOf};
+use culprit_protocol::own_rows::{CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowView, RowsOf};
 use std::convert::Infallible;
 
 impl FactOwner for SeventhFact {
@@ -12,11 +12,24 @@ impl FactOwner for SeventhFact {
 }
 
 impl<Source, Row> OwnRows<Source, Row> for SeventhFact {
+    fn reserves(source: &str) -> bool {
+        source == crate::CACHE_FILE
+    }
+
+    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
+        Ok(())
+    }
+
     fn scope_holds(&self, _: &Source, _: RowView<'_, Self, Row>) -> Result<bool> {
         Ok(false)
     }
 
     fn row_fits(_: &Source, _: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
         Ok(row.judge_own(|_| false))
+    }
+
+    /// The host's own rules for a setting or a definition are enough.
+    fn entry_fits(_: &Source, _: CatalogEntry<'_>) -> Result<RowFits> {
+        Ok(RowFits::NoRule)
     }
 }

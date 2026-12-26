@@ -24,6 +24,7 @@ const WAL: RowUse = RowUse::Judged(&[SqliteCheck::SqliteWal.name()]);
 
 impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for SqliteFact {
     type Recorded = Infallible;
+    type Catalog = Self;
 
     fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {
         match source {

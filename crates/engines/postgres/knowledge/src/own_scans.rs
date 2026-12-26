@@ -120,6 +120,7 @@ where
     Row: SavedRow + RetentionRow + 'static,
 {
     type Recorded = PostgresParts;
+    type Catalog = Self;
 
     fn use_in_scan(source: SavedSource<PostgresDataset>) -> ScanAnswer<Self, Source, Row> {
         match source {

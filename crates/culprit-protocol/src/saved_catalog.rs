@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_model::{
     GenericSection, Result,
-    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    catalog::{IndexStat, NativeCatalogCounters, NativeCatalogDefinition, TableStat},
     coverage::StateSourceCoverage,
     native_counters::NativeCounterSet,
 };
@@ -84,8 +84,9 @@ pub type TableOption = Option<(usize, String)>;
 
 pub type ProjectedCatalogOf<Own> = ProjectedCatalog<<Own as SavedCatalog>::Table, <Own as SavedCatalog>::Index>;
 
-/// Every engine answers all of it. There is no default, because a catalog that nobody can read must say so.
-pub trait SavedCatalog: FactOwner {
+/// What the captures of `Own` say about its catalog. An engine that saves its catalog answers all of it for its own facts.
+/// One that doesn't says so with [`NoSavedCatalog`].
+pub trait SavedCatalog<Own: FactOwner = Self> {
     const POLICY: CatalogPolicy;
     const SOURCES: CatalogSources;
     type Table;
@@ -94,11 +95,14 @@ pub trait SavedCatalog: FactOwner {
     type Reading: Default;
 
     /// Whether a capture of the partitions has every partition of its tables.
-    fn has_every_partition(partitions: &CatalogRead<'_, Self>) -> bool;
+    fn has_every_partition(partitions: &CatalogRead<'_, Own>) -> bool;
     /// Whether these captures saw the same tables. If not, somebody changed one in between.
-    fn saw_the_same_tables(reads: &[CatalogRead<'_, Self>]) -> bool;
+    fn saw_the_same_tables(reads: &[CatalogRead<'_, Own>]) -> bool;
     /// `None` if no check knows what this capture is about.
-    fn project(reading: &mut Self::Reading, read: &CatalogRead<'_, Self>) -> Result<Option<ProjectedCatalogOf<Self>>>;
+    fn project(
+        reading: &mut Self::Reading,
+        read: &CatalogRead<'_, Own>,
+    ) -> Result<Option<ProjectedCatalog<Self::Table, Self::Index>>>;
     /// What all the captures say together. `all_trusted` means that the server trusts every constraint in them.
     fn finish<Dataset: PartialEq>(
         reading: Self::Reading,
@@ -106,5 +110,40 @@ pub trait SavedCatalog: FactOwner {
         all_trusted: bool,
     ) -> Vec<TableOption>;
     /// The capture as a table for a person. `None` if the reports have another place for it.
-    fn section(read: &CatalogRead<'_, Self>) -> Result<Option<GenericSection>>;
+    fn section(read: &CatalogRead<'_, Own>) -> Result<Option<GenericSection>>;
+}
+
+/// For an engine that saves no captures of its catalog.
+pub struct NoSavedCatalog;
+
+impl<Own: FactOwner> SavedCatalog<Own> for NoSavedCatalog {
+    const POLICY: CatalogPolicy = CatalogPolicy::NOTHING_SAVED;
+    const SOURCES: CatalogSources = CatalogSources::Shared;
+    type Table = TableStat;
+    type Index = IndexStat;
+    type Reading = ();
+
+    fn has_every_partition(_: &CatalogRead<'_, Own>) -> bool {
+        false
+    }
+
+    fn saw_the_same_tables(_: &[CatalogRead<'_, Own>]) -> bool {
+        true
+    }
+
+    fn project((): &mut (), _: &CatalogRead<'_, Own>) -> Result<Option<ProjectedCatalog<TableStat, IndexStat>>> {
+        Ok(None)
+    }
+
+    fn finish<Dataset: PartialEq>(
+        (): (),
+        _: &mut CatalogCoverage<DatasetFields<Dataset>>,
+        _: bool,
+    ) -> Vec<TableOption> {
+        Vec::new()
+    }
+
+    fn section(_: &CatalogRead<'_, Own>) -> Result<Option<GenericSection>> {
+        Ok(None)
+    }
 }

@@ -19,7 +19,6 @@ pub mod own_checks;
 pub mod own_conditions;
 pub mod own_policies;
 pub mod own_rows;
-mod own_saved_catalog;
 pub mod own_scans;
 pub mod own_scopes;
 mod questions;

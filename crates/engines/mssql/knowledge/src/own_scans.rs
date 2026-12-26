@@ -146,6 +146,7 @@ where
     Row: ScanRow<Self> + 'static,
 {
     type Recorded = MssqlParts<Source>;
+    type Catalog = Self;
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
         use DatasetFields::*;

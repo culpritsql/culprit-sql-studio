@@ -8,6 +8,7 @@ use crate::{
     captured_snapshot::history::definitions::QueryDefinitionEvidence,
     own_rows::FactOwner,
     recipes::RecipeSubject,
+    saved_catalog::SavedCatalog,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
@@ -438,6 +439,8 @@ pub type ScanAnswer<Own, Source, Row> = ScanUse<ScanRead<Own, Source, Row, <Own 
 /// An engine's facts, and what a scan does with each kind of capture that they come from.
 pub trait SavedScans<Source, Row>: FactOwner + 'static {
     type Recorded: OwnParts;
+    /// `NoSavedCatalog` for an engine that saves none.
+    type Catalog: SavedCatalog<Self>;
     fn use_in_scan(source: SavedSource<Self::Dataset>) -> ScanAnswer<Self, Source, Row>;
     /// The answer for a capture of a whole server. Only checks that say they judge one see what is read from it. `None`
     /// if no check does and nothing else uses the capture.

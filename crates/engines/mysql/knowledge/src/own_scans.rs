@@ -46,6 +46,7 @@ where
     Source: OperationalSource<Row> + 'static,
 {
     type Recorded = Infallible;
+    type Catalog = Self;
 
     fn use_in_scan(source: SavedSource<MysqlCaptureDataset>) -> ScanAnswer<Self, Source, Row> {
         match source {
