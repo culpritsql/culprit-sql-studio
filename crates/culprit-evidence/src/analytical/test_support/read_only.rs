@@ -368,35 +368,17 @@ impl AnalyticalReadStore for ReadOnlyStore {
         self.fleet_queries.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
         let contract_id = contract.id()?;
-        let mut selected = Vec::new();
-        for publication in self.publications.values() {
-            let values = self.catalog.publication().logical_values(publication)?;
-            let include = values.get("ContractId").and_then(Value::as_str) == Some(contract_id.as_str())
-                && values.get("SchemaDigest").and_then(Value::as_str) == Some(contract.schema_digest())
-                && values.get("RecoveryStoreId").and_then(Value::as_str) == Some(request.recovery_store_id.as_str())
-                && values.get("ResourceKind").and_then(Value::as_str) == Some("database")
-                && values
-                    .get("CollectedFrom")
-                    .and_then(Value::as_str)
-                    .zip(values.get("CollectedUntil").and_then(Value::as_str))
-                    .is_some_and(|(from, until)| request.selection.accepts_acquisition(from, until))
-                && request.selection.after.as_ref().is_none_or(|cursor| {
-                    values.get("ResourceId").and_then(Value::as_str).is_some_and(|id| id > cursor.resource_id.as_str())
-                });
-            if include {
-                selected.push((values["ResourceId"].as_str().unwrap().to_owned(), publication.clone()));
-            }
-        }
-        if !selected.is_empty()
+        let publications =
+            self.publications.values().map(|row| (row, self.catalog.publication().logical_values(row).unwrap()));
+        let of_the_contract = publications.filter(|(_, values)| values["ContractId"].as_str() == Some(&contract_id));
+        let mut page = super::fleet_candidates(of_the_contract, request);
+        if let Some(hint) = &self.fleet_lookahead
+            && !page.rows.is_empty()
             && request.selection.after.is_none()
-            && let Some(hint) = &self.fleet_lookahead
         {
-            selected.push(("f".repeat(64), hint.clone()));
+            page.rows.push(hint.clone());
+            page.response_bytes = serde_json::to_vec(&page.rows).unwrap().len();
         }
-        selected.sort_by(|(left, _), (right, _)| left.cmp(right));
-        let rows =
-            selected.into_iter().take(request.selection.page_rows as usize + 1).map(|(_, row)| row).collect::<Vec<_>>();
-        let response_bytes = serde_json::to_vec(&rows).unwrap().len();
-        Ok(AnalyticalReadPage { rows, response_bytes })
+        Ok(page)
     }
 }

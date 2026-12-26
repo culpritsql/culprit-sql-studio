@@ -4,6 +4,7 @@ use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
+use culprit_evidence::analytical::evidence::FleetResourceQuery;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
@@ -85,6 +86,14 @@ impl AnalyticalReadStore for PublishedFixture {
         limit: usize,
     ) -> Result<AnalyticalReadPage> {
         self.originals.window_analyses(contract, query, limit).await
+    }
+    async fn fleet_candidates(
+        &self,
+        contract: &Contract,
+        query: &FleetResourceQuery,
+        limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.originals.fleet_candidates(contract, query, limit).await
     }
     async fn unanalyzed_intervals(
         &self,
