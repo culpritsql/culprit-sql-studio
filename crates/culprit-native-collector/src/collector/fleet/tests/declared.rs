@@ -20,7 +20,6 @@ fn recipe(id: &str, selector: RecipeSelector, uses: Option<ReadUse>) -> RecipeDe
 
 #[tokio::test(start_paused = true)]
 async fn the_scheduler_knows_what_the_engine_declares_and_takes_everything_else_for_a_read_that_adds_to_every_load() {
-    let root = tempfile::tempdir().unwrap();
     let schedule = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings };
     let read = || RecipeSelector::Collection(schedule.collection());
     let question = || RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution);
@@ -35,6 +34,7 @@ async fn the_scheduler_knows_what_the_engine_declares_and_takes_everything_else_
         (vec![recipe("a", read(), Some(frugal)), recipe("b", read(), log)], ReadUse::EVERYTHING, None),
         (vec![], ReadUse::EVERYTHING, None),
     ] {
+        let root = tempfile::tempdir().unwrap();
         let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
         let mut outbox = outbox(&root.path().join("outbox")).await;
         let backend = Backend::new();
