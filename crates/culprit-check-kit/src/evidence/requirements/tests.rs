@@ -19,7 +19,7 @@ use culprit_model::workload::{
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
     NativeIdentity, ServerInfo, SharedResourceIdentity, SharedResourceKind, SignalScope, SnapshotBase,
-    SnapshotBaseFields, Source, SourceId, SourceOutcome, SourceState, UtcInstant, message, t,
+    SnapshotBaseFields, Source, SourceId, SourceOutcome, SourceState, UtcInstant, format, message, t,
 };
 
 use super::{
@@ -580,6 +580,63 @@ fn queue_evidence_uses_the_measured_count_before_and_after_grading() {
     }
 }
 
+/// Such a check says "nothing found" about a server. That needs every number, and an hour of counting.
+#[test]
+fn numbers_of_a_whole_server_answer_after_an_hour_and_only_if_all_were_measured() {
+    let owner = EngineAccess::admitted(profile::engine());
+    let requirement = [Requirement::WholeServer(&["open-now", "waited", "peak"])];
+    let assess = |signals: &[&Signal]| {
+        let signals = signals.iter().map(|signal| (*signal).clone()).collect();
+        let pressure = Pressure { uptime_hours: Some(240.0), signals, ..Pressure::default() };
+        assess_in(&requirement, &assemble(SnapshotBaseFields { pressure: Some(pressure), ..fields() }), owner)
+    };
+    let number = |key, scope| Signal {
+        measurement_scope: Some(MeasurementScope::Server),
+        ..Signal::new(key, key, 0.0, SignalUnit::Count, scope)
+    };
+    let open = number("open-now", SignalScope::Now);
+    let waited = number("waited", SignalScope::SinceStartup).counted_for(Some(240.0));
+    let peak = number("peak", SignalScope::SinceStartup).counted_for(Some(2.0));
+
+    let CheckEvidence::OfWholeServer(text) = assess(&[&open, &waited, &peak]) else { panic!("all were measured") };
+    assert_eq!(text.text(), t!("evidence.whole_server", time = format::duration(2.0 * 3_600_000.0)));
+
+    let refused = |signals: &[&Signal], expected: String| {
+        let evidence = assess(signals);
+        let CheckEvidence::Insufficient(reason) = &evidence else { panic!("{evidence:?}") };
+        assert_eq!(reason.text(), expected);
+    };
+    for one_is_missing in [[&open, &waited], [&open, &peak], [&waited, &peak]] {
+        refused(&one_is_missing, t!("evidence.pressure_signal_missing"));
+    }
+    let uncounted = t!("evidence.whole_server_uncounted");
+    for hours in [None, Some(0.0), Some(0.99), Some(-5.0), Some(f64::NAN), Some(f64::INFINITY)] {
+        refused(&[&open, &waited, &peak.clone().counted_for(hours)], uncounted.clone());
+    }
+    assert!(matches!(assess(&[&open, &waited, &peak.clone().counted_for(Some(1.0))]), CheckEvidence::OfWholeServer(_)));
+    for value in [-1.0, f64::NAN, f64::INFINITY] {
+        refused(&[&open, &Signal { value, ..waited.clone() }, &peak], uncounted.clone());
+        refused(&[&Signal { value, ..open.clone() }, &waited, &peak], uncounted.clone());
+    }
+    let of_a_database = Signal { measurement_scope: Some(MeasurementScope::Database), ..waited.clone() };
+    refused(&[&open, &of_a_database, &peak], uncounted.clone());
+
+    // How many are open now says nothing about the time before.
+    let only_now = assemble(SnapshotBaseFields {
+        pressure: Some(Pressure { signals: vec![open], ..Pressure::default() }),
+        ..fields()
+    });
+    let evidence = assess_in(&[Requirement::WholeServer(&["open-now"])], &only_now, owner);
+    assert!(matches!(evidence, CheckEvidence::Insufficient(reason) if reason.text() == uncounted));
+    assert!(matches!(assess_in(&requirement, &assemble(fields()), owner), CheckEvidence::Unavailable(_)));
+
+    // What else such a check needs still decides.
+    let complete = Pressure { signals: vec![waited], ..Pressure::default() };
+    let complete = assemble(SnapshotBaseFields { pressure: Some(complete), ..fields() });
+    let also = [Requirement::WholeServer(&["waited"]), Requirement::Incomplete("evidence.incomplete_coverage")];
+    assert!(matches!(assess_in(&also, &complete, owner), CheckEvidence::Insufficient(_)));
+}
+
 #[test]
 fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadlocks_and_sources() {
     let engine = profile::engine();
@@ -599,6 +656,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
             status: SignalStatus::Good,
             measurement_scope: None,
             limit: None,
+            counted_hours: None,
             label_message: culprit_model::i18n::Message::from("Fixture signal"),
         }],
         files: vec![FileIo {

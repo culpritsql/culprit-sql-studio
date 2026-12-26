@@ -2,15 +2,15 @@ use culprit_check_kit::test_support::ScanFixture;
 use culprit_model::{
     coverage::sources,
     posture::{POSTURE_SOURCE, PostureSnapshot},
-    resources::{FileScope, OperationalCounter, OperationalCounterKind},
+    resources::{FileScope, OperationalCounter, OperationalCounterKind, SignalUnit, signal_id},
     workload::QueryFamily,
 };
 use culprit_postgres_knowledge::{
     maintenance::FreezeAge,
-    scan_sources::{ARCHIVER, CHECKSUM_FAILURES, STANDBY_CONFLICTS, SUBSCRIPTION_ERRORS},
+    scan_sources::{ARCHIVER, CHECKPOINTS, CHECKSUM_FAILURES, CONNECTIONS, STANDBY_CONFLICTS, SUBSCRIPTION_ERRORS},
 };
 
-use super::{draft, fixture, sequence};
+use super::{connections, draft, fixture, of_the_server, sequence};
 use crate::SnapshotDraft;
 
 /// A managed server that anyone may reach, with a primary key that is nearly used up.
@@ -71,4 +71,17 @@ pub(super) fn aging() -> SnapshotDraft {
         before: None,
     }]);
     scan
+}
+
+/// Its connections are nearly used up and most checkpoints were asked for, or neither.
+pub(super) fn busy(is_busy: bool) -> SnapshotDraft {
+    let percent = |busy| if is_busy { busy } else { 1.0 };
+    let signals = vec![
+        connections(percent(92.0)),
+        of_the_server(signal_id::CHECKPOINTS_REQUESTED, percent(62.0), SignalUnit::Percent),
+        of_the_server(signal_id::CHECKPOINTS, 50.0, SignalUnit::Count),
+    ];
+    let fixture = fixture(&culprit_postgres_portable::PROFILE)
+        .with(|fields| fields.pressure.get_or_insert_default().signals = signals);
+    draft(fixture, &[CHECKPOINTS.name, CONNECTIONS.name])
 }

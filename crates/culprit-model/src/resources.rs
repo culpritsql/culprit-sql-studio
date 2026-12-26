@@ -436,6 +436,11 @@ pub struct Signal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<LimitUse>,
+    /// How many hours the server counted for this value, up to the scan. `None` where the source doesn't say it, for
+    /// example because somebody may have reset the counter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted_hours: Option<f64>,
     pub label_message: crate::i18n::Message,
 }
 
@@ -484,8 +489,14 @@ impl Signal {
             status: SignalStatus::Info,
             measurement_scope: None,
             limit: None,
+            counted_hours: None,
             label_message: message,
         }
+    }
+
+    /// A clock that ran backwards says nothing.
+    pub fn counted_for(self, hours: Option<f64>) -> Self {
+        Self { counted_hours: hours.filter(|hours| hours.is_finite() && *hours >= 0.0), ..self }
     }
 
     /// Record the source's explanation without grading the value during acquisition.

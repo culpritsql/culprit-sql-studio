@@ -222,6 +222,7 @@ fn missing_capabilities_assessment(
 fn apply_check_evidence(assessment: &mut CheckAssessment, evidence: CheckEvidence) -> bool {
     match evidence {
         CheckEvidence::Available => {}
+        CheckEvidence::OfWholeServer(text) => assessment.reason = Some(text),
         CheckEvidence::Unavailable(reason) => {
             assessment.status = CheckStatus::Unavailable;
             assessment.reason = Some(reason);
@@ -285,6 +286,10 @@ pub fn finalize_check_assessments<T, Facts>(
 ) {
     for assessment in assessments {
         if !assessment.unlisted.is_empty() || findings.iter().any(|f| portable(f).check == assessment.check) {
+            // The finding itself says what it's about. Beside a finding, a reason means that something wasn't read.
+            if assessment.status == CheckStatus::Assessed {
+                assessment.reason = None;
+            }
             assessment.status = CheckStatus::Findings;
         }
     }

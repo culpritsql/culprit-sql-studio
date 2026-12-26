@@ -35,6 +35,7 @@ pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
         Requirement::Pressure { .. }
         | Requirement::TimeAtLimits
         | Requirement::CurrentDatabaseQueue(_)
+        | Requirement::WholeServer(_)
         | Requirement::Replicas
         | Requirement::Tables(_)
         | Requirement::IndexCatalog

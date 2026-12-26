@@ -22,11 +22,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         SharedCheck::WorkerPressure,
         Category::Configuration,
         culprit_check_kit::who::WORKERS,
-        &[Requirement::Pressure {
-            signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
-            timed_files: false,
-            complete: true,
-        }],
+        &[Requirement::WholeServer(&[signal_id::CONNECTIONS, signal_id::MAX_USED_CONNECTIONS])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.worker_pressure.info.title"),
             description: culprit_model::t!("check.worker_pressure.info.description"),

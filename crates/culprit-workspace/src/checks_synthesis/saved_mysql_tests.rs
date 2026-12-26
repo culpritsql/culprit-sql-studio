@@ -148,7 +148,7 @@ async fn seven_indexes_are_reported_when_the_saved_counters_show_fifty_thousand_
 }
 
 #[tokio::test]
-async fn metadata_locks_are_reported_from_a_minute_an_hour_and_unknown_when_nobody_measured_them() {
+async fn saved_metadata_locks_are_reported_from_a_minute_an_hour_and_never_ruled_out() {
     const CHECK: &str = "metadata-lock-waits";
     let reads = [GLOBAL_STATUS, WAITS];
     let waited = async |ms_an_hour: u64| {
@@ -160,14 +160,14 @@ async fn metadata_locks_are_reported_from_a_minute_an_hour_and_unknown_when_nobo
         );
         judged(CHECK, &reads, beside_the_status(Some(locks))).await
     };
+    // The capture doesn't say if somebody emptied performance_schema a moment ago.
     for quiet in [0, 59_999] {
-        assert_eq!(waited(quiet).await, (CheckStatus::Assessed, vec![]), "{quiet}");
+        assert_eq!(waited(quiet).await, (CheckStatus::InsufficientEvidence, vec![]), "{quiet}");
     }
     let (status, found) = waited(60_000).await;
     assert_eq!(status, CheckStatus::Findings);
     let title = "Sessions on this server waited 4 h for metadata locks since MySQL started 10 days ago";
     assert_eq!(found, [(Severity::Low, title.to_string())]);
-    // Without its row there is no answer. That isn't the same as a server on which nobody waited.
     let (status, found) = judged(CHECK, &reads, beside_the_status(None)).await;
     assert_eq!((status, found), (CheckStatus::InsufficientEvidence, vec![]));
 }

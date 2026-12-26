@@ -177,6 +177,7 @@ impl CheckDecl {
                     culprit_model::engine_access::EngineAccess::admitted(scan.engine())
                 ),
                 culprit_model::check_evidence::CheckEvidence::Available
+                    | culprit_model::check_evidence::CheckEvidence::OfWholeServer(_)
                     | culprit_model::check_evidence::CheckEvidence::Queries { reason: None, .. }
             )
     }

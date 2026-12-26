@@ -13,7 +13,7 @@ use crate::reads::{
     session::{QueryRead, Scope, SessionHost},
     sources,
 };
-use crate::scan::{MysqlAcquisition, statement_outcomes::StatementOutcomeRead};
+use crate::scan::{MysqlAcquisition, pressure::date_metadata_locks, statement_outcomes::StatementOutcomeRead};
 use culprit_model::{
     Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceFailure,
     SourceState, UtcInstant,
@@ -274,6 +274,9 @@ async fn acquire_with_event_validation(
     let shutdown = additional.shutdown;
     base.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     base.workload = workload;
+    if let Some(pressure) = &mut base.pressure {
+        date_metadata_locks(pressure, &base.server, base.workload.as_ref());
+    }
     MysqlAcquisition::new(SnapshotBase::assemble(base, Coverage::default())?, originals, shutdown)
 }
 

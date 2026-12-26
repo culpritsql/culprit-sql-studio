@@ -9,7 +9,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         MysqlCheck::MetadataLockWaits,
         Category::Queries,
         culprit_check_kit::who::LOCK_TIME,
-        &[Requirement::Pressure { signal: Some(signal_id::METADATA_LOCK_TIME), timed_files: false, complete: true }],
+        &[Requirement::WholeServer(&[signal_id::METADATA_LOCK_TIME])],
         || culprit_check_kit::CheckText {
             title: t!("check.metadata_lock_waits.info.title"),
             description: t!("check.metadata_lock_waits.info.description"),
@@ -38,7 +38,7 @@ impl Diagnosis for MetadataLockWaitsDiagnosis {
         let fields = scan.base().fields();
         let measured = fields.pressure.as_ref().and_then(|pressure| {
             let signal = pressure.signal(&MetricKey::from_static(signal_id::METADATA_LOCK_TIME))?;
-            Some((signal.value, counter_hours(pressure.uptime_hours)?))
+            Some((signal.value, counter_hours(signal.counted_hours.or(pressure.uptime_hours))?))
         });
         let Some((an_hour_ms, hours)) = measured.filter(|(ms, _)| ms.is_finite() && *ms >= MINUTE_MS) else {
             return Ok(Vec::new());

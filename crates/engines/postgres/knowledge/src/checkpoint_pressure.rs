@@ -116,11 +116,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         PostgresCheck::CheckpointPressure,
         Category::Configuration,
         culprit_protocol::derived_diagnosis::responsibility::Responsibility::ItsSubject,
-        &[Requirement::Pressure {
-            signal: Some(culprit_model::resources::signal_id::CHECKPOINTS_REQUESTED),
-            timed_files: false,
-            complete: true,
-        }],
+        &[Requirement::WholeServer(&[signal_id::CHECKPOINTS_REQUESTED, signal_id::CHECKPOINTS])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.checkpoint_pressure.info.title"),
             description: culprit_model::t!("check.checkpoint_pressure.info.description"),

@@ -11,6 +11,8 @@ pub const PLAN_VARIANT_MIN_RUNS: f64 = 5.0;
 #[derive(Clone, Debug)]
 pub enum CheckEvidence {
     Available,
+    /// As `Available`, from numbers of a whole server. The text says so, and how long they were counted.
+    OfWholeServer(LocalizedText),
     Unavailable(LocalizedText),
     Insufficient(LocalizedText),
     /// These statements were assessed, while other statements lack the required measurements.
@@ -58,7 +60,8 @@ pub struct CheckAssessment {
     pub check: crate::CheckId,
     pub title: String,
     pub status: CheckStatus,
-    /// Our sentence, with an engine's message inside it when a read failed.
+    /// Our sentence, with an engine's message inside it when a read failed. A check that was assessed has one if it
+    /// didn't only look at this database: what its answer is about, and for how long.
     pub reason: Option<LocalizedText>,
     /// The findings that the reason is about. Empty: all of this check's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

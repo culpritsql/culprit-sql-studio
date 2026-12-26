@@ -212,6 +212,7 @@ fn a_locked_check_says_what_is_missing() {
         "unread" => CheckEvidence::Unavailable(LocalizedText::engine("It failed.")),
         "foreign" => CheckEvidence::NotApplicable(LocalizedText::engine("No such thing here.")),
         "thin" => CheckEvidence::Insufficient(LocalizedText::engine("Too short.")),
+        "server" | "busy" => CheckEvidence::OfWholeServer(LocalizedText::engine("The whole server, 2 h.")),
         _ => CheckEvidence::Available,
     };
     let checks = [
@@ -222,6 +223,8 @@ fn a_locked_check_says_what_is_missing() {
         check("unread", &[]),
         check("foreign", &[]),
         check("thin", &[]),
+        check("server", &[]),
+        check("busy", &[]),
     ];
     let detection = detect(
         &checks,
@@ -245,8 +248,10 @@ fn a_locked_check_says_what_is_missing() {
     assert_eq!(of(&assessments, "unread").0, CheckStatus::Unavailable);
     assert_eq!(of(&assessments, "foreign").0, CheckStatus::NotApplicable);
     assert_eq!(of(&assessments, "thin").0, CheckStatus::InsufficientEvidence);
+    let of_the_server = (CheckStatus::Assessed, "The whole server, 2 h.".to_string(), 0);
+    assert_eq!(of(&assessments, "server"), of_the_server);
     let ran: Vec<_> = detection.findings.iter().map(|finding| finding.check.as_str()).collect();
-    assert_eq!(ran, ["partly", "fully", "thin"], "partial evidence can still show a problem");
+    assert_eq!(ran, ["partly", "fully", "thin", "server", "busy"], "partial evidence can still show a problem");
     let locked: Vec<_> =
         detection.locked.iter().map(|locked| (locked.check.id.as_str(), &locked.missing[..])).collect();
     assert_eq!(locked, [("sessions", &[Capability::Sessions][..]), ("history", &[Capability::PlanCache])]);
@@ -254,8 +259,13 @@ fn a_locked_check_says_what_is_missing() {
     // The report lists the first check's finding, and had no room for the second one's.
     assessments.iter_mut().find(|assessment| assessment.check.as_str() == "thin").unwrap().unlisted =
         vec![finding("thin", "orders").id];
-    finalize_check_assessments(&mut assessments, &detection.findings[..1], |finding| finding);
-    assert_eq!(of(&assessments, "partly").0, CheckStatus::Findings);
+    let listed: Vec<_> =
+        detection.findings.into_iter().filter(|finding| ["partly", "busy"].contains(&finding.check.as_str())).collect();
+    finalize_check_assessments(&mut assessments, &listed, |finding| finding);
+    assert_eq!(of(&assessments, "server"), of_the_server);
+    // Beside a finding, a reason says that something wasn't read.
+    assert_eq!(of(&assessments, "busy"), (CheckStatus::Findings, String::new(), 0));
+    assert_eq!(of(&assessments, "partly"), (CheckStatus::Findings, "One had no plan.".into(), 1));
     assert_eq!(of(&assessments, "thin").0, CheckStatus::Findings);
     assert_eq!(of(&assessments, "fully").0, CheckStatus::Assessed);
 }

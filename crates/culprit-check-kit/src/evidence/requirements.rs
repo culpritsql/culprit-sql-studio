@@ -7,18 +7,19 @@ use culprit_model::catalog::{IndexStat, IndexUsageScope, TableStat};
 use culprit_model::check_evidence::{CheckEvidence, PLAN_VARIANT_MIN_RUNS};
 use culprit_model::coverage::{same_source, source_gap, source_outcome, sources};
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::i18n::Message;
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::plan::{DeadlockReport, PortablePlan};
 use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
 use culprit_model::resources::{Pressure, Signal, SignalStatus, StorageIdentities};
-use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
+use culprit_model::time::RATE_MIN_HOURS;
+use culprit_model::waits::{RecordedWait, SignalScope, WaitClass, WaitStat};
 use culprit_model::workload::{
     PER_DAY_MIN_HOURS, PlanVariant, QueryCosts, QueryStat, QueryTrend, Spread, StatementTemporaryWork, Timeline,
     TimelineSource, Workload, share::WorkMeasure,
 };
 use culprit_model::{
-    FindingId, LocalizedText, Profile, ServerInfo, SharedResourceIdentity, SnapshotBase, Source, SourceOutcome,
-    SourceState, format, message,
+    FindingId, LocalizedText, MeasurementScope, Profile, ServerInfo, SharedResourceIdentity, SnapshotBase, Source,
+    SourceOutcome, SourceState, format, message,
 };
 
 use crate::{
@@ -183,6 +184,9 @@ pub enum Requirement<'a> {
     Statistics,
     /// A unique, current count for this database can establish an empty queue before display grading.
     CurrentDatabaseQueue(&'a str),
+    /// Numbers of a whole server, for a check whose finding is about the server. Each has to be measured, and at least
+    /// one has to cover an hour: how many connections are open now says nothing about the time before.
+    WholeServer(&'a [&'a str]),
     Pressure {
         signal: Option<&'a str>,
         timed_files: bool,
@@ -627,7 +631,9 @@ fn separate(questions: impl Iterator<Item = CheckEvidence>) -> CheckEvidence {
             CheckEvidence::Unavailable(reason) => {
                 gap.get_or_insert(reason);
             }
-            CheckEvidence::Available | CheckEvidence::Queries { reason: None, .. } => runs = true,
+            CheckEvidence::Available
+            | CheckEvidence::OfWholeServer(_)
+            | CheckEvidence::Queries { reason: None, .. } => runs = true,
             CheckEvidence::Insufficient(reason)
             | CheckEvidence::AllBut { reason, .. }
             | CheckEvidence::Queries { reason: Some(reason), .. } => {
@@ -667,8 +673,10 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
         return CheckEvidence::Insufficient(message!("evidence.undeclared").into());
     }
     let mut result = CheckEvidence::Available;
+    let mut of_whole_server = None;
     for requirement in requirements {
         match requirement.assess(s, engine, contribution, beside) {
+            CheckEvidence::OfWholeServer(text) => of_whole_server = Some(text),
             evidence @ CheckEvidence::Unavailable(_) => return evidence,
             evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
             evidence @ CheckEvidence::Insufficient(_)
@@ -708,7 +716,10 @@ pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
             _ => {}
         }
     }
-    result
+    match (result, of_whole_server) {
+        (CheckEvidence::Available, Some(text)) => CheckEvidence::OfWholeServer(text),
+        (result, _) => result,
+    }
 }
 
 fn has_observation<S: ScanEvidenceSource + ?Sized>(s: &S, observation: Observation) -> bool {
@@ -984,6 +995,7 @@ impl Requirement<'_> {
                     Some(_) => insufficient(message!("evidence.pressure_scope")),
                 }
             }
+            Self::WholeServer(keys) => whole_server(s.pressure(), keys),
             Self::Pressure { signal, timed_files, complete } => {
                 let Some(p) = s.pressure() else {
                     return Unavailable(message!("evidence.pressure_missing").into());
@@ -1064,6 +1076,30 @@ impl Requirement<'_> {
             Self::Incomplete(key) => insufficient(Message::catalog(key, &[])),
         }
     }
+}
+
+/// A number that nobody read, one that ran backwards and one that a restart or a reset cut short leave the answer open.
+fn whole_server(pressure: Option<&Pressure>, keys: &[&str]) -> CheckEvidence {
+    let insufficient = |why: Message| CheckEvidence::Insufficient(why.into());
+    let Some(pressure) = pressure else {
+        return CheckEvidence::Unavailable(message!("evidence.pressure_missing").into());
+    };
+    let mut covered = None;
+    for key in keys {
+        let Some(signal) = pressure_signal(pressure, key) else {
+            return insufficient(message!("evidence.pressure_signal_missing"));
+        };
+        let hours = signal.counted_hours.filter(|hours| *hours >= RATE_MIN_HOURS);
+        let is_of_database = signal.measurement_scope == Some(MeasurementScope::Database);
+        let is_measured = signal.value.is_finite() && signal.value >= 0.0;
+        if is_of_database || !is_measured || hours.is_none() && signal.scope != SignalScope::Now {
+            return insufficient(message!("evidence.whole_server_uncounted"));
+        }
+        covered = covered.into_iter().chain(hours).reduce(f64::min);
+    }
+    let Some(hours) = covered else { return insufficient(message!("evidence.whole_server_uncounted")) };
+    let time = MessageValue::Duration(hours * 3_600_000.0);
+    CheckEvidence::OfWholeServer(message!("evidence.whole_server", time = time).into())
 }
 
 fn pressure_signal<'a>(pressure: &'a Pressure, key: &str) -> Option<&'a Signal> {

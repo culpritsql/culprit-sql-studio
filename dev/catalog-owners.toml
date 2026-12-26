@@ -2078,6 +2078,8 @@ keys = [
   "evidence.timeline_short",
   "evidence.undeclared",
   "evidence.unmeasured",
+  "evidence.whole_server",
+  "evidence.whole_server_uncounted",
 ]
 
 [owners."feature.health"]

@@ -19,7 +19,7 @@ use crate::{
     },
     scan_sources::{CHECKPOINTS, FILE_LATENCY, MULTIXACTS, SESSIONS},
 };
-use culprit_check_kit::{SharedCheck, storage::storage_rows};
+use culprit_check_kit::{SharedCheck, settings::counter_days_since, storage::storage_rows};
 use culprit_model::{
     Capability, Error, MeasurementScope, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
     catalog::Setting,
@@ -255,7 +255,7 @@ fn instance<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     let mut outcomes = Vec::new();
     let mut pressure = ScanPressure::default();
     if let Some((counts, read)) = read {
-        let rows = checkpoints(capture, counts, &mut pressure);
+        let rows = checkpoints(capture, counts, &mut pressure)?;
         outcomes.push(outcome_of(CHECKPOINTS.name, read, rows, capture.complete)?);
     }
     let mut about = Vec::new();
@@ -273,18 +273,26 @@ fn instance<Own, Source: OperationalSource<Row>, Row: SavedRow>(
 }
 
 /// How many rows there were.
-fn checkpoints<Own, Source, Row: SavedRow>(
+fn checkpoints<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
     counts: &CheckpointCounts,
     pressure: &mut ScanPressure,
-) -> usize {
+) -> Result<usize> {
+    let read = capture.source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
     let row = capture.counters_of(counts.source).next();
-    let count = |key| match row?.counters.iter().find(|counter| counter.key == key)?.value {
+    let counter = |key| row?.counters.iter().find(|counter| counter.key == key);
+    let count = |key| match counter(key)?.value {
         MeasurementValue::Integer(count) => Some(count),
         MeasurementValue::Real(_) => None,
     };
-    push_checkpoint_signals(&Checkpoints { timed: count(counts.timed), requested: count(counts.requested) }, pressure);
-    usize::from(row.is_some())
+    let days = counter(counts.requested).and_then(|counter| counter_days_since(&counter.reset, &read.observed_from));
+    let checkpoints = Checkpoints {
+        timed: count(counts.timed),
+        requested: count(counts.requested),
+        counted_hours: days.map(|days| days * 24.0),
+    };
+    push_checkpoint_signals(&checkpoints, pressure);
+    Ok(usize::from(row.is_some()))
 }
 
 fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(

@@ -100,6 +100,7 @@ impl Captured {
             Requirement::Observed(..)
             | Requirement::Additional(_)
             | Requirement::CurrentDatabaseQueue(_)
+            | Requirement::WholeServer(_)
             | Requirement::Pressure { .. }
             | Requirement::Replicas
             | Requirement::RepeatedWaits

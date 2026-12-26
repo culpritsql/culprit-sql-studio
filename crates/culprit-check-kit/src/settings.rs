@@ -91,14 +91,20 @@ pub fn statement_counters_may_have_reset<Plan, Cost, Variant, Wait>(
     workload: Option<&Workload<Plan, Cost, Variant, Wait>>,
     profile: &Profile,
 ) -> bool {
-    const DIGEST_START_TOLERANCE_SECONDS: f64 = 10.0 * 60.0;
-    let Some(workload) = workload.filter(|workload| workload.kind() == Some(WorkloadKind::PerformanceSchema)) else {
-        return false;
-    };
-    let started = server.started_at.as_deref().and_then(format::epoch_seconds);
-    let digests = workload.window_start.as_deref().and_then(format::epoch_seconds);
     profile.statement_digests_reset_with_table_counters()
-        && started.zip(digests).is_some_and(|(started, digests)| digests - started > DIGEST_START_TOLERANCE_SECONDS)
+        && digests_begin_with_the_server(server, workload).is_some_and(|begin| !begin)
+}
+
+/// `None` if nobody knows since when the digests count.
+pub fn digests_begin_with_the_server<Plan, Cost, Variant, Wait>(
+    server: &ServerInfo,
+    workload: Option<&Workload<Plan, Cost, Variant, Wait>>,
+) -> Option<bool> {
+    const DIGEST_START_TOLERANCE_SECONDS: f64 = 10.0 * 60.0;
+    let workload = workload.filter(|workload| workload.kind() == Some(WorkloadKind::PerformanceSchema))?;
+    let started = server.started_at.as_deref().and_then(format::epoch_seconds)?;
+    let digests = workload.window_start.as_deref().and_then(format::epoch_seconds)?;
+    Some(digests - started <= DIGEST_START_TOLERANCE_SECONDS)
 }
 
 /// The counter clock used in configuration advice. Catalog keys retain the owner's choice until wording.

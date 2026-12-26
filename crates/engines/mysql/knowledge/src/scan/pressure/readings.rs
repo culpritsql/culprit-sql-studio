@@ -1,7 +1,10 @@
 //! Interpret each MySQL or MariaDB pressure signal using only the readings it needs.
 use std::collections::HashMap;
 
-use crate::{checks::MINUTE_MS, operations::INNODB_HISTORY_LENGTH};
+use crate::{
+    checks::MINUTE_MS,
+    operations::{FLUSH_AGE, INNODB_HISTORY_LENGTH},
+};
 use culprit_model::{
     SignalScope, message,
     native_counters::{NativeCounterSet, counter_number},
@@ -42,11 +45,9 @@ impl PressureReadings {
     ) -> Self {
         let mut status: HashMap<_, _> =
             status.filter_map(|set| Some((set.identity.id.clone(), counter_number(set, &set.identity.id)?))).collect();
-        // The server works out its average the same way. Only the time and the waits are saved.
-        if let (Some(time), Some(waits)) = (status.get("Innodb_row_lock_time"), status.get("Innodb_row_lock_waits"))
-            && *waits > 0.0
-        {
-            status.insert("Innodb_row_lock_time_avg".into(), time / waits);
+        // The server works out its average the same way, with 0 if nobody waited. Only the time and the waits are saved.
+        if let (Some(&time), Some(&waits)) = (status.get("Innodb_row_lock_time"), status.get("Innodb_row_lock_waits")) {
+            status.insert("Innodb_row_lock_time_avg".into(), if waits > 0.0 { time / waits } else { 0.0 });
         }
         let history = metrics.find(|set| set.identity.id == INNODB_HISTORY_LENGTH);
         Self {
@@ -58,7 +59,7 @@ impl PressureReadings {
 
     pub(crate) fn into_pressure(self) -> Pressure {
         let uptime_seconds = self.positive("Uptime");
-        let uptime_hours = uptime_seconds.map(|seconds| seconds / SECONDS_PER_HOUR);
+        let uptime_hours = self.hours("Uptime");
         let signals = [
             self.buffer_pool_hit(),
             self.disk_reads(uptime_seconds),
@@ -88,6 +89,10 @@ impl PressureReadings {
 
     fn positive(&self, name: &str) -> Option<f64> {
         self.counter(name).filter(|n| *n > 0.0)
+    }
+
+    fn hours(&self, name: &str) -> Option<f64> {
+        self.positive(name).map(|seconds| seconds / SECONDS_PER_HOUR)
     }
 
     fn buffer_pool_hit(&self) -> Option<Signal> {
@@ -173,17 +178,22 @@ impl PressureReadings {
             }
             _ => (message!("provider.mysql.signal.row_lock_waits_since_start"), waits, SignalUnit::Count),
         };
-        Some(Signal::new(signal_id::ROW_LOCK_WAITS, label, value, unit, SignalScope::SinceStartup))
+        Some(self.of_innodb(Signal::new(signal_id::ROW_LOCK_WAITS, label, value, unit, SignalScope::SinceStartup)))
+    }
+
+    /// Only a restart takes InnoDB's own counters back to zero.
+    fn of_innodb(&self, counted: Signal) -> Signal {
+        counted.counted_for(self.hours("Uptime"))
     }
 
     fn row_lock_time(&self) -> Option<Signal> {
-        Some(Signal::new(
+        Some(self.of_innodb(Signal::new(
             signal_id::ROW_LOCK_TIME,
             message!("provider.mysql.signal.row_lock_time"),
             self.counter("Innodb_row_lock_time")?,
             SignalUnit::Milliseconds,
             SignalScope::SinceStartup,
-        ))
+        )))
     }
 
     fn average_row_lock_time(&self) -> Option<Signal> {
@@ -194,7 +204,7 @@ impl PressureReadings {
             SignalUnit::Milliseconds,
             SignalScope::SinceStartup,
         );
-        Some(average.graded(
+        Some(self.of_innodb(average).graded(
             message!("provider.mysql.signal.row_lock_avg.healthy"),
             SignalThresholds::AtLeast { watch: 50.0, bad: 500.0 },
         ))
@@ -242,7 +252,8 @@ impl PressureReadings {
             SignalUnit::Percent,
             SignalScope::SinceStartup,
         );
-        Some(peak.graded(
+        // FLUSH STATUS starts the peak again from the connections that are open.
+        Some(peak.counted_for(self.hours(FLUSH_AGE)).graded(
             message!("provider.mysql.signal.max_used_connections.healthy"),
             SignalThresholds::AtLeast { watch: 90.0, bad: 100.0 },
         ))

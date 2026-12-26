@@ -12,17 +12,29 @@ use crate::{
     reads::{Flavor, ScanRow},
     server_clock,
 };
+use culprit_check_kit::settings::digests_begin_with_the_server;
 use culprit_model::{
-    ClientName, Result, SignalScope,
+    ClientName, MetricKey, Result, ServerInfo, SignalScope,
     i18n::{MessageValue, ReportText},
     message,
     native_counters::{NativeCounterSet, counter_number},
-    resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit, TransactionActivity, signal_id},
+    resources::{CleanupHolder, OpenTransaction, Pressure, Signal, SignalUnit, TransactionActivity, signal_id},
     t,
     waits::WaitSample,
+    workload::Workload,
 };
 
 pub const PICOS_PER_MS: f64 = 1e9;
+
+/// performance_schema doesn't say since when it counts the waits for definitions. Whoever empties it empties the
+/// statements with it, so they show whether it counts since the server started.
+pub(crate) fn date_metadata_locks(pressure: &mut Pressure, server: &ServerInfo, workload: Option<&Workload>) {
+    let since_start = digests_begin_with_the_server(server, workload).unwrap_or(false);
+    let hours = pressure.uptime_hours.filter(|_| since_start);
+    if let Some(waited) = pressure.signal_mut(&MetricKey::from_static(signal_id::METADATA_LOCK_TIME)) {
+        *waited = waited.clone().counted_for(hours);
+    }
+}
 
 pub const WAIT_TOTALS_SQL: &str = concat!(
     "SELECT EVENT_NAME AS event, COUNT_STAR AS tasks, SUM_TIMER_WAIT AS wait_ps
@@ -34,6 +46,7 @@ pub const WAIT_TOTALS_SQL: &str = concat!(
 
 pub const STATUS_NAMES: &[&str] = &[
     "Uptime",
+    crate::operations::FLUSH_AGE,
     "Innodb_buffer_pool_reads",
     "Innodb_buffer_pool_read_requests",
     "Innodb_buffer_pool_wait_free",
@@ -96,12 +109,13 @@ pub fn sessions_sample_sql() -> String {
 pub const NOW_SQL: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now";
 pub const PERFORMANCE_SCHEMA_SQL: &str = "SELECT @@performance_schema AS ps";
 
+/// An event whose time can't be read isn't one that nobody waited for.
 pub fn decode_wait_totals(rows: &[impl ScanRow]) -> HashMap<String, (f64, f64)> {
-    rows.iter()
-        .map(|r| {
-            (r.string("event"), (r.number("wait_ps").unwrap_or(0.0) / PICOS_PER_MS, r.number("tasks").unwrap_or(0.0)))
-        })
-        .collect()
+    let total = |row: &_| {
+        let milliseconds = ScanRow::number(row, "wait_ps")? / PICOS_PER_MS;
+        Some((ScanRow::string(row, "event"), (milliseconds, ScanRow::number(row, "tasks").unwrap_or(0.0))))
+    };
+    rows.iter().filter_map(total).collect()
 }
 
 pub fn fold(items: impl IntoIterator<Item = (String, f64, f64)>) -> Vec<WaitReading> {
@@ -382,10 +396,15 @@ impl From<WaitReading> for culprit_model::waits::NamedWait {
 mod tests {
     use super::readings::{ConnectionLimit, PressureReadings};
     use super::*;
+    use crate::{
+        operations::FLUSH_AGE,
+        reads::session::{Rec, Value},
+    };
+    use culprit_check_kit::test_support::ScanFixture;
+    use culprit_model::WorkloadKind;
 
     #[test]
     fn an_open_transaction_of_unknown_age_is_no_answer_and_never_a_new_one() {
-        use crate::reads::session::{Rec, Value};
         let row = |seconds| Rec::from_values(vec![("session", Value::from("42")), ("seconds", seconds)]);
         assert_eq!(decode_oldest_transaction(&row(Value::Int(7_200))).unwrap().seconds, 7_200.0);
         assert!(decode_oldest_transaction(&row(Value::Null)).is_err());
@@ -444,7 +463,7 @@ mod tests {
             read.status.unwrap().get("Innodb_row_lock_time_avg").copied()
         };
         assert_eq!(average(600, 4), Some(150.0));
-        assert_eq!(average(600, 0), None);
+        assert_eq!(average(0, 0), Some(0.0));
 
         let undo =
             saved(crate::operations::INNODB_HISTORY_LENGTH, &[(crate::operations::INNODB_HISTORY_LENGTH, 7)], &[]);
@@ -534,6 +553,67 @@ mod tests {
             assert_eq!(waits.unit, unit);
             assert_eq!(waits.value, value);
         }
+    }
+
+    /// FLUSH STATUS starts the busiest moment again. InnoDB's counters go on.
+    #[test]
+    fn each_number_says_for_how_long_the_server_has_counted_it() {
+        let counted = |since_flush: Option<f64>| {
+            let mut status = map(&[
+                ("Uptime", 36_000.0),
+                ("Innodb_row_lock_waits", 0.0),
+                ("Innodb_row_lock_time", 0.0),
+                ("Innodb_row_lock_time_avg", 0.0),
+                ("Threads_connected", 1.0),
+                ("Max_used_connections", 1.0),
+            ]);
+            status.extend(since_flush.map(|seconds| (FLUSH_AGE.to_string(), seconds)));
+            let connections = Some(ConnectionLimit { max: 100.0, culprit_sessions: Some(1.0), peak_age_seconds: None });
+            let readings = PressureReadings { status: Some(status), connections, ..Default::default() };
+            let signals = readings.into_pressure().signals;
+            signals.into_iter().map(|signal| (signal.key, signal.counted_hours)).collect::<Vec<_>>()
+        };
+        let expected = |peak| {
+            [
+                (signal_id::ROW_LOCK_WAITS, Some(10.0)),
+                (signal_id::ROW_LOCK_TIME, Some(10.0)),
+                (signal_id::ROW_LOCK_AVG, Some(10.0)),
+                (signal_id::CONNECTIONS, None),
+                (signal_id::MAX_USED_CONNECTIONS, peak),
+            ]
+            .map(|(key, hours)| (key.to_string(), hours))
+        };
+        assert_eq!(counted(Some(1_800.0)), expected(Some(0.5)));
+        assert_eq!(counted(None), expected(None));
+    }
+
+    #[test]
+    fn metadata_locks_count_since_the_start_only_if_the_statements_do() {
+        let hours = |digests: Option<&str>| {
+            let scan = ScanFixture::of(&culprit_mysql_portable::PROFILE).workload(|workload| {
+                workload.kind = Some(WorkloadKind::PerformanceSchema);
+                workload.window_start = digests.map(Into::into);
+            });
+            let scan = scan.admit();
+            let fields = scan.base().fields();
+            let status = Some(map(&[("Uptime", 864_000.0)]));
+            let readings = PressureReadings { status, metadata_lock_ms: Some(0.0), ..Default::default() };
+            let mut pressure = readings.into_pressure();
+            date_metadata_locks(&mut pressure, &fields.server, fields.workload.as_ref());
+            let [waited] = pressure.signals.as_slice() else { panic!("only the metadata locks were measured") };
+            waited.counted_hours
+        };
+        assert_eq!(hours(Some(ScanFixture::WINDOW_START)), Some(240.0));
+        assert_eq!(hours(Some("2026-10-05T12:00:00Z")), None, "somebody emptied performance_schema");
+        assert_eq!(hours(None), None, "nobody knows since when it counts");
+    }
+
+    #[test]
+    fn a_wait_whose_time_cannot_be_read_is_missing_and_not_zero() {
+        use crate::operations::METADATA_LOCKS;
+        let row = |time| Rec::from_values(vec![("event", Value::from(METADATA_LOCKS)), ("wait_ps", time)]);
+        assert!(decode_wait_totals(&[row(Value::Null)]).is_empty());
+        assert_eq!(decode_wait_totals(&[row(Value::UInt(0))]).get(METADATA_LOCKS), Some(&(0.0, 0.0)));
     }
 
     /// Without that row a healthy server would look like one that doesn't measure.

@@ -5471,6 +5471,8 @@
   "evidence.undeclared": "This check does not declare the evidence needed to establish a negative result.",
   "evidence.unmeasured": "This scan did not record the measurements this check needs.",
   "evidence.warehouse.other_columns": "The warehouse answered without these columns, or with other types: {columns}.",
+  "evidence.whole_server": "These numbers are of the whole server, not of this database alone. They cover the last {time}.",
+  "evidence.whole_server_uncounted": "Nobody knows yet what happened on this server in a whole hour. It has counted this for less than an hour, or it doesn't say since when.",
   "fleet.assignment_changed": "This inventory changes a target or a read that the saved state still has. Targets can be added or removed, and reads can be added. Put the old settings back, or give the changed target a new ID so that it starts over.",
   "fleet.cli.about": "Collect a static database fleet into a durable outbox.",
   "fleet.cli.admission_expired": "Nothing was sent for {connection} ({schedule}). The collector wasn't ready to start the read within five seconds.",

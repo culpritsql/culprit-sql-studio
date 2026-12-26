@@ -3,7 +3,11 @@
 //! Each problem rests on one reading, so losing that reading leaves nothing else to see it by.
 
 use culprit_check_kit::test_support::ScanFixture;
-use culprit_model::{Environment, Profile, SourceState, coverage::SourceOutcome, resources::SequenceCapacity};
+use culprit_model::{
+    Environment, MeasurementScope, Profile, SignalScope, SourceState,
+    coverage::SourceOutcome,
+    resources::{SequenceCapacity, Signal, SignalUnit},
+};
 
 use crate::{Snapshot, SnapshotDraft, SnapshotNative};
 
@@ -21,6 +25,10 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
         ("mssql-query-store", mssql::recorded_statements()),
         ("postgres-managed", postgres::managed()),
         ("postgres-aging", postgres::aging()),
+        ("postgres-busy", postgres::busy(true)),
+        ("postgres-quiet", postgres::busy(false)),
+        ("mysql-waiting", mysql::waiting(true)),
+        ("mysql-quiet", mysql::waiting(false)),
         ("mariadb-node-out-of-cluster", mysql::galera_node(false, 0.0)),
         ("mariadb-flow-control", mysql::galera_node(true, 0.5)),
         ("yugabyte-retries", yugabyte::retrying()),
@@ -43,6 +51,19 @@ fn draft(fixture: ScanFixture, read: &[&str]) -> SnapshotDraft {
         reason: None,
     }));
     scan
+}
+
+/// What the whole server counted since the fixture's window began.
+fn of_the_server(key: &str, value: f64, unit: SignalUnit) -> Signal {
+    let counted = Signal::new(key, key, value, unit, SignalScope::SinceStartup).counted_for(Some(240.0));
+    Signal { measurement_scope: Some(MeasurementScope::Server), ..counted }
+}
+
+/// How much of the connection limit is in use now.
+fn connections(percent: f64) -> Signal {
+    let key = culprit_model::resources::signal_id::CONNECTIONS;
+    let now = Signal::new(key, key, percent, SignalUnit::Percent, SignalScope::Now);
+    Signal { measurement_scope: Some(MeasurementScope::Server), ..now }
 }
 
 /// An `integer` sequence that has given out `current`.

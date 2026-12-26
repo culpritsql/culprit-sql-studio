@@ -19,7 +19,7 @@ export function CheckedFine({ report }: { report: Report }) {
       </button>
       {open && <>
         {assessed.length > 0 && <ul>{assessed.map((c) => <li key={c.check}>
-          <Check size={13} className="ok" /><span><span className="t">{c.title}</span><span className="d">{t("ui.checked_fine.no_finding")}</span></span>
+          <Check size={13} className="ok" /><span><span className="t">{c.title}</span><span className="d">{t("ui.checked_fine.no_finding")}{c.reason && ` ${c.reason.text}`}</span></span>
         </li>)}</ul>}
         {limited.length > 0 && <details><summary>{t("ui.checked_fine.limited", { count: String(limited.length) })}</summary><p className="muted">{t("ui.checked_fine.limited_note")}</p><ul>{limited.map((c) => <li key={c.check}>
           <Info size={13} /><span><span className="t">{c.title} · {c.status === "unavailable" ? t("ui.checked_fine.unavailable") : t("ui.checked_fine.insufficient")}</span><span className="d">{c.reason?.text}</span></span>

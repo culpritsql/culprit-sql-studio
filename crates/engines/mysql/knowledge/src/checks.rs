@@ -345,7 +345,7 @@ pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
         MysqlCheck::RowLockWaits,
         Category::Queries,
         culprit_check_kit::who::LOCK_TIME,
-        &[Requirement::Pressure { signal: Some(signal_id::ROW_LOCK_AVG), timed_files: false, complete: true }],
+        &[Requirement::WholeServer(&[signal_id::ROW_LOCK_WAITS, signal_id::ROW_LOCK_TIME, signal_id::ROW_LOCK_AVG])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.row_lock_waits.info.title"),
             description: culprit_model::t!("check.row_lock_waits.info.description"),
@@ -398,7 +398,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             }
         }
         let Some(waits) = decide_row_lock_waits(&LockInput {
-            counter_hours: pressure.uptime_hours,
+            counter_hours: waits.and_then(|s| s.counted_hours).or(pressure.uptime_hours),
             waits: waits.map(|s| s.value),
             waits_are_per_hour: waits.is_some_and(|s| s.unit == culprit_model::resources::SignalUnit::PerHour),
             total_ms: pressure

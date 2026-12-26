@@ -161,20 +161,27 @@ pub fn session_signals(read: &DatabaseOutcomes) -> Vec<Signal> {
 
 pub fn checkpoint_counts(row: &impl NativeRow) -> Result<Checkpoints> {
     let count = |alias| row.value(alias).ok_or_else(invalid)?.map(Counter::parse).transpose();
-    Ok(Checkpoints { timed: count("timed")?, requested: count("requested")? })
+    Ok(Checkpoints {
+        timed: count("timed")?,
+        requested: count("requested")?,
+        counted_hours: number(row, "counted_hours"),
+    })
 }
 
 pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
     if let (Some(timed), Some(requested)) = (counts.timed, counts.requested) {
         let (timed, requested) = (timed.get() as f64, requested.get() as f64);
         if timed + requested > 0.0 {
-            p.base.signals.push(Signal::new(
-                signal_id::CHECKPOINTS,
-                culprit_model::message!("provider.postgres.signal.checkpoints"),
-                timed + requested,
-                SignalUnit::Count,
-                SignalScope::SinceStartup,
-            ));
+            p.base.signals.push(
+                Signal::new(
+                    signal_id::CHECKPOINTS,
+                    culprit_model::message!("provider.postgres.signal.checkpoints"),
+                    timed + requested,
+                    SignalUnit::Count,
+                    SignalScope::SinceStartup,
+                )
+                .counted_for(counts.counted_hours),
+            );
             p.base.signals.push(
                 Signal::new(
                     signal_id::CHECKPOINTS_REQUESTED,
@@ -186,7 +193,8 @@ pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
                 .graded(
                     culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy"),
                     SignalThresholds::AtLeast { watch: 10.0, bad: 30.0 },
-                ),
+                )
+                .counted_for(counts.counted_hours),
             );
         }
     }
@@ -366,7 +374,7 @@ mod tests {
     #[test]
     fn saved_checkpoint_threshold_requires_both_counters_and_follows_the_reader_language() {
         let mut pressure = ScanPressure::default();
-        let mut counts = Checkpoints { timed: Some(Counter::new(4)), requested: None };
+        let mut counts = Checkpoints { timed: Some(Counter::new(4)), requested: None, counted_hours: Some(30.0) };
         push_checkpoint_signals(&counts, &mut pressure);
         assert!(pressure.base.signals.is_empty());
 
@@ -381,7 +389,7 @@ mod tests {
                 signal.healthy,
                 Some(culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy").into())
             );
-            assert_eq!(signal.value, 20.0);
+            assert_eq!((signal.value, signal.counted_hours), (20.0, Some(30.0)));
         });
     }
 

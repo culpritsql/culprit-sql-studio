@@ -93,7 +93,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "file latency" => &[".pressure.files"],
         "replication" => &[".pressure.replicas"],
         "open transactions" => &[".pressure.oldest_transaction"],
-        "database statistics" | "checkpoints" => &[".pressure.signals"],
+        "database statistics" | "checkpoints" | "connection-use" | "global status" => &[".pressure.signals"],
         // Observations only, a part of other rows, or nothing in the demos: then only the outcome of the read is lost.
         "archiver"
         | "checksum_failures"
@@ -380,6 +380,33 @@ fn the_plan_cache_totals_complete_the_check_that_needs_them() {
     let report = analyze(serde_json::to_value(scan).unwrap()).unwrap();
     assert!(report.findings.iter().any(|finding| finding.id == "query-family:plan-cache"));
     assert_eq!(CheckAssessment::unique(&report.assessments, "query-family").unwrap().reason, None);
+}
+
+/// Such a check looks at the server. It isn't doubtful only because its numbers belong to no database.
+#[test]
+fn numbers_of_the_whole_server_answer_and_say_whose_they_are() {
+    let assessed = |name: &str, check: &str, without: Option<&str>| {
+        let (_, scan) = fixtures::all().into_iter().find(|(own, _)| *own == name).unwrap();
+        let demo = Demo::of(name, serde_json::to_value(scan).unwrap());
+        let less = without.map(|path| analyze(demo.without(&Loss::Value(path.into()))).unwrap());
+        let report = less.as_ref().unwrap_or(&demo.report);
+        let assessment = CheckAssessment::unique(&report.assessments, check).unwrap();
+        (assessment.status, assessment.reason.as_ref().map(ToString::to_string))
+    };
+    let whose = culprit_model::t!("evidence.whole_server", time = culprit_model::format::duration(240.0 * 3_600_000.0));
+    let doubt = culprit_model::t!("evidence.whole_server_uncounted");
+    let clean = [
+        ("mysql-quiet", "mysql-waiting", "row-lock-waits"),
+        ("mysql-quiet", "mysql-waiting", "metadata-lock-waits"),
+        ("mysql-quiet", "mysql-waiting", "worker-pressure"),
+        ("postgres-quiet", "postgres-busy", "checkpoint-pressure"),
+    ];
+    for (quiet, busy, check) in clean {
+        assert_eq!(assessed(quiet, check, None), (CheckStatus::Assessed, Some(whose.clone())), "{check}");
+        let uncounted = assessed(quiet, check, Some(".pressure.signals[].counted_hours"));
+        assert_eq!(uncounted, (CheckStatus::InsufficientEvidence, Some(doubt.clone())), "{check}");
+        assert_eq!(assessed(busy, check, None), (CheckStatus::Findings, None), "{check}");
+    }
 }
 
 /// A login that can't read one value still gets a sure answer from each check that doesn't need it.

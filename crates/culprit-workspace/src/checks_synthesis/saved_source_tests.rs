@@ -677,13 +677,14 @@ async fn a_saved_cache_entry_is_reported_when_it_reserves_far_more_memory_than_i
     assert_eq!(judged(5, megabytes(250), megabytes(63)).await, 0, "more than a quarter used");
 }
 
-/// The saved checkpoints of a PostgreSQL server, of this version and in these numbers.
-fn postgres_checkpoints(version: u32, timed: u64, requested: u64) -> Capture {
-    let (id, values) = if version >= 170_000 {
+/// The saved checkpoints of a PostgreSQL server, of this version and in these numbers, counted since `reset`.
+fn postgres_checkpoints(version: u32, timed: u64, requested: u64, reset: Option<&str>) -> Capture {
+    let (id, mut values) = if version >= 170_000 {
         ("pg_stat_checkpointer", serde_json::json!({ "num_timed": timed, "num_requested": requested }))
     } else {
         ("pg_stat_bgwriter", serde_json::json!({ "checkpoints_timed": timed, "checkpoints_req": requested }))
     };
+    values["stats_reset"] = reset.into();
     postgres_server(version, id, values)
 }
 
@@ -714,21 +715,29 @@ pub(super) fn postgres_server(version: u32, id: &'static str, values: serde_json
 #[tokio::test]
 async fn a_postgres_server_is_judged_once_and_by_name() {
     for version in [160_000, 170_000] {
-        let judged = async |timed, requested| {
-            let (source, records) = postgres_checkpoints(version, timed, requested);
+        let judged = async |timed, requested, reset| {
+            let (source, records) = postgres_checkpoints(version, timed, requested, reset);
             let capture = seal_operational(source, records).await;
             let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
             output.validate().unwrap();
             assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
             // The checks of one database aren't named, neither as done nor as missing.
-            let asked: Vec<_> =
-                output.description.finding_evaluations.checks.iter().map(|state| state.check.to_string()).collect();
-            assert_eq!(asked, ["checkpoint-pressure"]);
-            output.findings
+            let [state] = output.description.finding_evaluations.checks.as_slice() else { panic!("one check") };
+            assert_eq!(state.check, "checkpoint-pressure");
+            (output.findings, state.status)
         };
-        assert!(judged(90, 10).await.is_empty(), "{version}");
+        // The counters say since when they count. An hour of them is an answer.
+        for (reset, expected) in [
+            (Some("2020-01-01T02:00:00Z"), CheckStatus::Assessed),
+            (Some("2020-01-01T11:30:00Z"), CheckStatus::InsufficientEvidence),
+            (None, CheckStatus::InsufficientEvidence),
+        ] {
+            let (found, status) = judged(90, 10, reset).await;
+            assert_eq!((found.len(), status), (0, expected), "{version} {reset:?}");
+        }
 
-        let found = judged(50, 50).await;
+        let (found, status) = judged(50, 50, None).await;
+        assert_eq!(status, CheckStatus::Findings);
         let [row] = found.as_slice() else { panic!("{version}: {}", found.len()) };
         assert_eq!(row.finding.check, "checkpoint-pressure");
         assert_eq!(row.database, None);

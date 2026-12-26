@@ -47,6 +47,8 @@ impl FreezeAge {
 pub struct Checkpoints {
     pub timed: Option<Counter>,
     pub requested: Option<Counter>,
+    /// Since somebody reset these two last.
+    pub counted_hours: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -144,9 +146,13 @@ pub fn file_io_sql(version_num: u32) -> String {
 
 pub fn checkpoints_sql(version: u32) -> &'static str {
     if version >= 170_000 {
-        "SELECT num_timed::text AS timed,num_requested::text AS requested FROM pg_catalog.pg_stat_checkpointer"
+        "SELECT num_timed::text AS timed,num_requested::text AS requested,
+                (extract(epoch FROM now() - stats_reset) / 3600)::float8 AS counted_hours
+           FROM pg_catalog.pg_stat_checkpointer"
     } else {
-        "SELECT checkpoints_timed::text AS timed,checkpoints_req::text AS requested FROM pg_catalog.pg_stat_bgwriter"
+        "SELECT checkpoints_timed::text AS timed,checkpoints_req::text AS requested,
+                (extract(epoch FROM now() - stats_reset) / 3600)::float8 AS counted_hours
+           FROM pg_catalog.pg_stat_bgwriter"
     }
 }
 
