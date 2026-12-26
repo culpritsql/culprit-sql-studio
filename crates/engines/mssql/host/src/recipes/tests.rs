@@ -102,6 +102,9 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
 fn subject(kind: RecipeSubject) -> CollectionSubject {
     match kind {
         RecipeSubject::Database => CollectionSubject::Database,
+        RecipeSubject::Shared(SharedResourceKind::Pool) => {
+            CollectionSubject::Shared { resource: selections::waiting_pool().0.target.shared().unwrap().clone() }
+        }
         RecipeSubject::Shared(kind) => CollectionSubject::Shared {
             resource: SharedResourceIdentity {
                 engine: engine_ids::MSSQL,

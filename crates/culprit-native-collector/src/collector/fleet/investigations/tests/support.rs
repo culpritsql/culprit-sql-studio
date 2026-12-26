@@ -1170,7 +1170,11 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             SourceObservation::Snapshot {
                 snapshot,
                 header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
-                scope: None,
+                scope:
+                    None
+                    | Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
+                        ..
+                    })),
             } => CollectionSelection::plain_snapshot(snapshot.dataset),
             _ => panic!(),
         },

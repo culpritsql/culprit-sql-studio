@@ -107,8 +107,7 @@ impl Investigations {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             self.bindings.observe_shared(&job.target, source, owner, revision)?;
-        }
-        if (matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
+        } else if (matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
             || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection()))
             && result.event.status == CollectionStatus::Complete
             && let (Some(source), Some(revision)) = (&result.source, route)

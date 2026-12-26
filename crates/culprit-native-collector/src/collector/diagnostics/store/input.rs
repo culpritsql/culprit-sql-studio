@@ -596,10 +596,7 @@ impl CaptureStore {
             return Err(locate_error!(integrity()));
         }
         let source = validated.manifest.description.clone().ok_or_else(|| locate_error!(integrity()))?;
-        if !matches!(source.target, CollectionTarget::Shared(_)) {
-            return Ok(None);
-        }
-        if !shared_owner_source(&source) {
+        if !source.is_shared_resource_poll() {
             return Ok(None);
         }
         let parent = DiagnosticCaptureRef {

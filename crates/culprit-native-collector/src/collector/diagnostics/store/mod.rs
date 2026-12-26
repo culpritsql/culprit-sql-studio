@@ -40,7 +40,7 @@ pub(crate) use culprit_core::telemetry::diagnostic_custody::{
     eligible_manifest, evidence_cache_source, source_read_result_focus, source_read_retains_rows,
     takes_back_incident_rows_only,
 };
-use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent, shared_owner_source};
+use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};

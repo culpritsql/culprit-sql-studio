@@ -1,7 +1,7 @@
 //! The registered selector identifies recorded executions. Scope comparison needs a fully bound original.
 use crate::telemetry::{
     CollectionDescription, DiagnosticScope, DiagnosticSourceKind, RecipeSelector, RecordedExecutionFocus,
-    SnapshotDataset, SourceObservation, SourceReadQuestion,
+    SourceReadQuestion, StateSnapshotDescription,
 };
 use culprit_protocol::CollectionTarget;
 
@@ -35,11 +35,8 @@ impl CollectionDescription {
                 self.target == CollectionTarget::Shared(target.clone())
                     && self.partition == *partition
                     && self.source == *expected
-                    && matches!(
-                        &self.observation,
-                        SourceObservation::Snapshot { snapshot, header: None, scope: None }
-                            if snapshot.is_valid() && snapshot.dataset == SnapshotDataset::Operational
-                    )
+                    && self.is_shared_resource_poll()
+                    && self.observation.snapshot().is_some_and(StateSnapshotDescription::is_valid)
             }
         }
     }

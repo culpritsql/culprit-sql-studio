@@ -3,8 +3,12 @@ use super::{
     MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority, MssqlPoolNativeLimitation,
     MssqlPoolNativeMember, MssqlPoolNativeScope,
 };
+use crate::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCES;
 use crate::row::{NativeRow, Val};
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{
+    ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
+};
+use culprit_protocol::{DatasetFields, StateSnapshotDescription};
 
 pub fn identity_row() -> NativeRow {
     NativeRow::of(&[
@@ -67,4 +71,22 @@ pub fn of_process(from: &str, until: &str, start: Option<&str>) -> MssqlPoolCurr
     authority.native = Some(Box::new(MssqlPoolNativeAuthority { after: before.key().expect("a small scope"), before }));
     assert!(authority.is_valid());
     authority
+}
+
+/// The poll of a pool that could read only this one of its sources.
+pub fn poll_of<D>(
+    pool: &MssqlPoolCurrentAuthority,
+    source: &str,
+    records: u32,
+    is_all: bool,
+) -> StateSnapshotDescription<DatasetFields<D>> {
+    let others = MSSQL_POOL_OPERATIONAL_SOURCES.iter().filter(|other| **other != source);
+    let unread = others.map(|other| StateSourceCoverage::unavailable((*other).into(), ErrorCode::Unsupported, None));
+    StateSnapshotDescription {
+        dataset: DatasetFields::Operational,
+        observed_from: pool.before.observed_at.clone(),
+        observed_until: pool.after.observed_at.clone(),
+        records,
+        sources: std::iter::once(StateSourceCoverage::observed(source.into(), records, is_all)).chain(unread).collect(),
+    }
 }

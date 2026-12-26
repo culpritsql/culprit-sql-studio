@@ -2,8 +2,7 @@
 use super::{
     BuiltinCaptureFiles, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error, FocusedAnalysis,
-    Result, SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription, TelemetryRecord,
-    diagnostic_original_source_kind,
+    Result, SourceObservation, SourceReadFocus, TelemetryRecord, diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
@@ -90,7 +89,7 @@ pub fn evidence_cache_source(
             && source.observation.covers_request()
             && (investigation.is_none() || eligible_source(source, investigation)?));
     }
-    if shared_owner_source(source) {
+    if source.is_shared_resource_poll() {
         return Ok(investigation.is_none());
     }
     eligible_source(source, investigation)
@@ -104,20 +103,6 @@ pub fn investigation_intent<'a>(
         .map(|lineage| lineage.intent_for_source(source))
         .transpose()
         .map_err(|_| locate_error!(integrity(), "outbox.investigation.lineage_matches_source"))
-}
-
-pub fn shared_owner_source(source: &CollectionDescription) -> bool {
-    matches!(
-        (&source.target, &source.observation),
-        (
-            CollectionTarget::Shared(resource),
-            SourceObservation::Snapshot {
-                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Operational, .. },
-                header: None,
-                scope: None,
-            }
-        ) if source.partition.epoch_for_member(resource).is_some()
-    )
 }
 
 /// The result selection comes from authenticated intent lineage, never a dataset or source-name guess.

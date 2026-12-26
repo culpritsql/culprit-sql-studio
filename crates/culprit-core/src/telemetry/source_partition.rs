@@ -14,6 +14,16 @@ impl CollectionDescription {
             && captures_of(&self.target.engine()).needs_authority(&self.target)
     }
 
+    /// Whether this is the poll of a shared resource that also names its process. A server's poll needs no more. The poll
+    /// of a pool runs in one of its databases, so it also has to prove its pool.
+    pub fn is_shared_resource_poll(&self) -> bool {
+        let SourceObservation::Snapshot { snapshot, header: None, scope } = &self.observation else { return false };
+        snapshot.dataset == SnapshotDataset::Operational
+            && scope.is_some() == self.requires_operational_scope()
+            && matches!(&self.target, CollectionTarget::Shared(resource)
+                if self.partition.epoch_for_member(resource).is_some())
+    }
+
     /// Structural native-instance census ownership; storage authenticity and selected-source admission stay separate.
     pub fn has_qualified_instance_activity(&self) -> bool {
         self.observation.has_qualified_instance_activity(&self.target, &self.partition)

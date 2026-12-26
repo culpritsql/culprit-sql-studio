@@ -124,24 +124,19 @@ fn observe(
 ) -> DiagnosticObservationUpdate {
     let at = at(minute);
     let count = u32::try_from(rows.len()).unwrap();
-    let mut snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Operational,
-        observed_from: at.clone(),
-        observed_until: at.clone(),
-        records: count,
-        sources: vec![StateSourceCoverage::observed(rows[0].source.to_string(), count, is_all)],
-    };
     let observation = match place.pool {
         Some(authority) => {
-            let unread = pool::MSSQL_POOL_OPERATIONAL_SOURCES.iter().filter(|source| **source != rows[0].source);
-            let unsupported = |source: &&str| {
-                StateSourceCoverage::unavailable((*source).into(), culprit_model::ErrorCode::Unsupported, None)
-            };
-            snapshot.sources.extend(unread.map(unsupported));
+            let snapshot = pool::fixture::poll_of(&authority, &rows[0].source, count, is_all);
             let scope = crate::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) };
             SourceObservation::engine_snapshot(snapshot, scope)
         }
-        None => SourceObservation::plain_snapshot(snapshot),
+        None => SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: at.clone(),
+            observed_until: at.clone(),
+            records: count,
+            sources: vec![StateSourceCoverage::observed(rows[0].source.to_string(), count, is_all)],
+        }),
     };
     let source = CollectionDescription {
         target: place.target,

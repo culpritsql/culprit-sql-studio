@@ -7,6 +7,10 @@ use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use crate::collector::fleet::scheduler::FocusRetry;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{ErrorCode, SharedResourceKind, error_detail::CollectionStop};
+use culprit_mssql::{
+    read_sources::resources::SCHEDULERS,
+    resources::{pool, schedulers},
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
@@ -28,6 +32,9 @@ async fn fixture(shared: bool, qualified: bool) -> Harness {
 }
 /// Tasks wait for a worker of a whole server, of one node or of a pool.
 pub(in crate::collector::fleet::investigations) async fn shared_by(kind: SharedResourceKind) -> Harness {
+    if kind == SharedResourceKind::Pool {
+        return pool_fixture().await;
+    }
     let (mut source, records) = worker_starvation_basis(true);
     let CollectionTarget::Shared(owner) = &mut source.target else { panic!() };
     owner.kind = kind;
@@ -36,11 +43,36 @@ pub(in crate::collector::fleet::investigations) async fn shared_by(kind: SharedR
     fixture_of(Frame { source, records }, true).await
 }
 async fn fixture_of(Frame { source, records }: Frame, qualified: bool) -> Harness {
-    let mut fixture = if matches!(source.target, CollectionTarget::Shared(_)) {
+    let fixture = if matches!(source.target, CollectionTarget::Shared(_)) {
         Harness::with_shared_original(Frame { source, records }).await
     } else {
         Harness::with_activity(Frame { source, records }).await
     };
+    asks_about_workers(fixture, qualified)
+}
+/// Two polls of a pool in which tasks wait for a worker. The second one opens the incident.
+async fn pool_fixture() -> Harness {
+    let [first, second] = ["2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z"].map(waiting_pool);
+    let mut fixture = asks_about_workers(Harness::with_shared_original(first).await, true);
+    fixture.backend.shared = Some(second);
+    fixture
+}
+fn waiting_pool(at: &str) -> Frame {
+    let pool = pool::fixture::of_process(at, at, Some("start"));
+    let row = culprit_core::Observation::from_counters(SCHEDULERS.id, schedulers::fixture::with_waiting(0, 5)).unwrap();
+    let source = CollectionDescription {
+        target: CollectionTarget::Shared(pool.before.pool.clone()),
+        partition: pool.partition(),
+        source: pool::MSSQL_POOL_OPERATIONAL_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            pool::fixture::poll_of(&pool, SCHEDULERS.id, 1, true),
+            culprit_core::facts::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(pool) },
+        ),
+    };
+    Frame { source, records: vec![TelemetryRecord::Operational(row)] }
+}
+fn asks_about_workers(mut fixture: Harness, qualified: bool) -> Harness {
     fixture.backend.recipe.id = "fixture.worker-starvation".into();
     fixture.backend.recipe.selector = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector();
     let context = fixture.backend.activity.source.source_read_context().unwrap();
@@ -129,8 +161,11 @@ async fn about_workers(runtime: &Runtime, latest: &OutboxEntry) -> Option<Diagno
 #[tokio::test]
 async fn request_and_sessionless_shared_originals_plan_one_bounded_question_and_persist_the_exact_answer_without_reopen()
  {
-    for shared in [false, true] {
-        let mut runtime = Runtime::from_fixture(fixture(shared, true).await).await;
+    // The poll of a pool also proves its pool, and it names the role of the database that it was read in.
+    for (fixture, shared) in
+        [(fixture(false, true).await, false), (fixture(true, true).await, true), (pool_fixture().await, true)]
+    {
+        let mut runtime = Runtime::from_fixture(fixture).await;
         let original = owed(&runtime).await.into_iter().next().unwrap();
         assert_eq!(original.signal.activity_key().is_none(), shared);
         assert!(runtime.enroll().await);
@@ -163,6 +198,8 @@ async fn request_and_sessionless_shared_originals_plan_one_bounded_question_and_
         assert_eq!(answer.result, capture);
         assert_eq!(answer.evidence.unassigned_threadpool_waits, 1);
         assert_eq!(answer.evidence.assigned_workers, 4);
+        let named = answer.incident_history_words().any(|words| words.render().contains("session 63 kept"));
+        assert!(named, "the incident says who has the workers: {answer:?}");
         runtime.reconcile().await;
         assert!(!runtime.enroll().await);
         assert_eq!(

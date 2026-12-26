@@ -6,14 +6,18 @@ use culprit_mssql::{
         mssql_request_statement_identity,
         page_waits::capture::{ActivityRequestSelector, AskedRequests},
     },
-    resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    resources::{
+        pool::{self, settings::MSSQL_POOL_SETTINGS_SOURCE},
+        schedulers,
+    },
 };
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
+use culprit_core::Observation;
 use culprit_core::facts::mssql as binding;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest};
+use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest, time::SourceContinuity};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::MssqlQuestion;
 use culprit_protocol::{
@@ -63,18 +67,38 @@ fn sql_scope(source: &CollectionDescription) -> &MssqlFact {
     let Some(EngineFact::Mssql(scope)) = source.observation.engine_scope() else { panic!("SQL Server fixture scope") };
     scope
 }
+/// The poll of a pool in which tasks wait for a worker.
+pub(super) fn waiting_pool() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    const AT: &str = "2020-01-01T12:00:00Z";
+    let pool = pool::fixture::of_process(AT, AT, Some("start"));
+    let schedulers = culprit_mssql::read_sources::resources::SCHEDULERS.id;
+    let row = Observation::from_counters(schedulers, schedulers::fixture::with_waiting(0, 5)).unwrap();
+    let source = CollectionDescription {
+        target: CollectionTarget::Shared(pool.before.pool.clone()),
+        partition: pool.partition(),
+        source: pool::MSSQL_POOL_OPERATIONAL_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            pool::fixture::poll_of(&pool, schedulers, 1, true),
+            MssqlFact::MssqlPoolCurrentScope { authority: Box::new(pool) },
+        ),
+    };
+    (source, vec![TelemetryRecord::Operational(row)])
+}
 pub(super) fn worker_request(subject: &CollectionSubject) -> CollectionRequest {
-    let (mut original, records) = match subject {
-        CollectionSubject::Shared { .. } => saved::shared_worker_queue(),
+    let (original, records) = match subject {
+        CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool => waiting_pool(),
+        CollectionSubject::Shared { resource } => {
+            let (mut original, records) = saved::shared_worker_queue();
+            original.target = CollectionTarget::Shared(resource.clone());
+            let SourcePartition::InstanceLocal { member, .. } = &mut original.partition else {
+                panic!("instance-local worker source")
+            };
+            *member = Some(resource.clone());
+            (original, records)
+        }
         _ => saved::worker_queue(),
     };
-    if let CollectionSubject::Shared { resource } = subject {
-        original.target = CollectionTarget::Shared(resource.clone());
-        let SourcePartition::InstanceLocal { member, .. } = &mut original.partition else {
-            panic!("instance-local worker source")
-        };
-        *member = Some(resource.clone());
-    }
     let capture = CaptureIdentity {
         observation_id: "controlled-worker-native-basis".into(),
         revision: Some(CaptureRevision {

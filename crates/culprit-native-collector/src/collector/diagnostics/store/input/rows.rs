@@ -28,7 +28,7 @@ impl DiagnosticRows {
             RowSelection::Diagnostic => {
                 !source.observation.is_source_read_result() || source_read_retains_rows(source, investigation)?
             }
-            RowSelection::SharedOwner => shared_owner_source(source),
+            RowSelection::SharedOwner => source.is_shared_resource_poll(),
         };
         self.focus = if matches!(self.selection, RowSelection::Diagnostic) && self.selected {
             source_read_result_focus(source, investigation)?.cloned()

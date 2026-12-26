@@ -211,7 +211,10 @@ impl SharedReadAuthority for SharedResourceReadScope {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
         let scope = Self { target: target.clone(), partition: context.partition.clone() };
-        if !context.has_qualified_local_owner() || context.database_writable.is_some() || !scope.is_valid() {
+        // A server has no role. A pool's poll names the one of the database that it was read in, and that says nothing
+        // about the pool.
+        let has_role = context.database_writable.is_some() && target.kind != SharedResourceKind::Pool;
+        if !context.has_qualified_local_owner() || has_role || !scope.is_valid() {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(scope)
@@ -271,6 +274,23 @@ mod tests {
 
         original.database_writable = Some(true);
         assert!(SharedResourceReadScope::from_context(&original).is_err());
+    }
+
+    #[test]
+    fn the_role_of_the_database_that_a_pool_was_read_in_says_nothing_about_the_pool() {
+        const AT: &str = "2020-01-01T12:00:00Z";
+        let pool = crate::resources::pool::fixture::of_process(AT, AT, Some("start"));
+        let read = |database_writable| NativeReadContext {
+            target: CollectionTarget::Shared(pool.before.pool.clone()),
+            partition: pool.partition(),
+            observed_from: AT.into(),
+            observed_until: AT.into(),
+            database_writable,
+        };
+        // The poll names the role. The answer doesn't.
+        let asked = SharedResourceReadScope::from_context(&read(Some(true))).unwrap();
+        assert!(asked.matches_context(&read(None)));
+        assert!(asked.matches_context(&read(Some(false))), "another database of the same pool");
     }
 
     /// What was asked without the role of the original is also accepted without it, and says so.
