@@ -23,7 +23,7 @@ pub use relational_input::{
     MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MssqlRelationalInputBinding,
     MssqlRelationalInputProof,
 };
-pub use statement_plan::{FinishedRuns, MssqlStatementPlan};
+pub use statement_plan::{FinishedRuns, LastRun, MssqlStatementPlan};
 pub use type_schema::*;
 
 const MAX_CACHED_TEXT_BYTES: usize = 4 * 1024 * 1024;

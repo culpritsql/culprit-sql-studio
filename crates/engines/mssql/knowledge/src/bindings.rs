@@ -57,6 +57,7 @@ fn export_engine_declarations() {
     crate::plan_cache::retained::RetainedPlanProvenance::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();
     crate::plan_cache::definitions::FinishedRuns::export(&config).unwrap();
+    crate::plan_cache::definitions::LastRun::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlStatementPlan::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedPayload::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlModuleParameters::export(&config).unwrap();

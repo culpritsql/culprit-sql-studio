@@ -459,7 +459,7 @@ def binding_owners():
             ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            FinishedRuns MemoryRequests MssqlStatementPlan NamedStatement StatementShare TemporaryShare
+            FinishedRuns LastRun MemoryRequests MssqlStatementPlan NamedStatement StatementShare TemporaryShare
             CollectedPageServerReadsAnalysis MssqlTableIndexOperation
             MssqlRecoveryEndpoint MssqlRedoRequest
 

@@ -1,13 +1,16 @@
 //! The plan that the cache has for a statement that an incident names.
 use super::MssqlCachedPayload;
-use crate::{plan_cache::runtime::CachedStatementLocator, source_read::statement_definitions::MAX_SELECTED_STATEMENTS};
+use crate::{
+    plan_cache::runtime::CachedStatementLocator, source_read::statement_definitions::MAX_SELECTED_STATEMENTS,
+    sql_time::native_time,
+};
 use culprit_model::{Counter, Result, locate_error};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Every run of the plan that has ended, as the server still counts them.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct FinishedRuns {
@@ -16,6 +19,31 @@ pub struct FinishedRuns {
     pub most_reserved_kibibytes: Option<Counter>,
     /// The most that one of them used. That can be another run.
     pub most_used_kibibytes: Option<Counter>,
+    pub last: Option<LastRun>,
+}
+
+/// The run that began last among those that have ended. Every session can have run it, so its time has to say whose it is.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct LastRun {
+    /// In the server's own time, like the start of a request.
+    pub began_without_offset: String,
+    pub elapsed_us: Counter,
+    /// Of all its threads together, so it can be more than the time that passed.
+    pub cpu_us: Option<Counter>,
+    /// Pages, wherever they were.
+    pub logical_reads: Option<Counter>,
+    /// Those of them that had to come from the disk.
+    pub reads: Option<Counter>,
+    pub rows_returned: Option<Counter>,
+}
+
+impl FinishedRuns {
+    fn is_valid(&self) -> bool {
+        let began = self.last.as_ref().map(|last| last.began_without_offset.as_str());
+        self.runs.get() > 0 && began.is_none_or(|began| native_time(began).is_ok_and(|exact| exact == began))
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -38,7 +66,7 @@ impl MssqlStatementPlan {
             && self.locator.is_valid()
             && self.statement.is_valid()
             && self.plan.is_valid()
-            && self.finished_runs.is_none_or(|finished| finished.runs.get() > 0)
+            && self.finished_runs.as_ref().is_none_or(FinishedRuns::is_valid)
     }
 
     /// Every reader gets the same one, so it says nothing about the handles.

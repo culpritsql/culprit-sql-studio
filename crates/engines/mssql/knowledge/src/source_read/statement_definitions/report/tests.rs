@@ -83,6 +83,7 @@ fn the_runs_that_have_ended_say_what_they_used() {
         runs: Counter::new(12),
         most_reserved_kibibytes: Some(Counter::new(480 * 1024)),
         most_used_kibibytes: Some(Counter::new(12 * 1024)),
+        last: None,
     });
     let said = words(1024, 0, Some(found), SourceState::Collected);
     let expected = "The 12 runs of this plan that had already ended reserved at most 480 MB and used at most 12.0 MB.";

@@ -16,9 +16,36 @@ fn a_statement_in_its_first_run_has_a_plan_and_no_finished_run() {
     assert_eq!(found.finished_runs, None);
     let runs = [("runs", Val::Int(3)), ("most_reserved_kb", Val::Int(4_096)), ("most_used_kb", Val::Int(512))];
     let finished = read(&runs).unwrap().finished_runs.unwrap();
+    assert_eq!(finished.last, None);
     assert_eq!((finished.runs, finished.most_reserved_kibibytes), (Counter::new(3), Some(Counter::new(4_096))));
     assert_eq!(finished.most_used_kibibytes, Some(Counter::new(512)));
     assert!(read(&[("runs", Val::Int(0))]).is_err(), "the server counts only finished runs");
+}
+
+#[test]
+fn the_last_run_that_ended_keeps_its_time_and_its_work() {
+    let ended = [
+        ("runs", Val::Int(3)),
+        ("last_began", Val::Text("2020-01-01T09:00:00.4866667".into())),
+        ("last_elapsed_us", Val::Int(99_526_000)),
+        ("last_cpu_us", Val::Int(99_335_000)),
+        ("last_logical_reads", Val::Int(1_012_497)),
+        ("last_reads", Val::Int(12)),
+        ("last_rows", Val::Null),
+    ];
+    let last = read(&ended).unwrap().finished_runs.unwrap().last.unwrap();
+    let expected = LastRun {
+        began_without_offset: "2020-01-01T09:00:00.4866667".into(),
+        elapsed_us: Counter::new(99_526_000),
+        cpu_us: Some(Counter::new(99_335_000)),
+        logical_reads: Some(Counter::new(1_012_497)),
+        reads: Some(Counter::new(12)),
+        rows_returned: None,
+    };
+    assert_eq!(last, expected);
+    for (column, value) in [("last_elapsed_us", Val::Null), ("last_began", Val::Text("yesterday".into()))] {
+        assert!(read(&[&[(column, value)], ended.as_slice()].concat()).is_err(), "{column}");
+    }
 }
 
 /// The plan and the text have the values of the query, and nobody may read them.
