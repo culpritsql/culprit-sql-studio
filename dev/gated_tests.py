@@ -30,8 +30,7 @@ ITEM = re.compile(r"\bmod\s+(\w+)\s*([;{])|\bfn\s+(\w+)|#\s*!?\s*\[|[;{}]")
 _WORKSPACE, _DAY = "culprit-workspace", "source_host::tests::startup::simulated_day::"
 _CHILD = "another test starts it as a process of its own"
 NOT_RUN = {
-    ("culprit-cli", "tests::stalled_stack_fixture"): _CHILD,
-    ("culprit-cli", "tests::saved_report_small_stack_fixture"): _CHILD,
+    **{("culprit-cli", f"tests::{name}_stack_fixture"): _CHILD for name in ("stalled", "saved_report_small")},
     ("culprit-mssql-provider", "tables::native_tests::temporal::owned_sql2016_temporal_retention_columns_remain_"
      "unsupported_without_erasing_native_roles"): "SQL Server 2016 has no container image",
     ("culprit-mssql-provider", "read::native_tests::stops::a_stopped_read_says_how_it_ended"): "a person names its server",
