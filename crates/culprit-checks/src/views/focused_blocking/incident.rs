@@ -160,25 +160,26 @@ fn add_last_request<S: ActivitySession, L: ActivityLock>(
 }
 
 fn explain_idle_transaction<L>(chain: &BlockingChain<L>, profile: &Profile, explanation: &mut IncidentExplanation) {
+    let head = MessageValue::name(&chain.head);
     let (has_age, duration) = match chain.transaction_ms.filter(|ms| ms.is_finite() && *ms >= 0.0) {
         Some(ms) => ("yes", MessageValue::Duration(ms)),
         None => ("no", MessageValue::Text(String::new())),
     };
     explanation.victim_summary = Some(message!(
         "view.blocking.synthesis.idle_transaction.victim",
-        head = chain.head.as_str(),
+        head = &head,
         has_age = MessageValue::keyword(has_age),
         duration = duration
     ));
     let mechanism = message!(
         "view.blocking.synthesis.idle_transaction.mechanism",
-        head = chain.head.as_str(),
+        head = &head,
         n = chain.waiters,
         count = MessageValue::Digits(chain.waiters.to_string())
     );
     explanation.claim(DerivedClaimKind::Observed, mechanism);
     explanation.append_action_message(Message::paragraph(vec![
-        message!("view.blocking.synthesis.idle_transaction.action", head = chain.head.as_str()),
+        message!("view.blocking.synthesis.idle_transaction.action", head = head),
         profile.reporting.idle_in_transaction_prevention_advice.to_message(),
     ]));
 }

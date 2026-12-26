@@ -18,6 +18,7 @@ use culprit_model::{
     format,
     i18n::ReportText,
     plan::DefinitionPayload,
+    redact::redact_message_values,
     reports::dashboard::TileStatus,
     t,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
@@ -144,6 +145,13 @@ fn an_idle_transaction_is_told_with_its_age() {
         };
         let mut explanation = IncidentExplanation::default();
         explain_idle_transaction(&chain, &PROFILE, &mut explanation);
+        let mut kept = vec![explanation.victim_summary.clone().unwrap(), explanation.claims[0].1.clone()];
+        kept.push(explanation.developer_action.clone().unwrap());
+        for sentence in &mut kept {
+            let said = sentence.render();
+            redact_message_values(sentence, &|_| "?".into());
+            assert_eq!(sentence.render(), said, "the archive keeps which session it was");
+        }
         explanation.victim_summary.unwrap().render()
     };
     let without = told(None);
