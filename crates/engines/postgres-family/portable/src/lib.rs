@@ -218,7 +218,7 @@ pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWo
         },
     }),
     buffered_loop: None,
-    exclude_loop_inner: None,
+    judges_loop: None,
 };
 
 fn not_in_subplans(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {

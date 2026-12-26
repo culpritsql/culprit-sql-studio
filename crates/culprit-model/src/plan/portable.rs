@@ -239,6 +239,13 @@ impl PlanNode {
         }
     }
 
+    /// Whether this step or one below it passes the test.
+    pub fn any(&self, test: &impl Fn(&PlanNode) -> bool) -> bool {
+        let mut steps = Vec::new();
+        self.walk(&mut steps);
+        steps.into_iter().any(test)
+    }
+
     /// The rows the plan estimates for one run, or `None` where it states none.
     pub fn stated_rows(&self) -> Option<f64> {
         (!self.facts.estimated_rows_unavailable).then_some(self.est_rows)
@@ -266,7 +273,7 @@ impl PlanNode {
     pub fn has_run(&self) -> bool {
         // PostgreSQL gives the rows of one run on average, so all of them together can be a fraction.
         self.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-            && self.act_executions.is_some_and(|runs| super::access::exact_count(runs) && runs >= 1.0)
+            && self.act_executions.is_some_and(|runs| crate::native_counters::is_unrounded_count(runs) && runs >= 1.0)
     }
 
     /// How many times the operator ran, counted the way its estimate counts executions: measured when the plan has
@@ -664,6 +671,17 @@ impl PortablePlan {
         let mut out = Vec::new();
         visit(&self.root, false, &planned, &mut out);
         out
+    }
+
+    /// The joins that the engine itself says have no predicate. A warning of the whole plan belongs to its first join.
+    pub fn joins_without_predicate(&self) -> Vec<u32> {
+        let nodes = self.nodes();
+        let warned: Vec<u32> =
+            nodes.iter().filter(|n| n.warnings.contains(&PlanWarning::NoJoinPredicate)).map(|n| n.id).collect();
+        if warned.is_empty() && self.warnings.contains(&PlanWarning::NoJoinPredicate) {
+            return nodes.iter().find(|n| n.kind == NodeKind::Join).map(|n| n.id).into_iter().collect();
+        }
+        warned
     }
 
     /// Steps doing work that carry no cost of their own in a plan that weighs its steps: MySQL and MariaDB put none on a

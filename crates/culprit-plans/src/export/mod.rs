@@ -344,7 +344,7 @@ pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     } else {
         let mut diff = crate::plan_diff::diff_for_admitted_pair(before, &before_name, after, &after_name, catalogs);
         if let Some(pair) = native {
-            crate::plan_compare::append_native_scenario(&mut diff, &pair, [before, after], &before_name, &after_name);
+            crate::plan_compare::append_native_scenario(&mut diff, &pair, &before_name, &after_name);
         }
         diff
     };

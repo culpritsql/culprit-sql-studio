@@ -21,17 +21,6 @@ pub(super) fn spilled_bytes(n: &PlanNode) -> Option<f64> {
 
 pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
-    for n in cx.nodes.iter().filter(|n| n.facts().exchange_spill == Some(true)) {
-        let mut d = Draft::new(PortablePlanRule::Spill.id(), InsightArea::Parallelism, cx.share(n), vec![n.id]);
-        d.title = match spilled_bytes(n) {
-            Some(b) => recipe(|| t!("insight.spill.exchange.title_size", op = &n.op, size = format::bytes(b))),
-            None => recipe(|| t!("insight.spill.exchange.title", op = &n.op)),
-        };
-        d.detail = message!("insight.spill.exchange.detail");
-        d.fix = message!("insight.spill.exchange.fix");
-        d.verify = message!("insight.spill.exchange.verify");
-        out.push(d);
-    }
     // The shared misestimate threshold establishes an observed mismatch, not the spill's cause.
     let misestimated: HashMap<u32, f64> = cx.plan.root.misestimates().into_iter().collect();
     for n in cx.nodes.iter().filter(|n| n.warnings.contains(&PlanWarning::Spill)) {

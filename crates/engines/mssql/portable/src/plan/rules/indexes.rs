@@ -309,7 +309,7 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
         };
         // Nothing to create on a table the plan doesn't name.
         if let Some(input) = relational_input_for_target(n, table.as_deref()) {
-            d.fix = statistics::relational_input_advice(input, &leaf);
+            d.fix = table_inputs::advice(input, &leaf);
             d.verify = message!("insight.relational_input.verify");
         } else {
             d.fix_sql = first_object_node(n).and_then(|node| {

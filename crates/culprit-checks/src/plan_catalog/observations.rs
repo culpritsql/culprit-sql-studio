@@ -12,7 +12,7 @@ use culprit_model::plan::{
     NativePlanFacts, NodeKind, PlanIndexColumns, PlanNode, PlanRelationName, PlanWire, SqlIdent,
 };
 use culprit_model::{Engine, EngineId, PlanPolicy};
-use culprit_plans::insights::{relation_label_for_grammar, relational_input_kind};
+use culprit_plans::insights::relation_label_for_grammar;
 use std::collections::HashMap;
 
 struct Relation<'a> {
@@ -178,7 +178,7 @@ impl<'a> CatalogContext<'a> {
         node.props.remove(TABLE_INDEXES);
         node.props.remove(TABLE_GONE);
         let Some(name) = node.advice_relation(policy.plan).filter(|name| {
-            in_database(name, self.database) && relational_input_kind(node).is_none() && !self.tables.is_empty()
+            in_database(name, self.database) && node.facts().relational_input.is_none() && !self.tables.is_empty()
         }) else {
             return;
         };

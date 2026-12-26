@@ -66,16 +66,6 @@ pub(crate) const PORTABLE_RULES: &[InsightRule] = &[
         InsightRole::Standalone,
     ),
     InsightRule::new(
-        PortablePlanRule::RelationalInputAccess.id(),
-        catalog_key!("insight.relational_input_access.rule"),
-        InsightRole::Standalone,
-    ),
-    InsightRule::new(
-        PortablePlanRule::ParameterContext.id(),
-        catalog_key!("insight.parameter_context.rule"),
-        InsightRole::Standalone,
-    ),
-    InsightRule::new(
         PortablePlanRule::NestedLoops.id(),
         catalog_key!("insight.nested_loops.rule"),
         InsightRole::Standalone,

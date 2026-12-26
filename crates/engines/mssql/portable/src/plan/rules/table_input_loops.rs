@@ -1,32 +1,45 @@
-//! One actual TVP-fed loop can establish repeated access without identifying harmful reuse or an optimal join.
+//! One actual loop that a table-valued parameter feeds can establish repeated access without identifying harmful reuse or an
+//! optimal join.
 
 use super::{
-    relational_inputs::{AccessComparison, exact_count, serial_executions},
+    access::{AccessMeasurement, serial_executions},
     *,
 };
-use culprit_model::i18n::recipe;
+use culprit_model::native_counters::is_unrounded_count;
+use culprit_model::plan_facts::RelationalInputKind;
 use culprit_model::{
-    i18n::{Message, MessageValue},
+    PortablePlanRule,
+    i18n::{Message, MessageValue, recipe},
     message,
 };
+
+const MANY_LOOPS: f64 = 10_000.0;
 
 /// A repeated single-row seek can be an efficient implementation. Require materially more native access per
 /// invocation as well as the existing loop-count policy before diagnosing this particular mechanism.
 const MIN_ROWS_PER_INNER_EXECUTION: f64 = 100.0;
 
-pub(super) fn has_relational_input(node: &PlanNode) -> bool {
-    relational_input_kind(node).is_some() || node.children.iter().any(has_relational_input)
+/// Whether this loop is judged here and not by the shared rule. That one asks for statistics or says that another join is
+/// cheaper, which nobody can know of rows that don't come from a stored table.
+pub(crate) fn has_relational_input(node: &PlanNode) -> bool {
+    node.any(&|node| relational_input_kind(node).is_some())
 }
 
-pub(super) fn tvp_loop(cx: &Cx, join: &PlanNode) -> Option<Draft> {
-    ObservedTvpLoop::from_plan(cx, join).map(|observed| observed.render(cx))
+pub(super) fn tvp_loops(cx: &Cx<'_>) -> Vec<Draft> {
+    let without_predicate = cx.plan.joins_without_predicate();
+    cx.nodes
+        .iter()
+        .filter(|join| join.kind == NodeKind::Join && join.op.to_ascii_lowercase().starts_with("nested loop"))
+        .filter(|join| !without_predicate.contains(&join.id))
+        .filter_map(|join| ObservedTvpLoop::from_plan(cx, join).map(|observed| observed.render(cx)))
+        .collect()
 }
 
 struct ObservedTvpLoop<'a> {
     join: &'a PlanNode,
     outer: &'a PlanNode,
     inner: &'a PlanNode,
-    access: AccessComparison,
+    access: AccessMeasurement,
     estimated_output: f64,
     actual_output: f64,
     inner_executions: f64,
@@ -40,30 +53,30 @@ impl<'a> ObservedTvpLoop<'a> {
             return None;
         }
         let outer = cardinality_preserving_tvp_input(outer)?;
-        let access = AccessComparison::from_node(cx, outer)?;
+        let access = AccessMeasurement::from_node(cx, outer)?;
         let (estimated_output, actual_output) = access.output_counts()?;
         let inner_executions = serial_executions(inner)?;
         let inner_accessed = inner.facts().access_rows.filter(|rows| rows.is_valid())?.actual_total?;
-        if !exact_count(actual_output)
-            || !exact_count(access.actual_accessed())
-            || !exact_count(inner_accessed)
+        if !is_unrounded_count(actual_output)
+            || !is_unrounded_count(access.actual_accessed())
+            || !is_unrounded_count(inner_accessed)
             || actual_output < MISESTIMATE_FACTOR * estimated_output.max(1.0)
             || inner_executions != actual_output
             || inner_executions < MANY_LOOPS
             || inner_accessed / inner_executions < MIN_ROWS_PER_INNER_EXECUTION
-            || inner.act_rows.is_none_or(|rows| !exact_count(rows) || rows > inner_accessed)
+            || inner.act_rows.is_none_or(|rows| !is_unrounded_count(rows) || rows > inner_accessed)
         {
             return None;
         }
         Some(Self { join, outer, inner, access, estimated_output, actual_output, inner_executions, inner_accessed })
     }
 
-    fn render(self, cx: &Cx) -> Draft {
-        let input = what_for_grammar(cx.input.policy(), self.outer);
-        let inner = what_for_grammar(cx.input.policy(), self.inner);
+    fn render(self, cx: &Cx<'_>) -> Draft {
+        let input = what_for(self.outer, cx.policy.grammar());
+        let inner = what_for(self.inner, cx.policy.grammar());
         let impact = (cx.subtree(self.inner) + cx.share(self.join)).min(1.0);
         let mut draft = Draft::new(
-            culprit_model::plan::PortablePlanRule::NestedLoops.id(),
+            PortablePlanRule::NestedLoops.id(),
             InsightArea::Query,
             impact,
             vec![self.join.id, self.outer.id, self.inner.id],
@@ -87,16 +100,13 @@ impl<'a> ObservedTvpLoop<'a> {
             ),
         ];
         if self.join.id != cx.plan.root.id
-            && let Some(output) = cx.plan.root.act_rows.filter(|rows| exact_count(*rows))
+            && let Some(output) = cx.plan.root.act_rows.filter(|rows| is_unrounded_count(*rows))
         {
             detail.push(message!("insight.nested_loops.tvp.result", actual = format::plan_rows(output)));
         }
         detail.push(message!("insight.nested_loops.tvp.limit"));
         draft.detail = Message::paragraph(detail);
-        draft.fix = statistics::relational_input_advice_message(
-            culprit_model::plan::RelationalInputKind::TableValuedParameter,
-            &input,
-        );
+        draft.fix = table_inputs::advice(RelationalInputKind::TableValuedParameter, &input);
         draft.verify = message!("insight.nested_loops.tvp.verify");
         draft
     }
@@ -159,9 +169,10 @@ fn qualified_tvp_scan(node: &PlanNode) -> bool {
         && node.children.is_empty()
         && node.index.is_none()
         && node.seek_predicate.is_none()
-        && node.facts().relational_input.is_some_and(|input| {
-            input.qualified_kind() == culprit_model::plan::RelationalInputKind::TableValuedParameter
-        })
+        && node
+            .facts()
+            .relational_input
+            .is_some_and(|input| input.qualified_kind() == RelationalInputKind::TableValuedParameter)
         && node.facts().scan_completion.as_ref().is_some_and(|completion| completion.is_single_completed_serial_scan())
 }
 
@@ -172,7 +183,7 @@ fn direct_inner_access(node: &PlanNode) -> bool {
         && !has_relational_input(node)
 }
 
-fn single_serial_path(cx: &Cx, join: &PlanNode) -> bool {
+fn single_serial_path(cx: &Cx<'_>, join: &PlanNode) -> bool {
     let mut ids = std::collections::BTreeSet::new();
     cx.plan.kind == PlanKind::Actual
         && join.facts().inner_join == Some(true)

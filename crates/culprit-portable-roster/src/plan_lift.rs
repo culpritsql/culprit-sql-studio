@@ -1,7 +1,7 @@
 use culprit_model::plan::PortablePlan;
 use culprit_model::plan::{
     CodecRegistration, ContributionInput, NativeOperand, NativePlanFacts, NativeRuntimeInputRelation, ParsedPlan,
-    PlanCodec, PlanContributions, PlanInsight, PlanView, Probe,
+    PlanCodec, PlanContributions, PlanInsight, PlanView, Probe, RuntimeInputs, SameInputFinding,
 };
 use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result};
 
@@ -47,14 +47,14 @@ pub(super) const fn lift_hooks<L: Lift>() -> Option<&'static PlanContributions<A
     if L::HOOKS.is_none() {
         return None;
     }
-    if L::HOOKS.expect("only installed hooks are lifted").compare_runtime_inputs.is_some() {
+    if L::HOOKS.expect("only installed hooks are lifted").runtime_inputs.is_some() {
         Some(&PlanContributions {
-            compare_runtime_inputs: Some(compare_runtime_inputs::<L>),
+            runtime_inputs: Some(RuntimeInputs { compare: compare_runtime_inputs::<L>, judge_same: judge_same::<L> }),
             insights: insights::<L>,
             view: view::<L>,
         })
     } else {
-        Some(&PlanContributions { compare_runtime_inputs: None, insights: insights::<L>, view: view::<L> })
+        Some(&PlanContributions { runtime_inputs: None, insights: insights::<L>, view: view::<L> })
     }
 }
 
@@ -66,10 +66,15 @@ fn compare_runtime_inputs<L: Lift>(
     else {
         return NativeRuntimeInputRelation::Unavailable;
     };
-    (L::HOOKS.and_then(|hooks| hooks.compare_runtime_inputs).expect("only installed hooks are lifted"))(
-        (before, native_before),
-        (after, native_after),
-    )
+    (runtime_inputs::<L>().compare)((before, native_before), (after, native_after))
+}
+
+fn judge_same<L: Lift>(runs: [(&PortablePlan, &str); 2]) -> Option<SameInputFinding> {
+    (runtime_inputs::<L>().judge_same)(runs)
+}
+
+fn runtime_inputs<L: Lift>() -> &'static RuntimeInputs<L::Facts> {
+    L::HOOKS.and_then(|hooks| hooks.runtime_inputs.as_ref()).expect("only installed hooks are lifted")
 }
 
 fn owner_facts<L: Lift>(facts: Option<&AnyNativePlan>) -> Result<Option<&L::Facts>> {

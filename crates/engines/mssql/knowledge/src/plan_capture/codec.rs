@@ -82,13 +82,7 @@ pub fn runtime_input_pair<'a>(
     a: (&'a culprit_model::plan::PortablePlan, Option<&'a MssqlPlanFacts>),
     b: (&'a culprit_model::plan::PortablePlan, Option<&'a MssqlPlanFacts>),
 ) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
-    use culprit_plans::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation};
-    let relation = match plan::runtime_input_relation(a, b) {
-        plan::NativeRuntimeInputRelation::Same => NativeRuntimeInputRelation::Same,
-        plan::NativeRuntimeInputRelation::Different => NativeRuntimeInputRelation::Different,
-        plan::NativeRuntimeInputRelation::Unavailable => NativeRuntimeInputRelation::Unavailable,
-    };
-    NativeRuntimeInputPair::from_native(a.0, b.0, relation)
+    culprit_plans::plan_compare::NativeRuntimeInputPair::new(&plan::RUNTIME_INPUTS, a, b)
 }
 
 impl StoredStatement<'_> {

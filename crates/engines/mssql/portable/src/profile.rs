@@ -933,7 +933,10 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
     }),
     correlated_subquery: None,
     buffered_loop: None,
-    exclude_loop_inner: Some(is_row_count_spool),
+    judges_loop: Some(|join| {
+        join.children.last().is_some_and(|inner| inner.any(&is_row_count_spool))
+            || join.children.iter().any(crate::plan::has_relational_input)
+    }),
 };
 
 fn is_row_count_spool(node: &culprit_model::plan::PlanNode) -> bool {

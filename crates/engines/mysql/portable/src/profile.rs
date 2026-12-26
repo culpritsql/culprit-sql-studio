@@ -1253,7 +1253,11 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
         estimate_fix: |outer| culprit_model::message!("insight.nested_loops.fix.estimate_mysql", outer = outer),
         verify: |inner| culprit_model::message!("insight.nested_loops.verify.mysql", inner = inner),
     }),
-    exclude_loop_inner: Some(|node| node.facts().join_buffer.is_some() || node.facts().join_buffer_join_type.is_some()),
+    judges_loop: Some(|join| {
+        join.children.last().is_some_and(|inner| {
+            inner.any(&|node| node.facts().join_buffer.is_some() || node.facts().join_buffer_join_type.is_some())
+        })
+    }),
 };
 
 fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {

@@ -147,7 +147,7 @@ fn explain_insights(
         verifies.push(message!("view.relational_input_question.verify"));
     }
     if let Some(mechanism) = parameter_mechanism
-        && let Some(context) = all_items.iter().find(|item| item.rule == PortablePlanRule::ParameterContext.id())
+        && let Some(context) = all_items.iter().find(|item| item.rule == MssqlPlanRule::ParameterContext.id())
     {
         let (detail, action, verify) = parameter_wording(all_items, context, mechanism)?;
         explanation.claim(DerivedClaimKind::Supports, detail);
@@ -242,6 +242,6 @@ mod tests {
     fn recognizes_competing_mssql_relational_plan_rules() {
         assert!(is_competing_relational_rule(&MssqlPlanRule::ImplicitConversion.id()));
         assert!(is_competing_relational_rule(&MssqlPlanRule::MemoryGrantFeedback.id()));
-        assert!(!is_competing_relational_rule(&PortablePlanRule::ParameterContext.id()));
+        assert!(!is_competing_relational_rule(&MssqlPlanRule::ParameterContext.id()));
     }
 }

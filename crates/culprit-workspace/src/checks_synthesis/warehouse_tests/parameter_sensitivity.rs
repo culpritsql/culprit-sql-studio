@@ -886,6 +886,6 @@ async fn competing_forcing_and_same_input_ab_comparisons_keep_conditional_non_ex
     )
     .unwrap();
     let scenario = cmp.scenarios.iter().find(|s| s.kind == ScenarioKind::Parameters).expect("parameter A/B scenario");
-    assert!(scenario.detail.as_deref().unwrap().contains(&t!("core.plan_compare.scalar_reuse.limit")));
-    assert!(!scenario.detail.as_deref().unwrap().contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));
+    assert!(scenario.detail.as_deref().unwrap().contains(&t!("insight.parameter_reuse.limit")));
+    assert!(!scenario.detail.as_deref().unwrap().contains(&t!("insight.parameter_reuse.equal_compile_input")));
 }

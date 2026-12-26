@@ -18,7 +18,7 @@ use super::{MysqlPlanRule, OwnerFacts};
 const MANY_ROWS: f64 = SCAN_ROWS;
 
 pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> =
-    PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
+    PlanContributions { runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     let cx = Context::new(input);

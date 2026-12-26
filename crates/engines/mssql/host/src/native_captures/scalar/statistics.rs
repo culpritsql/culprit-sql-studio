@@ -70,7 +70,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
         )
         .unwrap()
     };
-    let limit = culprit_model::t!("core.plan_compare.scalar_reuse.limit");
+    let limit = culprit_model::t!("insight.parameter_reuse.limit");
     let scenario = comparison
         .scenarios
         .iter()
@@ -87,7 +87,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
             format!(
                 "{} {}",
                 culprit_model::t!(
-                    "core.plan_compare.scalar_reuse.detail",
+                    "insight.parameter_reuse.detail",
                     reused = "Original",
                     scan = counterpart_name,
                     executions = culprit_model::format::count(lookup.act_executions.unwrap()),

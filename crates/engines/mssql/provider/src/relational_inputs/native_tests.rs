@@ -257,11 +257,7 @@ pub fn native_runtime_pair<'a>(
     a: &'a MssqlPlan,
     b: &'a MssqlPlan,
 ) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
-    let a_portable = a.portable();
-    let b_portable = b.portable();
-    let relation =
-        culprit_mssql_portable::plan::runtime_input_relation((a_portable, a.native()), (b_portable, b.native()));
-    culprit_plans::plan_compare::NativeRuntimeInputPair::from_native(a_portable, b_portable, relation)
+    plan_capture::runtime_input_pair((a.portable(), a.native()), (b.portable(), b.native()))
 }
 
 #[cfg(test)]

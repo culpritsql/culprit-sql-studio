@@ -230,7 +230,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
             scenario
                 .detail
                 .as_deref()
-                .is_some_and(|detail| detail.contains(&culprit_model::t!("core.plan_compare.scalar_reuse.limit")))
+                .is_some_and(|detail| detail.contains(&culprit_model::t!("insight.parameter_reuse.limit")))
         })
         .unwrap_or_else(|| {
             panic!(

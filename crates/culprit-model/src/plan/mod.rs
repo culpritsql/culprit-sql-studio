@@ -3,7 +3,6 @@
 #[cfg(not(target_family = "wasm"))]
 const DECODE_STACK_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024;
 
-pub mod access;
 mod activity;
 pub mod actual;
 mod admitted;

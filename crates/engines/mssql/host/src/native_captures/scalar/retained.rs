@@ -139,13 +139,10 @@ pub(super) fn retained_runtime_pair<'a>(
     retained: &'a Plan,
     live: &'a MssqlPlan,
 ) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
-    let retained_portable = retained.portable();
-    let live_portable = live.portable();
-    let relation = culprit_mssql_portable::plan::runtime_input_relation(
-        (retained_portable, retained.mssql_facts()),
-        (live_portable, live.native()),
-    );
-    culprit_plans::plan_compare::NativeRuntimeInputPair::from_native(retained_portable, live_portable, relation)
+    culprit_mssql::plan_capture::runtime_input_pair(
+        (retained.portable(), retained.mssql_facts()),
+        (live.portable(), live.native()),
+    )
 }
 
 /// Only authenticated original records enter the native retained parser.

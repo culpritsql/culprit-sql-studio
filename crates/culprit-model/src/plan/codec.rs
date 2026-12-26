@@ -198,6 +198,7 @@ pub struct DeadlockRegistration {
 pub trait EventCodec: Sync {
     type Batch: EngineOwners<EngineId> + 'static;
 
+    /// Refuses limits that aren't valid, and a file above them, before it reads anything.
     fn parse(&self, bytes: &[u8], limits: &NativeLogLimits) -> Result<Self::Batch>;
 }
 
@@ -224,8 +225,24 @@ pub enum NativeRuntimeInputRelation {
 pub type NativeOperand<'a, F> = (&'a PortablePlan, Option<&'a F>);
 pub type CompareNativeInputs<F> = fn(NativeOperand<'_, F>, NativeOperand<'_, F>) -> NativeRuntimeInputRelation;
 
+/// Two plans with their names. The caller has proved that both are measured runs of one statement with the same inputs.
+pub type JudgeSameInputs = fn([(&PortablePlan, &str); 2]) -> Option<SameInputFinding>;
+
+pub struct SameInputFinding {
+    pub title: String,
+    pub detail: String,
+    /// The step that it is about in the first plan and in the second.
+    pub steps: [u32; 2],
+}
+
+/// What an engine that records the inputs of a run can say of two of them.
+pub struct RuntimeInputs<F> {
+    pub compare: CompareNativeInputs<F>,
+    pub judge_same: JudgeSameInputs,
+}
+
 pub struct PlanContributions<F> {
-    pub compare_runtime_inputs: Option<CompareNativeInputs<F>>,
+    pub runtime_inputs: Option<RuntimeInputs<F>>,
     pub insights: fn(ContributionInput<'_>, Option<&F>, &mut Vec<PlanInsight>) -> Result<()>,
     pub view: fn(ContributionInput<'_>, Option<&F>, &mut PlanView) -> Result<()>,
 }

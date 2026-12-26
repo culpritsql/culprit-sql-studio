@@ -136,7 +136,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
             scenario.kind == ScenarioKind::Parameters && scenario.a == Some(lookup.id) && scenario.b == Some(scan.id)
         })
         .unwrap();
-    assert!(observed.detail.as_ref().unwrap().contains(&culprit_model::t!("core.plan_compare.scalar_reuse.limit")));
+    assert!(observed.detail.as_ref().unwrap().contains(&culprit_model::t!("insight.parameter_reuse.limit")));
     assert!(
         native_insights(&original.plan)
             .items

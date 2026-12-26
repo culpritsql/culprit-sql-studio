@@ -410,8 +410,8 @@ pub struct PlanQueryWork {
     pub not_in: Option<PlanNotInWork>,
     pub correlated_subquery: Option<PlanCorrelatedSubquery>,
     pub buffered_loop: Option<PlanBufferedLoop>,
-    /// Native inner work already covered by a more specific rule or source counter.
-    pub exclude_loop_inner: Option<fn(&PlanNode) -> bool>,
+    /// Whether a rule of the engine's own, or a counter of its server, already covers what this nested loop repeats.
+    pub judges_loop: Option<fn(&PlanNode) -> bool>,
 }
 
 impl PlanQueryWork {
@@ -423,7 +423,7 @@ impl PlanQueryWork {
         not_in: None,
         correlated_subquery: None,
         buffered_loop: None,
-        exclude_loop_inner: None,
+        judges_loop: None,
     };
 
     pub fn locks_rows(&self, plan: &crate::plan::PortablePlan) -> bool {

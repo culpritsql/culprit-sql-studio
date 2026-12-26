@@ -229,7 +229,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
         );
     }
     if let Some(scenario) = work_scenario {
-        assert!(scenario.detail.as_ref().unwrap().contains(&culprit_model::t!("core.plan_compare.scalar_reuse.limit")));
+        assert!(scenario.detail.as_ref().unwrap().contains(&culprit_model::t!("insight.parameter_reuse.limit")));
     }
     // The retained lightweight plan is a separate native observation. Its execution counts do not
     // borrow logical I/O counters from the original STATISTICS XML response.

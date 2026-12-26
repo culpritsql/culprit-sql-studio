@@ -31,11 +31,8 @@ mod index;
 mod index_parent;
 pub use index_parent::original_indexed_view_input;
 mod parallelism;
-mod parameters;
 pub mod predicates;
 mod query;
-mod relational_inputs;
-mod relational_loops;
 pub use culprit_model::plan::{PlanRunContext, PlanRunTimes};
 mod statistics;
 
@@ -45,7 +42,6 @@ pub use catalog::{
 };
 use index::*;
 use parallelism::*;
-pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
 use predicates::*;
 use query::*;
 use statistics::*;
@@ -196,7 +192,6 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
         parallel_skew,
         spill,
         misestimate,
-        parameters::context,
         nested_loops,
         big_sort,
         no_join_predicate,
@@ -644,14 +639,6 @@ fn elapsed_ms(plan: &Plan) -> Option<f64> {
         .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || culprit_model::plan::self_times(plan).is_some()))
 }
 
-/// A scoped native leaf can interpret only evidence belonging to its plan's owner.
-fn owns_native_evidence(
-    input: PlanInput<'_>,
-    evidence: &impl culprit_model::EngineOwners<culprit_model::EngineId>,
-) -> bool {
-    culprit_model::OwnerVisitor::walk(evidence, &mut |id| *id == input.id()).is_ok()
-}
-
 /// Rows an operator handles: what it reads, returns, or takes from its inputs.
 fn handled(n: &PlanNode) -> f64 {
     n.children.iter().map(rows_out).fold(rows_read(n).max(rows_out(n)), f64::max)
@@ -667,11 +654,6 @@ fn rows_out(n: &PlanNode) -> f64 {
 /// Rows an operator read (see `PlanNode::rows_read_total`), else what it returned.
 fn rows_read(n: &PlanNode) -> f64 {
     n.rows_read_total().unwrap_or_else(|| rows_out(n))
-}
-
-/// `shop.orders` → "shop.orders"; falls back to the operator name.
-fn what_for_grammar(policy: PlanPolicy, n: &PlanNode) -> String {
-    actionable_object_for_grammar(policy, n).unwrap_or_else(|| n.op.clone())
 }
 
 fn actionable_relation<'a>(
@@ -801,20 +783,6 @@ fn table_leaf(table: &str) -> String {
         .unwrap_or_else(|| clean_identifier(table))
 }
 
-/// A native classification can establish kind. A variable/temporary-shaped identifier without classification can
-/// only withhold advice that requires a persistent table; it cannot establish a local table variable or TVP.
-pub fn relational_input_kind(n: &PlanNode) -> Option<culprit_model::plan::RelationalInputKind> {
-    n.facts().relational_input.map(|input| input.qualified_kind()).or_else(|| {
-        n.names
-            .relation
-            .as_ref()
-            .map(|relation| relation.relation.as_str().to_owned())
-            .or_else(|| n.object.as_deref().map(table_leaf))
-            .filter(|name| name.starts_with(['@', '#']))
-            .map(|_| culprit_model::plan::RelationalInputKind::Unknown)
-    })
-}
-
 /// A spill smaller than this is at most Low: it costs little next to the work around it.
 const SPILL_MATERIAL_BYTES: f64 = 1024.0 * 1024.0;
 
@@ -852,9 +820,9 @@ pub(crate) fn with_owner<
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::Properties;
     use culprit_model::plan::{PlanFacts, PlanKind, PlanSampleSource};
     use culprit_model::profile::PlanProfile;
+    use culprit_model::{PlanQueryWork, Properties};
 
     use super::*;
 
@@ -894,18 +862,18 @@ mod tests {
     }
 
     fn with_facts<T>(root: PlanNode, facts: PlanFacts, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
-        with_kind(PlanKind::Estimated, root, facts, ask)
-    }
-
-    fn with_kind<T>(kind: PlanKind, root: PlanNode, facts: PlanFacts, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
-        let policy = crate::redact::test_plan_policy();
         let profile = PlanProfile {
             plan_work_threshold: |_| Some(1_000.0),
             nested_loop_conditions_support_cross_join_inference: true,
-            ..*policy.plan
+            ..*crate::redact::test_plan_policy().plan
         };
-        let plan = Plan {
-            engine: policy.id.clone(),
+        let plan = Plan { facts, ..plan_of(PlanKind::Estimated, root) };
+        ask(PlanInput::for_policy(&plan, policy_of(profile)).unwrap())
+    }
+
+    fn plan_of(kind: PlanKind, root: PlanNode) -> Plan {
+        Plan {
+            engine: crate::redact::test_plan_policy().id.clone(),
             statement: None,
             kind,
             total_cost: 1.0,
@@ -913,12 +881,68 @@ mod tests {
             warnings: Vec::new(),
             index_hints: Vec::new(),
             props: Properties::new(),
-            facts,
+            facts: PlanFacts::default(),
             raw: None,
             insights: None,
             view: None,
+        }
+    }
+
+    fn policy_of(profile: PlanProfile) -> PlanPolicy {
+        PlanPolicy { plan: Box::leak(Box::new(profile)), ..crate::redact::test_plan_policy() }
+    }
+
+    fn reads(id: u32, object: &str, expected: f64, rows: f64, runs: f64) -> PlanNode {
+        let mut scan = step(id, "Table scan", NodeKind::Scan, Some(expected), Vec::new());
+        scan.object = Some(object.into());
+        (scan.act_rows, scan.act_executions, scan.est_executions) = (Some(rows), Some(runs), runs);
+        scan
+    }
+
+    #[test]
+    fn a_loop_that_the_engine_judges_itself_gets_no_second_verdict() {
+        static JUDGED: PlanQueryWork = PlanQueryWork { judges_loop: Some(|_| true), ..PlanQueryWork::NONE };
+        let outer = reads(2, "orders", 10.0, 20_000.0, 1.0);
+        let inner = reads(3, "items", 1.0, 20_000.0, 20_000.0);
+        let join = step(1, "Nested loop", NodeKind::Join, Some(20_000.0), vec![outer, inner]);
+        let plan = plan_of(PlanKind::Actual, join);
+        let loops = |query_work| {
+            let profile = PlanProfile { query_work, ..*crate::redact::test_plan_policy().plan };
+            let found = insights_in(PlanInput::for_policy(&plan, policy_of(profile)).unwrap());
+            found.iter().filter(|insight| insight.rule == PortablePlanRule::NestedLoops.id()).count()
         };
-        ask(PlanInput::for_policy(&plan, PlanPolicy { plan: Box::leak(Box::new(profile)), ..policy }).unwrap())
+        assert_eq!((loops(&PlanQueryWork::NONE), loops(&JUDGED)), (1, 0));
+    }
+
+    #[test]
+    fn the_engine_judges_two_runs_only_with_the_same_statement_and_inputs() {
+        use crate::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation::*, compare_native_pair_in};
+        use culprit_model::plan::{CompareNativeInputs, NoNativePlanFacts, RuntimeInputs, SameInputFinding};
+        let run = |kind, statement: &str| Plan {
+            statement: Some(statement.into()),
+            ..plan_of(kind, reads(1, "orders", 1.0, 1.0, 1.0))
+        };
+        let actual = run(PlanKind::Actual, "SELECT 1");
+        let judged = |other: &Plan, compare: CompareNativeInputs<NoNativePlanFacts>| {
+            let inputs = RuntimeInputs {
+                compare,
+                judge_same: |[(_, a), (_, b)]| {
+                    let title = format!("{a} read more than {b}");
+                    Some(SameInputFinding { title, detail: "Its lookups did.".into(), steps: [3, 7] })
+                },
+            };
+            let pair = NativeRuntimeInputPair::new(&inputs, (&actual, None), (other, None));
+            let [a, b] =
+                [&actual, other].map(|plan| PlanInput::for_policy(plan, crate::redact::test_plan_policy()).unwrap());
+            let diff = compare_native_pair_in(pair, a, b, "cached", "fresh", Default::default()).unwrap();
+            let found = diff.scenarios.into_iter().find(|found| found.title == "cached read more than fresh");
+            found.map(|found| (found.a, found.b))
+        };
+        let same = run(PlanKind::Actual, "SELECT 1");
+        assert_eq!(judged(&same, |_, _| Same), Some((Some(3), Some(7))));
+        assert_eq!((judged(&same, |_, _| Different), judged(&same, |_, _| Unavailable)), (None, None));
+        assert_eq!(judged(&run(PlanKind::Actual, "SELECT 2"), |_, _| Same), None);
+        assert_eq!(judged(&run(PlanKind::Estimated, "SELECT 1"), |_, _| Same), None);
     }
 
     fn runs(rows: Option<f64>, reads: f64) -> PlanRunContext {
@@ -963,35 +987,6 @@ mod tests {
     }
 
     /// Only a plan that has run shows with which values it ran.
-    #[test]
-    fn values_other_than_the_compiled_ones_count_only_in_a_plan_that_has_run() {
-        use culprit_model::plan::{PlanParameter, PlanParameterComparison, PlanParameterContext};
-        use culprit_model::plan_facts::PlanParameterValueState::Recorded;
-        let other = PlanParameter {
-            name: Some("@customer".into()),
-            data_type: Some("int".into()),
-            compiled: Recorded,
-            runtime: Recorded,
-            comparison: PlanParameterComparison::DifferentRepresentation,
-            integer_values_equal: Some(false),
-        };
-        let context = PlanParameterContext {
-            retrieved_from_cache: Some(true),
-            parameters: vec![other],
-            uses: Vec::new(),
-            issues: Vec::new(),
-        };
-        let findings = |kind, runs| {
-            let mut scan = step(1, "Index Scan", NodeKind::Seek, Some(1.0), Vec::new());
-            (scan.act_rows, scan.act_executions) = (Some(1.0), runs);
-            let facts = PlanFacts { parameter_context: Some(context.clone()), ..Default::default() };
-            with_kind(kind, scan, facts, |plan| parameters::context(&Cx::from_input(plan)).len())
-        };
-        assert_eq!(findings(PlanKind::Actual, Some(1.0)), 1);
-        assert_eq!(findings(PlanKind::Actual, None), 0);
-        assert_eq!(findings(PlanKind::Estimated, Some(1.0)), 0);
-    }
-
     #[test]
     fn runs_are_compared_only_with_an_estimate_that_the_plan_states() {
         let judge = |estimate, runs| {

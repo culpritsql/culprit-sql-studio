@@ -85,7 +85,7 @@ fn lookup_read_comparison(a: &Plan, b: &Plan) -> Option<Scenario> {
     let [a, b] = [&a, &b].map(|plan| PlanInput::from_view(crate::fixture_admission::admit_plan(plan)).portable());
     let pair = NativeRuntimeInputPair::from_native(a.wire(), b.wire(), NativeRuntimeInputRelation::Same);
     let compared = compare_native_pair_in(pair, a, b, "Reused", "Scan", Default::default());
-    let title = t!("core.plan_compare.scalar_reuse.title", reused = "Reused", scan = "Scan");
+    let title = t!("insight.parameter_reuse.title", reused = "Reused", scan = "Scan");
     compared.unwrap().scenarios.into_iter().find(|scenario| scenario.title == title)
 }
 
@@ -103,18 +103,18 @@ fn equal_bound_integers_qualify_only_measured_lookup_work_and_keep_ordinary_sing
         let detail = observed.detail.unwrap();
         let count = culprit_model::format::count;
         assert!(detail.starts_with(&t!(
-            "core.plan_compare.scalar_reuse.detail",
+            "insight.parameter_reuse.detail",
             reused = "Reused",
             scan = "Scan",
             executions = count(10_000.0),
             lookup_reads = count(30_000.0),
             scan_reads = count(2_000.0)
         )));
-        assert!(detail.contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));
+        assert!(detail.contains(&t!("insight.parameter_reuse.equal_compile_input")));
     }
     let unequal = lookup_plan();
     let observed = lookup_read_comparison(&unequal, &counterpart_scan(&unequal)).unwrap();
-    assert!(!observed.detail.unwrap().contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));
+    assert!(!observed.detail.unwrap().contains(&t!("insight.parameter_reuse.equal_compile_input")));
     assert_eq!(lookup_insight(&unequal).verify, t!("insight.parameter_lookup.verify"));
 }
 

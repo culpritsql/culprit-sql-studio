@@ -12,9 +12,10 @@ use crate::{
     plan_diff::{PlanDiff, ratio_with_floor},
 };
 use culprit_model::format;
-use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan as Plan};
+use culprit_model::plan::{
+    JudgeSameInputs, NativeOperand, NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan as Plan, RuntimeInputs,
+};
 use culprit_model::t;
-mod scalar_reuse;
 
 pub use culprit_model::plan::NativeRuntimeInputRelation;
 
@@ -23,16 +24,26 @@ pub struct NativeRuntimeInputPair<'a> {
     a: &'a Plan,
     b: &'a Plan,
     relation: NativeRuntimeInputRelation,
+    judge_same: JudgeSameInputs,
 }
 
 impl<'a> NativeRuntimeInputPair<'a> {
-    /// The native adapter must rebind both supplied trees to their original selected native payloads before
-    /// supplying a relation. Detached JSON parameter flags are not a native comparison.
-    pub fn from_native(a: &'a Plan, b: &'a Plan, relation: NativeRuntimeInputRelation) -> Self {
-        Self { a, b, relation }
+    /// The engine compares the original native payloads of both runs. Detached JSON parameter flags are not a native
+    /// comparison.
+    pub fn new<F>(inputs: &RuntimeInputs<F>, a: NativeOperand<'a, F>, b: NativeOperand<'a, F>) -> Self {
+        Self { a: a.0, b: b.0, relation: (inputs.compare)(a, b), judge_same: inputs.judge_same }
     }
+
     pub fn relation(&self) -> NativeRuntimeInputRelation {
         self.relation
+    }
+
+    fn runs_one_statement_with_the_same_inputs(&self) -> bool {
+        self.relation == NativeRuntimeInputRelation::Same
+            && self.a.engine == self.b.engine
+            && [self.a, self.b].iter().all(|plan| plan.kind == PlanKind::Actual)
+            && self.a.statement == self.b.statement
+            && self.a.statement.as_deref().is_some_and(|text| !text.is_empty())
     }
 }
 
@@ -59,19 +70,22 @@ pub(crate) fn compare_native_pair_for(
     [source_a, source_b]: [PlanInput<'_>; 2],
 ) -> PlanDiff {
     let mut diff = crate::plan_diff::redacted_diff(source_a, name_a, source_b, name_b, catalogs);
-    append_native_scenario(&mut diff, &pair, [source_a, source_b], name_a, name_b);
+    append_native_scenario(&mut diff, &pair, name_a, name_b);
     diff
 }
 
 pub(crate) fn append_native_scenario(
     diff: &mut PlanDiff,
     pair: &NativeRuntimeInputPair<'_>,
-    views: [PlanInput<'_>; 2],
     name_a: &str,
     name_b: &str,
 ) {
-    if let Some(scenario) = scalar_reuse::scenario(pair, views, name_a, name_b) {
-        diff.scenarios.push(scenario);
+    if pair.runs_one_statement_with_the_same_inputs()
+        && let Some(found) = (pair.judge_same)([(pair.a, name_a), (pair.b, name_b)])
+    {
+        let [a, b] = found.steps.map(Some);
+        let (title, detail) = (found.title, Some(found.detail));
+        diff.scenarios.push(Scenario { kind: ScenarioKind::Parameters, title, detail, a, b });
     }
 }
 

@@ -56,7 +56,7 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
                 None => message!("insight.missing_statistics.detail"),
             };
             if let Some(kind) = relational_input_kind(n) {
-                d.fix = relational_input_advice(kind, &what_for(n, cx.policy.grammar()));
+                d.fix = table_inputs::advice(kind, &what_for(n, cx.policy.grammar()));
             } else {
                 d.fix = message!("insight.missing_statistics.fix");
                 d.fix_sql = Some(culprit_model::AdviceSql::from_fragment(crate::advice_fragments::INSPECT_AUTO_STATS));
@@ -65,17 +65,6 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
             d
         })
         .collect()
-}
-
-pub(super) fn relational_input_advice(kind: culprit_model::plan_facts::RelationalInputKind, table: &str) -> Message {
-    use culprit_model::plan_facts::RelationalInputKind::*;
-    match kind {
-        TableValuedParameter => message!("insight.misestimate.fix.tvp", table = table),
-        LocalTableVariable => message!("insight.misestimate.fix.local_table_variable", table = table),
-        TemporaryTable => message!("insight.misestimate.fix.temporary_table", table = table),
-        TableValuedFunction => message!("insight.misestimate.fix.tvf", table = table),
-        Unknown => message!("insight.misestimate.fix.unknown_relational_input", table = table),
-    }
 }
 
 fn node_leaf_raw(n: &PlanNode) -> Option<String> {

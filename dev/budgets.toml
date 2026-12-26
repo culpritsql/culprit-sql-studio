@@ -81,7 +81,7 @@ one-engine-settings = 174
 "crates/culprit-checks" = 16
 "crates/culprit-core" = 1
 "crates/culprit-model" = 1
-"crates/culprit-plans" = 13
+"crates/culprit-plans" = 0
 "crates/culprit-workspace" = 33
 
 # Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if

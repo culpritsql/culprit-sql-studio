@@ -114,11 +114,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
 
 /// Joins that combine every row with every row: a NoJoinPredicate warning, or a Postgres/MySQL join with no condition.
 pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
-    let mut ids: Vec<u32> =
-        cx.nodes.iter().filter(|n| n.warnings.contains(&PlanWarning::NoJoinPredicate)).map(|n| n.id).collect();
-    if ids.is_empty() && cx.plan.warnings.contains(&PlanWarning::NoJoinPredicate) {
-        ids.extend(cx.nodes.iter().filter(|n| n.kind == NodeKind::Join).take(1).map(|n| n.id));
-    }
+    let mut ids = cx.plan.joins_without_predicate();
     if cx.input.nested_loop_inference() {
         for n in cx.nodes.iter().filter(|n| {
             n.op == "Nested Loop"
@@ -222,9 +218,9 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         // MariaDB's (`block-nl-join`), is no repeat: the table is read once per buffer fill, not once per row.
         let mut inner_nodes = Vec::new();
         inner.walk(&mut inner_nodes);
-        let exclude_inner = cx.input.policy().query_work().exclude_loop_inner;
+        let judged = cx.input.policy().query_work().judges_loop.is_some_and(|judges| judges(n));
         if inner.kind == NodeKind::Lookup
-            || exclude_inner.is_some_and(|exclude| inner_nodes.iter().any(|node| exclude(node)))
+            || judged
             || cross.contains(&n.id)
             || inner_nodes.iter().any(|x| not_in_ids.contains(&x.id))
         {
@@ -234,16 +230,6 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         if inner_nodes.iter().any(|x| {
             x.kind == NodeKind::Spool && x.facts().index_spool == Some(culprit_model::plan::PlanIndexSpool::Eager)
         }) {
-            continue;
-        }
-        // Variable/native relational inputs do not have persistent-table statistics by default. Their stronger
-        // measured loop case owns its scope; a missing native proof must not fall back to generic statistics or
-        // an assertion that another join is cheaper.
-        let outer_has_relational_input = relational_loops::has_relational_input(outer);
-        if outer_has_relational_input || n.children.iter().skip(1).any(relational_loops::has_relational_input) {
-            if outer_has_relational_input {
-                out.extend(relational_loops::tvp_loop(cx, n));
-            }
             continue;
         }
         // Times the inner side is asked for rows: once per outer row.

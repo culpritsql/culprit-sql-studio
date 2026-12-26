@@ -20,7 +20,7 @@ fn pair() -> (Plan, Plan) {
 
 fn observed(diff: &culprit_plans::PlanDiff) -> bool {
     diff.scenarios.iter().any(|scenario| {
-        scenario.detail.as_deref().is_some_and(|detail| detail.contains(&t!("core.plan_compare.scalar_reuse.limit")))
+        scenario.detail.as_deref().is_some_and(|detail| detail.contains(&t!("insight.parameter_reuse.limit")))
     })
 }
 
@@ -58,24 +58,21 @@ fn different_native_statistics_refresh_context_keeps_only_same_input_observed_wo
         .scenarios
         .iter()
         .find(|scenario| {
-            scenario
-                .detail
-                .as_deref()
-                .is_some_and(|detail| detail.contains(&t!("core.plan_compare.scalar_reuse.limit")))
+            scenario.detail.as_deref().is_some_and(|detail| detail.contains(&t!("insight.parameter_reuse.limit")))
         })
         .unwrap();
     assert_eq!((scenario.a, scenario.b), (Some(3), Some(5)));
     let expected = format!(
         "{} {}",
         t!(
-            "core.plan_compare.scalar_reuse.detail",
+            "insight.parameter_reuse.detail",
             reused = "Original",
             scan = "After statistics",
             executions = culprit_model::format::count(10_000.0),
             lookup_reads = culprit_model::format::count(30_000.0),
             scan_reads = culprit_model::format::count(2_000.0)
         ),
-        t!("core.plan_compare.scalar_reuse.limit")
+        t!("insight.parameter_reuse.limit")
     );
     assert_eq!(scenario.detail.as_deref(), Some(expected.as_str()));
     assert_private_values_absent(&serde_json::to_string(&comparison).unwrap());
@@ -106,7 +103,7 @@ fn sdk_json_and_human_exports_preserve_the_native_same_input_comparison_without_
             .unwrap();
         assert!(observed(&comparison));
         assert_private_values_absent(&serde_json::to_string(&comparison).unwrap());
-        let title = t!("core.plan_compare.scalar_reuse.title", reused = "Reused", scan = "Scan");
+        let title = t!("insight.parameter_reuse.title", reused = "Reused", scan = "Scan");
         for text in [
             crate::fixture_admission::fixture_diff_file(
                 (&a, "Reused"),
@@ -128,7 +125,7 @@ fn sdk_json_and_human_exports_preserve_the_native_same_input_comparison_without_
             .contents,
         ] {
             assert!(text.contains(&title));
-            assert!(text.contains(&t!("core.plan_compare.scalar_reuse.limit")));
+            assert!(text.contains(&t!("insight.parameter_reuse.limit")));
             assert_private_values_absent(&text);
         }
         assert_eq!(b.raw, original_b);
@@ -167,23 +164,23 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
             scenario
                 .detail
                 .as_deref()
-                .is_some_and(|detail| detail.contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")))
+                .is_some_and(|detail| detail.contains(&t!("insight.parameter_reuse.equal_compile_input")))
         })
         .unwrap();
     assert_eq!((scenario.a, scenario.b), (Some(3), Some(5)));
     let expected_detail = format!(
         "{} {} {} {}",
         t!(
-            "core.plan_compare.scalar_reuse.detail",
+            "insight.parameter_reuse.detail",
             reused = "Lookup",
             scan = "Scan",
             executions = culprit_model::format::count(10_000.0),
             lookup_reads = culprit_model::format::count(30_000.0),
             scan_reads = culprit_model::format::count(2_000.0)
         ),
-        t!("core.plan_compare.scalar_reuse.equal_compile_input"),
-        t!("core.plan_compare.scalar_reuse.limit"),
-        t!("core.plan_compare.scalar_reuse.equal_investigation")
+        t!("insight.parameter_reuse.equal_compile_input"),
+        t!("insight.parameter_reuse.limit"),
+        t!("insight.parameter_reuse.equal_investigation")
     );
     assert_eq!(scenario.detail.as_deref(), Some(expected_detail.as_str()));
     let json = serde_json::to_string(&comparison).unwrap();
@@ -210,9 +207,9 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
         .unwrap()
         .contents,
     ] {
-        assert!(text.contains(&t!("core.plan_compare.scalar_reuse.title", reused = "Lookup", scan = "Scan")));
-        assert!(text.contains(&t!("core.plan_compare.scalar_reuse.equal_compile_input")));
-        assert!(text.contains(&t!("core.plan_compare.scalar_reuse.equal_investigation")));
+        assert!(text.contains(&t!("insight.parameter_reuse.title", reused = "Lookup", scan = "Scan")));
+        assert!(text.contains(&t!("insight.parameter_reuse.equal_compile_input")));
+        assert!(text.contains(&t!("insight.parameter_reuse.equal_investigation")));
         assert_private_values_absent(&text);
     }
     assert_eq!(equal.raw, original, "native comparison and export cannot rewrite the original input evidence");
