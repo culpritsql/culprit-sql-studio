@@ -8,7 +8,7 @@ use crate::analytical::{
 use chrono::{DateTime, Utc};
 use culprit_model::{UtcInstant, derived_diagnosis::DerivedAttributionStatus, finding::Confidence, parse_utc_instant};
 use culprit_protocol::{
-    TelemetryStream, batch_id,
+    DiagnosticLifecycle, TelemetryStream, batch_id,
     derived_diagnosis::{DerivedAnswerKind, RankedAnswer},
     is_in_window,
 };
@@ -118,10 +118,13 @@ pub fn window_analyses(
 }
 
 fn incident(range: &str, row: &Values) -> Reading {
-    let is_open = !["resolved", "no-longer-observed", "not-followed"].contains(&text(row, "Lifecycle"));
+    let lifecycle: DiagnosticLifecycle = serde_json::from_value(row["Lifecycle"].clone()).unwrap();
     let seen = ["NativeFirstSeenAt", "NativeLastSeenAt"].map(|column| text(row, column));
     let revision = serde_json::from_value(row["Revision"].clone()).unwrap();
-    Reading { revision: Some(revision), answer: answer(DerivedAnswerKind::Incident, range, row, seen, is_open) }
+    Reading {
+        revision: Some(revision),
+        answer: answer(DerivedAnswerKind::Incident, range, row, seen, !lifecycle.has_ended()),
+    }
 }
 
 fn finding(range: &str, row: &Values) -> Reading {

@@ -43,7 +43,6 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     let original_time = output.incidents[0].entry.recorded_at.datetime();
     let from = (original_time - chrono::Duration::minutes(1)).timestamp_nanos_opt().unwrap();
     let until = (original_time + chrono::Duration::minutes(1)).timestamp_nanos_opt().unwrap();
-    let later = (original_time + chrono::Duration::days(7)).timestamp_nanos_opt().unwrap();
     let after = (original_time + chrono::Duration::days(8)).timestamp_nanos_opt().unwrap();
     // An alert asks what arrived. All of it is about 2020, and it arrives while the test runs.
     let arrived = "from=now64(9,'UTC')-INTERVAL 1 HOUR,until=now64(9,'UTC'),asof=now64(9,'UTC')";
