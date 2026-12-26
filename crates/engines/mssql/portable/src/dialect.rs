@@ -850,6 +850,34 @@ mod tests {
         }
     }
 
+    /// Temporary tables are often called `#open` or `#update`.
+    #[test]
+    fn a_word_after_a_hash_or_an_at_sign_is_a_name_and_never_a_keyword() {
+        let shown = |sql: &str| culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+        for word in ["open", "close", "update", "delete", "exec", "work"] {
+            for name in [format!("#{word}"), format!("##{word}")] {
+                for (before, after) in [
+                    (
+                        "INSERT INTO NAME SELECT c FROM t WHERE n = 'Ada'",
+                        "INSERT INTO NAME SELECT c FROM t WHERE n = '?'",
+                    ),
+                    ("DROP TABLE IF EXISTS NAME; SELECT 4711", "DROP TABLE IF EXISTS NAME; SELECT ?"),
+                    ("SELECT n\nFROM\n    NAME o\nWHERE n = 'Ada'", "SELECT n\nFROM\n    NAME o\nWHERE n = '?'"),
+                    ("EXEC NAME 4711", "EXEC NAME ?"),
+                ] {
+                    let expected = after.replace("NAME", &name);
+                    assert_eq!(shown(&before.replace("NAME", &name)), expected);
+                    assert_eq!(shown(&expected), expected);
+                }
+                assert!(GRAMMAR.is_regular_identifier(&name));
+            }
+            let variable = format!("SELECT @{word} = n FROM t WHERE n = ");
+            assert_eq!(shown(&format!("{variable}'Ada'")), format!("{variable}'?'"));
+        }
+        assert_eq!(shown("SELECT n\n# Ada\nFROM t"), "SELECT n\n# …\nFROM t", "a hash alone begins no name");
+        assert!(!shown("SELECT n FROM t WHERE n = #4711").contains("4711"), "a number is a value");
+    }
+
     #[test]
     fn a_primary_key_without_a_name_is_known_by_the_one_the_server_made_up() {
         for (name, generated) in [

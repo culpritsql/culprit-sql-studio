@@ -308,8 +308,11 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         if first.is_ascii_digit() || (first == '.' && tail.as_bytes().get(1).is_some_and(u8::is_ascii_digit)) {
             return RawSpan::Number(&tail[..number_end_bytes(tail.as_bytes(), 0)]);
         }
-        let starts_word =
-            if self.options.placeholders { self.word_character(first) } else { first.is_alphabetic() || first == '_' };
+        let starts_word = if self.options.placeholders {
+            self.word_character(first)
+        } else {
+            first.is_alphabetic() || first == '_' || self.options.grammar.begins_with_a_hash_name(tail)
+        };
         if starts_word {
             let end = self.word_end(first.len_utf8(), self.options.archive_quotes || self.options.strict_redaction);
             return RawSpan::Word(&tail[..end]);
@@ -323,7 +326,7 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         if let Some((kind, length)) = grammar.line_comment(tail, grammar.span_dash_comment) {
             return Some(RawSpan::LineComment { raw: &tail[..length], kind });
         }
-        if tail.starts_with('#') {
+        if tail.starts_with('#') && !grammar.begins_with_a_hash_name(tail) {
             // Preserve masking when the server rejects an unrecognized hash at this position.
             if !self.options.placeholders && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
                 return Some(RawSpan::OpaqueText(&tail[..grammar.line_comment_body_end(tail)]));

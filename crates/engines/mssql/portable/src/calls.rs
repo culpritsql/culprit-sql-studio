@@ -74,8 +74,6 @@ impl Reader<'_, '_> {
     /// Takes the name with its database and schema, and says whether this procedure runs the text that it gets.
     fn name(&mut self) -> Option<bool> {
         loop {
-            // The name of a temporary procedure, `#work` or `##work`.
-            while self.takes("#") || self.takes("##") {}
             let runs_text = match self.tokens.peek()? {
                 CallToken::Word(name) => name.eq_ignore_ascii_case("sp_executesql"),
                 CallToken::Quoted(name) => name[1..name.len() - 1].eq_ignore_ascii_case("sp_executesql"),

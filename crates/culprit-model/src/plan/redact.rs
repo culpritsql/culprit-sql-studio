@@ -7,7 +7,7 @@ pub use self::roles::{JsonKeyRole, PlanMetric, PropKeyRole, TextMeasure};
 use crate::sql::qualifiers::mask_parts;
 use crate::{
     GrammarProfile, PlanPolicy, PlanProfile,
-    dialect::{HashLineComment, SqlMode, is_forbidden_identifier_char},
+    dialect::{SqlMode, is_forbidden_identifier_char},
     sql::{
         redact_expression_for_grammar,
         scanner::{RawSpan, ScanOptions, scan_spanned},
@@ -723,22 +723,13 @@ fn scan_identifier_prefix_in_mode(
 ) -> Option<(Vec<(usize, usize)>, usize)> {
     let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut expect_ident = true;
-    let mut pending_hashes = 0usize;
-    let mut pending_hash_start = 0usize;
     let mut consumed_end = 0usize;
     let mut valid = true;
-    let allows_temp_hash = grammar.hash_line_comment == HashLineComment::Disabled;
 
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         if expect_ident {
             match span {
-                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 => {
-                    if pending_hashes == 0 {
-                        pending_hash_start = start;
-                    }
-                    pending_hashes += 1;
-                }
-                RawSpan::Number(num) if pending_hashes == 0 && is_name_slot_digit_token(num) => {
+                RawSpan::Number(num) if is_name_slot_digit_token(num) => {
                     if !parts.is_empty() && start != consumed_end + 1 {
                         valid = false;
                         return false;
@@ -748,24 +739,17 @@ fn scan_identifier_prefix_in_mode(
                     expect_ident = false;
                 }
                 RawSpan::Word(_) => {
-                    let part_start = if pending_hashes > 0 {
-                        pending_hashes = 0;
-                        pending_hash_start
-                    } else {
-                        start
-                    };
-                    if end - part_start > MAX_IDENTIFIER_COMPONENT_BYTES
-                        || (!parts.is_empty() && part_start != consumed_end + 1)
+                    if end - start > MAX_IDENTIFIER_COMPONENT_BYTES || (!parts.is_empty() && start != consumed_end + 1)
                     {
                         valid = false;
                         return false;
                     }
-                    parts.push((part_start, end));
+                    parts.push((start, end));
                     consumed_end = end;
                     expect_ident = false;
                 }
                 RawSpan::QuotedIdentifier { closed: true, .. }
-                    if pending_hashes == 0 && grammar.is_valid_quoted_identifier_token(&text[start..end]) =>
+                    if grammar.is_valid_quoted_identifier_token(&text[start..end]) =>
                 {
                     if !parts.is_empty() && start != consumed_end + 1 {
                         valid = false;
@@ -809,7 +793,7 @@ fn scan_identifier_prefix_in_mode(
         true
     });
 
-    if valid && !expect_ident && pending_hashes == 0 && !parts.is_empty() && parts.len() <= max_parts {
+    if valid && !expect_ident && !parts.is_empty() && parts.len() <= max_parts {
         Some((parts, consumed_end))
     } else {
         None
@@ -887,47 +871,32 @@ fn scan_identifier_parts(
     let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut expect_ident = true;
     let mut after_name = false;
-    let mut pending_hashes = 0usize;
-    let mut pending_hash_start = 0usize;
     let mut valid = true;
-    let allows_temp_hash = grammar.hash_line_comment == HashLineComment::Disabled;
 
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         if expect_ident {
             match span {
                 // `sales..orders` leaves its schema out.
                 RawSpan::Punct(".") if after_name => parts.push((start, start)),
-                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 => {
-                    if pending_hashes == 0 {
-                        pending_hash_start = start;
-                    }
-                    pending_hashes += 1;
-                }
-                RawSpan::Number(num) if pending_hashes == 0 && is_name_slot_digit_token(num) => {
+                RawSpan::Number(num) if is_name_slot_digit_token(num) => {
                     parts.push((start, end));
                     expect_ident = false;
                 }
                 RawSpan::Word(_) => {
-                    let part_start = if pending_hashes > 0 {
-                        pending_hashes = 0;
-                        pending_hash_start
-                    } else {
-                        start
-                    };
-                    if end - part_start > MAX_IDENTIFIER_COMPONENT_BYTES {
+                    if end - start > MAX_IDENTIFIER_COMPONENT_BYTES {
                         valid = false;
                         return false;
                     }
-                    parts.push((part_start, end));
+                    parts.push((start, end));
                     expect_ident = false;
                 }
                 RawSpan::QuotedIdentifier { closed: true, .. }
-                    if pending_hashes == 0 && grammar.is_valid_quoted_identifier_token(&text[start..end]) =>
+                    if grammar.is_valid_quoted_identifier_token(&text[start..end]) =>
                 {
                     parts.push((start, end));
                     expect_ident = false;
                 }
-                RawSpan::Marker(_) if allow_marker && pending_hashes == 0 && parts.is_empty() => {
+                RawSpan::Marker(_) if allow_marker && parts.is_empty() => {
                     parts.push((start, end));
                     expect_ident = false;
                 }
@@ -962,13 +931,7 @@ fn scan_identifier_parts(
 
     let only_the_schema_is_missing =
         parts.iter().position(|(start, end)| start == end).is_none_or(|missing| missing + 2 == parts.len());
-    if valid
-        && only_the_schema_is_missing
-        && !expect_ident
-        && pending_hashes == 0
-        && !parts.is_empty()
-        && parts.len() <= max_parts
-    {
+    if valid && only_the_schema_is_missing && !expect_ident && !parts.is_empty() && parts.len() <= max_parts {
         Some(parts)
     } else {
         None

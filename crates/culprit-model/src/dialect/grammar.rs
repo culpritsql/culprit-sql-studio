@@ -490,6 +490,15 @@ impl GrammarProfile {
         if text.as_bytes()[end] == b'\n' && text[..end].ends_with('\r') { end - 1 } else { end }
     }
 
+    /// Whether `text` begins with a name that has `#` or `##` in front of it, as a temporary table has in some dialects.
+    /// The whole word is the name, also if the rest of it is spelled like a keyword. A number behind the hash isn't one: a
+    /// message of the server can say `order #4711`.
+    pub(crate) fn begins_with_a_hash_name(&self, text: &str) -> bool {
+        self.regular_identifier.start.admits('#')
+            && text.starts_with('#')
+            && text.trim_start_matches('#').starts_with(|c: char| c.is_alphabetic() || c == '_')
+    }
+
     /// Whether `name` may be rendered bare: the shared content predicate holds, every character fits this
     /// grammar's declared regular-identifier start and continue sets, it does not read as a number (a
     /// digit-leading name with no letter), and it is not a reserved word of this grammar. Everything else is
