@@ -128,7 +128,8 @@ pub(super) async fn set_for_the_next_start() -> String {
 
 /// Only for the last test of a server: it leaves no room for the statistics of new statements.
 pub(super) async fn what_a_restart_and_full_statistics_hide(port: u16, before_the_start: &str) {
-    let spec = ConnectionSpec { port: Some(port), ..connection_spec(None) };
+    // Without a database nothing is read. Every server has this one.
+    let spec = ConnectionSpec { port: Some(port), ..connection_spec(Some("mysql".into())) };
     let connector = Connector::new(&spec).unwrap();
     let mut admin = connector.connect(Scope::Server).await.unwrap();
     if !dates_settings(&connector) {
