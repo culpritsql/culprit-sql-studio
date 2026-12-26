@@ -219,13 +219,14 @@ impl DiagnosticOriginalCondition {
     }
 
     pub fn investigation_label(&self) -> Message {
-        let fallback = || message!("view.incident_history.condition", kind = MessageValue::keyword("other"));
+        let of = |kind| message!("view.incident_history.condition", kind = MessageValue::keyword(kind));
         match self {
             Self::Provider { incident } => incident.native().title(),
             Self::ClickHouse(condition) => condition.investigation_label(),
-            Self::Mssql(condition) => condition.investigation_label().unwrap_or_else(fallback),
-            Self::HeavyStatement { opened } => incident::title(opened).unwrap_or_else(fallback),
-            _ => fallback(),
+            Self::Mssql(condition) => condition.investigation_label().unwrap_or_else(|| of("other")),
+            Self::HeavyStatement { opened } => incident::title(opened).unwrap_or_else(|| of("other")),
+            Self::DeadlockEvent => of("deadlock"),
+            Self::MysqlError | Self::PostgresFailure | Self::RepeatedFailure { .. } => of("failure"),
         }
     }
 
