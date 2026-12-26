@@ -99,44 +99,6 @@ snapshot_field!(Yugabyte, YugabyteFact::MaintenanceProgressRead(MaintenanceProgr
     via is_maintenance
 );
 
-/// Attach a plan finalized by its native owner to the host report.
-pub fn bind_plan(
-    plan: culprit_model::plan::PlanWire<culprit_yugabyte_portable::plan::OwnerFacts>,
-) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
-    if plan.engine_id() != &culprit_yugabyte_portable::ID {
-        return Err(culprit_model::EngineRefusal::InvalidSource.into());
-    }
-    let (portable, native) = plan.into_parts();
-    culprit_portable_roster::BuiltinPlan::from_parts(
-        portable,
-        native.map(|facts| culprit_portable_roster::AnyNativePlan::Yugabyte(Box::new(facts))),
-    )
-}
-
-pub fn bind_sessions(
-    owner: culprit_model::Engine,
-    read: culprit_yugabyte_knowledge::interactive::YsqlSessions,
-) -> crate::LiveState {
-    let waits = read.locks.into_iter().map(|lock| lock.map_native(|never| match never {})).collect::<Vec<_>>();
-    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &waits, &read.unresolved_owners);
-    crate::LiveState {
-        finished: Default::default(),
-        taken_at: read.taken_at,
-        sessions: read.sessions,
-        blocking,
-        notes: culprit_checks::blocking::with_missing_parts(read.notes, &read.missing),
-        session_actions: read.session_actions,
-        session_actions_note: read.session_actions_note,
-        waits: vec![],
-        activity_census: None,
-        session_census: None,
-        session_action_route: None,
-    }
-}
-pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress) -> crate::QueryProgress {
-    read.into_query_progress(bind_plan)
-}
-
 pub use culprit_yugabyte_knowledge::cluster_waits::{ClusterWaitsData, ClusterWaitsSource};
 
 /// Extract YugabyteDB cluster waits (`NodeResources`, `TerminationHistory`, and activity gaps) from an admitted snapshot.

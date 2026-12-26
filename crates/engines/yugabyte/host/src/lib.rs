@@ -1,8 +1,6 @@
 //! Bind settled Yugabyte operations and owner-native plans at provider registration.
-use culprit_core::{
-    LiveState, SnapshotAcquisition,
-    facts::yugabyte::{bind_plan, bind_progress, bind_sessions},
-};
+use crate::interactive::{bind_plan, bind_progress, bind_sessions};
+use culprit_core::{LiveState, SnapshotAcquisition};
 use culprit_model::{
     Engine, ServerInfo,
     error::Result,
@@ -105,6 +103,7 @@ impl Provider for YugabyteBinding {
 }
 
 mod captures;
+mod interactive;
 mod recipes;
 mod snapshot;
 

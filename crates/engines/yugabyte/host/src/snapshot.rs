@@ -1,8 +1,8 @@
 //! Join YugabyteDB's storage facts, plans and history to the snapshot of a finished scan.
+use crate::interactive::bind_plan;
 use culprit_core::{
     IndexNative, NativeIndexFacts, NativeQueryCosts, NativeTableFacts, Observation, ObservationBody, Snapshot,
-    SnapshotAcquisition, SnapshotNative, TableNative, WorkloadNative, adapter_capture,
-    facts::{EngineFact, yugabyte::bind_plan},
+    SnapshotAcquisition, SnapshotNative, TableNative, WorkloadNative, adapter_capture, facts::EngineFact,
 };
 use culprit_model::{
     SnapshotBase,
