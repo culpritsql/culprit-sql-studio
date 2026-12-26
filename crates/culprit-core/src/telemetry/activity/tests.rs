@@ -217,7 +217,9 @@ fn untracked_wait_owners_and_unobserved_sessions_are_not_invented_blocker_nodes(
 }
 #[test]
 fn reused_sessions_inside_a_read_and_duplicate_request_identities_invalidate_the_observation() {
-    let first = request("1");
+    let mut first = request("1");
+    // Longer than the five minutes from which a request counts.
+    first.elapsed_ms = Some(Counter::new(400_000));
     let mut reused = first.clone();
     reused.key.session.generation = "2020-01-01T07:05:00.1533333".into();
     assert!(
