@@ -367,6 +367,8 @@ fn export_protocol_declarations() {
     ActivityBlockingStatus::export(&config).unwrap();
     crate::activity::CountedWaiters::export(&config).unwrap();
     crate::activity::QueryMemory::export(&config).unwrap();
+    crate::activity::MemoryQueue::export(&config).unwrap();
+    crate::blocking::LiveShortage::export(&config).unwrap();
     ActivityCondition::export(&config).unwrap();
     ActivityDetailStatus::export(&config).unwrap();
     crate::activity::AnswerPart::export(&config).unwrap();
@@ -502,6 +504,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::NotFollowed::export(&config).unwrap();
     diagnostic_revision::UnseenEnd::export(&config).unwrap();
     diagnostic_revision::ReadLacks::export(&config).unwrap();
+    diagnostic_revision::Told::export(&config).unwrap();
     crate::archive_metrics::ArchiveRootRead::export(&config).unwrap();
     crate::archive_metrics::DamagedRows::export(&config).unwrap();
     diagnostic_revision::EarlierIncident::export(&config).unwrap();
