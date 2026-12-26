@@ -8,9 +8,11 @@ use std::{
 
 use culprit_model::{
     coverage::{FailureKindsPart, SourcePart},
+    error::DatabaseFailure,
     period::{Period, PeriodStats},
     t,
 };
+use culprit_protocol::diagnostic_revision::ReadLacks;
 use serde::Serialize;
 
 use super::*;
@@ -18,12 +20,13 @@ use super::*;
 struct ExpectedQuery {
     statement: &'static str,
     parameters: Parameters,
-    response: Vec<u8>,
+    response: Result<Vec<u8>>,
 }
 
 impl ExpectedQuery {
     fn new(statement: &'static str, parameters: Parameters, rows: impl Serialize) -> Self {
-        Self { statement, parameters, response: serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap() }
+        let response = Ok(serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap());
+        Self { statement, parameters, response }
     }
 }
 
@@ -65,7 +68,7 @@ impl Session for Script {
         let expected = self.queries.lock().unwrap().pop_front().expect("unexpected native dispatch");
         assert_eq!(statement, expected.statement);
         assert_eq!(parameters, expected.parameters);
-        Ok(expected.response)
+        expected.response
     }
 }
 
@@ -317,11 +320,12 @@ const ONLY_ITS_OWN: &str = r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"
 #[test]
 fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
     type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
-    let coverage = |policy: ExpectedQuery| {
+    let polled = |policy: ExpectedQuery| {
         let replies = [identity_reply(fixture()), processes_reply(), policy, identity_reply(fixture())];
-        let Capture::Activity(poll) = complete(poll_reader(Script::new(replies)).observe()).unwrap() else {
-            panic!("a poll")
-        };
+        complete(poll_reader(Script::new(replies)).observe())
+    };
+    let coverage = |policy: ExpectedQuery| {
+        let Capture::Activity(poll) = polled(policy).unwrap() else { panic!("a poll") };
         let frame: Frame = poll.activity();
         frame.snapshot.coverage
     };
@@ -337,8 +341,20 @@ fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
         let unknown = coverage(unknown);
         assert!(!unknown.fully_observed() && unknown.failure().is_none(), "{unknown:?}");
     }
-    let refused = ExpectedQuery { response: b"{}".to_vec(), ..policy_reply(&[]) };
-    assert!(!coverage(refused).fully_observed(), "the poll keeps its rows");
+    let answered = |response| ExpectedQuery { response, ..policy_reply(&[]) };
+    assert!(!coverage(answered(Ok(b"{}".to_vec()))).fully_observed());
+
+    // A server that refuses the question doesn't take the poll away, and the poll can't show that a request has ended.
+    for (code, class) in [
+        (ErrorCode::PermissionDenied, DatabaseFailure::Permission),
+        (ErrorCode::QueryFailed, DatabaseFailure::Syntax),
+        (ErrorCode::Timeout, DatabaseFailure::Timeout),
+    ] {
+        let refused = coverage(answered(Err(Error::database(code, class, None))));
+        assert!(!refused.fully_observed() && refused.failure().is_none(), "{code:?}: {refused:?}");
+        assert_eq!(ReadLacks::of_source(&refused), Some(ReadLacks::Part), "{code:?}");
+    }
+    assert!(polled(answered(Err(CollectionStop::SourceChanged.error()))).is_err(), "the collector itself stopped");
 }
 
 #[test]
@@ -346,7 +362,7 @@ fn a_malformed_optional_response_is_unavailable_only_after_settlement() {
     use culprit_protocol::SourceShutdown;
     for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
         let mut queries = baseline_queries(fixture());
-        queries[1].response = b"{}".to_vec();
+        queries[1].response = Ok(b"{}".to_vec());
         let mut reader = operational_reader(Script { shutdown, ..Script::new(queries) });
         let result = complete(reader.observe());
         if shutdown == SourceShutdown::Quiescent {

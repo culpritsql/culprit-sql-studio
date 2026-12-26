@@ -127,11 +127,12 @@ impl<S: Session> CaptureReader<S> {
                 [row] => Hidden::in_plan(&row.explain),
                 _ => Some(Hidden::NotKnown),
             }),
-            // The poll has its rows. It only can't say that these are all.
-            Err(error) => match Availability::settled_failure(self.client.shutdown(), &error, &reads::Activity::READ) {
-                Some(_) => Ok(Some(Hidden::NotKnown)),
-                None => Err(error),
-            },
+            // Whatever reason the server had, the poll has its rows. It only can't say that these are all. A stop of
+            // the collector itself has a detail.
+            Err(error) if self.client.shutdown() == SourceShutdown::Quiescent && error.detail.is_none() => {
+                Ok(Some(Hidden::NotKnown))
+            }
+            Err(error) => Err(error),
         }
     }
 }
