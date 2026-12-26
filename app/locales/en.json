@@ -756,6 +756,7 @@
   "ui.connection_card.set_password_for": "Set password for {name}",
   "ui.connection_card.stale": "{time} · Open to refresh this saved report",
   "ui.connection_card.standalone_reports_not_moved": "Connection saved. Reports left under this name could not be moved.",
+  "ui.connection_card.unreadable_report": "The last report can't be read",
   "ui.connection_outcomes.counts": "Original rows: {native}; read: {read}; interpreted: {mapped}.",
   "ui.connection_outcomes.details": "Counter definitions and periods",
   "ui.connection_outcomes.raw_value": "Recorded raw value",
