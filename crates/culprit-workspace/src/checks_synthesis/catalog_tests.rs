@@ -468,6 +468,25 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
     let primary = query.verified_original().unwrap();
     let before = settings(&primary, "2020-01-01T10:00:00Z", 50, Some("0"), false).await;
     let before = before.verified_original().unwrap();
+    // Both captures read a second group, and it has the same setting. Nobody can say which of the two changed.
+    let in_two_groups = |(mut source, mut rows): (CollectionDescription, Vec<TelemetryRecord>)| {
+        let TelemetryRecord::Setting(mut peer) = rows[0].clone() else { panic!() };
+        peer.source = culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into();
+        peer.namespace = "sys.databases".into();
+        rows.push(TelemetryRecord::Setting(peer));
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
+        header.records = 2;
+        header
+            .sources
+            .push(StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(), 1));
+        (source, rows)
+    };
+    let (source, rows) = in_two_groups(settings_rows(&primary, "2020-01-01T10:00:00Z", Some("0"), false));
+    let twice = capture(source, rows, 52, "2020-01-01T10:00:00Z", EvidenceFamily::SettingObservations).await;
+    let twice = twice.verified_original().unwrap();
     for case in [
         "null",
         "denied",
@@ -528,23 +547,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 };
                 header.sources[0] = header.sources[0].clone().with_part(Some(SourcePart::FirstRows));
             }
-            "ambiguous" => {
-                let TelemetryRecord::Setting(setting) = &rows[0] else { panic!() };
-                let mut peer = setting.clone();
-                peer.source = culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into();
-                peer.namespace = "sys.databases".into();
-                rows.push(TelemetryRecord::Setting(peer));
-                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
-                    &mut source.observation
-                else {
-                    panic!()
-                };
-                header.records = 2;
-                header.sources.push(StateSourceCoverage::collected(
-                    culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
-                    1,
-                ));
-            }
+            "ambiguous" => (source, rows) = in_two_groups((source, rows)),
             "scope" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
                 database.incarnation = Some("another-native-database".into());
@@ -558,8 +561,9 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
         }
         let after = capture(source, rows, 51, "2020-01-01T11:00:00Z", EvidenceFamily::SettingObservations).await;
         let after = after.verified_original().unwrap();
+        let before = if case == "ambiguous" { &twice } else { &before };
         let output = policy()
-            .analyze_originals(&[&primary, &before, &after], "2020-01-01T12:02:00Z", &display(), vec![])
+            .analyze_originals(&[&primary, before, &after], "2020-01-01T12:02:00Z", &display(), vec![])
             .unwrap();
         assert!(output.changes.is_empty(), "{case}");
         assert!(output.description.change_evaluations.is_empty(), "{case}");
@@ -1721,7 +1725,18 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         culprit_model::check_evidence::CheckStatus::Unavailable,
         "without yb_table_properties sharding metadata, index checks must report Unavailable rather than Assessed"
     );
-    assert!(retained.report.findings.iter().any(|f| f.check == "untrusted-constraint"));
+    // The capture of the indexes only has the constraints beside it. The one that read them reports them.
+    let untrusted = |found: &[culprit_core::Finding]| found.iter().any(|f| f.check == "untrusted-constraint");
+    assert!(!untrusted(&retained.report.findings));
+    let constraints = crate::collected_evidence::analyze_catalog_originals_in(
+        &ck_orig,
+        &[&ck_orig, &tbl_orig, &idx_orig, &col_orig, &fk_orig],
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        crate::fixture_admission::fixture_engine(ck_orig.source().target.engine()),
+    )
+    .unwrap();
+    assert!(untrusted(&constraints.report.findings));
 }
 
 async fn postgres_setting(
