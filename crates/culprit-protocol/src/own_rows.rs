@@ -182,6 +182,10 @@ impl From<bool> for RowFits {
 }
 
 pub trait OwnRows<Source, Row>: FactOwner {
+    /// What the engine wants of a read besides what every engine does. It is asked before any row, so that a read which
+    /// found none is judged too. `scope` is what the engine recorded about the read itself.
+    fn check_read(source: &Source, scope: Option<&Self>) -> Result<()>;
+
     /// Whether a read that recorded this scope may hold the row. There is no wider rule behind it: a scope without a
     /// rule for the row refuses it.
     fn scope_holds(&self, source: &Source, row: RowView<'_, Self, Row>) -> Result<bool>;

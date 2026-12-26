@@ -21,7 +21,7 @@ use crate::{
 };
 use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
-    Capability, Error, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
+    Capability, Error, MeasurementScope, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
     catalog::Setting,
     coverage::{read_outcome, sources::DEADLOCKS},
     derived_diagnosis::EvidenceUse,
@@ -32,12 +32,12 @@ use culprit_model::{
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_protocol::{
-    DatasetFields::*,
+    DatasetFields::{self, *},
     captured_snapshot::OperationalSource,
     saved_scan::{
-        CaptureSubject, CopyFact, CountedDeadlocks, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture,
-        SavedIndexReads, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse,
-        rows_by_source,
+        CaptureSubject, CopyFact, CountedDeadlocks, ObservedFact, OnlyLive, OwnParts, RowUse, RowsBySource,
+        SavedCapture, SavedIndexReads, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources,
+        ScanUse, rows_by_source,
     },
 };
 use std::convert::Infallible;
@@ -109,6 +109,7 @@ impl OwnParts for PostgresParts {
     type Scan = Infallible;
     type Pressure = RetentionSnapshot;
     type Index = Infallible;
+    type Costs = Infallible;
 }
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source, Row> SavedScans<Source, Row>
@@ -178,6 +179,14 @@ where
             _ => RowsBySource::new(),
         }
     }
+
+    /// The host sums up its captures with those of the other engines.
+    fn shown_as_recorded(
+        _: DatasetFields<PostgresDataset>,
+        _: &SavedCapture<'_, Self, Source, Row>,
+    ) -> Result<Option<Vec<Self>>> {
+        Ok(None)
+    }
 }
 
 fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {
@@ -222,7 +231,10 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
             freeze_max_age: capture.numeric_setting(MULTIXACT_FREEZE_MAX_AGE),
         })
     });
-    parts.observed = freeze_age.map(|age| (MULTIXACTS.name, fact(age))).into_iter().collect();
+    parts.observed = freeze_age
+        .map(|age| ObservedFact { source: MULTIXACTS.name, scope: MeasurementScope::Database, fact: fact(age) })
+        .into_iter()
+        .collect();
     Ok(parts)
 }
 

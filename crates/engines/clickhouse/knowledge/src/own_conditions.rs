@@ -2,18 +2,21 @@
 
 use crate::{
     evidence::{ClickHouseObservation, ClickhouseFact, OperationalSource},
-    health::original::{ClickHouseOriginalCondition, diagnostic_measurement, repeated_insert_context},
+    health::original::{
+        ClickHouseOriginalCondition, diagnostic_measurement, recorded_meaning, repeated_insert_context,
+    },
+    own_rows::described,
     reads::{QualifiedOperationalPoint, ReadScope},
 };
 use culprit_check_kit::{
     incident_limit::RecordedTrouble,
-    own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions},
+    own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::{IncidentRead, Recorded},
 };
-use culprit_model::{MeasurementScope, Result};
+use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    own_rows::{RowSource, RowView, StoredRow, describe},
+    CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
+    own_rows::{RowSource, RowView, StoredRow},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -105,11 +108,23 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         read: &IncidentRead<'_, Self, Source>,
         row: &RowView<'_, Self, Row>,
     ) -> Option<ClickhouseCondition> {
-        let description =
-            describe(read.source, |target, source| ReadScope::bind_operational(target, source, None)).ok()?;
-        let sample = row.row.sample();
-        let point = QualifiedOperationalPoint::bind(&description, observation(row), sample.source.as_str(), sample.key);
-        point.ok()?.incident().map(ClickhouseCondition::Recorded)
+        let point = qualified(&described(read.source, None).ok()?, row)?;
+        ClickHouseOriginalCondition::from_observation(point).map(ClickhouseCondition::Recorded)
+    }
+
+    fn meaning(
+        _: ClickhouseConditionFamily,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+        place: usize,
+    ) -> Result<Option<RecordedMeaning>> {
+        let description = described(read.source, None)?;
+        let points = rows.iter().enumerate();
+        let mut points = points.filter_map(|(place, row)| Some((place, qualified(&description, row.as_ref()?)?)));
+        let others: Vec<_> = points.clone().filter(|(other, _)| *other != place).collect();
+        let point = points.find(|(own, _)| *own == place).map(|(_, point)| point);
+        let meaning = point.and_then(|point| recorded_meaning(point, others));
+        meaning.map(Some).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
     /// The entries of single inserts that failed, if one row counts them all.
@@ -139,6 +154,16 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
     fn failure() -> Option<ClickhouseCondition> {
         None
     }
+}
+
+/// The row, if the read behind this description can have returned it.
+fn qualified<'a, Row: StoredRow>(
+    description: &CollectionDescriptionFields<ReadScope>,
+    row: &RowView<'a, ClickhouseFact, Row>,
+) -> Option<&'a ClickHouseObservation> {
+    let sample = row.row.sample();
+    let point = QualifiedOperationalPoint::bind(description, observation(row), sample.source.as_str(), sample.key);
+    Some(point.ok()?.point())
 }
 
 fn observation<'a, Row>(row: &RowView<'a, ClickhouseFact, Row>) -> Option<&'a ClickHouseObservation> {

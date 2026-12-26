@@ -12,6 +12,11 @@ impl FactOwner for SqliteFact {
 }
 
 impl<Source, Row> OwnRows<Source, Row> for SqliteFact {
+    /// The host's own rules for a read are enough.
+    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
+        Ok(())
+    }
+
     /// SQLite's reads record no scope.
     fn scope_holds(&self, _: &Source, _: RowView<'_, Self, Row>) -> Result<bool> {
         Ok(false)

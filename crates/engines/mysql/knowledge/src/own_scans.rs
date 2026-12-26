@@ -30,7 +30,7 @@ use culprit_model::{
     resources::{FileIo, Pressure, Replica},
 };
 use culprit_protocol::{
-    DatasetFields::*,
+    DatasetFields::{self, *},
     captured_snapshot::OperationalSource,
     saved_scan::{
         CaptureSubject, CopyFact, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
@@ -120,6 +120,14 @@ where
             _ => Vec::new(),
         };
         rows_by_source(declared, DECIDED)
+    }
+
+    /// The host sums up its captures with those of the other engines.
+    fn shown_as_recorded(
+        _: DatasetFields<MysqlCaptureDataset>,
+        _: &SavedCapture<'_, Self, Source, Row>,
+    ) -> Result<Option<Vec<Self>>> {
+        Ok(None)
     }
 }
 

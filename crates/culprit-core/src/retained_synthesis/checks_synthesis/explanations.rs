@@ -2,7 +2,7 @@
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
-use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident};
+use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident, recorded_meaning};
 use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
 use culprit_checks::{
     blocking::SeenAt,
@@ -20,12 +20,9 @@ use super::{
     DerivedIncident, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
     EarlierAnalyses, EarlierAnswers, Engine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
-use crate::retained_synthesis::collected_evidence::{
-    deadlocks,
-    native_operations::{OperationalProjection, declared_meaning},
-};
+use crate::retained_synthesis::collected_evidence::deadlocks;
 use culprit_model::{
-    TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, ledger::EarlierPages, locate_error,
+    TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, ledger::EarlierPages, locate_error, message,
     workload::heavy::HeavyStatement,
 };
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
@@ -34,6 +31,7 @@ use culprit_protocol::{
     activity::{ChainRead, ChainReads},
     derived_diagnosis::{participants::DerivedParticipants, responsibility::Responsibility},
     diagnostic_revision::{Recurrence, RevisionEvidence},
+    reports::incident_history_report::IncidentHistoryEvidence,
 };
 
 /// What follow-ups brought back about a chain: the answers for this case, the earliest first, and the texts of a read
@@ -80,7 +78,8 @@ enum OriginalObservation<'a> {
     Cleanup,
     /// The one that the incident is told by comes first, then the others like it.
     Failures(Vec<RecordedFailure<'a>>),
-    Operational(&'static dyn OperationalProjection),
+    /// A trouble that the server recorded, in a row that only its engine can read.
+    Recorded,
     Native(NativeDataset),
     Unavailable,
 }
@@ -636,11 +635,7 @@ impl<'a> OriginalObservation<'a> {
                     Self::Cleanup
                 }
                 Some(SnapshotDataset::NativeFailures) => Self::Failures(failures(original, position, peers)?),
-                Some(SnapshotDataset::Operational) => match declared_meaning(source)? {
-                    Some(owner) if owner.accepts_original(source, record) => Self::Operational(owner),
-                    Some(_) => return Err(locate_error!(invalid())),
-                    None => Self::Unavailable,
-                },
+                Some(SnapshotDataset::Operational) => Self::Recorded,
                 Some(SnapshotDataset::Native(dataset)) => {
                     crate::engines::native_spec_for_id(&source.target.engine())
                         .incidents()
@@ -679,13 +674,38 @@ impl<'a> OriginalObservation<'a> {
                 let (owner, others) = (engine.owner(), others.iter().map(|other| &other.case.participants));
                 of_failed_runs(said, &failed, owner.grammar(), owner.spec(), rule, others)
             }
-            Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
+            Self::Recorded => recorded(original, position),
             Self::Native(dataset) => {
                 crate::native_spec(engine.owner()).incidents().explain_dataset(dataset, original, position, engine)
             }
             Self::Unavailable => Ok(Explanation::default()),
         }
     }
+}
+
+/// In the words of its engine, with links to the rows that belong to it.
+fn recorded(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
+    let records: Vec<_> = original.records().iter().map(|row| &row.row().record).collect();
+    let Some(meaning) = recorded_meaning(original.source(), &records, position)? else {
+        return Ok(Explanation::default());
+    };
+    let beside = meaning.beside.into_iter().map(|(place, label)| {
+        let reference = original.reference(place)?;
+        Ok(IncidentHistoryEvidence {
+            label,
+            capture: reference.capture_ref(),
+            reference: Some(reference),
+            availability: message!("view.incident_history.evidence.referenced").into(),
+        })
+    });
+    Ok(Explanation {
+        victim_summary: Some(meaning.title),
+        claims: vec![(DerivedClaimKind::Observed, meaning.mechanism)],
+        action: Some(meaning.action),
+        verify: Some(meaning.verify),
+        context_evidence: beside.collect::<Result<_>>()?,
+        ..Default::default()
+    })
 }
 
 /// The selected failure and then its peers. They are meaningful only in an original made entirely of failures.

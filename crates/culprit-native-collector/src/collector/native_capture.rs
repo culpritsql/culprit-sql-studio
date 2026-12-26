@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use culprit_core::{
-    retained_synthesis::collected_evidence::native_operations::DeclaredCapture,
+    retained_synthesis::collected_evidence::{captures_of, native_operations::DeclaredCapture},
     telemetry::{CollectionDescription, TelemetryRecord},
 };
 use culprit_model::{Engine, EngineId, Roster, error::Result};
@@ -29,7 +29,7 @@ impl CaptureFileAdmission<CollectionDescription, TelemetryRecord> for DeclaredCa
         if let Some(read) = DeclaredCapture::admit(source, owner)? {
             return read.check_description();
         }
-        Ok(())
+        captures_of(&owner.id()).check_read(source)
     }
 
     fn check_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {

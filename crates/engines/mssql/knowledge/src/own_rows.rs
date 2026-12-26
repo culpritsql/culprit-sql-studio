@@ -42,6 +42,11 @@ where
     Source: RowSource<Row> + ScanSource<Row> + ActivityFocusSource,
     Row: ScanRow<Self> + AgentObservation + CompilerEvidence<Request = RequestPoint<Session, Lock>>,
 {
+    /// The host's own rules for a read are enough.
+    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
+        Ok(())
+    }
+
     fn scope_holds(&self, source: &Source, row: RowView<'_, Self, Row>) -> Result<bool> {
         self.accepts_scoped_operational_row(source, row.row)
     }

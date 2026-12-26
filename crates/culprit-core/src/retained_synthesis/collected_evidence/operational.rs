@@ -9,7 +9,6 @@ use crate::Report;
 use crate::evidence::{NativeProjection, NativeRange};
 use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
-use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::{SourceId, SourceState, ledger::HourPage, locate_error};
 use culprit_protocol::{derived_diagnosis::DerivedFindingScope, saved_scan::ScanUse};
@@ -43,15 +42,7 @@ pub fn analyze_operational_original_in(
     roster: &Roster,
     owner: culprit_model::Engine,
 ) -> Result<RetainedOperationalAnalysis> {
-    analyze_operational_original_registered(
-        original,
-        Beside::default(),
-        catalogs,
-        pipeline,
-        roster,
-        owner,
-        super::native_operations::declared_meaning(original.source())?,
-    )
+    analyze_operational_original_registered(original, Beside::default(), catalogs, pipeline, roster, owner)
 }
 
 pub(crate) fn analyze_operational_original_registered(
@@ -61,13 +52,9 @@ pub(crate) fn analyze_operational_original_registered(
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
     owner: culprit_model::Engine,
-    meaning: Option<&dyn super::native_operations::OperationalProjection>,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();
-    if (meaning.is_none() && !supports_operational(original))
-        || !source.partition_is_consistent()
-        || !original.original().is_valid()
-    {
+    if !supports_operational(original) || !source.partition_is_consistent() || !original.original().is_valid() {
         return Err(locate_error!(invalid()));
     }
     let taken_at = if let Some(header) = source.observation.snapshot() {
@@ -112,25 +99,7 @@ pub(crate) fn analyze_operational_original_registered(
     let mut hours = Vec::new();
     let levels = super::own::earlier_levels(original, beside.earlier)?;
     let captures = super::own::captures_of(&engine.owner().id());
-    if let Some(projection) = meaning {
-        let verified = CapturedRows::<crate::Observation>::reconstruct(original)?;
-        let read = verified.as_read();
-        let identity = snapshot.database_identity();
-        let id = snapshot.id.clone();
-        let taken_at = snapshot.taken_at.clone();
-        let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        culprit_evidence::original_projection::state::record_sources(
-            &mut snapshot.sources,
-            &header.sources,
-            read.observations.iter().map(|row| row.source.as_str()),
-            read.read_complete,
-        )?;
-        projection.populate(read, &mut snapshot, roster)?;
-        if snapshot.database_identity() != identity || snapshot.id != id || snapshot.taken_at != taken_at {
-            return Err(locate_error!(invalid()));
-        }
-        contributions = projection.contributions(read)?;
-    } else if let Some(header) = source.observation.snapshot() {
+    if let Some(header) = source.observation.snapshot() {
         if let Some(seen) = captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)? {
             hours = seen.pages;
             contributions.sampled_hours = Some(seen.unusual);

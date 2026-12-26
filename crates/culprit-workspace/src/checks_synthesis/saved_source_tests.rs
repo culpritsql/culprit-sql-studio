@@ -99,8 +99,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     // Captures that could give findings and that the checks beside them don't read yet. There are none, and no name can
     // be added: a new capture comes with its check, or with the reason why it needs none.
     const AWAITS_CHECK: &[(&str, &[&str])] = &[];
-    // The engine has a read of its own for these.
-    const REGISTERED: &[&str] = &["clickhouse.operational"];
 
     // These describe a whole server or pool, and no check judges one by them. The capture publishes that as the reason.
     const NO_CHECK_OF_A_SERVER: &[&str] = &[
@@ -120,7 +118,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     ];
 
     let roster = culprit_portable_roster::builtin_roster();
-    let (mut wrong, mut awaits, mut registered) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut wrong, mut awaits) = (Vec::new(), Vec::new());
     let (mut no_check_of_a_server, mut read_of_a_server) = (Vec::new(), Vec::new());
     for engine in roster.engines() {
         for Answer { recipe, source, subject, of_the_engine, .. } in answers(engine) {
@@ -128,7 +126,6 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
             match of_the_engine {
                 ScanUse::NotCollected => wrong.push(format!("{recipe} is collected, but its engine says it never is")),
                 ScanUse::Shared if !is_shared(source) => wrong.push(format!("the host has no branch for {recipe}")),
-                ScanUse::Registered => registered.push(recipe),
                 ScanUse::AwaitsCheck(checks) => awaits.push((recipe, checks)),
                 ScanUse::EvidenceOnly(EvidenceUse::SharedResource) => no_check_of_a_server.push(recipe),
                 ScanUse::Read(()) | ScanUse::Shared if whole_server => read_of_a_server.push(recipe),
@@ -137,11 +134,9 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         }
     }
     awaits.sort();
-    registered.sort();
     no_check_of_a_server.sort();
     read_of_a_server.sort();
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert_eq!(registered, REGISTERED);
     assert_eq!(no_check_of_a_server, NO_CHECK_OF_A_SERVER);
 
     let some_server = server(engine_ids::POSTGRES, SharedResourceKind::Instance);
@@ -174,9 +169,7 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
     let (mut wrong, mut awaits) = (Vec::new(), BTreeMap::new());
     for engine in roster.engines() {
         let id = engine.id();
-        let read = answers(engine)
-            .into_iter()
-            .filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Registered));
+        let read = answers(engine).into_iter().filter(|one| matches!(one.of_the_engine, ScanUse::Read(())));
         for Answer { recipe, source, subject, rows, .. } in read {
             if rows.is_empty() {
                 wrong.push(format!("{recipe} is read, and its engine names no source of it"));
@@ -222,9 +215,8 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
     let (mut without, mut wrong) = (Vec::new(), Vec::new());
     for engine in roster.engines() {
         let id = engine.id();
-        let judged = answers(engine)
-            .into_iter()
-            .filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Shared | ScanUse::Registered));
+        let judged =
+            answers(engine).into_iter().filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Shared));
         let captures: Vec<_> = judged.map(|one| supplied(engine, one.source, one.subject)).collect();
         for check in pipeline.checks() {
             let info = check.info_in(CheckEngines::Admitted(&roster));

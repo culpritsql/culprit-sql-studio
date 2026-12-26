@@ -5,7 +5,7 @@ use culprit_clickhouse_knowledge::own_conditions::ClickhouseCondition;
 use culprit_clickhouse_knowledge::{
     evidence::{
         ClickHouseIncident, ClickHouseMutation, ClickHouseObservation, ClickHouseParts, ClickHousePressureEvent,
-        ClickHouseReplica,
+        ClickHouseReplica, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
     },
     health::original::ClickHouseOriginalCondition,
 };
@@ -17,7 +17,7 @@ use culprit_model::{
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole},
     plan::DefinitionPayload,
 };
-use culprit_protocol::derived_diagnosis::participants::DerivedStatementIdentity;
+use culprit_protocol::{derived_diagnosis::participants::DerivedStatementIdentity, own_rows::Lends};
 
 fn sample(point: ClickHouseObservation) -> TelemetryRecord {
     let source = point.source_name();
@@ -61,10 +61,12 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         serde_json::from_str(include_str!("../../../../fixtures/clickhouse-demo.json")).unwrap();
     scan.identity = source.target.database().cloned();
     scan.server.database = scan.identity.as_ref().unwrap().database.clone();
-    culprit_core::facts::clickhouse::set_observations(
-        &mut scan,
-        records.iter().filter_map(TelemetryRecord::clickhouse_observation).cloned().collect(),
-    );
+    scan.observations.retain(|row| Lends::<ClickhouseFact>::lend(row).is_none());
+    let points = records.iter().filter_map(TelemetryRecord::clickhouse_observation).cloned();
+    scan.observations.extend(points.map(|point| {
+        let fact = ClickhouseFact::Observation(Box::new(point));
+        culprit_core::Observation::server(SCAN_OBSERVATION_SOURCE, culprit_core::ObservationBody::Engine(fact.into()))
+    }));
     let owner = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
     let portable = culprit_core::analysis::analyze_portable_snapshot(
         culprit_core::ResolvedSnapshot::open(&scan, &roster, owner).unwrap(),

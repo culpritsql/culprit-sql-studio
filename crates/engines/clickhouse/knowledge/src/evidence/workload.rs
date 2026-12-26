@@ -4,6 +4,7 @@ use culprit_model::{
     Period, WorkloadKind,
     workload::{QueryCosts, QueryStat, Workload},
 };
+use culprit_protocol::saved_scan::MeasuredWorkload;
 
 /// Native resource distributions follow the exact family ids in the portable workload.
 pub struct CapturedWorkload {
@@ -11,14 +12,9 @@ pub struct CapturedWorkload {
     pub resources: std::collections::BTreeMap<String, ClickHouseQueryResources>,
 }
 
-pub struct PositionedWorkload {
-    pub workload: Workload,
-    pub resources: Vec<(usize, ClickHouseQueryResources)>,
-}
-
 impl CapturedWorkload {
     /// Bind native distributions to positions in their own portable query population.
-    pub fn into_positioned(self) -> Result<PositionedWorkload> {
+    pub fn into_positioned(self) -> Result<MeasuredWorkload<ClickHouseQueryResources>> {
         let Self { workload, mut resources } = self;
         let mut families = std::collections::BTreeSet::new();
         let mut positioned = Vec::new();
@@ -33,7 +29,7 @@ impl CapturedWorkload {
         if !resources.is_empty() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        Ok(PositionedWorkload { workload, resources: positioned })
+        Ok(MeasuredWorkload { workload, costs: positioned })
     }
 }
 

@@ -1,6 +1,6 @@
-use super::bind;
+use super::{bind, observations};
 use culprit_clickhouse_knowledge::evidence::{ClickHouseAcquisition, ClickHouseQueryResources};
-use culprit_core::{SnapshotDraft, facts::clickhouse::observations};
+use culprit_core::SnapshotDraft;
 use culprit_model::{DatabaseLocation, ResolvedServer, error_detail::CollectionStop, snapshot::SnapshotBase};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::own_rows::Lends;

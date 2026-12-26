@@ -3,7 +3,7 @@ use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
     telemetry::TelemetryCollection,
 };
-use culprit_model::UtcInstant;
+use culprit_model::{EngineId, StateSourceCoverage, UtcInstant};
 use culprit_protocol::{
     DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
     WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
@@ -88,6 +88,20 @@ pub struct WindowResourceCapture {
     pub samples: Vec<crate::ResourceSample>,
 }
 
+/// One capture as its engine recorded it. Its totals can overlap those of another capture.
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+pub struct WindowRecordedCapture {
+    pub engine: EngineId,
+    pub original: DiagnosticCaptureRef,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub read_complete: bool,
+    pub sources: Vec<StateSourceCoverage>,
+    pub facts: Vec<crate::facts::EngineFact>,
+}
+
 pub type WindowActivityPoint = culprit_protocol::WindowActivityPoint<crate::BlockingReport>;
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -158,14 +172,12 @@ impl WindowSchemaCatalog {
     }
 }
 
-use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
-
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct WindowTelemetry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clickhouse: Vec<WindowClickHouseCapture>,
+    pub recorded: Vec<WindowRecordedCapture>,
     pub resources: Vec<WindowResourceCapture>,
     pub wait_intervals: Vec<WindowWaitInterval>,
     pub activity: Vec<WindowActivityPoint>,
@@ -190,7 +202,7 @@ pub struct WindowTelemetry {
 
 impl WindowTelemetry {
     pub fn is_empty(&self) -> bool {
-        self.clickhouse.is_empty()
+        self.recorded.is_empty()
             && self.resources.is_empty()
             && self.wait_intervals.is_empty()
             && self.activity.is_empty()

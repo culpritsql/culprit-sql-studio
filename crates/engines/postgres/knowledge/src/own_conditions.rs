@@ -3,7 +3,7 @@
 use crate::facts::PostgresFact;
 use culprit_check_kit::{
     incident_limit::RecordedTrouble,
-    own_conditions::{ConditionTitle, KnownCondition, OwnCondition, OwnConditions},
+    own_conditions::{ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::IncidentRead,
 };
 use culprit_model::{MeasurementScope, Result};
@@ -75,6 +75,15 @@ where
         _: &IncidentRead<'_, Self, Source>,
         _: &RowView<'_, Self, Row>,
     ) -> Option<PostgresOriginalCondition> {
+        match family {}
+    }
+
+    fn meaning(
+        family: Infallible,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &[Option<RowView<'_, Self, Row>>],
+        _: usize,
+    ) -> Result<Option<RecordedMeaning>> {
         match family {}
     }
 

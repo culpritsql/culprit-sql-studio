@@ -2,9 +2,9 @@
 //! but this file writes there.
 use super::{Result, invalid};
 use crate::{
-    ConnectionOutcomeSnapshot, NativeIndexFacts, NativeSnapshotFacts, Observation, ObservationBody, Pressure,
-    SnapshotDraft,
-    evidence::NativeProjection,
+    ConnectionOutcomeSnapshot, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, Observation, ObservationBody,
+    Pressure, SnapshotDraft, WorkloadNative,
+    evidence::{EvidenceCapture, NativeProjection},
     facts::EngineFact,
     telemetry::{
         CollectionDescription, MemberRules, NativeDataset, ReplicationFact, RowRules, SnapshotDataset,
@@ -39,10 +39,11 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
+    TelemetryStream,
     saved_scan::{
-        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, NameShared, OnlyLive,
-        OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
-        SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
+        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, MeasuredWorkload,
+        NameShared, OnlyLive, OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedIndexReads, SavedRow,
+        SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
     },
     synthesis_catalog::coverage::{canonical_sources, delivers as catalog_delivers},
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -52,6 +53,8 @@ use std::{
     convert::Infallible,
     sync::LazyLock,
 };
+
+const OPERATIONAL: TelemetryStream = TelemetryStream::OperationalSamples;
 
 /// An engine without such a part never makes one.
 macro_rules! none_of_its_own {
@@ -63,7 +66,7 @@ macro_rules! none_of_its_own {
         })+
     };
 }
-none_of_its_own!(NativeSnapshotFacts, PressureNative, NativeIndexFacts);
+none_of_its_own!(NativeSnapshotFacts, PressureNative, NativeIndexFacts, NativeQueryCosts);
 
 impl From<NativeIndexFacts> for Option<Infallible> {
     fn from(_: NativeIndexFacts) -> Self {
@@ -150,6 +153,8 @@ pub trait SavedCaptures: RowRules + MemberRules {
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
     ) -> Result<Option<SeenSamples>>;
+    /// The facts of a capture that a look back shows as they were recorded. `None` for one that the host sums up.
+    fn shown_as_recorded(&self, capture: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>>;
 }
 
 /// Where an engine's facts and datasets stand in the unions of this package.
@@ -195,10 +200,20 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
     }
 }
 
+impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
+    /// What the engine recorded about the read itself.
+    pub(crate) fn recorded_scope<'a>(&self, source: &'a CollectionDescription) -> Option<&'a Own> {
+        let SourceObservation::Snapshot { header: None, scope: Some(fact), .. } = &source.observation else {
+            return None;
+        };
+        (self.fact)(fact)
+    }
+}
+
 /// The checks would read this capture if it were about one database, and none of them judges a whole server by it.
 fn without_a_database<Read>(about_a_database: ScanUse<Read>) -> ScanUse<Read> {
     match about_a_database {
-        ScanUse::Read(_) | ScanUse::Shared | ScanUse::Registered => ScanUse::EvidenceOnly(EvidenceUse::SharedResource),
+        ScanUse::Read(_) | ScanUse::Shared => ScanUse::EvidenceOnly(EvidenceUse::SharedResource),
         other @ (ScanUse::EvidenceOnly(_) | ScanUse::AwaitsCheck(_) | ScanUse::NotCollected) => other,
     }
 }
@@ -257,6 +272,10 @@ impl SavedCaptures for SharedCaptures {
         _measured: &mut OperationalEvidence,
     ) -> Result<Option<SeenSamples>> {
         Err(locate_error!(invalid()))
+    }
+
+    fn shown_as_recorded(&self, _: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>> {
+        Ok(None)
     }
 }
 
@@ -346,6 +365,7 @@ where
     NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,
     PressureNative: From<<Recorded<Own> as OwnParts>::Pressure>,
     NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
+    NativeQueryCosts: From<<Recorded<Own> as OwnParts>::Costs>,
 {
     fn use_in_scan(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> ScanUse<()> {
         self.answer(source, subject).map(|_| ())
@@ -403,10 +423,7 @@ where
         match read {
             ScanRead::Rows(explain) | ScanRead::WithStatements(explain) => {
                 let source = original.source();
-                let scope = match &source.observation {
-                    SourceObservation::Snapshot { header: None, scope: Some(fact), .. } => (self.fact)(fact),
-                    _ => None,
-                };
+                let scope = self.recorded_scope(source);
                 let rows = CapturedRows::<Observation>::verified_points(original)?;
                 let settings = std::mem::take(&mut snapshot.settings);
                 let complete = original.is_read_complete();
@@ -463,6 +480,30 @@ where
             // Neither is a snapshot of something. See `write_limits` and `crowds::read`.
             ScanRead::Limits(_) | ScanRead::SharedWaits(_) => Err(locate_error!(invalid())),
         }
+    }
+
+    fn shown_as_recorded(&self, capture: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>> {
+        let source = capture.source();
+        let header = source.observation.snapshot().filter(|header| header.dataset.stream() == OPERATIONAL);
+        let Some(dataset) = header.and_then(|header| header.dataset.try_map_native(self.dataset)) else {
+            return Ok(None);
+        };
+        let rows = capture.records().iter().enumerate().map(|(position, record)| {
+            let row = record.row().record.operational().ok_or_else(|| locate_error!(invalid()))?;
+            Ok((position, row))
+        });
+        let capture = SavedCapture {
+            identity: capture.capture(),
+            source,
+            scope: self.recorded_scope(source),
+            settings: &[],
+            statements: None,
+            before: None,
+            rows: rows.collect::<Result<_>>()?,
+            complete: capture.is_read_complete(),
+        };
+        let facts = Own::shown_as_recorded(dataset, &capture)?;
+        Ok(facts.map(|facts| facts.into_iter().map(EngineFact::from).collect()))
     }
 }
 
@@ -522,6 +563,7 @@ where
     NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,
     PressureNative: From<<Recorded<Own> as OwnParts>::Pressure>,
     NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
+    NativeQueryCosts: From<<Recorded<Own> as OwnParts>::Costs>,
 {
     let ScanParts {
         sources,
@@ -534,6 +576,8 @@ where
         deadlocks,
         facts,
         observed,
+        workload,
+        statements,
         recorded,
         own_pressure,
         catalog,
@@ -578,9 +622,15 @@ where
     for fact in facts {
         snapshot.set_own_fact(fact.into())?;
     }
-    let observed =
-        observed.into_iter().map(|(source, fact)| Observation::database(source, ObservationBody::Engine(fact.into())));
+    let observed = observed
+        .into_iter()
+        .map(|seen| Observation::new(seen.source, seen.scope, ObservationBody::Engine(seen.fact.into())));
     snapshot.observations.extend(observed);
+    if let Some(MeasuredWorkload { workload, costs }) = workload {
+        let native = WorkloadNative::of_costs(&workload, costs)?;
+        snapshot.set_portable_workload(Some(workload), native)?;
+    }
+    measured.record_statements(statements);
     if let Some(recorded) = recorded {
         snapshot.native = Some(recorded.into());
     }

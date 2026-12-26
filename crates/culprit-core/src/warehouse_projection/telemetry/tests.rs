@@ -189,7 +189,7 @@ async fn window((source, rows): Read, refused: Option<OriginalRefusal>) -> (crat
         }
     };
     let captures = [&capture];
-    let windows = super::qualify_operational_windows(&captures, &|| Ok(())).unwrap();
+    let windows = super::recorded_windows(&captures, &|| Ok(())).unwrap();
     let mut gaps = Vec::new();
     let roster = crate::telemetry::fixture::fixture_roster();
     let telemetry =

@@ -9,7 +9,6 @@ use culprit_model::workload::{
     family::RecordedInterval,
     share::{RankedStatements, RecognizedStatements},
 };
-use std::convert::Infallible;
 use std::marker::PhantomData;
 
 /// The counters of one saved read.
@@ -59,13 +58,6 @@ where
     Server: CountedServer<Costs: Into<NativeQueryCosts>> + 'static,
 {
     (Server::ENGINE, &CountedReport::<Server>(PhantomData))
-}
-
-/// For a server that counts nothing of its own.
-impl From<Infallible> for NativeQueryCosts {
-    fn from(none: Infallible) -> Self {
-        match none {}
-    }
 }
 
 impl<Server> StatementReport for CountedReport<Server>

@@ -39,7 +39,6 @@ mod participants;
 pub use mssql::ReportActivityEvidence;
 mod originals;
 mod tasks;
-pub(crate) use originals::logged_failure;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
     EngineCondition, EngineConditionSource, EngineIncident, OriginalObservationVerdict, ProviderIncident,
@@ -47,6 +46,7 @@ pub use originals::{
     diagnostic_original_source_kind, original_revision,
 };
 pub(super) use originals::{OriginalCaptureClassifier, scope as qualified_scope};
+pub(crate) use originals::{logged_failure, recorded_meaning};
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;

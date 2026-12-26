@@ -52,10 +52,9 @@ pub fn bind<'a>(
     DiskSpaceDiagnosis { disks: Contributed::new(origin, disks.collect()) }
 }
 
-/// Whether this row is the disk that the finding is about.
-pub fn supports_finding(point: &ClickHouseObservation, id: &FindingId) -> bool {
-    matches!(point, ClickHouseObservation::DiskSpace(disk)
-        if FindingId::new(&DECLARATION.id, &subject_key(disk)).is_ok_and(|expected| *id == expected))
+/// The disk that this row measures, as its finding names it.
+pub(crate) fn measured_disk(point: &ClickHouseObservation) -> Option<String> {
+    if let ClickHouseObservation::DiskSpace(disk) = point { Some(subject_key(disk)) } else { None }
 }
 
 pub struct DiskSpaceDiagnosis<'a> {

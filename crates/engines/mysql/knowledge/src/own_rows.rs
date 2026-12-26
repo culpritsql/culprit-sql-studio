@@ -22,6 +22,11 @@ where
     Source: RowSource<Row> + OperationalSource<Row, NativeDataset: From<MysqlCaptureDataset> + PartialEq>,
     Row: StoredRow,
 {
+    /// The host's own rules for a read are enough.
+    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
+        Ok(())
+    }
+
     fn scope_holds(&self, source: &Source, row: RowView<'_, Self, Row>) -> Result<bool> {
         let accepted = |snapshot| self.accepts_scoped_sample(source, snapshot, row.own);
         Ok(source.operational_header().is_some_and(accepted))

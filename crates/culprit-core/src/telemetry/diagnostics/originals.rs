@@ -25,8 +25,8 @@ use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, Snap
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 mod conditions;
-pub(crate) use conditions::logged_failure;
 pub use conditions::{EngineCondition, EngineConditionSource};
+pub(crate) use conditions::{logged_failure, recorded_meaning};
 mod provider;
 use provider::{ByRow, shared_extent};
 pub use provider::{EngineIncident, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource};

@@ -18,7 +18,7 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     time::SourceContinuity,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_rows::Lends};
 
 fn capture_holds(point: ClickHouseObservation, source: &CollectionDescription) -> bool {
     crate::telemetry::capture_holds(ClickhouseFact::Observation(Box::new(point)).into(), source)
@@ -46,11 +46,11 @@ fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {
 fn failed_insert() -> ClickHouseFailure {
     let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/clickhouse-demo.json")).unwrap();
-    crate::facts::clickhouse::observations(&snapshot)
+    let points = snapshot.observations.iter().filter_map(|row| Lends::<ClickhouseFact>::lend(row)?.observation());
+    points
+        .cloned()
         .find_map(|point| match point {
-            ClickHouseObservation::Failure(failure) if failure.exception_name == "TOO_MANY_PARTS" => {
-                Some(failure.clone())
-            }
+            ClickHouseObservation::Failure(failure) if failure.exception_name == "TOO_MANY_PARTS" => Some(failure),
             _ => None,
         })
         .unwrap()

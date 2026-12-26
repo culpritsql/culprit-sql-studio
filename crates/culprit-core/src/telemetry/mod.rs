@@ -187,7 +187,6 @@ pub use diagnostic_observation::{
     HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, RequestWaitObservation, can_change_incidents,
     observe_diagnostic_activity, observe_diagnostic_later_read, observe_diagnostic_original,
 };
-pub(crate) use diagnostics::logged_failure;
 pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
@@ -197,6 +196,7 @@ pub use diagnostics::{
     ProviderIncident, ProviderIncidentSource, ReportActivityEvidence, diagnostic_original_input_qualification,
     diagnostic_original_observed_until, diagnostic_original_source_kind, original_revision,
 };
+pub(crate) use diagnostics::{logged_failure, recorded_meaning};
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,

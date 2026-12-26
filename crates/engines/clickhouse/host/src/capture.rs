@@ -6,18 +6,21 @@ use std::sync::Arc;
 
 use super::ClickHouseBinding;
 use super::recipes::telemetry_recipes;
-use culprit_clickhouse_knowledge::evidence::{CURRENT_REQUEST_WORK, ClickhouseFact};
+use culprit_clickhouse_knowledge::{
+    evidence::{CURRENT_REQUEST_WORK, ClickhouseFact},
+    own_scans::checked_points,
+};
 use culprit_clickhouse_provider::{
     ActivityFocus, Capture, CaptureReader, CaptureSelection, CapturedFact, ClickHouseInvestigation, OperationalCapture,
 };
 use culprit_core::{
     Observation,
     adapter_capture::{activity_frame, current_work_frame, current_work_snapshot},
-    facts::{EngineFact, clickhouse::check_operational_capture},
+    facts::EngineFact,
     read_adapter::FrozenObservation,
     telemetry::*,
 };
-use culprit_model::{Engine, Error, ErrorCode, Result, Roster, message};
+use culprit_model::{Error, ErrorCode, Result, message};
 use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
 use culprit_read::{FrozenSource, ObservationReader, ReadApproval};
 
@@ -79,7 +82,7 @@ impl ClickHouseBinding {
             return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
         }
         let native = self.0.capture_reader(selection(request), &request.budget, approval)?;
-        Ok(Box::new(FrozenSource::new(Reader { native, owner: self.0.engine() }, request)?))
+        Ok(Box::new(FrozenSource::new(Reader { native }, request)?))
     }
 }
 
@@ -105,16 +108,13 @@ pub(super) fn selection(request: &CollectionRequest) -> CaptureSelection {
 
 struct Reader {
     native: CaptureReader,
-    owner: Engine,
 }
 
 #[async_trait::async_trait]
 impl ObservationReader<BuiltinCaptureFiles> for Reader {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         match self.native.observe().await? {
-            Capture::Operational(captured) => {
-                operational(captured, investigation_focus(&request.selection), self.owner)
-            }
+            Capture::Operational(captured) => operational(captured, investigation_focus(&request.selection)),
             Capture::Activity(captured) => {
                 bind_activity(captured, request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork))
             }
@@ -143,11 +143,7 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     }
 }
 
-fn operational(
-    captured: OperationalCapture,
-    focus: Option<&ClickHouseInvestigation>,
-    owner: Engine,
-) -> Result<FrozenObservation> {
+fn operational(captured: OperationalCapture, focus: Option<&ClickHouseInvestigation>) -> Result<FrozenObservation> {
     let records = captured.records.into_iter().map(bind_sample).collect::<Vec<_>>();
     let snapshot = StateSnapshotDescription::of_rows(
         SnapshotDataset::Operational,
@@ -155,10 +151,14 @@ fn operational(
         records.len(),
         captured.sources,
     )?;
-    let observation = operational_observation(snapshot, focus);
+    let scope = focus.map(|focus| ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) });
+    let observation = match scope.clone() {
+        Some(scope) => SourceObservation::engine_snapshot(snapshot, scope),
+        None => SourceObservation::plain_snapshot(snapshot),
+    };
     let description = CollectionDescription::of_read(captured.target, captured.partition, captured.source, observation);
-    let roster = Roster::new([owner.spec()], &[&owner.id()]).expect("the admitted source has one profile");
-    check_operational_capture(&description, &records, &roster)?;
+    let observations = records.iter().filter_map(TelemetryRecord::operational);
+    checked_points(&description, scope.as_ref(), observations, true)?;
     Ok(FrozenObservation { description, records })
 }
 
@@ -205,17 +205,4 @@ fn bind_activity(
         Ok(Observation::engine_sample(source, key, fact.into()))
     })?;
     Ok(current_work_frame(snapshot))
-}
-
-fn operational_observation(
-    snapshot: StateSnapshotDescription,
-    focus: Option<&ClickHouseInvestigation>,
-) -> SourceObservation {
-    match focus {
-        Some(focus) => {
-            let scope = ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) };
-            SourceObservation::engine_snapshot(snapshot, scope)
-        }
-        None => SourceObservation::plain_snapshot(snapshot),
-    }
 }

@@ -98,6 +98,18 @@ pub enum WorkloadPlanSlot {
 }
 
 impl WorkloadNative {
+    /// What one engine measures about the statements of this workload, by their positions in it.
+    pub fn of_costs<Costs: Into<crate::NativeQueryCosts>>(
+        workload: &Workload,
+        costs: Vec<(usize, Costs)>,
+    ) -> culprit_model::error::Result<Self> {
+        let of_one = |costs: Costs| QueryNative { costs: Some(costs.into()), ..Default::default() };
+        let queries = costs.into_iter().map(|(position, costs)| (position, of_one(costs))).collect();
+        let native = Self { queries, ..Default::default() };
+        native.validate(workload)?;
+        Ok(native)
+    }
+
     /// Pair an owned plan with the attachment for its exact query position and slot.
     pub fn plan_at(
         &self,

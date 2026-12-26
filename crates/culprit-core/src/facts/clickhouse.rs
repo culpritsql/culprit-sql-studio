@@ -7,10 +7,8 @@ use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 
-pub(crate) mod retained;
 #[cfg(test)]
 mod tests;
-pub(crate) mod validation;
 
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
@@ -31,52 +29,6 @@ impl From<culprit_clickhouse_knowledge::own_scopes::RecordedExecutionRecipe> for
     fn from(_: culprit_clickhouse_knowledge::own_scopes::RecordedExecutionRecipe) -> Self {
         Self::RecordedExecution
     }
-}
-
-pub use validation::check_capture as check_operational_capture;
-
-pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
-    snapshot.observations.iter().filter_map(|row| match &row.body {
-        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn scan_observation(point: ClickHouseObservation) -> Observation {
-    Observation::server(
-        culprit_clickhouse_knowledge::evidence::SCAN_OBSERVATION_SOURCE,
-        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
-    )
-}
-
-pub fn set_observations(snapshot: &mut Snapshot, points: Vec<ClickHouseObservation>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(_))))
-    });
-    snapshot.observations.extend(points.into_iter().map(scan_observation));
-}
-
-/// Bind each native distribution to the exact original query position at snapshot assembly.
-pub fn split_workload(
-    captured: Option<culprit_clickhouse_knowledge::evidence::CapturedWorkload>,
-) -> culprit_model::error::Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
-    use crate::{NativeQueryCosts, QueryNative, WorkloadNative};
-
-    let Some(captured) = captured else { return Ok((None, WorkloadNative::default())) };
-    let positioned = captured.into_positioned()?;
-    let queries = positioned
-        .resources
-        .into_iter()
-        .map(|(position, distribution)| {
-            (
-                position,
-                QueryNative { costs: Some(NativeQueryCosts::Clickhouse(Box::new(distribution))), ..Default::default() },
-            )
-        })
-        .collect();
-    let native = WorkloadNative { queries, ..Default::default() };
-    native.validate(&positioned.workload)?;
-    Ok((Some(positioned.workload), native))
 }
 
 fn investigation_scope(focus: impl Into<Box<ClickHouseInvestigation>>) -> ClickhouseFact {

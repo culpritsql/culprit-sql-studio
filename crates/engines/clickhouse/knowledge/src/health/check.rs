@@ -329,16 +329,18 @@ mod tests {
                 format!("ClickHouse postponed PRIVATE_TASK_TYPE (private-queue-entry) 13 times. {explanation}");
             assert_eq!(report.summary, format!("{} {sentence}", replica.summary()));
             let original =
-                super::super::original::explain_original(&replica, [(4, &unrelated), (5, &matching)]).unwrap();
-            let [context] = original.context.as_slice() else { panic!("only the matching queue entry is evidence") };
-            assert_eq!(context.position, 5);
-            assert!(context.label.contains(explanation), "{}", context.label);
-            assert!(context.label.contains("13 times"), "{}", context.label);
-            let mechanism = original.words.mechanism.render();
+                super::super::original::recorded_meaning(&replica, [(4, &unrelated), (5, &matching)]).unwrap();
+            let [(place, label)] = original.beside.as_slice() else {
+                panic!("only the matching queue entry is evidence")
+            };
+            assert_eq!(*place, 5);
+            assert!(label.contains(explanation), "{label}");
+            assert!(label.contains("13 times"), "{label}");
+            let mechanism = original.mechanism.render();
             for name in ["private-node", "shop.orders", "private-replica"] {
                 assert!(mechanism.contains(name), "{mechanism}");
             }
-            assert!(original.words.verify.render().contains("private-node"), "{}", original.words.verify.render());
+            assert!(original.verify.render().contains("private-node"), "{}", original.verify.render());
             assert!(report.caveats.is_empty());
             let mut summary = culprit_model::i18n::recipe(|| words(case).summary);
             assert_eq!(summary.render(), report.summary);

@@ -29,6 +29,15 @@ impl RowSource<Observation> for CollectionDescription {
     }
 }
 
+impl<Own> Lends<Own> for Observation
+where
+    EngineFact: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        self.body.engine_fact()?.lend()
+    }
+}
+
 impl StoredRow for Observation {
     fn sample(&self) -> ObservedSample<'_> {
         self.observed_sample()
@@ -103,6 +112,8 @@ where
 
 /// An engine's answers about its rows, without the type of its facts.
 pub trait RowRules: Send + Sync {
+    /// What the engine wants of the read itself, before any of its rows.
+    fn check_read(&self, source: &CollectionDescription) -> Result<()>;
     /// Whether a read that recorded this scope may hold the row.
     fn scope_holds(&self, scope: &EngineFact, source: &CollectionDescription, row: &Observation) -> Result<bool>;
     fn plain_read_holds(
@@ -124,6 +135,10 @@ impl<Own> RowRules for Host<Own>
 where
     Own: SavedScans<CollectionDescription, Observation> + OwnRows<CollectionDescription, Observation>,
 {
+    fn check_read(&self, source: &CollectionDescription) -> Result<()> {
+        Own::check_read(source, self.recorded_scope(source))
+    }
+
     fn scope_holds(&self, scope: &EngineFact, source: &CollectionDescription, row: &Observation) -> Result<bool> {
         (self.fact)(scope).map_or(Ok(false), |own| own.scope_holds(source, self.view(row)))
     }
@@ -233,6 +248,10 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
 
 /// An engine that Culprit has no code for. It has shared rows only.
 impl RowRules for SharedCaptures {
+    fn check_read(&self, _: &CollectionDescription) -> Result<()> {
+        Ok(())
+    }
+
     fn scope_holds(&self, _: &EngineFact, _: &CollectionDescription, _: &Observation) -> Result<bool> {
         Ok(false)
     }

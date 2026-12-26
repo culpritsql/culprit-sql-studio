@@ -99,7 +99,8 @@ fn a_saved_capture_says_how_old_the_multixacts_of_its_one_database_are() {
     let parts = scan(&[database("shop", 150_000_000)]).unwrap();
     assert_eq!(states(&parts), [(MULTIXACTS.name, SourceState::Collected)]);
     let age = FreezeAge { subject: "shop".into(), age: 150_000_000.0, freeze_max_age: Some(400_000_000.0) };
-    assert_eq!(parts.observed, [(MULTIXACTS.name, age)]);
+    let observed = ObservedFact { source: MULTIXACTS.name, scope: MeasurementScope::Database, fact: age };
+    assert_eq!(parts.observed, [observed]);
 
     let empty = scan(&[]).unwrap();
     assert_eq!(states(&empty), [(MULTIXACTS.name, SourceState::Empty)]);

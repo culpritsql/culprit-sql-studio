@@ -1,6 +1,6 @@
 //! Existing archive staging/projection/EOF proofs exercise the actual resource+window service; no native source runs.
 
-use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
+use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFact};
 
 use super::lifecycle::fixture::Fixture;
 use super::*;
@@ -16,7 +16,7 @@ use culprit_model::{
     time::{SourceContinuity, canonical_time},
 };
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::CollectedWindowGap;
+use culprit_protocol::{CollectedWindowGap, own_rows::Lends};
 use culprit_protocol::{
     DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, DiagnosticLifecycle, IncidentEvidenceAvailability, PublishedResourceRequest,
     PublishedResourceWindow, SampleHistoryDescription, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
@@ -738,12 +738,12 @@ async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family(
     let (source, rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
     let roster = culprit_portable_roster::builtin_roster();
     let report = open_clickhouse_window(source, rows, roster).await.unwrap();
-    let captures = report.telemetry.unwrap().clickhouse;
+    let captures = report.telemetry.unwrap().recorded;
     assert_eq!(captures.len(), 1);
     let sample = captures[0]
-        .observations
+        .facts
         .iter()
-        .find_map(|point| match point {
+        .find_map(|fact| match Lends::<ClickhouseFact>::lend(fact)?.observation()? {
             ClickHouseObservation::QueryFamily(family) => family.resources.as_ref()?.examples.first(),
             _ => None,
         })
@@ -811,9 +811,9 @@ async fn clickhouse_window_refuses_families_that_disagree_on_the_captured_popula
     rows.push(TelemetryRecord::Operational(Observation::sample(
         declared_source,
         second.identity().key().unwrap(),
-        ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(second)),
-        )),
+        ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(
+            second,
+        )))),
     )));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records += 1;

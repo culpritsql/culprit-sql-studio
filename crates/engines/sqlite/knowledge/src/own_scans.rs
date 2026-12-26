@@ -4,7 +4,7 @@ use culprit_model::{
     Capability, Result, Source as DeclaredSource, SourceId, SourceState, derived_diagnosis::EvidenceUse,
 };
 use culprit_protocol::{
-    DatasetFields::*,
+    DatasetFields::{self, *},
     saved_scan::{
         CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
         SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
@@ -78,6 +78,14 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
             SavedSource::Snapshot(Operational) => rows_by_source([FILE_SOURCE], &[(FILE_SOURCE, WAL)]),
             _ => RowsBySource::new(),
         }
+    }
+
+    /// The host sums up its captures with those of the other engines.
+    fn shown_as_recorded(
+        _: DatasetFields<Infallible>,
+        _: &SavedCapture<'_, Self, Source, Row>,
+    ) -> Result<Option<Vec<Self>>> {
+        Ok(None)
     }
 }
 

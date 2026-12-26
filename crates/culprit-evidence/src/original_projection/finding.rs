@@ -14,6 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, RetainedRecord,
     derived_diagnosis::{DefinedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES},
+    saved_scan::StatementRow,
 };
 use culprit_protocol::{
     IncidentDatabaseSelector,
@@ -208,11 +209,18 @@ pub struct OperationalEvidence {
     measured: Vec<(FindingCause, usize)>,
     named: Vec<(String, usize)>,
     groups: BTreeMap<DeadlockGroup, Vec<usize>>,
+    statements: Vec<StatementRow>,
 }
 
 impl OperationalEvidence {
     pub fn bind<D: RetainedRecord>(original: &OriginalProjection<'_, D>) -> Self {
-        Self { capture: original.original().clone(), measured: Vec::new(), named: Vec::new(), groups: BTreeMap::new() }
+        Self {
+            capture: original.original().clone(),
+            measured: Vec::new(),
+            named: Vec::new(),
+            groups: BTreeMap::new(),
+            statements: Vec::new(),
+        }
     }
 
     pub fn record(&mut self, cause: FindingCause, position: usize) {
@@ -226,6 +234,28 @@ impl OperationalEvidence {
 
     pub fn rows_about<'a>(&'a self, name: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.named.iter().filter(move |(subject, _)| subject == name).map(|&(_, position)| position)
+    }
+
+    pub fn record_statements(&mut self, rows: Vec<StatementRow>) {
+        self.statements.extend(rows);
+    }
+
+    /// The text of the statement that a finding is about, from the row that counted its runs. `None` for a finding about
+    /// several statements.
+    pub fn text_of<D: RetainedRecord>(
+        &self,
+        original: &OriginalProjection<'_, D>,
+        queries: &[QueryRef],
+    ) -> Result<Option<DefinedQuery>> {
+        let [query] = queries else { return Ok(None) };
+        let Some(statement) = self.statements.iter().find(|statement| statement.id == query.id) else {
+            return Ok(None);
+        };
+        Ok(Some(DefinedQuery {
+            identity: statement.identity.clone(),
+            reference: original.reference(statement.row)?,
+            sql: statement.sql.clone(),
+        }))
     }
 
     pub(super) fn record_graph(&mut self, group: DeadlockGroup, position: usize) {

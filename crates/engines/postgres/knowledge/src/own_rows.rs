@@ -23,6 +23,11 @@ where
     Source: RowSource<Row>,
     Row: StoredRow,
 {
+    /// The host's own rules for a read are enough.
+    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
+        Ok(())
+    }
+
     fn scope_holds(&self, source: &Source, row: RowView<'_, Self, Row>) -> Result<bool> {
         // Every fact is named, so a new scope doesn't compile without a rule for its rows.
         let metadata = match self {

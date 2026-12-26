@@ -1,7 +1,9 @@
-use culprit_clickhouse_knowledge::evidence::{ClickHouseDiskSpace, ClickHouseObservation};
+use culprit_clickhouse_knowledge::evidence::{
+    ClickHouseDiskSpace, ClickHouseObservation, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
+};
 
 use super::{draft, fixture};
-use crate::{SnapshotDraft, facts::clickhouse::scan_observation};
+use crate::{Observation, ObservationBody, SnapshotDraft};
 
 /// A node whose only local disk is 95% full.
 pub(super) fn on_a_full_disk() -> SnapshotDraft {
@@ -14,6 +16,7 @@ pub(super) fn on_a_full_disk() -> SnapshotDraft {
         total_bytes: 100 << 30,
     });
     let mut scan = draft(fixture(&culprit_clickhouse_portable::PROFILE), &[disk.source_name()]);
-    scan.observations.push(scan_observation(disk));
+    let disk = ObservationBody::Engine(ClickhouseFact::Observation(Box::new(disk)).into());
+    scan.observations.push(Observation::server(SCAN_OBSERVATION_SOURCE, disk));
     scan
 }

@@ -1,4 +1,4 @@
-//! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
+//! Reads that an engine registered for a capture of its own: a report about it, or its part of the catalog.
 
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
@@ -16,39 +16,6 @@ use culprit_protocol::settings::SettingObservation;
 
 use culprit_protocol::MeaningKey;
 
-/// An authenticated, structurally qualified contribution, applied only after roster admission.
-pub type QualifiedWindowProjection = Box<dyn FnOnce(&mut WindowTelemetry) + Send>;
-
-pub trait OperationalProjection: Send + Sync {
-    fn contributions(&self, _read: &CapturedOperationalRead) -> Result<Contributions> {
-        Ok(Contributions::default())
-    }
-    fn local_report(
-        &self,
-        _kind: LocalCaptureAnalysisKind,
-        _read: &CapturedOperationalRead,
-        _owner: Engine,
-    ) -> Result<Option<LocalSnapshotReport>> {
-        Ok(None)
-    }
-    fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot, roster: &Roster) -> Result<()>;
-    fn includes(&self, row: &TelemetryRecord, finding: &Finding) -> bool;
-    fn representative(&self, original: &NativeProjection<'_>, finding: &Finding) -> Result<Option<DefinedQuery>>;
-    fn accepts_original(&self, _source: &CollectionDescription, _record: &TelemetryRecord) -> bool {
-        true
-    }
-    fn explain_original(&self, _original: &NativeProjection<'_>, _position: usize) -> Result<Option<Explanation>> {
-        Ok(None)
-    }
-    fn qualify_window(
-        &self,
-        _capture: &EvidenceCapture,
-        _original: DiagnosticCaptureRef,
-    ) -> Result<Option<QualifiedWindowProjection>> {
-        Ok(None)
-    }
-}
-
 type CatalogProjection =
     fn(&mut super::catalogs::CatalogContext, &StateSnapshotDescription, u16, &NativeProjection<'_>) -> Result<bool>;
 
@@ -62,7 +29,6 @@ pub(crate) type CaptureRegistration =
 /// A selected original can yield its own report without contributing to the current scan.
 #[derive(Clone, Copy)]
 pub(crate) enum ReadProjection {
-    Operational(&'static dyn OperationalProjection),
     Selected {
         source: &'static str,
         check_sample: fn(&CollectionDescription, &crate::Observation) -> Result<()>,
@@ -77,11 +43,8 @@ pub(crate) enum ReadProjection {
     },
 }
 
-static BUILTIN_READS: &[CaptureRegistration] = &[
-    crate::facts::clickhouse::retained::REGISTRATION,
-    crate::engines::mssql::suspect_pages::REGISTRATION,
-    crate::facts::sqlite::selected::REGISTRATION,
-];
+static BUILTIN_READS: &[CaptureRegistration] =
+    &[crate::engines::mssql::suspect_pages::REGISTRATION, crate::facts::sqlite::selected::REGISTRATION];
 
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
     let Some(dataset) = source.observation.snapshot_dataset() else {
@@ -99,18 +62,6 @@ fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
         dataset: dataset.qualified_name()?,
         source: SourceId::parse(&source.source)?,
     }))
-}
-
-pub(crate) fn declared_meaning(source: &CollectionDescription) -> Result<Option<&'static dyn OperationalProjection>> {
-    let Some(key) = meaning_key(source)? else { return Ok(None) };
-    builtin_projection(&key)
-}
-
-fn builtin_projection(key: &MeaningKey) -> Result<Option<&'static dyn OperationalProjection>> {
-    Ok(match builtin_registration(key)?.map(|registration| registration.meaning) {
-        Some(ReadProjection::Operational(projection)) => Some(projection),
-        _ => None,
-    })
 }
 
 fn builtin_registration(key: &MeaningKey) -> Result<Option<&'static CaptureRegistration>> {

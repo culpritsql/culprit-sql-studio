@@ -18,7 +18,7 @@ use culprit_model::{
     locate_error, message,
 };
 use culprit_protocol::{
-    DatasetFields::*,
+    DatasetFields::{self, *},
     own_rows::RowSource,
     saved_scan::{
         CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
@@ -86,6 +86,14 @@ where
             }
             _ => RowsBySource::new(),
         }
+    }
+
+    /// The host sums up its captures with those of the other engines.
+    fn shown_as_recorded(
+        _: DatasetFields<Infallible>,
+        _: &SavedCapture<'_, Self, Source, Row>,
+    ) -> Result<Option<Vec<Self>>> {
+        Ok(None)
     }
 }
 

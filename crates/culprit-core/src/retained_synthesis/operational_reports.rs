@@ -2,14 +2,14 @@
 
 mod mssql;
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, declared_meaning};
+use crate::retained_synthesis::collected_evidence::native_operations::DeclaredCapture;
 use crate::{EngineReport, EngineReportKind, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_evidence::original_projection::{
     admit_originals_in,
     state::{CapturedRows, SnapshotEnvelope, reports::SnapshotSources},
 };
-use culprit_model::{Engine, OwnerVisitor, engine_access::EngineAccess, error::Error, locate_error};
+use culprit_model::{Engine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::saved_report::SavedRead;
 
@@ -32,16 +32,6 @@ pub fn explain_in(
     if let Some(report) =
         crate::retained_synthesis::collected_evidence::native_operations::project_selected_report(read, Some(kind))?
     {
-        return Ok(report);
-    }
-    if let Some(projection) = declared_meaning(source)? {
-        let expected = owner.id();
-        OwnerVisitor::walk(read, &mut |id| *id == expected).map_err(|_| locate_error!(invalid()))?;
-        let report =
-            projection.local_report(kind, read, owner)?.ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        if report.kind() != kind {
-            return Err(locate_error!(invalid()));
-        }
         return Ok(report);
     }
     match kind {

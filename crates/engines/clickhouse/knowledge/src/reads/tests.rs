@@ -401,7 +401,7 @@ fn retained_families_require_one_population_and_unique_families() {
             .into_positioned()
             .unwrap();
     assert_eq!(positioned.workload.queries[0].id, "2");
-    assert_eq!(positioned.resources, vec![(1, resources.clone())]);
+    assert_eq!(positioned.costs, vec![(1, resources.clone())]);
     let orphan =
         CapturedWorkload { workload: workload.clone(), resources: [("different-family".into(), resources)].into() };
     assert!(orphan.into_positioned().is_err());

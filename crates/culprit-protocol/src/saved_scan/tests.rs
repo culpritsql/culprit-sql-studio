@@ -41,7 +41,6 @@ fn mapping_an_answer_changes_only_what_the_engine_reads() {
     assert_eq!(ScanUse::Read(2).map(|read| read + 1), ScanUse::Read(3));
     for other in [
         ScanUse::Shared,
-        ScanUse::Registered,
         ScanUse::EvidenceOnly(EvidenceUse::Report),
         ScanUse::awaits([culprit_model::CheckId::parse("some-check").unwrap()]),
         ScanUse::NotCollected,

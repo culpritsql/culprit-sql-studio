@@ -11,7 +11,8 @@ use crate::{
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
 use culprit_model::{
-    Capability, CaptureIdentity, CheckId, Result, Source as DeclaredSource, SourceOutcome, UtcInstant,
+    Capability, CaptureIdentity, CheckId, MeasurementScope, NativeQueryIdentity, Result, Source as DeclaredSource,
+    SourceOutcome, UtcInstant,
     catalog::{IndexStat, IndexUsageScope, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
@@ -19,13 +20,13 @@ use culprit_model::{
     ledger::LimitsInUse,
     message,
     native_counters::NativeCounterSet,
-    plan::DeadlockReport,
+    plan::{DeadlockReport, DefinitionPayload},
     posture::UpkeepReading,
     replication::NativeReplicationSample,
     resources::{DataIoAccounting, Pressure, Replica, ResourceMetricSample, SequenceCapacity, SpaceUsage},
     wait_resources::{ObservedWaitResource, SharedThing},
     waits::NamedWait,
-    workload::{family::StatementId, sampled::SampledTime},
+    workload::{Workload, family::StatementId, sampled::SampledTime},
 };
 use std::convert::Infallible;
 
@@ -99,8 +100,6 @@ pub enum ScanUse<Read> {
     Read(Read),
     /// The host reads it the same way for every engine.
     Shared,
-    /// The engine registered a read of its own for one of its sources.
-    Registered,
     /// No check looks for findings in it, and none has to. The reason is published.
     EvidenceOnly(EvidenceUse),
     /// It could give findings, but these checks don't read it yet. Empty until a check is chosen.
@@ -118,7 +117,6 @@ impl<Read> ScanUse<Read> {
         match self {
             Self::Read(own) => ScanUse::Read(read(own)),
             Self::Shared => ScanUse::Shared,
-            Self::Registered => ScanUse::Registered,
             Self::EvidenceOnly(used_for) => ScanUse::EvidenceOnly(used_for),
             Self::AwaitsCheck(checks) => ScanUse::AwaitsCheck(checks),
             Self::NotCollected => ScanUse::NotCollected,
@@ -248,6 +246,8 @@ pub trait OwnParts {
     type Pressure;
     /// Kept on each index.
     type Index;
+    /// Kept beside the costs of a statement that every engine can report.
+    type Costs;
 }
 
 /// An engine that has no such part.
@@ -255,6 +255,7 @@ impl OwnParts for Infallible {
     type Scan = Infallible;
     type Pressure = Infallible;
     type Index = Infallible;
+    type Costs = Infallible;
 }
 
 /// The tables and indexes that a scan already has.
@@ -266,6 +267,34 @@ pub trait ScanCatalog<Index> {
 
 /// Adds what was counted on tables and indexes to those that a scan already has.
 pub type EditCatalog<Index> = Box<dyn FnOnce(&mut dyn ScanCatalog<Index>)>;
+
+/// The statements that ran in the time of a capture, for an engine that reads them together with other things.
+pub struct MeasuredWorkload<Costs> {
+    pub workload: Workload,
+    /// What only this engine measures about a statement, by the position of the statement in the workload.
+    pub costs: Vec<(usize, Costs)>,
+}
+
+/// A row that counts the runs of one statement and has its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatementRow {
+    /// As the workload names it.
+    pub id: String,
+    pub identity: NativeQueryIdentity,
+    pub sql: DefinitionPayload,
+    /// Its position in the capture.
+    pub row: usize,
+}
+
+/// A fact that a scan can have several of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObservedFact<Own> {
+    /// The source that a live scan reads it from.
+    pub source: &'static str,
+    /// What the fact is about.
+    pub scope: MeasurementScope,
+    pub fact: Own,
+}
 
 /// What one capture adds to a scan. Each field is one place there.
 pub struct ScanParts<Own, Recorded: OwnParts> {
@@ -280,8 +309,10 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub upkeep: Option<UpkeepReading>,
     pub deadlocks: Option<CountedDeadlocks>,
     pub facts: Vec<Own>,
-    /// Facts that a scan can have several of, each with the source that a live scan reads it from.
-    pub observed: Vec<(&'static str, Own)>,
+    pub observed: Vec<ObservedFact<Own>>,
+    pub workload: Option<MeasuredWorkload<Recorded::Costs>>,
+    /// A finding about one of these statements alone shows its text and rests on its row.
+    pub statements: Vec<StatementRow>,
     pub recorded: Option<Recorded::Scan>,
     pub own_pressure: Option<Recorded::Pressure>,
     pub catalog: Option<EditCatalog<Recorded::Index>>,
@@ -340,6 +371,8 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             deadlocks: None,
             facts: Vec::new(),
             observed: Vec::new(),
+            workload: None,
+            statements: Vec::new(),
             recorded: None,
             own_pressure: None,
             catalog: None,
@@ -420,6 +453,12 @@ pub trait SavedScans<Source, Row>: FactOwner + 'static {
     /// Each source that this capture reads, by the declaration of the read itself, and what the checks do with its rows.
     /// Asked only for a capture that the engine reads for a scan. The others have one answer for all of their rows.
     fn rows(source: SavedSource<Self::Dataset>, subject: CaptureSubject) -> RowsBySource;
+    /// The facts of a capture that a look back over many captures shows as they were recorded, one capture after the
+    /// other. `None` for a capture that the host sums up with the others.
+    fn shown_as_recorded(
+        dataset: DatasetFields<Self::Dataset>,
+        capture: &SavedCapture<'_, Self, Source, Row>,
+    ) -> Result<Option<Vec<Self>>>;
 }
 
 #[cfg(test)]

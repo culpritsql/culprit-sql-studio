@@ -3,46 +3,68 @@
 mod schema;
 use super::operational::WindowCapture;
 use crate::evidence::EvidenceCapture;
-use crate::retained_synthesis::collected_evidence::native_operations::{QualifiedWindowProjection, declared_meaning};
+use crate::retained_synthesis::collected_evidence::captures_of;
 use crate::telemetry::TelemetryRecord;
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::original_projection::{
-    admit_captures_in, references::from_capture, state::CapturedRows, wait_intervals::WaitIntervals,
+    admit_captures_in, references::from_capture, remap_integrity, state::CapturedRows, wait_intervals::WaitIntervals,
 };
-use culprit_model::{Result, UtcInstant};
+use culprit_model::{Result, UtcInstant, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{WarehouseWindowGap, WindowNativeClock, WindowReplicationPoint};
 use schema::SchemaHeads;
 
 use crate::{
-    ResourceSample, WindowResourceCapture, WindowTelemetry,
+    ResourceSample, WindowRecordedCapture, WindowResourceCapture, WindowTelemetry,
     telemetry::{SnapshotDataset, TelemetryCollection},
 };
 use culprit_model::WaitClass;
 use culprit_protocol::{activity::ActivityIndex, wait_semantics::WaitCounterObservation};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
+/// By the range of the capture. They are checked before anybody opens the other captures.
+pub(super) type RecordedWindows = BTreeMap<String, WindowRecordedCapture>;
 
-pub(super) fn qualify_operational_windows(
+pub(super) fn recorded_windows(
     captures: &[&EvidenceCapture],
     check_cancelled: &dyn Fn() -> Result<()>,
-) -> Result<OperationalWindows> {
+) -> Result<RecordedWindows> {
     let mut windows = BTreeMap::new();
     for capture in captures {
         check_cancelled()?;
-        if let Some(projection) = declared_meaning(capture.source())?
-            && let Some(window) = projection.qualify_window(capture, from_capture(capture)?)?
-        {
+        if let Some(window) = recorded(capture)? {
             windows.insert(capture.range_id().to_owned(), window);
         }
     }
     Ok(windows)
 }
 
+/// A capture that its engine shows as it was recorded.
+fn recorded(capture: &EvidenceCapture) -> Result<Option<WindowRecordedCapture>> {
+    let source = capture.source();
+    let Some(header) = source.observation.snapshot() else { return Ok(None) };
+    let facts = captures_of(&source.target.engine()).shown_as_recorded(capture).map_err(|error| {
+        if CollectionStop::from_error(&error) == CollectionStop::InvalidPage {
+            remap_integrity(&error, |error| locate_error!(error))
+        } else {
+            error
+        }
+    })?;
+    let Some(facts) = facts else { return Ok(None) };
+    Ok(Some(WindowRecordedCapture {
+        engine: source.target.engine(),
+        original: from_capture(capture)?,
+        observed_from: header.observed_from.clone(),
+        observed_until: header.observed_until.clone(),
+        read_complete: capture.is_read_complete(),
+        sources: header.sources.clone(),
+        facts,
+    }))
+}
+
 pub(super) fn project(
     captures: &[&EvidenceCapture],
-    mut operational: OperationalWindows,
+    mut recorded: RecordedWindows,
     roster: &culprit_model::Roster,
     projection: &BuiltinWarehouseProjection,
     gaps: &mut Vec<WarehouseWindowGap>,
@@ -68,9 +90,7 @@ pub(super) fn project(
         let owner = roster.require(&source.target.engine())?;
         let native_clock = source.observation.envelope().native_clock();
 
-        if let Some(project) = operational.remove(capture.range_id()) {
-            project(&mut telemetry);
-        }
+        telemetry.recorded.extend(recorded.remove(capture.range_id()));
         let window = WindowCapture { capture, native_clock: &native_clock, roster };
         schema_heads.consider(capture, &native_clock);
         if let Some(resources) = window.resource_history()? {

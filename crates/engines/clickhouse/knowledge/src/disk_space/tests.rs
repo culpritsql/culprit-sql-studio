@@ -39,7 +39,7 @@ fn judged(used_percent: u64, per_day: Option<f64>) -> Vec<Finding> {
     }
     let point = disk(used_percent);
     let found = findings(&fixture, &bind(fixture.origin(), [&point].into_iter()));
-    assert!(found.iter().all(|finding| supports_finding(&point, &finding.id)));
+    assert!(found.iter().all(|finding| measured_disk(&point).as_deref() == Some(finding.id.subject_key())));
     found
 }
 

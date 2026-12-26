@@ -197,7 +197,7 @@ fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
         };
         snapshot.records = coverage.records;
         snapshot.sources = vec![coverage];
-        assert!(super::native_operations::declared_meaning(&source).unwrap().is_none());
+        assert!(super::native_operations::selected_publication(&source).unwrap().is_some());
     }
 }
 
@@ -2443,29 +2443,9 @@ async fn standalone_catalog_requires_companion_ownership_before_reporting_qualif
     assert_eq!(context.inputs(), [0]);
 }
 
+/// The engine's own read of a capture starts after the host has let in its owner and the catalog beside it.
 #[tokio::test]
-async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
-    use crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct Projection(Arc<AtomicUsize>);
-    impl OperationalProjection for Projection {
-        fn populate(&self, _: &CapturedOperationalRead, _: &mut Snapshot, _: &culprit_model::Roster) -> Result<()> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-        fn includes(&self, _: &TelemetryRecord, _: &crate::Finding) -> bool {
-            false
-        }
-        fn representative(
-            &self,
-            _: &NativeProjection<'_>,
-            _: &crate::Finding,
-        ) -> Result<Option<culprit_protocol::derived_diagnosis::DefinedQuery>> {
-            Ok(None)
-        }
-    }
-
+async fn a_saved_read_needs_its_owner_and_a_catalog_of_the_same_database() {
     let full = culprit_portable_roster::builtin_roster();
     let engine = culprit_portable_roster::engine_ids::POSTGRES;
     let owner = full.require(&engine).unwrap();
@@ -2481,23 +2461,13 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     let capture =
         ReadOnlyFixture::capture_selected(source, vec![], 500, at, &[EvidenceFamily::OperationalSamples]).await;
     let original = capture.verified_original().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let projection = Projection(calls.clone());
-    let projection: Option<&dyn OperationalProjection> = Some(&projection);
     let pipeline = culprit_core::analysis::Pipeline::builtin();
+    let analyze = |catalogs: &catalogs::CatalogContext, roster: &culprit_model::Roster| {
+        analyze_operational_original_in(&original, catalogs, &pipeline, roster, owner)
+    };
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
-    assert!(
-        operational::analyze_operational_original_registered(
-            &original,
-            own::Beside::default(),
-            &catalogs::CatalogContext::default(),
-            &pipeline,
-            &excluded,
-            owner,
-            projection,
-        )
-        .is_err()
-    );
+    assert!(analyze(&catalogs::CatalogContext::default(), &excluded).is_err());
+
     let different =
         snapshot_source(original.source().target.clone(), "different-source", SnapshotDataset::Operational, 0);
     let unrelated =
@@ -2505,31 +2475,9 @@ async fn an_operational_meaning_runs_after_owner_and_catalog_admission() {
     let unrelated = unrelated.verified_original().unwrap();
     let access = RetainedAccess::resolve(&full, owner.id()).unwrap();
     let other_catalog = catalogs::CatalogContext::from_originals_with(&unrelated, &[&unrelated], access).unwrap();
-    assert!(
-        operational::analyze_operational_original_registered(
-            &original,
-            own::Beside::default(),
-            &other_catalog,
-            &pipeline,
-            &full,
-            owner,
-            projection,
-        )
-        .is_err()
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(analyze(&other_catalog, &full).is_err());
 
-    let report = operational::analyze_operational_original_registered(
-        &original,
-        own::Beside::default(),
-        &catalogs::CatalogContext::default(),
-        &pipeline,
-        &full,
-        owner,
-        projection,
-    )
-    .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let report = analyze(&catalogs::CatalogContext::default(), &full).unwrap();
     assert_eq!(report.report.snapshot.server.engine, owner.id());
     assert!(report.report.snapshot.workload.is_none());
 }

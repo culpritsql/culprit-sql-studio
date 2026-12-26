@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::is_empty_queue,
-    own_conditions::{ConditionFamily, OwnCondition, OwnConditions},
+    own_conditions::{ConditionFamily, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::{IncidentRead, OwnIncidents},
 };
 use culprit_model::{MeasurementScope, Result};
@@ -78,6 +78,16 @@ where
                 row.own?.original_resource_condition().filter(|condition| condition.family() == Some(family))
             }
         }
+    }
+
+    /// A held cleanup and a queue of workers have the same words on every engine.
+    fn meaning(
+        _: Family,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &[Option<RowView<'_, Self, Row>>],
+        _: usize,
+    ) -> Result<Option<RecordedMeaning>> {
+        Ok(None)
     }
 
     /// A session whose generation the server didn't confirm says nothing about who holds the space.

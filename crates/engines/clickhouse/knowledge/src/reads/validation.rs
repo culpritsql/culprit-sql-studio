@@ -260,9 +260,14 @@ pub fn operational_row_matches(
     key: &str,
 ) -> bool {
     row.source_name() == source
-        && super::READS.iter().any(|read| read.source.name == source && operational_accepts(read, &description.scope))
-        && row.fits(description)
+        && operational_point_fits(description, row)
         && identity_key(&row.identity()).is_ok_and(|expected| expected == key)
+}
+
+/// Whether one of the reads behind this description can return the row.
+pub fn operational_point_fits(description: &Description, row: &ClickHouseObservation) -> bool {
+    let accepts = |read: &Read| read.source.name == row.source_name() && operational_accepts(read, &description.scope);
+    super::READS.iter().any(accepts) && row.fits(description)
 }
 
 impl Read {

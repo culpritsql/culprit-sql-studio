@@ -12,6 +12,11 @@ impl<Read> FactOwner for YugabyteFact<Read> {
 }
 
 impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Read> {
+    /// The host's own rules for a read are enough.
+    fn check_read(_: &Source, _: Option<&Self>) -> Result<()> {
+        Ok(())
+    }
+
     /// YugabyteDB's reads record no scope.
     fn scope_holds(&self, _: &Source, _: RowView<'_, Self, Row>) -> Result<bool> {
         Ok(false)

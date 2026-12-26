@@ -31,9 +31,7 @@ mod operational;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
-    collected_evidence::{
-        self, RetainedCatalogAnalysis, catalogs::CatalogContext, native_operations::declared_meaning,
-    },
+    collected_evidence::{self, RetainedCatalogAnalysis, catalogs::CatalogContext},
     report_parts::ReportPartsBuilder,
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
@@ -262,14 +260,12 @@ impl SynthesisProjection for NativeReplay<'_> {
             server: collected_evidence::own::server_of(primary.source())?,
             seen: Vec::new(),
         };
-        let meaning = declared_meaning(primary.source())?;
         if primary.source().query_history().is_some() {
             queries::findings(&selection, &catalogs, polls, &mut context)?;
         } else if statement_counters::supports(primary) {
             statement_counters::project(primary, originals, &catalogs, &mut context)?;
-        } else if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some())
-        {
-            operational::findings(&selection, &catalogs, meaning, &mut context)?;
+        } else if operational::supports(primary) {
+            operational::findings(&selection, &catalogs, &mut context)?;
         } else if let Some(analysis) = standalone_catalog {
             catalog_findings::project(originals, *analysis, &mut context)?;
         } else if let Some(projection) = primary_settings {

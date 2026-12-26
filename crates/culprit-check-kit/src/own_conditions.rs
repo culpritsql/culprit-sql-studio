@@ -4,7 +4,10 @@
 //! engine says which of its captures can hold such a trouble, and which one a row shows.
 
 use crate::{incident_limit::RecordedTrouble, own_incidents::IncidentRead};
-use culprit_model::{MeasurementScope, Result, i18n::Message};
+use culprit_model::{
+    MeasurementScope, Result,
+    i18n::{Message, ReportText},
+};
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
     own_rows::{OwnRows, RowView},
@@ -18,6 +21,16 @@ pub enum ConditionTitle {
     Failure,
     /// The words that every engine shares for anything else.
     Other,
+}
+
+/// What an engine says about a trouble in one of its rows, for the history of a case.
+pub struct RecordedMeaning {
+    pub title: Message,
+    pub mechanism: Message,
+    pub action: Message,
+    pub verify: Message,
+    /// Other rows of the same capture that belong to it, by their places, and what each one adds.
+    pub beside: Vec<(usize, ReportText)>,
 }
 
 /// A trouble that a server recorded, with everything that only its engine knows about it.
@@ -80,6 +93,15 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
         read: &IncidentRead<'_, Self, Source>,
         row: &RowView<'_, Self, Row>,
     ) -> Option<Self::Condition>;
+
+    /// What the row at this place says about its trouble. `None` if the host has the words for the whole family. A row
+    /// that shows no trouble is an error.
+    fn meaning(
+        family: Family<Self, Source, Row>,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+        place: usize,
+    ) -> Result<Option<RecordedMeaning>>;
 
     /// The places of the rows that show nothing by themselves, because the rest of the capture says otherwise.
     fn left_out(

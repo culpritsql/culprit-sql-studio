@@ -153,8 +153,9 @@ pub use crate::waits::{Pressure, WaitSample};
 pub use crate::warehouse_artifact::{WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
 pub use crate::warehouse_window::{
     WarehouseWindowReport, WindowActivityPoint, WindowMemoryClerkPoint, WindowOriginal, WindowPublishedAnalysis,
-    WindowPublishedChange, WindowPublishedFinding, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint,
-    WindowStoragePoint, WindowTelemetry, WindowWorkload, compare_archived_windows, prepare_window_report_for_reader,
+    WindowPublishedChange, WindowPublishedFinding, WindowRecordedCapture, WindowResourceCapture, WindowSchemaCatalog,
+    WindowSpillPoint, WindowStoragePoint, WindowTelemetry, WindowWorkload, compare_archived_windows,
+    prepare_window_report_for_reader,
 };
 
 #[cfg(test)]

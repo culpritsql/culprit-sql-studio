@@ -43,7 +43,7 @@ pub use rows::{
 pub use scan::acquire;
 pub use validation::{
     CheckedCapture, ClickHouseDataset, NativeRow, Operational, QualifiedOperationalPoint, ReadScope, check_capture,
-    check_operational, check_operational_header, operational_row_matches, qualify_operational,
+    check_operational, check_operational_header, operational_point_fits, operational_row_matches, qualify_operational,
 };
 
 use crate::evidence::*;

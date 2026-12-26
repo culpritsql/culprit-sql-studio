@@ -5,7 +5,7 @@ use crate::{
     facts::EngineFact,
     telemetry::{CollectionDescription, NativeDataset, TelemetryRecord},
 };
-use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions};
+use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions, RecordedMeaning};
 use culprit_model::{EngineId, MeasurementScope, Result};
 use culprit_protocol::{
     DiagnosticInputIneligibility,
@@ -43,6 +43,12 @@ trait ConditionRules: Send + Sync {
         source: &CollectionDescription,
         row: &Observation,
     ) -> Option<EngineCondition>;
+    fn meaning(
+        &self,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+        place: usize,
+    ) -> Result<Option<RecordedMeaning>>;
     fn left_out<'a>(
         &self,
         family: EngineConditionSource,
@@ -107,6 +113,17 @@ where
         Own::condition(family, &read_of(source)?, &view_of(row)).map(EngineCondition::from)
     }
 
+    fn meaning(
+        &self,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+        place: usize,
+    ) -> Result<Option<RecordedMeaning>> {
+        let Some(read) = read_of(source) else { return Ok(None) };
+        let Some(family) = Own::family(&read) else { return Ok(None) };
+        Own::meaning(family, &read, &views_of(records), place)
+    }
+
     fn left_out<'a>(
         &self,
         family: EngineConditionSource,
@@ -158,6 +175,15 @@ pub(super) fn qualify(
     let family = rules_of(&source.target.engine())?.family(source)?;
     let measured = family.qualify(&source.target, &source.partition, &source.source);
     Some(measured.map(|measured| (family, measured)))
+}
+
+/// What the engine of this capture says about the trouble in one of its rows. `None` if the words are the host's.
+pub(crate) fn recorded_meaning(
+    source: &CollectionDescription,
+    records: &[&TelemetryRecord],
+    place: usize,
+) -> Result<Option<RecordedMeaning>> {
+    rules_of(&source.target.engine()).map_or(Ok(None), |rules| rules.meaning(source, records, place))
 }
 
 /// What an entry of a server's log is that counts even once.

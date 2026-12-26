@@ -61,7 +61,7 @@ use culprit_protocol::{
     source_observation::CollectionSource,
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
 };
-use std::{collections::BTreeMap, marker::PhantomData};
+use std::{collections::BTreeMap, convert::Infallible, marker::PhantomData};
 
 mod rows;
 
@@ -87,6 +87,7 @@ impl<Source> OwnParts for MssqlParts<Source> {
     type Scan = MssqlSnapshotFacts;
     type Pressure = StatementGrantSnapshot<Source>;
     type Index = MssqlIndexExt;
+    type Costs = Infallible;
 }
 
 /// A host's capture, as these reads take it.
@@ -216,6 +217,14 @@ where
 
     fn rows(source: SavedSource<MssqlDataset>, subject: CaptureSubject) -> RowsBySource {
         rows::of(source, subject)
+    }
+
+    /// The host sums up its captures with those of the other engines.
+    fn shown_as_recorded(
+        _: DatasetFields<MssqlDataset>,
+        _: &SavedCapture<'_, Self, Source, Row>,
+    ) -> Result<Option<Vec<Self>>> {
+        Ok(None)
     }
 }
 
