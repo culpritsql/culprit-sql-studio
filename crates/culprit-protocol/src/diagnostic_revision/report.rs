@@ -22,6 +22,9 @@ pub enum DiagnosticReport<Verdict, Native> {
     OriginalObservation {
         observation: DiagnosticEvidenceRef,
         peers: Vec<DiagnosticEvidenceRef>,
+        /// So many more rows of the same read show the same trouble. They count, but only the ones that show most of it are
+        /// listed.
+        left_out: u32,
         /// The rows with the text of what was measured, if another capture has it.
         definitions: Vec<DiagnosticEvidenceRef>,
         #[serde(skip_serializing_if = "Option::is_none")]

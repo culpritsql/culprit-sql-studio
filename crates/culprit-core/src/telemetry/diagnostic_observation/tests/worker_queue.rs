@@ -7,7 +7,10 @@ use super::{
     StateSourceCoverage, TelemetryRecord, digest,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticReport, observe_diagnostic_original};
-use culprit_checks::blocking::watched;
+use culprit_checks::{
+    blocking::watched,
+    views::incident_history::{ReportedEpisode, shortened_list},
+};
 use culprit_model::{Counter, MeasurementScope, SharedResourceIdentity, SharedResourceKind, UtcInstant};
 use culprit_mssql::operations::queues::{QueueKind, QueueSample};
 use culprit_portable_roster::engine_ids::MSSQL;
@@ -207,4 +210,19 @@ fn a_part_of_the_schedulers_neither_ends_nor_confirms_a_shortage() {
     assert_eq!(parts(&[(many, true), (many, true), part, part, part, part, (nobody, true)]), [0, 1, 1, 1, 1, 1, 0]);
     assert_eq!(parts(&[(many, true), (many, false), (many, false)]), [0, 0, 0]);
     assert_eq!(parts(&[(many, true), part, (many, true)]), [0, 0, 1], "the last complete read before showed it too");
+}
+
+#[test]
+fn a_server_with_very_many_schedulers_lists_the_longest_queues_and_says_so() {
+    let waiting: Vec<_> = (1..=300).collect();
+    let first = schedulers(0, &waiting, None);
+    let second = schedulers(5, &waiting, Some(&first.checkpoint));
+    let [incident] = &second.checkpoint.episodes[..] else { panic!("one shortage is one incident") };
+    let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out, .. }) = &incident.report else {
+        panic!("the read itself")
+    };
+    let listed: Vec<_> = std::iter::once(observation).chain(peers).map(|row| row.row_ordinal).collect();
+    assert_eq!(listed, (172..300).collect::<Vec<_>>(), "in the order of the read");
+    assert_eq!(*left_out, 172);
+    assert!(incident.native_guidance().signal_reasons.contains(&shortened_list(128, 172)));
 }

@@ -2566,6 +2566,7 @@ keys = [
   "view.incident_history.revision",
   "view.incident_history.selected_scope",
   "view.incident_history.shared_answer",
+  "view.incident_history.shortened_list",
   "view.incident_history.source_stage",
   "view.incident_history.summary",
   "view.incident_history.title",

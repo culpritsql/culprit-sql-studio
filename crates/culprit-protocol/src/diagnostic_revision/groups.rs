@@ -11,8 +11,28 @@ use crate::{
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
-use culprit_model::{Result, error_detail::DeliveryProblem};
-use std::collections::{BTreeMap, btree_map::Entry};
+use culprit_model::Result;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+};
+
+/// A report lists so many rows of one read. The other half of what a revision can refer to is left for the questions and
+/// their answers.
+const MAX_LISTED: usize = MAX_DIAGNOSTIC_INPUTS / 2;
+
+/// The rows with the largest shares, in the order in which they came. Without that order the same read could give another
+/// report the next time.
+fn largest<Row>(mut rows: Vec<Row>, share: impl Fn(&Row) -> u64) -> Vec<Row> {
+    if rows.len() > MAX_LISTED {
+        let mut places: Vec<_> = (0..rows.len()).collect();
+        places.sort_by_key(|place| Reverse(share(&rows[*place])));
+        let kept: BTreeSet<_> = places.into_iter().take(MAX_LISTED).collect();
+        let mut place = 0..;
+        rows.retain(|_| place.next().is_some_and(|place| kept.contains(&place)));
+    }
+    rows
+}
 
 /// Counters end at an exact observation. A confirmed condition can continue after its opening receipt.
 #[derive(Clone, Copy)]
@@ -96,6 +116,7 @@ struct Group<Signal, Verdict> {
     signal: Signal,
     observation: DiagnosticEvidenceRef,
     peers: Vec<DiagnosticEvidenceRef>,
+    left_out: u32,
     verdict: Option<Verdict>,
     opens_a_case: bool,
     /// The source that shows many who wait at once, if the read has all of it.
@@ -112,52 +133,49 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> OriginalState<Signal>,
         verdict: impl Fn(&Signal, &Row) -> Option<Verdict>,
         extent: impl Fn(&Signal, &[&Row]) -> GroupExtent,
+        // How much of the trouble one row shows. It only decides which rows a long group lists.
+        share: impl Fn(&Row) -> u64,
     ) -> Result<Self> {
         let mut rows: Vec<_> = originals.rows().iter().collect();
         rows.sort_unstable_by_key(|row| (row.reference.batch_id.as_str(), row.reference.row_ordinal));
-        let mut groups = BTreeMap::new();
-        let mut records: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
+        let mut found: BTreeMap<String, Vec<(Signal, &DiagnosticOriginalRow<'_, Row>)>> = BTreeMap::new();
         for row in rows {
-            let signal = match classify(row) {
-                OriginalState::Unclassified => continue,
-                OriginalState::Healthy => {
-                    acquisition.observe_healthy(row.reference)?;
-                    continue;
-                }
-                OriginalState::Signal(signal) => signal,
-            };
-            let key = signal.key()?;
-            records.entry(key.clone()).or_default().push(row.record);
-            match groups.entry(key) {
-                Entry::Vacant(slot) => {
-                    slot.insert(Group {
-                        verdict: verdict(&signal, row.record),
-                        signal,
-                        observation: row.reference.clone(),
-                        peers: Vec::new(),
-                        opens_a_case: false,
-                        crowd_in: None,
-                        sampled: None,
-                    });
-                }
-                Entry::Occupied(mut slot) => {
-                    let group = slot.get_mut();
-                    if group.observation.batch_id != row.reference.batch_id {
-                        return Err(invalid_page());
-                    }
-                    if 1 + group.peers.len() >= MAX_DIAGNOSTIC_INPUTS {
-                        return Err(DeliveryProblem::Capacity.error());
-                    }
-                    group.peers.push(row.reference.clone());
-                }
+            match classify(row) {
+                OriginalState::Unclassified => {}
+                OriginalState::Healthy => acquisition.observe_healthy(row.reference)?,
+                OriginalState::Signal(signal) => found.entry(signal.key()?).or_default().push((signal, row)),
             }
         }
-        for (key, group) in &mut groups {
-            let extent = extent(&group.signal, &records[key]);
-            (group.opens_a_case, group.sampled) = (extent.opens_a_case, extent.sampled);
-            if let NativeRecordIdentity::Operational { source, .. } = &group.observation.native_key {
-                group.crowd_in = (extent.is_crowd && acquisition.has_all_of(source)).then(|| source.clone());
+        let mut groups = BTreeMap::new();
+        for (key, rows) in found {
+            let batches: BTreeSet<_> = rows.iter().map(|(_, row)| row.reference.batch_id.as_str()).collect();
+            if batches.len() != 1 {
+                return Err(invalid_page());
             }
+            let extent = extent(&rows[0].0, &rows.iter().map(|(_, row)| row.record).collect::<Vec<_>>());
+            let all = rows.len();
+            let mut listed = largest(rows, |(_, row)| share(row.record)).into_iter();
+            let left_out = u32::try_from(all - listed.len()).unwrap_or(u32::MAX);
+            let Some((signal, first)) = listed.next() else { continue };
+            let crowd_in = match &first.reference.native_key {
+                NativeRecordIdentity::Operational { source, .. }
+                    if extent.is_crowd && acquisition.has_all_of(source) =>
+                {
+                    Some(source.clone())
+                }
+                _ => None,
+            };
+            let group = Group {
+                verdict: verdict(&signal, first.record),
+                signal,
+                observation: first.reference.clone(),
+                peers: listed.map(|(_, row)| row.reference.clone()).collect(),
+                left_out,
+                opens_a_case: extent.opens_a_case,
+                crowd_in,
+                sampled: extent.sampled,
+            };
+            groups.insert(key, group);
         }
         Ok(Self { input: originals.input().clone(), acquisition, groups })
     }
@@ -194,6 +212,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             signal,
             observation,
             peers: Vec::new(),
+            left_out: 0,
             verdict: None,
             opens_a_case,
             crowd_in: None,
@@ -229,14 +248,15 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         &self,
         signal: &Signal,
         observation: &DiagnosticEvidenceRef,
-        peers: &[DiagnosticEvidenceRef],
+        (peers, left_out): (&[DiagnosticEvidenceRef], u32),
         verdict: Option<Verdict>,
     ) -> bool {
-        signal
-            .key()
-            .ok()
-            .and_then(|key| self.groups.get(&key))
-            .is_some_and(|group| group.verdict == verdict && &group.observation == observation && group.peers == peers)
+        signal.key().ok().and_then(|key| self.groups.get(&key)).is_some_and(|group| {
+            group.verdict == verdict
+                && &group.observation == observation
+                && group.peers == peers
+                && group.left_out == left_out
+        })
     }
 
     /// Leave out the historical groups that `known` says nothing about. True when there are any.
@@ -297,8 +317,25 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 verdict: group.verdict,
                 observation: group.observation.clone(),
                 peers: group.peers.clone(),
+                left_out: group.left_out,
                 definitions: Vec::new(),
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_LISTED, largest};
+
+    #[test]
+    fn a_long_group_lists_its_largest_rows_in_the_order_of_the_read() {
+        let all = u64::try_from(MAX_LISTED).unwrap() + 40;
+        // The last rows are the largest ones. Of the others, which are all the same, the first ones stay.
+        let rows: Vec<_> = (0..all).map(|place| (place, if place < 50 { 1 } else { place })).collect();
+        let listed = largest(rows.clone(), |(_, share)| *share);
+        let expected: Vec<_> = rows.iter().copied().filter(|(place, _)| *place < 10 || *place >= 50).collect();
+        assert_eq!(listed, expected);
+        assert_eq!(largest(rows[..MAX_LISTED].to_vec(), |_| 0), rows[..MAX_LISTED], "a short one stays as it is");
     }
 }

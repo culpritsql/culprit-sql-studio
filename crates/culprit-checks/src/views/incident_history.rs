@@ -316,6 +316,16 @@ fn evidence_links<E: ReportedEpisode>(
     }
     evidence
 }
+/// One read shows a trouble in more rows than its report lists.
+pub fn shortened_list(listed: usize, more: u32) -> Message {
+    let (listed, more) = (listed as f64, f64::from(more));
+    message!(
+        "view.incident_history.shortened_list",
+        all = MessageValue::Count(listed + more),
+        listed = MessageValue::Count(listed)
+    )
+}
+
 /// Nobody saw this trouble end. Its answer says so too, because it still tells what to do.
 pub fn no_longer_observed(last_seen_at: &UtcInstant) -> Message {
     let last = MessageValue::Timestamp(last_seen_at.to_string());

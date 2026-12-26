@@ -42,6 +42,7 @@ fn a_report_links_the_texts_that_another_capture_has() {
     let report = |definitions: Vec<DiagnosticEvidenceRef>| DiagnosticReport::<(), NoAnswer>::OriginalObservation {
         observation: row("hour", 0),
         peers: vec![row("hour", 1)],
+        left_out: 0,
         definitions,
         verdict: None,
     };

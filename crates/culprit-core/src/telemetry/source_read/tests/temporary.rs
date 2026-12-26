@@ -100,6 +100,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
     episode.report = Some(DiagnosticReport::OriginalObservation {
         observation: reference,
         peers: vec![],
+        left_out: 0,
         definitions: vec![],
         verdict: None,
     });

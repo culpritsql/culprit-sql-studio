@@ -69,6 +69,7 @@ impl DiagnosticOriginalEvidence {
                     sampled: seen.sampled,
                 }
             },
+            |record| classifier.extent(&[record]).count.unwrap_or_default(),
         )?;
         Ok(Self {
             pressure: ReplicationHistoryFrame::from_verified(&originals)?,
@@ -179,7 +180,8 @@ impl DiagnosticOriginalEvidence {
     }
 
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers, definitions, verdict }) = &episode.report
+        let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out, definitions, verdict }) =
+            &episode.report
         else {
             return false;
         };
@@ -194,7 +196,7 @@ impl DiagnosticOriginalEvidence {
             return peers.is_empty()
                 && self.pressure.as_ref().and_then(|frame| frame.persisting(trigger)) == Some(observation);
         }
-        self.groups.matches(&episode.signal, observation, peers, *verdict)
+        self.groups.matches(&episode.signal, observation, (peers, *left_out), *verdict)
     }
 
     pub fn recovery_proof(&self, episode: &DiagnosticEpisode) -> Option<DiagnosticRecoveryProof> {

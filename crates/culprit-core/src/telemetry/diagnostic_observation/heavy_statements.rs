@@ -93,6 +93,7 @@ impl<'a> HeavyStatementEvidence<'a> {
                 episode.report = Some(DiagnosticReport::OriginalObservation {
                     observation: rows.measured[0].clone(),
                     peers: rows.measured[1..].to_vec(),
+                    left_out: 0,
                     definitions: rows.definitions.clone(),
                     verdict: None,
                 });
@@ -210,7 +211,7 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
     }
 
     fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        let Some(DiagnosticReport::OriginalObservation { observation, peers, definitions, verdict: None }) =
+        let Some(DiagnosticReport::OriginalObservation { observation, peers, left_out: 0, definitions, verdict: None }) =
             &episode.report
         else {
             return false;

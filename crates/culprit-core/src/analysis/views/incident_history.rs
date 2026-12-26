@@ -8,7 +8,7 @@ use culprit_check_kit::{
     replication::OwnGauge,
 };
 use culprit_checks::{
-    views::incident_history::{Guidance, NativeLinks, ReportedEpisode},
+    views::incident_history::{Guidance, NativeLinks, ReportedEpisode, shortened_list},
     work_share::incident,
 };
 use culprit_model::{
@@ -79,6 +79,9 @@ impl ReportedEpisode for DiagnosticEpisode {
             Guidance { condition, next_step, signal_reasons: self.signal.recorded_details(), read_reasons: Vec::new() };
         if let Some(task) = self.signal.task_point() {
             guidance.signal_reasons.extend(task.missing_right(self.issue.as_ref()));
+        }
+        if let Some(DiagnosticReport::OriginalObservation { peers, left_out: more @ 1.., .. }) = &self.report {
+            guidance.signal_reasons.push(shortened_list(1 + peers.len(), *more));
         }
         guidance.signal_reasons.extend(incident::whole_hour(&self.whole_hour));
         if let Some(Recurrence::Statement(returned)) = &self.recurrence {
