@@ -266,6 +266,37 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
     }
 }
 
+/// Nothing of such a read is kept, whatever it had before. Its queue would look like one in which nobody waits.
+#[tokio::test]
+async fn a_database_that_uses_half_of_its_workers_refuses_the_whole_read_and_says_so() {
+    let script = || {
+        let opening = property_clock(true, "2020-01-01T06:02:00Z");
+        replies_with_properties(true, false, identity(), identity(), opening)
+    };
+    let is_check = |reply: &crate::read::ReadResult<Vec<Rec>>| {
+        let row = reply.as_ref().ok().and_then(|rows| rows.first());
+        row.is_some_and(|row| row.columns().any(|(name, _)| name == "max_worker_percent"))
+    };
+    let checks = script().iter().enumerate().filter(|(_, reply)| is_check(reply)).map(|(at, _)| at).collect::<Vec<_>>();
+    assert!(checks.len() > culprit_mssql_knowledge::operations::reads::queues::KINDS.len());
+    for check in checks {
+        let mut replies = script();
+        replies[check] = Ok(vec![replace(&pressure(false), &[("max_worker_percent", Val::Float(50.0))])]);
+        let mut source = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
+        let refused = source.observe().await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::Pressure);
+        let reading = refused.diagnostic().and_then(|diagnostic| diagnostic.pressure.clone()).unwrap();
+        assert_eq!(
+            (reading.scope, reading.metric.as_deref()),
+            (MeasurementScope::Database, Some("max_worker_percent"))
+        );
+        assert_eq!((reading.value, reading.limit), (Some(50.0), Some(50.0)));
+        assert_eq!(source.query_count() as usize, check + 1, "nothing is asked after the refusal");
+        assert!(source.verify().await.is_err());
+        let _ = source.close().await;
+    }
+}
+
 #[tokio::test]
 async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_verification() {
     let readonly = replace(&identity(), &[("updateability", Val::Text("READ_ONLY".into()))]);

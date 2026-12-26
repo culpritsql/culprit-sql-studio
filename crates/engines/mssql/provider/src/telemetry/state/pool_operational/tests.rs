@@ -20,6 +20,7 @@ fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeOperati
 #[tokio::test]
 async fn builtin_pool_admission_binds_the_original_anchor_before_reading_any_population() {
     let CollectionSubject::Shared { resource } = pool_subject() else { unreachable!() };
+    let served = scripted_source(replies(), 22).observe().await.unwrap().context.partition;
     for changed in [false, true] {
         let mut expected = resource.clone();
         if changed {
@@ -27,7 +28,7 @@ async fn builtin_pool_admission_binds_the_original_anchor_before_reading_any_pop
         }
         let profile = crate::telemetry::scripted_profile::builtin(
             CollectionTarget::Shared(expected),
-            SourcePartition::Target,
+            served.clone(),
             None,
             || true,
         );
@@ -58,8 +59,9 @@ async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_
     let authority = frame.pool.as_ref().unwrap();
     assert!(authority.native.as_ref().unwrap().before.observed().is_some());
     let CollectionSubject::Shared { resource } = pool_subject() else { panic!() };
+    let start = authority.native.as_ref().unwrap().before.start();
+    assert_eq!(frame.context.partition.epoch_for_member(&resource), start, "the counters live in this process");
     assert_eq!(frame.context.target, CollectionTarget::Shared(resource));
-    assert_eq!(frame.context.partition, SourcePartition::Target);
     for batch in &frame.batches {
         if let OperationalPopulation::Counters(sets) = &batch.population {
             for sample in sets {
@@ -163,6 +165,7 @@ async fn transport_change_or_missing_epoch_never_borrows_an_anchor_or_stable_com
         && coverage.records == 0
         && !coverage.complete_scope));
     assert!(frame.batches.is_empty());
+    assert_eq!(frame.context.partition, SourcePartition::Target, "nobody knows whose process it was");
     assert!(source.verify().await.unwrap());
     assert!(!source.trace.calls().iter().any(
         |call| call.sql.contains("sys.dm_os_memory_clerks") || call.sql.contains("sys.dm_os_performance_counters")
@@ -180,7 +183,11 @@ async fn effective_permission_unknown_or_denied_does_not_open_any_pool_family_or
         ];
         let mut source = scripted_source(data, 22);
         let frame = source.observe().await.unwrap();
-        assert!(frame.sources.iter().all(|coverage| coverage.state == SourceState::Unavailable));
+        let missing = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::POOL_STATE);
+        for coverage in &frame.sources {
+            let named = StateSourceCoverage::unavailable(coverage.source.clone(), missing.clone(), None);
+            assert_eq!(coverage, &named, "it says which right is missing");
+        }
         assert!(frame.batches.is_empty());
         assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 4);
@@ -280,6 +287,25 @@ async fn pool_pressure_not_an_idle_anchor_controls_every_new_family_and_missing_
         assert_eq!(source.query_count(), 5);
         assert!(source.trace.calls()[4].sql.contains("sys.dm_elastic_pool_resource_stats"));
         assert!(!source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_os_memory_clerks")));
+        let _ = source.close().await;
+    }
+}
+/// Whoever asks about the workers then learns that nobody looked, and why. It never reads like an empty queue.
+#[tokio::test]
+async fn a_pool_that_uses_half_of_its_workers_refuses_the_whole_read_and_says_so() {
+    // The first check stands before the memory, the second one before the schedulers.
+    for (check, asked) in [(4, 5), (6, 7)] {
+        let mut data = replies();
+        data[check] = Ok(vec![replace(&pool_pressure(), &[("max_worker_percent", Val::Float(50.0))])]);
+        let mut source = scripted_source(data, 22);
+        let refused = source.observe().await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::Pressure);
+        let reading = refused.diagnostic().and_then(|diagnostic| diagnostic.pressure.clone()).unwrap();
+        assert_eq!((reading.scope, reading.metric.as_deref()), (MeasurementScope::Pool, Some("max_worker_percent")));
+        assert_eq!((reading.value, reading.limit), (Some(50.0), Some(50.0)));
+        assert_eq!(source.query_count(), asked);
+        assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.dm_os_schedulers")));
+        assert!(source.verify().await.is_err());
         let _ = source.close().await;
     }
 }
