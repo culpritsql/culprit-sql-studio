@@ -445,8 +445,21 @@ async fn every_lock_of_the_session_on_the_resource_must_belong_to_the_transactio
     let mut line = recorded("1c");
     line["locks"] = json!([own, lock("TRANSACTION", transaction, "GRANT")]);
     assert_eq!(answer(&line).await, FROM_LOCKS, "both are the transaction's");
-    line["locks"] = json!([{"mode": "BU", "status": "GRANT", "owner": "TRANSACTION", "owner_id": transaction}]);
-    assert_eq!(answer(&line).await, LockTaker::Unknown(UnknownTaker::NotTried(NotTried::LockMode)));
+}
+
+/// A bulk load locks its whole table with BU. `tried/2022.txt` and `tried/2025.txt` have an X that waits for one.
+#[tokio::test]
+async fn a_lock_counts_if_its_mode_is_known_to_be_in_the_way() {
+    let mut line = recorded("1c");
+    line["wait"][1] = json!("OBJECT: 5:1205579333:0");
+    for (mode, expected) in [
+        ("BU", FROM_LOCKS),
+        ("Sch-S", LockTaker::Unknown(UnknownTaker::NoConflictingLock)),
+        ("NEW", LockTaker::Unknown(UnknownTaker::NotTried(NotTried::LockMode))),
+    ] {
+        line["locks"][0]["mode"] = json!(mode);
+        assert_eq!(answer(&line).await, expected, "{mode}");
+    }
 }
 
 #[test]
