@@ -1,6 +1,7 @@
 //! The web demo replays Rust's session assessments, including ending any of its planted sessions.
+#[path = "support/recordings.rs"]
+mod recordings;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use culprit_core::{BlockNode, LiveState, LockWait};
 
@@ -12,12 +13,12 @@ fn locks(node: &BlockNode, out: &mut Vec<LockWait>) {
 }
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let folder = recordings::folder();
     let recorded: BTreeMap<String, LiveState> =
-        serde_json::from_slice(&std::fs::read(root.join("fixtures/live.sample.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(folder.join("live.sample.json")).unwrap()).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let mut output = BTreeMap::new();
-    for entry in std::fs::read_dir(root.join("fixtures")).unwrap() {
+    for entry in std::fs::read_dir(&folder).unwrap() {
         let path = entry.unwrap().path();
         if !path.to_string_lossy().ends_with(".report.json") {
             continue;
@@ -88,7 +89,7 @@ fn main() {
                 .unwrap();
         output.insert(report.snapshot.connection, presented);
     }
-    let path = root.join("fixtures/dashboard-live.sample.json");
+    let path = folder.join("dashboard-live.sample.json");
     std::fs::write(&path, serde_json::to_vec(&output).unwrap()).unwrap();
     eprintln!("wrote {}", path.display());
 }

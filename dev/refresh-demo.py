@@ -3,8 +3,11 @@
 
 Run `python3 dev/refresh-demo.py` after changing findings or plan advice. The saved
 snapshots stay the inputs; reports and their derived browser sidecars move together.
+
+With `--fixtures <folder>`, it renews a copy instead, so that the change can be read before anybody takes it over.
 """
 
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -13,9 +16,6 @@ from test_workspace import launcher
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "fixtures"
-
-
 SIDECARS = (
     "insights_sample",
     "share_sample",
@@ -58,9 +58,10 @@ def write(path, value, *, indent=2, sort_keys=True):
         path.write_text(text)
 
 
-def refresh_reports(isolated, replay, source, *, project_only=False):
+def refresh_reports(isolated, replay, fixtures, *, section="", project_only=False):
+    source = fixtures / section
     paths = sorted(source.glob("*.report.json"))
-    output = FIXTURES / "demo" / source.relative_to(FIXTURES)
+    output = fixtures / "demo" / section
     output.mkdir(parents=True, exist_ok=True)
     analyses = json.loads(subprocess.check_output([
         isolated, replay, *(["--project-only"] if project_only else []), *paths,
@@ -74,18 +75,18 @@ def refresh_reports(isolated, replay, source, *, project_only=False):
     return views
 
 
-def refresh(isolated, programs):
+def refresh(isolated, programs, fixtures):
     replay = programs["replay_demo_reports"]
-    views = refresh_reports(isolated, replay, FIXTURES)
-    refresh_reports(isolated, replay, FIXTURES / "report-sections", project_only=True)
+    views = refresh_reports(isolated, replay, fixtures)
+    refresh_reports(isolated, replay, fixtures, section="report-sections", project_only=True)
     checks = subprocess.check_output([isolated, programs["culprit"], "--json", "checks"], cwd=ROOT)
-    write(FIXTURES / "checks.sample.json", json.loads(checks))
+    write(fixtures / "checks.sample.json", json.loads(checks))
     # Local demo views use desktop disclosure. Public CLI output masks the planted demo data.
     for filename, key in [("dashboard.sample.json", "dashboard"), ("index-advice.sample.json", "indexes")]:
-        write(FIXTURES / filename, {name: data[key] for name, data in views.items()})
+        write(fixtures / filename, {name: data[key] for name, data in views.items()})
     # Historical wait views are projections of these reports, including accumulated native timing and activity.
     # Refresh them together; independent live samples below are retained as captured.
-    waits_path = FIXTURES / "waits.sample.json"
+    waits_path = fixtures / "waits.sample.json"
     waits = json.loads(waits_path.read_text())
     for connection, data in views.items():
         projected = data["waits"]
@@ -96,13 +97,16 @@ def refresh(isolated, programs):
     # Preserve the captured sidecar's existing order and one-space indentation.
     write(waits_path, waits, indent=1, sort_keys=False)
     for name in SIDECARS:
-        subprocess.run([isolated, programs[name]], cwd=ROOT, check=True)
+        subprocess.run([isolated, programs[name], fixtures], cwd=ROOT, check=True)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--fixtures", type=lambda name: Path(name).resolve(strict=True), default=ROOT / "fixtures")
+    fixtures = parser.parse_args().fixtures
     programs = build_tools()
     with launcher() as isolated:
-        refresh(isolated, programs)
+        refresh(isolated, programs, fixtures)
 
 
 if __name__ == "__main__":

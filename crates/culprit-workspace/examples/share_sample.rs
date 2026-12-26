@@ -2,23 +2,25 @@
 //! desktop app runs, from plans captured on the demo databases and the demo reports. The demo can't run Rust, so
 //! it replays these.
 //!
-//!     cargo run -p culprit-workspace --example share_sample
+//!     cargo run -p culprit-workspace --example share_sample -- fixtures
 
 use culprit_core::Report;
 use culprit_plans::CompareCatalogs;
 use culprit_workspace::export::{self, ExportFormat, ExportOptions};
 #[path = "support/plan_samples.rs"]
 mod plan_samples;
+#[path = "support/recordings.rs"]
+mod recordings;
 use serde_json::{Value, json};
 
 fn main() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let folder = recordings::folder();
     let options = ExportOptions::default();
     let roster = culprit_portable_roster::builtin_roster();
     let plans = culprit_workspace::plan_io::scope(&roster);
     let exported_at = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
     let samples = plan_samples::samples();
-    let bundled = format!("{root}/fixtures/plan-samples.json");
+    let bundled = folder.join("plan-samples.json");
     let mut presented = Vec::with_capacity(samples.len());
     let mut compares = Vec::new();
     for sample in samples {
@@ -77,8 +79,7 @@ fn main() {
         "mysql-demo.report.json",
         "mariadb-demo.report.json",
     ] {
-        let report: Report =
-            serde_json::from_str(&std::fs::read_to_string(format!("{root}/fixtures/{file}")).unwrap()).unwrap();
+        let report: Report = serde_json::from_str(&std::fs::read_to_string(folder.join(file)).unwrap()).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
         for (i, f) in report.findings.iter().enumerate() {
             let markdown = export::finding_markdown_in(&admitted, f, &options)
@@ -94,7 +95,7 @@ fn main() {
         }
     }
     let out = json!({ "compares": compares, "findings": findings });
-    let path = format!("{root}/fixtures/share.sample.json");
+    let path = folder.join("share.sample.json");
     std::fs::write(&path, serde_json::to_string(&out).unwrap()).unwrap();
-    eprintln!("wrote {path}");
+    eprintln!("wrote {}", path.display());
 }
