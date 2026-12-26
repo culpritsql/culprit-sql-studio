@@ -58,6 +58,7 @@ pub(super) fn check_constraint(database: &str) -> Saved {
         ("name", "orders_account_fk"),
         ("schema_name", "public"),
         ("table_name", "orders"),
+        ("relation_oid", "60000"),
         ("constraint_type", "f"),
         ("validated", "false"),
         ("inheritance_child", "true"),

@@ -1445,8 +1445,10 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             ("name".into(), "orders_account_fk".into()),
             ("schema_name".into(), "public".into()),
             ("table_name".into(), "orders".into()),
+            ("relation_oid".into(), "60000".into()),
             ("ref_schema".into(), "public".into()),
             ("ref_table".into(), "orders".into()),
+            ("ref_relation_oid".into(), "60000".into()),
             ("columns".into(), "[\"account_id\"]".into()),
             ("ref_columns".into(), "[\"id\"]".into()),
             ("validated".into(), "false".into()),
@@ -1517,12 +1519,20 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     assert!(untrusted(&constraints.report.findings));
 }
 
+/// The name, who can choose a value, and the value in kilobytes.
+type PostgresSetting<'a> = (&'a str, MeasurementScope, &'a str);
+
+/// A session can choose its own value of it, but this one comes from the configuration.
+fn work_mem(kilobytes: &str) -> PostgresSetting<'_> {
+    ("work_mem", MeasurementScope::Session, kilobytes)
+}
+
 async fn postgres_setting(
     target: CollectionTarget,
     seq: u64,
     from: &str,
     until: &str,
-    work_mem_kb: &str,
+    (name, scope, kilobytes): PostgresSetting<'_>,
 ) -> EvidenceCapture {
     use culprit_core::telemetry::*;
     use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
@@ -1567,14 +1577,14 @@ async fn postgres_setting(
     let row = TelemetryRecord::Setting(SettingObservation {
         source: "pg_settings".into(),
         namespace: "pg_catalog.pg_settings".into(),
-        name: "work_mem".into(),
-        scope: MeasurementScope::Session,
+        name: name.into(),
+        scope,
         nature: SettingNature::Configuration,
         value: None,
-        value_in_use: Some(work_mem_kb.into()),
+        value_in_use: Some(kilobytes.into()),
         value_for_secondary: None,
         unit: Some("kB".into()),
-        native_context: Some("user".into()),
+        native_context: Some(if scope == MeasurementScope::Session { "user" } else { "postmaster" }.into()),
         native_source: Some("configuration file".into()),
         pending_restart: Some(false),
         native_is_default: None,
@@ -1594,9 +1604,11 @@ async fn evaluated_settings_and_job_runs_share_one_order_without_losing_an_empty
     database.incarnation = Some("16384".into());
     let jobs = capture(source, records, 875, "2026-11-15T12:00:02Z", EvidenceFamily::OperationalSamples).await;
     let target = &jobs.source().target;
-    let earlier = postgres_setting(target.clone(), 876, "2026-11-15T10:00:00Z", "2026-11-15T10:00:01Z", "4096").await;
+    let read =
+        async |seq, from, until, value| postgres_setting(target.clone(), seq, from, until, work_mem(value)).await;
+    let earlier = read(876, "2026-11-15T10:00:00Z", "2026-11-15T10:00:01Z", "4096").await;
     for (value, changed) in [("16384", true), ("4096", false)] {
-        let later = postgres_setting(target.clone(), 877, "2026-11-15T11:00:00Z", "2026-11-15T11:00:01Z", value).await;
+        let later = read(877, "2026-11-15T11:00:00Z", "2026-11-15T11:00:01Z", value).await;
         let reply =
             policy().synthesize_captures(&jobs, &[&later, &earlier], "2026-11-22T10:01:00Z", &display()).unwrap();
         reply.validate().unwrap();
@@ -1639,9 +1651,10 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
 
     // 1. PostgreSQL SnapshotAcquisition Settings comparison + companion CatalogContext
     let pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "pg.example.invalid", 5432, None);
-    let pg_s1 =
-        postgres_setting(pg_db.clone().into(), 400, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", "4096").await;
-    let pg_s2 = postgres_setting(pg_db.into(), 401, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z", "16384").await;
+    let read =
+        async |seq, from, until, setting| postgres_setting(pg_db.clone().into(), seq, from, until, setting).await;
+    let pg_s1 = read(400, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", work_mem("4096")).await;
+    let pg_s2 = read(401, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z", work_mem("16384")).await;
     let pg_gold = policy().synthesize_captures(&pg_s2, &[&pg_s1], "2020-01-01T12:02:00Z", &display()).unwrap();
     pg_gold.validate().unwrap();
     assert_eq!(pg_gold.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
@@ -1651,16 +1664,18 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
         pg_gold.changes
     );
 
-    // Companion catalog context on PostgreSQL: s1 acts as companion Settings to s2
-    let pg_s1_orig = pg_s1.verified_original().unwrap();
+    // The earlier capture beside the later one. A session can choose its own work_mem, so the one that was read is no
+    // advice about the others. Nobody but the server chooses shared_buffers.
+    let shared_buffers = ("shared_buffers", MeasurementScope::Server, "16384");
+    let pg_shared = read(404, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", shared_buffers).await;
     let pg_s2_orig = pg_s2.verified_original().unwrap();
-    let pg_ctx = CatalogContext::from_originals_in(
-        &pg_s2_orig,
-        &[&pg_s2_orig, &pg_s1_orig],
-        crate::fixture_admission::fixture_roster(),
-    )
-    .unwrap();
-    assert!(pg_ctx.settings_complete(), "PostgreSQL companion settings must project cleanly: {:?}", pg_ctx.issues());
+    for (companion, is_complete) in [(&pg_shared, true), (&pg_s1, false)] {
+        let companion = companion.verified_original().unwrap();
+        let originals = [&pg_s2_orig, &companion];
+        let roster = crate::fixture_admission::fixture_roster();
+        let context = CatalogContext::from_originals_in(&pg_s2_orig, &originals, roster).unwrap();
+        assert_eq!(context.settings_complete(), is_complete, "{:?}", context.issues());
+    }
 
     // 2. MySQL SnapshotAcquisition Settings comparison
     let my_db = DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.example.invalid", 3306, None);

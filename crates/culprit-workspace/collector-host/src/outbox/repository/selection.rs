@@ -7,7 +7,8 @@ use super::{
 use culprit_model::{Result, locate_error};
 use rusqlite::params;
 
-#[derive(Clone, Copy)]
+/// Where a capture stands in its queue. A later one is greater.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Position {
     pub epoch: i64,
     pub sequence: i64,
@@ -96,6 +97,28 @@ pub(crate) fn oldest_candidate(conn: &JournalRead<'_>, candidates: &[String]) ->
             |row| row.get(0),
         )
         .map(Some)
+        .map_err(failed_here!())
+}
+
+/// Where these captures stand, without those of connections that none of the `others` is of.
+pub(crate) fn positions_beside(
+    conn: &JournalRead<'_>,
+    candidates: &[String],
+    others: &[String],
+) -> Result<Vec<Position>> {
+    let mut query = conn
+        .db()
+        .prepare_cached(
+            "SELECT c.epoch,c.sequence FROM json_each(?1) AS candidate JOIN captures c ON c.observation_id=candidate.value
+             WHERE c.connection IN (SELECT o.connection FROM captures o JOIN json_each(?2) AS other ON o.observation_id=other.value)",
+        )
+        .map_err(failed_here!())?;
+    query
+        .query_map(params![encode(&candidates)?, encode(&others)?], |row| {
+            Ok(Position { epoch: row.get(0)?, sequence: row.get(1)? })
+        })
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<_>>()
         .map_err(failed_here!())
 }
 

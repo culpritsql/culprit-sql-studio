@@ -287,6 +287,19 @@ pub fn pending(conn: &JournalRead<'_>, primary_id: &str) -> Result<bool> {
         .map_err(failed_here!())
 }
 
+/// The captures whose analyses haven't chosen yet what they read.
+pub(super) fn undecided(conn: &JournalRead<'_>) -> Result<Vec<String>> {
+    let mut query = conn
+        .db()
+        .prepare_cached("SELECT primary_id FROM synthesis_jobs WHERE plan_json IS NULL")
+        .map_err(failed_here!())?;
+    query
+        .query_map([], |row| row.get(0))
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(failed_here!())
+}
+
 /// The analysis of a discarded capture is never made.
 pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     tx.db().execute("DELETE FROM synthesis_jobs WHERE primary_id=?1", [id]).map_err(failed_here!())?;

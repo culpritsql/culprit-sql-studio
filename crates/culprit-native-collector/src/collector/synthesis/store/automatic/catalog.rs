@@ -120,7 +120,8 @@ pub(super) fn select(
     let (mut selected, mut dropped, mut others) = (Vec::new(), false, places.is_empty());
     for partition in &places {
         let scope_key = place(primary.source(), partition)?;
-        dropped |= heads::dropped(conn, &scope_key)?.iter().any(|family| needs_statements || *family != texts);
+        let missing = heads::dropped(conn, &scope_key, primary.original())?;
+        dropped |= missing.iter().any(|family| needs_statements || *family != texts);
         let mut families = std::collections::BTreeMap::<String, u32>::new();
         for hint in heads::select(conn, &scope_key)? {
             let heads::Hint { capture, source, from, until, family: retained_family } = hint;
@@ -161,7 +162,7 @@ pub(super) fn select(
 
 pub(super) struct CatalogSelection {
     pub catalogs: Vec<CatalogHint>,
-    /// Whether another kind has no entry because the queue needed its room.
+    /// Whether the queue needed the room of a capture that this analysis would have read.
     pub dropped: bool,
     /// Whether nobody can say for any catalog that it is of this database.
     pub unqualified: bool,

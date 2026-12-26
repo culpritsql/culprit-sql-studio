@@ -54,6 +54,7 @@ This version is about one question: something is wrong with a database, so who i
 - **SQLite.** A scan lists the rows that break a foreign key.
 - **Who holds query memory.** On SQL Server, the session that held the memory, or one that waited for it, was sometimes missing from the answer, at random. Culprit now names it.
 - **Temporary tables.** A read of a table called `#open` or `#update` isn't refused any more.
+- **A collector that is behind.** It only compared its last capture of the settings with the one before, so nobody learned of a change in between. Now it compares each capture. If it had no room to keep the earlier one, the report says so.
 
 ### Before upgrading
 

@@ -1,18 +1,22 @@
 //! The captures that later analyses read beside their own: the newest few of each kind, for each database on its own.
 //! The sealed capture stays the authority. An entry here is a hint, and holds its capture in the queue.
-use super::{registration::MAX_SYNTHESIS_RETAINED_KINDS, repository as capture_journal, *};
+use super::{
+    registration::MAX_SYNTHESIS_RETAINED_KINDS,
+    repository::{self as capture_journal, selection::Position},
+    *,
+};
 use crate::outbox::room::{QueueRoom, Space};
 use culprit_protocol::{DiagnosticCaptureRef, OutboxLimits};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// `synthesis_dropped_heads` names each kind whose newest entry had to go for room, until the next one is retained.
+/// `synthesis_dropped_heads` has each entry that had to go for room, as long as an analysis can miss it.
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),goes_first INTEGER NOT NULL CHECK(goes_first IN (0,1)));
 CREATE INDEX synthesis_head_scope ON synthesis_context_heads(scope_key,family_key,epoch DESC,sequence DESC);
 CREATE INDEX synthesis_head_bytes ON synthesis_context_heads(bytes);
 CREATE INDEX synthesis_head_capture ON synthesis_context_heads(observation_id);
-CREATE TABLE synthesis_dropped_heads(scope_key TEXT NOT NULL,family_key TEXT NOT NULL,connection TEXT NOT NULL,dropped_ms INTEGER NOT NULL,PRIMARY KEY(scope_key,family_key));
+CREATE TABLE synthesis_dropped_heads(scope_key TEXT NOT NULL,family_key TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,connection TEXT NOT NULL,dropped_ms INTEGER NOT NULL,PRIMARY KEY(scope_key,family_key,epoch,sequence));
 ";
 
 /// All entries together hold at most this part of what the queue may hold, in captures and in bytes.
@@ -37,7 +41,7 @@ struct Held {
     key: String,
     scope: String,
     family: String,
-    position: (i64, i64),
+    position: Position,
     bytes: u64,
     capture: capture_journal::HeldCapture,
     goes_first: bool,
@@ -48,6 +52,11 @@ struct Held {
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
+fn position(original: &DiagnosticCaptureRef) -> Result<Position> {
+    let revision = original.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+    let number = |text: &str| text.parse::<i64>().map_err(|_| locate_error!(integrity()));
+    Ok(Position { epoch: number(&revision.owner_epoch)?, sequence: number(&revision.sequence)? })
+}
 fn pin_owner(key: &str) -> String {
     format!("synthesis:context-head:{key}")
 }
@@ -55,14 +64,12 @@ fn allowance(limits: &OutboxLimits) -> Space {
     Space { captures: limits.max_captures.div_ceil(QUEUE_SHARE), bytes: limits.max_bytes / u64::from(QUEUE_SHARE) }
 }
 
-/// Keeps the newest `versions` of this kind. No database can push out what another one keeps, and no kind the only
-/// entry of a kind that is collected less often.
+/// Keeps the newest `versions` of this kind, and the ones that an analysis which still waits compares with. No database can
+/// push out what another one keeps, and no kind the only entry of a kind that is collected less often.
 pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32) -> Result<()> {
     let ContextHead { capture, source, from, until, family, goes_first } = head;
     let original = &capture;
-    let revision = original.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
-    let epoch = revision.owner_epoch.parse::<i64>().map_err(|_| locate_error!(integrity()))?;
-    let sequence = revision.sequence.parse::<i64>().map_err(|_| locate_error!(integrity()))?;
+    let Position { epoch, sequence } = position(original)?;
     let key = original.key()?;
     tx.db()
         .execute(
@@ -84,10 +91,10 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32)
         )
         .map_err(failed_here!())?;
     capture_journal::pin(tx, &pin_owner(&key), &original.capture.observation_id)?;
-    tx.db()
-        .execute("DELETE FROM synthesis_dropped_heads WHERE scope_key=?1 AND family_key=?2", [scope, &family])
-        .map_err(failed_here!())?;
-    keep_newest(tx, scope, &family, versions)?;
+    forget_dropped(tx, scope, &family)?;
+    // Newer texts serve an analysis as well, so nothing waits for the old ones.
+    let waiting = if goes_first { Vec::new() } else { waiting(tx, scope)? };
+    keep_newest(tx, scope, &family, versions, &waiting)?;
     keep_newest_kinds(tx, scope)?;
     let allowed = allowance(&capture_journal::limits(tx)?);
     let used = used(tx)?;
@@ -98,11 +105,39 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: u32)
     drop_for_room(tx, &to_release(held, |freed| used.without(freed).fits_in(allowed)), now)
 }
 
-fn keep_newest(tx: &CaptureTx<'_>, scope: &str, family: &str, versions: u32) -> Result<()> {
-    let older = "SELECT head_key FROM synthesis_context_heads WHERE scope_key=?1 AND family_key=?2
-                 ORDER BY epoch DESC,sequence DESC LIMIT -1 OFFSET ?3";
-    for key in keys(tx, older, params![scope, family, versions])? {
-        remove_key(tx, &key)?;
+/// The captures whose analyses haven't chosen yet what they read, of every connection that has an entry in this scope.
+fn waiting(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<Position>> {
+    let entries = keys(conn, "SELECT observation_id FROM synthesis_context_heads WHERE scope_key=?1", [scope])?;
+    capture_journal::selection::positions_beside(conn, &queue::undecided(conn)?, &entries)
+}
+
+/// An analysis reads what was the newest when its capture was saved: of its own kind as many as it compares, of another
+/// kind one. If a new entry pushed those out, a collector that is behind would only compare its last capture.
+fn keep_newest(tx: &CaptureTx<'_>, scope: &str, family: &str, versions: u32, waiting: &[Position]) -> Result<()> {
+    let mut query = tx
+        .db()
+        .prepare_cached(
+            "SELECT head_key,epoch,sequence FROM synthesis_context_heads WHERE scope_key=?1 AND family_key=?2
+             ORDER BY epoch DESC,sequence DESC",
+        )
+        .map_err(failed_here!())?;
+    let entries = query
+        .query_map([scope, family], |row| Ok((row.get(0)?, Position { epoch: row.get(1)?, sequence: row.get(2)? })))
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<Vec<(String, Position)>>>()
+        .map_err(failed_here!())?;
+    let versions = versions as usize;
+    let mut is_read = vec![false; entries.len()];
+    is_read.iter_mut().take(versions).for_each(|entry| *entry = true);
+    for capture in waiting {
+        let newest = entries.partition_point(|(_, entry)| entry > capture);
+        let is_its_own = entries.get(newest).is_some_and(|(_, entry)| entry == capture);
+        is_read.iter_mut().skip(newest).take(if is_its_own { versions } else { 1 }).for_each(|entry| *entry = true);
+    }
+    for ((key, _), is_read) in entries.iter().zip(is_read) {
+        if !is_read {
+            remove_key(tx, key)?;
+        }
     }
     Ok(())
 }
@@ -171,7 +206,10 @@ fn load(conn: &JournalRead<'_>) -> Result<(Vec<Held>, i64)> {
             key: row.get(1).map_err(failed_here!())?,
             scope: row.get(2).map_err(failed_here!())?,
             family: row.get(3).map_err(failed_here!())?,
-            position: (row.get(4).map_err(failed_here!())?, row.get(5).map_err(failed_here!())?),
+            position: Position {
+                epoch: row.get(4).map_err(failed_here!())?,
+                sequence: row.get(5).map_err(failed_here!())?,
+            },
             bytes: capture_journal::bytes_from_sql(row.get(6).map_err(failed_here!())?)?,
             capture,
             goes_first: row.get(7).map_err(failed_here!())?,
@@ -227,16 +265,22 @@ fn next_to_release(held: &[Held]) -> Option<usize> {
 fn drop_for_room(tx: &CaptureTx<'_>, released: &[Held], now: i64) -> Result<()> {
     for entry in released {
         remove_key(tx, &entry.key)?;
-    }
-    for entry in released {
         tx.db()
             .execute(
-                "INSERT INTO synthesis_dropped_heads SELECT ?1,?2,?3,?4
-                 WHERE NOT EXISTS(SELECT 1 FROM synthesis_context_heads WHERE scope_key=?1 AND family_key=?2)
-                 ON CONFLICT(scope_key,family_key) DO UPDATE SET connection=excluded.connection,dropped_ms=excluded.dropped_ms",
-                params![entry.scope, entry.family, entry.capture.connection, now],
+                "INSERT OR REPLACE INTO synthesis_dropped_heads VALUES(?1,?2,?3,?4,?5,?6)",
+                params![
+                    entry.scope,
+                    entry.family,
+                    entry.position.epoch,
+                    entry.position.sequence,
+                    entry.capture.connection,
+                    now
+                ],
             )
             .map_err(failed_here!())?;
+    }
+    for (scope, family) in released.iter().map(|entry| (&entry.scope, &entry.family)).collect::<BTreeSet<_>>() {
+        forget_dropped(tx, scope, family)?;
     }
     tx.db()
         .execute("DELETE FROM synthesis_dropped_heads WHERE dropped_ms<?1", [now.saturating_sub(DROP_REMEMBERED_MS)])
@@ -244,16 +288,69 @@ fn drop_for_room(tx: &CaptureTx<'_>, released: &[Held], now: i64) -> Result<()> 
     Ok(())
 }
 
-/// The kinds of this scope that have no entry because the queue needed the room.
-pub fn dropped(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<String>> {
-    keys(conn, "SELECT family_key FROM synthesis_dropped_heads WHERE scope_key=?1 ORDER BY family_key", [scope])
+/// A dropped entry is missed until the next one of its kind is retained, and by each capture up to that one as long as its
+/// analysis waits.
+fn forget_dropped(tx: &CaptureTx<'_>, scope: &str, family: &str) -> Result<()> {
+    let dropped = positions(tx, "synthesis_dropped_heads", scope, family)?;
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    let kept = positions(tx, "synthesis_context_heads", scope, family)?;
+    let waiting = waiting(tx, scope)?;
+    for gone in dropped {
+        let Some(next) = kept.iter().rfind(|entry| **entry > gone) else { continue };
+        if !waiting.iter().any(|capture| gone < *capture && capture <= next) {
+            tx.db()
+                .execute(
+                    "DELETE FROM synthesis_dropped_heads WHERE scope_key=?1 AND family_key=?2 AND epoch=?3 AND sequence=?4",
+                    params![scope, family, gone.epoch, gone.sequence],
+                )
+                .map_err(failed_here!())?;
+        }
+    }
+    Ok(())
+}
+
+/// The newest first.
+fn positions(conn: &JournalRead<'_>, table: &str, scope: &str, family: &str) -> Result<Vec<Position>> {
+    let sql = format!(
+        "SELECT epoch,sequence FROM {table} WHERE scope_key=?1 AND family_key=?2 ORDER BY epoch DESC,sequence DESC"
+    );
+    let mut query = conn.db().prepare_cached(&sql).map_err(failed_here!())?;
+    query
+        .query_map([scope, family], |row| Ok(Position { epoch: row.get(0)?, sequence: row.get(1)? }))
+        .map_err(failed_here!())?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(failed_here!())
+}
+
+/// The kinds that this capture can't be analysed with because the queue needed the room. The entry that it would have read
+/// had to go, and none came after it until the capture was saved.
+pub fn dropped(conn: &JournalRead<'_>, scope: &str, capture: &DiagnosticCaptureRef) -> Result<Vec<String>> {
+    let Position { epoch, sequence } = position(capture)?;
+    keys(
+        conn,
+        "SELECT DISTINCT family_key FROM synthesis_dropped_heads gone
+         WHERE scope_key=?1 AND (epoch,sequence)<>(?2,?3) AND NOT EXISTS(
+           SELECT 1 FROM synthesis_context_heads kept WHERE kept.scope_key=gone.scope_key AND kept.family_key=gone.family_key
+             AND (kept.epoch,kept.sequence)>(gone.epoch,gone.sequence)
+             AND ((kept.epoch,kept.sequence)<(?2,?3) OR (gone.epoch,gone.sequence)>(?2,?3)))
+         ORDER BY family_key",
+        params![scope, epoch, sequence],
+    )
 }
 
 /// How many kinds of each connection have no entry because the queue needed the room.
 pub(crate) fn dropped_for_each_connection(conn: &JournalRead<'_>) -> Result<BTreeMap<String, u32>> {
     let mut query = conn
         .db()
-        .prepare("SELECT connection,count(*) FROM synthesis_dropped_heads GROUP BY connection")
+        .prepare(
+            "SELECT connection,count(*) FROM (
+               SELECT connection FROM synthesis_dropped_heads gone WHERE NOT EXISTS(
+                 SELECT 1 FROM synthesis_context_heads kept WHERE kept.scope_key=gone.scope_key AND kept.family_key=gone.family_key)
+               GROUP BY scope_key,family_key)
+             GROUP BY connection",
+        )
         .map_err(failed_here!())?;
     query
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -305,7 +402,7 @@ pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
 }
 
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+136),0) FROM synthesis_context_heads)+(SELECT coalesce(sum(length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(connection AS BLOB))+64),0) FROM synthesis_dropped_heads)",[],|row|row.get(0)).map_err(failed_here!())?;
+    let bytes: i64 = conn.db().query_row("SELECT (SELECT coalesce(sum(length(CAST(head_key AS BLOB))+length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(capture_json AS BLOB))+length(CAST(source_json AS BLOB))+length(CAST(collected_from AS BLOB))+length(CAST(collected_until AS BLOB))+136),0) FROM synthesis_context_heads)+(SELECT coalesce(sum(length(CAST(scope_key AS BLOB))+length(CAST(family_key AS BLOB))+length(CAST(connection AS BLOB))+80),0) FROM synthesis_dropped_heads)",[],|row|row.get(0)).map_err(failed_here!())?;
     capture_journal::bytes_from_sql(bytes)
 }
 

@@ -351,7 +351,7 @@ pub(super) fn select(
     owner: culprit_model::Engine,
 ) -> Result<FrozenPointSelection> {
     let replication = replication::series(capture.source())?;
-    let chosen = if let Some(scope) = &replication {
+    let mut chosen = if let Some(scope) = &replication {
         replication::select(conn, capture.source(), capture.original(), scope, replication::Before::Trouble)?
     } else {
         match anchor(capture, owner)? {
@@ -360,6 +360,14 @@ pub(super) fn select(
             AnchorSelection::Ready(anchor) => selection::select(conn, &anchor),
         }?
     };
+    // It looked for earlier numbers and found none, so it also says if the queue had no room for them.
+    if chosen.hints.is_empty()
+        && !chosen.issues.is_empty()
+        && let Some(scope) = retained_scope(capture.source())?
+        && !heads::dropped(conn, &scope, capture.original())?.is_empty()
+    {
+        chosen.issues.push(SynthesisContextIssue::CatalogDropped);
+    }
     let hints = chosen
         .hints
         .into_iter()

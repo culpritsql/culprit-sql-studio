@@ -76,8 +76,13 @@ impl Queue {
         kinds
     }
 
+    /// The kinds that the analysis of the next capture of this database misses.
     fn dropped(&self, database: &str) -> Vec<String> {
-        self.journal.with_conn(|conn| dropped(conn, database)).unwrap()
+        self.missed_by(database, self.sequence + 1)
+    }
+
+    fn missed_by(&self, database: &str, sequence: i64) -> Vec<String> {
+        self.journal.with_conn(|conn| dropped(conn, database, &reference(database, sequence))).unwrap()
     }
 
     fn room(&self) -> QueueRoom {
@@ -93,6 +98,31 @@ impl Queue {
         self.journal.next_eviction(TURN).unwrap().into_iter().map(|capture| capture.observation_id).collect()
     }
 
+    /// Its analysis still waits. `plan` is what the analysis has chosen to read.
+    fn wait_for_analysis(&mut self, id: &str, plan: Option<&str>) {
+        self.write(|tx, _| enroll(tx, id, plan));
+    }
+
+    fn analyzed(&mut self, id: &str) {
+        self.write(|tx, _| {
+            assert_eq!(tx.db().execute("DELETE FROM synthesis_jobs WHERE primary_id=?1", [id]).unwrap(), 1);
+        });
+    }
+
+    /// Captures of one kind in turn, none of them analyzed yet.
+    fn retain_waiting<const N: usize>(&mut self, database: &str, kind: &str) -> [String; N] {
+        std::array::from_fn(|nth| {
+            let mut id = String::new();
+            self.write(|tx, sequence| {
+                let at = i64::try_from(nth).unwrap();
+                id = save(tx, sequence, database, KIB, at, true);
+                enroll(tx, &id, None);
+                keep(tx, *sequence, database, kind, at);
+            });
+            id
+        })
+    }
+
     fn evict(&mut self, ids: &[String]) {
         self.write(|tx, _| {
             for id in ids {
@@ -103,9 +133,29 @@ impl Queue {
 }
 const TURN: u32 = 8;
 
+fn enroll(tx: &CaptureTx<'_>, id: &str, plan: Option<&str>) {
+    let job = "INSERT INTO synthesis_jobs VALUES(?1,'policy','{}',?2,'2026-01-01T00:00:00Z')";
+    tx.db().execute(job, params![id, plan]).unwrap();
+}
+
+fn id_of(sequence: i64) -> String {
+    format!("{sequence:032x}")
+}
+
+fn reference(database: &str, sequence: i64) -> DiagnosticCaptureRef {
+    let id = id_of(sequence);
+    let revision =
+        CaptureRevision { outbox_id: "a".repeat(32), owner_epoch: "1".into(), sequence: sequence.to_string() };
+    DiagnosticCaptureRef {
+        manifest_sha256: digest(id.as_bytes()).into(),
+        capture: CaptureIdentity { observation_id: id, revision: Some(revision) },
+        source_scope_id: digest(database.as_bytes()),
+    }
+}
+
 fn save(tx: &CaptureTx<'_>, sequence: &mut i64, database: &str, bytes: u64, at: i64, archived: bool) -> String {
     *sequence += 1;
-    let id = format!("{sequence:032x}");
+    let id = id_of(*sequence);
     let range = archived.then_some("range");
     tx.db()
         .prepare_cached(
@@ -130,18 +180,16 @@ fn save(tx: &CaptureTx<'_>, sequence: &mut i64, database: &str, bytes: u64, at: 
 
 fn retain_one(tx: &CaptureTx<'_>, sequence: &mut i64, database: &str, kind: &str, bytes: u64, at: i64) -> String {
     let id = save(tx, sequence, database, bytes, at, true);
-    let revision =
-        CaptureRevision { outbox_id: "a".repeat(32), owner_epoch: "1".into(), sequence: sequence.to_string() };
-    let capture = DiagnosticCaptureRef {
-        capture: CaptureIdentity { observation_id: id.clone(), revision: Some(revision) },
-        manifest_sha256: digest(id.as_bytes()).into(),
-        source_scope_id: digest(database.as_bytes()),
-    };
+    keep(tx, *sequence, database, kind, at);
+    id
+}
+
+fn keep(tx: &CaptureTx<'_>, sequence: i64, database: &str, kind: &str, at: i64) {
+    let capture = reference(database, sequence);
     let (from, until) = (at.to_string(), at.to_string());
     let goes_first = kind == TEXTS;
     let head = ContextHead { capture, source: "{}".into(), from, until, family: kind.into(), goes_first };
     retain(tx, head, database, if goes_first { 1 } else { MAX_SYNTHESIS_RETAINED_VERSIONS }).unwrap();
-    id
 }
 
 /// Two days of a collector: a poll a minute, which nobody reads later, hourly counters and settings, and the daily
@@ -192,6 +240,105 @@ fn five_databases_keep_their_newest_catalogs_through_two_days() {
 fn fifty_databases_keep_their_newest_catalogs_through_two_days() {
     let without_texts = two_days(50);
     assert!((1..50).contains(&without_texts), "only the large query histories don't all fit: {without_texts}");
+}
+
+/// A setting that changed between the second and the third capture was never reported, because the fifth had pushed the
+/// second one out before anybody compared the two.
+#[test]
+fn a_collector_that_is_behind_keeps_what_each_waiting_analysis_compares_with() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let [first, second, third, fourth, fifth] = queue.retain_waiting("shop", "settings");
+    let newest_first = |ids: &[&String]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    assert_eq!(queue.kinds("shop")["settings"], newest_first(&[&fifth, &fourth, &third, &second, &first]));
+
+    for done in [&first, &second, &third] {
+        queue.analyzed(done);
+    }
+    let sixth = queue.retain("shop", "settings", KIB, 5);
+    let still_compared = newest_first(&[&sixth, &fifth, &fourth, &third]);
+    assert_eq!(queue.kinds("shop")["settings"], still_compared, "the fourth is compared with the third");
+
+    for done in [&fourth, &fifth] {
+        queue.analyzed(done);
+    }
+    let seventh = queue.retain("shop", "settings", KIB, 6);
+    assert_eq!(queue.kinds("shop")["settings"], newest_first(&[&seventh, &sixth]), "nothing waits any more");
+}
+
+#[test]
+fn a_waiting_analysis_keeps_the_one_entry_of_another_kind_that_it_reads() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let tables = [0, 1].map(|at| queue.retain("shop", "tables", KIB, at));
+    let [_, indexes] = [2, 3].map(|at| queue.retain("shop", "indexes", KIB, at));
+    queue.wait_for_analysis(&indexes, None);
+    // The usual round: a new capture of the tables while the one before it is still being analyzed takes no extra room.
+    let newer = queue.retain("shop", "tables", KIB, 4);
+    assert_eq!(queue.kinds("shop")["tables"], [newer.clone(), tables[1].clone()]);
+    let newest = queue.retain("shop", "tables", KIB, 5);
+    assert_eq!(queue.kinds("shop")["tables"], [newest, newer, tables[1].clone()]);
+}
+
+#[test]
+fn only_an_analysis_that_reads_from_the_same_database_and_has_not_chosen_yet_keeps_an_old_entry() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let old = queue.retain("shop", "settings", KIB, 0);
+    let elsewhere = queue.retain("orders", "settings", KIB, 1);
+    queue.wait_for_analysis(&elsewhere, None);
+    // What a plan names is held by the analysis itself.
+    queue.wait_for_analysis(&old, Some("{}"));
+    let texts = queue.retain("shop", TEXTS, KIB, 2);
+    queue.wait_for_analysis(&texts, None);
+    let [newer, newest] = [3, 4].map(|at| queue.retain("shop", "settings", KIB, at));
+    assert_eq!(queue.kinds("shop")["settings"], [newest, newer, old], "the texts were saved after the first settings");
+    let newest_texts = queue.retain("shop", TEXTS, KIB, 5);
+    assert_eq!(queue.kinds("shop")[TEXTS], [newest_texts], "an analysis takes newer texts as well");
+    queue.analyzed(&texts);
+    let last = queue.retain("shop", "settings", KIB, 6);
+    assert_eq!(queue.kinds("shop")["settings"].len(), 2);
+    assert_eq!(queue.kinds("shop")["settings"][0], last);
+}
+
+#[test]
+fn old_entries_that_an_analysis_waits_for_still_go_first_when_the_room_is_short() {
+    let mut queue = Queue::new(OutboxLimits { max_bytes: 1024 * MIB, max_captures: 12 });
+    let settings: [String; 3] = queue.retain_waiting("shop", "settings");
+    assert_eq!(queue.kinds("shop")["settings"].len(), 3, "three of twelve fit");
+    let tables = queue.retain("shop", "tables", KIB, 3);
+    let kinds = queue.kinds("shop");
+    assert_eq!((kinds["settings"][0].clone(), kinds["tables"][0].clone()), (settings[2].clone(), tables));
+    assert_eq!(kinds["settings"].len(), 2);
+}
+
+/// Silence would read as "nothing changed".
+#[test]
+fn an_analysis_whose_earlier_entry_had_to_go_says_so_and_no_other_one_does() {
+    let mut queue = Queue::new(OutboxLimits { max_bytes: 1024 * MIB, max_captures: 12 });
+    let settings: [String; 3] = queue.retain_waiting("shop", "settings");
+    queue.retain("shop", "tables", KIB, 3);
+    let missed = |queue: &Queue| [1, 2, 3, 4, 5].map(|sequence| queue.missed_by("shop", sequence).len());
+    assert_eq!(missed(&queue), [0, 1, 0, 0, 0], "only the second would have been compared with the first");
+    assert_eq!(queue.missed_by("shop", 2), ["settings"]);
+    assert!(queue.journal.status(1, None).unwrap().dropped_context.is_empty(), "the next analysis has all it needs");
+
+    queue.analyzed(&settings[1]);
+    queue.retain("shop", "settings", KIB, 4);
+    assert_eq!(missed(&queue), [0; 5], "nobody asks for it any more");
+}
+
+/// The newest settings leave, and the next ones have nothing to be compared with.
+#[test]
+fn the_first_capture_after_a_gap_says_that_it_could_not_be_compared() {
+    let mut queue = Queue::new(OutboxLimits { max_bytes: 40 * MIB, max_captures: 8192 });
+    queue.retain("shop", "settings", 6 * MIB, 0);
+    queue.retain("shop", "tables", 5 * MIB, 0);
+    assert_eq!(queue.dropped("shop"), ["settings"]);
+    let [first, second] = queue.retain_waiting("shop", "settings");
+    assert_eq!((queue.missed_by("shop", 3), queue.missed_by("shop", 4)), (vec!["settings".to_owned()], vec![]));
+    assert!(queue.dropped("shop").is_empty() && queue.journal.status(1, None).unwrap().dropped_context.is_empty());
+    queue.analyzed(&first);
+    queue.retain("shop", "settings", KIB, 2);
+    assert!(queue.missed_by("shop", 3).is_empty());
+    queue.analyzed(&second);
 }
 
 #[test]
