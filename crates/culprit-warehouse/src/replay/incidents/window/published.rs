@@ -250,18 +250,16 @@ impl<D: ArchiveDomain> Published<D> {
                 }
                 ArchivedRow::Incident(incident) => {
                     let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
+                    let answer = incident.reading().answer;
+                    let is_listed = cases.iter().any(|case| case.kind == answer.kind && case.case_id == answer.case_id);
                     let incident_clock = match incident.original_interval() {
                         Some(interval) => WindowNativeClock::Interval {
                             from: instant(&interval.from)?,
                             until: instant(&interval.until)?,
                         },
-                        None => WindowNativeClock::Observation {
-                            from: instant(&description.observed_from)?,
-                            until: instant(&description.observed_until)?,
-                        },
+                        // The time of the analysis is that of all its incidents. This one has its own polls.
+                        None => WindowNativeClock::Observation { from: answer.seen_from, until: answer.seen_until },
                     };
-                    let answer = incident.reading().answer;
-                    let is_listed = cases.iter().any(|case| case.kind == answer.kind && case.case_id == answer.case_id);
                     // One that began before the window and still goes on belongs to it.
                     if is_listed || incident_clock.overlaps(&request.window)? == Some(true) {
                         assembly.observe_incident(incident, description, capture).await?;

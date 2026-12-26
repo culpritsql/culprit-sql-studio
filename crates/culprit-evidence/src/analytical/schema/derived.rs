@@ -144,6 +144,7 @@ pub fn changes(common: &[Field]) -> Result<LogicalSchema> {
 
 fn append_diagnosis(
     description: &culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription,
+    [seen_from, seen_until]: [&str; 2],
     analysis_id: &str,
     database: &Option<culprit_protocol::IncidentDatabaseSelector>,
     display: &culprit_model::derived_diagnosis::DerivedDisplayContext,
@@ -163,8 +164,8 @@ fn append_diagnosis(
         analysis_origin: cell(&description.origin)?,
         input_read_complete: cell(&description.input_read_complete)?,
         input_references: cell(&description.inputs)?,
-        original_observed_from: cell(&description.observed_from)?,
-        original_observed_until: cell(&description.observed_until)?,
+        original_observed_from: cell(seen_from)?,
+        original_observed_until: cell(seen_until)?,
         recorded_at: cell(&description.recorded_at)?,
         database_selector: cell(database)?,
         connection_alias: cell(&display.connection_alias)?,
@@ -254,7 +255,9 @@ pub fn project_incident(
     }
     .append_to(output)?;
     append_answer(&row.answer(), output)?;
-    append_diagnosis(description, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
+    // The analysis has the time of all its incidents. Each of them has its own polls.
+    let seen = [entry.first_seen_at.as_str(), entry.last_seen_at.as_str()];
+    append_diagnosis(description, seen, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
 }
 
 pub fn project_finding<F: culprit_protocol::derived_diagnosis::RecordedFinding>(
@@ -284,7 +287,8 @@ pub fn project_finding<F: culprit_protocol::derived_diagnosis::RecordedFinding>(
     }
     .append_to(output)?;
     append_answer(&row.answer(), output)?;
-    append_diagnosis(description, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
+    let seen = [description.observed_from.as_str(), description.observed_until.as_str()];
+    append_diagnosis(description, seen, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
 }
 
 pub fn project_change<N: serde::Serialize>(
@@ -308,7 +312,8 @@ pub fn project_change<N: serde::Serialize>(
         original_references: cell(&row.inputs)?,
     }
     .append_to(output)?;
-    append_diagnosis(description, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
+    let seen = [description.observed_from.as_str(), description.observed_until.as_str()];
+    append_diagnosis(description, seen, &row.analysis_id, &row.database, &row.display, cell(row)?, output)
 }
 
 #[cfg(test)]
@@ -480,6 +485,9 @@ mod tests {
         };
         let details = serde_json::to_value(&row).unwrap();
         let sha256 = digest(&serde_json::to_vec(&details).unwrap());
+        // The analysis also tells about an incident that was there for longer.
+        description.observed_from = "2026-11-21T08:00:00Z".into();
+        description.observed_until = "2026-11-21T10:30:00Z".into();
         let mut output = ProjectedRow::default();
         project_incident(&description, &row, &mut output).unwrap();
         let schema = incidents(&[]).unwrap();
@@ -490,5 +498,7 @@ mod tests {
         assert_eq!(value("DetailState"), "retained");
         assert_eq!(value("Revision"), "2");
         assert_eq!(value("OriginalIntervalFrom"), &Value::Null);
+        assert_eq!(value("OriginalObservedFrom"), row.entry.first_seen_at.as_str());
+        assert_eq!(value("OriginalObservedUntil"), row.entry.last_seen_at.as_str());
     }
 }

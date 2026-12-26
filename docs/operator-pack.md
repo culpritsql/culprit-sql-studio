@@ -100,7 +100,7 @@ after observing source cadences and end-to-end publication behavior. Late delive
 window can be missed; an arrival clock is not substituted to manufacture novelty. Restore/restart/notification
 routing also needs the alert system's existing deduplication policy; this is not an exactly-once acknowledgement log.
 
-Native `EventAt`, controller `OriginalRecordedAt`, the server's time of what was judged in `OriginalObservedFrom/Until`,
+Native `EventAt`, controller `OriginalRecordedAt`, the server's time of what was judged in `OriginalObservedFrom/Until` (for an incident from its first poll to its last),
 independent original Query Store intervals, and `InterpretationRecordedAt` are separate. Source freshness uses published raw acquisition
 `CollectedUntil`, excluding local diagnostics/derived outputs. Historical Gold aliases attached to an exact resource
 are retained labels, not a current source identity. Publication membership has no publication timestamp;

@@ -173,6 +173,32 @@ async fn cancelled_window_work_closes_the_owned_recovery_read_and_cannot_publish
     assert_eq!(fixture.objects.snapshot(), before);
 }
 
+/// Several incidents of one capture have one analysis. It lasts from the first of them to the last, but each incident only
+/// from its own first poll to its last one.
+#[tokio::test]
+async fn an_incident_that_was_over_does_not_get_into_a_window_with_its_neighbours() {
+    let scenario = super::incidents::scenario_with_a_longer_analysis().await;
+    let service = &scenario.fixture.service;
+    let everything = PublishedResourceRequest::default();
+    let token = CancellationToken::new();
+    let resources = service.resources(&everything, EvidenceReadBudget::default(), &token).await.unwrap();
+    let mut query = WarehouseWindowQuery {
+        resource: resources.resources[0].selector.clone(),
+        window: PublishedResourceWindow { from: "2020-01-01T11:50:00Z".into(), until: "2020-01-01T12:10:00Z".into() },
+        as_of: scenario.request.recorded_before.clone(),
+        view: WarehouseWindowView::CompatibleWorkload,
+        after: None,
+        page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+    };
+    let during = service.window(&query, IncidentRequest::default_budget(), &token).await.unwrap();
+    assert!(!during.incidents.incidents.is_empty());
+    query.window =
+        PublishedResourceWindow { from: "2020-01-01T12:30:00Z".into(), until: "2020-01-01T12:40:00Z".into() };
+    let after = service.window(&query, IncidentRequest::default_budget(), &token).await.unwrap();
+    assert!(!after.published.is_empty(), "the analysis has a part of this window");
+    assert_eq!(after.incidents.incidents.len(), 0);
+}
+
 #[tokio::test]
 async fn selected_gold_reopens_exact_ancestry_and_keeps_resolved_history_without_manufacturing_runtime() {
     let scenario = super::incidents::scenario().await;

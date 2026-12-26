@@ -133,7 +133,7 @@ Judged AS (
     AND if(JSONExtractString(State,'reason')='',JSONExtractString(State,'status') IN ($CONCLUSIVE),JSONExtractString(State,'status') IN ($CONCLUSIVE_IF_LIMITED))
     GROUP BY JudgedCheck
 )
-SELECT * EXCEPT (JudgedCheck,LastJudgedAt),min(OriginalObservedUntil) OVER (PARTITION BY CaseId) AS FoundSince,
+SELECT * EXCEPT (JudgedCheck,LastJudgedAt),min(OriginalObservedFrom) OVER (PARTITION BY CaseId) AS FoundSince,
     uniqExact(toDate(OriginalObservedFrom,'UTC')) OVER (PARTITION BY CaseId) AS FoundOnDays,toBool(ifNull(OriginalObservedUntil>=LastJudgedAt,1)) AS StillFound
 FROM Found ANY LEFT JOIN Judged ON CheckId=JudgedCheck
 ORDER BY OriginalObservedUntil DESC,InterpretationRecordedAt DESC,FindingId LIMIT 1 BY CaseId;

@@ -68,7 +68,8 @@ pub(super) async fn assert_shown_once(
     }
 }
 
-/// The same finding in two hours of one day, both read late. A window has the hours that belong to it, wherever the read was.
+/// The same finding in two hours of one day, both read late. A window has the hours that belong to it, wherever the read
+/// was. An incident belongs to the windows between its first and its last poll, whichever hour its analysis was about.
 pub(super) async fn assert_found_in_their_hours(
     emulator: &Arc<Emulator>,
     catalog: &SchemaCatalog,
@@ -85,20 +86,22 @@ pub(super) async fn assert_found_in_their_hours(
     }
     let long = |name: &str| Column { column_name: name.into(), column_type: "long".into() };
     let as_of = "datetime(2020-01-09)";
-    for ([from, until], hours) in WINDOWS_WITH_HOURS {
+    for ([from, until], hours, has_incident) in WINDOWS_WITH_HOURS {
         let asked = window(from, until);
         let times = format!("datetime({}),datetime({}),{as_of}", asked.from, asked.until);
         let query = format!(
-            "let Read=toscalar(FriendlySmokeAnswersAt('{label}',{times}) | where Kind == 'finding' | summarize sum(tolong(Readings)));FriendlySmokeFindingHistory('{label}',{times}) | summarize Hours=count() | extend Readings=coalesce(Read,long(0))"
+            "let Read=toscalar(FriendlySmokeAnswersAt('{label}',{times}) | where Kind == 'finding' | summarize sum(tolong(Readings)));let Seen=toscalar(FriendlySmokeIncidents('{label}',{times}) | count);FriendlySmokeFindingHistory('{label}',{times}) | summarize Hours=count() | extend Readings=coalesce(Read,long(0)),Incidents=coalesce(Seen,long(0))"
         );
-        let found = emulator.values(query, BTreeMap::new(), vec![long("Hours"), long("Readings")]).await;
-        assert_eq!(found, [[json!(hours), json!(hours)]], "from {from} to {until}");
+        let columns = vec![long("Hours"), long("Readings"), long("Incidents")];
+        let found = emulator.values(query, BTreeMap::new(), columns).await;
+        let expected = [hours, hours, u64::from(has_incident)].map(|count| json!(count));
+        assert_eq!(found, [expected], "from {from} to {until}");
     }
     let whole = window(0, 48);
     let query = format!(
-        "FriendlySmokeWarnings('{label}',datetime({}),datetime({}),{as_of}) | project Days=tolong(FoundOnDays)",
+        "FriendlySmokeWarnings('{label}',datetime({}),datetime({}),{as_of}) | project Days=tolong(FoundOnDays),Since=tolong(hourofday(FoundSince))",
         whole.from, whole.until
     );
-    let days = emulator.values(query, BTreeMap::new(), vec![long("Days")]).await;
-    assert_eq!(days, [[json!(1)]], "the last hour of a day ends at midnight and still belongs to that day");
+    let days = emulator.values(query, BTreeMap::new(), vec![long("Days"), long("Since")]).await;
+    assert_eq!(days, [[json!(1), json!(6)]], "the last hour of a day ends at midnight and still belongs to that day");
 }

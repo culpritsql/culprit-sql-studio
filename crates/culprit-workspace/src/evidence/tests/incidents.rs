@@ -125,7 +125,16 @@ fn incident(
     }
 }
 pub(super) async fn scenario() -> Scenario {
-    let recorded = recorded().await;
+    published(recorded().await).await
+}
+/// The analysis lasts from its first incident to its last, so also through the hour in which this one was over.
+pub(super) async fn scenario_with_a_longer_analysis() -> Scenario {
+    let mut recorded = recorded().await;
+    recorded.description.observed_from = "2020-01-01T11:00:00Z".into();
+    recorded.description.observed_until = "2020-01-01T12:50:00Z".into();
+    published(recorded).await
+}
+async fn published(recorded: Recorded) -> Scenario {
     let gold = recorded.analyze(recorded.description.clone(), &recorded.entries, 100004).await;
     let rows = recorded.fixture.rows_for(&gold, TelemetryStream::DerivedIncidents);
     recorded.fixture.candidate_pages(vec![rows.clone(), rows]);

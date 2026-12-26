@@ -184,9 +184,20 @@ pub fn recorded_on(day: i64) -> chrono::DateTime<chrono::Utc> {
 /// The hours of one day in which the same finding was made. The collector read both only at noon of the next day.
 pub const HOURS_READ_LATE: [u32; 2] = [6, 23];
 
-/// Windows in hours since the start of that day, and how many of these hours belong to each.
-pub const WINDOWS_WITH_HOURS: [([u32; 2], u64); 8] =
-    [([5, 6], 0), ([6, 7], 1), ([7, 8], 0), ([23, 24], 1), ([24, 25], 0), ([36, 37], 0), ([0, 24], 2), ([0, 48], 2)];
+/// When the polls saw the incident that the analysis of the last of these hours also tells about.
+const INCIDENT_SEEN: [&str; 2] = ["2020-01-01T05:00:00Z", "2020-01-01T09:00:00Z"];
+
+/// A window in hours since the start of that day, how many of these hours belong to it, and whether the incident does.
+pub const WINDOWS_WITH_HOURS: [([u32; 2], u64, bool); 8] = [
+    ([5, 6], 0, true),
+    ([6, 7], 1, true),
+    ([7, 8], 0, true),
+    ([23, 24], 1, false),
+    ([24, 25], 0, false),
+    ([36, 37], 0, false),
+    ([0, 24], 2, true),
+    ([0, 48], 2, true),
+];
 
 /// The analyses of [`HOURS_READ_LATE`], in a database of their own that is found by the returned label.
 pub fn hours_read_late(
@@ -213,6 +224,13 @@ pub fn hours_read_late(
         own.capture.capture.observation_id = format!("hour-{hour}");
         own.role = DerivedInputRole::Observation;
         description.inputs.push(own);
+        output.incidents.retain(|_| hour == 23);
+        for incident in &mut output.incidents {
+            let [first, last] = INCIDENT_SEEN.map(|at| UtcInstant::parse(at).unwrap());
+            let entry = &mut incident.entry;
+            (entry.first_seen_at, entry.last_seen_at, entry.recorded_at) = (first, last.clone(), last);
+        }
+        output.description.counts = output.counts().unwrap();
         seal(&mut source, &mut output);
         (source, output)
     });

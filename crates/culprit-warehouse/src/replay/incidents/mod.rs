@@ -439,8 +439,8 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             return Err(invalid());
         }
         if !selection.accepts_original_clocks(
-            &description.observed_from,
-            &description.observed_until,
+            incident.entry().first_seen_at.as_str(),
+            incident.entry().last_seen_at.as_str(),
             &description.recorded_at,
             incident.original_interval(),
         )? {

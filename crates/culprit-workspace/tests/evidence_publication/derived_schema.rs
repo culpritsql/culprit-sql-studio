@@ -87,7 +87,15 @@ async fn derived_projection_is_dispatched_by_the_same_catalog_and_keeps_partial_
                 serde_json::from_str::<Value>(encoded["ContextIssues"].as_str().unwrap()).unwrap(),
                 serde_json::to_value(&header.context_issues).unwrap()
             );
-            assert_eq!(encoded["OriginalObservedFrom"], "2020-01-01T12:00:00.000000000Z");
+            let seen_from = match &row.record {
+                culprit_core::telemetry::TelemetryRecord::DerivedIncident(incident) => {
+                    incident.entry.first_seen_at.as_str()
+                }
+                _ => header.observed_from.as_str(),
+            };
+            let seen_from = chrono::DateTime::parse_from_rfc3339(seen_from).unwrap();
+            let stored = encoded["OriginalObservedFrom"].as_str().unwrap();
+            assert_eq!(chrono::DateTime::parse_from_rfc3339(stored).unwrap(), seen_from);
             let restored: Value = serde_json::from_str(encoded["Details"].as_str().unwrap()).unwrap();
             assert_eq!(restored, serde_json::to_value(&row.record).unwrap()["data"]);
             assert_eq!(encoded["DefinitionPayloads"], "[]");

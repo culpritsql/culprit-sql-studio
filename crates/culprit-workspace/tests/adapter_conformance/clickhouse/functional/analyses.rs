@@ -60,7 +60,8 @@ pub(super) async fn assert_shown_once(server: &Server, catalog: &SchemaCatalog, 
     }
 }
 
-/// The same finding in two hours of one day, both read late. A window has the hours that belong to it, wherever the read was.
+/// The same finding in two hours of one day, both read late. A window has the hours that belong to it, wherever the read
+/// was. An incident belongs to the windows between its first and its last poll, whichever hour its analysis was about.
 pub(super) async fn assert_found_in_their_hours(
     server: &Server,
     catalog: &SchemaCatalog,
@@ -74,21 +75,23 @@ pub(super) async fn assert_found_in_their_hours(
     }
     let time = |at: &str| format!("toDateTime64('{}',9,'UTC')", at.trim_end_matches('Z').replace('T', " "));
     let as_of = time("2020-01-09T00:00:00Z");
-    for ([from, until], hours) in WINDOWS_WITH_HOURS {
+    for ([from, until], hours, has_incident) in WINDOWS_WITH_HOURS {
         let asked = window(from, until);
         let (from_time, until_time) = (time(&asked.from), time(&asked.until));
         let query = format!(
-            "SELECT count() AS Hours,(SELECT toUInt64(sum(Readings)) FROM FriendlySmokeAnswersAt(resource='{label}',window_from={from_time},window_until={until_time},asof={as_of}) WHERE Kind='finding') AS Readings FROM FriendlySmokeFindingHistory(resource='{label}',from={from_time},until={until_time},asof={as_of})"
+            "SELECT count() AS Hours,(SELECT toUInt64(sum(Readings)) FROM FriendlySmokeAnswersAt(resource='{label}',window_from={from_time},window_until={until_time},asof={as_of}) WHERE Kind='finding') AS Readings,(SELECT count() FROM FriendlySmokeIncidents(resource='{label}',from={from_time},until={until_time},asof={as_of})) AS Incidents FROM FriendlySmokeFindingHistory(resource='{label}',from={from_time},until={until_time},asof={as_of})"
         );
-        let found = server.values(query, BTreeMap::new(), &[("Hours", "UInt64"), ("Readings", "UInt64")]).await;
-        assert_eq!(found, [[json!(hours), json!(hours)]], "from {from} to {until}");
+        let columns = [("Hours", "UInt64"), ("Readings", "UInt64"), ("Incidents", "UInt64")];
+        let found = server.values(query, BTreeMap::new(), &columns).await;
+        let expected = [hours, hours, u64::from(has_incident)].map(|count| json!(count));
+        assert_eq!(found, [expected], "from {from} to {until}");
     }
     let whole = window(0, 48);
     let query = format!(
-        "SELECT toUInt64(FoundOnDays) AS Days FROM FriendlySmokeWarnings(resource='{label}',from={},until={},asof={as_of})",
+        "SELECT toUInt64(FoundOnDays) AS Days,toUInt64(toHour(FoundSince,'UTC')) AS Since FROM FriendlySmokeWarnings(resource='{label}',from={},until={},asof={as_of})",
         time(&whole.from),
         time(&whole.until)
     );
-    let days = server.values(query, BTreeMap::new(), &[("Days", "UInt64")]).await;
-    assert_eq!(days, [[json!(1)]], "the last hour of a day ends at midnight and still belongs to that day");
+    let days = server.values(query, BTreeMap::new(), &[("Days", "UInt64"), ("Since", "UInt64")]).await;
+    assert_eq!(days, [[json!(1), json!(6)]], "the last hour of a day ends at midnight and still belongs to that day");
 }

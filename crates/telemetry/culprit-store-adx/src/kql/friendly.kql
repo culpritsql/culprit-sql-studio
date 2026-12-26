@@ -196,7 +196,7 @@ let Judged=$NHeaders(asof) | join kind=leftsemi Matches on ResourceId
     | where CheckId in (Checks) and toint(State.unlisted) == 0
     | where iff(isempty(tostring(State.reason)),Status in ($CONCLUSIVE),Status in ($CONCLUSIVE_IF_LIMITED))
     | summarize LastJudgedAt=max(JudgedAt) by CheckId;
-let Days=Found | summarize FoundSince=min(OriginalObservedUntil),FoundOnDays=count_distinct(startofday(OriginalObservedFrom)) by CaseId;
+let Days=Found | summarize FoundSince=min(OriginalObservedFrom),FoundOnDays=count_distinct(startofday(OriginalObservedFrom)) by CaseId;
 Found
 | order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
 | where row_number(1,CaseId != prev(CaseId)) == 1

@@ -167,8 +167,11 @@ fn only_what_was_there_in_the_window_is_listed() {
     };
     assert_eq!((before(Kind::Incident, true), before(Kind::Incident, false)), (1, 0));
     assert_eq!((before(Kind::Finding, true), before(Kind::Finding, false)), (0, 0));
+    let until_the_beginning = |kind| listed([reading(kind, "a", 50.0, [5, 10])]).cases;
+    assert_eq!(until_the_beginning(Kind::Incident), 1, "the poll at the beginning still saw it");
+    assert_eq!(until_the_beginning(Kind::Finding), 0, "its hour is the one before");
     for kind in [Kind::Incident, Kind::Finding] {
-        assert_eq!(listed([reading(kind, "a", 50.0, [5, 10])]).cases, 1, "it was still there at the beginning");
+        assert_eq!(listed([reading(kind, "a", 50.0, [5, 35])]).cases, 1, "it was there all the time");
         assert_eq!(listed([reading(kind, "a", 50.0, [29, 35])]).cases, 1);
         assert_eq!(listed([reading(kind, "a", 50.0, [30, 35])]).cases, 0, "the end is the next window");
     }
