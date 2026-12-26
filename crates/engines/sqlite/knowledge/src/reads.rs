@@ -263,8 +263,22 @@ pub const SOURCES: &[Source] = &[
 pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     sources: SOURCES,
     rights: |_| &[],
-    // The collector doesn't watch files.
-    questions: Questions::NONE,
+    questions: Questions {
+        unasked: &[(
+            "The collector doesn't watch files, so no case is ever opened for one.",
+            &[
+                Tables::READ.id,
+                Indexes::READ.id,
+                Columns::READ.id,
+                ForeignKeys::READ.id,
+                Objects::READ.id,
+                Triggers::READ.id,
+                Statistics::READ.id,
+                Sequences::READ.id,
+            ],
+        )],
+        ..Questions::NONE
+    },
 };
 
 /// The host accounts for the application query log.
