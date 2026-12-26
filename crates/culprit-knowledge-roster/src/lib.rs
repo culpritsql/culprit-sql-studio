@@ -1635,7 +1635,7 @@ macro_rules! engine_recipes {
 /// Declare the closed union of the follow-up questions that only one engine asks, and what they answer.
 #[macro_export]
 macro_rules! engine_focuses {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident) => {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident, read from $Source:ident) => {
         $(#[$meta])*
         $vis enum $union {
             Mssql($crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>),
@@ -1747,6 +1747,30 @@ macro_rules! engine_focuses {
             fn from(any: &'a $union) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::BuildsOn for $union {
+            fn built_from(&self) -> Option<::culprit_protocol::own_focus::BuiltFrom<'_>> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $union {
+            fn is_proven_by(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>, row: Option<&::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>>) -> ::culprit_model::Result<bool> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_proven_by_own(own, poll, row), }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::BuildsOn for $Fact {
+            fn built_from(&self) -> Option<::culprit_protocol::own_focus::BuiltFrom<'_>> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::BuildsOn::built_from(own), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => None, }
+            }
+        }
+
+        impl ::culprit_protocol::own_focus::Provable<$Source, $Request, $Fact> for $Fact {
+            fn is_proven_by(&self, poll: &::culprit_protocol::activity::ActivityFrameEvidence<'_, $Request, $Source>, row: Option<&::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>>) -> ::culprit_model::Result<bool> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::is_proven_by_own(own, poll, row), Self::Postgres(_) | Self::Yugabyte(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Clickhouse(_) => Ok(false), }
             }
         }
     };

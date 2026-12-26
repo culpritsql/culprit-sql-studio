@@ -47,7 +47,8 @@ culprit_knowledge_roster::engine_focuses! {
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
     #[serde(untagged)]
     pub enum EngineFocus about ActivityObservation, asked by DiagnosticEpisode,
-    selected from NativeDataset with FocusedRecipeKind as CollectionSelection, answered by EngineFact
+    selected from NativeDataset with FocusedRecipeKind as CollectionSelection, answered by EngineFact,
+    read from CollectionDescription
 }
 
 /// What a question starts from: a recorded execution, a saved source, or a request that was seen running.

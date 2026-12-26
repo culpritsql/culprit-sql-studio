@@ -8,6 +8,8 @@ use culprit_protocol::{
 };
 
 mod blocking;
+mod built_from;
+pub use built_from::{ProvableHere, is_proven};
 mod current_request_work;
 mod mssql;
 mod plan;

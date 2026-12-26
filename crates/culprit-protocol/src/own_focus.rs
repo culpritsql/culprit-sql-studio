@@ -2,11 +2,12 @@
 //! for them, so that the host can plan, admit and save each without knowing what it is about.
 
 use crate::{
-    CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
-    activity::{ActivityRequestFocus, AskedChain, SnapshotSelectionFocus},
+    CollectionSubject, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+    activity::{ActivityFrameEvidence, ActivityRequestFocus, AskedChain, SnapshotSelectionFocus},
     collection_selection::CollectionSelection,
     diagnostic_revision::NativeAnswer,
     diagnostic_scope::DiagnosticScope,
+    own_rows::Lends,
 };
 use culprit_model::{Result, StateSourceCoverage, i18n::Message};
 
@@ -105,4 +106,59 @@ pub trait QuestionRead<Fact>: FocusedQuestion {
     /// How often the answer has what the incident asked for. `None` if the question's own report says it, or if the read
     /// can't tell.
     fn found(&self, sources: &[StateSourceCoverage], rows: &[&Fact]) -> Result<Option<u32>>;
+}
+
+/// What the host loads to check something that an engine made out of earlier captures.
+pub struct BuiltFrom<'a> {
+    /// The poll with all of its rows.
+    pub poll: DiagnosticCaptureRef,
+    /// The row of a later read, if it goes back to one.
+    pub row: Option<&'a DiagnosticEvidenceRef>,
+}
+
+/// A question of an engine, or a fact that names what a read of it was for.
+pub trait BuildsOn {
+    /// `None` if it names no earlier capture, or only one row of a poll. The host checks such a row itself.
+    fn built_from(&self) -> Option<BuiltFrom<'_>>;
+}
+
+/// A row of a later read, with what the engine asked for in that read.
+pub struct LaterRow<'a, Source, Fact> {
+    pub source: &'a Source,
+    pub scope: &'a Fact,
+    pub reference: &'a DiagnosticEvidenceRef,
+    pub fact: &'a Fact,
+}
+
+impl<'a, Source, Fact> LaterRow<'a, Source, Fact> {
+    /// `None` if another engine read it.
+    pub fn of<Own: 'a>(&self) -> Option<LaterRow<'a, Source, Own>>
+    where
+        Fact: Lends<Own>,
+    {
+        let (scope, fact) = (self.scope.lend()?, self.fact.lend()?);
+        Some(LaterRow { source: self.source, scope, reference: self.reference, fact })
+    }
+}
+
+/// The engine's check of its own question or fact against the captures that it was made from.
+pub trait Provable<Source, Request, Fact>: BuildsOn {
+    /// Whether these captures show it. The host has made sure that they are the ones that [`BuildsOn::built_from`] names.
+    /// If they show something else, the answer is `false`. An error is only for damaged data: whoever gets one can't
+    /// tell that the question itself was wrong, and an answer gets lost behind it.
+    fn is_proven_by(
+        &self,
+        poll: &ActivityFrameEvidence<'_, Request, Source>,
+        row: Option<&LaterRow<'_, Source, Fact>>,
+    ) -> Result<bool>;
+}
+
+/// Let the engine check it with a row of the host. A row of another engine shows nothing of it.
+pub fn is_proven_by_own<Source, Request, Fact: Lends<Own>, Own>(
+    built: &impl Provable<Source, Request, Own>,
+    poll: &ActivityFrameEvidence<'_, Request, Source>,
+    row: Option<&LaterRow<'_, Source, Fact>>,
+) -> Result<bool> {
+    let Some(row) = row else { return built.is_proven_by(poll, None) };
+    row.of().map_or(Ok(false), |own| built.is_proven_by(poll, Some(&own)))
 }

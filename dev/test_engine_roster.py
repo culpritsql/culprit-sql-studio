@@ -342,7 +342,7 @@ class EngineRosterTests(unittest.TestCase):
 
     def test_only_the_engine_that_asks_a_question_of_its_own_answers_for_it(self):
         text = roster.render_knowledge_union(self.manifest)
-        questions = text.split("macro_rules! engine_focuses")[1].split("macro_rules!")[0]
+        questions = text.split("macro_rules! engine_focuses")[1].split("macro_rules!")[0].split("BuildsOn for $Fact")[0]
         asked = [line for line in questions.splitlines() if "match self {" in line]
         for owner in self.manifest.owners:
             path, module = owner.knowledge.focus, f"$crate::{owner.tag.replace('-', '_')}"
@@ -369,6 +369,22 @@ class EngineRosterTests(unittest.TestCase):
         without_any = roster.render_knowledge_union(roster.parse_manifest(nobody))
         self.assertNotIn("engine_focuses", without_any)
         self.assertNotIn("engine_diagnoses", without_any)
+
+    def test_every_engine_that_asks_a_question_checks_what_it_is_made_from(self):
+        text = roster.render_knowledge_union(self.manifest)
+        questions = text.split("macro_rules! engine_focuses")[1].split("macro_rules!")[0]
+        asking = [owner.variant for owner in self.manifest.owners if owner.knowledge.focus]
+        silent = [owner.variant for owner in self.manifest.owners if not owner.knowledge.focus]
+        self.assertTrue(asking and silent)
+        for union, without in (("$union", []), ("$Fact", silent)):
+            for contract, call, nothing in (("BuildsOn", "BuildsOn::built_from(own)", "None"),
+                                            ("Provable<$Source, $Request, $Fact>", "is_proven_by_own(own, poll, row)", "Ok(false)")):
+                own = questions.split(f"::{contract} for {union} {{")[1].split("\n        }\n")[0]
+                for variant in asking:
+                    self.assertIn(f"Self::{variant}(own) => ::culprit_protocol::own_focus::{call},", own, (union, contract))
+                nobody = " | ".join(f"Self::{variant}(_)" for variant in without)
+                self.assertEqual(own.count(f"{nobody} => {nothing}," if nobody else "(_)"), 1 if nobody else 0, (union, contract))
+                self.assertNotIn(" _ =>", own, "a new engine has to say whether it asks")
 
     def test_an_answer_counts_only_for_a_signal_of_its_own_engine(self):
         text = roster.render_knowledge_union(self.manifest)

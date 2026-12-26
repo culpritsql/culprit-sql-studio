@@ -1548,12 +1548,34 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "",
             ]
 
+        def proven(union: str, engines: list[tuple[str, bool]]) -> list[str]:
+            """Whoever asks a question says what it is made from, and checks it. An engine without one has nothing to check."""
+            def arms(call: str, nothing: str) -> str:
+                without = " | ".join(f"Self::{variant}(_)" for variant, asks in engines if not asks)
+                return " ".join([*(f"Self::{variant}(own) => {call}," for variant, asks in engines if asks),
+                                 *([f"{without} => {nothing},"] if without else [])])
+
+            return [
+                "",
+                f"        impl {form}::BuildsOn for {union} {{",
+                f"            fn built_from(&self) -> Option<{form}::BuiltFrom<'_>> {{",
+                f"                match self {{ {arms(f'{form}::BuildsOn::built_from(own)', 'None')} }}",
+                "            }",
+                "        }",
+                "",
+                f"        impl {form}::Provable<$Source, $Request, $Fact> for {union} {{",
+                f"            fn is_proven_by(&self, poll: &{wire}::activity::ActivityFrameEvidence<'_, $Request, $Source>, row: Option<&{form}::LaterRow<'_, $Source, $Fact>>) -> ::culprit_model::Result<bool> {{",
+                f"                match self {{ {arms(f'{form}::is_proven_by_own(own, poll, row)', 'Ok(false)')} }}",
+                "            }",
+                "        }",
+            ]
+
         return [
             "",
             "/// Declare the closed union of the follow-up questions that only one engine asks, and what they answer.",
             "#[macro_export]",
             "macro_rules! engine_focuses {",
-            "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident) => {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident, read from $Source:ident) => {",
             "        $(#[$meta])*",
             "        $vis enum $union {",
             *(f"            {variant}({path})," for variant, path in paths),
@@ -1587,6 +1609,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *by("of_answer(scope: &$Fact) -> Option<Self>", "scope", "$Fact", f"<{{path}} as {read}<_>>::of_answer(own).map(Self::{{variant}})")[:-1],
             "        }",
             *lifts("$union", paths),
+            *proven("$union", [(variant, True) for variant, _ in paths]),
+            *proven("$Fact", [(owner.variant, bool(owner.knowledge.focus)) for owner in owners]),
             "    };",
             "}",
         ]

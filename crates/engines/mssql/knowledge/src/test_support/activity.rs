@@ -1,16 +1,17 @@
 //! One read of the sessions of a server, for the rules that look for a request or its owner in it.
 use crate::{
     activity::{MssqlActivityPoint, locks::MssqlActivityLock},
-    test_support::page_waits::request,
+    request_work::page_waits::{NativePageWait, focus::PageCapture},
+    test_support::page_waits::{reference, request},
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision, Engine, EngineId, EngineOwners, MeasurementScope, NativeActivityIdentity,
     OwnerVisitor, OwnerWalkResult, Result, SourceContinuity, coverage::StateSourceCoverage, plan::digest,
 };
 use culprit_protocol::{
-    ActivityPopulation, ActivitySnapshotDescription, CaptureExport, CollectionTarget, DiagnosticEvidenceRef,
-    EXPORT_FORMAT_VERSION, ExportedRecord, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION,
-    RetainedRecord, SourcePartition, TelemetryStream,
+    ActivityPopulation, ActivitySnapshotDescription, CaptureExport, CollectionTarget, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, EXPORT_FORMAT_VERSION, ExportedRecord, NativeReadContext, NativeRecordIdentity,
+    REPRESENTATION_VERSION, RetainedRecord, SourcePartition, TelemetryStream,
     activity::{
         ACTIVITY_SESSIONS_SOURCE, ActivityBlockingFocusResult, ActivityFocusSource, ActivityFrameEvidence,
         ActivityFrameRow, ActivityFrameSource, OriginalActivity,
@@ -29,6 +30,8 @@ pub struct ActivitySource {
     pub partition: SourcePartition,
     pub snapshot: ActivitySnapshotDescription,
     pub continuity: SourceContinuity,
+    /// The poll that a read of the pages was made for.
+    pub paired_with: Option<DiagnosticCaptureRef>,
 }
 
 impl ActivitySource {
@@ -51,7 +54,21 @@ impl ActivitySource {
                 coverage: StateSourceCoverage::collected(ACTIVITY_SESSIONS_SOURCE.into(), rows as u32),
             },
             continuity: SourceContinuity::Unverified,
+            paired_with: None,
         }
+    }
+}
+
+/// The same description stands for a read of the pages in the server's memory. It has the page of [`reference`].
+impl PageCapture<MssqlActivityPoint> for ActivitySource {
+    fn contains_page(&self, _: &NativePageWait, receipt: &DiagnosticEvidenceRef) -> bool {
+        receipt.source_scope_id == reference(receipt.native_key.clone(), 0).source_scope_id
+    }
+    fn activity_receipt(&self) -> Option<&DiagnosticCaptureRef> {
+        self.paired_with.as_ref()
+    }
+    fn observed_role(&self) -> Result<Option<bool>> {
+        Ok(self.snapshot.database_writable)
     }
 }
 
