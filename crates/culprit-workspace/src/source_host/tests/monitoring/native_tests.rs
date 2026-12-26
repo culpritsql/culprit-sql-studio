@@ -39,7 +39,7 @@ fn most_queries(schedule: &str) -> u32 {
     }
 }
 
-use super::native_support::{archive, default_period, history, synthesis};
+use super::native_support::{archive, default_period, history, synthesis, told};
 mod readable_secondary;
 mod releases;
 mod settings;
@@ -306,6 +306,8 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let expected_phase = culprit_model::t!("view.maintenance_progress.wait.writers_before_build");
     assert!(incident.claimed().contains(&expected_phase));
     synthesis::verify_incident(incident, &history.latest, expected_revision, &victim, &owner, focused_capture);
+    let pages = Box::pin(archive.told_about(NATIVE_CONNECTION)).await;
+    told::names_the_session_and_no_statement(&pages, incident, &owner, &victim, "items SET value=value+");
     assert_eq!(
         stored_incidents.iter().filter(|incident| incident.entry.episode_id == history.first.id).count(),
         history.references.len()

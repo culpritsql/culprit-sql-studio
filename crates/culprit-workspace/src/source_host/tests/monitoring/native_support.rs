@@ -4,6 +4,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 pub(super) mod archive;
 pub(super) mod history;
 pub(super) mod synthesis;
+pub(super) mod told;
 
 /// The polls that find incidents run each minute by default. Settings and counters wait longer.
 pub(super) fn default_period(schedule: &str) -> u32 {

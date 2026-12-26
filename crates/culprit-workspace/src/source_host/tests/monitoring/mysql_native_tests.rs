@@ -1,6 +1,6 @@
 //! Same normal enrollment/controller/Gold path, supplied by nonce-owned native MySQL/MariaDB actors.
 
-use super::native_support::{archive, default_period, history, synthesis};
+use super::native_support::{archive, default_period, history, synthesis, told};
 use super::*;
 use crate::{NewConnection, secrets::Memory};
 use culprit_model::{AuthKind, Environment};
@@ -296,6 +296,8 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     let reference = history.references.last().unwrap();
     let incident = incidents.iter().find(|row| row.revision_reference == *reference).unwrap();
     synthesis::verify_incident(incident, &history.latest, reference, &victim, &owner, &focused_capture);
+    let pages = Box::pin(archive.told_about(CONNECTION)).await;
+    told::names_the_session_and_no_statement(&pages, incident, &owner, &victim, last);
     assert_eq!(
         incidents.iter().filter(|row| row.entry.episode_id == history.first.id).count(),
         history.references.len()

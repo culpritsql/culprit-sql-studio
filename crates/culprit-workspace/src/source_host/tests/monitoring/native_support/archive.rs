@@ -1,7 +1,7 @@
 //! The native acceptance uses the ordinary local raw archive and its EOF verifier, never a test decoder.
 
 use super::*;
-use culprit_core::evidence::RecoveryRecords;
+use culprit_core::{WarehouseWindowReport, evidence::RecoveryRecords};
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
@@ -21,6 +21,7 @@ const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(in crate::source_host::tests::monitoring) struct NativeArchive {
     store: ObjectRecoveryStore,
+    objects: Arc<FileObjects>,
     owner: Fence,
     contract: Contract,
     head: Option<String>,
@@ -56,13 +57,14 @@ impl NativeArchive {
             "file:owned-native-proof".into(),
             schema.digest().into(),
         )?;
-        let store =
-            ObjectRecoveryStore::create(FileObjects::at(&directory.join("raw-evidence")), contract.clone()).await?;
+        let objects = FileObjects::at(&directory.join("raw-evidence"));
+        let store = ObjectRecoveryStore::create(objects.clone(), contract.clone()).await?;
         operation.check()?;
         case::require_active(cancellation)?;
         let owner = case::admitted(cancellation, store.acquire()).await?;
         Ok(Box::new(Self {
             store,
+            objects,
             owner,
             contract,
             head: None,
@@ -72,6 +74,10 @@ impl NativeArchive {
             bytes: 0,
             rows: 0,
         }))
+    }
+    /// Every page about the last hour of this connection, in order, as the product reads them.
+    pub async fn told_about(&self, connection: &str) -> Vec<WarehouseWindowReport> {
+        product_read::told_about(&self.store, self.objects.clone(), connection, 1).await
     }
     pub fn operation(&self) -> OperationHandle {
         self.operation.clone()
