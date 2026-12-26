@@ -8,7 +8,7 @@ use super::{
     schema::{ProjectedRow, control::PublishedRange},
 };
 use crate::delivery::{range::RangeManifest, recovery::CommittedRange};
-pub use context::{CaptureContext, OptionalDimensions, PublishedSource, capture_context};
+pub use context::{CaptureContext, OptionalDimensions, PublishedAnalysis, PublishedSource, capture_context};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -75,9 +75,12 @@ pub fn input_in<'a, D: EvidenceDomain>(
         Ok(json!({"batch_id":batch.batch_id,"stream":batch.stream,"table":table,"rows":batch.rows.len(),
             "native_object":batch.object,"native_sha256":batch.sha256,"bytes":batch.bytes,"delivery_required":batch.delivery_required}))
     }).collect::<Result<Vec<_>>>()?;
+    let delivered_rows = manifest.batches.iter().filter(|batch| batch.delivery_required).map(|batch| batch.rows.len());
+    let delivered_rows = delivered_rows.sum::<usize>();
     let content = content(manifest)?;
     let context = D::capture_context(manifest, range.manifest_digest())?;
     let revision = capture_revision(&manifest.capture)?;
+    let analysis = context.optional.analysis;
     let mut output = ProjectedRow::default();
     PublishedRange {
         contract_id: context.contract_id,
@@ -119,6 +122,13 @@ pub fn input_in<'a, D: EvidenceDomain>(
         source_queries: json!(manifest.source_queries),
         read_metrics: json!(content.read_metrics),
         batches: Value::Array(batches),
+        delivered_rows: json!(delivered_rows),
+        connection_alias: analysis.connection_alias,
+        database_name: analysis.database_name,
+        environment: analysis.environment,
+        judged_source_id: analysis.judged_source_id,
+        judged_read_until: analysis.judged_read_until,
+        output_coverage: analysis.output_coverage,
     }
     .append_to(&mut output)?;
     Ok(output)

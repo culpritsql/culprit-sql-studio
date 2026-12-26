@@ -5,9 +5,14 @@ use culprit_evidence::analytical::projection;
 use culprit_evidence::analytical::projection::ScalarType;
 use culprit_evidence::analytical::schema::OutputColumn;
 use culprit_evidence::analytical::schema::encode_row;
-use culprit_evidence::analytical::schema::{LogicalSchema, ProjectedRow};
+use culprit_evidence::analytical::schema::{LogicalSchema, ProjectedRow, control::PUBLICATIONS};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
+
+/// When the server stored a publication, by its own clock. The collector never sends it, so a repeated delivery is still the
+/// same publication, and the first arrival is the smallest of these times.
+pub const ARRIVED_AT: &str = "ArrivedAt";
+const ARRIVED_AT_TYPE: &str = "DateTime64(9, 'UTC')";
 
 pub struct Schema {
     logical: LogicalSchema,
@@ -124,6 +129,9 @@ impl RowProjection for Schema {
     }
     fn column_type(&self, column: &OutputColumn) -> String {
         Self::column_type(column)
+    }
+    fn filled_by_the_warehouse(&self) -> &[(&'static str, &'static str)] {
+        if self.table() == PUBLICATIONS { &[(ARRIVED_AT, ARRIVED_AT_TYPE)] } else { &[] }
     }
     fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         let values = self.logical.project(source)?;

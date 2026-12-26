@@ -36,6 +36,8 @@ impl DeploymentAssets {
                 blob_suffix: ".ndjson",
             });
         }
+        // The alerts ask when a publication arrived.
+        commands.push(format!(".alter table {} policy ingestiontime true", catalog.publication().table()));
         commands.push(eligibility::published(&catalog, EligibilityScope::Resource));
         commands.push(heads("CulpritActivityHeadsV1","tostring(SourceDescription.observation.kind) == \"activity\" and tobool(SourceDescription.observation.data.coverage.complete_scope) and tostring(SourceDescription.observation.data.coverage.state) in (\"collected\", \"empty\")",false));
         commands.push(heads(

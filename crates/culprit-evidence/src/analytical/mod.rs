@@ -31,6 +31,9 @@ pub trait RowProjection: Send + Sync {
     fn columns(&self) -> &[OutputColumn];
     /// As the store's table has it.
     fn column_type(&self, column: &OutputColumn) -> String;
+    /// The columns of this table that the warehouse fills itself, with their types. They are part of no row that is sent
+    /// or compared.
+    fn filled_by_the_warehouse(&self) -> &[(&'static str, &'static str)];
     fn project(&self, source: &schema::ProjectedRow) -> Result<Vec<Value>>;
     fn encode(&self, values: &[Value]) -> Result<Vec<u8>>;
     fn returned_digest(&self, values: &[Value]) -> Result<[u8; 32]>;

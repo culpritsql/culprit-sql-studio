@@ -42,6 +42,9 @@ impl RowProjection for JsonProjection {
     fn column_type(&self, _: &OutputColumn) -> String {
         "json".into()
     }
+    fn filled_by_the_warehouse(&self) -> &[(&'static str, &'static str)] {
+        &[]
+    }
     fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         self.logical.project(source)
     }
