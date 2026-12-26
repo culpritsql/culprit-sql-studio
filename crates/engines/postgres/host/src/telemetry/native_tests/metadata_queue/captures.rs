@@ -49,7 +49,7 @@ pub(super) fn receipt(capture: &owned_fixture::Captured, elapsed: std::time::Dur
     let metrics = capture.manifest.read_metrics.as_ref().unwrap();
     owned_fixture::assert_settled(metrics, capture.manifest.source_queries);
     assert!(capture.manifest.source_queries <= capture.manifest.request.budget.max_queries);
-    assert!(capture.manifest.request.budget.max_queries <= 25);
+    assert!(capture.manifest.request.budget.max_queries <= 26);
     assert!(capture.manifest.request.budget.statement_timeout_ms <= 1_000);
     assert!(capture.manifest.request.budget.total_timeout_ms <= 5_000);
     let native_points = capture

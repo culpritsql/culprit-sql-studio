@@ -44,6 +44,9 @@ use std::sync::{
 #[cfg(feature = "mssql")]
 mod day;
 
+/// What the question about who blocks a PostgreSQL request may ask, with the setup of its session.
+const BLOCKING_QUERIES: u32 = 26;
+
 struct NativeState {
     context: Mutex<NativeReadContext>,
     factories: AtomicUsize,
@@ -795,8 +798,8 @@ fn automatic_activity_preserves_its_seven_queries_and_the_exact_distinct_followu
             .into_iter()
             .find(|recipe| recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::Blocking))
             .unwrap();
-        assert_eq!(blocking.budget.max_queries, 26);
-        assert_eq!(blocking.budget.intersection(&retained).max_queries, queries.min(26));
+        assert_eq!(blocking.budget.max_queries, BLOCKING_QUERIES);
+        assert_eq!(blocking.budget.intersection(&retained).max_queries, queries.min(BLOCKING_QUERIES));
         assert_eq!(blocking.budget.intersection(&retained).statement_timeout_ms, 900);
         assert!(
             backend

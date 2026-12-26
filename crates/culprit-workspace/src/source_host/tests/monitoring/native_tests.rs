@@ -27,7 +27,7 @@ const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investiga
 /// The statement counters can ask one question more: which statements to list on a crowded server.
 fn most_queries(schedule: &str) -> u32 {
     match schedule {
-        "postgres.blocking" => 25,
+        "postgres.blocking" => super::BLOCKING_QUERIES,
         "postgres.readable-secondary-recovery" => 9,
         "postgres.activity" | "postgres.statement-counters" => 7,
         _ => 6,
@@ -224,7 +224,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let intent = lineage.intent_for_source(&current.source).unwrap();
     assert!(matches!(intent.qualification, RecipeExecutionAdmission::BuiltinSafety { .. }));
     assert!(intent.qualification.cost_evidence().is_none());
-    assert_eq!(intent.qualification.budget().max_queries, 26);
+    assert_eq!(intent.qualification.budget().max_queries, super::BLOCKING_QUERIES);
     let victim=baseline.rows.iter().find(|row|matches!(&row.row.record,TelemetryRecord::Activity(activity) if activity.key.session.id==fixture.builder_pid.to_string())).unwrap();
     let first = victim.reference.clone();
     let TelemetryRecord::Activity(victim) = &victim.row.record else { panic!() };
