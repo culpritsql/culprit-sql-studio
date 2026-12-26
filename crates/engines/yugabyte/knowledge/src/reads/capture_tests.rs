@@ -451,6 +451,7 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
             identity: NativeIdentity::new("23").qualified("database_oid", db),
             relation: kind,
             properties: [("name".into(), "orders".into())].into(),
+            digests: Default::default(),
             estimate,
         })
     };

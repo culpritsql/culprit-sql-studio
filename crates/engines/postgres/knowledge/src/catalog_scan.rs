@@ -350,6 +350,7 @@ pub fn decode_table(row: &impl NativeRow, database_oid: &str) -> Result<TableEvi
 pub struct IndexEvidence {
     pub identity: NativeIdentity,
     pub properties: BTreeMap<String, String>,
+    pub digests: BTreeMap<String, culprit_model::OriginalDigest>,
     pub definition: Option<String>,
     pub predicate: Option<String>,
     pub has_predicate: bool,
@@ -402,9 +403,14 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
         Some("f" | "false" | "off" | "0") => false,
         _ => return Err(invalid()),
     };
+    let digests = crate::family::catalog::take_digests(
+        &mut properties,
+        [("predicate_md5", "predicate"), ("expressions_md5", "expressions")],
+    );
     Ok(IndexEvidence {
         identity,
         properties,
+        digests,
         definition: optional("definition"),
         predicate: optional("filter"),
         has_predicate,
@@ -527,7 +533,7 @@ mod tests {
 pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
-    filter: Option<String>,
+    texts: crate::family::retained_catalog::IndexTexts,
     columns: &BTreeMap<(String, u32), String>,
     counter: impl Fn(&str) -> Option<f64>,
 ) -> Option<IndexStat> {
@@ -538,7 +544,7 @@ pub fn project_archived_index(
         key_count: properties.get("native_key_count")?,
         attribute_count: None,
         options: properties.get("native_options")?,
-        expression_digest: properties.get("expressions_md5").map(String::as_str),
+        expressions: texts.expressions.as_deref(),
     }
     .resolve(table_oid, columns)?;
     use crate::family::retained_catalog::recorded_flag;
@@ -555,7 +561,7 @@ pub fn project_archived_index(
         kind: prop("kind"),
         columns: key_cols,
         include: include_cols,
-        filter,
+        filter: texts.filter,
         is_unique: recorded_flag(properties, "indisunique")?,
         is_primary_key: recorded_flag(properties, "indisprimary")?,
         is_exclusion: recorded_flag(properties, "indisexclusion")?,

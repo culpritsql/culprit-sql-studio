@@ -650,6 +650,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
         properties: Default::default(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     })));
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     let matched = source(mssql, SnapshotDataset::CheckConstraints);

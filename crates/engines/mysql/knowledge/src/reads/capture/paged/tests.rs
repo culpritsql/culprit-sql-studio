@@ -25,6 +25,7 @@ fn measured(kind: Kind, database: &str) -> MysqlSnapshotRow {
         properties: Default::default(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     MysqlSnapshotRow::Catalog(kind, catalog.measured(MeasurementScope::Database, vec![]))
 }

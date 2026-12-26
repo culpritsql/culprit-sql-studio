@@ -251,6 +251,7 @@ mod tests {
             properties: Default::default(),
             definition: None,
             has_definition: false,
+            digests: Default::default(),
         }
         .bind(kind, "443")
         .unwrap();

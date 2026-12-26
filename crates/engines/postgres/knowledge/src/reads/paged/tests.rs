@@ -64,6 +64,7 @@ fn postgres_catalog_page_checks_the_original_object_and_database_beyond_the_view
             properties: Default::default(),
             definition: None,
             has_definition: false,
+            digests: Default::default(),
         }
         .bind(recorded, database)
         .unwrap();

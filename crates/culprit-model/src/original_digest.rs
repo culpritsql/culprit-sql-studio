@@ -33,6 +33,11 @@ impl OriginalDigest {
         valid_digest(&self.0)
     }
 
+    /// Whether a server made it: PostgreSQL has MD5 for a text that it doesn't hand out.
+    pub fn is_md5(&self) -> bool {
+        self.0.len() == 32 && self.0.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -130,5 +135,15 @@ mod tests {
         assert!(missing.is_empty() && !missing.is_valid() && !missing.is_withheld());
         let sent: OriginalDigest = serde_json::from_str(r#""withheld""#).unwrap();
         assert!(sent == OriginalDigest::withheld() && sent.is_withheld() && !sent.is_valid());
+    }
+
+    #[test]
+    fn a_server_digests_with_md5() {
+        let of_server = "9e107d9d372bb6826bd81d3542a419d6";
+        assert!(OriginalDigest::from(of_server).is_md5());
+        for other in [&of_server[1..], &format!("{of_server}0"), &of_server.to_uppercase(), "", "withheld"] {
+            assert!(!OriginalDigest::from(other).is_md5(), "{other}");
+        }
+        assert!(!OriginalDigest::from("9e107d9d372bb6826bd81d3542a419dg").is_md5());
     }
 }

@@ -990,6 +990,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         },
         counters: NativeCounterSet {
             ratios: vec![],
@@ -1034,6 +1035,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(
@@ -1080,6 +1082,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
                 ]),
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1265,6 +1268,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
                 ]),
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1315,6 +1319,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
             properties: props,
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(
@@ -1355,6 +1360,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
         ]),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let fk_cap = capture(
         my_snap(SnapshotDataset::ForeignKeys, "information_schema.key_column_usage", 1),
@@ -1392,6 +1398,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
                 properties: props,
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1501,6 +1508,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         },
         counters: NativeCounterSet {
             ratios: vec![],
@@ -1551,6 +1559,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             ]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new("pg_attribute".into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
@@ -1593,6 +1602,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
                 properties: props,
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 ratios: vec![],
@@ -1637,6 +1647,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         ]),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let fk_cap = capture(
         yb_snap(SnapshotDataset::ForeignKeys, "pg_constraint", 1),
@@ -1663,6 +1674,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         ]),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let ck_cap = capture(
         yb_snap(SnapshotDataset::CheckConstraints, "pg_constraint", 1),

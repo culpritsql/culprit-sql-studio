@@ -130,6 +130,7 @@ impl PageHeader {
                     properties: row.properties,
                     definition: None,
                     predicate: None,
+                    digests: row.digests,
                 };
                 (definition, row.estimate, true)
             }

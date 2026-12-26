@@ -32,6 +32,7 @@ pub fn decode(row: Row, database_oid: Option<&str>, grammar: &GrammarProfile) ->
     let IndexEvidence {
         identity,
         properties,
+        digests,
         definition,
         predicate,
         has_predicate,
@@ -46,6 +47,7 @@ pub fn decode(row: Row, database_oid: Option<&str>, grammar: &GrammarProfile) ->
         properties,
         definition: expression(definition, true, grammar),
         predicate: expression(predicate, has_predicate, grammar),
+        digests,
     };
     let mut counters = vec![];
     for (column, unit, count) in

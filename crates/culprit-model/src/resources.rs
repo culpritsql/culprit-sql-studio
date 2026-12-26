@@ -1677,6 +1677,7 @@ mod signal_tests {
             properties: BTreeMap::from([("name".into(), "public.orders_id".into())]),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         let key = catalog.key().unwrap();
         let mut point = NativeCatalogCounters {

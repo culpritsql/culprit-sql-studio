@@ -310,6 +310,7 @@ fn definition(
         properties: properties(row, fields),
         definition: ddl.map(CatalogExpression::version_only),
         predicate: None,
+        digests: Default::default(),
     }
 }
 
@@ -472,6 +473,7 @@ fn schema(
                     properties,
                     definition: sql.map(CatalogExpression::version_only),
                     predicate: None,
+                    digests: Default::default(),
                 };
                 out.push(catalog_counters(catalog));
             }

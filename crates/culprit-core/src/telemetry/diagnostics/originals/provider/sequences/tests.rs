@@ -80,6 +80,7 @@ fn capture(
         properties,
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let point = NativeCatalogCounters {
         catalog,

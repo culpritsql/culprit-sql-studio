@@ -354,6 +354,7 @@ fn the_counter_scope_belongs_to_the_original_even_when_the_key_is_unchanged() {
         properties: Default::default(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let key = catalog.key().unwrap();
     let body = ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters: point }));

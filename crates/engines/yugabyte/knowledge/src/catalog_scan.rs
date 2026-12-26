@@ -321,6 +321,7 @@ pub struct OriginalCatalogRow {
     pub identity: culprit_model::NativeIdentity,
     pub relation: OriginalRelation,
     pub properties: BTreeMap<String, String>,
+    pub digests: BTreeMap<String, culprit_model::OriginalDigest>,
     pub estimate: Option<f64>,
 }
 
@@ -373,12 +374,16 @@ impl OriginalRelation {
         let c = Columns(row);
         let identity = culprit_model::NativeIdentity::new(c.text("native_id")?)
             .qualified("database_oid", database_oid.to_string());
-        let properties = relation_properties(self, row)?;
+        let mut properties = relation_properties(self, row)?;
+        let digests = crate::family::catalog::take_digests(
+            &mut properties,
+            [("predicate_md5", "predicate"), ("expression_md5", "expressions")],
+        );
         let estimate = match self {
             Self::Table => c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0),
             Self::Index => None,
         };
-        Ok(OriginalCatalogRow { identity, relation: self, properties, estimate })
+        Ok(OriginalCatalogRow { identity, relation: self, properties, digests, estimate })
     }
 }
 
@@ -429,7 +434,7 @@ fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<B
 pub fn project_archived_index(
     properties: &BTreeMap<String, String>,
     table_oid: &str,
-    filter: Option<String>,
+    texts: crate::family::retained_catalog::IndexTexts,
     columns: &BTreeMap<(String, u32), String>,
 ) -> Option<IndexStat> {
     use crate::family::{catalog as family_catalog, retained_catalog::recorded_flag};
@@ -439,7 +444,7 @@ pub fn project_archived_index(
         key_count: properties.get("key_count")?,
         attribute_count: Some(properties.get("attribute_count")?),
         options: properties.get("options")?,
-        expression_digest: properties.get("expression_md5").map(String::as_str),
+        expressions: texts.expressions.as_deref(),
     }
     .resolve(table_oid, columns)?;
     let primary = recorded_flag(properties, "primary")?;
@@ -457,7 +462,7 @@ pub fn project_archived_index(
         kind: properties.get("access_method").cloned().unwrap_or_default(),
         columns: key_cols,
         include: include_cols,
-        filter,
+        filter: texts.filter,
         is_unique: unique,
         is_primary_key: primary,
         is_exclusion: false,

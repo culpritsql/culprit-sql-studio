@@ -50,6 +50,7 @@ impl Kind {
             properties,
             definition: None,
             predicate: None,
+            digests: Default::default(),
         };
         Ok(match self {
             Self::Tables | Self::Indexes | Self::Statistics | Self::Histograms | Self::Sequences => {

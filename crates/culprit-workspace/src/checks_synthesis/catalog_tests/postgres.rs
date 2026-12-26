@@ -66,6 +66,7 @@ pub(super) fn column(name: &str, ord: &str) -> TelemetryRecord {
         ]),
         definition: None,
         has_definition: false,
+        digests: Default::default(),
     };
     let def = raw.bind(COLUMNS, "16384").unwrap();
     TelemetryRecord::ObjectDefinition(
@@ -104,9 +105,7 @@ pub(super) fn index(
     if let Some(v) = key_opc {
         props.insert("key_opclasses".into(), v.into());
     }
-    if let Some(md5) = expr_md5 {
-        props.insert("expressions_md5".into(), md5.into());
-    }
+    let digests = expr_md5.map(|digest| ("expressions".to_owned(), digest.into())).into_iter().collect();
     let rec = NativeCatalogCounters {
         catalog: NativeCatalogDefinition {
             identity: id.clone(),
@@ -114,6 +113,7 @@ pub(super) fn index(
             properties: props,
             definition: None,
             predicate: None,
+            digests,
         },
         counters: NativeCounterSet {
             ratios: vec![],

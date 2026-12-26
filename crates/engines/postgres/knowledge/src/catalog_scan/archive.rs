@@ -68,14 +68,14 @@ impl Archive {
     }
 
     pub fn indexes<'a>(&self, rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
-        self.relations.indexes(rows, |native, filter, names| {
+        self.relations.indexes(rows, |native, texts, names| {
             let def = &native.catalog;
             if def.object_type != "pg_index" {
                 return None;
             }
             let table = def.identity.qualifiers.get("table_oid")?;
             let counter = |key: &str| counter_number(&native.counters, key);
-            let mut index = project_archived_index(&def.properties, table, filter, names, counter)?;
+            let mut index = project_archived_index(&def.properties, table, texts, names, counter)?;
             if counts_all_reads(&index, &def.properties) {
                 let scans = native.counters.counters.iter().find(|counter| counter.key == "idx_scan");
                 index.counters_since = scans.and_then(|scans| scans.reset.at()).map(str::to_owned);
@@ -144,11 +144,11 @@ mod tests {
                     ("indisprimary".into(), "f".into()),
                     ("indisexclusion".into(), "f".into()),
                     ("indisunique".into(), "f".into()),
-                    ("expressions_md5".into(), "recorded".into()),
                 ]
                 .into(),
                 definition: None,
                 predicate: None,
+                digests: [("expressions".to_owned(), "9e107d9d372bb6826bd81d3542a419d6".into())].into(),
             },
             counters: sample(),
         }
@@ -179,6 +179,24 @@ mod tests {
         }
     }
 
+    /// A finding names the keys, and whoever reads it could confirm a guess of the expression with its digest.
+    #[test]
+    fn expressions_among_the_keys_compare_by_a_label_and_never_show_their_digest() {
+        let digests = ["9e107d9d372bb6826bd81d3542a419d6", "e4d909c290d0fb1ca068ffaddf22cbd0"];
+        let rows = [digests[0], digests[0], digests[1]].map(|digest| {
+            let mut row = recorded_index();
+            row.catalog.digests.insert("expressions".into(), digest.into());
+            row
+        });
+        let projected = Archive::default().indexes(rows.iter().map(Some));
+        let keys = projected.rows.iter().map(|(_, row)| {
+            let Row::Index(index) = row else { panic!("an index") };
+            index.columns[0].as_str()
+        });
+        let keys: Vec<_> = keys.collect();
+        assert_eq!(keys, ["([expression]#1:0) DESC", "([expression]#1:0) DESC", "([expression]#2:0) DESC"]);
+    }
+
     #[test]
     fn the_reads_of_a_table_that_is_kept_in_children_are_unknown_and_the_others_say_since_when_they_count() {
         let read = |schema: &str, has_children: Option<&str>| {
@@ -206,7 +224,7 @@ mod tests {
         let archive = Archive::default();
         let projected = archive.indexes([Some(&sample)]);
         assert!(projected.complete && projected.rows.len() == 1);
-        sample.catalog.properties.insert("predicate_md5".into(), "recorded".into());
+        sample.catalog.digests.insert("predicate".into(), "e4d909c290d0fb1ca068ffaddf22cbd0".into());
         let invalid = archive.indexes([Some(&sample)]);
         assert!(!invalid.complete && invalid.rows.is_empty());
     }

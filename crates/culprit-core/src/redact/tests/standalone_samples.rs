@@ -112,6 +112,7 @@ fn catalog_sample_does_not_publish_native_identifiers_or_open_properties() {
             properties: [("owner".into(), PRIVATE.into())].into(),
             definition: None,
             predicate: None,
+            digests: Default::default(),
         },
         counters: NativeCounterSet {
             identity,

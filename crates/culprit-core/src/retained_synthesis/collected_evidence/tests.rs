@@ -611,6 +611,7 @@ async fn column_catalog(target: CollectionTarget, column: &str, sequence: u64) -
         .into(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let row = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(source.source.clone(), ObjectDefinitionFact::NativeCatalog(Box::new(definition)))

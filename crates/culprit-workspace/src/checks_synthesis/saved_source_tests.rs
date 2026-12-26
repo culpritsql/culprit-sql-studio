@@ -555,6 +555,7 @@ fn postgres_sequence(current: i64) -> Capture {
         properties: properties.map(|(name, value)| (name.into(), value.into())).into(),
         definition: None,
         predicate: None,
+        digests: Default::default(),
     };
     let counters = NativeCounterSet {
         identity,

@@ -41,13 +41,13 @@ impl Archive {
     }
 
     pub fn indexes<'a>(&self, rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
-        self.relations.indexes(rows, |native, filter, names| {
+        self.relations.indexes(rows, |native, texts, names| {
             let def = &native.catalog;
             if def.object_type != OriginalRelation::Index.object_type() {
                 return None;
             }
             let oid = def.properties.get("relation_oid")?;
-            project_archived_index(&def.properties, oid, filter, names)
+            project_archived_index(&def.properties, oid, texts, names)
         })
     }
 }
@@ -68,6 +68,7 @@ mod tests {
                 properties: values.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
                 definition: None,
                 predicate: None,
+                digests: Default::default(),
             },
             counters: NativeCounterSet {
                 identity,
@@ -92,7 +93,7 @@ mod tests {
     }
 
     fn recorded_index(schema: &str) -> NativeCatalogCounters {
-        relation(
+        let mut index = relation(
             "docdb-index",
             &[
                 ("relation_oid", "17"),
@@ -107,9 +108,10 @@ mod tests {
                 ("key_count", "1"),
                 ("attribute_count", "1"),
                 ("options", "0"),
-                ("expression_md5", "recorded"),
             ],
-        )
+        );
+        index.catalog.digests.insert("expressions".into(), "9e107d9d372bb6826bd81d3542a419d6".into());
+        index
     }
 
     #[test]

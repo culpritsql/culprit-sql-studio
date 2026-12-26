@@ -78,6 +78,7 @@ impl DefinitionRead {
             };
             properties.insert(name, value);
         }
+        let digests = take_digests(&mut properties, [("definition_md5", "definition"), ("condition_md5", "condition")]);
         let definition = row.value("definition").ok_or_else(invalid)?.map(str::to_owned);
         if self.text == DefinitionText::Withheld && definition.is_some() {
             return Err(invalid());
@@ -93,7 +94,7 @@ impl DefinitionRead {
         {
             return Err(invalid());
         }
-        Ok(CatalogRow { native_id, properties, definition, has_definition })
+        Ok(CatalogRow { native_id, properties, digests, definition, has_definition })
     }
 
     /// The rows in the order of their tables. The read asks for no more rows than a session takes: one more would stop the
@@ -113,6 +114,16 @@ impl DefinitionRead {
             a.relation().is_some() && a.relation() == b.relation()
         }))
     }
+}
+
+/// Moves what the server digested out of the names, flags and numbers of a row. `columns` pairs the column of a digest
+/// with what it covers.
+pub fn take_digests<const N: usize>(
+    properties: &mut BTreeMap<String, String>,
+    columns: [(&str, &str); N],
+) -> BTreeMap<String, culprit_model::OriginalDigest> {
+    let digests = columns.map(|(column, covers)| Some((covers.to_owned(), properties.remove(column)?.into())));
+    digests.into_iter().flatten().collect()
 }
 
 fn required<'a>(row: &'a impl culprit_protocol::NativeRow, field: &str) -> Result<&'a str> {
@@ -162,6 +173,9 @@ pub struct IndexRow {
 pub struct CatalogRow {
     pub native_id: String,
     pub properties: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(as = "Option<std::collections::BTreeMap<String, culprit_model::OriginalDigest>>", optional)]
+    pub digests: std::collections::BTreeMap<String, culprit_model::OriginalDigest>,
     pub definition: Option<String>,
     pub has_definition: bool,
 }
@@ -196,6 +210,7 @@ impl CatalogRow {
             properties: self.properties,
             definition,
             predicate: None,
+            digests: self.digests,
         };
         value.is_valid().then_some(value).ok_or_else(invalid)
     }
@@ -611,7 +626,6 @@ mod tests {
             ("column_name".into(), "user_id".into()),
             ("schema_name".into(), "public".into()),
             ("table_name".into(), "events".into()),
-            ("definition_md5".into(), "checked-only".into()),
             ("nullable".into(), "false".into()),
             ("validated".into(), "false".into()),
             ("inheritance_child".into(), "true".into()),
@@ -676,7 +690,7 @@ pub(crate) fn resolve_index_columns(
     key_nums: &[i32],
     key_count: usize,
     options: &[i32],
-    expressions_md5: Option<&str>,
+    expressions: Option<&str>,
     col_names_by_oid: &std::collections::BTreeMap<(String, u32), String>,
 ) -> Option<(Vec<String>, Vec<String>)> {
     if !(1..=key_nums.len()).contains(&key_count)
@@ -690,8 +704,8 @@ pub(crate) fn resolve_index_columns(
     let mut include_cols = Vec::new();
     for (pos, &attnum) in key_nums.iter().enumerate() {
         let col_name = if attnum == 0 {
-            let digest = expressions_md5.filter(|value| !value.is_empty())?;
-            format!("(expr:{digest}:{pos})")
+            // Two indexes with the same expressions have the same label, so their keys still compare.
+            format!("({}:{pos})", expressions.filter(|label| !label.is_empty())?)
         } else {
             col_names_by_oid.get(&(table_oid.to_owned(), attnum as u32))?.clone()
         };
@@ -718,8 +732,8 @@ mod retained_index_tests {
             (("73".into(), 3), "unrelated".into()),
         ]);
         assert_eq!(
-            resolve_index_columns("42", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
-            Some((vec!["tenant_id DESC".into(), "(expr:recorded:1)".into()], vec!["amount".into()])),
+            resolve_index_columns("42", &[1, 0, 2], 2, &[1, 0], Some("[expression]#1"), &columns),
+            Some((vec!["tenant_id DESC".into(), "([expression]#1:1)".into()], vec!["amount".into()])),
         );
         assert!(resolve_index_columns("42", &[3], 1, &[0], None, &columns).is_none());
         assert!(resolve_index_columns("42", &[1], 1, &[], None, &columns).is_none());
@@ -757,10 +771,12 @@ mod family_catalog_tests {
             properties: [("column_name".into(), "status".into())].into(),
             definition: None,
             has_definition: true,
+            digests: [("definition".to_owned(), "9e107d9d372bb6826bd81d3542a419d6".into())].into(),
         };
         let bound = row.clone().bind(DefinitionKind::Columns, "12").unwrap();
         assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
         assert_eq!(bound.object_type, "column");
+        assert_eq!(bound.digests, row.digests);
         let expression = bound.definition.unwrap();
         assert!(expression.native_sha256.is_none());
         assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
