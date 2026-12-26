@@ -6,6 +6,7 @@ use crate::{
     test_support::{config, full_scan::FullScanFixture},
 };
 use culprit_model::{Result, SourceState, catalog::MAX_CATALOG_EXPRESSION_BYTES, plan::DefinitionPayload};
+use culprit_mssql_knowledge::catalog::sql::{self, CatalogWindow};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::IntervalDiscoveryRequest};
 use std::sync::Arc;
 
@@ -86,8 +87,11 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
             Box::pin(async move {
                 let rows = reader
                     .query(
-                        &partitions::select_sql(partitions::Selection::AllIndexes, MAX_CATALOG_EXPRESSION_BYTES),
-                        [101, i64::from(i32::MIN), 0, 0].map(Parameter::Integer).to_vec(),
+                        &partitions::select_sql(
+                            partitions::Selection::AllIndexes(CatalogWindow::All),
+                            MAX_CATALOG_EXPRESSION_BYTES,
+                        ),
+                        vec![Parameter::Integer(101)],
                         101,
                     )
                     .await
@@ -130,8 +134,8 @@ async fn verify_trigger_metadata(pool: &Arc<Pool>) {
             Box::pin(async move {
                 let rows = reader
                     .query(
-                        &triggers::select_sql(triggers::Selection::AllDml),
-                        [101, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
+                        &triggers::select_sql(triggers::Selection::AllDml(CatalogWindow::All)),
+                        vec![Parameter::Integer(101)],
                         101,
                     )
                     .await
@@ -183,8 +187,8 @@ async fn verify_column_definitions_and_restricted_statistics(port: u16, database
                 assert!(!serde_json::to_string(&column.definition).unwrap().contains("fixture-secret"));
                 let checks = reader
                     .query(
-                        &crate::check_constraints::select_sql(MAX_CATALOG_EXPRESSION_BYTES),
-                        [1000, i64::from(i32::MIN)].map(Parameter::Integer).to_vec(),
+                        &crate::check_constraints::select_sql(MAX_CATALOG_EXPRESSION_BYTES, CatalogWindow::All),
+                        vec![Parameter::Integer(1000)],
                         1000,
                     )
                     .await
@@ -312,8 +316,8 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
     let mut reader = crate::read::ReadSession::application(pool.clone());
     let rows = reader
         .query(
-            &culprit_mssql_knowledge::catalog::sql::objects(false),
-            [10_001, i64::from(i32::MIN)].map(crate::read::Parameter::Integer).to_vec(),
+            &sql::objects(sql::ObjectSelection::All(CatalogWindow::All)),
+            vec![crate::read::Parameter::Integer(10_001)],
             10_001,
         )
         .await

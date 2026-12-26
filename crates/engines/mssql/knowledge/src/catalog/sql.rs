@@ -251,7 +251,7 @@ ORDER BY t.object_id,i.index_id,pp.parameter_id,prv.boundary_id OPTION(MAXDOP 1)
     )
 }
 
-pub(crate) fn check_constraints(limit: usize, window: CatalogWindow) -> String {
+pub fn check_constraints(limit: usize, window: CatalogWindow) -> String {
     let predicate = window.objects("AND", "cc.parent_object_id");
     let definition = expression_projection("cc.definition", "definition", limit);
     format!(
