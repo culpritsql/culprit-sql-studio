@@ -98,12 +98,14 @@ async fn a_queue_that_stays_full_is_a_wait_and_not_a_stop() {
     let root = tempfile::tempdir().unwrap();
     let inventory = one_pool();
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
-    // A read needs a slot, and one each for its record and its diagnosis.
-    let limits = OutboxLimits { max_captures: 3, ..OutboxLimits::default() };
+    // A read needs a slot, and one each for its record and its diagnosis. One more is for a damaged capture.
+    let limits = OutboxLimits { max_captures: 4, ..OutboxLimits::default() };
     let admission = crate::collector::capture::test_capture_admission();
     let mut outbox = Outbox::create(admission, &root.path().join("outbox"), limits).unwrap();
     outbox.recover().await.unwrap();
-    crate::collector::outbox::tests::complete(&mut outbox).await;
+    for _ in 0..2 {
+        crate::collector::outbox::tests::complete(&mut outbox).await;
+    }
     let contract = Contract::new("pipeline".into(), "one".into(), "file:test".into(), digest(b"schema")).unwrap();
     let archive = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("archive")), contract).await.unwrap();
     let backend = Backend::new();

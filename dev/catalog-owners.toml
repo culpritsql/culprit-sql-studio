@@ -1902,6 +1902,7 @@ keys = [
   "outbox.integrity",
   "outbox.invalid_limits",
   "outbox.limits.no_room_to_finish",
+  "outbox.limits.no_room_to_read",
   "outbox.limits.queue_holds_more",
   "outbox.locked",
   "outbox.missing_capture",

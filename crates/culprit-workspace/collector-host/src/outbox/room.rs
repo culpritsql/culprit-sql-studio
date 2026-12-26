@@ -32,6 +32,9 @@ impl Space {
     pub(super) const fn without(self, other: Self) -> Self {
         Self { captures: self.captures.saturating_sub(other.captures), bytes: self.bytes.saturating_sub(other.bytes) }
     }
+    fn or_more(self, other: Self) -> Self {
+        Self { captures: self.captures.max(other.captures), bytes: self.bytes.max(other.bytes) }
+    }
     pub(super) const fn fits_in(self, room: Self) -> bool {
         self.captures <= room.captures && self.bytes <= room.bytes
     }
@@ -150,9 +153,29 @@ impl QueueRoom {
 
     /// Whether an empty queue would take this. If not, waiting for room would never end.
     pub fn could_admit(&self, entrant: Entrant, need: Space) -> bool {
-        let empty =
-            Self { used: Space::default(), records: 0, undiagnosed: 0, returning: Space::default(), ..self.clone() };
-        empty.fits(entrant, need).is_ok()
+        self.holding(Space::default()).fits(entrant, need).is_ok()
+    }
+
+    /// Whether these reads go on while a capture of theirs is set aside, however large it is. A damaged capture stays until
+    /// somebody discards it. Limits that are too low for that are a mistake in the configuration, and a read that waits for
+    /// room would hide it.
+    pub fn require_reads(&self, reads: impl IntoIterator<Item = (Entrant, Space)>) -> Result<()> {
+        let least = reads.into_iter().map(|(entrant, need)| self.holding(need).total(entrant, need));
+        let least = least.reduce(Space::or_more).unwrap_or_default();
+        if repository::require_room(&self.limits, Some(least.captures), Some(least.bytes)).is_ok() {
+            return Ok(());
+        }
+        let error = OutboxProblem::InvalidLimits.error().with_message(culprit_model::t!(
+            "outbox.limits.no_room_to_read",
+            captures = culprit_model::format::count(f64::from(least.captures)),
+            bytes = culprit_model::format::bytes(least.bytes as f64)
+        ));
+        Err(locate_error!(error, "outbox.limits.hold_every_read"))
+    }
+
+    /// This queue with nothing in it but captures that wait for nobody.
+    fn holding(&self, used: Space) -> Self {
+        Self { used, records: 0, undiagnosed: 0, returning: Space::default(), ..self.clone() }
     }
 
     /// Whether as much again would still fit. Only then the queue keeps more than its unfinished work needs.

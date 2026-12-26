@@ -26,8 +26,9 @@ BUCKET = "restart-fixture"
 USER, PASSWORD = "culprit_fixture", "owned-fixture-password"
 KEYS = {"AWS_ACCESS_KEY_ID": "fixture-access-key", "AWS_SECRET_ACCESS_KEY": "fixture-secret-key"}
 DATABASES = ("orders", "billing", "search")
-# One read can bring several captures, so the queue refuses the next one a little below this.
-MAX_CAPTURES = 6
+# The least that a collector with these reads starts with. One read can bring several captures, so the queue refuses the next
+# one a little below this.
+MAX_CAPTURES = 7
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 

@@ -85,6 +85,26 @@ fn limits_that_no_empty_queue_could_satisfy_are_told_apart_from_a_full_queue() {
     assert!(!queue.could_admit(Entrant::Poll, READ));
 }
 
+/// A damaged capture stays until somebody discards it. In a queue with room for just one large read it would be the last.
+#[test]
+fn limits_that_one_damaged_capture_would_use_up_are_refused_with_the_least_that_is_enough() {
+    let small = Space::capture(1_000);
+    let reads = [(Entrant::Background, READ), (Entrant::Poll, small)];
+    let with = |limits| QueueRoom { returning: READ, ..queue(limits) };
+    let alone = READ.and(ANALYSIS).and(DIAGNOSIS).and(RECORD).and(READ).and(RECORD);
+    let least = alone.and(READ);
+    assert_eq!(least.captures, 7);
+    assert!(with(least).require_reads(reads).is_ok(), "what waits in the queue now leaves again");
+    let few_bytes = Space { bytes: least.bytes - 1, ..least };
+    for few in [alone, few_bytes] {
+        assert!(with(few).could_admit(Entrant::Background, READ), "it would stop only once a capture is damaged");
+        let error = with(few).require_reads(reads).unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::InvalidLimits)));
+        assert!(error.message.contains("at least 7 captures"), "{}", error.message);
+    }
+    assert!(with(Space::default()).require_reads([]).is_ok());
+}
+
 #[test]
 fn polls_and_deadlocks_go_before_every_other_collected_read() {
     type Read = TelemetryCollection<crate::outbox::fixture::FixtureDataset>;

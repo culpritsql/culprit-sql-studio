@@ -3599,8 +3599,11 @@ Diagnoses and analyses are written one after the other, so that is enough for an
 Any read except an activity or deadlock poll also leaves room for one more poll, so it is the first to wait. It
 goes on as soon as the archive frees room. With the default read budget a poll needs four free slots and 126 MiB,
 and any other read six slots and 191 MiB, plus 4 MiB for each connection with a sample that waits for its diagnosis.
-When less is free, check archive failures and pinned evidence. The collector doesn't start with limits that would
-refuse one of its scheduled reads even in an empty outbox.
+When less is free, check archive failures and pinned evidence.
+A damaged capture stays in the outbox until somebody [discards it](#overdue-and-failing-reads). It must not be what stops
+the reads, so the collector doesn't start with limits that are too low for a scheduled read beside one capture of the
+same size. With the default read budget it needs at least seven captures and 255 MiB. The message names the least that is
+enough.
 To change `limits`, edit the configuration and restart the collector. An existing outbox takes the new values. The
 collector refuses lower ones only while the outbox holds more than they allow, or while they leave no room to finish
 the diagnoses that its samples wait for. It names what the outbox holds or needs.

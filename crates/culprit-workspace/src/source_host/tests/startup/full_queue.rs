@@ -191,7 +191,8 @@ pub(super) fn undiagnosed(state: &Path) -> i64 {
 }
 
 /// Leave only archive work, and take the last free slot or byte. No read would start with so little room, so the
-/// configuration lowers the limits to what the queue holds before the next start.
+/// configuration lowers the limits to what the queue holds before the next start. That is never less than a poll needs
+/// beside a damaged capture: five slots and 191 MiB.
 async fn fill(
     config: &mut CollectorConfig,
     local: &OpenAdapters<Workspace>,
@@ -212,7 +213,7 @@ async fn fill(
             complete_read(&mut outbox, "fixture", &sampled_later(source, minutes), source.request()).await;
         }
     } else {
-        for _ in 0..4 {
+        for _ in 0..5 {
             refused_read(&mut outbox, "fixture").await;
             outbox.delivery().next_archive(1).await.unwrap();
         }
@@ -223,7 +224,7 @@ async fn fill(
         Limit::Captures if fills == Fills::Undiagnosed => config.limits.max_captures = held.captures + 2,
         Limit::Captures => config.limits.max_captures = held.captures,
         Limit::Bytes => {
-            config.limits.max_bytes = 128 * 1024 * 1024;
+            config.limits.max_bytes = 192 * 1024 * 1024;
             leave_a_kilobyte(config, held.charged_bytes);
         }
     }
