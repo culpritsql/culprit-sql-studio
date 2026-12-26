@@ -3,7 +3,7 @@
 use super::MssqlFact;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use culprit_model::{Result, error_detail::CollectionStop};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::RowName};
 use culprit_protocol::DatasetFields;
 
 impl<Request, Source, Row> From<CatalogRow> for MssqlFact<Request, Source, Row> {
@@ -57,8 +57,8 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             Self::MssqlObject(object) => object.identity.key(),
             Self::MssqlDmlTrigger(trigger) => trigger.identity.key(),
             Self::MssqlPartitionBoundary(boundary) => boundary.key(),
-            Self::MssqlCachedDefinition(definition) => definition.context.identity.key(),
-            Self::MssqlRetainedPlan(definition) => definition.context.identity.key(),
+            Self::MssqlCachedDefinition(definition) => definition.context.identity.row_name().map(RowName::into_text),
+            Self::MssqlRetainedPlan(definition) => definition.context.identity.row_name().map(RowName::into_text),
             Self::MssqlStatementPlan(named) => named.key(),
             _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }

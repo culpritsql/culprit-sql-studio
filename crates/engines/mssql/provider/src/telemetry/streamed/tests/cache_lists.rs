@@ -58,7 +58,7 @@ async fn a_list_follows_the_one_before_until_the_server_comes_under_load() {
             let batch = source.next_batch().await.unwrap();
             read += batch.rows.len();
             names.extend(batch.rows.iter().map(|row| match row {
-                CacheRow::Definition(read) => read.definition.context.identity.key().unwrap(),
+                CacheRow::Definition(read) => read.definition.context.identity.row_name().unwrap().into_text(),
                 _ => panic!("only definitions"),
             }));
             if batch.complete {

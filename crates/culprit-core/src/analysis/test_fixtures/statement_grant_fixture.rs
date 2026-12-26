@@ -111,7 +111,7 @@ pub(crate) fn original_row(read: &StatementGrantSnapshot) -> OriginalRow {
         capture: read.capture.clone(),
         named_by: identity.columns(),
         snapshot_key: read.key().unwrap(),
-        observation_key: identity.key().unwrap(),
+        observation_key: identity.row_name().unwrap().into_text(),
     }
 }
 

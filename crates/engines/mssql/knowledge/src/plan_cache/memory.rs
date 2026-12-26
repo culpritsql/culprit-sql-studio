@@ -92,7 +92,7 @@ impl CacheEntryMemoryFocus {
         let mut statements = self
             .statements
             .iter()
-            .map(|statement| statement.identity.key().map(|key| (key, statement)))
+            .map(|statement| Ok((statement.identity.row_name()?.into_text(), statement)))
             .collect::<Result<Vec<_>>>()?;
         statements.sort_by(|left, right| left.0.cmp(&right.0));
         let statements = statements.into_iter().map(|(_, statement)| statement).collect::<Vec<_>>();
@@ -257,7 +257,7 @@ impl MssqlCacheEntryMemory {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let point = canonical_time(&self.observed_at)?;
-        let statements = self.statements.iter().map(|statement| statement.context.identity.key());
+        let statements = self.statements.iter().map(|statement| Ok(statement.context.identity.row_name()?.into_text()));
         capture_id(&(point, statements.collect::<Result<Vec<_>>>()?))
     }
 

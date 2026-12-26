@@ -68,11 +68,12 @@ impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
         let (complete_scope, record) = match row {
             CacheRow::StatementGrants(row) => (
                 row.is_complete_scope(),
-                sample(name, row.context.identity.key()?, MssqlFact::MssqlStatementGrants(row)),
+                sample(name, row.context.identity.row_name()?.into_text(), MssqlFact::MssqlStatementGrants(row)),
             ),
-            CacheRow::Runtime(row) => {
-                (row.is_complete_scope(), sample(name, row.context.identity.key()?, MssqlFact::MssqlCachedRuntime(row)))
-            }
+            CacheRow::Runtime(row) => (
+                row.is_complete_scope(),
+                sample(name, row.context.identity.row_name()?.into_text(), MssqlFact::MssqlCachedRuntime(row)),
+            ),
             CacheRow::Definition(read) => {
                 let definition = Box::new(read.bind(source)?);
                 (definition.is_complete_scope(), object(name, MssqlFact::MssqlCachedDefinition(definition))?)

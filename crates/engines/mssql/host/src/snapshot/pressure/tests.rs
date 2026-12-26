@@ -89,8 +89,8 @@ fn bind_statement_grants_preserves_incarnations_partial_coverage_and_distinct_ca
     assert!(snapshot.description.partition.is_qualified());
     assert_eq!(snapshot.observations.len(), 2);
     assert_ne!(
-        snapshot.observations[0].context.identity.key().unwrap(),
-        snapshot.observations[1].context.identity.key().unwrap()
+        snapshot.observations[0].context.identity.row_name().unwrap().into_text(),
+        snapshot.observations[1].context.identity.row_name().unwrap().into_text()
     );
     assert_eq!(snapshot.observations[0].total_grant_kibibytes, Some(Counter::new(20)));
     assert_eq!(snapshot.observations[1].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));

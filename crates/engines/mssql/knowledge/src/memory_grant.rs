@@ -54,7 +54,7 @@ impl RetainedEntry<'_> {
             capture: self.capture.clone(),
             named_by: self.grant.row.context.identity.columns(),
             snapshot_key: self.snapshot_key.clone(),
-            observation_key: self.grant.observation_key.clone(),
+            observation_key: self.grant.name.clone().into_text(),
         }
     }
 }
@@ -104,7 +104,8 @@ impl<'a> MemoryGrantDiagnosis<'a> {
 }
 
 fn retained_entries<'a>(read: RetainedGrantRead<'a>, outcome: Option<SourceState>) -> Option<Vec<RetainedEntry<'a>>> {
-    read.entries(true)?
+    read.entries(true)
+        .ok()?
         .into_iter()
         .filter(|entry| !entry.row.context.origin.is_culprit())
         .map(|entry| {

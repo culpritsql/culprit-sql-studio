@@ -29,7 +29,7 @@ pub fn explain<Source: StatementSource>(
         {
             return Err(locate_error!(invalid()));
         }
-        let grants = snapshot.entries(read_complete).ok_or_else(|| locate_error!(invalid()))?;
+        let grants = snapshot.entries(read_complete).map_err(|_| locate_error!(invalid()))?;
         qualified &= snapshot.qualified;
         states.push(snapshot.coverage.state);
         entries.extend(grants.into_iter().map(|grant| render(&snapshot.snapshot_key, grant)));
@@ -70,7 +70,7 @@ fn render(snapshot_key: &str, grant: GrantEntry<'_>) -> StatementGrantExplanatio
     let presentation = grant_words(grant.row, usage(grant.row));
     StatementGrantExplanation {
         snapshot_key: snapshot_key.to_owned(),
-        observation_key: grant.observation_key,
+        observation_key: grant.name.into_text(),
         identity: grant.row.context.identity.clone(),
         title: presentation.title,
         explanation: presentation.explanation,

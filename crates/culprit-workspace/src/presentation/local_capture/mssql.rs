@@ -193,7 +193,7 @@ fn completed_spills(
         .take(ENTRY_LIMIT)
         .map(|entry| {
             let mut value = wire::completed_spills::entry_details(entry);
-            value["reference"] = json!(reference(analysis, &entry.identity.key()?));
+            value["reference"] = json!(reference(analysis, &entry.identity.row_name()?.into_text()));
             Ok(value)
         })
         .collect::<Result<Vec<_>>>()?;

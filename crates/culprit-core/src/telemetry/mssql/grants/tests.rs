@@ -109,7 +109,7 @@ fn header(read: &mut StatementGrantSnapshot) -> &mut StateSnapshotDescription {
 fn cache_grants_keep_native_identity_independent_of_current_values_and_observation_limits_are_explicit() {
     let mut identity = row("1").context.identity;
     assert!(identity.is_valid());
-    let original = identity.key().unwrap();
+    let original = identity.row_name().unwrap().into_text();
     let mut equivalent = identity.clone();
     equivalent.created_without_offset = "2020-01-01T10:00:00.003".into();
     equivalent.plan_generation = "01".into();
@@ -119,7 +119,7 @@ fn cache_grants_keep_native_identity_independent_of_current_values_and_observati
     equivalent.plan_handle = "0xaabb".into();
     assert_eq!(equivalent.key().unwrap(), upper);
     identity.plan_generation = "2".into();
-    assert_ne!(identity.key().unwrap(), original);
+    assert_ne!(identity.row_name().unwrap().into_text(), original);
     identity.statement_start_bytes = 3;
     assert!(!identity.is_valid(), "UTF-16 offsets are byte pairs");
     let mut budget = CollectionBudget::upper_limits();
@@ -392,7 +392,7 @@ fn statement_grant_points_require_the_same_dataset_and_native_source_as_their_sn
     let roster = culprit_portable_roster::builtin_roster();
     let engine = crate::test_support::engine(&roster, &read.description.target.engine());
     let grant = read.observations[0].clone();
-    let key = grant.context.identity.key().unwrap();
+    let key = grant.context.identity.row_name().unwrap().into_text();
     let point = |source: &str| {
         TelemetryRecord::Operational(crate::Observation::engine_sample(
             source,

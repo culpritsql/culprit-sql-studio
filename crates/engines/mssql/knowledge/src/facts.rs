@@ -95,7 +95,7 @@ use crate::{
     operations::transactions::CleanupSnapshot, query_store::compilation::capture::CompilationSnapshot,
     request_work::compiler::snapshot::CompilerAdmissionSnapshot, resources::space::read::StorageRead,
 };
-use culprit_mssql_portable::reports::page_holders::AskedRequests;
+use culprit_mssql_portable::reports::{page_holders::AskedRequests, statements::RowName};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use serde::{Deserialize, Serialize};
@@ -637,7 +637,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlAgentStep(point) => point.key(),
             Self::MssqlAgentHistory(point) => point.key(),
             Self::MssqlAgentContext(point) => point.key(),
-            Self::MssqlStatementGrants(grants) => grants.context.identity.key(),
+            Self::MssqlStatementGrants(grants) => grants.context.identity.row_name().map(RowName::into_text),
             Self::MssqlCacheEntryMemory(entry) => entry.key(),
             Self::MssqlIndexOperations(index) => index.identity.key(),
             Self::MssqlTable(table) => table.identity.key(),
@@ -650,7 +650,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::DatabaseProperties(point) => point.key(),
             Self::MssqlInstanceResources(point) => point.key(),
             Self::HyperscaleLogComponent(point) => point.key(),
-            Self::MssqlCachedRuntime(runtime) => runtime.context.identity.key(),
+            Self::MssqlCachedRuntime(runtime) => runtime.context.identity.row_name().map(RowName::into_text),
             Self::CompilerWaiter(waiter) => waiter.key(),
             Self::PageWait(obs) => obs.key(),
             Self::PageWaitWriters(obs) => obs.key(),

@@ -99,7 +99,7 @@ impl Fixture {
                     panic!()
                 };
                 sample.context.identity.plan_generation = (index + 1).to_string();
-                row.key = sample.context.identity.key().unwrap();
+                row.key = sample.context.identity.row_name().unwrap().into_text();
                 record
             })
             .collect::<Vec<_>>();

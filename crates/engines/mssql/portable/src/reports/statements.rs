@@ -8,12 +8,13 @@ use culprit_model::plan::PayloadUnavailable;
 use culprit_model::workload::StatementOrigin;
 use culprit_model::{
     Counter, Metric, NativeValue, OriginalDigest, Result,
+    error::{ExpectedValue, FoundValue, RefusedAnswer},
     error_detail::CollectionStop,
     time::{canonical_local_time, valid_local_time},
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -154,14 +155,45 @@ fn is_the_first(twin: &u32) -> bool {
     *twin == 0
 }
 
-/// Numbers the statements of one read, so that each of them has a key of its own.
+/// Names the row of a statement in one read. Another read can give the same name to another statement. So two names have
+/// no `==`, and [`CachedStatementIdentity::same_statement`] compares two reads.
+#[derive(Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct RowName(String);
+
+impl RowName {
+    /// For the key field of a record, and for nothing that compares two reads.
+    pub fn into_text(self) -> String {
+        self.0
+    }
+
+    /// Whether the record with this key is the one of this row.
+    pub fn is_key(&self, key: &str) -> bool {
+        self.0 == key
+    }
+
+    /// Refuses a read that has two rows of one name, because one of them would be taken for the other.
+    pub fn each_once<'a>(names: impl IntoIterator<Item = &'a Self>) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        if names.into_iter().all(|name| seen.insert(&name.0)) {
+            return Ok(());
+        }
+        let answer = RefusedAnswer::column(NAMED_BY, ExpectedValue::Id, FoundValue::OtherValue);
+        Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error().with_refused_answer(answer)))
+    }
+}
+
+/// Where a server says which plan a statement is in.
+const NAMED_BY: &str = "sys.dm_exec_query_stats.plan_handle";
+
+/// Numbers the statements of one read, so that each of them has a name of its own.
 #[derive(Default)]
 pub struct Twins(BTreeMap<String, u32>);
 
 impl Twins {
     pub fn number(&mut self, statement: &mut CachedStatementIdentity) -> Result<()> {
         statement.twin = 0;
-        let before = self.0.entry(statement.key()?).or_default();
+        let before = self.0.entry(statement.row_name()?.0).or_default();
         statement.twin = *before;
         *before += 1;
         Ok(())
@@ -203,18 +235,17 @@ impl CachedStatementIdentity {
         matches!((self.proof(), other.proof()), (Ok(left), Ok(right)) if left == right)
     }
 
-    /// The name of its row in one read, made of what every reader sees. Another read can give the same name to another
-    /// statement, so [`Self::same_statement`] compares them.
-    pub fn key(&self) -> Result<String> {
+    /// Names its row in one read, and is made of what every reader sees.
+    pub fn row_name(&self) -> Result<RowName> {
         culprit_model::Digest::id(&self.canonical()?)
-            .map(Into::into)
+            .map(|name| RowName(name.into()))
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     /// The name of its row in a read that has it first. The read that this identity comes from can have another before it
     /// that looks the same.
-    pub fn key_as_the_first(&self) -> Result<String> {
-        Self { twin: 0, ..self.clone() }.key()
+    pub fn row_name_as_the_first(&self) -> Result<RowName> {
+        Self { twin: 0, ..self.clone() }.row_name()
     }
 
     /// Two statements have the same one only if they are the same statement of the same plan.
@@ -281,8 +312,8 @@ impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BTreeMap, CachedStatementIdentity, Serialize, valid_statement_range};
-    use culprit_model::advice_sql::for_any_reader;
+    use super::{BTreeMap, CachedStatementIdentity, NAMED_BY, RowName, Serialize, Twins, valid_statement_range};
+    use culprit_model::{advice_sql::for_any_reader, error::RefusedAnswer};
     use serde_json::Value;
 
     /// Every value as a text, whatever it is in JSON.
@@ -316,6 +347,35 @@ mod tests {
         current.statement_start_bytes = 1;
         assert!(current.proof().is_err());
         assert!(!current.same_statement(&current));
+    }
+
+    /// The two plans differ in their handle only, which a name leaves out.
+    #[test]
+    fn a_read_has_each_name_once_and_says_where_two_rows_have_the_same_one() {
+        let first = CachedStatementIdentity {
+            twin: 0,
+            plan_handle: "0x0600bc".into(),
+            sql_handle: "0x0200ad".into(),
+            statement_start_bytes: 6,
+            statement_end_bytes: -1,
+            created_without_offset: "2026-11-14T12:00:00.003".into(),
+            plan_generation: "8".into(),
+        };
+        let mut read = [first.clone(), CachedStatementIdentity { plan_handle: "0x0600bd".into(), ..first }];
+        let names = |read: &[CachedStatementIdentity]| {
+            read.iter().map(|statement| statement.row_name().unwrap()).collect::<Vec<_>>()
+        };
+        let error = RowName::each_once(&names(&read)).unwrap_err();
+        assert!(matches!(error.refused_answer(), Some(RefusedAnswer::Column { column, .. }) if column == NAMED_BY));
+        let words = format!("{error:?}");
+        assert!(!words.contains("0600b") && !words.contains(&names(&read)[0].clone().into_text()), "{words}");
+
+        let mut twins = Twins::default();
+        read.iter_mut().for_each(|statement| twins.number(statement).unwrap());
+        RowName::each_once(&names(&read)).unwrap();
+        let second = names(&read).pop().unwrap().into_text();
+        assert!(!read[1].row_name_as_the_first().unwrap().is_key(&second));
+        assert!(read[1].row_name_as_the_first().unwrap().is_key(&names(&read)[0].clone().into_text()));
     }
 
     /// A reader compares each field of a row with the column of the same name.

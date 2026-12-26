@@ -11,6 +11,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::{valid_local_time, valid_reset},
 };
+use culprit_mssql_portable::reports::statements::RowName;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -54,10 +55,10 @@ impl StatementGrantRead {
             || !valid_cache_target(&context.target)
             || !matches!(context.partition, culprit_protocol::SourcePartition::InstanceLocal { .. })
             || !coverage.is_valid()
-            || !valid_entries(&observations, coverage.records, true)
         {
             return Err(crate::row::invalid_data());
         }
+        checked_entries(&observations, coverage.records, true)?;
         Ok(Self { capture, context, coverage, observations })
     }
 }
@@ -74,7 +75,7 @@ pub(crate) struct RetainedGrantRead<'a> {
 }
 
 impl<'a> RetainedGrantRead<'a> {
-    pub(crate) fn entries(&self, read_complete: bool) -> Option<Vec<GrantEntry<'a>>> {
+    pub(crate) fn entries(&self, read_complete: bool) -> Result<Vec<GrantEntry<'a>>> {
         checked_entries(self.observations, self.coverage.records, read_complete)
     }
 }
@@ -83,7 +84,7 @@ impl<'a> RetainedGrantRead<'a> {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub(crate) struct GrantEntry<'a> {
     pub row: &'a StatementGrantStatistics,
-    pub observation_key: String,
+    pub name: RowName,
 }
 
 impl<'a> GrantEntry<'a> {
@@ -91,7 +92,7 @@ impl<'a> GrantEntry<'a> {
         if !row.is_valid() {
             return None;
         }
-        Some(Self { row, observation_key: row.context.identity.key().ok()? })
+        Some(Self { row, name: row.context.identity.row_name().ok()? })
     }
 
     /// Two reads of one cache have the same proof for the same entry only. The key is its name, and another entry of another
@@ -102,7 +103,7 @@ impl<'a> GrantEntry<'a> {
     }
 
     pub(crate) fn entry_key(&self, scope_key: &str) -> Result<String> {
-        serde_json::to_vec(&(scope_key, self.row.context.database_id, &self.observation_key))
+        serde_json::to_vec(&(scope_key, self.row.context.database_id, self.name.clone().into_text()))
             .map(|bytes| digest(&bytes))
             .map_err(|_| culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()))
     }
@@ -110,23 +111,24 @@ impl<'a> GrantEntry<'a> {
 
 /// A partial archive may have fewer decoded entries than the immutable capture descriptor.
 pub fn valid_entries(rows: &[StatementGrantStatistics], records: u32, read_complete: bool) -> bool {
-    checked_entries(rows, records, read_complete).is_some()
+    checked_entries(rows, records, read_complete).is_ok()
 }
 
 fn checked_entries(
     rows: &[StatementGrantStatistics],
     records: u32,
     read_complete: bool,
-) -> Option<Vec<GrantEntry<'_>>> {
+) -> Result<Vec<GrantEntry<'_>>> {
     if rows.len() > culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
         || rows.len() > records as usize
         || (read_complete && records as usize != rows.len())
     {
-        return None;
+        return Err(crate::row::invalid_data());
     }
-    let entries = rows.iter().map(GrantEntry::checked).collect::<Option<Vec<_>>>()?;
-    let mut identities = std::collections::BTreeSet::new();
-    entries.iter().all(|entry| identities.insert(&entry.observation_key)).then_some(entries)
+    let entries = rows.iter().map(GrantEntry::checked).collect::<Option<Vec<_>>>();
+    let entries = entries.ok_or_else(crate::row::invalid_data)?;
+    RowName::each_once(entries.iter().map(|entry| &entry.name))?;
+    Ok(entries)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

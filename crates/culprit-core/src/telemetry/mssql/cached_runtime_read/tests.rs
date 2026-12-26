@@ -83,7 +83,7 @@ fn read() -> CachedRuntimeRead {
         description,
         observations: vec![crate::Observation::sample(
             "native-plan-cache",
-            runtime.context.identity.key().unwrap(),
+            runtime.context.identity.row_name().unwrap().into_text(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(runtime)),
             )),
@@ -140,7 +140,7 @@ fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_k
         panic!()
     };
     runtime.context.identity.plan_generation = "2".into();
-    next.key = runtime.context.identity.key().unwrap();
+    next.key = runtime.context.identity.row_name().unwrap().into_text();
     read.observations.push(next);
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut read.description.observation else {
         panic!()

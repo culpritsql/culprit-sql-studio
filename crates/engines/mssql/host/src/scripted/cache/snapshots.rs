@@ -79,7 +79,7 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
         };
         assert_eq!(runtime.measured(), measured);
         assert_eq!(runtime.counters.contains_key(&CachedRuntimeMetric::SpilledPages), measured);
-        assert_eq!(record.key, runtime.context.identity.key().unwrap());
+        assert_eq!(record.key, runtime.context.identity.row_name().unwrap().into_text());
         ExportedRecord::new_in(
             &initial,
             &CaptureIdentity { observation_id: "fixture".into(), revision: None },

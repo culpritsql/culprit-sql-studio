@@ -36,7 +36,10 @@ fn native_grants_preserve_ticks_exact_bigints_offsets_and_unknown_columns() {
     assert_eq!(native.reset, culprit_model::ResetMarker::Unknown);
     let mut recompiled = native.clone();
     recompiled.context.identity.plan_generation = "2".into();
-    assert_ne!(native.context.identity.key().unwrap(), recompiled.context.identity.key().unwrap());
+    assert_ne!(
+        native.context.identity.row_name().unwrap().into_text(),
+        recompiled.context.identity.row_name().unwrap().into_text()
+    );
     for values in [
         vec![("total_grant_kb", Val::Int(-1))],
         vec![("execution_count", Val::Float(2.0))],

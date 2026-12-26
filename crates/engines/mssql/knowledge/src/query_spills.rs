@@ -26,6 +26,7 @@ use culprit_model::{
     t,
     workload::QueryStat,
 };
+use culprit_mssql_portable::reports::statements::RowName;
 use culprit_protocol::{
     captured_snapshot::history::{HistorySource, definitions::QueryDefinitionEvidence},
     query_definitions::{DefinitionSource, QueryDefinition},
@@ -99,7 +100,11 @@ pub(crate) fn statement_of(entry: &CachedStatementRuntime) -> Option<String> {
     if context.origin.excludes_application_work() {
         return None;
     }
-    context.query_hash.as_deref().map(statement_name).or_else(|| context.identity.key().ok())
+    context
+        .query_hash
+        .as_deref()
+        .map(statement_name)
+        .or_else(|| context.identity.row_name().ok().map(RowName::into_text))
 }
 
 /// A version that doesn't count spills can't say that there were none.

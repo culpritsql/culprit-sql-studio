@@ -74,7 +74,7 @@ impl RelationalInputSelection {
         retained: &MssqlRetainedPlanDefinition,
     ) -> Result<Self> {
         let key = retained_plan_key(receipt).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        if !retained.context.matches_locator(current) || key != retained.context.identity.key()? {
+        if !retained.context.matches_locator(current) || !retained.context.identity.row_name()?.is_key(key) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         if !retained.context.identity.same_statement(&current.identity)
@@ -174,7 +174,7 @@ impl RelationalInputAnswer {
                 RelationalInputSelection::Observed { observation, input_proof, retained_plan_available } => {
                     // The receipt is that of the first row of another read.
                     retained_plan_key(observation).is_some_and(|key| {
-                        self.current_cache.identity.key_as_the_first().is_ok_and(|expected| key == expected)
+                        self.current_cache.identity.row_name_as_the_first().is_ok_and(|first| first.is_key(key))
                     }) && observation.belongs_to(&self.result)
                         && input_proof.as_ref().is_none_or(|proof| proof.is_valid() && *retained_plan_available)
                         && matches!(

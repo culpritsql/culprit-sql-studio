@@ -110,7 +110,10 @@ fn cache_definitions_retain_native_identity_and_literal_changes_without_exportin
         &[("statement_bytes", Val::Int(sql.len() as i64 * 2)), ("statement_text", Val::Text(sql.into()))],
     );
     let second = decode(&changed, &limits, None).unwrap();
-    assert_eq!(first.context.identity.key().unwrap(), second.context.identity.key().unwrap());
+    assert_eq!(
+        first.context.identity.row_name().unwrap().into_text(),
+        second.context.identity.row_name().unwrap().into_text()
+    );
     assert_ne!(first.statement.native_sha256, second.statement.native_sha256);
 }
 #[test]

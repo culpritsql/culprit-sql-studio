@@ -56,7 +56,7 @@ impl Evidence {
         };
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             "native-cache",
-            point.context.identity.key().unwrap(),
+            point.context.identity.row_name().unwrap().into_text(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(point)),
             )),

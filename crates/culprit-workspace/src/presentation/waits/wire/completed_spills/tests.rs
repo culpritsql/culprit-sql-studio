@@ -89,7 +89,7 @@ fn data(count: usize) -> Box<Report> {
             };
             culprit_core::Observation::sample(
                 SOURCE,
-                point.context.identity.key().unwrap(),
+                point.context.identity.row_name().unwrap().into_text(),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                     culprit_core::facts::MssqlFact::MssqlCachedRuntime(Box::new(point)),
                 )),

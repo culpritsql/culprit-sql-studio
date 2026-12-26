@@ -183,7 +183,7 @@ async fn verified_definitions(
     for row in rows.iter().filter(|row| select(row)) {
         let fact = cached_definitions::original(row, &limits, None, reader.engine()).unwrap().definition;
         assert!(
-            seen.insert(fact.context.identity.key().unwrap()),
+            seen.insert(fact.context.identity.row_name().unwrap().into_text()),
             "duplicate native cache point is not another variant"
         );
         assert!(bindings.admit(&fact.context).unwrap());

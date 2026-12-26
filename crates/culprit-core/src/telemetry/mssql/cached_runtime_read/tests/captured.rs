@@ -165,7 +165,7 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
         panic!()
     };
     runtime.context.identity.plan_generation = "2".into();
-    next.key = runtime.context.identity.key().unwrap();
+    next.key = runtime.context.identity.row_name().unwrap().into_text();
     changed.observations.push(next);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
         &mut changed.description.observation

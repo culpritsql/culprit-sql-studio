@@ -361,7 +361,7 @@ fn two_distinct_runtime_rows() -> Evidence {
         panic!()
     };
     runtime.context.identity.plan_generation = "3".into();
-    *key = runtime.context.identity.key().unwrap();
+    *key = runtime.context.identity.row_name().unwrap().into_text();
     input.records.push(next);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut input.source.observation
     else {

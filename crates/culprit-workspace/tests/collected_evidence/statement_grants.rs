@@ -46,7 +46,7 @@ fn native_rows_are_referenced_once(
     for entry in &analysis.report.entries {
         assert_eq!(entry.snapshot_key, original.key().unwrap());
         assert!(original.observations.iter().any(|row| row.context.identity == entry.identity
-            && row.context.identity.key().unwrap() == entry.observation_key));
+            && row.context.identity.row_name().unwrap().into_text() == entry.observation_key));
     }
     assert_eq!(analysis.context.source, original.description);
     assert_eq!(analysis.context.capture, original.capture);

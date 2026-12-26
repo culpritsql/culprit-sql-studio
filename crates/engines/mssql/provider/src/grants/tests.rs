@@ -36,8 +36,8 @@ async fn exact_cache_entries_remain_separate_with_their_native_owner_and_origina
     assert!(read.context.partition.is_qualified());
     assert_eq!(read.observations.len(), 2, "one hash is not one native cache incarnation");
     assert_ne!(
-        read.observations[0].context.identity.key().unwrap(),
-        read.observations[1].context.identity.key().unwrap()
+        read.observations[0].context.identity.row_name().unwrap().into_text(),
+        read.observations[1].context.identity.row_name().unwrap().into_text()
     );
     assert_eq!(read.observations[0].total_grant_kibibytes, Some(Counter::new(20)));
     assert_eq!(read.observations[1].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
