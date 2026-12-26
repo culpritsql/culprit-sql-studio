@@ -15,6 +15,7 @@ pub mod origin;
 pub mod page_waits;
 pub mod process_cpu;
 pub mod request_memory;
+pub mod statement;
 pub mod task_space;
 pub mod type_schema;
 pub mod workers;

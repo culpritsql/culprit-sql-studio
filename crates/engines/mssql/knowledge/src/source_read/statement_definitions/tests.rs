@@ -2,24 +2,15 @@ use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::plan_cache::{definitions::MssqlStatementPlan, reads::statement_plans::fixture};
 use crate::source_read::named_statement::{MemoryRequests, StatementShare, fixture::asked_after_answer};
-use crate::test_support::{page_waits::reference, request_memory::context, task_space::keeping, workers::request};
+use crate::test_support::{
+    page_waits::reference, request_memory::context, statement::locator as statement, task_space::keeping,
+    workers::request,
+};
 use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 type Prerequisite = MssqlPrerequisite<MssqlActivityPoint>;
 type Rows = Vec<(DiagnosticEvidenceRef, MssqlStatementPlan)>;
-
-/// The statement that begins at this byte of the batch.
-fn statement(start: u32) -> CachedStatementLocator {
-    let handle = |byte: u8| crate::row::hex(&[byte; 32]).into();
-    CachedStatementLocator {
-        database_id: 7,
-        plan_handle: handle(1),
-        sql_handle: handle(2),
-        statement_start_bytes: start,
-        statement_end_bytes: -1,
-    }
-}
 
 /// `kibibytes` that session 56 had reserved, and what session 60 with the same statement waited for.
 pub(super) fn named(start: u32, held: u64, waited: u64) -> NamedStatement {
@@ -179,14 +170,15 @@ fn a_question_about_a_statement_says_who_had_what() {
     assert!(!askable(&[named(0, 1024, 0), named(0, 0, 1024)]), "one statement twice");
 }
 
-/// The answer before it names the statements of a request, and only a poll sees a request.
+/// An incident about query memory begins with the poll that saw the request wait. Its answer names the statements.
 #[test]
-fn a_question_follows_the_poll_that_saw_the_request() {
+fn a_question_about_query_memory_belongs_to_the_poll_and_not_to_counters_or_the_answer_that_names_the_statements() {
     let question = asked(&[0]);
     let target = context().target;
     let poll = receipts(SourceState::Empty).basis;
     let counters = reference(NativeRecordIdentity::Operational { source: "any".into(), key: "any".into() }, 0);
     assert!(question.accepts_basis(&poll, &target) && !question.accepts_basis(&counters, &target));
+    assert!(!question.accepts_basis(question.observation().unwrap(), &target));
     assert!(!question.accepts_basis(&rows(&[plan(0, 0)])[0].0, &target));
     assert!(question.is_valid_for(MssqlQuestion::StatementDefinitions));
     assert!(!question.is_valid_for(MssqlQuestion::RelationalInputContext));

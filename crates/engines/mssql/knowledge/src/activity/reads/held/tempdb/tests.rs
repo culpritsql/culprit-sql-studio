@@ -4,6 +4,7 @@ use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
+use crate::source_read::named_statement::NamedStatement;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::plan::DefinitionPayload;
@@ -40,6 +41,18 @@ async fn parallel_tasks_share_one_guarded_request_read_without_summing_allocatio
     }
     assert!(sql.contains("su.session_id<>@@SPID"));
     assert!(reader.session().calls.iter().all(|call| call.sql.contains("LOOP JOIN")));
+}
+
+/// The plan is asked for by what the server says in these rows. If they are read in another form than the plan cache takes,
+/// no plan is ever asked for, and nothing says so.
+#[tokio::test]
+async fn a_task_of_the_server_names_the_statement_and_the_plan_that_the_plan_cache_is_asked_for() {
+    let keeps = [("user_allocated_pages", Val::Int(8)), ("internal_allocated_pages", Val::Int(9_007_199_254_741_001))];
+    let captured = reader(replies(vec![replace(&task(0), &keeps)])).capture_task_space().await.unwrap();
+    let named = NamedStatement::of_task(&captured.snapshot.observations[0]).expect("the server named both");
+    let asked_for = [&named.locator.plan_handle, &named.locator.sql_handle].map(|handle| handle.is_literal());
+    assert_eq!(asked_for, [true, true]);
+    assert!(NamedStatement::are_askable(&[named]));
 }
 
 #[tokio::test]

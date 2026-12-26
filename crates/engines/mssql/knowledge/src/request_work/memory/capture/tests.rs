@@ -3,12 +3,14 @@ use super::*;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::memory::fixture::{context, reader_with_identity};
 use crate::activity::reads::held::{IdentityDetail, rows};
-use crate::request_work::memory::{GrantStatementRelationship, queue::is_concluded};
+use crate::plan_cache::runtime::CachedStatementLocator;
+use crate::request_work::memory::{GrantStatementRelationship, queue::is_concluded, statements};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::{
     ReadError,
     scripted::{Pinned, refusal},
 };
+use crate::source_read::named_statement::NamedStatement;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{Counter, ErrorCode, coverage::CostliestPart, plan::DefinitionPayload};
 use culprit_protocol::activity::{ActivityWaitClass, AnswerPart, ChainMember};
@@ -80,6 +82,22 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     assert!(!selectors.contains(&"EF".repeat(64)));
     assert!(reader.verify_memory_context(&capture.owner).await.unwrap().has_qualified_local_owner());
     assert_eq!(reader.query_count(), 6, "same query count as the original snapshot reader");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// The plan is asked for by what the server says in this row. If the row is read in another form than the plan cache takes,
+/// no plan is ever asked for, and nothing says so.
+#[tokio::test]
+async fn a_row_of_the_server_names_the_statement_and_the_plan_that_the_plan_cache_is_asked_for() {
+    let mut reader = reader_with_identity(replies(vec![native_row()], true), IdentityDetail::AzureDatabase);
+    let (capture, ..) = reader.capture_grant_participants(&native_lookup()).await.unwrap();
+    let named = statements::named(&capture.observations[0], capture.observations.iter());
+    assert!(NamedStatement::are_askable(&named));
+    let CachedStatementLocator { database_id, plan_handle, sql_handle, statement_start_bytes, statement_end_bytes } =
+        &named[0].locator;
+    assert_eq!((named.len(), *database_id, *statement_start_bytes, *statement_end_bytes), (1, 7, 0, -1));
+    let asked_for = [plan_handle, sql_handle].map(|handle| handle.for_the_server().unwrap());
+    assert_eq!(asked_for, ["cd", "ab"].map(|byte| format!("0x{}", byte.repeat(64))));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 

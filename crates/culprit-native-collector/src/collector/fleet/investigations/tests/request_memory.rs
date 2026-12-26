@@ -5,6 +5,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql::test_support::statement;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -58,7 +59,7 @@ pub(super) fn focused_frame(selected: &SnapshotSelectionFocus) -> Frame {
     grant.native_null_columns.retain(|name| name != "wait_time_ms");
     grant.native_null_columns.extend(["grant_time".into(), "granted_memory_kb".into()]);
     grant.request = Some(focus.original.clone());
-    grant.native_properties.insert("plan_handle".into(), format!("0x{}", "01".repeat(32)).into());
+    grant.native_properties.insert("plan_handle".into(), statement::plan("01").into());
     grant.statement_relationship = if focus.original.statement.is_available() {
         GrantStatementRelationship::ObservedCurrentStatement
     } else {

@@ -8,9 +8,8 @@ use culprit_core::{Observation, ObservationBody};
 use culprit_mssql::{
     diagnostic_report::MssqlDiagnosticReport,
     plan_cache::{definitions::MssqlStatementPlan, reads::statement_plans::fixture},
-    request_work::mssql_request_statement_identity,
     source_read::{named_statement::NamedStatement, statement_definitions::STATEMENT_DEFINITIONS_SOURCE},
-    test_support::task_space,
+    test_support::{statement, task_space},
 };
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
@@ -59,7 +58,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
 async fn fixture() -> Harness {
     let mut fixture = super::super::request_memory::fixture().await;
     let TelemetryRecord::Activity(row) = &mut fixture.backend.activity.records[0] else { panic!() };
-    row.statement_identity = mssql_request_statement_identity(&"02".repeat(32), 0, -1, 7);
+    row.statement_identity = Some(statement::identity(0));
     let context = fixture.backend.activity.source.activity_read_context().unwrap();
     let plans = recipe(&fixture, &context);
     fixture.backend.additional_recipes.push(plans);

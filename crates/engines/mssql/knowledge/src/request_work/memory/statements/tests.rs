@@ -1,8 +1,10 @@
 use super::*;
 use crate::activity::MssqlActivityPoint;
-use crate::request_work::{memory::ExecutionGrantState, mssql_request_statement_identity};
-use crate::row::hex;
-use crate::test_support::request_memory::{associated, observation};
+use crate::request_work::memory::ExecutionGrantState;
+use crate::test_support::{
+    request_memory::{associated, observation},
+    statement,
+};
 
 type Grant = ExecutionGrantObservation<MssqlActivityPoint>;
 
@@ -11,8 +13,8 @@ fn grant(session: &str, state: ExecutionGrantState, start: u32, kibibytes: u64) 
     let mut grant = observation::<MssqlActivityPoint>(session, state);
     associated(&mut grant);
     let request = grant.request.as_mut().unwrap();
-    request.statement_identity = mssql_request_statement_identity(&"02".repeat(32), start, -1, 7);
-    grant.native_properties.insert("plan_handle".into(), hex(&[1; 32]).into());
+    request.statement_identity = Some(statement::identity(start));
+    grant.native_properties.insert("plan_handle".into(), statement::plan("01").into());
     let amount = Some(Counter::new(kibibytes));
     (grant.granted_kibibytes, grant.requested_kibibytes) = match state {
         ExecutionGrantState::Granted => (amount, amount),

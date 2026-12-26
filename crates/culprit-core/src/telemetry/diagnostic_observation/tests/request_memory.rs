@@ -21,10 +21,8 @@ use culprit_model::coverage::{CostliestPart, SourcePart};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::activity::session_context::MssqlRequestExecution;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
-use culprit_mssql::request_work::{
-    memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation},
-    mssql_request_statement_identity,
-};
+use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
+use culprit_mssql::test_support::statement;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
@@ -208,15 +206,14 @@ pub(super) fn answered() -> DiagnosticEpisode {
 /// only as long as they say the same.
 #[test]
 fn the_question_about_plans_starts_from_the_answer_that_names_their_statements() {
-    let handle = |byte: &str| format!("0x{}", byte.repeat(32));
     let mut waiting = memory_actor();
-    waiting.statement_identity = mssql_request_statement_identity(&"02".repeat(32), 0, -1, 7);
+    waiting.statement_identity = Some(statement::identity(0));
     let poll = memory_frame(1, vec![waiting], true);
     let observed = observe(&poll, None);
     let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
     let with_plan = |byte| {
         let mut grant = rows[0].1.clone();
-        grant.native_properties.insert("plan_handle".into(), handle(byte).into());
+        grant.native_properties.insert("plan_handle".into(), statement::plan(byte).into());
         grant
     };
     let rows = references(&source, &input, vec![with_plan("01")]);
