@@ -1,8 +1,13 @@
 //! Core adapter binding `SnapshotDraft` and native proofs to `culprit_checks::refine`.
 
 use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
-use culprit_check_kit::evidence::{self, complete_workload};
-use culprit_checks::refine::{PortableFacts, RefinableFinding, RefineContext, RefineHost, RefineSnapshot, RefineTable};
+use culprit_check_kit::{
+    evidence::{self, complete_workload},
+    maintenance::RetentionSlotProof,
+};
+use culprit_checks::refine::{
+    PortableFacts, RefinableFinding, RefineContext, RefineHost, RefineSnapshot, RefineTable, RefinementInputs,
+};
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
 
@@ -110,6 +115,10 @@ pub(super) fn with_context<R>(
     )
 }
 
+fn lone_slots(snapshot: &Snapshot, engine: &culprit_model::EngineId) -> Vec<RetentionSlotProof> {
+    crate::engines::cleanup::CleanupEngine::of(engine).map(|own| (own.lone_slots)(snapshot)).unwrap_or_default()
+}
+
 fn with_profile<R>(
     snapshot: &Snapshot,
     profile: &'static culprit_model::Profile,
@@ -120,7 +129,12 @@ fn with_profile<R>(
     f: impl FnOnce(&SnapshotRefinement<'_>) -> R,
 ) -> R {
     let owner = engine.map_or_else(|| profile.id.clone(), |access| access.resolved().id());
-    let inputs = crate::engines::native_spec_for_id(&owner).evidence().refinement_inputs(snapshot);
+    let inputs = RefinementInputs {
+        retention_slots: lone_slots(snapshot, &owner),
+        matched_tuning_population: crate::engines::native_spec_for_id(&owner)
+            .evidence()
+            .advice_covers_workload(snapshot),
+    };
     let own = crate::own_policies(&owner);
     let cx = RefineContext::new(
         core_snapshot(snapshot, snapshot.sizes_before.as_ref()),

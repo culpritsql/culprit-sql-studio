@@ -89,6 +89,11 @@ where
         Vec::new()
     }
 
+    /// SQL Server has no replication slots.
+    fn lone_slots(_: &Scan) -> Vec<maintenance::RetentionSlotProof> {
+        Vec::new()
+    }
+
     /// The read of cleanup itself has to say which instance answered. A read of all operational rows can hold others,
     /// too, and says so row by row.
     fn check_saved<'a>(source: &Scan::Source, rows: impl Iterator<Item = &'a RowOf<Scan>>) -> Result<()>

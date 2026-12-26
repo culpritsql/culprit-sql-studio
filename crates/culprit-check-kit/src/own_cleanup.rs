@@ -3,7 +3,7 @@
 //! The shared report checks the rows and how each read ended. The engine decides which of its facts belong there, what
 //! they say together, and where a scan or a saved capture has them.
 
-use crate::maintenance::{RetainedCleanup, RetentionDetails};
+use crate::maintenance::{RetainedCleanup, RetentionDetails, RetentionSlotProof};
 use culprit_model::{
     Error, Result, SourceOutcome,
     cleanup_report::{CleanupExplanation, CleanupReference},
@@ -103,6 +103,9 @@ pub trait ReadsCleanup<Scan: HostScan>: OwnCleanup + Clone {
     /// Who holds cleanup back, for the check that names them. Empty if this engine gives that check nothing beside the
     /// oldest transaction, which every scan measures.
     fn holders(scan: &Scan) -> Vec<RetainedCleanup>;
+
+    /// The replication slots that alone hold cleanup back, each proven by a complete read. Empty if the engine has none.
+    fn lone_slots(scan: &Scan) -> Vec<RetentionSlotProof>;
 
     /// Refuse a saved capture that can't answer alone, because of where it ran or of what its rows are.
     fn check_saved<'a>(source: &Scan::Source, rows: impl Iterator<Item = &'a RowOf<Scan>>) -> Result<()>

@@ -7,11 +7,11 @@ use crate::{
         rows::FactIn,
         scan::{OwnScan, retention},
     },
-    retention::{cleanup::cleanup_row, diagnosis_holders},
+    retention::{RetentionSnapshot, cleanup::cleanup_row, diagnosis_holders},
     synthesis::cleanup::verify_retained_holders,
 };
 use culprit_check_kit::{
-    maintenance::RetainedCleanup,
+    maintenance::{RetainedCleanup, RetentionSlotProof},
     own_cleanup::{
         CleanupFinding, CleanupParts, CleanupRow, CleanupSample, FoundCleanup, OwnCleanup, ReadsCleanup,
         ScannedCleanup, invalid_cleanup,
@@ -78,6 +78,10 @@ where
 
     fn holders(scan: &Scan) -> Vec<RetainedCleanup> {
         retention(scan).map(diagnosis_holders).unwrap_or_default()
+    }
+
+    fn lone_slots(scan: &Scan) -> Vec<RetentionSlotProof> {
+        retention(scan).map(RetentionSnapshot::unique_slot_proofs).unwrap_or_default()
     }
 
     /// Only the read of cleanup itself. It ran in one database and names every place where it looked.

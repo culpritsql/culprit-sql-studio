@@ -3,7 +3,10 @@
 //! The generated list names them. Any other engine has nothing to add to the oldest transaction, and no such report.
 
 use crate::{Observation, SnapshotDraft, facts::EngineFact, telemetry::CollectionDescription};
-use culprit_check_kit::{maintenance::RetainedCleanup, own_cleanup::ReadsCleanup};
+use culprit_check_kit::{
+    maintenance::{RetainedCleanup, RetentionSlotProof},
+    own_cleanup::ReadsCleanup,
+};
 use culprit_checks::views::cleanup::{explain_scan, finish_scan};
 use culprit_model::{EngineId, Result, cleanup_report::CleanupReport};
 use std::{collections::BTreeSet, sync::LazyLock};
@@ -12,6 +15,8 @@ pub(crate) struct CleanupEngine {
     engine: EngineId,
     /// Who holds cleanup back, for the check that names them.
     pub(crate) holders: fn(&SnapshotDraft) -> Vec<RetainedCleanup>,
+    /// The replication slots that alone hold it back, for the rule that joins their findings.
+    pub(crate) lone_slots: fn(&SnapshotDraft) -> Vec<RetentionSlotProof>,
     explain: fn(&SnapshotDraft) -> Option<(Result<CleanupReport>, BTreeSet<String>)>,
     /// Refuse a saved capture that can't answer alone.
     pub(crate) check_saved: fn(&CollectionDescription, &[&Observation]) -> Result<()>,
@@ -34,6 +39,7 @@ where
     CleanupEngine {
         engine,
         holders: Own::holders,
+        lone_slots: Own::lone_slots,
         explain: |snapshot| Own::scanned(snapshot, &snapshot.server.database, &snapshot.sources).map(explain_scan),
         check_saved: |source, rows| Own::check_saved(source, rows.iter().copied()),
         reports: Own::reports,

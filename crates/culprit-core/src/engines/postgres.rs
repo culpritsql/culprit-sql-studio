@@ -74,13 +74,6 @@ impl super::NativeCheckEvidence for Postgres {
     ) -> Option<culprit_model::LocalizedText> {
         culprit_postgres_knowledge::settings::settings_problem(&snapshot.postgres_configuration()?, &snapshot.sources)
     }
-
-    fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        let retention_slots = crate::facts::postgres::scan::retention(snapshot)
-            .map(culprit_postgres_knowledge::retention::RetentionSnapshot::unique_slot_proofs)
-            .unwrap_or_default();
-        culprit_checks::refine::RefinementInputs { retention_slots, ..Default::default() }
-    }
 }
 
 impl super::NativeRetainedSettings for Postgres {

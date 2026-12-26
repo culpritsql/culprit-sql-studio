@@ -45,11 +45,8 @@ impl NativeCheckEvidence for Mssql {
         Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
     }
 
-    fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        culprit_checks::refine::RefinementInputs {
-            matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
-            ..Default::default()
-        }
+    fn advice_covers_workload(&self, snapshot: &crate::SnapshotDraft) -> bool {
+        crate::analysis::tuning::plan_workload(snapshot).is_some()
     }
 }
 

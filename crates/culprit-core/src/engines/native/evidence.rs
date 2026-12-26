@@ -5,6 +5,12 @@ use culprit_check_kit::evidence::requirements::{EvidenceContribution, EvidencePo
 use culprit_model::{Engine, LocalizedText};
 
 pub trait NativeCheckEvidence: Send + Sync {
+    /// Whether the engine's tuning advice and the measured workload are about the same work. Only then may a finding of
+    /// the one explain a finding of the other.
+    fn advice_covers_workload(&self, _snapshot: &crate::SnapshotDraft) -> bool {
+        false
+    }
+
     /// Settings and tuning evidence that this owner can contribute to Kit.
     fn check_contributions(
         &self,
@@ -12,11 +18,6 @@ pub trait NativeCheckEvidence: Send + Sync {
         _origin: culprit_model::SectionProvenance,
     ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
         Ok(None)
-    }
-
-    /// Typed cross-boundary refinement proofs derived from this owner's native snapshot sections.
-    fn refinement_inputs(&self, _snapshot: &SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        Default::default()
     }
 
     /// Why the index catalog of the judged tables is incomplete.
