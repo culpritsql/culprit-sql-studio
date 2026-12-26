@@ -222,6 +222,14 @@ pub enum YugabyteFact<Read> {
 }
 
 impl<Read> YugabyteFact<Read> {
+    pub fn termination_history(&self) -> Option<&TerminationHistory> {
+        if let Self::TerminationHistory(history) = self { Some(history) } else { None }
+    }
+
+    pub fn node_resources(&self) -> Option<&NodeResources> {
+        if let Self::NodeResources(resources) = self { Some(resources) } else { None }
+    }
+
     /// What this row adds to the trouble that it shows.
     pub fn incident_extent(&self) -> Extent {
         if matches!(self, Self::Termination(_)) { Extent::times(1) } else { Extent::default() }

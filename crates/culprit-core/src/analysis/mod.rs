@@ -68,7 +68,6 @@ pub use plan_advice::{
     query_plan_insights_with_policies,
 };
 pub use portable::analyze_portable_snapshot;
-pub(crate) use portable::scan_origin;
 pub(crate) use refine::query_is_history;
 pub use registry::RegisteredCheck;
 pub use summary::summarize_in;

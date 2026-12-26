@@ -57,13 +57,11 @@ pub(crate) mod signals;
 pub mod tuning;
 #[cfg(test)]
 mod unknown_values;
-pub(crate) mod yugabyte;
 
 use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
 use culprit_mssql::MssqlCheck as Mssql;
 use culprit_mysql_knowledge::MysqlCheck as Mysql;
 use culprit_postgres_knowledge::PostgresCheck as Postgres;
-use culprit_yugabyte_knowledge::YugabyteCheck as Yugabyte;
 
 pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
@@ -139,7 +137,6 @@ macro_rules! check_table {
                 Mssql(Mssql),
                 Mysql(Mysql),
                 Postgres(Postgres),
-                Yugabyte(Yugabyte),
             }
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
@@ -174,8 +171,6 @@ check_table! {
     QUERIES {
         Shared::RepeatedRequest => queries::repeated_request::RepeatedRequestCheck,
         Shared::HeavyQuery => queries::HeavyQueryCheck,
-        Yugabyte::InternalRetries => yugabyte::internal_retries::InternalRetriesCheck,
-        Yugabyte::TerminatedQueries => yugabyte::terminated_queries::TerminatedQueriesCheck,
         Shared::ChattyQuery => queries::ChattyQueryCheck,
         Shared::PlanWarnings => queries::PlanWarningsCheck,
         Shared::PlanInsights => queries::PlanInsightsCheck,

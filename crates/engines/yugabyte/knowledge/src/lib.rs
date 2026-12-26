@@ -19,6 +19,7 @@ pub mod hints;
 pub mod maintenance_progress;
 mod own_answers;
 pub mod own_catalog;
+pub mod own_checks;
 mod own_commits;
 mod own_incidents;
 pub mod own_policies;

@@ -91,43 +91,14 @@ impl super::NativeCheckEvidence for Yugabyte {
     }
 
     fn query_has_internal_retries(&self, source: &crate::SnapshotDraft, query_id: &str) -> bool {
-        source
-            .workload
-            .as_ref()
-            .and_then(|workload| workload.query(query_id))
-            .and_then(qualified_query_retries)
-            .is_some_and(|(_, _, counts)| counts.total.is_some())
+        let recorded = || {
+            let query = source.workload.as_ref()?.query(query_id)?;
+            let (_, counts) =
+                query.costs.as_ref()?.docdb()?.query_retries(&query.id, query.native_identity.as_ref()?)?;
+            counts.total
+        };
+        recorded().is_some()
     }
-}
-
-fn qualified_query_retries(
-    query: &crate::QueryStat,
-) -> Option<(
-    &culprit_model::identity::NativeQueryIdentity,
-    culprit_model::identity::SharedResourceIdentity,
-    culprit_yugabyte_knowledge::retries::StatementRetryCounts,
-)> {
-    let identity = query.native_identity.as_ref()?;
-    let costs = query.costs.as_ref()?.docdb()?;
-    let (member, counts) = costs.query_retries(&query.id, identity)?;
-    Some((identity, member, counts))
-}
-
-pub(crate) fn retry_diagnosis(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis {
-    use culprit_yugabyte_knowledge::retry_check::{InternalRetriesDiagnosis, RetryReading};
-
-    let rows = scan
-        .application_queries()
-        .filter_map(|(query_position, _)| {
-            let (identity, member, counts) = qualified_query_retries(&source.wire().queries()[query_position])?;
-            Some(RetryReading { query_position, identity: identity.clone(), member, counts })
-        })
-        .collect();
-    let origin = crate::analysis::scan_origin(source, scan.base());
-    InternalRetriesDiagnosis::bind(culprit_check_kit::Contributed::new(origin, rows))
 }
 
 #[cfg(test)]

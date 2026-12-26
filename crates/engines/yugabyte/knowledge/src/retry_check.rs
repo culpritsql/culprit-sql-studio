@@ -3,6 +3,8 @@ use crate::YugabyteCheck;
 use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement};
 use std::sync::LazyLock;
 
+use crate::statement_metrics::DocdbStatementMetrics;
+
 use crate::retries::{
     StatementRetryCounts, exact_calls, frequent, retry_recommendation, retry_summary, retry_title, retry_verdict,
 };
@@ -14,7 +16,8 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{
-    Counter, EngineRefusal, Fix, NativeQueryIdentity, Result, SharedResourceIdentity, i18n::Message, t,
+    Counter, EngineRefusal, Fix, NativeQueryIdentity, Result, SectionProvenance, SharedResourceIdentity, i18n::Message,
+    t,
 };
 
 static APPLICABLE_ENGINES: &[culprit_model::EngineId] = &[culprit_yugabyte_portable::ID];
@@ -51,6 +54,20 @@ pub struct InternalRetriesDiagnosis {
 impl InternalRetriesDiagnosis {
     pub fn bind(evidence: Contributed<Vec<RetryReading>>) -> Self {
         Self { evidence }
+    }
+
+    /// The retries of every application statement whose identity names the node that counted them.
+    pub fn of_scan<'s>(
+        origin: SectionProvenance,
+        scan: &Scan<'s>,
+        measured: impl Fn(usize) -> Option<&'s DocdbStatementMetrics>,
+    ) -> Self {
+        let rows = scan.application_queries().filter_map(|(query_position, query)| {
+            let identity = query.native_identity.as_ref()?;
+            let (member, counts) = measured(query_position)?.query_retries(&query.id, identity)?;
+            Some(RetryReading { query_position, identity: identity.clone(), member, counts })
+        });
+        Self::bind(Contributed::new(origin, rows.collect()))
     }
 }
 

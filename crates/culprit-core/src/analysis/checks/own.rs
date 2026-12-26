@@ -179,3 +179,5 @@ mod clickhouse_tests;
 mod sqlite_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod yugabyte_tests;

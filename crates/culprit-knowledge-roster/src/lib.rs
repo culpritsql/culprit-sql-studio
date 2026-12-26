@@ -588,6 +588,7 @@ macro_rules! engine_places {
         $vis struct $prepared<'s> {
             mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
             postgres: $crate::postgres::own_checks::PostgresPrepared<'s>,
+            yugabyte: $crate::yugabyte::own_checks::YugabytePrepared<'s>,
             sqlite: $crate::sqlite::own_checks::SqlitePrepared<'s>,
             clickhouse: $crate::clickhouse::own_checks::ClickhousePrepared<'s>,
         }
@@ -609,6 +610,13 @@ macro_rules! engine_places {
                         recorded: |_| None,
                         measured: |_| None,
                         prepared: |prepared| &prepared.postgres,
+                    }),
+                    Box::new(Place {
+                        engine: $crate::yugabyte::ID,
+                        fact: |fact: &$facts| match fact { $facts::Yugabyte(own) => Some(own), _ => None },
+                        recorded: |_| None,
+                        measured: |fact: &$measured| match fact { $measured::Yugabyte(own) => Some(own), _ => None },
+                        prepared: |prepared| &prepared.yugabyte,
                     }),
                     Box::new(Place {
                         engine: $crate::sqlite::ID,
