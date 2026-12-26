@@ -83,19 +83,7 @@ impl ProviderIncident {
     }
 
     pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
-        match self {
-            Self::Mysql(MysqlDiagnosticIncident::ReplicationMemberChange { interval }) => {
-                Some(CounterIncidentInterval::ReplicationMember(interval))
-            }
-            Self::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval }) => {
-                Some(CounterIncidentInterval::Postgres(interval))
-            }
-            Self::Mysql(MysqlDiagnosticIncident::MysqlDigestRegression { regression }) => {
-                Some(CounterIncidentInterval::MysqlDigest(regression))
-            }
-            Self::Mysql(incident) => incident.operational_change().map(CounterIncidentInterval::MysqlOperational),
-            _ => None,
-        }
+        CounterIncidentInterval::of(self)
     }
 
     /// Bind one concrete verdict once. Neither report consumers nor lifecycle rules dispatch by engine.

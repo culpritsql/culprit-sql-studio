@@ -169,7 +169,7 @@ pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow};
 pub use blocking::ActivityBlockingFocusResult;
 pub use catalog::{ObjectDefinitionFact, ObjectDefinitionRecord};
 pub use counter_history::{
-    CounterIncidentFrame, CounterIncidentInterval, PostgresErrorFrame, counter_history_barrier, counter_history_depth,
+    CounterIncidentFrame, CounterIncidentInterval, counter_history_barrier, counter_history_depth,
     counter_history_predecessors, counter_history_series_key, counter_history_source,
 };
 pub use counters::{cpu_profile_header_is_valid, numa_node_header_is_valid};

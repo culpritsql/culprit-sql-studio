@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, Deserialize, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TS,
     TelemetryRecord,
 };
-use crate::telemetry::ProviderIncidentSource;
+use crate::telemetry::{ProviderIncidentSource, counter_history::CounterReadings};
 use culprit_check_kit::incident_limit::IncidentLimit;
 pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
@@ -17,7 +17,7 @@ use culprit_protocol::{
 };
 mod channels;
 mod member_history;
-pub(in crate::telemetry) use member_history::{ReplicationMemberReceipt, member_reading_in_capture};
+pub(in crate::telemetry) use member_history::member_readings;
 pub type ReplicationPressureTrigger =
     culprit_protocol::replication_pressure::ReplicationPressureTrigger<ReplicationGauge>;
 
@@ -142,13 +142,13 @@ impl ReplicationSource for CollectionDescription {
 }
 
 impl ReplicationMemberSource for CollectionDescription {
-    type LocalCounters = Box<culprit_mysql_knowledge::member_history::ReplicationMemberReading>;
+    type LocalCounters = CounterReadings;
 
     fn local_member_counters(
         &self,
         rows: &[culprit_protocol::DiagnosticOriginalRow<'_, TelemetryRecord>],
     ) -> Option<Self::LocalCounters> {
-        member_reading_in_capture(self, rows).map(Box::new)
+        member_readings(self, rows)
     }
 }
 

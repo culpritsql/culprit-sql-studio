@@ -5,6 +5,7 @@ use crate::capture_fixtures::mysql_digest::mysql_digest_sample;
 use culprit_model::MeasurementScope;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 fn digest_frame(second: u32, calls: u64, elapsed_ms: u64, tables: u64, birth: &str) -> Frame {
@@ -44,7 +45,9 @@ async fn two_windows_open_one_regression_and_offline_replay_authenticates_all_th
             continue;
         }
         let [revision] = revisions.as_slice() else { panic!("one confirmed digest slowdown") };
-        let Some(CounterIncidentInterval::MysqlDigest(change)) = revision.episode.signal.counter_interval() else {
+        let Some(CounterIncidentInterval::Mysql(MysqlChange::Digest(change))) =
+            revision.episode.signal.counter_interval()
+        else {
             panic!("expected digest comparison")
         };
         for (point, original) in [&change.start, &change.middle, &change.end].into_iter().zip(&originals) {

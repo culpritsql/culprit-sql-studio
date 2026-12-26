@@ -47,6 +47,7 @@ class Knowledge:
     reports: str | None
     prepared: str | None
     datasets: Datasets | None
+    histories: bool
     signal: str | None
 
 
@@ -128,7 +129,7 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "signal"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal = row.get("prepared"), row.get("signal")
@@ -148,8 +149,10 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if "datasets" in row and (not isinstance(datasets, dict) or datasets.keys() != {"dataset", "question"}
                               or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in datasets.values())):
         raise ValueError(f"{tag}: datasets must be the paths of two Rust types, dataset and question")
+    if type(row.get("histories", False)) is not bool:
+        raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
-                     Datasets(**datasets) if datasets else None, signal)
+                     Datasets(**datasets) if datasets else None, row.get("histories", False), signal)
 
 
 def parse_owner(row: object) -> Owner:
@@ -963,6 +966,119 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def histories() -> list[str]:
+        """The counters that an engine compares over several captures. What they mean is its owner's, the host proves which
+        captures follow each other."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}",
+                   f"<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}"
+                   + (f"<{', '.join('()' for _ in owner.knowledge.over)}>" if owner.knowledge.over else "")
+                   + " as ::culprit_protocol::own_histories::OwnHistories>")
+                  for owner in owners if owner.knowledge.histories]
+        form = "::culprit_protocol::own_histories"
+        shared = "::culprit_protocol::counter_history"
+        alone = "        #[allow(unreachable_patterns, reason = \"One engine alone may compare its counters\")]"
+
+        def variants(name: str) -> list[str]:
+            return [f"            {variant}({owner}::{name})," for variant, _, owner in having]
+
+        def ask(what: str, arm: str, rest: str = "") -> str:
+            arms = " ".join(arm.format(variant=variant, owner=owner) for variant, _, owner in having)
+            return f"                match {what} {{ {arms}{rest} }}"
+
+        def with_before(then: str, otherwise: str) -> str:
+            """Hand the engine its own earlier readings. Those of another engine never stand beside them."""
+            return ("{{ let before: Option<Vec<_>> = before.iter().map(|one| match one {{ $readings::{variant}(own) => Some(own), "
+                    f"_ => None }}}}).collect(); before.map_or({otherwise}, |before| {then}) }}}}")
+
+        return [
+            "",
+            "/// Declare the closed unions of the counters that an engine compares over several captures: their series, what one",
+            "/// capture adds to it, and a change. An engine sees only its own.",
+            "#[macro_export]",
+            "macro_rules! engine_histories {",
+            "    ($families:ident find $incidents:ident; $vis:vis enum $series:ident, $readings:ident, $change:ident<'a>) => {",
+            "        #[derive(Clone, Copy, Debug, PartialEq, Eq)]",
+            "        $vis enum $series {",
+            *variants("Series"),
+            "        }",
+            "",
+            "        impl $series {",
+            "            $vis fn of(family: $families) -> Option<Self> {",
+            ask("family", "$families::{variant}(own) => {owner}::series_of(own).map(Self::{variant}),", " _ => None,"),
+            "            }",
+            "",
+            "            $vis fn of_unknown_server(target: &::culprit_protocol::CollectionTarget, source: &str) -> Option<Self> {",
+            *(f"                if target.engine() == {module}::ID {{ return {owner}::series_of_unknown_server(target, source).map(Self::{variant}) }}"
+              for variant, module, owner in having),
+            "                None",
+            "            }",
+            "        }",
+            "",
+            f"        impl {shared}::CounterHistoryFamily for $series {{",
+            "            fn depth(self) -> u32 {",
+            ask("self", f"Self::{{variant}}(own) => {shared}::CounterHistoryFamily::depth(own),"),
+            "            }",
+            "",
+            "            fn namespace(self) -> &'static str {",
+            ask("self", f"Self::{{variant}}(own) => {shared}::CounterHistoryFamily::namespace(own),"),
+            "            }",
+            "        }",
+            "",
+            "        #[derive(Clone, Debug)]",
+            "        $vis enum $readings {",
+            *variants("Readings"),
+            "        }",
+            "",
+            "        impl $readings {",
+            f"            $vis fn of<Dataset>(series: $series, capture: &{form}::HistoryCapture<'_, Dataset>, rows: &[{form}::HistoryRow<'_>]) -> ::culprit_model::Result<Option<Self>> {{",
+            ask("series", "$series::{variant}(own) => {owner}::readings(own, capture, rows).map(|found| found.map(Self::{variant})),"),
+            "            }",
+            "        }",
+            "",
+            alone,
+            f"        impl {shared}::AdjacentCounterReadings for $readings {{",
+            "            type Change = $incidents;",
+            "",
+            "            fn changes_after(&self, before: &[&Self]) -> Vec<$incidents> {",
+            ask("self", "Self::{variant}(now) => " + with_before("{owner}::incidents(now, &before).into_iter().map($incidents::{variant}).collect()", "Vec::new()")),
+            "            }",
+            "        }",
+            "",
+            "        #[derive(Clone, Copy)]",
+            "        $vis enum $change<'a> {",
+            *variants("Change<'a>"),
+            "        }",
+            "",
+            alone,
+            "        impl<'a> $change<'a> {",
+            "            $vis fn of(incident: &'a $incidents) -> Option<Self> {",
+            ask("incident", "$incidents::{variant}(own) => {owner}::change(own).map(Self::{variant}),", " _ => None,"),
+            "            }",
+            "",
+            "            $vis fn series(self) -> Option<$series> {",
+            ask("self", "Self::{variant}(own) => {owner}::series(own).map($series::{variant}),"),
+            "            }",
+            "",
+            f"            pub fn evidence(self) -> {shared}::CounterEvidence<'a> {{",
+            ask("self", "Self::{variant}(own) => {owner}::evidence(own),"),
+            "            }",
+            "",
+            "            $vis fn lies_between(self, now: &$readings, before: &[&$readings]) -> bool {",
+            ask("(self, now)", "(Self::{variant}(own), $readings::{variant}(now)) => " + with_before("{owner}::lies_between(own, now, &before)", "false"), " _ => false,"),
+            "            }",
+            "",
+            "            $vis fn ends_in(self, now: &$readings) -> bool {",
+            ask("(self, now)", "(Self::{variant}(own), $readings::{variant}(now)) => {owner}::ends_in(own, now),", " _ => false,"),
+            "            }",
+            "",
+            f"            $vis fn confirms<Dataset>(self, capture: &{form}::HistoryCapture<'_, Dataset>, row: &{form}::HistoryRow<'_>) -> bool {{",
+            ask("self", "Self::{variant}(own) => {owner}::confirms(own, capture, row),"),
+            "            }",
+            "        }",
+            "    };",
+            "}",
+        ]
+
     def captures() -> list[str]:
         """Where each engine's facts, datasets and questions stand in the unions of the host that reads its captures."""
         rows = [
@@ -1061,6 +1177,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(places())
     if any(owner.knowledge.datasets for owner in owners):
         lines.extend(datasets())
+    if any(owner.knowledge.histories for owner in owners):
+        lines.extend(histories())
     lines.extend(captures())
     if any(owner.knowledge.signal for owner in owners):
         lines.extend(signals())

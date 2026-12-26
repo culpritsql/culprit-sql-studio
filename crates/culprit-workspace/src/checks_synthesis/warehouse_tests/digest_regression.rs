@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
 use culprit_protocol::derived_diagnosis::participants::{
     DerivedParticipantStatement as Statement, DerivedStatementIdentity,
 };
@@ -44,7 +45,7 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     assert!(!interval.authenticates(&middle, &end).unwrap());
     assert!(!interval.authenticates_with_baseline(Some(&middle), &start, &end).unwrap());
 
-    let CounterIncidentInterval::MysqlDigest(regression) = interval else { unreachable!() };
+    let CounterIncidentInterval::Mysql(MysqlChange::Digest(regression)) = interval else { unreachable!() };
     let mut without_temporary_measurements = regression.clone();
     for point in [
         &mut without_temporary_measurements.start,
@@ -70,7 +71,7 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     altered.start.executions = culprit_model::Counter::new(2);
     assert!(altered.is_valid());
     assert!(
-        !CounterIncidentInterval::MysqlDigest(&altered)
+        !CounterIncidentInterval::Mysql(MysqlChange::Digest(&altered))
             .authenticates_with_baseline(Some(&start), &middle, &end)
             .unwrap()
     );

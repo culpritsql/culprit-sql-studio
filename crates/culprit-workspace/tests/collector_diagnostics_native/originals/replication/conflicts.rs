@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::Counter;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
 use culprit_mysql_knowledge::{
     group_replication::MysqlGroupReplicationPoint, member_history::ReplicationMemberCondition,
 };
@@ -50,7 +51,8 @@ async fn verify_intervals(frames: impl IntoIterator<Item = (Frame, Option<usize>
         let revisions = history.analyze_and_replay(&capture).await;
         if let Some(details) = detail_count {
             let [revision] = revisions.as_slice() else { panic!("expected one published member incident") };
-            let Some(CounterIncidentInterval::ReplicationMember(interval)) = revision.episode.signal.counter_interval()
+            let Some(CounterIncidentInterval::Mysql(MysqlChange::Member(interval))) =
+                revision.episode.signal.counter_interval()
             else {
                 panic!("expected a write conflict interval")
             };
@@ -128,7 +130,7 @@ async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_cou
         let actual: Vec<_> = revisions
             .iter()
             .map(|change| {
-                let Some(CounterIncidentInterval::ReplicationMember(interval)) =
+                let Some(CounterIncidentInterval::Mysql(MysqlChange::Member(interval))) =
                     change.episode.signal.counter_interval()
                 else {
                     panic!("expected member interval")

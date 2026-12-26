@@ -32,7 +32,7 @@ async fn native_subscription_error_intervals() {
     retry_failure(&connection, FixtureFailure::Apply, before_errors).await;
     let later = captured.followup(&connection, request.clone(), &CancellationToken::new()).await;
     let after = later.original_evidence();
-    let intervals = after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap());
+    let intervals = error_intervals(&before, &after);
     let [interval] = intervals.as_slice() else { panic!("expected the repeated native apply failure") };
     assert_eq!(interval.error, PostgresReplicationError::Apply);
     assert_eq!(interval.subject, "orders_sub");
@@ -57,7 +57,7 @@ async fn native_subscription_error_intervals() {
     retry_failure(&connection, FixtureFailure::InitialCopy, baseline).await;
     let copied = captured.followup(&connection, request.clone(), &CancellationToken::new()).await;
     let copy_evidence = copied.original_evidence();
-    let changes = copy_evidence.postgres_error_frame().unwrap().changes_since(after.postgres_error_frame().unwrap());
+    let changes = error_intervals(&after, &copy_evidence);
     let [copy] = changes.as_slice() else { panic!("expected one initial-copy failure interval") };
     assert_eq!(copy.error, PostgresReplicationError::InitialSync);
     assert_eq!(copy.subject, "copy_sub");
@@ -74,14 +74,7 @@ async fn native_subscription_error_intervals() {
     let restricted_set = subscription(&restricted_capture, "orders_sub");
     assert_eq!(restricted_set.counters, subscription(&later, "orders_sub").counters);
     assert!(!restricted_set.properties.contains_key("counter_member"));
-    assert!(
-        restricted_capture
-            .original_evidence()
-            .postgres_error_frame()
-            .unwrap()
-            .changes_since(after.postgres_error_frame().unwrap())
-            .is_empty()
-    );
+    assert!(error_intervals(&after, &restricted_capture.original_evidence()).is_empty());
 }
 
 fn subscription<'a>(captured: &'a Captured, name: &str) -> &'a NativeCounterSet {

@@ -269,6 +269,28 @@ class EngineRosterTests(unittest.TestCase):
             row["knowledge"].pop("datasets", None)
         self.assertNotIn("engine_followups", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
+    def test_an_engine_that_compares_its_counters_sees_only_its_own_captures(self):
+        text = roster.render_knowledge_union(self.manifest)
+        histories = text.split("macro_rules! engine_histories")[1].split("macro_rules!")[0]
+        for owner in self.manifest.owners:
+            compares = owner.knowledge.histories
+            own = owner.variant
+            for method in ("lies_between(own, now, &before)", "ends_in(own, now)"):
+                arm = next((part for part in histories.split("(Self::")
+                            if part.startswith(f"{own}(own), $readings::{own}(now))") and method in part), None)
+                self.assertEqual(arm is not None, compares, (owner.tag, method))
+            earlier = f"$readings::{own}(own) => Some(own), _ => None"
+            self.assertEqual(histories.count(earlier), 2 if compares else 0, owner.tag)
+            for step in ("series_of(own)", "series_of_unknown_server(target, source)", "readings(own, capture, rows)",
+                         "::change(own)", "::series(own)", "::evidence(own)", "confirms(own, capture, row)"):
+                found = any(step in part.split("$crate::")[0] for part in histories.split(
+                    f"<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}")[1:])
+                self.assertEqual(found, compares, (owner.tag, step))
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"]["histories"] = False
+        self.assertNotIn("engine_histories", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (
             ({"package": "culprit-core"}, "must name the engine's own package"),
@@ -280,6 +302,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"reports": "own_reports::reports()"}, "must be the path of a Rust type"),
             ({"datasets": True}, "datasets must be the paths of two Rust types"),
             ({"datasets": {"dataset": "dataset::MssqlDataset"}}, "datasets must be the paths of two Rust types"),
+            ({"histories": 2}, "histories must say whether"),
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"limit": 5}, "knowledge must declare"),
         )

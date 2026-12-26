@@ -8,7 +8,7 @@ use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
 use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticSourceKind,
-    OriginalObservationVerdict, ProviderIncident,
+    OriginalObservationVerdict, ProviderIncident, counter_history,
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
 use culprit_checks::blocking::was_recorded_before;
@@ -72,7 +72,7 @@ impl DiagnosticOriginalEvidence {
         )?;
         Ok(Self {
             pressure: ReplicationHistoryFrame::from_verified(&originals)?,
-            counter_history: CounterIncidentFrame::from_verified(&originals, &scope)?,
+            counter_history: counter_history::counter_frame(&originals, &scope)?,
             groups,
             scope,
         })
@@ -130,7 +130,7 @@ impl DiagnosticOriginalEvidence {
     }
     pub fn with_counter_predecessors(mut self, preceding: &[CounterIncidentFrame]) -> Result<Self> {
         if let Some(current) = self.counter_history.as_ref() {
-            self.add_counter_incidents(current.changes_with_predecessors(preceding))?;
+            self.add_counter_incidents(current.changes_since(preceding))?;
         }
         Ok(self)
     }

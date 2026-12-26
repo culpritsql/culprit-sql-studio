@@ -1,7 +1,9 @@
 //! Full capture uses the common controller and files, not a provider-specific export path.
 
-use culprit_postgres_knowledge::retention::{
-    CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage,
+use culprit_postgres_knowledge::{
+    diagnostic_incident::PostgresDiagnosticIncident,
+    replication_errors::PostgresErrorInterval,
+    retention::{CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
 };
 
 use super::*;
@@ -37,6 +39,19 @@ mod retained_activity;
 mod short_blocker;
 mod standby_errors;
 mod subscription;
+
+/// What changed between two captures, as the incidents record it.
+fn error_intervals(
+    before: &DiagnosticOriginalEvidence,
+    after: &DiagnosticOriginalEvidence,
+) -> Vec<PostgresErrorInterval> {
+    let incidents = after.counter_frame().unwrap().changes_since(before.counter_frame());
+    let interval = |incident| match incident {
+        ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval }) => *interval,
+        other => panic!("expected an error interval, not {other:?}"),
+    };
+    incidents.into_iter().map(interval).collect()
+}
 
 fn spec() -> ConnectionSpec {
     culprit_postgres_provider::native_test_support::connection_spec()

@@ -37,6 +37,7 @@ mod maintenance_advice;
 pub mod maintenance_progress;
 pub mod multixact;
 pub mod native_failures;
+pub mod own_histories;
 mod own_logs;
 pub mod own_rows;
 pub mod own_scans;

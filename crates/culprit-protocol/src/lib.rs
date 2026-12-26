@@ -78,6 +78,7 @@ pub use observation::{ObservedSample, ObservedSourceId, SamplePayload};
 mod outbox;
 pub mod own_datasets;
 pub mod own_followups;
+pub mod own_histories;
 pub mod own_rows;
 mod page_prerequisite;
 mod published_resources;

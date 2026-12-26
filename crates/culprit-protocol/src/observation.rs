@@ -1,7 +1,10 @@
 //! Source and sample coordinates carried into a declared read from a recorded observation.
 use std::{borrow::Borrow, fmt, ops::Deref};
 
-use culprit_model::{MeasurementScope, NativeIdentity, ObservationWindow, Result, SourceId, SourceOutcome, UtcInstant};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ObservationWindow, Result, SourceId, SourceOutcome, UtcInstant,
+    native_counters::NativeCounterSet,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -124,6 +127,7 @@ pub trait SamplePayload {
 }
 
 /// Coordinates borrowed from the original envelope. Native facts stay in the concrete row.
+#[derive(Clone, Copy)]
 pub struct ObservedSample<'a> {
     pub source: &'a ObservedSourceId,
     pub key: &'a str,
@@ -146,6 +150,11 @@ impl<'a> ObservedSample<'a> {
 
     pub fn is_plain_at(&self, scope: MeasurementScope) -> bool {
         self.scope == scope && self.is_plain() && self.is_valid()
+    }
+
+    /// Whether these are its counters, and nothing but their own key and scope names them.
+    pub fn is_plain_counters(&self, counters: &NativeCounterSet) -> bool {
+        self.is_plain_at(counters.scope) && counters.key().is_ok_and(|key| key == self.key)
     }
 
     pub fn is_valid(&self) -> bool {

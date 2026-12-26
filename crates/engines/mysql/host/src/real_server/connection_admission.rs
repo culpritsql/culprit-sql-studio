@@ -1,6 +1,7 @@
 //! Reproduce refused TCP logins after the reserved administrator slot is occupied on an owned server.
 use super::*;
 use culprit_mysql_knowledge::operational_history::OperationalChange;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
 use support::{Conn, NativeError, Opts, Queryable};
 
 const FIXTURE_MAX_CONNECTIONS: u32 = 10;
@@ -31,9 +32,9 @@ async fn operational_interval_explains_logins_refused_at_the_server_connection_l
         .revisions
         .iter()
         .find_map(|revision| match revision.episode.signal.counter_interval()? {
-            CounterIncidentInterval::MysqlOperational(OperationalChange::ConnectionRefusals(interval)) => {
-                Some(interval)
-            }
+            CounterIncidentInterval::Mysql(MysqlChange::Operational(OperationalChange::ConnectionRefusals(
+                interval,
+            ))) => Some(interval),
             _ => None,
         })
         .expect("the recorded refusals must produce an incident");

@@ -46,6 +46,7 @@ plan_rules = [
 
 # datasets names the types of the datasets and questions that only this engine has. They are variants of the unions of its
 # host. An engine that has some and doesn't say so doesn't compile.
+# histories says that an engine compares its counters over several captures.
 # signal is the type of the signals that open and carry on a case of this engine alone.
 
 # The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
@@ -113,6 +114,7 @@ fact = "facts::PostgresFact"
 over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "maintenance", "recovery", "failure_files"]
 datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
+histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
 
 [[engines]]
@@ -154,6 +156,7 @@ fact = "facts::MysqlFact"
 over = ["Row", "SnapshotRead", "BlockingFocus"]
 answers = ["samples", "request_work", "jobs", "failures", "questions", "health"]
 datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
+histories = true
 
 [[engines]]
 package = "culprit-sqlite-portable"

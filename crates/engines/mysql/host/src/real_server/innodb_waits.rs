@@ -2,6 +2,7 @@
 use super::*;
 use culprit_mysql_knowledge::innodb_waits::InnodbWait;
 use culprit_mysql_knowledge::operational_history::OperationalChange;
+use culprit_mysql_knowledge::own_histories::MysqlChange;
 use support::{NativeError, Queryable};
 
 #[tokio::test]
@@ -48,7 +49,7 @@ async fn two_scheduled_metric_reads_explain_real_innodb_lock_timeouts() {
         .revisions
         .iter()
         .filter_map(|revision| match revision.episode.signal.counter_interval()? {
-            CounterIncidentInterval::MysqlOperational(OperationalChange::Wait(interval))
+            CounterIncidentInterval::Mysql(MysqlChange::Operational(OperationalChange::Wait(interval)))
                 if interval.wait == InnodbWait::LockTimeout =>
             {
                 Some(interval)

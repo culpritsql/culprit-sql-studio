@@ -87,16 +87,8 @@ impl MysqlDigestFrame {
                 .is_some_and(|gap| gap.has_positive_duration())
     }
 
-    pub fn regressions(&self, first: &Self, second: &Self) -> Vec<MysqlDigestRegression> {
-        // Journal pins and archive participants can be read in either order. Native acquisition clocks establish order.
-        let (start, middle) = if second.follows(first) {
-            (first, second)
-        } else if first.follows(second) {
-            (second, first)
-        } else {
-            return vec![];
-        };
-        if !self.follows(middle) {
+    pub fn regressions(&self, start: &Self, middle: &Self) -> Vec<MysqlDigestRegression> {
+        if !middle.follows(start) || !self.follows(middle) {
             return vec![];
         }
         self.rows

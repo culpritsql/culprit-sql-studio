@@ -61,9 +61,8 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
         assert_eq!(analyze_pending(&mut outbox, &policies, &fixture.cancellation, 1, None).await.unwrap(), 1);
     }
     let evidence: Vec<_> = captured.iter().map(|read| read.original_evidence()).collect();
-    let frames: Vec<_> = evidence.iter().map(|read| read.postgres_error_frame().unwrap()).collect();
-    let increases = frames.windows(2).map(|pair| {
-        let changes = pair[1].changes_since(pair[0]);
+    let increases = evidence.windows(2).map(|pair| {
+        let changes = super::error_intervals(&pair[0], &pair[1]);
         changes.iter().map(|change| (change.error, change.increase().unwrap())).collect::<Vec<_>>()
     });
     let expected = [vec![(LOCK, 1)], vec![(LOCK, NEW_ERRORS as u64)], vec![]];
@@ -89,7 +88,10 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
                 let exported: ExportedRecord = serde_json::from_str(line).unwrap();
                 let TelemetryRecord::Operational(row) = exported.record else { continue };
                 let culprit_core::ObservationBody::DiagnosticRevision(revision) = row.body else { continue };
-                let Some(interval) = revision.episode.signal.postgres_error_interval() else { continue };
+                let Some(CounterIncidentInterval::Postgres(interval)) = revision.episode.signal.counter_interval()
+                else {
+                    continue;
+                };
                 assert_eq!((interval.error, interval.increase()), (LOCK, Some(NEW_ERRORS as u64)));
                 assert_eq!(interval.subject, fixture.specification.database.as_deref().unwrap());
                 assert_eq!(&parent.capture, captures[2]);

@@ -586,6 +586,95 @@ macro_rules! engine_followups {
     };
 }
 
+/// Declare the closed unions of the counters that an engine compares over several captures: their series, what one
+/// capture adds to it, and a change. An engine sees only its own.
+#[macro_export]
+macro_rules! engine_histories {
+    ($families:ident find $incidents:ident; $vis:vis enum $series:ident, $readings:ident, $change:ident<'a>) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $series {
+            Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Series),
+            Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Series),
+        }
+
+        impl $series {
+            $vis fn of(family: $families) -> Option<Self> {
+                match family { $families::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of(own).map(Self::Postgres), $families::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of(own).map(Self::Mysql), _ => None, }
+            }
+
+            $vis fn of_unknown_server(target: &::culprit_protocol::CollectionTarget, source: &str) -> Option<Self> {
+                if target.engine() == $crate::postgres::ID { return <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of_unknown_server(target, source).map(Self::Postgres) }
+                if target.engine() == $crate::mysql::ID { return <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series_of_unknown_server(target, source).map(Self::Mysql) }
+                None
+            }
+        }
+
+        impl ::culprit_protocol::counter_history::CounterHistoryFamily for $series {
+            fn depth(self) -> u32 {
+                match self { Self::Postgres(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::depth(own), Self::Mysql(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::depth(own), }
+            }
+
+            fn namespace(self) -> &'static str {
+                match self { Self::Postgres(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::namespace(own), Self::Mysql(own) => ::culprit_protocol::counter_history::CounterHistoryFamily::namespace(own), }
+            }
+        }
+
+        #[derive(Clone, Debug)]
+        $vis enum $readings {
+            Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings),
+            Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Readings),
+        }
+
+        impl $readings {
+            $vis fn of<Dataset>(series: $series, capture: &::culprit_protocol::own_histories::HistoryCapture<'_, Dataset>, rows: &[::culprit_protocol::own_histories::HistoryRow<'_>]) -> ::culprit_model::Result<Option<Self>> {
+                match series { $series::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::readings(own, capture, rows).map(|found| found.map(Self::Postgres)), $series::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::readings(own, capture, rows).map(|found| found.map(Self::Mysql)), }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may compare its counters")]
+        impl ::culprit_protocol::counter_history::AdjacentCounterReadings for $readings {
+            type Change = $incidents;
+
+            fn changes_after(&self, before: &[&Self]) -> Vec<$incidents> {
+                match self { Self::Postgres(now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Postgres).collect()) } Self::Mysql(now) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(Vec::new(), |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::incidents(now, &before).into_iter().map($incidents::Mysql).collect()) } }
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        $vis enum $change<'a> {
+            Postgres(<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Change<'a>),
+            Mysql(<$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::Change<'a>),
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may compare its counters")]
+        impl<'a> $change<'a> {
+            $vis fn of(incident: &'a $incidents) -> Option<Self> {
+                match incident { $incidents::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::change(own).map(Self::Postgres), $incidents::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::change(own).map(Self::Mysql), _ => None, }
+            }
+
+            $vis fn series(self) -> Option<$series> {
+                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series(own).map($series::Postgres), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::series(own).map($series::Mysql), }
+            }
+
+            pub fn evidence(self) -> ::culprit_protocol::counter_history::CounterEvidence<'a> {
+                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::evidence(own), }
+            }
+
+            $vis fn lies_between(self, now: &$readings, before: &[&$readings]) -> bool {
+                match (self, now) { (Self::Postgres(own), $readings::Postgres(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } (Self::Mysql(own), $readings::Mysql(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.map_or(false, |before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::lies_between(own, now, &before)) } _ => false, }
+            }
+
+            $vis fn ends_in(self, now: &$readings) -> bool {
+                match (self, now) { (Self::Postgres(own), $readings::Postgres(now)) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::ends_in(own, now), (Self::Mysql(own), $readings::Mysql(now)) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::ends_in(own, now), _ => false, }
+            }
+
+            $vis fn confirms<Dataset>(self, capture: &::culprit_protocol::own_histories::HistoryCapture<'_, Dataset>, row: &::culprit_protocol::own_histories::HistoryRow<'_>) -> bool {
+                match self { Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::confirms(own, capture, row), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::confirms(own, capture, row), }
+            }
+        }
+    };
+}
+
 /// Hand each engine's place in the host's unions to the host's own `$place`, for the captures that it saved. An
 /// engine that has datasets or questions of its own and doesn't say so in engines.toml doesn't compile.
 #[macro_export]
