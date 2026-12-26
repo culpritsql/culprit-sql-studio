@@ -235,8 +235,9 @@ fn other(like: &DerivedIncident, hour: usize, n: usize) -> NewAnswer {
     NewAnswer { incident, is_open: n == 0 }
 }
 
+/// Answers of the same time leave in the order of their names.
 fn name(hour: usize, n: usize) -> String {
-    format!("other-{hour}-{n}")
+    format!("other-{hour:02}-{n:02}")
 }
 
 /// The room for answers is what can fill up in a long day, and not the size of one of them.

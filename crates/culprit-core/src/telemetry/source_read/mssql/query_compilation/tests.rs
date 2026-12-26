@@ -185,7 +185,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
         &capture,
         TelemetryRecord::QueryRuntime(RuntimeMeasurement {
             key: NativeMeasurementKey { native, references, cohort: Some(cohort) },
-            executions: Counter::new(2),
+            executions: Counter::new(5),
             metrics: vec![],
             page_server_reads: None,
             first_execution_at: None,

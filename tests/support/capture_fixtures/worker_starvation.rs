@@ -15,24 +15,21 @@ use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
-    native_counters::{NativeCounterSample, NativeCounterSet},
     plan::{DefinitionPayload, digest},
-    runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
 use culprit_mssql::{
+    operations::queues::{QueueKind, QueueSample},
     request_work::{
         task_space::{TaskRequestCheck, TaskRequestState},
         workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, WorkerStarvationEvidence},
     },
-    resources::{MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, ActivityWaitOwner, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
 };
-use std::collections::BTreeMap;
 
 pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
@@ -64,45 +61,20 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
         actor.database = source.target.database().map(|database| database.database.clone());
         return (source, vec![TelemetryRecord::from(actor)]);
     }
-    source.source = "controlled-shared-scheduler".into();
+    // A real scheduler's queue has no waiting times, so it opens no incident. The queue of the tasks has them.
+    let queue = QueueSample {
+        kind: QueueKind::WorkerTasks,
+        count: Counter::new(2),
+        scope: MeasurementScope::Database,
+        unattributed_count: Counter::new(0),
+        longest_wait_ms: Some(Counter::new(1000)),
+        minimum_wait_ms: 100,
+    };
+    source.source = "controlled-shared-worker-queue".into();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = 1;
-    header.sources = vec![StateSourceCoverage::collected(culprit_core::source_id::SCHEDULERS.into(), 1)];
-    let mut sample = NativeCounterSet {
-        identity: NativeIdentity::new("0").qualified("native_object", MSSQL_SCHEDULER_OBJECT),
-        scope: MeasurementScope::Server,
-        counters: vec![],
-        properties: BTreeMap::new(),
-        ratios: vec![],
-        ratio_gaps: vec![],
-    };
-    for field in MSSQL_SCHEDULER_FIELDS {
-        match field.kind {
-            MssqlNativeFieldKind::Identity => (),
-            MssqlNativeFieldKind::TextProperty => {
-                sample.properties.insert(field.name.into(), "VISIBLE ONLINE".into());
-            }
-            MssqlNativeFieldKind::IntegerProperty | MssqlNativeFieldKind::BooleanProperty => {
-                sample.properties.insert(field.name.into(), if field.name == "is_online" { "1" } else { "0" }.into());
-            }
-            MssqlNativeFieldKind::UnqualifiedCounter { .. } => {
-                sample.properties.insert(field.name.into(), "0".into());
-            }
-            MssqlNativeFieldKind::Counter { unit, nature } => sample.counters.push(NativeCounterSample {
-                key: field.name.into(),
-                native_name: field.name.into(),
-                native_object: MSSQL_SCHEDULER_OBJECT.into(),
-                value: MeasurementValue::count(if field.name == "work_queue_count" { 2 } else { 0 }),
-                unit,
-                nature,
-                scope: MeasurementScope::Server,
-                reset: culprit_model::ResetMarker::Unknown,
-                native_instance: None,
-                native_type: None,
-            }),
-        }
-    }
-    let row = culprit_core::Observation::from_counters(culprit_core::source_id::SCHEDULERS, sample).unwrap();
+    header.sources = vec![StateSourceCoverage::collected(queue.kind.source_id().into(), 1)];
+    let row = culprit_core::facts::mssql::bind_queue(queue);
     (source, vec![TelemetryRecord::Operational(row)])
 }
 fn actor(id: &str) -> MssqlWorkerRequest {
