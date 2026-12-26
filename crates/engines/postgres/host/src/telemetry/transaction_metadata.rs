@@ -5,6 +5,7 @@ use crate::captures::bind_postgres_transaction;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
+use culprit_postgres_knowledge::transaction_metadata::prerequisite::PostgresPrerequisite;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::capture::TransactionRequest;
 #[cfg(test)]

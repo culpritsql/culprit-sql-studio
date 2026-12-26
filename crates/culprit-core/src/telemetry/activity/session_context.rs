@@ -1,6 +1,4 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
-use culprit_postgres_knowledge::family::activity_point::BackendSample;
-use culprit_protocol::own_rows::Lends;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -24,11 +22,6 @@ impl SessionNativeContext {
             .requests()
             .reports_sql_agent_step()
             .then(|| culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client(client))?
-    }
-
-    pub fn client_database_oid(actor: &super::ActivityObservation) -> Option<&str> {
-        let backend: &BackendSample = actor.session_context.as_deref()?.native.as_deref()?.lend()?;
-        backend.client_database_oid()
     }
 }
 

@@ -6,7 +6,7 @@ use crate::capture_fixtures::transaction_metadata::transaction_metadata_original
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original_of;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
+use culprit_core::telemetry::EngineSignal;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
     derived_diagnosis::DerivedAttributionStatus,
@@ -14,9 +14,10 @@ use culprit_model::{
     plan::{ActivityClient, PayloadUnavailable},
     t,
 };
+use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionTransactionContext},
-    transaction_metadata::{TransactionMetadataWait, report},
+    transaction_metadata::{PostgresAnswer, PostgresTransactionMetadata, TransactionMetadataWait, report},
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
@@ -275,14 +276,18 @@ fn required_nullable_cache_and_slru_fields_roundtrip_null_without_a_compatibilit
     let point = point.unwrap();
     let mut json = serde_json::to_value(&point).unwrap();
     assert!(json["caches"][0]["overflowed"].is_null());
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json.clone()).unwrap().is_valid());
+    assert!(
+        serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json.clone()).unwrap().is_valid()
+    );
     json["caches"][0].as_object_mut().unwrap().remove("overflowed");
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json).is_err());
+    assert!(serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json).is_err());
     let mut json = serde_json::to_value(&point).unwrap();
     json["slrus"][0]["stats_reset"] = serde_json::Value::Null;
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json.clone()).unwrap().is_valid());
+    assert!(
+        serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json.clone()).unwrap().is_valid()
+    );
     json["slrus"][0].as_object_mut().unwrap().remove("stats_reset");
-    assert!(serde_json::from_value::<PostgresTransactionMetadata>(json).is_err());
+    assert!(serde_json::from_value::<PostgresTransactionMetadata<ActivityObservation>>(json).is_err());
 }
 
 #[tokio::test]

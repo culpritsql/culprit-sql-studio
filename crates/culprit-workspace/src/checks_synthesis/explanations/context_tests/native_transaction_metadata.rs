@@ -15,9 +15,10 @@
 //!    and blames no statement, then resolves cleanly after actor retirement (`records == 0`).
 
 use culprit_core::facts::PostgresFact;
-use culprit_core::telemetry::{EngineSignal, IncidentJournal, PostgresDiagnosticSignal};
+use culprit_core::telemetry::{EngineSignal, IncidentJournal};
+use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::transaction_metadata::{
-    PostgresSlruChange, PostgresSlruKind, SlruOriginal, TransactionMetadataWait,
+    PostgresAnswer, PostgresSlruChange, PostgresSlruKind, SlruOriginal, TransactionMetadataWait,
     report::{self, TransactionMetadataReport},
 };
 

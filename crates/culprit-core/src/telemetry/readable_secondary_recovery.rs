@@ -10,15 +10,9 @@ use crate::{
 use culprit_model::{
     coverage::{StateSourceCoverage, UnreadCount},
     error_detail::CollectionStop,
-    native_counters::NativeCounterSet,
-    replication::NativeReplicationSample,
 };
-use culprit_postgres_knowledge::secondary_recovery as postgres;
 use culprit_protocol::secondary_recovery::{RecoveryWindow, SecondaryRecoveryPoint};
 
-pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
-pub type PostgresReadableSecondaryRecoveryPoint =
-    SecondaryRecoveryPoint<ActivityRequestFocus, PostgresRecoveryEndpoint>;
 pub type MssqlReadableSecondaryRecoveryPoint =
     SecondaryRecoveryPoint<ActivityRequestFocus, culprit_mssql::replication::recovery::MssqlRecoveryEndpoint>;
 

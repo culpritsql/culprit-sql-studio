@@ -1,7 +1,9 @@
 //! Real PG18 physical recovery, normal default enrollment, selected source and canonical Gold publication.
 
-use culprit_core::telemetry::RequestFocusPolicy;
-use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
+use culprit_core::telemetry::{ActivityRequestFocus, RequestFocusPolicy};
+use culprit_postgres_knowledge::secondary_recovery::{
+    PostgresRecoveryConflictKind, PostgresRecoveryEndpoint, RecoveryConflictChange,
+};
 
 use super::*;
 use crate::checks_synthesis::case_reading::{Claimed, TakingPart};
@@ -9,12 +11,18 @@ use culprit_model::{
     derived_diagnosis::DerivedParticipantRole as Role,
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    native_counters::NativeCounterSet,
+    replication::NativeReplicationSample,
 };
 use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
-use culprit_protocol::secondary_recovery::{RecoveryReaderEvidence, RecoveryReaderRole};
+use culprit_protocol::secondary_recovery::{RecoveryReaderEvidence, RecoveryReaderRole, SecondaryRecoveryPoint};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, FleetCollectionEvent, OutboxLimits, SourceShutdown, TelemetryStream,
 };
+
+/// PostgreSQL's two reads of a replica, as the host saves them.
+type ReplicaPoint =
+    SecondaryRecoveryPoint<ActivityRequestFocus, PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>>;
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 const ACTIVITY: &str = "postgres.activity";
@@ -330,7 +338,7 @@ struct RecoveryReceipt<'a> {
     plan: &'a Enrollment,
     events: &'a [FleetCollectionEvent],
     normal_source_queries: u32,
-    point: &'a PostgresReadableSecondaryRecoveryPoint,
+    point: &'a ReplicaPoint,
     oracle: bool,
     timeout: &'a ReadWorkMetrics,
     cancelled: &'a ReadWorkMetrics,
@@ -403,7 +411,7 @@ async fn short_caller_source(fixture: &ReadableSecondaryFixture, request: &Colle
 async fn ended_source(
     fixture: &ReadableSecondaryFixture,
     request: &CollectionRequest,
-) -> (PostgresReadableSecondaryRecoveryPoint, ReadWorkMetrics, u32) {
+) -> (ReplicaPoint, ReadWorkMetrics, u32) {
     owned::case::require_active(&fixture.cancellation).unwrap();
     let provider = crate::registry::provider(&fixture.specification).unwrap();
     let mut source =

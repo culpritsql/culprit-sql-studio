@@ -1,5 +1,13 @@
 use culprit_core::telemetry::publication::project_record;
 use culprit_core::telemetry::*;
+use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
+use culprit_postgres_knowledge::secondary_recovery::PostgresRecoveryEndpoint;
+use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
+
+/// PostgreSQL's two reads of a replica, as the host saves them.
+type ReplicaPoint =
+    SecondaryRecoveryPoint<ActivityRequestFocus, PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>>;
+
 #[test]
 fn public_recovery_context_keeps_values_without_copying_private_request_or_source_authority() {
     use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase as Case;
@@ -17,7 +25,7 @@ fn public_recovery_context_keeps_values_without_copying_private_request_or_sourc
             prepared.get("DefinitionPayloads").unwrap().as_array().unwrap().is_empty(),
             "the withheld private focus cannot leave a dangling public SQL locator"
         );
-        assert!(serde_json::from_value::<PostgresReadableSecondaryRecoveryPoint>(details.clone()).is_err());
+        assert!(serde_json::from_value::<ReplicaPoint>(details.clone()).is_err());
         assert!(serde_json::from_value::<MssqlReadableSecondaryRecoveryPoint>(details.clone()).is_err());
         assert_eq!(serde_json::to_value(&records[0]).unwrap(), original, "curation does not mutate native receipts");
     }

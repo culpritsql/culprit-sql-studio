@@ -2,15 +2,15 @@ use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::checks_synthesis::explanations::IncidentExplanations;
 use culprit_core::telemetry::{
     CollectionDescription, DiagnosticEpisode, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
-    PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
+    SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadStageState, TelemetryRecord,
 };
 use culprit_model::{
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole},
     error_detail::DeliveryProblem,
 };
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
-use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_postgres_knowledge::transaction_metadata::{PostgresAnswer, TransactionMetadataWait};
 use culprit_protocol::{derived_diagnosis::participants::DerivedParticipants, diagnostic_revision::Recurrence};
 
 use culprit_core::evidence::EvidenceCapture;

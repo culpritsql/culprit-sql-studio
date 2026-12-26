@@ -4,7 +4,7 @@ use super::{
 };
 use culprit_model::reports::jobs::JobEntryKind;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleRelationLabel};
-fn configured() -> TimescaleJobsSnapshot {
+fn configured() -> TimescaleJobsSnapshot<crate::Observation> {
     let mut read = input();
     let relation = |schema: &str, name: &str| TimescaleRelationLabel { schema: schema.into(), name: name.into() };
     let point = TimescaleContinuousAggregate {

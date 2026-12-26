@@ -1,6 +1,7 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
 
-use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
+use culprit_core::telemetry::EngineSignal;
+use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 
 use super::*;

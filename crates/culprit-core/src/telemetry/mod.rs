@@ -97,10 +97,10 @@ pub(crate) use own_rows::{archive_admits, capture_holds, capture_holds_body};
 mod parallel_workers;
 mod payloads;
 mod performance_counters;
+#[cfg(test)]
 mod postgres;
 #[cfg(test)]
 pub(in crate::telemetry) use postgres::transaction_metadata;
-pub use postgres::{PostgresSubtransactionCache, PostgresTransactionMetadata};
 #[cfg(test)]
 mod query_history_completion {
     mod tests;
@@ -115,8 +115,7 @@ mod read_metrics;
 mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
 pub use readable_secondary_recovery::{
-    MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
-    ReadableSecondaryRecoveryReport, recovery_source_read,
+    MssqlReadableSecondaryRecoveryPoint, ReadableSecondaryRecoveryReport, recovery_source_read,
 };
 mod recipes;
 mod recorded_history;
@@ -134,10 +133,9 @@ pub(crate) mod source_read;
 pub(crate) use source_read::shared_answer;
 pub use source_read::{
     CurrentExecutionPrerequisite, IncidentJournal, MAX_SOURCE_READ_STAGES, MetadataLockContextAnswer, MssqlAnswer,
-    MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, PostgresAnswer, PostgresPrerequisite,
-    ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
-    SourceReadStages, TransactionMetadataContinuation,
+    MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, ReadableSecondaryRecoveryAnswer, SourceReadAnswer,
+    SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, SourceReadStages,
 };
 mod state;
 mod statement_counters;
@@ -188,9 +186,9 @@ pub use diagnostics::{
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
     DiagnosticSourceKind, EngineCondition, EngineConditionSource, EngineDiagnosis, EngineIncident, EngineSignal,
-    MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, OriginalObservationVerdict, PostgresDiagnosticSignal,
-    ProviderIncident, ProviderIncidentSource, diagnostic_original_input_qualification,
-    diagnostic_original_observed_until, diagnostic_original_source_kind, original_revision,
+    MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource,
+    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
+    original_revision,
 };
 pub(crate) use diagnostics::{capture_context, logged_failure, recorded_meaning};
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
@@ -209,10 +207,7 @@ pub type DiagnosticInvestigationEvent =
 pub use investigations::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner, RecipeCostScope,
 };
-pub use jobs::{
-    MssqlAgentJobsSnapshot, MysqlEventsSnapshot, TimescaleJobsSnapshot, bind_event_acquisition,
-    check_mysql_event_wire_size,
-};
+pub use jobs::{MssqlAgentJobsSnapshot, MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
 pub use maintenance_progress::MaintenanceProgressSnapshot;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,

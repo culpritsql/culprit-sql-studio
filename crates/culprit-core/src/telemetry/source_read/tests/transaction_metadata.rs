@@ -7,17 +7,22 @@ use super::{
 };
 use crate::facts::EngineFact;
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::SourceReadAnswer;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
-use crate::telemetry::{PostgresAnswer, PostgresPrerequisite, SourceReadAnswer};
 use culprit_model::identity::BlockingRequestState;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_postgres_knowledge::transaction_metadata::{
-    MAX_TRANSACTION_METADATA_OBSERVATIONS, TransactionMetadataAnswer, TransactionMetadataWait,
+    MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, TransactionMetadataAnswer, TransactionMetadataWait,
+    prerequisite::PostgresPrerequisite,
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 mod continuation;
 mod fixture;
 use fixture::*;
+
+const _: () = assert!(
+    crate::telemetry::MAX_SOURCE_READ_STAGES == SourceReadQuestion::COUNT + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1
+);
 
 pub(super) fn result_context() -> culprit_protocol::NativeReadContext {
     trial().answer.result_context

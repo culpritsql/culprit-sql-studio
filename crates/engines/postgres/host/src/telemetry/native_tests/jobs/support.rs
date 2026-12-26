@@ -4,7 +4,7 @@ use culprit_model::coverage::SourceState;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_pgwire_host::{NativeRead, QueryRead, ReadSession};
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    TIMESCALE_JOB_RUNS_SOURCE, TimescaleJobRun, TimescaleJobState,
+    TIMESCALE_JOB_RUNS_SOURCE, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot,
 };
 use culprit_postgres_provider::native_test_support::case;
 use culprit_postgres_provider::recipes::Route;
@@ -100,7 +100,7 @@ impl Fixture {
 
 pub(super) struct Captured {
     pub manifest: CollectionManifest,
-    pub snapshot: TimescaleJobsSnapshot,
+    pub snapshot: TimescaleJobsSnapshot<culprit_core::Observation>,
 }
 
 pub(super) async fn capture(specification: &ConnectionSpec, request: CollectionRequest) -> Captured {
@@ -143,7 +143,10 @@ pub(super) fn assert_settled(metrics: &ReadWorkMetrics, queries: u32) {
     owned_fixture::assert_settled(metrics, queries);
 }
 
-pub(super) fn state<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> &'a TimescaleJobState {
+pub(super) fn state<'a>(
+    snapshot: &'a TimescaleJobsSnapshot<culprit_core::Observation>,
+    id: &str,
+) -> &'a TimescaleJobState {
     let mut matches = snapshot.observations.iter().filter_map(|row| match &row.body {
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
             culprit_core::facts::PostgresFact::TimescaleJobState(point),
@@ -155,7 +158,10 @@ pub(super) fn state<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> &'a Ti
     point
 }
 
-pub(super) fn runs<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> Vec<&'a TimescaleJobRun> {
+pub(super) fn runs<'a>(
+    snapshot: &'a TimescaleJobsSnapshot<culprit_core::Observation>,
+    id: &str,
+) -> Vec<&'a TimescaleJobRun> {
     snapshot
         .observations
         .iter()
@@ -168,11 +174,14 @@ pub(super) fn runs<'a>(snapshot: &'a TimescaleJobsSnapshot, id: &str) -> Vec<&'a
         .collect()
 }
 
-pub(super) fn coverage<'a>(snapshot: &'a TimescaleJobsSnapshot, source: &str) -> &'a StateSourceCoverage {
+pub(super) fn coverage<'a>(
+    snapshot: &'a TimescaleJobsSnapshot<culprit_core::Observation>,
+    source: &str,
+) -> &'a StateSourceCoverage {
     snapshot.sources.iter().find(|entry| entry.source == source).expect("original native source coverage")
 }
 
-pub(super) fn assert_runs_are_partial(snapshot: &TimescaleJobsSnapshot) {
+pub(super) fn assert_runs_are_partial(snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>) {
     let scope = coverage(snapshot, TIMESCALE_JOB_RUNS_SOURCE);
     assert_eq!(scope.state, SourceState::Partial);
     assert!(!scope.complete_scope, "retained public history is not complete absence evidence");

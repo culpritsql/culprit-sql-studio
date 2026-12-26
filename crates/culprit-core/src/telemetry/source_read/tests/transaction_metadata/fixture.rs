@@ -1,23 +1,26 @@
 use super::{
-    BlockingRequestState, DatabaseIdentity, DiagnosticEpisode, NativeIdentity, PostgresAnswer, SourceObservation,
-    SourcePartition, SourceReadAnswer, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
+    BlockingRequestState, DatabaseIdentity, DiagnosticEpisode, NativeIdentity, SourceObservation, SourcePartition,
+    SourceReadAnswer, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
     TransactionMetadataAnswer, cache, digest, slru,
 };
+use crate::telemetry::EngineSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityObservation, ActivityWait, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow,
-    DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, PostgresTransactionMetadata, SnapshotDataset,
-    StateSnapshotDescription, observe_diagnostic_activity,
+    DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, SnapshotDataset, StateSnapshotDescription,
+    observe_diagnostic_activity,
 };
-use crate::telemetry::{EngineSignal, PostgresDiagnosticSignal};
 use culprit_model::MeasurementScope;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, Counter, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::{
     retention::{RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
-    transaction_metadata::{POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind},
+    transaction_metadata::{
+        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresAnswer, PostgresSlruKind, PostgresTransactionMetadata,
+    },
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;

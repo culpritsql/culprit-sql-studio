@@ -25,7 +25,7 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure,
     TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState,
     TimescaleJobStatistics, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
-    TimescaleJobsMetadata, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+    TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 const FROM: &str = "2026-11-15T12:00:00.123456Z";

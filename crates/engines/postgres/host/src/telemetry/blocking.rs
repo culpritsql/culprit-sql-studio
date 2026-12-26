@@ -7,11 +7,13 @@ use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::NativeRead;
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_postgres_provider::capture::BlockingRequest;
 #[cfg(test)]
 use culprit_postgres_provider::capture::FocusedReader;
 #[cfg(test)]
 use culprit_postgres_provider::native_test_support::inspection::blocking as native_capture;
+use culprit_protocol::own_rows::Lends;
 use culprit_read::FrozenSource;
 
 pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -50,8 +52,13 @@ fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
     culprit_postgres_provider::capture::blocking_pid(&focus.original.key.session.id)?;
     Ok(BlockingRequest {
         origin: focus.request_origin().into_owned(),
-        original_database_oid: SessionNativeContext::client_database_oid(&focus.original).map(str::to_owned),
+        original_database_oid: client_database_oid(&focus.original).map(str::to_owned),
     })
+}
+/// The database that the client of this session is connected to.
+fn client_database_oid(actor: &ActivityObservation) -> Option<&str> {
+    let backend: &BackendSample = actor.session_context.as_deref()?.native.as_deref()?.lend()?;
+    backend.client_database_oid()
 }
 #[cfg(test)]
 async fn capture<R: NativeRead>(
@@ -88,7 +95,7 @@ async fn capture_with_profile<R: NativeRead>(
     };
     let selection = native_capture::BlockingSelection {
         origin: focus.request_origin(),
-        original_database_oid: SessionNativeContext::client_database_oid(&focus.original),
+        original_database_oid: client_database_oid(&focus.original),
         budget: &request.budget,
         grammar,
     };

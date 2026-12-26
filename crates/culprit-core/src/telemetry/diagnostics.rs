@@ -21,7 +21,6 @@ use culprit_model::{
 };
 
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
-pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{

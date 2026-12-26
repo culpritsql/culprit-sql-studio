@@ -1,7 +1,6 @@
-use super::{CollectionDescription, SourceObservation, TimescaleJobsSnapshot};
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, DiagnosticSignal, ExportedRecord,
-    SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, DiagnosticSignal,
+    ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
@@ -14,7 +13,7 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
     TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics,
     TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
-    TimescaleJobsMetadata, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+    TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
 use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
@@ -23,7 +22,7 @@ mod continuous_aggregates;
 fn timescale_jobs_from_source(
     source: &CollectionDescription,
     observations: Vec<crate::Observation>,
-) -> culprit_model::Result<TimescaleJobsSnapshot> {
+) -> culprit_model::Result<TimescaleJobsSnapshot<crate::Observation>> {
     use crate::facts::{EngineFact, PostgresFact};
     let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete: false }) =
         EngineFact::jobs_from_source(source, observations, false)?
@@ -135,7 +134,8 @@ fn unfinished_runs_and_null_pids_never_become_native_failure_or_worker_proof() {
     assert!(snapshot.is_valid());
     assert!(!snapshot.context.has_qualified_local_owner());
     assert_eq!(
-        serde_json::from_slice::<TimescaleJobsSnapshot>(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
+        serde_json::from_slice::<TimescaleJobsSnapshot<crate::Observation>>(&serde_json::to_vec(&snapshot).unwrap())
+            .unwrap(),
         snapshot
     );
 }

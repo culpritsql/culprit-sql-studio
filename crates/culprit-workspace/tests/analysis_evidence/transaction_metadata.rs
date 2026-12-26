@@ -1,10 +1,10 @@
 use culprit_core::facts::PostgresFact;
-use culprit_core::telemetry::{IncidentJournal, PostgresAnswer, SourceReadAnswer};
+use culprit_core::telemetry::{IncidentJournal, SourceReadAnswer};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
 use culprit_postgres_knowledge::transaction_metadata::{
-    PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind, SlruOriginal,
-    TransactionMetadataAnswer, TransactionMetadataWait, report,
+    PostgresAnswer, PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind,
+    SlruOriginal, TransactionMetadataAnswer, TransactionMetadataWait, report,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 

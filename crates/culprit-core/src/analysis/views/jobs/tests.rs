@@ -1,16 +1,15 @@
 use super::explain;
 use crate::JobsReport;
-use crate::telemetry::TimescaleJobsSnapshot;
 use culprit_model::{Result, SourceState, reports::jobs::MAX_JOB_EXECUTION_ENTRIES, t};
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest};
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure,
     TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow,
     TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
-    TimescaleReportedJobProcedure,
+    TimescaleJobsSnapshot, TimescaleReportedJobProcedure,
 };
 use culprit_protocol::{NativeReadContext, SourcePartition};
-fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
+fn explain_native(snapshot: &TimescaleJobsSnapshot<crate::Observation>, read_complete: bool) -> Result<JobsReport> {
     explain(
         &crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobs {
             snapshot: Box::new(snapshot.clone()),
@@ -20,7 +19,7 @@ fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Resu
         &culprit_portable_roster::builtin_roster(),
     )
 }
-fn input() -> TimescaleJobsSnapshot {
+fn input() -> TimescaleJobsSnapshot<crate::Observation> {
     let context = NativeReadContext {
         target: culprit_model::identity::DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::POSTGRES,

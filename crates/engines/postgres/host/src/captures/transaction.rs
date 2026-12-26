@@ -7,7 +7,7 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
-use culprit_postgres_knowledge::transaction_metadata::TransactionRead;
+use culprit_postgres_knowledge::transaction_metadata::{PostgresTransactionMetadata, TransactionRead};
 pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let CollectionSelection::SourceRead { focus, .. } = &request.selection else {
         return Err(CollectionStop::InvalidPage.error());

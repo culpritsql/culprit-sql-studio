@@ -1,6 +1,6 @@
 //! Bind one original PostgreSQL scheduler read to the retained job stream.
 
-use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobsSnapshot};
 
 use culprit_core::telemetry::*;
 use culprit_core::{Observation, facts::PostgresFact, read_adapter::FrozenObservation};
@@ -27,7 +27,7 @@ pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<
     FrozenObservation { description, records }.for_request(request)
 }
 
-pub(crate) fn bind_timescale_job_read(read: JobRead, byte_limit: usize) -> Result<TimescaleJobsSnapshot> {
+pub(crate) fn bind_timescale_job_read(read: JobRead, byte_limit: usize) -> Result<TimescaleJobsSnapshot<Observation>> {
     use culprit_model::serialization::{JsonSizeError, json_size};
     use culprit_postgres_knowledge::timescale::jobs::{
         acquisition::JobValue,

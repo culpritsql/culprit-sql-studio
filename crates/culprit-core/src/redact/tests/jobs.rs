@@ -5,7 +5,8 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
     TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics,
     TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
-    TimescaleJobsMetadata, TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+    TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleRelationLabel, TimescaleReportedJobProcedure,
+    TimescaleReportedJobState,
 };
 
 use crate::SnapshotDraft;
@@ -18,7 +19,9 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::SourcePartition;
-fn redact_jobs(mut read: Box<TimescaleJobsSnapshot>) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot>> {
+fn redact_jobs(
+    mut read: Box<TimescaleJobsSnapshot<crate::Observation>>,
+) -> culprit_model::error::Result<Box<TimescaleJobsSnapshot<crate::Observation>>> {
     culprit_postgres_knowledge::redact::redact_scheduler_snapshot(&mut read, false)?;
     Ok(read)
 }
@@ -96,7 +99,7 @@ fn metadata() -> TimescaleJobsMetadata {
         run_window: TimescaleJobRunWindow { from: "2026-11-15T10:00:00.123456Z".into(), until: FROM.into() },
     }
 }
-fn read() -> Box<TimescaleJobsSnapshot> {
+fn read() -> Box<TimescaleJobsSnapshot<crate::Observation>> {
     let state = TimescaleJobState {
         position: 1,
         observed_at: FROM.into(),
@@ -194,7 +197,7 @@ fn read() -> Box<TimescaleJobsSnapshot> {
     assert!(snapshot.is_valid(), "fixture must be authentic typed state and run evidence");
     snapshot
 }
-fn snapshot(read: Box<TimescaleJobsSnapshot>) -> SnapshotDraft {
+fn snapshot(read: Box<TimescaleJobsSnapshot<crate::Observation>>) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
@@ -234,7 +237,7 @@ fn assert_unavailable(snapshot: &SnapshotDraft) -> SourceOutcome {
     assert!(!serde_json::to_string(snapshot).unwrap().contains(PRIVATE));
     marker.clone()
 }
-fn assert_rejected_before_masking(original: Box<TimescaleJobsSnapshot>) {
+fn assert_rejected_before_masking(original: Box<TimescaleJobsSnapshot<crate::Observation>>) {
     let roster = culprit_portable_roster::builtin_roster();
     assert!(!original.is_valid_read(false));
     assert_eq!(

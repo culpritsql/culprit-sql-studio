@@ -1,7 +1,8 @@
 //! The actual controller, scheduler, canonical Outbox and verifier operate over controlled originals.
 //! This proves lifecycle ownership, not a native metadata wait or production cost qualification.
 
-use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
+use culprit_core::telemetry::EngineSignal;
+use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::transaction_metadata::{
     MAX_TRANSACTION_METADATA_OBSERVATIONS, TransactionMetadataWait,
 };

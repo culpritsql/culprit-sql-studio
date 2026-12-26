@@ -5,7 +5,7 @@ use super::{
 use culprit_model::reports::jobs::JobEntryKind;
 use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobState;
 
-fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot {
+fn with_state(check: Option<TimescaleJobProcedure>) -> TimescaleJobsSnapshot<crate::Observation> {
     let mut snapshot = input();
     let point = TimescaleJobState {
         position: 1,

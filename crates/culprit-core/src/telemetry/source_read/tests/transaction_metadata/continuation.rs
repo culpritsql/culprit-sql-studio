@@ -1,10 +1,10 @@
 //! Exercise scheduling against canonical first and later source captures, independent of collector wall time.
 use super::{
-    DiagnosticAnalysisIssue, PostgresAnswer, PostgresPrerequisite, SourceReadAnswer, SourceReadPrerequisite,
-    SourceReadStageState, SourceReadStages,
+    DiagnosticAnalysisIssue, SourceReadAnswer, SourceReadPrerequisite, SourceReadStageState, SourceReadStages,
     fixture::{continuation, fresh, trial},
 };
 use culprit_model::SourceState;
+use culprit_postgres_knowledge::transaction_metadata::{PostgresAnswer, prerequisite::PostgresPrerequisite};
 use culprit_protocol::{CollectionStop, DiagnosticLifecycle};
 
 #[test]

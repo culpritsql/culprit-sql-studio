@@ -32,15 +32,12 @@ mod scope;
 pub use scope::SourceReadExecutionScope;
 mod mssql;
 mod mysql;
-mod postgres;
 mod preference;
 pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
 pub use culprit_mssql::source_read::MssqlAnswer;
-pub use culprit_postgres_knowledge::transaction_metadata::PostgresAnswer;
 pub use mssql::{CurrentExecutionPrerequisite, MssqlPrerequisite};
 pub use mysql::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite};
-pub use postgres::{PostgresPrerequisite, TransactionMetadataContinuation};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
 pub(crate) use readable_secondary_recovery::{recovery_answer_is_valid, recovery_answer_matches_observation};
 
@@ -331,14 +328,6 @@ impl SourceReadFocus {
         self.prerequisite.own().starts_from() != StartsFrom::First
     }
 }
-
-#[cfg(test)]
-const _: () = assert!(
-    MAX_SOURCE_READ_STAGES
-        == SourceReadQuestion::COUNT
-            + culprit_postgres_knowledge::transaction_metadata::MAX_TRANSACTION_METADATA_OBSERVATIONS
-            - 1
-);
 
 #[cfg(test)]
 pub(super) mod tests;
