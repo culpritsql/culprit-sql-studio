@@ -113,11 +113,11 @@ fn cache_grants_keep_native_identity_independent_of_current_values_and_observati
     let mut equivalent = identity.clone();
     equivalent.created_without_offset = "2020-01-01T10:00:00.003".into();
     equivalent.plan_generation = "01".into();
-    assert_eq!(equivalent.key().unwrap(), original);
+    assert_eq!(equivalent.row_name().unwrap().into_text(), original);
     equivalent.plan_handle = "0xAABB".into();
-    let upper = equivalent.key().unwrap();
+    let upper = equivalent.row_name().unwrap().into_text();
     equivalent.plan_handle = "0xaabb".into();
-    assert_eq!(equivalent.key().unwrap(), upper);
+    assert_eq!(equivalent.row_name().unwrap().into_text(), upper);
     identity.plan_generation = "2".into();
     assert_ne!(identity.row_name().unwrap().into_text(), original);
     identity.statement_start_bytes = 3;
