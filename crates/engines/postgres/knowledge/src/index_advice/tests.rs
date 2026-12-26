@@ -46,8 +46,7 @@ fn on(fixture: ScanFixture) -> FixtureScan {
 
 fn fix(index: &IndexStat) -> Fix {
     let scan = on(ScanFixture::of(&PROFILE));
-    let server = ResolvedServer::open(&scan.base().fields().server, scan.engine()).unwrap();
-    let advice = modify_existing_index(&ExistingIndexChange::new(server, index, &[]));
+    let advice = scan.policies().modify_existing_index(&scan.base().fields().server, scan.engine(), index, &[]);
     let ExistingIndexAdvice::Applicable(fix) = advice else { panic!("PostgreSQL has a way to make it usable") };
     fix
 }

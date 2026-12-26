@@ -25,7 +25,7 @@ fn index(listed: Vec<MissingIndexPart>) -> IndexStat {
 }
 
 fn words(index: &IndexStat) -> String {
-    how_to_finish(index, index.missing_parts.as_ref().unwrap())
+    how_to_finish(index, index.missing_parts.as_ref())
 }
 
 #[test]

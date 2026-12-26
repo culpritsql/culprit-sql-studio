@@ -1,5 +1,7 @@
 use crate::analysis_policy::ANALYSIS_POLICY;
-use culprit_check_kit::{engine_policy::AnalysisPolicies, test_support::ScanFixture};
+use culprit_check_kit::{
+    engine_policy::AnalysisPolicies, index_remedy::ExistingIndexAdvice, test_support::ScanFixture,
+};
 use culprit_model::{
     AdviceDisclosure, Fix, IndexState, MissingIndexPart, MissingIndexParts, PartOwner, PartitionKind, PresentIndexPart,
     RelationName, catalog::IndexStat,
@@ -32,8 +34,11 @@ fn fix(listed: Vec<MissingIndexPart>) -> Fix {
         }))
         .unwrap()
     };
+    let scan = ScanFixture::of(&PROFILE).admit();
     let policies = AnalysisPolicies::new([&ANALYSIS_POLICY]).unwrap();
-    ScanFixture::of(&PROFILE).admit().with_policies(policies).scan().bring_back(&index).unwrap()
+    let advice = policies.modify_existing_index(&scan.base().fields().server, scan.engine(), &index, &[]);
+    let ExistingIndexAdvice::Applicable(fix) = advice else { panic!("YugabyteDB has something to say about it") };
+    fix
 }
 
 /// The node keeps each key as it is in the whole index, so a part can be attached. Nobody waits, so there's no limit.
