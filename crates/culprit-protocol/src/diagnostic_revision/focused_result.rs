@@ -1,10 +1,13 @@
 //! A focused explanation can change only disposition and report. It cannot rewrite the original symptom, peak, native
 //! clocks or other owed questions, and it says nothing about whether the trouble goes on. The polls do.
-use super::kept_answers::{NewAnswer, keep};
-use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
-use culprit_model::identity::FocusedRequestBinding;
+use super::{
+    NativeAnswer, RevisionEvidence,
+    kept_answers::{NewAnswer, keep},
+};
+use crate::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_model::{Result, identity::FocusedRequestBinding};
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FocusResult<Report> {
     analysis: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
@@ -33,6 +36,29 @@ impl<Report> FocusResult<Report> {
     pub fn map<Shared>(self, shared: impl FnOnce(Report) -> Shared) -> FocusResult<Shared> {
         let Self { analysis, issue, report, has_gaps, answer } = self;
         FocusResult { analysis, issue, report: report.map(shared), has_gaps, answer }
+    }
+
+    pub fn report(&self) -> Option<&Report> {
+        self.report.as_ref()
+    }
+
+    /// A report of more rows than one revision can name, beside `others`, is left out. What the same capture says about
+    /// the sessions stays.
+    pub fn within_input_budget<'r>(self, others: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>) -> Result<Self>
+    where
+        Report: NativeAnswer,
+    {
+        let fits = match &self.report {
+            Some(report) => {
+                let others = others.into_iter().map(|reference| -> &DiagnosticEvidenceRef { reference });
+                RevisionEvidence::within_input_budget(report.inputs().references().chain(others))?
+            }
+            None => true,
+        };
+        if fits {
+            return Ok(self);
+        }
+        Ok(Self { answer: self.answer, ..Self::unresolved(None, DiagnosticAnalysisIssue::BudgetExhausted) })
     }
 
     pub fn analyzed(report: Report) -> Self {

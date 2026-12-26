@@ -430,7 +430,7 @@ fn a_shared_intent_or_epoch_substitution_is_rejected_before_derived_allocation()
     let focused = fixture.focused(true, true);
     let input = fixture.files.diagnostic_input(&focused.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let previous = input.checkpoint.as_ref().unwrap();
-    let result = analyze_diagnostic_page_wait(
+    let result = analyze_diagnostic_own_answer(
         &input.source,
         &input.parent,
         &[],

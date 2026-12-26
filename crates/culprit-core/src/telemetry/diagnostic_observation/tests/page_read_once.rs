@@ -2,7 +2,7 @@
 use super::{
     ActivityWaitFocus, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCheckpoint, NativeIdentity,
     PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, actor,
-    analyze_diagnostic_page_wait, focus_frame, frame, observe, original_rows, page_record, page_waiter,
+    analyze_diagnostic_own_answer, focus_frame, frame, observe, original_rows, page_record, page_waiter,
 };
 use crate::telemetry::{FocusedRecipeKind, RecipeSelector};
 use culprit_mssql::request_work::page_waits::{PageReadOnce, PageWaitAddress, PageWaitObject, PageWaitRecheck};
@@ -59,7 +59,7 @@ fn after(
     let records = rows.iter().map(|(_, page)| page_record(page)).collect::<Vec<_>>();
     let rows = original_rows(&rows, &records);
     let at = "2020-01-01T01:00:00Z";
-    analyze_diagnostic_page_wait(&source, &input, &rows, &first.checkpoint, at, None, None).unwrap().checkpoint
+    analyze_diagnostic_own_answer(&source, &input, &rows, &first.checkpoint, at, None, None).unwrap().checkpoint
 }
 
 #[test]

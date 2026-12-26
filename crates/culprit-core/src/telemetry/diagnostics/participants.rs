@@ -36,8 +36,7 @@ impl DiagnosticEpisode {
                 true
             }
             ReportRows::Blocking => self.matches_blocking_input(source, blocking_rows(rows)?.into_iter()),
-            ReportRows::RequestMemory => source.matches_request_memory_input(report, rows),
-            ReportRows::CompilationAdmission => source.matches_compiler_admission_input(report, rows),
+            ReportRows::OwnAnswer => source.has_rows_of(report, rows),
         };
         valid.then_some(None).ok_or_else(|| DeliveryProblem::Integrity.error())
     }

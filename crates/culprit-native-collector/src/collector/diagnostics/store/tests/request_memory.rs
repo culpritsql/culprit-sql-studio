@@ -90,12 +90,13 @@ impl MemoryInvestigation {
 
     fn proposal(&self) -> DiagnosticUpdate {
         let rows = self.input.original_rows();
-        let update = analyze_diagnostic_memory(
+        let update = analyze_diagnostic_own_answer(
             &self.input.source,
             &self.input.parent,
             &rows,
             self.input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:02Z",
+            None,
             None,
         )
         .unwrap();

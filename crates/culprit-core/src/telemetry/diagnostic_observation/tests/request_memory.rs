@@ -13,7 +13,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus,
     DiagnosticOriginalRow, DiagnosticReport, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticFocus,
-    SessionNativeContext, activity::tests::native_session_context, analyze_diagnostic_memory,
+    SessionNativeContext, activity::tests::native_session_context, analyze_diagnostic_own_answer,
 };
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::Counter;
@@ -192,7 +192,8 @@ pub(super) fn answered() -> DiagnosticEpisode {
     let records = grant_records(&rows);
     let rows = super::original_rows(&rows, &records);
     let update =
-        analyze_diagnostic_memory(&source, &input, &rows, &observed.checkpoint, "2020-01-01T01:00:00Z", None).unwrap();
+        analyze_diagnostic_own_answer(&source, &input, &rows, &observed.checkpoint, "2020-01-01T01:00:00Z", None, None)
+            .unwrap();
     update.checkpoint.episodes[0].clone()
 }
 
@@ -332,9 +333,16 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
         }
         let records = grant_records(&rows);
         let native = super::original_rows(&rows, &records);
-        let update =
-            analyze_diagnostic_memory(&source, &input, &native, &observed.checkpoint, "2020-01-01T01:00:00Z", None)
-                .unwrap();
+        let update = analyze_diagnostic_own_answer(
+            &source,
+            &input,
+            &native,
+            &observed.checkpoint,
+            "2020-01-01T01:00:00Z",
+            None,
+            None,
+        )
+        .unwrap();
         let episode = &update.revisions[0].episode;
         assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
         assert_eq!(episode.first, observed.checkpoint.episodes[0].first);
@@ -357,9 +365,16 @@ fn no_matching_or_unverified_grant_never_proves_the_original_request_disappeared
         (RequestMemoryMembership::Unverified, DiagnosticAnalysisIssue::EvidenceUnavailable),
     ] {
         let (source, input, _) = captured(focus(&observed), membership);
-        let update =
-            analyze_diagnostic_memory(&source, &input, &[], &observed.checkpoint, "2020-01-01T01:00:00Z", None)
-                .unwrap();
+        let update = analyze_diagnostic_own_answer(
+            &source,
+            &input,
+            &[],
+            &observed.checkpoint,
+            "2020-01-01T01:00:00Z",
+            None,
+            None,
+        )
+        .unwrap();
         let episode = &update.revisions[0].episode;
         assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
@@ -374,9 +389,16 @@ fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enter
     let (source, input, rows) = with_peers(focus(&baseline), 199);
     let records = grant_records(&rows);
     let native = super::original_rows(&rows, &records);
-    let update =
-        analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
-            .unwrap();
+    let update = analyze_diagnostic_own_answer(
+        &source,
+        &input,
+        &native,
+        &baseline.checkpoint,
+        "2020-01-01T01:00:00Z",
+        None,
+        None,
+    )
+    .unwrap();
     let revision = &update.revisions[0];
     let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory { observation, peers })) =
         revision.episode.report.as_ref().unwrap()
@@ -405,9 +427,16 @@ fn an_answer_about_a_part_of_a_long_queue_names_everybody_whom_it_read() {
         let (source, input, rows) = with_part_of_them(focus(&baseline), 199, Some(part));
         let records = grant_records(&rows);
         let native = super::original_rows(&rows, &records);
-        let update =
-            analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
-                .unwrap();
+        let update = analyze_diagnostic_own_answer(
+            &source,
+            &input,
+            &native,
+            &baseline.checkpoint,
+            "2020-01-01T01:00:00Z",
+            None,
+            None,
+        )
+        .unwrap();
         let episode = &update.revisions[0].episode;
         assert_eq!((episode.analysis, episode.issue.as_ref()), (DiagnosticAnalysisStatus::Analyzed, None));
         let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
@@ -428,9 +457,16 @@ fn a_larger_plugin_roster_preserves_raw_evidence_and_records_explicit_analysis_b
     let raw = rows.clone();
     let records = grant_records(&rows);
     let native = super::original_rows(&rows, &records);
-    let update =
-        analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
-            .unwrap();
+    let update = analyze_diagnostic_own_answer(
+        &source,
+        &input,
+        &native,
+        &baseline.checkpoint,
+        "2020-01-01T01:00:00Z",
+        None,
+        None,
+    )
+    .unwrap();
     let revision = &update.revisions[0];
     assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(revision.episode.issue, Some(DiagnosticAnalysisIssue::BudgetExhausted));
@@ -451,14 +487,14 @@ fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order
     let records = grant_records(&rows);
     let mut reversed = super::original_rows(&rows, &records);
     reversed.reverse();
-    assert!(source.matches_request_memory_input(&report, &reversed));
+    assert!(source.has_rows_of(&report, &reversed));
     let mut changed = rows[0].1.clone();
     changed.wait_ms = Some(Counter::new(10_000));
     assert!(changed.is_valid());
     assert_eq!(changed.key().unwrap(), rows[0].1.key().unwrap());
     for (first, second) in [(&rows[1].1, &rows[0].1), (&changed, &rows[1].1)] {
         let replaced = [grant_record(first), grant_record(second), grant_record(&rows[2].1)];
-        assert!(!source.matches_request_memory_input(&report, &super::original_rows(&rows, &replaced)));
+        assert!(!source.has_rows_of(&report, &super::original_rows(&rows, &replaced)));
     }
 }
 
@@ -476,8 +512,16 @@ fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
     let records = grant_records(&rows);
     let native = super::original_rows(&rows, &records);
     assert!(
-        analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
-            .is_err()
+        analyze_diagnostic_own_answer(
+            &source,
+            &input,
+            &native,
+            &baseline.checkpoint,
+            "2020-01-01T01:00:00Z",
+            None,
+            None
+        )
+        .is_err()
     );
 }
 
@@ -527,7 +571,8 @@ fn a_restored_episode_can_reconstruct_its_exact_middle_parent() {
     assert_eq!(question.activity_participant().unwrap().parent, middle.2[0].0);
     let (source, input, _) =
         captured(question.activity_participant().unwrap().clone(), RequestMemoryMembership::NotObserved);
-    let update = analyze_diagnostic_memory(&source, &input, &[], &restored, "2020-01-01T01:00:00Z", None).unwrap();
+    let update =
+        analyze_diagnostic_own_answer(&source, &input, &[], &restored, "2020-01-01T01:00:00Z", None, None).unwrap();
     assert_eq!(update.revisions[0].episode.id, episode.id);
     assert!(update.revisions[0].episode.recovery.is_none());
 }
@@ -688,7 +733,8 @@ fn an_incident_about_memory_knows_what_those_ran_who_had_it_and_who_awaited_it()
         panic!("a read about memory")
     };
     result.others = Some(focus.take_answers(&asked, said, vec![]));
-    let update = analyze_diagnostic_memory(&source, &input, &[], &opened, "2020-01-01T01:00:00Z", None).unwrap();
+    let update =
+        analyze_diagnostic_own_answer(&source, &input, &[], &opened, "2020-01-01T01:00:00Z", None, None).unwrap();
     let episode = &update.checkpoint.episodes[0];
     assert_eq!((episode.answers.len(), episode.report.is_none()), (1, true));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "nobody has seen the grants");

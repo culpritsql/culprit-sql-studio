@@ -53,7 +53,6 @@ mod current_request_work;
 mod definitions;
 pub mod diagnostic_custody;
 mod diagnostic_focus;
-pub(crate) use diagnostic_focus::MssqlFocusFact;
 mod diagnostic_observation;
 mod diagnostics;
 #[cfg(test)]
@@ -175,9 +174,8 @@ pub(crate) fn plan_for_profile(raw: &str, profile: &culprit_model::Profile) -> c
     culprit_plans::redact::plan_for_profile(raw, profile.plan, profile.grammar())
 }
 pub use diagnostic_focus::{
-    DiagnosticFocusUpdate, ReferencedObservation, analyze_diagnostic_blocking,
-    analyze_diagnostic_compilation_admission, analyze_diagnostic_current_request_work, analyze_diagnostic_memory,
-    analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
+    DiagnosticFocusUpdate, ReferencedObservation, analyze_diagnostic_blocking, analyze_diagnostic_current_request_work,
+    analyze_diagnostic_own_answer,
 };
 pub(crate) use diagnostic_focus::{FocusedAnalysis, FocusedAnalysisInput};
 #[cfg(any(test, feature = "test-support"))]

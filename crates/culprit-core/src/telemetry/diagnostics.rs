@@ -4,9 +4,8 @@ export_bindings!(DiagnosticSignal, EngineSignal, EngineDiagnosis, DiagnosticEpis
 
 use super::{
     ActivityCaptureHeader, ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize,
-    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error, ExportedRecord,
-    FocusedSnapshotHeader, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
-    TelemetryRecord,
+    DiagnosticFocus, DiagnosticInvestigationIntent, Error, ExportedRecord, FocusedSnapshotHeader, Result, Serialize,
+    SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
 use crate::facts::EngineFact;
 use culprit_check_kit::{
@@ -21,7 +20,6 @@ use culprit_model::{
     identity::{FocusedRequestBinding, NativeIdentity},
 };
 
-use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
@@ -451,8 +449,8 @@ enum ReportRows<'a> {
     Blocking,
     CurrentRequestWork,
     Page(ReportActivityEvidence<'a>),
-    RequestMemory,
-    CompilationAdmission,
+    /// Everything that the read of an engine's own question brought back.
+    OwnAnswer,
 }
 
 impl DiagnosticEpisode {
@@ -515,37 +513,6 @@ impl DiagnosticEpisode {
         let Some(receipt) = self.report.as_ref().and_then(DiagnosticReport::prerequisite) else { return false };
         let Some(ReportRows::Page(page)) = self.report_rows(primary.0, primary.1) else { return false };
         page.matches_related_page(prerequisite.0, prerequisite.1, receipt)
-    }
-}
-
-impl CollectionDescription {
-    pub fn matches_compiler_admission_input(
-        &self,
-        answer: &DiagnosticReport,
-        rows: &[DiagnosticOriginalRow<'_>],
-    ) -> bool {
-        let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::CompilationAdmission { report })) =
-            answer
-        else {
-            return false;
-        };
-        let saved = self.compiler_report(&report.observation.capture_ref(), rows);
-        answer.is_valid() && saved.is_some_and(|saved| saved.same_inputs(report))
-    }
-
-    /// A focused grant report retains every declared raw participant from the same authenticated input.
-    pub fn matches_request_memory_input(&self, answer: &DiagnosticReport, rows: &[DiagnosticOriginalRow<'_>]) -> bool {
-        let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::RequestMemory {
-            observation,
-            peers,
-        })) = answer
-        else {
-            return false;
-        };
-        answer.is_valid()
-            && self
-                .request_memory_input(&observation.capture_ref(), rows)
-                .is_ok_and(|(_, receipts)| receipts.is_some_and(|receipts| receipts.matches(observation, peers)))
     }
 }
 

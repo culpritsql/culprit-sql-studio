@@ -10,7 +10,6 @@ mod one_at_a_time;
 mod original_history;
 mod planning;
 pub(crate) use planning::continuation_due;
-mod pages;
 mod source_reads;
 pub(crate) mod store;
 #[cfg(test)]
@@ -51,7 +50,6 @@ use culprit_core::telemetry::{
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorDetail, Result};
-use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{
     CollectionSubject, CollectionTarget,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

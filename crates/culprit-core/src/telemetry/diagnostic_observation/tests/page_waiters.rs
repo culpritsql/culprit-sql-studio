@@ -3,7 +3,7 @@ use super::{
     ActivityObservation, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, DefinitionPayload,
     DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticFocus,
     FocusSourceState, NativeIdentity, PageWaitRelation, PageWaitRequestState, SourceObservation, actor,
-    analyze_diagnostic_page_wait, focus_frame, frame, observe,
+    analyze_diagnostic_own_answer, focus_frame, frame, observe,
 };
 use crate::telemetry::EngineFocus;
 use crate::telemetry::{ActivityFrameEvidence, DiagnosticFocusPlan, MssqlDiagnosticFocus};
@@ -61,7 +61,7 @@ fn answered(
     result.waiters = said;
     assert!(result.is_valid() && result.answers(asked.as_ref()));
     let at = "2020-01-01T01:00:00Z";
-    analyze_diagnostic_page_wait(&source, &input, &[], before, at, None, None).unwrap().checkpoint
+    analyze_diagnostic_own_answer(&source, &input, &[], before, at, None, None).unwrap().checkpoint
 }
 
 fn texts((focus, asked): &(ActivityWaitFocus, Option<AskedChain>)) -> Vec<ChainAnswer> {

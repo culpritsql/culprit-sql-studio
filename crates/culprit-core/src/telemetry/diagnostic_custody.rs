@@ -20,7 +20,7 @@ pub(crate) enum DiagnosticRoute<'a> {
     Original(DiagnosticSourceKind),
     RecordedExecution,
     SourceRead,
-    Focused(FocusedAnalysis<'a>, Option<&'a DiagnosticInvestigationIntent>),
+    Focused(FocusedAnalysis, Option<&'a DiagnosticInvestigationIntent>),
 }
 
 pub(crate) fn diagnostic_route<'a>(
@@ -84,7 +84,7 @@ pub fn evidence_cache_source(
             && source.observation.covers_request()
             && investigation.is_none());
     }
-    if source.page_wait_targets().is_some() {
+    if source.finds_incidents() {
         return Ok(source.partition_is_consistent()
             && source.observation.covers_request()
             && (investigation.is_none() || eligible_source(source, investigation)?));

@@ -10,8 +10,7 @@ use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CompilerWaiterObservation,
-    DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, MssqlDiagnosticFocus,
-    analyze_diagnostic_compilation_admission,
+    DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, MssqlDiagnosticFocus, analyze_diagnostic_own_answer,
 };
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
@@ -137,7 +136,7 @@ pub(super) fn answered() -> DiagnosticEpisode {
     let records = super::operational_records(&rows);
     let rows = super::original_rows(&rows, &records);
     let at = "2020-01-01T00:03:00Z";
-    let update = analyze_diagnostic_compilation_admission(&source, &input, &rows, &checkpoint, at, None).unwrap();
+    let update = analyze_diagnostic_own_answer(&source, &input, &rows, &checkpoint, at, None, None).unwrap();
     update.checkpoint.episodes[0].clone()
 }
 
@@ -152,13 +151,11 @@ fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and
             gateways: vec![rows[1].0.clone()],
         }),
     }));
-    let matches = |source: &CollectionDescription| {
-        source.matches_compiler_admission_input(&report, &super::original_rows(&rows, &records))
-    };
+    let matches = |source: &CollectionDescription| source.has_rows_of(&report, &super::original_rows(&rows, &records));
     assert!(matches(&source));
     let different_measurement = super::super::super::compiler_admission::tests::gateway("2", 4);
     assert_eq!(rows[1].1.key, different_measurement.key);
-    assert!(!source.matches_compiler_admission_input(
+    assert!(!source.has_rows_of(
         &report,
         &super::original_rows(&rows, &[records[0].clone(), TelemetryRecord::Operational(different_measurement)])
     ));
@@ -193,7 +190,7 @@ fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways(
             .zip(&records)
             .map(|(reference, record)| DiagnosticOriginalRow { reference, record })
             .collect::<Vec<_>>();
-        source.matches_compiler_admission_input(&report, &observed)
+        source.has_rows_of(&report, &observed)
     };
     assert!(matches(&prerequisite));
 
@@ -228,25 +225,24 @@ fn exact_compiler_waiter_produces_a_distinct_question_and_retains_every_gateway_
     let records = super::operational_records(&rows);
     let rows = super::original_rows(&rows, &records);
     let update =
-        analyze_diagnostic_compilation_admission(&source, &input, &rows, &checkpoint, "2020-01-01T00:03:00Z", None)
-            .unwrap();
+        analyze_diagnostic_own_answer(&source, &input, &rows, &checkpoint, "2020-01-01T00:03:00Z", None, None).unwrap();
     let episode =
         update.checkpoint.episodes.iter().find(|episode| episode.matches_compilation_admission_focus(&focus)).unwrap();
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Analyzed);
     let report = episode.report.as_ref().unwrap();
     assert_eq!(report.references().count(), 2);
-    assert!(source.matches_compiler_admission_input(report, &rows));
+    assert!(source.has_rows_of(report, &rows));
     let retained: DiagnosticReport = serde_json::from_slice(&serde_json::to_vec(report).unwrap()).unwrap();
-    assert!(source.matches_compiler_admission_input(&retained, &rows));
-    assert!(!source.matches_compiler_admission_input(
+    assert!(source.has_rows_of(&retained, &rows));
+    assert!(!source.has_rows_of(
         &retained,
         &[
             DiagnosticOriginalRow { reference: rows[1].reference, record: rows[0].record },
             DiagnosticOriginalRow { reference: rows[0].reference, record: rows[1].record }
         ]
     ));
-    assert!(!source.matches_compiler_admission_input(&retained, &rows[..1]));
+    assert!(!source.has_rows_of(&retained, &rows[..1]));
     let revision = update.revisions.iter().find(|revision| revision.episode.id == episode.id).unwrap();
     assert!(revision.inputs.contains(&focus.parent));
     assert!(report.references().all(|reference| revision.inputs.contains(reference)));
@@ -269,8 +265,7 @@ fn an_answer_about_compiling_is_never_too_late_for_its_incident() {
     let rows = super::original_rows(&rows, &records);
     for asked in [&waiting, &over] {
         let answered =
-            analyze_diagnostic_compilation_admission(&source, &input, &rows, asked, "2020-01-01T01:05:00Z", None)
-                .unwrap();
+            analyze_diagnostic_own_answer(&source, &input, &rows, asked, "2020-01-01T01:05:00Z", None, None).unwrap();
         let [revision] = answered.revisions.as_slice() else { panic!("one incident asked") };
         assert_eq!(revision.episode.lifecycle, asked.episodes[0].lifecycle);
         assert_eq!(revision.episode.analysis, Status::Analyzed);
@@ -298,8 +293,7 @@ fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_
     let (checkpoint, focus) = question();
     let (source, input, _) = captured(focus.clone(), false);
     let update =
-        analyze_diagnostic_compilation_admission(&source, &input, &[], &checkpoint, "2020-01-01T00:03:00Z", None)
-            .unwrap();
+        analyze_diagnostic_own_answer(&source, &input, &[], &checkpoint, "2020-01-01T00:03:00Z", None, None).unwrap();
     let episode =
         update.checkpoint.episodes.iter().find(|episode| episode.matches_compilation_admission_focus(&focus)).unwrap();
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
@@ -330,7 +324,7 @@ fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_
         let records = super::operational_records(&native);
         let rows = super::original_rows(&native, &records);
         assert!(
-            analyze_diagnostic_compilation_admission(&source, &input, &rows, &checkpoint, "2020-01-01T00:03:00Z", None)
+            analyze_diagnostic_own_answer(&source, &input, &rows, &checkpoint, "2020-01-01T00:03:00Z", None, None)
                 .is_err(),
             "{defect}"
         );
@@ -415,7 +409,7 @@ fn an_incident_about_compiling_knows_what_everybody_ran_also_if_nobody_waits_any
     };
     result.waiters = Some(focus.take_answers(&asked, said, vec![]));
     let at = "2020-01-01T00:03:00Z";
-    let update = analyze_diagnostic_compilation_admission(&source, &input, &[], &opened, at, None).unwrap();
+    let update = analyze_diagnostic_own_answer(&source, &input, &[], &opened, at, None, None).unwrap();
     let episode = &update.checkpoint.episodes[0];
     assert_eq!((episode.answers.len(), episode.report.is_none()), (1, true));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved, "nobody has seen the gateways");

@@ -422,6 +422,17 @@ class EngineRosterTests(unittest.TestCase):
                 self.assertEqual([f"{module}::{made}>(row, poll)" in line and f"Self::{own}(*own)" in line for line in lines],
                                  [True] * asks, (owner.tag, made))
 
+    def test_only_the_engine_that_asked_reads_what_came_back(self):
+        questions = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_focuses")[1].split("macro_rules!")[0]
+        for owner in self.manifest.owners:
+            asks = 1 if owner.knowledge.focus else 0
+            path = f"<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.focus}<$Request> as "
+            for call, into in (("::read(own, read)", f"answer.found.map($Answer::{owner.variant})"),
+                               ("::has_rows_of(own, read, saved)", f"($Fact::{owner.variant}(own), $Answer::{owner.variant}(saved))"),
+                               ("::called_for_by(&own)", f"map($Recipe::{owner.variant})"), ("::finds_incidents(own)", "Some(")):
+                lines = [line for line in questions.splitlines() if call in line and path in line]
+                self.assertEqual([into in line for line in lines], [True] * asks, (owner.tag, call))
+
     def test_an_answer_counts_only_for_a_signal_of_its_own_engine(self):
         text = roster.render_knowledge_union(self.manifest)
         diagnoses = text.split("macro_rules! engine_diagnoses")[1].split("macro_rules!")[0]
@@ -429,7 +440,9 @@ class EngineRosterTests(unittest.TestCase):
             path, own = owner.knowledge.diagnosis, owner.variant
             self.assertEqual(diagnoses.count(f"            {own}($crate::{owner.tag.replace('-', '_')}::{path}),"), 1 if path else 0, owner.tag)
             pairs = [line for line in diagnoses.splitlines() if f"(Self::{own}(own), " in line]
-            self.assertEqual([f"$Signal::{own}(signal)" in line for line in pairs], [True] if path else [], owner.tag)
+            following = f"(Self::{own}(own), Self::{own}(earlier)) => Self::{own}("
+            self.assertEqual([f"$Signal::{own}(signal)" in line or following in line for line in pairs], [True] * 2 if path else [], owner.tag)
+            self.assertEqual(diagnoses.count(following), 1 if path else 0, owner.tag)
 
     def test_every_engine_with_a_scheduler_of_its_own_says_what_its_runs_are(self):
         text = roster.render_knowledge_union(self.manifest)

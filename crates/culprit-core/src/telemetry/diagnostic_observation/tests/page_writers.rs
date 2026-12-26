@@ -5,15 +5,14 @@ use super::{
     NativeIdentity, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor,
-    analyze_diagnostic_page_wait, digest, focus_frame, frame, observe,
+    analyze_diagnostic_own_answer, digest, focus_frame, frame, observe,
 };
 use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS,
-    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
-    analyze_diagnostic_page_writers, plan_from_later_row,
+    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector, plan_from_later_row,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate};
 use crate::telemetry::{DiagnosticOriginalRow, EngineDiagnosis};
@@ -100,7 +99,7 @@ fn scenario_of(mut waiter: ActivityObservation, peers: usize, role: Option<bool>
         vec![page],
     );
     let rows = [DiagnosticOriginalRow { reference: &focused.2[0].0, record: &super::page_record(&focused.2[0].1) }];
-    let mapped = analyze_diagnostic_page_wait(
+    let mapped = analyze_diagnostic_own_answer(
         &focused.0,
         &focused.1,
         &rows,
@@ -204,7 +203,8 @@ pub(super) fn answered() -> (DiagnosticEpisode, DiagnosticEpisode) {
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }];
     let page = &scenario.mapped.checkpoint;
-    let writers = analyze_diagnostic_page_writers(&source, &input, &rows, page, "2020-01-01T00:04:00Z", None).unwrap();
+    let writers =
+        analyze_diagnostic_own_answer(&source, &input, &rows, page, "2020-01-01T00:04:00Z", None, None).unwrap();
     (page.episodes[0].clone(), writers.checkpoint.episodes[0].clone())
 }
 
@@ -624,12 +624,13 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     blocking_contexts.push(blocker.clone());
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
-    let update = analyze_diagnostic_page_writers(
+    let update = analyze_diagnostic_own_answer(
         &source,
         &input,
         &rows,
         &scenario.mapped.checkpoint,
         "2020-01-01T00:04:00Z",
+        None,
         None,
     )
     .unwrap();
@@ -679,12 +680,13 @@ fn missing_current_requests_changed_mapping_and_partial_visibility_never_supply_
         let (source, input, reference, row) = writer_read(&scenario, state, complete);
         let rows =
             [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
-        let update = analyze_diagnostic_page_writers(
+        let update = analyze_diagnostic_own_answer(
             &source,
             &input,
             &rows,
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
+            None,
             None,
         )
         .unwrap();
@@ -737,26 +739,28 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
     };
     point.candidates.swap(0, 1);
     assert!(
-        analyze_diagnostic_page_writers(
+        analyze_diagnostic_own_answer(
             &source,
             &input,
             &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(changed.clone()) }],
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
             None,
+            None
         )
         .is_err()
     );
     let mut forged = reference.clone();
     forged.payload_sha256 = digest(b"forged writer payload").into();
     assert!(
-        analyze_diagnostic_page_writers(
+        analyze_diagnostic_own_answer(
             &source,
             &input,
             &[DiagnosticOriginalRow { reference: &forged, record: &TelemetryRecord::Operational(row.clone()) }],
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
             None,
+            None
         )
         .is_err()
     );
@@ -806,12 +810,13 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     )
     .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap();
-    let update = analyze_diagnostic_page_writers(
+    let update = analyze_diagnostic_own_answer(
         &source,
         &input,
         &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }],
         &scenario.mapped.checkpoint,
         "2020-01-01T00:04:00Z",
+        None,
         None,
     )
     .unwrap();
@@ -933,13 +938,14 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
     assert_eq!(original.investigation_event, captured.episode.investigation_event);
     assert_eq!(original.recovery, Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.1.clone() }));
 
-    let update = analyze_diagnostic_page_writers(
+    let update = analyze_diagnostic_own_answer(
         &source,
         &input,
         &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }],
         &recovered.checkpoint,
         "2020-01-01T01:05:00Z",
         Some(&intent),
+        None,
     )
     .unwrap();
     assert!(update.checkpoint.episodes.is_empty(), "completed history stays in the immutable revision");

@@ -47,8 +47,7 @@ impl DiagnosticEpisode {
         )?;
         Some(match rows {
             ReportObservation::Page(proof) => ReportRows::Page(ReportActivityEvidence { source, proof }),
-            ReportObservation::CompilationAdmission => ReportRows::CompilationAdmission,
-            ReportObservation::RequestMemory => ReportRows::RequestMemory,
+            ReportObservation::CompilationAdmission | ReportObservation::RequestMemory => ReportRows::OwnAnswer,
         })
     }
 }

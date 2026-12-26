@@ -66,6 +66,17 @@ impl OwnAnswer for MssqlDiagnosticReport {
     fn leads_on_from(&self) -> Option<&DiagnosticEvidenceRef> {
         if let Self::PageWait { observation, after_wait: false, .. } = self { Some(observation) } else { None }
     }
+
+    /// The writers of a page don't say who blocked those who waited for it. The answer about the page did.
+    fn following(mut self, earlier: &Self) -> Self {
+        if let Self::PageWaitWriters { blocking_contexts, .. } = &mut self
+            && let Self::PageWait { blocking_contexts: known, .. }
+            | Self::PageWaitWriters { blocking_contexts: known, .. } = earlier
+        {
+            blocking_contexts.clone_from(known);
+        }
+        self
+    }
 }
 
 impl NativeAnswer for MssqlDiagnosticReport {

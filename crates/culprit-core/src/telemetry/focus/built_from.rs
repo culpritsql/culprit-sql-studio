@@ -3,7 +3,8 @@ use super::{ActivityObservation, CollectionDescription, DiagnosticEvidenceRef, D
 use crate::{
     facts::EngineFact,
     telemetry::{
-        ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal, EngineSignal, SourceObservation, TelemetryRecord,
+        ActivityFrameEvidence, DiagnosticEpisode, DiagnosticSignal, EngineSignal, RecipeSelector, SourceObservation,
+        TelemetryRecord,
     },
 };
 use culprit_model::CaptureIdentity;
@@ -103,6 +104,16 @@ impl CollectionDescription {
     ) -> Option<LaterRow<'a, Self, EngineFact>> {
         let scope = self.own_scope().filter(|_| self.observation.covers_request())?;
         Some(LaterRow { source: self, scope, reference, fact: record.operational()?.body.engine_fact()? })
+    }
+
+    /// Whether its engine can find incidents of their own in it. No poll shows them, so its rows stay evidence.
+    pub fn finds_incidents(&self) -> bool {
+        self.own_scope().is_some_and(|scope| EngineFocus::finds_incidents(scope) == Some(true))
+    }
+
+    /// The further question that a row of this read calls for, as its engine says.
+    pub fn called_for_by(&self, reference: &DiagnosticEvidenceRef, record: &TelemetryRecord) -> Option<RecipeSelector> {
+        EngineFocus::called_for_by(&self.later_row(reference, record)?).map(RecipeSelector::Focused)
     }
 }
 

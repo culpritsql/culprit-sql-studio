@@ -6,11 +6,7 @@ use crate::facts::EngineFact;
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-
-pub struct PageWaitTargetCapture<'a> {
-    pub original_activity: Option<&'a DiagnosticCaptureRef>,
-}
+use culprit_protocol::DiagnosticEvidenceRef;
 
 pub fn focused_request_memory(
     snapshot: StateSnapshotDescription,
@@ -36,15 +32,6 @@ impl CollectionDescription {
     pub(crate) fn investigation_snapshot(&self) -> Option<&MssqlFact> {
         match &self.observation {
             SourceObservation::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } => Some(fact),
-            _ => None,
-        }
-    }
-
-    pub fn page_wait_targets(&self) -> Option<PageWaitTargetCapture<'_>> {
-        match self.investigation_snapshot()? {
-            MssqlFact::PageWaitTargetsScope { original_activity, .. } => {
-                Some(PageWaitTargetCapture { original_activity: original_activity.as_ref() })
-            }
             _ => None,
         }
     }
@@ -117,7 +104,7 @@ impl CollectionDescription {
         record: &TelemetryRecord,
         frame: &ActivityFrameEvidence<'_>,
     ) -> bool {
-        self.page_wait_targets().is_some()
+        self.finds_incidents()
             && focus.matches_activity_frame(frame)
             && record
                 .operational()

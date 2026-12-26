@@ -3,14 +3,17 @@
 
 use crate::{
     CollectionSubject, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
-    activity::{ActivityFocusSource, ActivityFrameEvidence, ActivityRequestFocus, AskedChain, SnapshotSelectionFocus},
+    activity::{
+        ActivityFocusSource, ActivityFrameEvidence, ActivityRequestFocus, AskedChain, ChainRead, SnapshotSelectionFocus,
+    },
     collection_selection::CollectionSelection,
     collector_fleet::MissingIdentity,
-    diagnostic_revision::{FocusPlan, NativeAnswer},
+    diagnostic_revision::{FocusPlan, FocusResult, NativeAnswer},
     diagnostic_scope::DiagnosticScope,
-    own_rows::Lends,
+    invalid_page,
+    own_rows::{HostSource, Lends},
 };
-use culprit_model::{ActivityKey, Counter, Result, StateSourceCoverage, i18n::Message};
+use culprit_model::{ActivityKey, Counter, Result, StateSourceCoverage, i18n::Message, locate_error};
 
 /// What a question of this engine found, as the engine reports it.
 pub trait OwnAnswer: NativeAnswer {
@@ -20,6 +23,8 @@ pub trait OwnAnswer: NativeAnswer {
     fn answers(&self, signal: &Self::Signal) -> bool;
     /// The row that a further question of this engine starts from. `None` if the answer calls for no other.
     fn leads_on_from(&self) -> Option<&DiagnosticEvidenceRef>;
+    /// The incident had the earlier answer until now. This one keeps from it what its own read can't know.
+    fn following(self, earlier: &Self) -> Self;
 }
 
 /// The incident that a question belongs to, as its engine sees it.
@@ -114,10 +119,60 @@ pub trait QuestionRead<Fact>: FocusedQuestion {
     fn of_target(target: &Fact, dataset: DatasetFields<Self::Dataset>) -> Option<Self>;
     /// The question that a capture answered, as its scope says.
     fn of_answer(scope: &Fact) -> Option<Self>;
+    /// Whether such a read can find incidents of its own, and not only answer one that asked. The collector keeps its rows
+    /// as evidence, also if no poll called for it.
+    fn finds_incidents(scope: &Fact) -> bool;
 
     /// How often the answer has what the incident asked for. `None` if the question's own report says it, or if the read
     /// can't tell.
     fn found(&self, sources: &[StateSourceCoverage], rows: &[&Fact]) -> Result<Option<u32>>;
+}
+
+/// The read that answered a question. The host has compared every row with its receipt, and has all that the capture
+/// declares, in the order in which they were read.
+pub struct AnswerRead<'a, Source: HostSource, Request> {
+    pub source: &'a Source,
+    pub capture: &'a DiagnosticCaptureRef,
+    pub rows: Vec<(&'a DiagnosticEvidenceRef, &'a Source::Row)>,
+    /// The poll that the question was made from, if [`BuildsOn::built_from`] of the scope names it.
+    pub poll: Option<&'a ActivityFrameEvidence<'a, Request, Source>>,
+}
+
+impl<'a, Source: HostSource, Request> AnswerRead<'a, Source, Request> {
+    /// For a question that one row can answer. An error if there are more.
+    pub fn only_row(&self) -> Result<Option<(&'a DiagnosticEvidenceRef, &'a Source::Row)>> {
+        match self.rows.as_slice() {
+            [] => Ok(None),
+            [row] => Ok(Some(*row)),
+            _ => Err(locate_error!(invalid_page())),
+        }
+    }
+}
+
+/// What such a read says. It is the same for every incident that asked.
+pub struct AnswerOf<'a, Request, Answer> {
+    pub found: FocusResult<Answer>,
+    /// The statements that the read brought along of those whom the question named. The host shows them in the incidents
+    /// that come next too.
+    pub texts: Option<ChainRead<'a, Request>>,
+}
+
+/// How an engine reads the answers to its questions.
+pub trait ReadsAnswer<Source: HostSource, Fact>: FocusedQuestion {
+    /// An error is only for a damaged capture, or for one that answers no question of this engine.
+    fn read<'a>(
+        scope: &'a Fact,
+        read: &AnswerRead<'a, Source, Self::Request>,
+    ) -> Result<AnswerOf<'a, Self::Request, Self::Answer>>;
+
+    /// Whether this read has every row that a saved answer names, each in the role that the answer gives it. Nobody asks
+    /// what the engine would say about them today: a newer version can judge the same rows differently, and the saved
+    /// answer stays as true as it was.
+    fn has_rows_of(scope: &Fact, read: &AnswerRead<'_, Source, Self::Request>, saved: &Self::Answer) -> bool;
+
+    /// The question that a row of a later read calls for. `None` if nobody has to ask anything more about it. The host
+    /// asks this to say how the question stands, before it loads the poll to plan it.
+    fn called_for_by(row: &LaterRow<'_, Source, Fact>) -> Option<Self::Recipe>;
 }
 
 /// What the host loads to check something that an engine made out of earlier captures.

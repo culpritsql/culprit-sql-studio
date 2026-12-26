@@ -10,6 +10,7 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::collections::{BTreeMap, BTreeSet};
+mod further;
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;
 
@@ -40,33 +41,23 @@ pub(super) fn qualify_questions(
         return Ok(BTreeSet::new());
     };
     if diagnostic_original_source_kind(&input.source).is_some() {
-        if let Some(recipes) = &assignment.recipes {
-            for episode in &mut update.checkpoint.episodes {
-                if episode.first.capture_ref() != input.parent || episode.analysis != DiagnosticAnalysisStatus::Pending
-                {
-                    continue;
-                }
-                if let Some(selector) = episode.signal.recorded_execution_selector()
-                    && culprit_core::telemetry::RecordedExecutionFocus::selector_for_scope(&episode.scope).as_ref()
-                        == Some(&selector)
-                    && let Some(recipe) = recipes.iter().find(|recipe| {
-                        recipe.purpose == RecipePurpose::Investigation
-                            && recipe.selector == selector
-                            && recipe.subjects.iter().any(|value| value.accepts(&assignment.subject))
-                    })
-                {
-                    episode.analysis = DiagnosticAnalysisStatus::Deferred;
-                    episode.issue = Some(declared_issue(Some(recipe)));
-                }
+        for episode in &mut update.checkpoint.episodes {
+            if episode.first.capture_ref() != input.parent || episode.analysis != DiagnosticAnalysisStatus::Pending {
+                continue;
+            }
+            if let Some(selector) = episode.signal.recorded_execution_selector()
+                && culprit_core::telemetry::RecordedExecutionFocus::selector_for_scope(&episode.scope).as_ref()
+                    == Some(&selector)
+                && let Some(recipe) = recipe_for(assignment, &selector)
+            {
+                episode.analysis = DiagnosticAnalysisStatus::Deferred;
+                episode.issue = Some(declared_issue(Some(recipe)));
             }
         }
         return source_read::qualify(input, assignment, update);
     }
     let is_own = input.source.own_scope().is_some();
-    let mut refused = match input.source.retained_diagnostic_route() {
-        Some(route) => super::pages::qualify(route, input, assignment, update)?,
-        None => BTreeSet::new(),
-    };
+    let mut refused = if is_own { further::qualify(input, assignment, update)? } else { BTreeSet::new() };
     // Whatever an answer found can call for one of the reads that are kept with the incident. The rules for these decide,
     // and not which question it was.
     if is_own || input.source.observation.current_request_work_result().is_some() {
@@ -189,6 +180,15 @@ pub(super) fn qualification_issue(
     let recipe =
         recipes.iter().find(|recipe| recipe.purpose == RecipePurpose::Investigation && recipe.accepts(&request));
     declared_issue(recipe)
+}
+
+/// The recipe that asks this question of the subject. None if nobody named its recipes, or if none of them does.
+fn recipe_for<'a>(assignment: &'a DiagnosticAssignment, selector: &RecipeSelector) -> Option<&'a RecipeDescriptor> {
+    assignment.recipes.as_deref()?.iter().find(|recipe| {
+        recipe.purpose == RecipePurpose::Investigation
+            && recipe.selector == *selector
+            && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
+    })
 }
 
 pub(super) fn declared_issue(recipe: Option<&RecipeDescriptor>) -> DiagnosticAnalysisIssue {

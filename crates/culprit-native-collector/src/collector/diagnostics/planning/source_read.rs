@@ -5,7 +5,6 @@ use crate::collector::outbox::DiagnosticInputRow;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::RecipePurpose;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 use culprit_protocol::source_read::ReadQuestion;
 use std::collections::{BTreeSet, HashMap};
@@ -23,7 +22,7 @@ pub(in crate::collector::diagnostics) fn qualify(
     update.step_id = capture_id(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))?;
     let mut refused = rebuild_revisions(input, update)?;
     let refusal = |(question, error): &(SourceReadQuestion, Error)| DiagnosisRefusal::Question {
-        question: match (recipe_of(assignment, *question), question.policy().source.selector()) {
+        question: match (recipe_for(assignment, &question.selector()), question.policy().source.selector()) {
             (Some(recipe), _) => recipe.id.clone(),
             (None, source) => source.unwrap_or("unknown").into(),
         },
@@ -67,14 +66,6 @@ fn share_answers(episodes: &mut [DiagnosticEpisode]) -> Result<()> {
     Ok(())
 }
 
-fn recipe_of(assignment: &DiagnosticAssignment, question: SourceReadQuestion) -> Option<&RecipeDescriptor> {
-    assignment.recipes.as_deref()?.iter().find(|recipe| {
-        recipe.purpose == RecipePurpose::Investigation
-            && recipe.selector == question.selector()
-            && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
-    })
-}
-
 /// The incident with this question. None if it doesn't fit, or if it's already there.
 fn with_question(
     input: &DiagnosticInput,
@@ -95,7 +86,7 @@ fn with_question(
         return Ok(None);
     }
     let found = if assignment.recipes.is_some() {
-        declared_issue(recipe_of(assignment, question))
+        declared_issue(recipe_for(assignment, &question.selector()))
     } else {
         DiagnosticAnalysisIssue::SourceUnavailable { code: None, stopped: None }
     };

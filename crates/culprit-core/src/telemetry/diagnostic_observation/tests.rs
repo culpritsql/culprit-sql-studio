@@ -8,7 +8,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityWait, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus,
     DiagnosticPopulation, DiagnosticSourceKind, EngineConditionSource, ExportedRecord, PageWaitObservation,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, analyze_diagnostic_page_wait,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, analyze_diagnostic_own_answer,
 };
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticOriginalRow};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
@@ -1024,7 +1024,7 @@ fn an_empty_focused_checkpoint_requires_a_valid_clock_and_the_current_controller
     let mut previous = first.checkpoint;
     previous.episodes.clear();
     let analyze = |checkpoint: &DiagnosticCheckpoint, at: &str| {
-        analyze_diagnostic_page_wait(&source, &input, &[], checkpoint, at, None, None)
+        analyze_diagnostic_own_answer(&source, &input, &[], checkpoint, at, None, None)
     };
     let valid_at = "2020-01-01T01:00:00Z";
     let update = analyze(&previous, valid_at).unwrap();
@@ -1044,7 +1044,7 @@ fn a_request_that_a_question_missed_leaves_the_incident_open_without_an_answer()
         PageWaitRelation::Unqualified,
         vec![],
     );
-    let update = analyze_diagnostic_page_wait(
+    let update = analyze_diagnostic_own_answer(
         &focused.0,
         &focused.1,
         &[],
@@ -1115,7 +1115,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
         focus_frame(focus.clone(), PageWaitRequestState::SameStatement, PageWaitRelation::OriginalObserved, vec![page]);
     let records = focused.2.iter().map(|(_, page)| page_record(page)).collect::<Vec<_>>();
     let rows = original_rows(&focused.2, &records);
-    let update = analyze_diagnostic_page_wait(
+    let update = analyze_diagnostic_own_answer(
         &focused.0,
         &focused.1,
         &rows,
@@ -1139,7 +1139,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     for record in [page_record(&substituted), renamed] {
         let rows = [DiagnosticOriginalRow { reference: &focused.2[0].0, record: &record }];
         assert!(
-            analyze_diagnostic_page_wait(
+            analyze_diagnostic_own_answer(
                 &focused.0,
                 &focused.1,
                 &rows,

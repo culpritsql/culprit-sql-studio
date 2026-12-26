@@ -9,7 +9,6 @@ use culprit_model::{
     locate_error,
 };
 use culprit_protocol::blocking::ShortWait;
-use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_id};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,17 +61,6 @@ impl DiagnosticAnalysisInput<'_> {
     }
 
     fn step_id(&self, limits: RunLimits<'_>, route: &DiagnosticRoute<'_>) -> Result<String> {
-        if let DiagnosticRoute::Focused(analysis, _) = route
-            && let Some(RetainedRoute::PairedActivity(activity)) = analysis.retained_route()
-        {
-            return capture_id(&(
-                "paired-page-task-intake-v1",
-                self.controller_version,
-                self.parent,
-                activity,
-                self.checkpoint,
-            ));
-        }
         capture_id(&(
             "diagnostic-analysis-v1",
             self.controller_version,

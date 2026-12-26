@@ -1,5 +1,5 @@
 //! The same diagnostic update crosses the analysis boundary and the durable commit journal.
-use crate::{DiagnosticCaptureRef, DiagnosticCheckpoint, diagnostic_revision::DiagnosticRevision};
+use crate::{DiagnosticCheckpoint, diagnostic_revision::DiagnosticRevision};
 use serde::{Deserialize, Serialize};
 
 mod leaving_out;
@@ -15,13 +15,6 @@ pub struct DiagnosticUpdate<Episode, Intent> {
     /// Transaction replay data, authenticated against original revision bodies before proposal.
     pub historical_episodes: Vec<Episode>,
     pub checkpoint: DiagnosticCheckpoint<Episode>,
-}
-
-/// Work selected by an authenticated native observation. The queue opens no database connection.
-#[derive(Clone, Copy)]
-pub enum RetainedRoute<'a> {
-    PairedActivity(&'a DiagnosticCaptureRef),
-    AttachContext,
 }
 
 /// A question can need every row of a poll, and not only the row that it is about.

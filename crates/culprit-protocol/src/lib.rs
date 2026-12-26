@@ -85,7 +85,6 @@ pub mod own_incidents;
 pub mod own_recipes;
 pub mod own_rows;
 pub mod own_scan;
-mod page_investigation;
 mod published_resources;
 mod range_domain;
 mod read_connections;
@@ -199,7 +198,6 @@ pub use fleet_lifecycle::{
 pub use incident_read::*;
 pub use native_read_sql::{CatalogDefinitionKind, GenericExplain, NativeRow};
 pub use outbox::*;
-pub use page_investigation::PageInvestigation;
 pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
 pub use read_fingerprint::declared_read_fingerprint;

@@ -9,10 +9,10 @@ use crate::request_work::page_waits::{
 };
 use culprit_mssql_portable::reports::{focus::FocusSourceState, page_writers::PageWriterRelation};
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, StateSnapshotDescription,
+    DiagnosticEvidenceRef, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
     collector_fleet::{DiagnosticAnalysisIssue as Issue, MissingIdentity},
-    diagnostic_revision::{FocusResult, NewAnswer},
+    diagnostic_revision::FocusResult,
 };
 
 impl MssqlDiagnosticReport {
@@ -29,19 +29,17 @@ impl MssqlDiagnosticReport {
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
-    /// What the answer of this capture says about the page, and what everybody ran who waited for it.
+    /// What this answer says about the page.
     pub fn page_analysis(
         &self,
         source: &impl ActivityFocusSource,
-        capture: &DiagnosticCaptureRef,
         row: Option<(&DiagnosticEvidenceRef, &PageWaitObservation<RequestPoint<N, L>>)>,
         blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
-        let found = match row {
+        match row {
             Some((receipt, page)) => self.mapped_page(source, receipt, page, blocking_contexts),
             None => FocusResult::unresolved(None, self.missing_page_issue()),
-        };
-        self.read(capture).iter().fold(found, |found, read| found.with_answer(NewAnswer::of(read)))
+        }
     }
 
     fn mapped_page(
@@ -91,23 +89,16 @@ impl<Row> PageWaitWriterFocus<Row> {
         &self,
         snapshot: &StateSnapshotDescription<D>,
         row: Option<(&DiagnosticEvidenceRef, &PageWaitWriterObservation<Row>)>,
-        previous: Option<&MssqlDiagnosticReport>,
     ) -> FocusResult<MssqlDiagnosticReport> {
         let Some((receipt, point)) = row else {
             return FocusResult::unresolved(None, Issue::EvidenceUnavailable);
-        };
-        let blocking_contexts = match previous {
-            Some(
-                MssqlDiagnosticReport::PageWait { blocking_contexts, .. }
-                | MssqlDiagnosticReport::PageWaitWriters { blocking_contexts, .. },
-            ) => blocking_contexts.clone(),
-            _ => vec![],
         };
         let report = MssqlDiagnosticReport::PageWaitWriters {
             observation: receipt.clone(),
             page: Box::new(self.page.clone()),
             candidates: self.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
-            blocking_contexts,
+            // Only the answer about the page says who blocked those who waited for it.
+            blocking_contexts: vec![],
         };
         match point.target_state {
             PageWriterTargetState::ChangedTarget => FocusResult::unresolved(Some(report), Issue::SourceChanged),

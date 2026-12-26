@@ -28,7 +28,6 @@ pub mod yugabyte;
 
 use crate::analysis::jobs;
 use crate::redact::SourceLabels;
-use crate::telemetry::MssqlFocusFact;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 use culprit_check_kit::{
     incident_limit::{Extent, FailureWeight},
@@ -186,10 +185,6 @@ impl EngineFact {
             |fact| fact.redact_definition(grammar),
             Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
         )
-    }
-
-    pub(crate) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis<'_>> {
-        ask!(investigations, self, |fact| fact.focused_analysis(), None)
     }
 
     pub fn engine(&self) -> culprit_model::EngineId {

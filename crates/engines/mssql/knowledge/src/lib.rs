@@ -62,6 +62,7 @@ mod own_later_rows;
 mod own_logs;
 pub mod own_policies;
 mod own_proofs;
+mod own_reads;
 pub mod own_reports;
 pub mod own_rows;
 mod own_saved_catalog;

@@ -8,16 +8,6 @@ use culprit_protocol::{
 };
 pub mod diagnostic;
 
-pub fn page_recipe(investigation: culprit_protocol::PageInvestigation) -> MssqlFocusedRecipeKind {
-    use culprit_protocol::PageInvestigation;
-    match investigation {
-        PageInvestigation::Wait => MssqlFocusedRecipeKind::PageWait,
-        PageInvestigation::Tasks => MssqlFocusedRecipeKind::PageWaitTasks,
-        PageInvestigation::Writers => MssqlFocusedRecipeKind::PageWaitWriters,
-        PageInvestigation::Holders => MssqlFocusedRecipeKind::PageTaskHolders,
-    }
-}
-
 /// What a focused question means for the recipes that ask it. Every column is required.
 pub struct FocusedRules {
     /// A target and an activity question must choose the same native dataset as the recipe.

@@ -2895,8 +2895,7 @@ OWNED_WORDS = (
     (re.compile(r"\bis_shown_by_(?:poll|row|own_row)(?:_of)?\b"),
      r"crates/(?:culprit-protocol|culprit-knowledge-roster|engines/[^/]+/knowledge|culprit-core/src/telemetry/focus/built_from\.rs)",
      "a poll and a later row can each fit and belong to two incidents. Ask is_proven, or is_contradicted_by"),
-    # Two files still wait for the questions that follow from an answer to move to SQL Server's packages.
-    (re.compile(r"(?i:mssql)|page_wait|PageInvestigation"), r"(?!crates/culprit-native-collector/)|.*/(?:pages/planning|outbox/diagnostic_types)\.rs",
+    (re.compile(r"(?i:mssql)|page_wait|PageInvestigation"), r"(?!crates/culprit-native-collector/)",
      "the collector asks every engine the same way, through culprit_protocol::own_focus"),
 )
 

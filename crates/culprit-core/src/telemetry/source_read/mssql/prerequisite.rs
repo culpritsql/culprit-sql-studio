@@ -81,9 +81,7 @@ impl CollectionDescription {
         };
         SourceReadExecutionScope::from_context(SourceReadQuestion::Mssql(proof.question()), &context).is_ok()
             && result.matches_original_request(&original_source.source, &context, actor)
-            && self
-                .compiler_report(&observation.capture_ref(), rows)
-                .is_some_and(|report| report.observation == **observation)
+            && self.own_answer_about(observation, rows).is_some()
     }
 
     pub(super) fn has_mssql_original(

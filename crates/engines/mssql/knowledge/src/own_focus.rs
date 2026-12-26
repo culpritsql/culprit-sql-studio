@@ -278,6 +278,11 @@ where
         })
     }
 
+    /// A page that a task waits for. The request of the task doesn't say so itself.
+    fn finds_incidents(scope: &MssqlFact<RequestPoint<N, L>, Source, Row>) -> bool {
+        matches!(scope, MssqlFact::PageWaitTargetsScope { .. })
+    }
+
     fn found(
         &self,
         sources: &[StateSourceCoverage],

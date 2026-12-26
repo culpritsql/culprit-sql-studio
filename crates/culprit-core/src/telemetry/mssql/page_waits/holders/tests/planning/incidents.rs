@@ -5,9 +5,9 @@ use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation, SourceReadQuestion,
-    StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders, is_proven,
-    observe_diagnostic_activity, observe_diagnostic_later_read,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_own_answer, is_proven, observe_diagnostic_activity,
+    observe_diagnostic_later_read,
 };
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
@@ -495,23 +495,25 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         let mut nonzero = reference.clone();
         nonzero.row_ordinal = 1;
         assert!(
-            analyze_diagnostic_page_task_holders(
+            analyze_diagnostic_own_answer(
                 &source,
                 &nonzero.capture_ref(),
                 &[DiagnosticOriginalRow { reference: &nonzero, record: &exported.record }],
                 &admitted.checkpoint,
                 "2026-11-13T10:02:00Z",
                 None,
+                None
             )
             .is_err(),
             "a singleton aggregate has exactly its original ordinal zero"
         );
-        let update = analyze_diagnostic_page_task_holders(
+        let update = analyze_diagnostic_own_answer(
             &source,
             &reference.capture_ref(),
             &[DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
             &admitted.checkpoint,
             "2026-11-13T10:02:00Z",
+            None,
             None,
         )
         .unwrap();

@@ -2023,7 +2023,7 @@ macro_rules! engine_recipes {
 /// Declare the closed union of the follow-up questions that only one engine asks, and what they answer.
 #[macro_export]
 macro_rules! engine_focuses {
-    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident, read from $Source:ident) => {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident about $Request:ident, asked by $Incident:ident, selected from $Dataset:ident with $Recipe:ident as $Selection:ident, answered by $Fact:ident, read from $Source:ident, found as $Answer:ident) => {
         $(#[$meta])*
         $vis enum $union {
             Mssql($crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>),
@@ -2132,6 +2132,37 @@ macro_rules! engine_focuses {
                     _ => None,
                 }
             }
+
+            pub(crate) fn finds_incidents(scope: &$Fact) -> Option<bool> {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match scope {
+                    $Fact::Mssql(own) => Some(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::QuestionRead<_>>::finds_incidents(own)),
+                    _ => None,
+                }
+            }
+
+            /// What the engine of a read says that it shows. `None` if that engine asks no such questions.
+            pub(crate) fn read<'a>(scope: &'a $Fact, read: &::culprit_protocol::own_focus::AnswerRead<'a, $Source, $Request>) -> Option<::culprit_model::Result<::culprit_protocol::own_focus::AnswerOf<'a, $Request, $Answer>>> {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match scope {
+                    $Fact::Mssql(own) => Some(<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::read(own, read).map(|answer| ::culprit_protocol::own_focus::AnswerOf { found: answer.found.map($Answer::Mssql), texts: answer.texts })),
+                    _ => None,
+                }
+            }
+
+            /// Whether a read still has the rows of a saved answer. An engine that asked nothing has none.
+            pub(crate) fn has_rows_of(scope: &$Fact, read: &::culprit_protocol::own_focus::AnswerRead<'_, $Source, $Request>, saved: &$Answer) -> bool {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match (scope, saved) {
+                    ($Fact::Mssql(own), $Answer::Mssql(saved)) => <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::has_rows_of(own, read, saved),
+                    _ => false,
+                }
+            }
+
+            pub(crate) fn called_for_by(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> Option<$Recipe> {
+                if let Some(own) = row.of() { return <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::called_for_by(&own).map($Recipe::Mssql); }
+                None
+            }
         }
 
         impl From<$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request>> for $union {
@@ -2223,6 +2254,14 @@ macro_rules! engine_diagnoses {
 
             fn leads_on_from(&self) -> ::std::option::Option<&::culprit_protocol::DiagnosticEvidenceRef> {
                 match self { Self::Mssql(own) => ::culprit_protocol::own_focus::OwnAnswer::leads_on_from(own), }
+            }
+
+            fn following(self, earlier: &Self) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match (self, earlier) {
+                    (Self::Mssql(own), Self::Mssql(earlier)) => Self::Mssql(::culprit_protocol::own_focus::OwnAnswer::following(own, earlier)),
+                    (own, _) => own,
+                }
             }
         }
 

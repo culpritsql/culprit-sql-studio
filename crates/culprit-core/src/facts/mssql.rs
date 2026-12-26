@@ -15,7 +15,7 @@ mod kept;
 #[cfg(test)]
 mod reader_work;
 mod replication;
-pub use investigations::{PageWaitTargetCapture, focused_request_memory};
+pub use investigations::focused_request_memory;
 mod telemetry;
 
 impl EngineFact {

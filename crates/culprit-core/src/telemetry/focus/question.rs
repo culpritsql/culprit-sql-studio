@@ -11,8 +11,8 @@ use super::{
     DiagnosticEvidenceRef, RecordedExecutionFocus, Serialize, TS,
 };
 use crate::telemetry::{
-    CollectionSelection, DiagnosticEpisode, FocusedRecipeKind, RecipeSelector, SnapshotDataset, SnapshotSelectionFocus,
-    SourceReadFocus, TelemetryRecord,
+    CollectionSelection, DiagnosticEpisode, EngineDiagnosis, FocusedRecipeKind, RecipeSelector, SnapshotDataset,
+    SnapshotSelectionFocus, SourceReadFocus, TelemetryRecord,
 };
 use culprit_model::{Result, i18n::Message};
 use culprit_protocol::activity::AskedChain;
@@ -48,7 +48,7 @@ culprit_knowledge_roster::engine_focuses! {
     #[serde(untagged)]
     pub enum EngineFocus about ActivityObservation, asked by DiagnosticEpisode,
     selected from NativeDataset with FocusedRecipeKind as CollectionSelection, answered by EngineFact,
-    read from CollectionDescription
+    read from CollectionDescription, found as EngineDiagnosis
 }
 
 /// What a question starts from: a recorded execution, a saved source, or a request that was seen running.

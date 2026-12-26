@@ -146,7 +146,7 @@ impl WriterInvestigation {
             .unwrap();
         assert_eq!(contexts.len(), 2, "all original MARS contexts are retained, including candidate overlap");
         let page_rows = page_input.original_rows();
-        let mut explained = analyze_diagnostic_page_wait(
+        let mut explained = analyze_diagnostic_own_answer(
             &page_input.source,
             &page_input.parent,
             &page_rows,
@@ -252,13 +252,14 @@ impl WriterInvestigation {
 
     pub(super) fn proposal(&self, input: &DiagnosticInput) -> DiagnosticUpdate {
         let rows = input.original_rows();
-        let analyzed = analyze_diagnostic_page_writers(
+        let analyzed = analyze_diagnostic_own_answer(
             &input.source,
             &input.parent,
             &rows,
             input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:03Z",
             Some(&self.intent),
+            None,
         )
         .unwrap();
         assert_eq!(analyzed.revisions.len(), 1);
