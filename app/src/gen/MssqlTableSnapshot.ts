@@ -3,6 +3,7 @@ import type { Counter } from "./Counter";
 import type { MssqlIndexConfiguration } from "./MssqlIndexConfiguration";
 import type { MssqlObjectIdentity } from "./MssqlObjectIdentity";
 import type { MssqlTableFullText } from "./MssqlTableFullText";
+import type { MssqlTableIndexOperation } from "./MssqlTableIndexOperation";
 import type { MssqlTableSizeSource } from "./MssqlTableSizeSource";
 import type { MssqlTableStorageConfiguration } from "./MssqlTableStorageConfiguration";
 import type { MssqlTableTemporalConfiguration } from "./MssqlTableTemporalConfiguration";
@@ -15,4 +16,4 @@ estimated_rows: Counter | null, reserved_bytes: Counter | null, data_bytes: Coun
 /**
  * Current native table enrollment only, not CDC processing progress or retained change history.
  */
-tracked_by_cdc: boolean | null, };
+tracked_by_cdc: boolean | null, index_operation: MssqlTableIndexOperation, };

@@ -41,6 +41,7 @@ sql_unavailable?: PayloadUnavailable,
  */
 maintenance?: MaintenanceKind, waiting_on_lock?: boolean, 
 /**
- * How it is known whom it waits for, if the server didn't say so itself.
+ * How it is known whom it waits for, if the server didn't say so itself. `Unknown` if it waits for somebody whom this
+ * read doesn't name.
  */
 blocking_status?: ActivityBlockingStatus, };

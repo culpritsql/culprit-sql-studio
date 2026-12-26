@@ -2,6 +2,7 @@
 import type { ActivityCondition } from "./ActivityCondition";
 import type { ActivityKey } from "./ActivityKey";
 import type { ActivityPolicy } from "./ActivityPolicy";
+import type { ClientWait } from "./ClientWait";
 import type { DiagnosticOriginalCondition } from "./DiagnosticOriginalCondition";
 import type { EngineSignal } from "./EngineSignal";
 import type { NativeIdentity } from "./NativeIdentity";
@@ -21,4 +22,12 @@ key: ActivityKey,
  * Whom they waited for. The case goes on as long as somebody waits behind it. It can be the number alone if the
  * session is out of sight. `None` if the poll didn't know, and then the case ends when its request stops waiting.
  */
-head?: WaitHead, } | { "kind": "client-result-output", key: ActivityKey, statement_identity: NativeIdentity | null, } | EngineSignal;
+head?: WaitHead, } | { "kind": "client-result-output", 
+/**
+ * The request that showed first that the client has stopped.
+ */
+key: ActivityKey, statement_identity: NativeIdentity | null, 
+/**
+ * `None` if nothing says whose request it is. The incident is then about this request alone.
+ */
+client: ClientWait | null, } | EngineSignal;

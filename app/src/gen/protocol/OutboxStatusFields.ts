@@ -2,6 +2,7 @@
 import type { FailedStage } from "../FailedStage";
 import type { OutboxLimits } from "../OutboxLimits";
 import type { QuarantineCounts } from "../QuarantineCounts";
+import type { RestingPool } from "../RestingPool";
 import type { UnreadDatabase } from "../UnreadDatabase";
 import type { OutboxEntryFields } from "./OutboxEntryFields";
 
@@ -33,4 +34,8 @@ failed_work: Array<FailedStage>,
 /**
  * The databases that the collector hadn't read for a while when it looked last, the longest first.
  */
-unread: Array<UnreadDatabase>, entries: Array<OutboxEntryFields<Req>>, next_cursor: string | null, };
+unread: Array<UnreadDatabase>,
+/**
+ * The pools that rested when the collector looked last, because two of their databases gave no answer.
+ */
+resting_pools: Array<RestingPool>, entries: Array<OutboxEntryFields<Req>>, next_cursor: string | null, };

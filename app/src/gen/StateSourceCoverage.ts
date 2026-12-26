@@ -4,6 +4,7 @@ import type { CatalogPart } from "./CatalogPart";
 import type { CollectionStop } from "./CollectionStop";
 import type { CostliestPart } from "./CostliestPart";
 import type { ErrorCode } from "./ErrorCode";
+import type { FailureKindsPart } from "./FailureKindsPart";
 import type { MissingRight } from "./MissingRight";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
@@ -26,6 +27,10 @@ part?: CatalogPart,
  * Set when the capture has only the entries that cost the server the most.
  */
 costliest?: CostliestPart, 
+/**
+ * Set when the capture has only the most frequent kinds of failure.
+ */
+failure_kinds?: FailureKindsPart, 
 /**
  * Set when the server's list of statements was full.
  */

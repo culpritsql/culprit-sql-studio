@@ -22,4 +22,9 @@ healthy: LocalizedText | null, status: SignalStatus, measurement_scope?: Measure
 /**
  * For a resource with a cap: how often it reached it. `None` for every other number.
  */
-limit?: LimitUse, label_message: Message, };
+limit?: LimitUse, 
+/**
+ * How many hours the server counted for this value, up to the scan. `None` where the source doesn't say it, for
+ * example because somebody may have reset the counter.
+ */
+counted_hours?: number, label_message: Message, };

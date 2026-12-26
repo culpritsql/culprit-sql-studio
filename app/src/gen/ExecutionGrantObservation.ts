@@ -7,6 +7,7 @@ import type { GrantStatementRelationship } from "./GrantStatementRelationship";
 import type { MeasurementScope } from "./MeasurementScope";
 import type { MssqlWorkloadGroupTempdbObservation } from "./MssqlWorkloadGroupTempdbObservation";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { NativeValue } from "./NativeValue";
 import type { RequestGrantAssociation } from "./RequestGrantAssociation";
 
 export type ExecutionGrantObservation<Request> = { source: string, 
@@ -38,4 +39,4 @@ workload_group_tempdb: MssqlWorkloadGroupTempdbObservation | null, queue: Execut
  * Exact native identifiers and other properties can remain useful when they are insufficient to prove a shared
  * resource link. These source-owned properties do not establish portable units or causal relationships.
  */
-native_properties: { [key in string]: string }, available_columns: Array<string>, native_null_columns: Array<string>, };
+native_properties: { [key in string]: NativeValue }, available_columns: Array<string>, native_null_columns: Array<string>, };

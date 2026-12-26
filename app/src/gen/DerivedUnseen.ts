@@ -3,4 +3,4 @@
 /**
  * Why no reading shows a session that others waited for.
  */
-export type DerivedUnseen = "not-visible" | "not-listed" | { "on-node": { node: string, } } | "no-session-shows-it";
+export type DerivedUnseen = "not-visible" | "not-listed" | { "on-node": { node: string, } } | "no-session-shows-it" | { "prepared": { name: string | null, } };

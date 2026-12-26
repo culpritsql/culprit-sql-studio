@@ -12,10 +12,10 @@ import type { OutputBlockingReport } from "./OutputBlockingReport";
 import type { PostgresIndexBuildWait } from "./PostgresIndexBuildWait";
 import type { PostgresRelationLockTag } from "./PostgresRelationLockTag";
 import type { WindowActivityPoint } from "./WindowActivityPoint";
-import type { WindowClickHouseCapture } from "./WindowClickHouseCapture";
 import type { WindowJobsPoint } from "./WindowJobsPoint";
 import type { WindowMemoryClerkPoint } from "./WindowMemoryClerkPoint";
 import type { WindowMemoryGrantPoint } from "./WindowMemoryGrantPoint";
+import type { WindowRecordedCapture } from "./WindowRecordedCapture";
 import type { WindowReplicationPoint } from "./WindowReplicationPoint";
 import type { WindowResourceCapture } from "./WindowResourceCapture";
 import type { WindowSchemaCatalog } from "./WindowSchemaCatalog";
@@ -23,4 +23,4 @@ import type { WindowSpillPoint } from "./WindowSpillPoint";
 import type { WindowStoragePoint } from "./WindowStoragePoint";
 import type { WindowWaitInterval } from "./WindowWaitInterval";
 
-export type WindowTelemetry = { clickhouse?: Array<WindowClickHouseCapture>, resources: Array<WindowResourceCapture>, wait_intervals: Array<WindowWaitInterval>, activity: Array<WindowActivityPoint<BlockingReport<NativeLockEvidence, MaintenanceProgressEntry<MaintenanceCommand, PostgresIndexBuildWait>, MetadataQueueReport<MetadataQueueResource, MetadataQueueCandidate>, OutputBlockingReport<PostgresRelationLockTag>>>>, deadlocks: Array<Deadlock>, replication: Array<WindowReplicationPoint>, node_resources?: Array<NodeResources>, storage?: Array<WindowStoragePoint>, memory_clerks?: Array<WindowMemoryClerkPoint>, memory_grants?: Array<WindowMemoryGrantPoint>, spills?: Array<WindowSpillPoint>, jobs?: Array<WindowJobsPoint>, schema?: WindowSchemaCatalog, };
+export type WindowTelemetry = { recorded?: Array<WindowRecordedCapture>, resources: Array<WindowResourceCapture>, wait_intervals: Array<WindowWaitInterval>, activity: Array<WindowActivityPoint<BlockingReport<NativeLockEvidence, MaintenanceProgressEntry<MaintenanceCommand, PostgresIndexBuildWait>, MetadataQueueReport<MetadataQueueResource, MetadataQueueCandidate>, OutputBlockingReport<PostgresRelationLockTag>>>>, deadlocks: Array<Deadlock>, replication: Array<WindowReplicationPoint>, node_resources?: Array<NodeResources>, storage?: Array<WindowStoragePoint>, memory_clerks?: Array<WindowMemoryClerkPoint>, memory_grants?: Array<WindowMemoryGrantPoint>, spills?: Array<WindowSpillPoint>, jobs?: Array<WindowJobsPoint>, schema?: WindowSchemaCatalog, };

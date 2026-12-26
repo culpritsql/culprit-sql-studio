@@ -14,7 +14,16 @@ export type DerivedDiagnosisDescription = { analysis_id: string, analyzer: Compo
 /**
  * Explicitly approved labels remain available even when evaluation emits no rows.
  */
-display: DerivedDisplayContext, recorded_at: string, observed_from: string, observed_until: string, inputs: Array<DerivedInputReference>, origin: AnalysisOrigin, 
+display: DerivedDisplayContext, recorded_at: string, 
+/**
+ * When it happened: the server's time of what was judged. Older captures that it's compared with don't move it. Only
+ * with [`DerivedContextIssue::UnknownServerTime`], it's the time of the read.
+ */
+observed_from: string, observed_until: string, 
+/**
+ * When the collector read what was judged, which says how fresh the answer is.
+ */
+judged_read_from: string, judged_read_until: string, inputs: Array<DerivedInputReference>, origin: AnalysisOrigin, 
 /**
  * Completeness of the explicitly selected original inputs, never a healthy native population verdict.
  */

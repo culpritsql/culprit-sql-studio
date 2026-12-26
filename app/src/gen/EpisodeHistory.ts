@@ -11,6 +11,7 @@ import type { EarlierIncident } from "./EarlierIncident";
 import type { EpisodeRevision } from "./EpisodeRevision";
 import type { HeavyWork } from "./HeavyWork";
 import type { KeptAnswer } from "./KeptAnswer";
+import type { Moments } from "./Moments";
 import type { NotFollowed } from "./NotFollowed";
 import type { Recurrence } from "./Recurrence";
 import type { UtcInstant } from "./UtcInstant";
@@ -65,6 +66,10 @@ can_be_named_later?: boolean,
  * The same wait has another incident, which follows the lock and names whoever takes part.
  */
 goes_on_in?: CaseLink, 
+/**
+ * When it happened. Only of a trouble that was a single moment.
+ */
+moments?: Moments, 
 /**
  * Only of an incident that ended because nobody could follow it.
  */
