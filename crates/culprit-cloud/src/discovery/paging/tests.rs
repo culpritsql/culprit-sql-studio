@@ -193,21 +193,27 @@ async fn aws_databases_without_an_address_are_named_when_the_search_asks_for_the
     let mut without_reader = cluster.clone();
     without_reader["DBClusterIdentifier"] = json!("cluster-4");
     without_reader["Endpoint"] = json!("cluster-4.abc123.us-east-1.rds.amazonaws.com");
+    let mut only_readers = cluster.clone();
+    only_readers["DBClusterIdentifier"] = json!("cluster-5");
+    only_readers["ReaderEndpoint"] = json!("cluster-5.ro-abc123.us-east-1.rds.amazonaws.com");
     let roster = culprit_portable_roster::builtin_roster();
     for (terms, found, warnings) in [
-        (vec![], vec!["cluster-4", "server-9"], vec!["server-1 and server-2", "cluster-3"]),
+        (vec![], vec!["cluster-4", "cluster-5-reader", "server-9"], vec!["server-1 and server-2", "cluster-3"]),
         (vec!["server-2".into()], vec![], vec!["server-2"]),
-        (vec!["db-3".into()], vec!["cluster-4"], vec!["cluster-3"]),
+        (vec!["db-3".into()], vec!["cluster-4", "cluster-5-reader"], vec!["cluster-3"]),
+        (vec!["cluster-5".into()], vec!["cluster-5-reader"], vec![]),
         (vec!["server-9".into()], vec!["server-9"], vec![]),
     ] {
         let fake = Fake::default();
         fake.aws.lock().unwrap().extend([
             identity(),
             Ok(json!({"DBInstances":[creating, unnamed, other_engine, instance(9)]})),
-            Ok(json!({"DBClusters":[cluster, without_reader]})),
+            Ok(json!({"DBClusters":[cluster, without_reader, only_readers]})),
         ]);
         let result = aws_with(&fake, &region(), &terms, deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
         assert_eq!(result.items.iter().map(|row| row.server.as_str()).collect::<Vec<_>>(), found, "{terms:?}");
+        let readers = result.items.iter().find(|row| row.server == "cluster-5-reader");
+        assert!(readers.is_none_or(|row| row.host == only_readers["ReaderEndpoint"]), "{terms:?}");
         let named = |databases: &&str| t!("engine.discover.no_address", databases = *databases);
         assert_eq!(result.warnings, warnings.iter().map(named).collect::<Vec<_>>(), "{terms:?}");
         assert_eq!(result.has_more, !warnings.is_empty(), "{terms:?}");

@@ -555,17 +555,17 @@ fn rds_rows(
         };
         let db = str_of(c, "DatabaseName");
         let reader = format!("{id}-reader");
-        for (endpoint, name) in [("Endpoint", id), ("ReaderEndpoint", reader.as_str())] {
-            let host = str_of(c, endpoint);
-            // Not every cluster has an address for its readers.
-            if host.is_none() && endpoint == "ReaderEndpoint" {
-                continue;
-            }
-            let Some(profile) = profile_for(tag, name, db, host) else { continue };
-            let Some(host) = host else {
+        let (writers, readers) = (str_of(c, "Endpoint"), str_of(c, "ReaderEndpoint"));
+        // Not every cluster has both addresses. With one of them it can be watched.
+        if writers.or(readers).is_none() {
+            if let Some(profile) = profile_for(tag, id, db, None) {
                 out.without_address.push((id.into(), db.unwrap_or(profile.default_database()).into()));
-                continue;
-            };
+            }
+            continue;
+        }
+        for (host, name) in [(writers, id), (readers, reader.as_str())] {
+            let Some(host) = host else { continue };
+            let Some(profile) = profile_for(tag, name, db, Some(host)) else { continue };
             let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(c));
             let iam = c.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
             let port = c.get("Port").and_then(|p| p.as_u64());
