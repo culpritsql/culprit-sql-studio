@@ -17,6 +17,7 @@ use crate::{
     QuotedRelation,
     statements::{integer, nonnegative},
 };
+use culprit_check_kit::statement_changes::SurveyedStatements;
 use culprit_model::{
     Result,
     native_counters::MeasurementValue,
@@ -55,13 +56,6 @@ pub struct Work {
 pub struct Selection {
     pub condition: String,
     pub all: SurveyedStatements,
-}
-
-/// What the server said about all of its statements just before it listed some of them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SurveyedStatements {
-    pub statements: u32,
-    pub totals: Vec<StatementCounter>,
 }
 
 fn expression(amount: &Amount) -> String {

@@ -1,9 +1,7 @@
 //! What each statement did in an interval, so that the shared rule can rank them by every kind of work.
-use super::{
-    exact_calls, io_wait_ms, postgres_sample_metrics,
-    window::{Definitions, Interval, Work},
-};
+use super::{exact_calls, io_wait_ms, postgres_sample_metrics, window::Definitions};
 use crate::statements::is_top_level;
+use culprit_check_kit::statement_changes::{ChangedStatement, StatementInterval};
 use culprit_model::{
     Result, TelemetryInterval,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
@@ -21,14 +19,14 @@ use culprit_protocol::{StatementQueryMetrics, UnlistedStatements};
 /// The server counts the work of a nested statement in the statement that called it too. So it can be ranked, but it isn't
 /// a part of the whole.
 pub(super) fn recorded<'a>(
-    interval: &'a Interval<'_>,
+    interval: &'a StatementInterval<'_>,
     definitions: &Definitions<'a>,
 ) -> Result<Option<RecordedInterval<'a>>> {
     let Some(mut unlisted) = not_listed(interval) else { return Ok(None) };
     let mut whole = RecordedWork { extent: interval.extent, ..RecordedWork::nothing() };
     whole.add(&unlisted.work);
     let (mut queries, mut undescribed) = (vec![], vec![]);
-    for (key, Work { sample, extent, .. }) in &interval.statements {
+    for (key, ChangedStatement { sample, extent, .. }) in &interval.statements {
         let definition = definitions.entries.get(key);
         if definition.is_some_and(|definition| definition.origin.excludes_application_work()) {
             continue;
@@ -61,7 +59,7 @@ pub(super) fn recorded<'a>(
 }
 
 /// Each of them can be another entry of a listed statement, such as the one of another user.
-fn not_listed(interval: &Interval<'_>) -> Option<OmittedStatements> {
+fn not_listed(interval: &StatementInterval<'_>) -> Option<OmittedStatements> {
     let mut rest = OmittedStatements::nothing();
     rest.add(&sum(interval.unlisted)?, false);
     rest.add_nested(&sum(interval.nested)?, false);

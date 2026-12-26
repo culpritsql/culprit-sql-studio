@@ -3,10 +3,11 @@
 use super::{
     MAX_EXACT_COUNT, exact_calls, postgres_sample_metrics,
     recorded::recorded,
-    window::{CounterPoint, Definition, Definitions, Interval, Intervals, entry_key},
+    window::{CounterPoint, Definition, Definitions, Intervals, attach_baseline},
 };
 use crate::paged_capture::STATEMENTS;
 use crate::statements::is_top_level;
+use culprit_check_kit::statement_changes::{StatementInterval, entry_key};
 use culprit_model::{
     NativeQueryIdentity, Result, WaitClass, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
@@ -98,7 +99,7 @@ pub(super) fn project_population(
         }
         let id = scoped_id(&effective_sample.identity)?;
         let mut query = build_query_stat(id.clone(), text.to_owned(), metrics, effective_sample)?;
-        let preceding = intervals.previous.as_ref().map(|interval| interval.attach_baseline(&key, &mut query));
+        let preceding = intervals.previous.as_ref().map(|interval| attach_baseline(interval, &key, &mut query));
         let preceding = preceding.transpose()?.flatten();
         evidence.push(StatementContribution { id, counter: row.position, definition: def.position, preceding });
         queries.push(query);
@@ -108,7 +109,7 @@ pub(super) fn project_population(
         None
     } else if let Some(totals) = denominator.filter(|totals| totals.time_ms > 0.0) {
         let (windowed, window_start, window_end, window_hours) = match &intervals.current {
-            Some(Interval { from, until, hours, .. }) => {
+            Some(StatementInterval { from, until, hours, .. }) => {
                 (true, Some(canonical_time(from.as_str())?), Some(canonical_time(until.as_str())?), Some(*hours))
             }
             None => (false, None, Some(canonical_time(&primary.context.observed_until)?), None),

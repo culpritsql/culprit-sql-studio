@@ -1,13 +1,11 @@
 //! Queries and original rows for each registered PostgreSQL stream.
 use super::native::{self, metadata::Metadata};
 use crate::{
-    family::{
-        catalog::DefinitionIdentity as _,
-        statement_history::{CounterEpoch, StatementRead, StatementRecord},
-    },
+    family::{catalog::DefinitionIdentity as _, statement_history::StatementRead},
     paged_capture::{INDEXES, PageRead as Recipe, PageRow, STATEMENTS, TABLES},
     retention::{self, RetentionCoverage},
 };
+use culprit_check_kit::statement_changes::{CounterEpoch, StatementRecord};
 use culprit_model::{GrammarProfile, Result};
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::text_query::Row;

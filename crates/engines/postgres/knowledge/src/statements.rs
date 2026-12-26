@@ -4,13 +4,13 @@ pub mod workload;
 
 use crate::family::{
     CULPRIT_TAG, QuotedRelation, iso_micros,
-    statement_history::CounterEpoch,
     statement_selection::{Amount, Selection, Work},
     statements as family,
 };
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
+use culprit_check_kit::statement_changes::CounterEpoch;
 use culprit_model::{
     Counter, Error, ErrorCode, MeasurementScope, NativeQueryIdentity, ObservationBounds, Profile, ResetMarker, Result,
     UtcInstant,

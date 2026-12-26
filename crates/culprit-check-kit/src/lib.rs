@@ -55,6 +55,7 @@ pub mod request_work;
 pub mod sections;
 pub mod settings;
 pub mod sql_lint;
+pub mod statement_changes;
 pub mod statement_handle;
 pub mod statistics;
 pub mod storage;

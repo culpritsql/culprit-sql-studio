@@ -1,0 +1,387 @@
+//! What one read of a server's statement counters hands to the collector, and what the collector remembers of it for the
+//! next one.
+//!
+//! The first read lists all statements that it may read. For some time the next ones list only statements that have run
+//! since the read before, and of those only the ones that did most. The others are one sum. Each listed statement brings
+//! its totals of both reads, so every read answers for its own interval, whatever happened to an earlier capture.
+//!
+//! What identifies a statement and what makes it one of those that did most is up to its engine: [`CountedStatements`].
+use crate::counter_growth::{CounterGrowth, EarlierReading};
+use culprit_model::{
+    Counter, MeasurementScope, NativeQueryIdentity, ObservationBounds, ResetMarker, Result, UtcInstant,
+    native_counters::MeasurementValue,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
+    workload::family::WorkExtent,
+};
+use culprit_protocol::{
+    CollectionStop, EarlierTotals, StatementCounterBlock, StatementCounterSample, StatementPopulation, StatementsSince,
+    UnlistedStatements,
+};
+use std::{collections::HashMap, hash::Hash, mem::size_of, sync::Arc, time::Duration};
+
+mod interval;
+pub use interval::{ChangedStatement, EntryKey, StatementInterval, entry_key};
+
+/// What only an engine knows about the statements that its servers count.
+pub trait CountedStatements {
+    /// What tells an entry of the server from its other ones.
+    type Entry: Copy + Eq + Hash;
+
+    fn entry(identity: &NativeQueryIdentity) -> Result<Self::Entry>;
+    /// Whether another statement called this one. The server then counts its work in the caller too.
+    fn is_nested(identity: &NativeQueryIdentity) -> bool;
+    /// How much of each kind of work these counters show. Every statement has the same kinds in the same order.
+    fn work(&self, totals: &[StatementCounter]) -> Vec<f64>;
+    fn limits(&self) -> ListLimits;
+}
+
+/// How many statements a read lists between two full ones, and what the next read may keep of it.
+#[derive(Clone, Copy, Debug)]
+pub struct ListLimits {
+    /// For each kind of work, how many of the statements that did most of it get a place.
+    pub places: &'static [usize],
+    pub every_statement_after: Duration,
+    /// A larger read isn't remembered, so the one after it lists every statement again.
+    pub remembered_bytes: usize,
+}
+
+/// What the server said about all of its statements just before it listed some of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurveyedStatements {
+    pub statements: u32,
+    pub totals: Vec<StatementCounter>,
+}
+
+/// What the server says about the counters of all statements together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CounterEpoch {
+    /// When it last set all of them to zero.
+    pub reset: ResetMarker,
+    /// How often it had to remove statements to make room for others.
+    pub removals: Option<Counter>,
+}
+
+impl CounterEpoch {
+    /// For a server that doesn't say. Two of its reads are never compared.
+    pub const UNKNOWN: Self = Self { reset: ResetMarker::Unknown, removals: None };
+}
+
+/// The numbers and IDs of one read. A statement's text or a value never gets here.
+#[derive(Debug)]
+pub struct StatementMemory<Entry> {
+    observed_at: UtcInstant,
+    /// When a read last listed all that it may.
+    listed_every_at: UtcInstant,
+    epoch: CounterEpoch,
+    /// The sums of all statements.
+    totals: Vec<StatementCounter>,
+    /// Whether it has every statement of the server.
+    complete: bool,
+    /// All statements of a read have the same counters, so their names are here once.
+    names: Vec<(RuntimeMetricKey, RuntimeMetricUnit)>,
+    statements: HashMap<Entry, Remembered>,
+}
+
+#[derive(Debug)]
+struct Remembered {
+    reset: ResetMarker,
+    totals: Box<[Option<MeasurementValue>]>,
+}
+
+impl<Entry: Copy + Eq + Hash> StatementMemory<Entry> {
+    /// Whether the server has counted on since. After a restart, a reset or a step of its clock back nothing is compared.
+    fn continues_until(&self, epoch: &CounterEpoch, observed_at: &UtcInstant) -> bool {
+        epoch.reset != ResetMarker::Unknown
+            && epoch.reset == self.epoch.reset
+            && ObservationBounds::new(self.observed_at.as_str(), observed_at.as_str())
+                .is_some_and(|bounds| bounds.has_positive_duration())
+    }
+
+    fn lists_every_statement_again(&self, observed_at: &UtcInstant, after: Duration) -> bool {
+        ObservationBounds::new(self.listed_every_at.as_str(), observed_at.as_str())
+            .and_then(|bounds| bounds.duration())
+            .is_none_or(|elapsed| elapsed >= after)
+    }
+
+    fn earlier(&self, entry: Entry, sample: &StatementCounterSample) -> EarlierTotals {
+        if let Some(statement) = self.statements.get(&entry) {
+            let totals = self.names.iter().zip(&statement.totals);
+            let totals = totals.filter_map(|((key, unit), total)| {
+                Some(StatementCounter { key: key.clone(), unit: *unit, total: total.clone()? })
+            });
+            let earlier = EarlierTotals::Counted { reset: statement.reset.clone(), totals: totals.collect() };
+            // A counter that only one of the reads has can't be compared.
+            return if earlier.is_valid_before(sample) { earlier } else { EarlierTotals::NotListed };
+        }
+        let counted_only_since = match &sample.reset {
+            ResetMarker::At(start) => ObservationBounds::new(self.observed_at.as_str(), start).is_some(),
+            ResetMarker::Unknown | ResetMarker::Generation(_) => self.complete,
+        };
+        if counted_only_since { EarlierTotals::Absent } else { EarlierTotals::NotListed }
+    }
+
+    fn remember(&mut self, entry: Entry, sample: &StatementCounterSample) -> Result<()> {
+        let mut totals = vec![None; self.names.len()];
+        for counter in &sample.totals {
+            let name = (&counter.key, counter.unit);
+            let at = self.names.iter().position(|(key, unit)| (key, *unit) == name).unwrap_or_else(|| {
+                self.names.push((counter.key.clone(), counter.unit));
+                totals.push(None);
+                self.names.len() - 1
+            });
+            totals[at] = Some(counter.total.clone());
+        }
+        let remembered = Remembered { reset: sample.reset.clone(), totals: totals.into() };
+        match self.statements.insert(entry, remembered) {
+            Some(_) => Err(CollectionStop::InvalidPage.error()),
+            None => Ok(()),
+        }
+    }
+
+    /// How much memory it takes.
+    pub fn bytes(&self) -> usize {
+        let counters = |statement: &Remembered| {
+            let reset = match &statement.reset {
+                ResetMarker::At(text) | ResetMarker::Generation(text) => text.capacity(),
+                ResetMarker::Unknown => 0,
+            };
+            reset + size_of_val(&*statement.totals)
+        };
+        self.statements.capacity() * size_of::<(Entry, Remembered)>()
+            + self.statements.values().map(counters).sum::<usize>()
+    }
+}
+
+/// Whether the server can have removed a statement, and all that it had counted, between two reads. Without both numbers
+/// nobody knows.
+pub fn removed_since(before: Option<Counter>, now: Option<Counter>) -> bool {
+    before.zip(now).is_none_or(|(before, now)| before != now)
+}
+
+/// How the totals of a statement in one read continue the ones of the read before.
+pub fn earlier_reading<'a>(
+    earlier: &'a EarlierTotals,
+    sample: &StatementCounterSample,
+    removed_since: bool,
+) -> EarlierReading<'a> {
+    match earlier {
+        EarlierTotals::Counted { reset, totals } => match (reset, &sample.reset) {
+            (ResetMarker::Unknown, _) | (_, ResetMarker::Unknown) => EarlierReading::StartNotRecorded(totals),
+            (before, now) if before == now => EarlierReading::Continued(totals),
+            _ => EarlierReading::Restarted,
+        },
+        // Without a recorded start, the server can have started the entry more than once.
+        EarlierTotals::Absent => {
+            EarlierReading::NoEntry { removed_since: removed_since || sample.reset == ResetMarker::Unknown }
+        }
+        EarlierTotals::NotListed => EarlierReading::Unknown,
+    }
+}
+
+/// A record of a read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StatementRecord {
+    Listed(StatementCounterBlock),
+    All(StatementPopulation),
+}
+
+/// A statement that has run since the read before.
+struct Changed {
+    sample: StatementCounterSample,
+    earlier: EarlierTotals,
+    /// None if nobody knows which part of its totals is new.
+    growth: Option<CounterGrowth>,
+    work: Vec<f64>,
+    nested: bool,
+}
+
+/// One read of the statements while its rows come in.
+///
+/// Each row can have its own clock, a little after the one before. The time of the first row holds for the counters of the
+/// whole read, so an engine has to read all of them before it hands out the first one.
+pub struct StatementRead<Engine: CountedStatements> {
+    engine: Engine,
+    scope: MeasurementScope,
+    before: Option<Arc<StatementMemory<Engine::Entry>>>,
+    surveyed: Option<SurveyedStatements>,
+    /// None until the first row.
+    now: Option<StatementMemory<Engine::Entry>>,
+    lists_every: bool,
+    changed: Vec<Changed>,
+    unchanged: u32,
+    unlisted: UnlistedStatements,
+    nested: UnlistedStatements,
+}
+
+impl<Engine: CountedStatements> StatementRead<Engine> {
+    /// `surveyed` is what the server said about all statements if it has more of them than the read may list.
+    pub fn new(
+        engine: Engine,
+        scope: MeasurementScope,
+        before: Option<Arc<StatementMemory<Engine::Entry>>>,
+        surveyed: Option<SurveyedStatements>,
+    ) -> Self {
+        Self {
+            engine,
+            scope,
+            before,
+            surveyed,
+            now: None,
+            lists_every: true,
+            changed: vec![],
+            unchanged: 0,
+            unlisted: UnlistedStatements::none(),
+            nested: UnlistedStatements::none(),
+        }
+    }
+
+    /// The records of these rows. The ones of a choice come with the last rows.
+    pub fn records(
+        &mut self,
+        epoch: CounterEpoch,
+        rows: Vec<StatementCounterSample>,
+        last: bool,
+    ) -> Result<Vec<StatementRecord>> {
+        let Some(first) = rows.first() else { return if last { self.finish() } else { Ok(vec![]) } };
+        if self.now.is_none() {
+            self.start(epoch, first.observed_at.clone());
+        }
+        let now = self.now.as_mut().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let removed =
+            self.before.as_ref().is_some_and(|before| removed_since(before.epoch.removals, now.epoch.removals));
+        let (mut every, mut compared) = (vec![], vec![]);
+        for mut sample in rows {
+            sample.observed_at = now.observed_at.clone();
+            let entry = Engine::entry(&sample.identity)?;
+            now.remember(entry, &sample)?;
+            if self.surveyed.is_none() {
+                add(&mut now.totals, &sample.totals)?;
+            }
+            let Some(before) = &self.before else {
+                every.push(sample);
+                continue;
+            };
+            let earlier = before.earlier(entry, &sample);
+            if self.lists_every {
+                compared.push((sample, earlier));
+            } else if matches!(&earlier, EarlierTotals::Counted { reset, totals }
+                if *reset == sample.reset && *totals == sample.totals)
+            {
+                self.unchanged += 1;
+            } else {
+                let growth = earlier_reading(&earlier, &sample, removed).growth(&sample.totals);
+                // A statement that the read before had left out did little until then. It's shown rather than hidden.
+                let work = self.engine.work(growth.as_ref().map_or(&sample.totals, |growth| &growth.totals));
+                let nested = Engine::is_nested(&sample.identity);
+                self.changed.push(Changed { sample, earlier, growth, work, nested });
+            }
+        }
+        self.leave_out()?;
+        let blocks =
+            StatementCounterBlock::pack(every).into_iter().chain(StatementCounterBlock::pack_changes(compared));
+        let mut records: Vec<_> = blocks.map(StatementRecord::Listed).collect();
+        if last {
+            records.extend(self.finish()?);
+        }
+        Ok(records)
+    }
+
+    fn start(&mut self, epoch: CounterEpoch, observed_at: UtcInstant) {
+        self.before = self.before.take().filter(|before| before.continues_until(&epoch, &observed_at));
+        let after = self.engine.limits().every_statement_after;
+        let since = self.before.as_ref().filter(|before| !before.lists_every_statement_again(&observed_at, after));
+        self.lists_every = since.is_none();
+        self.now = Some(StatementMemory {
+            listed_every_at: since.map_or(&observed_at, |before| &before.listed_every_at).clone(),
+            observed_at,
+            epoch,
+            totals: self.surveyed.as_ref().map(|all| all.totals.clone()).unwrap_or_default(),
+            complete: self.surveyed.is_none(),
+            names: vec![],
+            statements: HashMap::new(),
+        });
+    }
+
+    /// Only the statements that did most stay. The first ones of a part of the rows include the first ones of all rows, so
+    /// this can run after each part, and the read never holds more than one part besides its choice.
+    fn leave_out(&mut self) -> Result<()> {
+        let mut listed = vec![false; self.changed.len()];
+        for (kind, places) in self.engine.limits().places.iter().enumerate() {
+            let amount = |at: &usize| self.changed[*at].work.get(kind).copied().unwrap_or(0.0);
+            let mut order: Vec<_> = (0..listed.len()).filter(|at| amount(at) > 0.0).collect();
+            order.sort_by(|a, b| amount(b).total_cmp(&amount(a)));
+            order.into_iter().take(*places).for_each(|at| listed[at] = true);
+        }
+        let mut listed = listed.into_iter();
+        let (changed, unlisted) =
+            std::mem::take(&mut self.changed).into_iter().partition::<Vec<_>, _>(|_| listed.next() == Some(true));
+        self.changed = changed;
+        for Changed { growth, nested, .. } in unlisted {
+            let sum = if nested { &mut self.nested } else { &mut self.unlisted };
+            sum.statements += 1;
+            sum.without_earlier += u32::from(growth.as_ref().is_none_or(|growth| !growth.continues));
+            sum.extent = sum.extent.max(growth.as_ref().map_or(WorkExtent::AtLeast, |growth| growth.extent));
+            if let Some(growth) = growth {
+                add(&mut sum.totals, &growth.totals)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<Vec<StatementRecord>> {
+        let Some(now) = &self.now else { return Ok(vec![]) };
+        let invalid = || CollectionStop::InvalidPage.error();
+        let changed = std::mem::take(&mut self.changed).into_iter().map(|changed| (changed.sample, changed.earlier));
+        let blocks = StatementCounterBlock::pack_changes(changed.collect());
+        let read = u32::try_from(now.statements.len()).map_err(|_| invalid())?;
+        let population = StatementPopulation {
+            scope: self.scope,
+            observed_at: now.observed_at.clone(),
+            reset: now.epoch.reset.clone(),
+            removals: now.epoch.removals,
+            statements: self.surveyed.as_ref().map_or(read, |all| all.statements),
+            totals: now.totals.clone(),
+            since: self.before.as_ref().map(|before| StatementsSince {
+                observed_at: before.observed_at.clone(),
+                removals: before.epoch.removals,
+                totals: before.totals.clone(),
+                unchanged: self.unchanged,
+                unlisted: self.unlisted.clone(),
+                nested: self.nested.clone(),
+            }),
+        };
+        if !population.is_valid() {
+            return Err(invalid());
+        }
+        let blocks = blocks.into_iter().map(StatementRecord::Listed);
+        Ok(blocks.chain([StatementRecord::All(population)]).collect())
+    }
+
+    /// What the next read needs, once all rows have come in and the server is still the same. None if there was nothing.
+    pub fn remembered(self) -> Option<StatementMemory<Engine::Entry>> {
+        let most = self.engine.limits().remembered_bytes;
+        self.now.filter(|now| now.bytes() <= most)
+    }
+}
+
+/// Adds the counters of a statement to a sum. One that a statement doesn't have adds nothing.
+fn add(sum: &mut Vec<StatementCounter>, totals: &[StatementCounter]) -> Result<()> {
+    let invalid = || CollectionStop::InvalidPage.error();
+    for counter in totals {
+        let Some(known) = sum.iter_mut().find(|known| (&known.key, known.unit) == (&counter.key, counter.unit)) else {
+            sum.push(counter.clone());
+            continue;
+        };
+        known.total = match (&known.total, &counter.total) {
+            (MeasurementValue::Integer(sum), MeasurementValue::Integer(more)) => {
+                MeasurementValue::count(sum.get().checked_add(more.get()).ok_or_else(invalid)?)
+            }
+            (MeasurementValue::Real(sum), MeasurementValue::Real(more)) => MeasurementValue::Real(sum + more),
+            _ => return Err(invalid()),
+        };
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
