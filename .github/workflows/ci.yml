@@ -185,6 +185,7 @@ jobs:
           - fixture: mysql
             os: ubuntu-latest
             more: "mysql-metadata-context mysql-group-replication mysql-settings mysql-settings-healthy mysql-automatic-blocking mysql-automatic-row-lock mysql-automatic-recovery"
+          - { fixture: mysql-8.0, os: ubuntu-latest }
           - { fixture: mysql-5.7, os: ubuntu-latest }
           - { fixture: mariadb-10.6, os: ubuntu-latest }
           - { fixture: mariadb-10.11, os: ubuntu-latest }

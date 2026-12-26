@@ -57,6 +57,7 @@ FIXTURES = (
     Fixture("postgres", "postgres:18.6", "postgres", 5432, "culprit_smoke", "postgres",
             options=("-c", "wal_level=logical", "-c", "max_prepared_transactions=16", "-c", "autovacuum=on")),
     Fixture("mysql", "mysql:8.4", "mysql", 3306, "culprit_smoke", "root", "2g"),
+    Fixture("mysql-8.0", "mysql:8.0", "mysql", 3306, "culprit_smoke", "root", "2g"),
     Fixture("mysql-5.7", "mysql:5.7", "mysql", 3306, "culprit_smoke", "root", "2g", "linux/amd64",
             ("--master-info-repository=TABLE", "--relay-log-info-repository=TABLE")),
     *(Fixture(f"mariadb-{version}", f"mariadb:{version}", "mysql", 3306, "culprit_smoke", "root")
@@ -758,9 +759,9 @@ SELECT 1;"""
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-mysql-host", MYSQL_OPERATIONAL_TESTS)
             self.test("culprit-mysql-host", "real_server::scheduled_events::")
-            if fixture.name in ("mysql", "mariadb-11.8"):
+            if fixture.name in ("mysql", "mysql-8.0", "mariadb-11.8"):
                 self.test("culprit-mysql-host", "real_server::settings::")
-            if fixture.name == "mysql":
+            if fixture.name in ("mysql", "mysql-8.0"):
                 self.test("culprit-mysql-host", NO_GROUP_REPLICATION_TEST)
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")

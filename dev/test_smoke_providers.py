@@ -326,6 +326,31 @@ class PostgresReleases(unittest.TestCase):
                 self.assertIn("Verified 1 disposable", output.getvalue())
 
 
+class MysqlReleases(unittest.TestCase):
+    root = Path(smoke.ROOT)
+
+    def test_every_release_that_a_scheduled_read_is_approved_for_has_a_server_in_ci(self):
+        profile = (self.root / "crates/engines/mysql/knowledge/src/reads/capture/profile.rs").read_text(encoding="utf-8")
+        approved = re.search(r"pub const EVERY: Releases = &\[([A-Z0-9_, ]+)\];", profile)[1].split(", ")
+        self.assertIn("MYSQL_8_0", approved)
+        workflow = (self.root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        in_ci = re.findall(r"- (?:\{ )?fixture: ([^\s,]+)", workflow)
+        images = {fixture.image for fixture in smoke.FIXTURES if fixture.name in in_ci}
+        for release in approved:
+            product, major, minor = release.lower().split("_")
+            self.assertIn(f"{product}:{major}.{minor}", images)
+
+    def test_mysql_8_0_runs_every_test_of_8_4(self):
+        ran = {}
+        for name in ("mysql", "mysql-8.0"):
+            database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == name))
+            with patch.object(database, "test") as test:
+                database.verify()
+            ran[name] = test.call_args_list
+        self.assertGreater(len(ran["mysql"]), 8)
+        self.assertEqual(ran["mysql-8.0"], ran["mysql"])
+
+
 class ReplicationOwnership(unittest.TestCase):
     def test_network_defaults_keep_docker_automatic_allocation_and_nonce_cleanup(self):
         commands = Mock()
