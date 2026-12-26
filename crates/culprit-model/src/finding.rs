@@ -285,6 +285,11 @@ impl<Facts> Finding<Facts> {
         !self.inactive && self.actionability.is_actionable()
     }
 
+    /// Each check measures another kind of work, so only the numbers of the same one can be compared.
+    pub fn is_measured_like<Other>(&self, other: &Finding<Other>) -> bool {
+        self.check == other.check
+    }
+
     /// A check's explicit decision that its evidence supplies context and no justified change.
     pub fn informational(&mut self) {
         self.actionability = Actionability::Information;

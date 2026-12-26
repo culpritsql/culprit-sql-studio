@@ -102,8 +102,7 @@ impl<Facts: PortableFacts> Scan<'_, Facts> {
             return Some(history.note(self.connection));
         }
         let (before, after) = (was.impact.score, now.impact.score);
-        // Two checks measure different kinds of work.
-        (was.check == now.check && before > 0.0 && after < before * SMALLER_IMPACT_RATIO)
+        (was.is_measured_like(now) && before > 0.0 && after < before * SMALLER_IMPACT_RATIO)
             .then(|| t!("model.verify.smaller", before = was.recorded_impact(), now = now.recorded_impact()))
     }
 
