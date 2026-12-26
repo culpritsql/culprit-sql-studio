@@ -110,7 +110,9 @@ test("owner-specific report imports count even when their names contain no engin
   expect(countSites(file, 'import type { CdcReport } from "../gen/CdcReport";')).toEqual({ d: 2 });
   expect(countSites(file, 'import type { CounterRatioReport } from "../gen/CounterRatioReport";')).toEqual({ d: 2 });
   expect(countSites(file, 'import type { ChangeFeedReport } from "../gen/ChangeFeedReport";')).toEqual({ d: 2 });
-  expect(countSites(file, 'import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";')).toEqual({ d: 2 });
+  expect(countSites(file, 'import type { CompilerAdmissionReport } from "../gen/CompilerAdmissionReport";')).toEqual({ d: 2 });
+  // SQL Server's requests and MySQL's sessions share this form.
+  expect(countSites(file, 'import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";')).toEqual({});
   expect(countSites(file, 'import type { RetainedFailureReport } from "../gen/RetainedFailureReport";')).toEqual({});
   expect(countSites(file, 'import type { JobsReport } from "../gen/JobsReport";')).toEqual({});
   expect(countSites(file, 'import type { GenericSection } from "../gen/GenericSection";')).toEqual({});

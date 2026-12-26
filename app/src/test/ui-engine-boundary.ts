@@ -40,8 +40,8 @@ function detailPayloads(file: string) {
 const ownReports = [...readFileSync(join(root, "app/src/gen/EngineReport.ts"), "utf8").matchAll(/"report": (\w+)/g)].map((match) => match[1]!);
 if (!ownReports.length) throw new Error("No engine has a report of its own");
 // A form that the reports of two engines have in common belongs to neither of them.
-const usedBy = Map.groupBy(["NativeDetail", ...ownReports].flatMap((file) => [...detailPayloads(file)]), (name) => name);
-const nativeReports = new Set([...usedBy].filter(([, files]) => files.length === 1).map(([name]) => name));
+const payloads = ["NativeDetail", ...ownReports].flatMap((file) => [...detailPayloads(file)]);
+const nativeReports = new Set(payloads.filter((name) => payloads.indexOf(name) === payloads.lastIndexOf(name)));
 for (const name of detailPayloads("SharedDetail")) nativeReports.delete(name);
 const aliases = new Set(["sql server", "postgresql", "timescaledb", "hypertable", "yugabytedb", "azure sql", "mariasql", "tsql", "ysql", "docdb", "showplanxml", "sqlplan"]);
 const nativeSources = new Set(["docdb-activity-history", "query-store", "performance-schema"]);

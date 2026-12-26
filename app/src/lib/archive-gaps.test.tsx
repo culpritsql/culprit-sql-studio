@@ -25,7 +25,7 @@ test("data that waits for its publication is not visible yet, and only other gap
 
 test("damaged rows are counted, and nothing else is called missing because of them", () => {
   const damaged = { kind: "damaged-rows", damaged: { rows: 3, from: "2026-07-01T03:00:00Z", until: "2026-07-01T04:00:00Z" } } as const;
-  const candidate = { kind: "candidate-unavailable", range_id: "range", batch_id: "batch", row_ordinal: 1, gaps: [gap("damaged")] } as const;
+  const candidate = { kind: "candidate-unavailable" as const, range_id: "range", batch_id: "batch", row_ordinal: 1, gaps: [gap("damaged")] };
   const html = renderToStaticMarkup(<ArchiveGaps gaps={[candidate, damaged]} partial={partial} />);
   expect(html).toContain("3 rows of the archive are damaged and aren&#x27;t shown here. They were recorded between ");
   expect(html).toContain("2026-07-01T03:00:00Z – 2026-07-01T04:00:00Z");
