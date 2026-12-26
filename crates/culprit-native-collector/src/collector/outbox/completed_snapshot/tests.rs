@@ -268,6 +268,8 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
         Some(ErrorDetail::Outbox(OutboxProblem::Integrity)),
         "changed committed bytes are corruption, distinct from a caller supplying another manifest digest"
     );
+    let capture = &fixture.attempt.capture.observation_id;
+    assert!(error.message.contains(&format!("captures/{capture}")), "the operator learns which one it is: {error}");
     assert_eq!(fixture.state().await, OutboxCaptureState::Quarantined);
 }
 

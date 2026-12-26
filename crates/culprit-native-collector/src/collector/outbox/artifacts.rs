@@ -309,13 +309,16 @@ pub(super) fn validate_authenticated_payload(
 }
 
 /// Says which file of the capture is damaged, or that something in its folder is. An error of another kind says by
-/// itself what is wrong.
+/// itself what is wrong. A manifest that names another connection than the journal is damaged as well: only somebody who
+/// asked for the captures of one connection hears that this one belongs to another, and never comes here.
 pub(super) fn damaged(error: Error, capture: &str, file: Option<&str>) -> Error {
-    if error.detail != integrity().detail {
+    let Some(ErrorDetail::Outbox(OutboxProblem::Integrity | OutboxProblem::OtherBinding)) = error.detail else {
         return error;
-    }
+    };
     let file = file.map_or_else(|| format!("captures/{capture}"), |file| format!("captures/{capture}/{file}"));
-    error.with_message(culprit_model::message!("outbox.damaged", file = file, observation = capture))
+    error
+        .with_message(culprit_model::message!("outbox.damaged", file = file, observation = capture))
+        .with_detail(ErrorDetail::Outbox(OutboxProblem::Integrity))
 }
 
 fn integrity() -> culprit_model::Error {
