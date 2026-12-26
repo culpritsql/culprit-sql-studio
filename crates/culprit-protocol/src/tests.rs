@@ -815,6 +815,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedEarlierAnswer::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipants::export(&config).unwrap();
     derived_diagnosis::participants::DerivedHolding::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedInnerLock::export(&config).unwrap();
     derived_diagnosis::participants::DerivedSmallHolders::export(&config).unwrap();
     derived_diagnosis::participants::HeldAmount::export(&config).unwrap();
     derived_diagnosis::participants::HeldUnit::export(&config).unwrap();
