@@ -252,7 +252,7 @@ pub use recipes::{
     BuiltinRecipeSafety, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
     RecipeExecutionAdmission, RecipeSelector,
 };
-pub use replication::{ReplicationFact, ReplicationObservation, mysql_channel_observation};
+pub use replication::{ReplicationFact, ReplicationObservation};
 pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};
 pub use replication_trends::{ReplicationGauge, ReplicationPressureTrigger};
 pub use resources::{

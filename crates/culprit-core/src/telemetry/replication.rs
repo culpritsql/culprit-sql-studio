@@ -2,9 +2,8 @@
 #[cfg(test)]
 export_bindings!(ReplicationFact, ReplicationObservation,);
 
-use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
+use super::{CollectionDescription, Deserialize, Serialize, TS};
 use crate::telemetry::valid_key;
-use culprit_model::native_counters::NativeCounterSet;
 
 use culprit_model::EngineId;
 use culprit_mssql::replication::samples::Sample;
@@ -36,13 +35,6 @@ impl ReplicationFact {
             Self::Engine(_) => self.owner_sample().is_some_and(Sample::is_valid),
         }
     }
-}
-
-/// Attach the native channel's measured counters to the common retained record tag.
-pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<ReplicationObservation> {
-    let source = culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into();
-    let fact = ReplicationFact::Native(Box::new(NativeReplicationSample::new(measurements)?));
-    Ok(ReplicationObservation { source, fact })
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

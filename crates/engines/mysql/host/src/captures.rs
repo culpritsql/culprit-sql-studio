@@ -6,11 +6,14 @@ use culprit_core::{
     facts::{EngineFact, MysqlFact},
     telemetry::{
         ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, NativeDataset,
-        NativeSettingsContext, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
-        StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
+        NativeSettingsContext, ObjectDefinitionFact, ObjectDefinitionRecord, ReplicationFact, ReplicationObservation,
+        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
     },
 };
-use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_model::{
+    error::Result, error_detail::CollectionStop, native_counters::NativeCounterSet,
+    replication::NativeReplicationSample,
+};
 use culprit_mysql_knowledge::{
     blocking_capture::BlockingCapture,
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
@@ -170,16 +173,23 @@ impl SettingsBinding<MysqlSettingsFrame, NativeSettingsContext> for MysqlPageBin
     }
 }
 
+/// A channel's measured counters as the record that all engines keep of their replication.
+pub(crate) fn channel_observation(measurements: NativeCounterSet) -> Result<ReplicationObservation> {
+    let source = culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into();
+    let fact = ReplicationFact::Native(Box::new(NativeReplicationSample::new(measurements)?));
+    Ok(ReplicationObservation { source, fact })
+}
+
 fn bind_mysql_snapshot_row(
     row: MysqlSnapshotRow,
     source: &str,
     description: &CollectionDescription,
 ) -> Result<TelemetryRecord> {
-    use culprit_core::{ObservationBody, telemetry::mysql_channel_observation};
+    use culprit_core::ObservationBody;
 
     match row {
         MysqlSnapshotRow::Catalog(kind, row) => TelemetryRecord::from_catalog(kind.source(), row),
-        MysqlSnapshotRow::Replication(row) => mysql_channel_observation(row).map(TelemetryRecord::Replication),
+        MysqlSnapshotRow::Replication(row) => channel_observation(row).map(TelemetryRecord::Replication),
         MysqlSnapshotRow::Operational(row) => Ok(TelemetryRecord::Operational(Observation::sample(
             source,
             row.key()?,

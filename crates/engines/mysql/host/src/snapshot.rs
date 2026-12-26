@@ -10,7 +10,7 @@ use culprit_core::{
     ConnectionOutcomeSnapshot, Observation, ObservationBody, Snapshot, SnapshotAcquisition, SnapshotNative,
     facts::{EngineFact, MysqlFact},
     source_id,
-    telemetry::{ReplicationSnapshot, StatementCounterSnapshot, bind_event_acquisition, mysql_channel_observation},
+    telemetry::{ReplicationSnapshot, StatementCounterSnapshot, bind_event_acquisition},
     waits::PressureNative,
 };
 use culprit_model::{
@@ -44,7 +44,8 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
     native.wait_categories = wait_categories;
     let replication = channels
         .map(|read| {
-            let observations = read.channels.into_iter().map(mysql_channel_observation).collect::<Result<_>>()?;
+            let observations =
+                read.channels.into_iter().map(crate::captures::channel_observation).collect::<Result<_>>()?;
             let snapshot =
                 ReplicationSnapshot { context: read.context.into(), sources: vec![read.source], observations };
             snapshot.is_valid().then(|| Box::new(snapshot)).ok_or_else(invalid)

@@ -102,7 +102,7 @@ async fn the_scan_buffered_show_uses_the_same_real_fields_without_process_or_ins
     );
     let rows = required(observed.rows, "buffered native replication SHOW");
     let raw = observed.native;
-    let rows = rows.into_iter().map(mysql_channel_observation).collect::<Result<Vec<_>>>().unwrap();
+    let rows = rows.into_iter().map(crate::captures::channel_observation).collect::<Result<Vec<_>>>().unwrap();
     let samples = rows
         .iter()
         .map(|point| {

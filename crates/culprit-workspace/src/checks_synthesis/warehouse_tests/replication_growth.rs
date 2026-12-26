@@ -274,10 +274,11 @@ fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
 
 async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
     use crate::capture_fixtures::replication::{ReplicationCase, replication_evidence};
-    use culprit_core::telemetry::{SnapshotCaptureHeader, mysql_channel_observation};
+    use culprit_core::telemetry::{ReplicationFact, ReplicationObservation, SnapshotCaptureHeader};
     use culprit_model::{
         NativeIdentity,
         native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+        replication::NativeReplicationSample,
     };
     use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE;
 
@@ -298,7 +299,7 @@ async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
     execution.observed_until.clone_from(&until);
 
     let scope = MeasurementScope::Server;
-    let channel = mysql_channel_observation(NativeCounterSet {
+    let sample = NativeReplicationSample::new(NativeCounterSet {
         identity: NativeIdentity::new(serde_json::to_string("").unwrap()),
         scope,
         properties: [
@@ -321,6 +322,8 @@ async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
         ratio_gaps: vec![],
     })
     .unwrap();
+    let channel =
+        ReplicationObservation { source: CHANNEL_SOURCE.into(), fact: ReplicationFact::Native(Box::new(sample)) };
     let fixture = ReadOnlyFixture::capture_at(
         source,
         vec![TelemetryRecord::Replication(channel)],
