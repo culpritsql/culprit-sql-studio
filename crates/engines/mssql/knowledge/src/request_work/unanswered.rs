@@ -1,8 +1,10 @@
 //! What the activity poll saw of a request, for an incident that no follow-up has explained. It names who waited, for
 //! how long and for what, and the session that SQL Server named as the blocker. It never guesses a cause.
-use super::page_waits::report::incident::{observed, unexplained};
-use crate::diagnostic_signal::MssqlDiagnosticSignal;
-use culprit_check_kit::{lock_advice::say_last_request_of_holder, own_signals::Unexplained};
+use super::page_waits::report::incident::observed;
+use culprit_check_kit::{
+    lock_advice::say_last_request_of_holder,
+    own_signals::{OwnWords, Unexplained, measured, waited},
+};
 use culprit_model::{
     Result,
     derived_diagnosis::DerivedClaimKind,
@@ -22,16 +24,16 @@ use culprit_protocol::{
 };
 
 /// Why the incident of a request was opened.
-#[derive(Clone, Copy)]
-pub enum Trouble<'a> {
-    Wait(&'a MssqlDiagnosticSignal),
+pub enum Trouble {
+    /// A signal that only its engine has, with what that engine says about it.
+    Own(OwnWords),
     Condition(Option<ActivityCondition>),
 }
 
 /// `case` says whether the cause can still become known. `place` is where the request, or the session that blocked
 /// others, stood in this poll. `answers` are what SQL Server still said about them when the wait was over.
 pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
-    trouble: Trouble<'_>,
+    trouble: Trouble,
     case: Unexplained<'_>,
     frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     place: &Place<'_, N, L>,
@@ -39,11 +41,8 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     answers: ChainReads<'_, RequestPoint<N, L>>,
 ) -> Result<IncidentExplanation> {
     let sought = match trouble {
-        Trouble::Wait(MssqlDiagnosticSignal::RequestMemory { .. }) => Sought::Memory,
-        Trouble::Wait(MssqlDiagnosticSignal::CompilationAdmission { .. }) => Sought::Compilation,
-        Trouble::Wait(MssqlDiagnosticSignal::WorkerStarvation { .. }) => Sought::Worker,
-        Trouble::Wait(MssqlDiagnosticSignal::LogRateGovernance { .. }) => Sought::LogRate,
-        Trouble::Wait(page) => return unexplained(frame, request, page, case),
+        Trouble::Own(OwnWords::Whole(words)) => return Ok(*words),
+        Trouble::Own(OwnWords::AroundTheWait { waited, action }) => Sought::Own { waited, action },
         Trouble::Condition(Some(ActivityCondition::Blocked)) if request.waiting_on_lock == Some(true) => Sought::Lock,
         Trouble::Condition(Some(ActivityCondition::Blocked)) => Sought::Turn,
         Trouble::Condition(Some(ActivityCondition::LongRunning)) => Sought::End,
@@ -51,12 +50,13 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
         Trouble::Condition(None) => return Ok(IncidentExplanation::default()),
     };
     // The incident of a lock wait stands for everybody behind the same session.
-    let others = (sought == Sought::Lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
+    let on_lock = matches!(sought, Sought::Lock);
+    let others = (on_lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
     // Somebody further down the chain can have taken another lock.
-    let taken = sought == Sought::Lock && wanted(request).any(|resource| answers.names_taker_of(resource));
-    let lock = (sought == Sought::Lock).then(|| about_lock(request, answers, taken)).flatten();
+    let taken = on_lock && wanted(request).any(|resource| answers.names_taker_of(resource));
+    let lock = on_lock.then(|| about_lock(request, answers, taken)).flatten();
     let mut words = sought.words(case, place, request, others, lock);
-    if sought == Sought::Lock && !taken {
+    if on_lock && !taken {
         say_last_of_head(place, &mut words);
     }
     if place.blocker.is_some()
@@ -172,15 +172,15 @@ fn waiting_for<N: NativeSessionDetails, L: ActivityLock, Source>(
 }
 
 /// What the request needed to go on.
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Sought {
     Lock,
     /// Another session blocked it, and not with a lock.
     Turn,
-    Memory,
-    Compilation,
-    Worker,
-    LogRate,
+    /// Something that only its engine has.
+    Own {
+        waited: Option<Message>,
+        action: Message,
+    },
     /// It ran for long, and nothing says that it waited for one thing.
     End,
 }
@@ -195,15 +195,15 @@ impl Sought {
         lock: Option<AboutLock>,
     ) -> IncidentExplanation {
         let who = client(&request.key.session.id, request.client.as_ref());
-        let affected: Vec<_> = self.waited(request).into_iter().chain(who).chain(others).collect();
+        let affected: Vec<_> = self.wanted(request).into_iter().chain(who).chain(others).collect();
         let victim_summary = (!affected.is_empty()).then(|| Message::paragraph(affected));
         let mut details = Vec::new();
-        if self == Self::End {
+        if matches!(self, Self::End) {
             details.extend(current_wait(request));
         }
         match &place.blocker {
             Some(blocker) => details.extend(blocked_by(blocker, place)),
-            None if self == Self::Lock => details.push(message!("view.unanswered.no_blocker")),
+            None if matches!(self, Self::Lock) => details.push(message!("view.unanswered.no_blocker")),
             None => {}
         }
         // What the answers still said about the lock is known, and only the rest is unknown.
@@ -228,27 +228,17 @@ impl Sought {
         }
     }
 
-    fn waited<N, L>(self, request: &RequestPoint<N, L>) -> Option<Message> {
-        let session = request.key.session.id.as_str();
-        let key = match self {
+    fn wanted<N, L>(&self, request: &RequestPoint<N, L>) -> Option<Message> {
+        match self {
             Self::End => {
+                let session = request.key.session.id.as_str();
                 let (timed, time) = measured(request.elapsed_ms);
-                return Some(message!("view.unanswered.long_request", session = session, timed = timed, time = time));
+                Some(message!("view.unanswered.long_request", session = session, timed = timed, time = time))
             }
-            Self::Lock => key!("view.unanswered.lock"),
-            Self::Turn => key!("view.unanswered.blocked"),
-            Self::Memory => key!("view.unanswered.memory"),
-            Self::Compilation => key!("view.unanswered.compilation"),
-            Self::Worker => key!("view.unanswered.worker"),
-            Self::LogRate => key!("view.unanswered.log_rate"),
-        };
-        let wait = request.wait.as_ref()?;
-        let native = wait.native_type.as_deref()?;
-        let (timed, time) = measured(wait.elapsed_ms);
-        Some(Message::catalog(
-            key,
-            &[("session", session.into()), ("timed", timed), ("time", time), ("wait", native.into())],
-        ))
+            Self::Lock => waited(request, key!("view.unanswered.lock")),
+            Self::Turn => waited(request, key!("view.unanswered.blocked")),
+            Self::Own { waited, .. } => waited.clone(),
+        }
     }
 
     fn next_step<N, L>(self, place: &Place<'_, N, L>, request: &RequestPoint<N, L>) -> Message {
@@ -261,12 +251,9 @@ impl Sought {
         }
         match self {
             Self::Lock => message!("view.unanswered.action.lock"),
-            Self::Memory => message!("view.unanswered.action.memory"),
-            Self::Compilation => message!("view.unanswered.action.compilation"),
+            Self::Own { action, .. } => action,
             // It has no plan yet, so there is nothing to compare.
             Self::End if is_compiling(request) => message!("view.unanswered.action.compilation"),
-            Self::Worker => message!("view.unanswered.action.worker"),
-            Self::LogRate => message!("view.unanswered.action.log_rate"),
             Self::Turn | Self::End => message!("view.unanswered.action.long_request"),
         }
     }
@@ -390,14 +377,6 @@ fn current_wait<N, L>(request: &RequestPoint<N, L>) -> Option<Message> {
     let wait = request.request_wait()?;
     let (timed, time) = measured(wait.elapsed_ms);
     Some(message!("view.unanswered.current_wait", wait = wait.native_type.as_deref()?, timed = timed, time = time))
-}
-
-/// An unmeasured time stays out of the sentence. It is never shown as zero.
-fn measured(elapsed: Option<culprit_model::Counter>) -> (MessageValue, MessageValue) {
-    match elapsed {
-        Some(elapsed) => (MessageValue::keyword("yes"), MessageValue::Duration(elapsed.get() as f64)),
-        None => (MessageValue::keyword("no"), MessageValue::Text(String::new())),
-    }
 }
 
 /// Which application, login and host a session belongs to, as far as the poll recorded one of them.

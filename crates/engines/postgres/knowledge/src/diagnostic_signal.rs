@@ -2,16 +2,16 @@
 use crate::{facts::PostgresFact, family::rights::ALL_STATS, transaction_metadata::TransactionMetadataWait};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SeesSignals, SignalName, Unexplained},
+    own_signals::{GeneralQuestion, OwnSignal, OwnWords, SeenInPoll, SeesSignals, SignalName, Unexplained},
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity,
-    i18n::{Message, MessageValue},
-    message,
+    ActivityKey, ActivityScopeBasis, NativeIdentity, Result,
+    i18n::{CatalogKey, Message, MessageValue},
+    key, message,
 };
-use culprit_protocol::activity::ActivityPoint;
+use culprit_protocol::activity::{ActivityLock, ActivityPoint, NativeSessionDetails};
 use culprit_protocol::blocking::Contended;
-use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, responsibility::Responsibility};
+use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::AfterRestart;
 use culprit_protocol::diagnostic_scope::DiagnosticScope;
 use culprit_protocol::own_focus::SeenByRead;
@@ -55,6 +55,13 @@ impl PostgresDiagnosticSignal {
 }
 
 impl TransactionMetadataWait {
+    pub(crate) fn waited(self) -> CatalogKey<'static> {
+        match self {
+            Self::Subtransaction => key!("view.transaction_metadata.subtransaction.waited"),
+            Self::MultiXact => key!("view.transaction_metadata.multixact.waited"),
+        }
+    }
+
     /// What a person can look at without Culprit's answer. Every login sees the counters, but not what others run.
     fn where_to_look(self) -> Message {
         let right = ALL_STATS.iter().map(ToString::to_string).collect::<Vec<_>>().join(" + ");
@@ -109,14 +116,14 @@ impl OwnSignal for PostgresDiagnosticSignal {
         true
     }
 
-    /// The row of the poll says only what the request waited for.
-    fn unanswered(&self, case: Unexplained<'_>) -> Option<IncidentExplanation> {
+    fn unanswered<N: NativeSessionDetails, L: ActivityLock, Source>(
+        &self,
+        _: Unexplained<'_>,
+        seen: Option<SeenInPoll<'_, N, L, Source>>,
+    ) -> Result<OwnWords> {
         let Self::TransactionMetadataWait { mechanism, .. } = self;
-        Some(IncidentExplanation {
-            limitations: vec![case.cause()],
-            action: Some(mechanism.where_to_look()),
-            ..IncidentExplanation::default()
-        })
+        let waited = seen.and_then(|seen| seen.waited(mechanism.waited()));
+        Ok(OwnWords::AroundTheWait { waited, action: mechanism.where_to_look() })
     }
 
     /// Its question is a read of its own, which names what it lacked.
@@ -168,6 +175,7 @@ mod tests {
     use super::*;
     use culprit_model::NativeActivityIdentity;
     use culprit_protocol::DiagnosticLifecycle;
+    use std::convert::Infallible;
 
     /// Nobody may see an incident without a word about its cause, or without something that helps before the answer.
     #[test]
@@ -180,8 +188,10 @@ mod tests {
             mechanism,
         };
         let says = |signal: &PostgresDiagnosticSignal, lifecycle| {
-            let words = signal.unanswered(Unexplained { issue: None, lifecycle }).unwrap();
-            assert!(words.claims.is_empty(), "nothing is known about the cause");
+            let case = Unexplained { issue: None, lifecycle };
+            let words =
+                signal.unanswered(case, None::<SeenInPoll<'_, Infallible, Infallible, ()>>).unwrap().alone(case);
+            assert!(words.victim_summary.is_none() && words.claims.is_empty(), "nothing else is known");
             let [cause] = words.limitations.as_slice() else { panic!("{:?}", words.limitations) };
             (cause.render(), words.action.unwrap().render())
         };

@@ -2033,8 +2033,8 @@ macro_rules! engine_signals {
             fn fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::fits_scope(own, scope), }
             }
-            fn unanswered(&self, case: ::culprit_check_kit::own_signals::Unexplained<'_>) -> ::std::option::Option<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
-                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case), }
+            fn unanswered<Details: ::culprit_protocol::activity::NativeSessionDetails, Lock: ::culprit_protocol::activity::ActivityLock, Origin>(&self, case: ::culprit_check_kit::own_signals::Unexplained<'_>, seen: ::std::option::Option<::culprit_check_kit::own_signals::SeenInPoll<'_, Details, Lock, Origin>>) -> ::culprit_model::Result<::culprit_check_kit::own_signals::OwnWords> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case, seen), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::unanswered(own, case, seen), }
             }
             fn missing_right(&self) -> ::std::option::Option<::culprit_model::i18n::Message> {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), Self::Postgres(own) => ::culprit_check_kit::own_signals::OwnSignal::missing_right(own), }

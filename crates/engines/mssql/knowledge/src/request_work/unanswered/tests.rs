@@ -1,4 +1,5 @@
 use super::*;
+use crate::diagnostic_signal::MssqlDiagnosticSignal;
 use crate::{
     activity::MssqlActivityPoint,
     test_support::{
@@ -8,7 +9,7 @@ use crate::{
         told,
     },
 };
-use culprit_check_kit::own_signals::OwnSignal;
+use culprit_check_kit::own_signals::{OwnSignal, SeenInPoll};
 use culprit_model::{
     Counter, NativeIdentity,
     derived_diagnosis::{DerivedLockBasis, DerivedTransactionStart},
@@ -25,6 +26,7 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::DerivedUnproven,
 };
+use std::convert::Infallible;
 
 /// Its question is still open.
 const NOT_YET: Unexplained<'_> = Unexplained { issue: None, lifecycle: DiagnosticLifecycle::Active };
@@ -74,6 +76,17 @@ const BLOCKED: Trouble = Trouble::Condition(Some(ActivityCondition::Blocked));
 const LONG_RUNNING: Trouble = Trouble::Condition(Some(ActivityCondition::LongRunning));
 const IDLE_BLOCKER: Trouble = Trouble::Condition(Some(ActivityCondition::IdleBlocker));
 
+/// The words of a signal that only SQL Server has, around the row of the poll.
+fn words_of(signal: &MssqlDiagnosticSignal, request: &MssqlActivityPoint) -> Words {
+    let rows = std::slice::from_ref(request);
+    let context = context();
+    let source = ActivitySource::read(&context, &context.observed_from, rows.len());
+    let receipts = receipts(&source, rows);
+    let frame = frame(&source, rows, &receipts, true);
+    let own = signal.unanswered(NOT_YET, Some(SeenInPoll { frame: &frame, request })).unwrap();
+    words_alone(Trouble::Own(own), request)
+}
+
 struct Words {
     victim: String,
     /// What is known, and after it what isn't.
@@ -82,17 +95,17 @@ struct Words {
     action: Option<String>,
 }
 
-fn words(trouble: Trouble<'_>, request: &MssqlActivityPoint, place: &Found<'_>) -> Words {
+fn words(trouble: Trouble, request: &MssqlActivityPoint, place: &Found<'_>) -> Words {
     explained(trouble, request, (DiagnosticLifecycle::Active, None), place, true)
 }
 
 /// Of a request that nobody blocked.
-fn words_alone(trouble: Trouble<'_>, request: &MssqlActivityPoint) -> Words {
+fn words_alone(trouble: Trouble, request: &MssqlActivityPoint) -> Words {
     words(trouble, request, &Found::default())
 }
 
 fn explained(
-    trouble: Trouble<'_>,
+    trouble: Trouble,
     request: &MssqlActivityPoint,
     (lifecycle, issue): (DiagnosticLifecycle, Option<&DiagnosticAnalysisIssue>),
     place: &Found<'_>,
@@ -102,7 +115,7 @@ fn explained(
 }
 
 fn explained_with(
-    trouble: Trouble<'_>,
+    trouble: Trouble,
     request: &MssqlActivityPoint,
     (lifecycle, issue): (DiagnosticLifecycle, Option<&DiagnosticAnalysisIssue>),
     place: &Found<'_>,
@@ -215,14 +228,14 @@ fn every_other_wait_says_what_the_request_waited_for() {
     ] {
         let mut waiter = waits("61", native, Some(2_000), vec![]);
         let signal = MssqlDiagnosticSignal::request(&waiter).unwrap();
-        let said = words_alone(Trouble::Wait(&signal), &waiter);
+        let said = words_of(&signal, &waiter);
         assert!(said.victim.contains(waited) && said.victim.contains("waited 2.0 s"), "{}", said.victim);
         assert_eq!(said.mechanism.unwrap(), "The cause of this wait is not known yet.");
         assert!(said.action.unwrap().contains(action), "{native}");
 
         waiter.wait.as_mut().unwrap().elapsed_ms = None;
         waiter.client = None;
-        let untimed = words_alone(Trouble::Wait(&signal), &waiter).victim;
+        let untimed = words_of(&signal, &waiter).victim;
         assert!(untimed.contains(waited) && !untimed.contains(" s ") && !untimed.contains("from"), "{untimed}");
     }
 }
@@ -296,9 +309,9 @@ fn the_end_of_the_incident_decides_what_can_still_become_known() {
     }
 }
 
-/// Nobody may see an incident without a word about what happened, and nobody may read it twice.
+/// Nobody may see an incident without a word about what happened, also if the poll that showed the wait is gone.
 #[test]
-fn every_signal_has_its_words_in_one_place_before_an_answer_comes() {
+fn every_signal_says_that_its_cause_is_unknown_and_what_helps() {
     let mut waiter: MssqlActivityPoint = waiting("61", WaitResourceKind::MemoryPage).request;
     let page = MssqlDiagnosticSignal::pages(&waiter).next().unwrap();
     let mut signals = vec![page, MssqlDiagnosticSignal::from_task(&holder().0).unwrap()];
@@ -322,9 +335,12 @@ fn every_signal_has_its_words_in_one_place_before_an_answer_comes() {
             MssqlDiagnosticSignal::LogRateGovernance { .. } => 5,
         };
         seen[number] = true;
-        let of_row = words_alone(Trouble::Wait(signal), &waiter);
-        let [own, of_row] = [signal.unanswered(NOT_YET).is_some(), !of_row.unknown.is_empty()];
-        assert!(own != of_row, "{signal:?}: its own words {own}, those of the poll's row {of_row}");
+        let of_row = words_of(signal, &waiter);
+        assert!(!of_row.victim.is_empty() && !of_row.unknown.is_empty() && of_row.action.is_some(), "{signal:?}");
+        let gone = None::<SeenInPoll<'_, Infallible, Infallible, ()>>;
+        let alone: IncidentExplanation = signal.unanswered(NOT_YET, gone).unwrap().alone(NOT_YET);
+        assert_eq!(alone.limitations, [NOT_YET.cause()], "{signal:?}");
+        assert_eq!(alone.action.map(|action| action.render()), of_row.action, "{signal:?}");
     }
     assert_eq!(seen, [true; 6]);
 }
@@ -333,7 +349,7 @@ fn every_signal_has_its_words_in_one_place_before_an_answer_comes() {
 fn the_wait_for_a_page_keeps_the_words_that_name_the_page() {
     let waiter: MssqlActivityPoint = waiting("61", WaitResourceKind::MemoryPage).request;
     let signal = MssqlDiagnosticSignal::pages(&waiter).next().unwrap();
-    assert!(words_alone(Trouble::Wait(&signal), &waiter).victim.contains("page 7:1:4144"));
+    assert!(words_of(&signal, &waiter).victim.contains("page 7:1:4144"));
 }
 
 #[test]

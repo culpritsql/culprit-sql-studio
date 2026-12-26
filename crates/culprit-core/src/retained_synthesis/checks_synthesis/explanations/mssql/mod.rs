@@ -1,9 +1,6 @@
-use super::{
-    DiagnosticEpisode, DiagnosticSignal, Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid,
-    operational_point,
-};
+use super::{Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid, operational_point};
 use crate::retained_synthesis::{operational_reports, remap_integrity};
-use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, NativeDataset, TaskSpaceObservation};
+use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, TaskSpaceObservation};
 use crate::{PageWaitActivityEvidence, evidence::NativeProjection};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_checks::views::retained_failures;
@@ -14,7 +11,7 @@ use culprit_mssql::operations::compiler_receipts::CompilerInput;
 use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
-use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident, unanswered};
+use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
 use culprit_mssql::{
     dataset::{DatasetRules, IncidentFamily},
     request_work::page_waits::focus,
@@ -168,26 +165,6 @@ impl IncidentSample<'_> {
             }
             Self::NoExplanation => Ok(Explanation::default()),
         }
-    }
-}
-
-impl super::IncidentExplanations<'_> {
-    /// What the activity poll itself recorded about a request that no report has explained.
-    pub(super) fn recorded_request(
-        activity: &super::activity::Activity<'_>,
-        request: &ActivityObservation,
-        episode: &DiagnosticEpisode,
-        answers: super::ChainReads<'_, ActivityObservation>,
-        owner: super::Engine,
-    ) -> Result<Explanation> {
-        let trouble = match &episode.signal {
-            _ if owner.id() != culprit_mssql::ID => return Ok(Explanation::default()),
-            DiagnosticSignal::Engine(EngineSignal::Mssql(signal)) => unanswered::Trouble::Wait(signal),
-            shared => unanswered::Trouble::Condition(shared.request_condition()),
-        };
-        let frame = activity.frame()?;
-        let place = crate::blocking::place_in(&frame, &request.key, owner);
-        unanswered::explain(trouble, super::without_answer(episode), &frame, &place, request, answers)
     }
 }
 

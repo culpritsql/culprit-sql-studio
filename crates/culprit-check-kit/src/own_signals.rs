@@ -4,13 +4,18 @@
 
 use crate::incident_limit::Trouble;
 use culprit_model::{
-    ActivityKey,
-    i18n::{Message, MessageValue},
+    ActivityKey, Counter, Result,
+    i18n::{CatalogKey, Message, MessageValue},
     message,
 };
 use culprit_protocol::{
-    DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_revision::AfterRestart, diagnostic_scope::DiagnosticScope, own_focus::SeenByRead,
+    DiagnosticLifecycle,
+    activity::{ActivityFrameEvidence, ActivityLock, ActivityPoint, NativeSessionDetails, RequestPoint},
+    collector_fleet::DiagnosticAnalysisIssue,
+    derived_diagnosis::explanation::IncidentExplanation,
+    diagnostic_revision::AfterRestart,
+    diagnostic_scope::DiagnosticScope,
+    own_focus::SeenByRead,
 };
 
 /// How the history of incidents names a signal.
@@ -70,6 +75,65 @@ pub trait SeesSignals<Request> {
     fn seen_in(request: &Request) -> Vec<Self::Signal>;
 }
 
+/// The row in which a poll saw the request of a case, beside all the others of that poll.
+pub struct SeenInPoll<'a, N, L, Source> {
+    pub frame: &'a ActivityFrameEvidence<'a, RequestPoint<N, L>, Source>,
+    pub request: &'a RequestPoint<N, L>,
+}
+
+impl<N, L, Source> SeenInPoll<'_, N, L, Source> {
+    /// See [`waited`].
+    pub fn waited(&self, sentence: CatalogKey<'static>) -> Option<Message> {
+        waited(self.request, sentence)
+    }
+}
+
+/// What the session of a request waited for, for how long, and what the server calls that. `sentence` takes `session`,
+/// `timed`, `time` and `wait`. `None` if the poll recorded no wait with a name.
+pub fn waited<S, L>(request: &ActivityPoint<S, L>, sentence: CatalogKey<'static>) -> Option<Message> {
+    let wait = request.wait.as_ref()?;
+    let native = wait.native_type.as_deref()?;
+    let (timed, time) = measured(wait.elapsed_ms);
+    let session = request.key.session.id.as_str();
+    Some(Message::catalog(
+        sentence,
+        &[("session", session.into()), ("timed", timed), ("time", time), ("wait", native.into())],
+    ))
+}
+
+/// Whether the server measured a time, and the time. One that nobody measured stays out of the sentence and is never
+/// shown as zero.
+pub fn measured(elapsed: Option<Counter>) -> (MessageValue, MessageValue) {
+    match elapsed {
+        Some(elapsed) => (MessageValue::keyword("yes"), MessageValue::Duration(elapsed.get() as f64)),
+        None => (MessageValue::keyword("no"), MessageValue::Text(String::new())),
+    }
+}
+
+/// What an engine says about a signal of its own that no answer has explained.
+pub enum OwnWords {
+    /// `waited` is what the request waited for, if a poll shows that. Who it was, who blocked it, and that the cause is
+    /// unknown is said for every engine. `action` is what a person can do without the answer.
+    AroundTheWait { waited: Option<Message>, action: Message },
+    /// All there is to say, so nobody adds to it.
+    Whole(Box<IncidentExplanation>),
+}
+
+impl OwnWords {
+    /// The explanation if no poll says who the request belonged to.
+    pub fn alone(self, case: Unexplained<'_>) -> IncidentExplanation {
+        match self {
+            Self::AroundTheWait { waited, action } => IncidentExplanation {
+                victim_summary: waited,
+                limitations: vec![case.cause()],
+                action: Some(action),
+                ..IncidentExplanation::default()
+            },
+            Self::Whole(words) => *words,
+        }
+    }
+}
+
 /// What an engine says about a signal of its own.
 pub trait OwnSignal: Trouble {
     fn is_valid(&self) -> bool;
@@ -83,9 +147,13 @@ pub trait OwnSignal: Trouble {
     fn after_restart(&self) -> AfterRestart;
     /// Whether an incident of this source can have it.
     fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool;
-    /// What there is to say while no answer has explained the case: at least that its cause is unknown, and what a person
-    /// can do without the answer. `None` if the row in which a poll saw the request says it already.
-    fn unanswered(&self, case: Unexplained<'_>) -> Option<IncidentExplanation>;
+    /// What there is to say while no answer has explained the case. `seen` is `None` if no poll shows the request, or if
+    /// that poll can't be read any more.
+    fn unanswered<N: NativeSessionDetails, L: ActivityLock, Source>(
+        &self,
+        case: Unexplained<'_>,
+        seen: Option<SeenInPoll<'_, N, L, Source>>,
+    ) -> Result<OwnWords>;
     /// What the login needs before the server answers the question about this signal.
     fn missing_right(&self) -> Option<Message>;
 }

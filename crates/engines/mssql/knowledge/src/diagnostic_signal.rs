@@ -1,15 +1,19 @@
 //! Native request diagnostics and parallel task evidence for SQL Server.
-use crate::{facts::MssqlFact, request_work::page_waits::MssqlPageTaskWait};
+use crate::{
+    facts::MssqlFact,
+    request_work::page_waits::{MssqlPageTaskWait, report},
+};
 use culprit_check_kit::{
     incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, SeesSignals, SignalName, Unexplained},
+    own_signals::{GeneralQuestion, OwnSignal, OwnWords, SeenInPoll, SeesSignals, SignalName, Unexplained},
 };
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, i18n::Message};
-use culprit_protocol::activity::{ActivityPoint, CodeIdentity};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, NativeIdentity, Result, i18n::Message, key, locate_error, message,
+};
+use culprit_protocol::activity::{ActivityLock, ActivityPoint, CodeIdentity, NativeSessionDetails};
 use culprit_protocol::blocking::Contended;
 use culprit_protocol::collector_diagnostics::WholePoll;
-use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::AfterRestart;
 use culprit_protocol::diagnostic_scope::DiagnosticScope;
@@ -214,17 +218,33 @@ impl OwnSignal for MssqlDiagnosticSignal {
         self.task_point().is_none_or(|point| point.belongs_to(scope))
     }
 
-    /// The poll's row says it for every other one, see [`crate::request_work::unanswered`].
     #[deny(clippy::wildcard_enum_match_arm)]
-    fn unanswered(&self, case: Unexplained<'_>) -> Option<IncidentExplanation> {
-        match self {
-            Self::PageTaskWait { .. } => self.task_point().map(|point| point.unanswered(case)),
-            Self::RequestMemory { .. }
-            | Self::CompilationAdmission { .. }
-            | Self::WorkerStarvation { .. }
-            | Self::LogRateGovernance { .. }
-            | Self::PageWait { .. } => None,
-        }
+    fn unanswered<N: NativeSessionDetails, L: ActivityLock, Source>(
+        &self,
+        case: Unexplained<'_>,
+        seen: Option<SeenInPoll<'_, N, L, Source>>,
+    ) -> Result<OwnWords> {
+        let (sentence, action) = match self {
+            Self::RequestMemory { .. } => (key!("view.unanswered.memory"), message!("view.unanswered.action.memory")),
+            Self::CompilationAdmission { .. } => {
+                (key!("view.unanswered.compilation"), message!("view.unanswered.action.compilation"))
+            }
+            Self::WorkerStarvation { .. } => {
+                (key!("view.unanswered.worker"), message!("view.unanswered.action.worker"))
+            }
+            Self::LogRateGovernance { .. } => {
+                (key!("view.unanswered.log_rate"), message!("view.unanswered.action.log_rate"))
+            }
+            Self::PageWait { resource, .. } => {
+                let words = report::incident::unexplained(seen, resource, case)?;
+                return Ok(OwnWords::Whole(Box::new(words)));
+            }
+            Self::PageTaskWait { .. } => {
+                let task = self.task_point().ok_or_else(|| locate_error!(report::invalid()))?;
+                return Ok(OwnWords::Whole(Box::new(task.unanswered(case))));
+            }
+        };
+        Ok(OwnWords::AroundTheWait { waited: seen.and_then(|seen| seen.waited(sentence)), action })
     }
 
     /// The other questions name it where they were refused.

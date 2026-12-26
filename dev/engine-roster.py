@@ -1462,7 +1462,9 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"seen_by_read(&self) -> ::std::option::Option<{OWN}::SeenByRead<'_>>", f"{contract}::OwnSignal::seen_by_read(own)"),
             *answer("after_restart(&self) -> ::culprit_protocol::diagnostic_revision::AfterRestart", f"{contract}::OwnSignal::after_restart(own)"),
             *answer("fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool", f"{contract}::OwnSignal::fits_scope(own, scope)"),
-            *answer(f"unanswered(&self, case: {contract}::Unexplained<'_>) -> ::std::option::Option<::culprit_protocol::derived_diagnosis::explanation::IncidentExplanation>", f"{contract}::OwnSignal::unanswered(own, case)"),
+            *answer("unanswered<Details: ::culprit_protocol::activity::NativeSessionDetails, Lock: ::culprit_protocol::activity::ActivityLock, Origin>"
+                    f"(&self, case: {contract}::Unexplained<'_>, seen: ::std::option::Option<{contract}::SeenInPoll<'_, Details, Lock, Origin>>) "
+                    f"-> ::culprit_model::Result<{contract}::OwnWords>", f"{contract}::OwnSignal::unanswered(own, case, seen)"),
             *answer("missing_right(&self) -> ::std::option::Option<::culprit_model::i18n::Message>", f"{contract}::OwnSignal::missing_right(own)"),
             "        }",
             "",

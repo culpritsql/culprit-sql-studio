@@ -3,11 +3,7 @@ use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident, recorded_meaning};
-use culprit_check_kit::{
-    incident_limit::Trouble,
-    own_signals::{OwnSignal, Unexplained},
-    sections::failures::RecordedFailure,
-};
+use culprit_check_kit::{incident_limit::Trouble, sections::failures::RecordedFailure};
 use culprit_checks::{
     blocking::SeenAt,
     case::{CaseExplanation, JudgedExplanation, Originals, of_failed_runs, still_holds},
@@ -32,7 +28,7 @@ use culprit_model::{
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryRange,
-    activity::{ChainRead, ChainReads},
+    activity::ChainRead,
     derived_diagnosis::{participants::DerivedParticipants, responsibility::Responsibility},
     diagnostic_revision::{Recurrence, RevisionEvidence},
     reports::incident_history_report::IncidentHistoryEvidence,
@@ -45,6 +41,7 @@ type Texts<'r> = (Vec<ChainRead<'r, ActivityObservation>>, Option<ChainRead<'r, 
 pub(super) mod source_answers;
 #[cfg(test)]
 mod tests;
+mod unanswered;
 
 pub struct IncidentExplanations<'a> {
     pub(super) originals: IncidentReferences<'a>,
@@ -306,33 +303,28 @@ impl<'a> IncidentExplanations<'a> {
             case.add(from_report(selected, episode, &self.jobs, roster, hour, self.other_answers())?)?;
         }
         source_answers::append(&self.originals, episode, roster, &mut case)?;
-        let has_answer = !unexplained || episode.source_reads.iter().any(|stage| stage.answered().is_some());
-        let own = episode.signal.of_its_engine().filter(|_| !has_answer);
-        if let Some(said) = own.and_then(|own| own.unanswered(without_answer(episode))) {
+        let seen = self.originals.resolve(&episode.first)?;
+        let seen = seen.and_then(|(poll, position)| match &poll.records()[position].row().record {
+            TelemetryRecord::Activity(actor) => Some((poll, actor)),
+            _ => None,
+        });
+        if unexplained {
+            let mut said = self.unanswered(episode, seen, roster)?;
+            if case.has_claims() {
+                // An answer about the whole database gave the cause. It doesn't name the request that waited.
+                said = Explanation { victim_summary: said.victim_summary, ..Explanation::default() };
+            }
             case.add(said)?;
         }
-        if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
-            let owner = roster.require(&basis.source().target.engine())?;
-            if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record {
-                if unexplained {
-                    let poll = activity::recorded(basis)?;
-                    let answers = self.answers(episode)?;
-                    let answers = ChainReads::from(answers.as_slice());
-                    let mut recorded = Self::recorded_request(&poll, actor, episode, answers, owner)?;
-                    if case.has_claims() {
-                        // An answer about the whole database gave the cause. It doesn't name the request that waited.
-                        recorded = Explanation { victim_summary: recorded.victim_summary, ..Explanation::default() };
-                    }
-                    case.add(recorded)?;
-                }
-                if let Some(code) = &actor.code {
-                    case.claim(DerivedClaimKind::Observed, culprit_checks::blocking::code_note(code));
-                }
-                if let Some(commit) =
-                    crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
-                {
-                    case.add(commit)?;
-                }
+        if let Some((poll, actor)) = seen {
+            if let Some(code) = &actor.code {
+                case.claim(DerivedClaimKind::Observed, culprit_checks::blocking::code_note(code));
+            }
+            let owner = roster.require(&poll.source().target.engine())?;
+            if let Some(commit) =
+                crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
+            {
+                case.add(commit)?;
             }
         }
         if episode.signal.asks_about_others() {
@@ -505,11 +497,6 @@ struct SeenInPoll {
 /// An incident that no poll shows starts at the row of a later read. The request belongs to the poll that this read was for.
 fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
     episode.signal.seen_by_read().map_or(&episode.first, |seen| seen.request)
-}
-
-/// What an engine needs to know about an incident to say that its cause is unknown.
-fn without_answer(episode: &DiagnosticEpisode) -> Unexplained<'_> {
-    Unexplained { issue: episode.issue.as_ref(), lifecycle: episode.lifecycle }
 }
 
 /// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.

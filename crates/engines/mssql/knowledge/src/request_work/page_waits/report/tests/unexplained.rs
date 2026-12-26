@@ -17,7 +17,7 @@ use crate::{
         told,
     },
 };
-use culprit_check_kit::own_signals::{OwnSignal, Unexplained};
+use culprit_check_kit::own_signals::{OwnSignal, SeenInPoll, Unexplained};
 use culprit_model::{
     Counter, ErrorCode, NativeIdentity, error::SourceRefusal, message, t, wait_resources::WaitResourceKind,
 };
@@ -25,9 +25,15 @@ use culprit_protocol::{
     DiagnosticLifecycle, activity::ActivityFrameEvidence, collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
 };
+use std::convert::Infallible;
 
 fn unanswered(issue: Option<&DiagnosticAnalysisIssue>) -> Unexplained<'_> {
     Unexplained { issue, lifecycle: DiagnosticLifecycle::Active }
+}
+
+/// What it says without a poll that shows the wait.
+fn alone(signal: &MssqlDiagnosticSignal, case: Unexplained<'_>) -> IncidentExplanation {
+    signal.unanswered(case, None::<SeenInPoll<'_, Infallible, Infallible, ()>>).unwrap().alone(case)
 }
 
 fn explained(waiter: MssqlActivityPoint) -> String {
@@ -37,16 +43,12 @@ fn explained(waiter: MssqlActivityPoint) -> String {
 fn incident(waiter: MssqlActivityPoint) -> IncidentExplanation {
     let context = context();
     let source = ActivitySource::read(&context, &context.observed_from, 1);
-    let signal = MssqlDiagnosticSignal::PageWait {
-        key: waiter.key.clone(),
-        statement_identity: waiter.statement_identity.clone(),
-        code: None,
-        resource: waiter.wait.as_ref().unwrap().identified_resources[0].clone(),
-    };
+    let resource = waiter.wait.as_ref().unwrap().identified_resources[0].clone();
     let rows = [waiter];
     let receipts = receipts(&source, &rows);
     let frame = frame(&source, &rows, &receipts, true);
-    unexplained(&frame, &rows[0], &signal, unanswered(None)).unwrap()
+    let seen = SeenInPoll { frame: &frame, request: &rows[0] };
+    unexplained(Some(seen), &resource, unanswered(None)).unwrap()
 }
 
 #[test]
@@ -66,7 +68,7 @@ fn a_task_without_an_answer_says_what_it_waited_for_and_which_permission_is_miss
     focus.task.wait_duration_ms = Some(Counter::new(1_500));
     let signal = MssqlDiagnosticSignal::from_task(&focus).unwrap();
     let answered = |issue: Option<DiagnosticAnalysisIssue>| {
-        let explanation: IncidentExplanation = signal.unanswered(unanswered(issue.as_ref())).unwrap();
+        let explanation = alone(&signal, unanswered(issue.as_ref()));
         let cause = told(&explanation);
         (explanation.victim_summary.unwrap().render(), cause)
     };
@@ -101,7 +103,7 @@ fn a_page_that_records_free_space_is_named_for_a_request_and_for_a_task() {
         waiter.wait.as_mut().unwrap().identified_resources[0].native.id = page.into();
         let MssqlDiagnosticSignal::PageTaskWait { task, .. } = &mut signal else { panic!() };
         task.resource.native.id = page.into();
-        let of_task: IncidentExplanation = signal.unanswered(unanswered(None)).unwrap();
+        let of_task = alone(&signal, unanswered(None));
         for told in [explained(waiter.clone()), told(&of_task)] {
             assert_eq!(told.contains("belongs to no table"), words.is_some(), "{page}: {told}");
             assert!(words.is_none_or(|words| told.contains(&format!("{words} page"))), "{page}: {told}");

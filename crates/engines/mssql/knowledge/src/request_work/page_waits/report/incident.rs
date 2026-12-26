@@ -9,11 +9,8 @@ use super::super::{
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
 use super::{holders, kind_message, object_detail, writers};
-use crate::{
-    diagnostic_signal::{MssqlDiagnosticSignal, TaskPoint},
-    page_wait_blocking::participation,
-};
-use culprit_check_kit::own_signals::Unexplained;
+use crate::{diagnostic_signal::TaskPoint, page_wait_blocking::participation};
+use culprit_check_kit::own_signals::{SeenInPoll, Unexplained};
 use culprit_model::{
     Engine, Result, SourceOutcome,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role, DerivedWaitBasis},
@@ -75,28 +72,32 @@ pub fn waiter<N: NativeSessionDetails, L: ActivityLock, Source>(
     explanation
 }
 
-/// Only the activity poll has seen this wait. It names who waited for what, and never a cause.
+/// Only the activity poll has seen this wait. It names who waited for what, and never a cause. Without the row of the
+/// request, the page alone still says what it is for.
 pub fn unexplained<N: NativeSessionDetails, L: ActivityLock, Source>(
-    frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-    waiter: &RequestPoint<N, L>,
-    signal: &MssqlDiagnosticSignal,
+    seen: Option<SeenInPoll<'_, N, L, Source>>,
+    resource: &ObservedWaitResource,
     case: Unexplained<'_>,
 ) -> Result<IncidentExplanation> {
-    let MssqlDiagnosticSignal::PageWait { resource, .. } = signal else { return Ok(IncidentExplanation::default()) };
-    let blocking = participation(frame, &waiter.key, false)?;
-    let mut details = vec![];
-    super::render_blocking(&blocking, &mut details);
     let content = PageContent::by_number(&resource.native.id);
-    details.extend(content.map(|content| content.explain()));
+    let mut victim_summary = None;
+    let mut details = vec![];
     let mut unknown = vec![case.cause()];
-    if waiter.work() == RequestWork::Unnamed {
-        unknown.push(message!("view.page_waits.no_statement"));
+    if let Some(SeenInPoll { frame, request: waiter }) = seen {
+        super::render_blocking(&participation(frame, &waiter.key, false)?, &mut details);
+        if waiter.work() == RequestWork::Unnamed {
+            unknown.push(message!("view.page_waits.no_statement"));
+        }
+        victim_summary = waiter.request_wait().and_then(|wait| {
+            let wait = PageWaitObservedWait {
+                native_type: wait.native_type.as_deref(),
+                elapsed_ms: wait.elapsed_ms,
+                resource,
+            };
+            request_waited(&waiter.key.session.id, wait)
+        });
     }
-    let victim_summary = waiter.request_wait().and_then(|wait| {
-        let wait =
-            PageWaitObservedWait { native_type: wait.native_type.as_deref(), elapsed_ms: wait.elapsed_ms, resource };
-        request_waited(&waiter.key.session.id, wait)
-    });
+    details.extend(content.map(|content| content.explain()));
     Ok(IncidentExplanation {
         victim_summary,
         claims: observed(details),
