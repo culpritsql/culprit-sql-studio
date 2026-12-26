@@ -1,9 +1,10 @@
 use super::{SourceOutcome, explain, primary_source, t};
-use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
+use crate::facts::{EngineFact, MssqlFact, PostgresFact};
 use culprit_model::SourceState;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
@@ -308,7 +309,7 @@ fn a_draft_never_lends_a_foreign_failure_read_before_admission() {
     let mut snapshot = mysql_snapshot_with_failures();
     snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(snapshot.native_failures_fact().is_err());
-    assert!(crate::facts::mysql::scan::error_log(&snapshot).is_none());
+    assert!(culprit_mysql_knowledge::facts::scan::error_log(&snapshot).is_none());
 }
 
 #[test]

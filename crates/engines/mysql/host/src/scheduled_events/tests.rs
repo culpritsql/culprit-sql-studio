@@ -1,5 +1,5 @@
 use super::MysqlEventsSnapshot;
-use culprit_core::facts::{EngineFact, MysqlFact};
+use culprit_core::facts::EngineFact;
 use culprit_core::telemetry::{
     CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryCollection, TelemetryRecord,
@@ -7,6 +7,7 @@ use culprit_core::telemetry::{
 use culprit_core::{Observation, ObservationBody};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_mysql_knowledge::jobs::{
     MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,

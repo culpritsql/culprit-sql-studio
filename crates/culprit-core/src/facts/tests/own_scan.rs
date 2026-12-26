@@ -1,7 +1,8 @@
 //! How a scan lends an engine its own facts.
-use crate::{NativeIndexFacts, NativeTableFacts, Observation, SnapshotDraft, facts::MysqlFact};
+use crate::{NativeIndexFacts, NativeTableFacts, Observation, SnapshotDraft};
 use culprit_model::MeasurementScope;
 use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
+use culprit_mysql_knowledge::facts::rows::FactIn;
 use culprit_protocol::own_scan::{LendsCatalog, Place, ScanFacts, ScanMeasures};
 use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth};
 use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
@@ -60,11 +61,11 @@ fn an_engine_neither_sees_nor_writes_into_another_engines_scan() {
     scan.fill(HEALTH, Some(health(256.0))).unwrap();
     let before = scan.observations.clone();
     assert_eq!(ScanFacts::<SqliteFact>::facts(&scan).filter(|fact| is_health(fact)).count(), 1);
-    assert_eq!(ScanFacts::<MysqlFact>::facts(&scan).count(), 0);
-    let any = |_: &MysqlFact| true;
-    assert!(ScanFacts::<MysqlFact>::place(&scan, Place::Own(&any)).unwrap().is_none());
-    assert!(ScanFacts::<MysqlFact>::fill(&mut scan, Place::Own(&any), None).is_err());
-    ScanFacts::<MysqlFact>::remove(&mut scan, &any);
+    assert_eq!(ScanFacts::<FactIn<Observation>>::facts(&scan).count(), 0);
+    let any = |_: &FactIn<Observation>| true;
+    assert!(ScanFacts::<FactIn<Observation>>::place(&scan, Place::Own(&any)).unwrap().is_none());
+    assert!(ScanFacts::<FactIn<Observation>>::fill(&mut scan, Place::Own(&any), None).is_err());
+    ScanFacts::<FactIn<Observation>>::remove(&mut scan, &any);
     assert_eq!(scan.observations, before);
 }
 

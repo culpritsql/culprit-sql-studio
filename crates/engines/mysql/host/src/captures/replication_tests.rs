@@ -6,7 +6,7 @@ mod group_replication;
 use super::bind_mysql_frozen;
 use culprit_core::{
     Observation, ObservationBody,
-    facts::{EngineFact, MysqlFact},
+    facts::EngineFact,
     telemetry::{
         CollectionDescription, CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord,
         NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -14,7 +14,7 @@ use culprit_core::{
 };
 use culprit_model::{CaptureIdentity, Counter, Roster, SourceContinuity, StateSourceCoverage};
 use culprit_mysql_knowledge::{
-    capture_dataset::MysqlCaptureDataset as MysqlDataset, replication_trends::ReplicationCaptureScope,
+    capture_dataset::MysqlCaptureDataset as MysqlDataset, facts::MysqlFact, replication_trends::ReplicationCaptureScope,
 };
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
 use culprit_protocol::{

@@ -3,7 +3,7 @@ use culprit_checks::ledger::Taken;
 use culprit_core::{
     Observation, ObservationBody,
     analysis::Pipeline,
-    facts::{EngineFact, MssqlFact, MysqlFact},
+    facts::{EngineFact, MssqlFact},
     retained_synthesis::collected_evidence::{captures_of, is_shared, supplied},
     telemetry::*,
 };
@@ -21,6 +21,7 @@ use culprit_model::{
 };
 use culprit_mssql::focused_recipe;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     AnalyzedHour, CollectionTarget, SampleHistoryDescription, SourcePartition,

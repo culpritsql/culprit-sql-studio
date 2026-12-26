@@ -65,7 +65,7 @@ async fn host_binding_rejects_relabeling_a_native_point_to_a_different_original(
     assert!(frozen.description.matches_request(&request).is_ok());
     let [TelemetryRecord::Operational(record)] = frozen.records.as_slice() else { panic!("one native request point") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+        culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
     )) = &record.body
     else {
         panic!("native request work")

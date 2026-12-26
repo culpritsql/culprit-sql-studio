@@ -10,6 +10,7 @@ use culprit_model::{
     },
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::request_work::{
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
     MysqlStageUnavailable,
@@ -17,7 +18,7 @@ use culprit_mysql_knowledge::request_work::{
 use culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 mod mssql;
-use crate::facts::{EngineFact, MysqlFact};
+use crate::facts::EngineFact;
 use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, ErrorCode, Metric, Unit};
 

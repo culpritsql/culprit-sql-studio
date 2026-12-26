@@ -4,7 +4,7 @@ use crate::scheduled_events::bind_event_acquisition;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::{
     Observation,
-    facts::{EngineFact, MysqlFact},
+    facts::EngineFact,
     telemetry::{
         ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, NativeDataset,
         NativeSettingsContext, ObjectDefinitionFact, ObjectDefinitionRecord, ReplicationFact, ReplicationObservation,
@@ -17,6 +17,7 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::{
     blocking_capture::BlockingCapture,
+    facts::{MysqlFact, rows::FactIn},
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
     metadata_locks::MetadataLockContextDescription,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
@@ -412,7 +413,10 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
     }
 }
 
-fn instance_description(header: InstanceHeader<NativeDataset>, scope: Option<MysqlFact>) -> CollectionDescription {
+fn instance_description(
+    header: InstanceHeader<NativeDataset>,
+    scope: Option<FactIn<Observation>>,
+) -> CollectionDescription {
     CollectionDescription::of_read(
         header.target,
         header.partition,
@@ -426,8 +430,8 @@ fn instance_description(header: InstanceHeader<NativeDataset>, scope: Option<Mys
 
 fn bind_instance_rows(
     header: InstanceHeader<NativeDataset>,
-    scope: Option<MysqlFact>,
-    rows: impl IntoIterator<Item = MysqlFact>,
+    scope: Option<FactIn<Observation>>,
+    rows: impl IntoIterator<Item = FactIn<Observation>>,
 ) -> Result<FrozenObservation> {
     let description = instance_description(header, scope);
     let records = rows

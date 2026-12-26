@@ -24,7 +24,10 @@ fn galera_sample(
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
+                metadata,
+            })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -34,7 +37,7 @@ fn galera_sample(
     snapshot.observed_until.clone_from(&until);
     let [TelemetryRecord::Operational(row)] = rows.as_mut_slice() else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MariadbGalera(point),
+        culprit_mysql_knowledge::facts::MysqlFact::MariadbGalera(point),
     )) = &mut row.body
     else {
         unreachable!()
@@ -150,7 +153,8 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { .. })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GaleraScope { .. })),
     } = &mut overlapping.observation
     else {
         unreachable!()
@@ -162,7 +166,10 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
+                metadata,
+            })),
     } = &mut crossing.observation
     else {
         unreachable!()
@@ -211,7 +218,9 @@ fn replication_predecessors_keep_the_exact_hour_and_reject_one_more_nanosecond()
         let SourceObservation::Snapshot {
             snapshot,
             scope:
-                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
+                    metadata,
+                })),
             ..
         } = &mut prior.observation
         else {

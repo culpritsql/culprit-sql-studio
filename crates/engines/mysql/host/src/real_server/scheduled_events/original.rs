@@ -78,7 +78,9 @@ impl Original {
             snapshot,
             header: None,
             scope:
-                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { metadata })),
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::MysqlEventsScope {
+                    metadata,
+                })),
         } = &source.observation
         else {
             return Err(invalid());

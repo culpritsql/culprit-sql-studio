@@ -259,7 +259,7 @@ fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_read
     verify_native_observation(snapshot_with(CLICKHOUSE), &culprit_clickhouse_knowledge::health::check::DECLARATION);
 
     let mut cluster = snapshot_with(MYSQL);
-    crate::facts::mysql::scan::set_cluster_health(
+    culprit_mysql_knowledge::facts::scan::set_cluster_health(
         &mut cluster,
         Some(ClusterHealth {
             ready: Some(true),

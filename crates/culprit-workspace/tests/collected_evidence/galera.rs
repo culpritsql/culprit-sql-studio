@@ -41,7 +41,9 @@ async fn galera_raw_original_rejects_foreign_group_member_scope_clock_and_async_
                 snapshot,
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+                    Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
+                        metadata,
+                    })),
             } = &mut altered.observation
             else {
                 panic!()

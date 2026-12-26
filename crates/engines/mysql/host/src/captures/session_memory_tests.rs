@@ -120,7 +120,9 @@ fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contra
     let obs = culprit_core::Observation::engine_sample(
         SOURCE,
         value.key().unwrap(),
-        culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::SessionMemory(Box::new(value.clone()))),
+        culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(Box::new(
+            value.clone(),
+        ))),
     );
     assert_eq!(obs.scope, culprit_model::MeasurementScope::Server);
     let record = TelemetryRecord::Operational(obs);
@@ -129,7 +131,7 @@ fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contra
     let decoded: TelemetryRecord = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, record);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::SessionMemory(roundtrip),
+        culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(roundtrip),
     )) = record_fact(&decoded)
     else {
         panic!("session memory fact")
@@ -241,7 +243,9 @@ fn an_operational_wrapper_cannot_substitute_another_source_for_the_native_sessio
     let row = culprit_core::Observation::engine_sample(
         "different source",
         value.key().unwrap(),
-        culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::SessionMemory(Box::new(value))),
+        culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(Box::new(
+            value,
+        ))),
     );
     assert!(!row.is_valid());
 }
@@ -253,10 +257,10 @@ fn a_read_of_session_memory_answers_its_own_option_and_no_other() {
     let answered = |scan: &culprit_core::SnapshotDraft| -> Vec<_> {
         SnapshotOptIn::ALL.iter().copied().filter(|option| option.has_evidence(scan)).collect()
     };
-    culprit_core::facts::mysql::scan::set_session_memory(&mut scan, None).unwrap();
+    culprit_mysql_knowledge::facts::scan::set_session_memory(&mut scan, None).unwrap();
     let before = answered(&scan);
     assert!(!before.contains(&SnapshotOptIn::SessionMemory));
-    culprit_core::facts::mysql::scan::set_session_memory(&mut scan, Some(snapshot())).unwrap();
+    culprit_mysql_knowledge::facts::scan::set_session_memory(&mut scan, Some(snapshot())).unwrap();
     let mut after = answered(&scan);
     after.retain(|option| !before.contains(option));
     assert_eq!(after, [SnapshotOptIn::SessionMemory]);
@@ -271,11 +275,11 @@ fn a_shared_session_allocation_names_the_same_server_in_its_resource_and_its_row
     let mut original: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     let evidence = snapshot();
-    culprit_core::facts::mysql::scan::set_session_memory(&mut original, Some(evidence.clone())).unwrap();
+    culprit_mysql_knowledge::facts::scan::set_session_memory(&mut original, Some(evidence.clone())).unwrap();
     let shared =
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(&original, &roster).unwrap())
             .unwrap();
-    let shared_evidence = culprit_core::facts::mysql::scan::session_memory(&shared).unwrap();
+    let shared_evidence = culprit_mysql_knowledge::facts::scan::session_memory(&shared).unwrap();
     assert!(shared_evidence.is_valid());
     assert_eq!(
         shared_evidence.observations[0].identity.qualifiers.get("server_uuid"),
@@ -288,7 +292,7 @@ fn a_shared_session_allocation_names_the_same_server_in_its_resource_and_its_row
     assert_eq!(qualifiers["server_uuid"], INSTANCE_UUID);
     assert_eq!(qualifiers["server_started_second"], "1770000000");
     assert_eq!(shared_evidence.observations[0].current_context, evidence.observations[0].current_context);
-    assert_eq!(culprit_core::facts::mysql::scan::session_memory(&original).unwrap(), &evidence);
+    assert_eq!(culprit_mysql_knowledge::facts::scan::session_memory(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value(
@@ -310,11 +314,11 @@ fn sharing_cannot_make_a_foreign_session_allocation_match_its_instance() {
     let foreign = "c161d78b-0000-4000-8000-000000000002";
     evidence.observations[0].identity.qualifiers.insert("server_uuid".into(), foreign.into());
     assert!(!evidence.is_valid());
-    culprit_core::facts::mysql::scan::set_session_memory(&mut original, Some(evidence)).unwrap();
+    culprit_mysql_knowledge::facts::scan::set_session_memory(&mut original, Some(evidence)).unwrap();
     let shared =
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(&original, &roster).unwrap())
             .unwrap();
-    assert!(culprit_core::facts::mysql::scan::session_memory(&shared).is_none());
+    assert!(culprit_mysql_knowledge::facts::scan::session_memory(&shared).is_none());
     assert_eq!(shared.source_outcome(SOURCE).unwrap().state, culprit_model::SourceState::Unavailable);
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(!wire.contains(foreign) && !wire.contains(INSTANCE_UUID));
@@ -341,11 +345,11 @@ fn shared_session_memory_names_its_source_and_database_and_drops_open_properties
     row.native_properties.insert("private-session-extension".into(), "private-session-value".into());
     row.native_properties.insert("thread_instrumentation".into(), "private-session-state".into());
     assert!(read.is_valid());
-    culprit_core::facts::mysql::scan::set_session_memory(&mut original, Some(read.clone())).unwrap();
+    culprit_mysql_knowledge::facts::scan::set_session_memory(&mut original, Some(read.clone())).unwrap();
     let shared =
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(&original, &roster).unwrap())
             .unwrap();
-    let retained = culprit_core::facts::mysql::scan::session_memory(&shared).unwrap();
+    let retained = culprit_mysql_knowledge::facts::scan::session_memory(&shared).unwrap();
     assert!(retained.is_valid());
     let sample = &retained.observations[0];
     assert_eq!(sample.current_context, read.observations[0].current_context);
@@ -353,5 +357,5 @@ fn shared_session_memory_names_its_source_and_database_and_drops_open_properties
     assert_eq!(sample.source, retained.source);
     assert_eq!(sample.current_bytes, read.observations[0].current_bytes);
     assert_eq!(sample.native_properties, std::collections::BTreeMap::from([("INSTRUMENTED".into(), "YES".into())]));
-    assert_eq!(culprit_core::facts::mysql::scan::session_memory(&original), Some(&read));
+    assert_eq!(culprit_mysql_knowledge::facts::scan::session_memory(&original), Some(&read));
 }

@@ -1,6 +1,7 @@
 //! Join MySQL's native facts, its statement work and its replication to the snapshot of a finished scan.
 use culprit_model::SnapshotBase;
 use culprit_mysql_knowledge::{
+    facts::{MysqlFact, rows::FactIn},
     scan::{MysqlAcquisition, ScanOperations, ScanOriginals, statement_outcomes::StatementOutcomeRead},
     workload::SUMMARY,
 };
@@ -8,7 +9,7 @@ use culprit_protocol::SourceShutdown;
 
 use culprit_core::{
     ConnectionOutcomeSnapshot, Observation, ObservationBody, Snapshot, SnapshotAcquisition, SnapshotNative,
-    facts::{EngineFact, MysqlFact},
+    facts::EngineFact,
     source_id,
     telemetry::{ReplicationSnapshot, StatementCounterSnapshot},
     waits::PressureNative,
@@ -164,7 +165,7 @@ fn bind_statement_work(read: StatementOutcomeRead) -> Result<StatementCounterSna
     snapshot.is_valid().then_some(snapshot).ok_or_else(invalid)
 }
 
-fn native_fact(fact: MysqlFact) -> ObservationBody {
+fn native_fact(fact: FactIn<Observation>) -> ObservationBody {
     ObservationBody::Engine(EngineFact::Mysql(fact))
 }
 

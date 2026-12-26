@@ -49,7 +49,7 @@ fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_witho
         })
         .collect::<Vec<_>>();
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+        culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(event),
     )) = &mut rows[0].body
     else {
         unreachable!()

@@ -25,7 +25,10 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GaleraScope {
+                metadata,
+            })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -34,7 +37,7 @@ pub(super) fn galera(index: u32, queue: u64) -> Frame {
     metadata.observed_at.clone_from(&snapshot.observed_from);
     let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else { unreachable!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MariadbGalera(point),
+        culprit_mysql_knowledge::facts::MysqlFact::MariadbGalera(point),
     )) = &mut row.body
     else {
         unreachable!()
@@ -52,7 +55,9 @@ pub(super) fn group(index: u32, queue: u64) -> Frame {
         snapshot,
         header: None,
         scope:
-            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata })),
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::GroupReplicationScope {
+                metadata,
+            })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -62,7 +67,7 @@ pub(super) fn group(index: u32, queue: u64) -> Frame {
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { unreachable!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlGroupReplication(point),
         )) = &mut row.body
         else {
             unreachable!()

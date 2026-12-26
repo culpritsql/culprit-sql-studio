@@ -399,7 +399,7 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
     use culprit_mysql_knowledge::galera::ClusterHealth;
     let mut s = fixture("mysql-demo");
-    culprit_core::facts::mysql::scan::set_cluster_health(
+    culprit_mysql_knowledge::facts::scan::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
             ready: Some(false),
@@ -412,7 +412,7 @@ fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
     )
     .unwrap();
     let mut findings = run("cluster-health", &s);
-    culprit_core::facts::mysql::scan::set_cluster_health(
+    culprit_mysql_knowledge::facts::scan::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
             ready: Some(true),

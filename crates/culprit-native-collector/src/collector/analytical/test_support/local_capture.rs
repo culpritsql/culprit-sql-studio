@@ -9,6 +9,7 @@ use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::fixture::{cases::*, recorded::*};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
+use culprit_protocol::source_observation::ScopeProof;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionStatus, CollectionSubject,
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxLimits, QueryHistoryPopulationBinding,
@@ -460,18 +461,17 @@ async fn retain_focused_parent_on(
     source: &mut CollectionDescription,
     route: crate::collector::outbox::CaptureRoute<'_>,
 ) {
+    let mut asked = None;
     let focus = match &mut source.observation {
         SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
             &mut result.focus
         }
         SourceObservation::Activity {
-            header: Some(ActivityCaptureHeader::SourceRead(_)),
-            scope:
-                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(
-                    result,
-                ))),
-            ..
-        } => &mut result.request.focus,
+            header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), ..
+        } => match scope.scope_activity_focus() {
+            Some(focus) => asked.insert(focus.clone()),
+            None => return,
+        },
         SourceObservation::Snapshot {
             header: None,
             scope:
@@ -536,16 +536,36 @@ async fn retain_focused_parent_on(
     let question = source.observation.source_read_question();
     if let SourceObservation::Activity {
         header: Some(ActivityCaptureHeader::SourceRead(header)),
-        scope:
-            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(result))),
+        scope: Some(scope),
         ..
     } = &mut source.observation
     {
+        let focus = asked.expect("a read about one request");
+        ask_again(scope, &focus);
         header.focus_key =
-            metadata_lock_focus(&result.request.focus, question.expect("a captured metadata-lock question"))
-                .key()
-                .unwrap();
+            metadata_lock_focus(&focus, question.expect("a captured metadata-lock question")).key().unwrap();
     }
+}
+
+/// Let the engine's own record of a read be about this request. Only the engine knows where it keeps the request, so it is
+/// replaced in the saved form.
+fn ask_again(scope: &mut culprit_core::facts::EngineFact, focus: &ActivityRequestFocus) {
+    fn replace(value: &mut serde_json::Value, old: &serde_json::Value, new: &serde_json::Value) {
+        if value == old {
+            *value = new.clone();
+            return;
+        }
+        match value {
+            serde_json::Value::Object(fields) => fields.values_mut().for_each(|field| replace(field, old, new)),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|item| replace(item, old, new)),
+            _ => {}
+        }
+    }
+    let old = serde_json::to_value(scope.scope_activity_focus()).unwrap();
+    let mut saved = serde_json::to_value(&*scope).unwrap();
+    replace(&mut saved, &old, &serde_json::to_value(focus).unwrap());
+    *scope = serde_json::from_value(saved).unwrap();
+    assert_eq!(scope.scope_activity_focus(), Some(focus));
 }
 
 fn outbox_path(directory: &std::path::Path) -> &std::path::Path {

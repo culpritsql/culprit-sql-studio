@@ -29,9 +29,9 @@ fn read() -> MysqlEventsSnapshot {
     let row = crate::Observation::sample(
         MYSQL_SCHEDULED_EVENTS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
-            Box::new(point),
-        ))),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(Box::new(point)),
+        )),
     );
     MysqlEventsSnapshot {
         context: NativeReadContext {
@@ -72,7 +72,7 @@ fn read() -> MysqlEventsSnapshot {
 
 fn report(snapshot: MysqlEventsSnapshot) -> JobsReport {
     explain(
-        &crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
+        &crate::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::ScheduledEvents {
             snapshot: Box::new(snapshot),
             read_complete: true,
         }),
@@ -122,7 +122,7 @@ fn partial_visibility_and_missing_original_body_never_become_empty_success() {
     assert_eq!(partial.sources[0].state, SourceState::Partial);
     read.observations.clear();
     let missing = explain(
-        &crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
+        &crate::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::ScheduledEvents {
             snapshot: Box::new(read),
             read_complete: false,
         }),
@@ -177,7 +177,7 @@ fn current_configured_on_and_replica_disabled_or_unknown_state_never_claim_an_ex
         read.sources[0].complete_scope = false;
         read.sources[0].state = SourceState::Partial;
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::MysqlScheduledEvent(event),
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(event),
         )) = &mut read.observations[0].body
         else {
             unreachable!()
@@ -199,10 +199,12 @@ fn shared_section_preserves_the_native_wording_and_source_without_inventing_a_ru
     snapshot.server.database = target.database.clone();
     snapshot.bind_identity(target);
     snapshot
-        .set_jobs_fact(Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
-            snapshot: Box::new(read),
-            read_complete: true,
-        })))
+        .set_jobs_fact(Some(crate::facts::EngineFact::Mysql(
+            culprit_mysql_knowledge::facts::MysqlFact::ScheduledEvents {
+                snapshot: Box::new(read),
+                read_complete: true,
+            },
+        )))
         .unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
@@ -229,7 +231,7 @@ fn mysql_job_projection_requires_the_source_owner() {
     let source = read();
     let access = crate::analysis::test_access(&culprit_portable_roster::engine_ids::POSTGRES);
     let error = access.require_owner(source.context.target.engine()).unwrap_err();
-    let fact = crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
+    let fact = crate::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::ScheduledEvents {
         snapshot: Box::new(source),
         read_complete: true,
     });

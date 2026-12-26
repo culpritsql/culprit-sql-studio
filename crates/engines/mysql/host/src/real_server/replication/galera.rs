@@ -35,7 +35,7 @@ async fn verify_native_component() {
     let [record] = captured.records.as_slice() else { panic!("one actual native Galera point") };
     let TelemetryRecord::Operational(row) = &record.record else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MariadbGalera(point),
+        culprit_mysql_knowledge::facts::MysqlFact::MariadbGalera(point),
     )) = &row.body
     else {
         panic!()

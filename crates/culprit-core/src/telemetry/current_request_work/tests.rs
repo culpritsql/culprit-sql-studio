@@ -119,7 +119,7 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
 fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObservation {
     match &input.observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::CurrentRequestWork(point),
+            culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
     }
@@ -127,9 +127,9 @@ fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObse
 
 fn edit_mysql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MysqlCurrentRequestWorkObservation)) {
     let row = &mut input.observations[0];
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
-        point,
-    ))) = &mut row.body
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
+    )) = &mut row.body
     else {
         panic!()
     };
@@ -164,7 +164,7 @@ fn mysql_sample(
     point: MysqlCurrentRequestWorkObservation,
     source: culprit_protocol::ObservedSourceId,
 ) -> culprit_model::Result<crate::Observation> {
-    let fact = crate::facts::MysqlFact::CurrentRequestWork(Box::new(point.clone()));
+    let fact = culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(Box::new(point.clone()));
     Ok(crate::Observation::engine_sample(source, point.key()?, fact.into()))
 }
 
@@ -194,7 +194,7 @@ pub(in crate::telemetry) fn focus(
     let roster = culprit_portable_roster::builtin_roster();
     let (actor, scope, statement_identity, statement) = match &input.observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::CurrentRequestWork(p),
+            culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::CurrentRequestWork(p),
@@ -452,9 +452,9 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     assert!(!encoded.contains("private-literal"));
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
-                observed,
-            ))),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+                culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(observed),
+            )),
         ..
     }) = exported.record
     else {

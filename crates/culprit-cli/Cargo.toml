@@ -50,6 +50,7 @@ serde_json.workspace = true
 culprit-process = { workspace = true, features = ["test-support"] }
 culprit-mssql.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
+culprit-mysql-knowledge.workspace = true
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
 culprit-evidence = { workspace = true, features = ["test-support"] }

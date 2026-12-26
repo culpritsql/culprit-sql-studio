@@ -52,7 +52,7 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     for record in &capture.records {
         let TelemetryRecord::Operational(row) = &record.record else { panic!("native operational point") };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-            culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlGroupReplication(point),
         )) = &row.body
         else {
             panic!("native group point")

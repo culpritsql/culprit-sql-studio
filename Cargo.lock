@@ -1142,6 +1142,7 @@ dependencies = [
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
+ "culprit-mysql-knowledge",
  "culprit-native-collector",
  "culprit-notify",
  "culprit-plans",

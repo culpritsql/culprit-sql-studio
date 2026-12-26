@@ -32,7 +32,7 @@ fn observations(rows: &[TelemetryRecord]) -> Vec<&SessionMemoryObservation> {
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                        culprit_core::facts::MysqlFact::SessionMemory(observation),
+                        culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(observation),
                     )),
                 ..
             }) = row
@@ -60,7 +60,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         state: coverage.state,
         reason: None,
     });
-    culprit_core::facts::mysql::scan::set_session_memory(
+    culprit_mysql_knowledge::facts::scan::set_session_memory(
         &mut scan,
         Some(SessionMemorySnapshot {
             source: coverage.source.clone(),
@@ -153,7 +153,7 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::SessionMemory(row),
+                    culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(row),
                 )),
             ..
         }) = &mut rows[0]

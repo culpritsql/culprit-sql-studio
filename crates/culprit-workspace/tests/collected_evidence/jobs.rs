@@ -253,7 +253,7 @@ async fn scheduled_events_preserve_original_unknown_results_and_body_gaps_and_a_
         })
         .collect::<Vec<_>>();
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MysqlScheduledEvent(point),
+        culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(point),
     )) = &mut rows[0].body
     else {
         unreachable!()

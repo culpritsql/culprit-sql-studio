@@ -103,7 +103,8 @@ async fn scoped_job_redaction_preserves_the_serialized_change() {
 }
 
 async fn rep_gauge_capture(minute: u8, queue: u64) -> EvidenceCapture {
-    use culprit_core::facts::{EngineFact, MysqlFact};
+    use culprit_core::facts::EngineFact;
+    use culprit_mysql_knowledge::facts::MysqlFact;
     let (mut source, mut rows) =
         crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Queued);
     let from = format!("2020-01-01T00:{minute:02}:00Z");

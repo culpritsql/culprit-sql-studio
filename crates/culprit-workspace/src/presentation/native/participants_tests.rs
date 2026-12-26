@@ -172,7 +172,7 @@ fn reservation_and_session_memory_reports_keep_each_original_source_qualificatio
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                            culprit_core::facts::MysqlFact::SessionMemory(memory),
+                            culprit_mysql_knowledge::facts::MysqlFact::SessionMemory(memory),
                         )),
                     ..
                 }) = row

@@ -12,7 +12,7 @@ fn cluster_health_checks_only_observed_unavailability_or_material_flow_control()
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     assert!(test_own_run(&CLUSTER_HEALTH, &snapshot).is_empty());
     for (ready, paused, expected) in [(None, 0.0, false), (Some(true), 0.1, true), (Some(false), 0.0, true)] {
-        crate::facts::mysql::scan::set_cluster_health(
+        culprit_mysql_knowledge::facts::scan::set_cluster_health(
             &mut snapshot,
             Some(ClusterHealth { ready, flow_control_paused: Some(paused), ..Default::default() }),
         )

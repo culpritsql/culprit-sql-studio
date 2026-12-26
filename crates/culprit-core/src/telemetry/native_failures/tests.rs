@@ -91,7 +91,8 @@ fn collection() -> CollectionDescription {
 
 #[test]
 fn restored_native_failures_require_the_original_source_key_and_scope_before_extracting_a_row() {
-    use crate::facts::{MysqlFact, NativeFailureRead};
+    use crate::facts::NativeFailureRead;
+    use culprit_mysql_knowledge::facts::MysqlFact;
     let point = row(8);
     let source = collection();
     let read = NativeFailureRead::bind(&source).unwrap();
@@ -115,7 +116,8 @@ fn restored_native_failures_require_the_original_source_key_and_scope_before_ext
 
 #[test]
 fn an_original_incident_must_belong_to_the_declared_native_failure_population() {
-    use crate::{facts::MysqlFact, telemetry::DiagnosticOriginalCondition};
+    use crate::telemetry::DiagnosticOriginalCondition;
+    use culprit_mysql_knowledge::facts::MysqlFact;
     let mut source = collection();
     source.partition = culprit_protocol::SourcePartition::InstanceLocal {
         member: Some(resource()),
@@ -148,7 +150,8 @@ fn an_original_incident_must_belong_to_the_declared_native_failure_population() 
 
 #[test]
 fn a_native_failure_read_rejects_an_extra_event_even_with_a_distinct_native_position() {
-    use crate::facts::{MysqlFact, NativeFailureRead};
+    use crate::facts::NativeFailureRead;
+    use culprit_mysql_knowledge::facts::MysqlFact;
     let source = collection();
     let read = NativeFailureRead::bind(&source).unwrap();
     let rows = [row(3), row(12)].map(|point| {
@@ -170,9 +173,9 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::NATIVE_FAILURES,
         native.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
-            Box::new(native.clone()),
-        ))),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            culprit_mysql_knowledge::facts::MysqlFact::MysqlErrorLog(Box::new(native.clone())),
+        )),
     ));
     let source = collection();
     let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
@@ -185,8 +188,9 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
     .unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("private-application-value-canary"));
     let TelemetryRecord::Operational(observation) = &exported.record else { panic!() };
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(safe))) =
-        &observation.body
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        culprit_mysql_knowledge::facts::MysqlFact::MysqlErrorLog(safe),
+    )) = &observation.body
     else {
         panic!()
     };
@@ -217,13 +221,13 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     let mut foreign: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     let original = foreign.observations.clone();
-    assert!(crate::facts::mysql::scan::set_error_log(&mut foreign, Some(snapshot(vec![]))).is_err());
+    assert!(culprit_mysql_knowledge::facts::scan::set_error_log(&mut foreign, Some(snapshot(vec![]))).is_err());
     assert_eq!(foreign.observations, original, "a rejected replacement preserves the existing observations");
 
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
-    crate::facts::mysql::scan::set_error_log(&mut snap, Some(snapshot(vec![]))).unwrap();
-    assert!(crate::facts::mysql::scan::error_log(&snap).is_some());
+    culprit_mysql_knowledge::facts::scan::set_error_log(&mut snap, Some(snapshot(vec![]))).unwrap();
+    assert!(culprit_mysql_knowledge::facts::scan::error_log(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("native_failures").is_none());
 }
 

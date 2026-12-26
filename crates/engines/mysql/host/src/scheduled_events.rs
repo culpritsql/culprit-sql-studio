@@ -1,7 +1,10 @@
 //! Bind the event owner's native read to the host's authenticated observations.
-use culprit_core::{Observation, facts::MysqlFact};
+use culprit_core::Observation;
 use culprit_model::error::Result;
-use culprit_mysql_knowledge::jobs::{self, EventAcquisition};
+use culprit_mysql_knowledge::{
+    facts::MysqlFact,
+    jobs::{self, EventAcquisition},
+};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
 pub(crate) type MysqlEventsSnapshot = jobs::MysqlEventsSnapshot<Observation>;

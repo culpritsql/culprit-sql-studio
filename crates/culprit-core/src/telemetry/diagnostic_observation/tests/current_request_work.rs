@@ -188,7 +188,7 @@ fn result(
         let row = crate::Observation::engine_sample(
             source.source.as_str(),
             point.key().unwrap(),
-            crate::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+            culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
         );
         let exported = ExportedRecord::new_in(
             &source,
@@ -406,9 +406,9 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
     let roster = culprit_portable_roster::builtin_roster();
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
-        point,
-    ))) = &mut captured.2[0].1.body
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+        culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
+    )) = &mut captured.2[0].1.body
     else {
         panic!()
     };

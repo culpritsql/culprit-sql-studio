@@ -751,7 +751,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
         let owner = roster.require(&engine_ids::MYSQL).unwrap();
         snapshot.sources.clear();
-        culprit_core::facts::mysql::scan::set_error_log(
+        culprit_mysql_knowledge::facts::scan::set_error_log(
             &mut snapshot,
             Some(MysqlErrorLogSnapshot {
                 source: "embedding-native-diagnostics".into(),

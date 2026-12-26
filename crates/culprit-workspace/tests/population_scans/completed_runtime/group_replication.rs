@@ -1,9 +1,10 @@
 use super::*;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
 use crate::capture_fixtures::group_replication::group_replication_evidence;
-use culprit_core::{EngineReport, EngineReportKind, Report, SnapshotDraft, facts::MysqlFact};
+use culprit_core::{EngineReport, EngineReportKind, Observation, Report, SnapshotDraft};
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::NativeIdentity};
 use culprit_mysql_knowledge::{
+    facts::{MysqlFact, rows::FactIn},
     own_reports::{MysqlReport, MysqlReportKind},
     replication_reports::group_replication::GroupReplicationReport,
 };
@@ -17,7 +18,7 @@ const KIND: LocalCaptureAnalysisKind = LocalCaptureAnalysisKind::Engine(OWN);
 const ATTACHMENT: ScanAttachment = ScanAttachment::own(OWN);
 
 fn copies(scan: &SnapshotDraft) -> Vec<RecordedOperationalRead> {
-    let facts = ScanFacts::<MysqlFact>::facts(scan);
+    let facts = ScanFacts::<FactIn<Observation>>::facts(scan);
     facts
         .filter_map(|fact| if let MysqlFact::GroupReplication(read) = fact { Some(read.clone()) } else { None })
         .collect()
@@ -91,7 +92,7 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     batch.requested.add(
         "an earlier scan",
         MeasurementScope::Server,
-        MysqlFact::GroupReplication(RecordedOperationalRead::Captured {
+        FactIn::<Observation>::GroupReplication(RecordedOperationalRead::Captured {
             read: Box::new(prior.original().read().clone()),
         }),
     );
@@ -176,9 +177,13 @@ fn reads_of_a_member_stay_with_a_scan_of_the_same_engine() {
         let mut scan: SnapshotDraft = serde_json::from_str(json).unwrap();
         let failed = |reason| RecordedOperationalRead::Unavailable { reason };
         let node = failed(culprit_model::message!("view.galera.invalid"));
-        scan.add(CLUSTER_HEALTH.name, MeasurementScope::Server, MysqlFact::Galera(node));
+        scan.add(CLUSTER_HEALTH.name, MeasurementScope::Server, FactIn::<Observation>::Galera(node));
         let group = failed(culprit_model::message!("view.group_replication.invalid"));
-        scan.add(MYSQL_GROUP_REPLICATION_SOURCE, MeasurementScope::Server, MysqlFact::GroupReplication(group));
+        scan.add(
+            MYSQL_GROUP_REPLICATION_SOURCE,
+            MeasurementScope::Server,
+            FactIn::<Observation>::GroupReplication(group),
+        );
         scan
     };
     let both = culprit_portable_roster::builtin_subset(&[POSTGRES, MYSQL]).unwrap();

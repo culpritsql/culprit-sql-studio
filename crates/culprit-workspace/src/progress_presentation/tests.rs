@@ -138,7 +138,7 @@ fn native_current_work_cannot_supply_another_displayed_sessions_report_or_cache(
     let (snapshot, result) = source.observation.current_request_work_result().unwrap();
     let [TelemetryRecord::Operational(obs)] = records.as_slice() else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+        culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
     )) = &obs.body
     else {
         panic!()

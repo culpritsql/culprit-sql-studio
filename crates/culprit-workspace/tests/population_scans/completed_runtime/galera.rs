@@ -1,9 +1,10 @@
 use super::*;
 use crate::capture_fixtures::galera::GaleraCase;
 use crate::capture_fixtures::galera::galera_evidence;
-use culprit_core::{EngineReport, EngineReportKind, Report, SnapshotDraft, facts::MysqlFact};
+use culprit_core::{EngineReport, EngineReportKind, Observation, Report, SnapshotDraft};
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mysql_knowledge::{
+    facts::{MysqlFact, rows::FactIn},
     own_reports::{MysqlReport, MysqlReportKind},
     replication_reports::galera::GaleraReport,
 };
@@ -17,7 +18,7 @@ const KIND: LocalCaptureAnalysisKind = LocalCaptureAnalysisKind::Engine(OWN);
 const ATTACHMENT: ScanAttachment = ScanAttachment::own(OWN);
 
 fn copies(scan: &SnapshotDraft) -> Vec<RecordedOperationalRead> {
-    let facts = ScanFacts::<MysqlFact>::facts(scan);
+    let facts = ScanFacts::<FactIn<Observation>>::facts(scan);
     facts.filter_map(|fact| if let MysqlFact::Galera(read) = fact { Some(read.clone()) } else { None }).collect()
 }
 
@@ -90,7 +91,9 @@ async fn independently_scoped_groups_and_members_coexist_without_borrowing_curre
     batch.requested.add(
         "an earlier scan",
         MeasurementScope::Server,
-        MysqlFact::Galera(RecordedOperationalRead::Captured { read: Box::new(prior.original().read().clone()) }),
+        FactIn::<Observation>::Galera(RecordedOperationalRead::Captured {
+            read: Box::new(prior.original().read().clone()),
+        }),
     );
     let (mut next, rows) = galera_evidence(GaleraCase::Denied);
     let SourcePartition::InstanceLocal { member: Some(member), epoch } = &mut next.partition else { panic!() };

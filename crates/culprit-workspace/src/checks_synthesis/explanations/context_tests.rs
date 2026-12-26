@@ -828,7 +828,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
         crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+        culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
     )) = &mut row.body
     else {
         panic!()

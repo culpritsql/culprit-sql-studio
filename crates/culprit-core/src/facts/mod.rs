@@ -15,7 +15,6 @@ pub(crate) use failures::FailureHistory;
 pub use failures::NativeFailureRead;
 mod lock_reads;
 pub mod mssql;
-pub mod mysql;
 mod observation;
 pub mod postgres;
 mod request_work;
@@ -37,7 +36,6 @@ use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::required_answers::RequiredAnswers;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 pub use mssql::MssqlFact;
-pub use mysql::MysqlFact;
 pub use postgres::PostgresFact;
 
 use serde::{Deserialize, Serialize};

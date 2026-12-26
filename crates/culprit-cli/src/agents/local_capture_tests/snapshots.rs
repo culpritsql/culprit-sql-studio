@@ -429,7 +429,7 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
         let last_started = rows.first().map(|row| {
             let TelemetryRecord::Operational(row) = row else { panic!() };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+                culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(event),
             )) = &row.body
             else {
                 panic!()

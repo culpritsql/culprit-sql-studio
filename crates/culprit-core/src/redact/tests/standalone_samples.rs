@@ -1,15 +1,13 @@
 //! A standalone native sample can be carried directly by a snapshot without an aggregate wrapper.
 use super::{SnapshotDraft, redact_snapshot_in};
-use crate::{
-    Observation, ObservationBody, ResolvedSnapshot,
-    facts::{EngineFact, MysqlFact, mysql::scan},
-};
+use crate::{Observation, ObservationBody, ResolvedSnapshot, facts::EngineFact};
 use culprit_check_kit::incident_limit::FailureWeight;
 use culprit_model::{
     MeasurementScope, NativeIdentity,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     native_counters::NativeCounterSet,
 };
+use culprit_mysql_knowledge::facts::{MysqlFact, scan};
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 
 const PRIVATE: &str = "sample-private-3bd72d";

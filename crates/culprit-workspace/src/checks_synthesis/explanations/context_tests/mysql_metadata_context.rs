@@ -55,8 +55,9 @@ fn a_stranger_in_the_frame_refuses_the_queue() {
     let SourceObservation::Activity { snapshot, scope: Some(scope), .. } = &mut source.observation else {
         panic!("the read of a metadata lock saves its scope")
     };
-    let culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MetadataLockContextScope(context)) =
-        scope
+    let culprit_core::facts::EngineFact::Mysql(culprit_mysql_knowledge::facts::MysqlFact::MetadataLockContextScope(
+        context,
+    )) = scope
     else {
         panic!("the scope of a metadata lock read")
     };

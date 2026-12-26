@@ -213,7 +213,7 @@ fn future_or_recycled_native_points_cannot_be_sealed_under_the_original_header()
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+                    culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(point),
                 )),
             ..
         }) = &mut record

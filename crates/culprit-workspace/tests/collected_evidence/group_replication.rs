@@ -44,9 +44,9 @@ async fn group_replication_raw_original_rejects_foreign_group_member_scope_clock
                 snapshot,
                 header: None,
                 scope:
-                    Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
-                        metadata,
-                    })),
+                    Some(culprit_core::facts::EngineFact::Mysql(
+                        culprit_mysql_knowledge::facts::MysqlFact::GroupReplicationScope { metadata },
+                    )),
             } = &mut altered.observation
             else {
                 panic!()

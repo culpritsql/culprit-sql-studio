@@ -119,7 +119,7 @@ async fn owned_scheduled_events_preserve_native_catalog_visibility_privacy_and_o
     assert_eq!(result.scan.observations.len(), 1);
     assert!(result.scan.is_valid_read(true));
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MysqlScheduledEvent(scanned),
+        culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(scanned),
     )) = &result.scan.observations[0].body
     else {
         panic!("same native buffered event acquisition");
@@ -196,7 +196,8 @@ fn snapshot(captured: &capture::Capture) -> MysqlEventsSnapshot {
             _ => panic!("native event operational stream"),
         })
         .collect();
-    use culprit_core::facts::{EngineFact, MysqlFact};
+    use culprit_core::facts::EngineFact;
+    use culprit_mysql_knowledge::facts::MysqlFact;
     let EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete: true }) = required(
         EngineFact::jobs_from_source(captured.manifest.description.as_ref().unwrap(), observations, true),
         "original event replay",
@@ -210,7 +211,7 @@ fn assert_event(captured: &capture::Capture, expected: &NativeEvent, status: Mys
     assert_eq!(read.observations.len(), 1);
     assert_eq!(read.sources[0].records, 1);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
+        culprit_mysql_knowledge::facts::MysqlFact::MysqlScheduledEvent(event),
     )) = &read.observations[0].body
     else {
         panic!("native event")

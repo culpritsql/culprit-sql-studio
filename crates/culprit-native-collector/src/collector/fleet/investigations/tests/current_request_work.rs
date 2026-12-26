@@ -143,7 +143,7 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
         records: vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             source,
             point.key().unwrap(),
-            culprit_core::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
+            culprit_mysql_knowledge::facts::MysqlFact::CurrentRequestWork(Box::new(point)).into(),
         ))],
     }
 }
