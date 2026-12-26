@@ -1648,6 +1648,7 @@ impl ProviderReads for CanarySweepProvider {
                 session: Some("9876543".into()),
                 victim: true,
                 statement: Some(SQL.into()),
+                statement_is_cut: false,
                 query_hash: None,
                 is_only_batch: false,
                 procedure: Some("canary_secret_database_8471.shop.sp_order".into()),

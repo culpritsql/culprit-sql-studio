@@ -1049,6 +1049,7 @@ mod tests {
             session: Some(name("session")),
             victim: true,
             statement: Some(sql("statement")),
+            statement_is_cut: true,
             // Its type takes nothing but a hash.
             query_hash: culprit_model::QueryHash::read("0xEF52B103E8B9B8CA"),
             is_only_batch: true,
