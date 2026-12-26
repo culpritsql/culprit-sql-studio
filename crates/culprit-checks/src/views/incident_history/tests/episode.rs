@@ -222,6 +222,9 @@ impl FocusIntent for Question {
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef> {
         None
     }
+    fn finding(&self, _: Option<u32>) -> Option<Message> {
+        None
+    }
     fn recorded_recipe(&self) -> (&str, u32) {
         (&self.recipe, 3)
     }
@@ -284,9 +287,6 @@ impl ReportedEpisode for Episode {
     }
     fn missing_right(question: &Question) -> Option<Message> {
         (question.recipe != "needs-nothing").then(missing_right)
-    }
-    fn finding(_: &Question, _: Option<u32>) -> Option<Message> {
-        None
     }
 }
 

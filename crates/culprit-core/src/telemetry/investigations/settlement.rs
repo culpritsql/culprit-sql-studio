@@ -60,6 +60,7 @@ impl DiagnosticEpisode {
                     (next.analysis, next.issue) = primary_investigation_progress(
                         matches!(focus, DiagnosticFocus::RecordedExecution { .. }),
                         &event.outcome,
+                        self.issue.as_ref(),
                     );
                 }
                 next

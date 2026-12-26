@@ -97,6 +97,15 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         })
     }
 
+    /// Whether a reader learns nothing from the next state of these questions. A question that is new says that one more
+    /// thing is open.
+    pub(crate) fn say_the_same(&self, next: &Self) -> bool
+    where
+        Answer: PartialEq,
+    {
+        self.len() == next.len() && self.iter().zip(next.iter()).all(|(before, after)| before.says_the_same(after))
+    }
+
     /// Reorder pending siblings without changing the saved order or granting a route.
     pub fn admission_order(episode: &Focus::Episode) -> Vec<&SourceReadStage<Focus, Answer>> {
         let lifecycle = episode.history().lifecycle;
@@ -288,6 +297,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
             .find(|stage| stage.focus == *focus)
             .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
         stage.check_transition(&state, lifecycle)?;
+        stage.last_try = stage.last_try_in(&state);
         stage.state = state;
         Ok(())
     }

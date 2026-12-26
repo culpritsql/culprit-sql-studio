@@ -12,11 +12,12 @@ mod tests;
 
 impl DiagnosticAnalysisIssue {
     /// Whether the same question can still get its answer: the server answered that it won't do this read, and someone can
-    /// change what the refusal names. Or this try broke a rule, and the collector tries again by itself. That isn't so
-    /// for one whose read failed or whose evidence is gone. A new reason has to be decided here.
+    /// change what the refusal names. Or this try broke a rule or found a load that was too high, and the collector tries
+    /// again by itself. That isn't so for one whose read failed or whose evidence is gone. A new reason has to be decided
+    /// here.
     pub fn may_be_asked_again(&self) -> bool {
         match self {
-            Self::Refused { .. } | Self::NotPlanned { .. } => true,
+            Self::Refused { .. } | Self::NotPlanned { .. } | Self::PutOff { .. } => true,
             Self::SourceUnavailable { code, .. } => {
                 matches!(code, Some(ErrorCode::PermissionDenied | ErrorCode::Unsupported))
             }
@@ -30,7 +31,6 @@ impl DiagnosticAnalysisIssue {
             | Self::NativeContextGone
             | Self::OnlyStatements
             | Self::SourceChanged
-            | Self::PutOff { .. }
             | Self::BudgetExhausted
             | Self::Unsupported
             | Self::EvidenceUnavailable
@@ -49,7 +49,59 @@ impl DiagnosticAnalysisIssue {
 
     /// Whether the collector itself asks again after a pause. The reason changes once it gives up.
     pub fn is_tried_again(&self) -> bool {
-        matches!(self, Self::NotPlanned { .. })
+        matches!(self, Self::NotPlanned { .. } | Self::PutOff { .. })
+    }
+
+    /// Whether the incident goes on saying this while the question is asked again. It tells why a try had no answer, and
+    /// that is still all that anybody knows. The others tell why nobody asks, which ends when somebody does. A new reason
+    /// has to be decided here.
+    fn stays_while_asked(&self) -> bool {
+        match self {
+            Self::PutOff { .. }
+            | Self::Refused { .. }
+            | Self::SourceUnavailable { .. }
+            | Self::NotPlanned { .. }
+            | Self::BudgetExhausted
+            | Self::Interrupted => true,
+            Self::Queued
+            | Self::NoGapBetweenPolls
+            | Self::PoolRests { .. }
+            | Self::GivenUp { .. }
+            | Self::CostUnqualified
+            | Self::PolicyChanged
+            | Self::MissingNativeIdentity { .. }
+            | Self::NativeContextGone
+            | Self::OnlyStatements
+            | Self::SourceChanged
+            | Self::Unsupported
+            | Self::EvidenceUnavailable
+            | Self::ConnectionUnproven
+            | Self::NoRoute
+            | Self::Capacity => false,
+        }
+    }
+
+    /// Whether it tells a reader nothing that `earlier` didn't. What was measured is new each time, and says the same.
+    pub fn repeats(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (Self::PutOff { load }, Self::PutOff { load: before }) => load.repeats(before),
+            (now, before) => now == before,
+        }
+    }
+
+    /// Whether a question that has no answer yet says the same with both reasons. That its turn is still to come says no
+    /// more than that the answer does.
+    pub(crate) fn leave_the_same_open(before: Option<&Self>, now: Option<&Self>) -> bool {
+        let said = |reason: Option<&Self>| reason.filter(|reason| **reason != Self::Queued);
+        match (said(before), said(now)) {
+            (Some(before), Some(now)) => now.repeats(before),
+            (before, now) => before.is_none() && now.is_none(),
+        }
+    }
+
+    /// What the incident goes on saying about a question that is asked now.
+    pub fn while_asked(known: Option<&Self>) -> Option<Self> {
+        known.filter(|known| known.stays_while_asked()).cloned()
     }
 
     /// Whether the reason stays when a poll sees the same incident again, until somebody looks at the question itself. The
@@ -80,9 +132,12 @@ impl DiagnosticAnalysisIssue {
     }
 
     /// What the incident says after a poll that found `found`. A poll knows nothing new about the question, so it takes
-    /// no reason back that lasts.
+    /// no reason back that lasts. Nor does it take back a load that put the question off, if it only finds that its turn
+    /// comes later.
     pub fn after_poll(known: Option<&Self>, found: Self) -> Self {
-        known.filter(|known| known.outlasts_polls()).cloned().unwrap_or(found)
+        let only_waits = matches!(found, Self::Queued | Self::NoGapBetweenPolls);
+        let stays = |known: &&Self| known.outlasts_polls() || only_waits && matches!(known, Self::PutOff { .. });
+        known.filter(stays).cloned().unwrap_or(found)
     }
 
     /// Whether a look at the question itself found something that its incident doesn't say yet. A reason that ends by

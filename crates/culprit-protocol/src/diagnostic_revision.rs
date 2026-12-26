@@ -43,6 +43,8 @@ mod recorded;
 pub use recorded::Recorded;
 mod runs;
 pub use runs::{FailedWork, GoodRun, WorkRow};
+mod told;
+pub use told::Told;
 mod unseen_end;
 pub use unseen_end::{Miss, ReadLacks, UnseenEnd};
 mod recurrence;
@@ -189,6 +191,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         if self.controller_version == 0
             || self.inputs.len() > Episode::MAX_INPUTS
             || self.previous_revision != self.episode.history().revision.previous()
+            || !self.episode.history().told.is_valid(self.episode.history().revision)
             || !self.episode.is_valid()
             || !self.event_is_consistent()
             || !self.expected_id().is_ok_and(|expected| expected == self.id)
@@ -266,6 +269,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             let number =
                 before.history().revision.checked_next().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
             next.history_mut().revision = number;
+            next.history_mut().told = before.history().told_after(next.history(), investigation.as_deref());
         }
         let mut walk = RevisionEvidence::default();
         walk.visit_episode(&next, investigation.as_deref())

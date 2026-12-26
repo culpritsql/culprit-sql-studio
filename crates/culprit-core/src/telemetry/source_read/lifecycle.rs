@@ -186,6 +186,7 @@ impl DiagnosticEpisode {
     pub fn only_changed_questions(&self, before: &Self) -> bool {
         let mut others = self.clone();
         (others.source_reads, others.revision) = (before.source_reads.clone(), before.revision);
+        others.told.clone_from(&before.told);
         others.investigation_event.clone_from(&before.investigation_event);
         others == *before
     }

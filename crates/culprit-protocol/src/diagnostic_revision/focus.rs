@@ -37,6 +37,9 @@ pub trait FocusIntent: serde::Serialize + super::DiagnosticReferences {
     fn accepts_episode(&self, episode: &Self::Episode) -> bool;
     fn accepts_outcome(&self, episode: &Self::Episode, outcome: &super::DiagnosticInvestigationOutcome) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;
+    /// The words for what a follow-up found, if only its event says it. The number is unknown if the read didn't see
+    /// everything.
+    fn finding(&self, found: Option<u32>) -> Option<culprit_model::i18n::Message>;
     /// Public identity only. Native focus and execution authority remain private.
     fn recorded_recipe(&self) -> (&str, u32);
 }

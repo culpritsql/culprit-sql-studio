@@ -18,7 +18,7 @@ use culprit_protocol::{
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
     diagnostic_revision::{DiagnosticInvestigationOutcome, DiagnosticRevision, FocusIntent, RevisionEpisode},
     source_observation::DIAGNOSTICS_SOURCE,
-    source_read::SourceReadStageState,
+    source_read::{ReadFocus, SourceReadStage, SourceReadStageState},
 };
 
 /// Native signals and follow-up answers are already settled. Their owner supplies
@@ -30,8 +30,6 @@ pub trait ReportedEpisode: RevisionEpisode<Intent: PartialEq> {
     fn unlisted(&self) -> Vec<Message>;
     /// What the login needs before the source answers this question. A source read says it at its own stage instead.
     fn missing_right(question: &Self::Intent) -> Option<Message>;
-    /// What a follow-up found, if only the history says it. The number is unknown if the read didn't see everything.
-    fn finding(question: &Self::Intent, found: Option<u32>) -> Option<Message>;
 }
 
 pub struct NativeLinks<'a> {
@@ -50,27 +48,27 @@ pub struct Guidance {
 }
 
 impl Guidance {
-    pub fn record_stage<Answer>(&mut self, state: &SourceReadStageState<Answer>, details: Vec<Message>) {
+    pub fn record_stage<Focus: ReadFocus<Answer>, Answer>(
+        &mut self,
+        stage: &SourceReadStage<Focus, Answer>,
+        details: Vec<Message>,
+    ) {
         let reasons = &mut self.read_reasons;
         reasons.push(message!(
             "view.incident_history.source_stage",
-            state = MessageValue::keyword(match state {
-                SourceReadStageState::Pending => "pending",
-                SourceReadStageState::Deferred { .. } => "deferred",
-                SourceReadStageState::Collecting => "collecting",
+            state = MessageValue::keyword(match &stage.state {
+                SourceReadStageState::Pending
+                | SourceReadStageState::Deferred { .. }
+                | SourceReadStageState::Refused { .. }
+                | SourceReadStageState::Collecting => "open",
                 SourceReadStageState::Answered { .. } => "answered",
                 SourceReadStageState::Recovered => "recovered",
-                SourceReadStageState::Stopped { .. } | SourceReadStageState::Refused { .. } => "stopped",
+                SourceReadStageState::Stopped { .. } => "stopped",
             })
         ));
 
         reasons.extend(details);
-        if let SourceReadStageState::Deferred { issue }
-        | SourceReadStageState::Stopped { issue }
-        | SourceReadStageState::Refused { issue } = state
-        {
-            reasons.push(issue_message(issue));
-        }
+        reasons.extend(stage.reason().map(issue_message));
     }
 }
 
@@ -110,7 +108,7 @@ impl<E: ReportedEpisode> HistoryRevision<'_, E> {
             && episode.scope.source == entry.source
             && episode.scope.measurement_scope == entry.scope
             && episode.revision == entry.revision
-            && revision.previous_revision == entry.previous_revision
+            && episode.told_before() == entry.previous_revision
             && episode.lifecycle == entry.lifecycle
             && episode.analysis == entry.analysis
             && episode.issue == entry.issue
@@ -142,6 +140,7 @@ pub fn explain<E: ReportedEpisode>(
             controller: revision.controller_version,
             episode: &episode.id,
             number: episode.revision,
+            previous: episode.told_before(),
             value: item,
         })
     });
@@ -227,7 +226,7 @@ fn entry<E: ReportedEpisode>(
         )
         .into(),
         revision: episode.revision,
-        previous_revision: revision.previous_revision,
+        previous_revision: episode.told_before(),
         predecessor_selected,
         lifecycle: episode.lifecycle,
         analysis: episode.analysis,
@@ -378,7 +377,7 @@ fn recorded_reasons<E: ReportedEpisode>(
         match &event.outcome {
             DiagnosticInvestigationOutcome::Admitted => (),
             DiagnosticInvestigationOutcome::Captured { found, .. } => {
-                reasons.extend(E::finding(&event.intent, *found));
+                reasons.extend(event.intent.finding(*found));
             }
             DiagnosticInvestigationOutcome::Stopped { issue } | DiagnosticInvestigationOutcome::Refused { issue } => {
                 reasons.push(issue_message(issue));
@@ -410,11 +409,12 @@ fn lifecycle(value: DiagnosticLifecycle) -> &'static str {
         DiagnosticLifecycle::Happened => "happened",
     }
 }
+/// Its question may start to run right after this was written, and no other revision says so.
 fn analysis(value: DiagnosticAnalysisStatus) -> &'static str {
     match value {
-        DiagnosticAnalysisStatus::Pending => "pending",
-        DiagnosticAnalysisStatus::Deferred => "deferred",
-        DiagnosticAnalysisStatus::Collecting => "collecting",
+        DiagnosticAnalysisStatus::Pending
+        | DiagnosticAnalysisStatus::Deferred
+        | DiagnosticAnalysisStatus::Collecting => "open",
         DiagnosticAnalysisStatus::Partial => "partial",
         DiagnosticAnalysisStatus::Analyzed => "analyzed",
         DiagnosticAnalysisStatus::Recorded => "recorded",

@@ -138,3 +138,34 @@ fn a_refusal_names_its_load_only_if_both_the_number_and_the_resource_are_known()
     assert_eq!(stop(full), CollectionStop::Pressure);
     assert_eq!([no_value, no_resource].map(stop), [CollectionStop::PressureUnavailable; 2]);
 }
+
+#[test]
+fn two_samples_say_the_same_only_about_the_same_load_and_limit() {
+    let first = PressureReading {
+        scope: MeasurementScope::Server,
+        resource: Some(LimitedResource::Cpu),
+        metric: Some("avg_instance_cpu_percent".into()),
+        value: Some(92.0),
+        limit: Some(80.0),
+        sample_age_seconds: Some(12),
+    };
+    let later = PressureReading { value: Some(92.1), sample_age_seconds: Some(3), ..first.clone() };
+    assert!(later.repeats(&first) && first.repeats(&later));
+    let of = |change: fn(&mut PressureReading)| {
+        let mut other = first.clone();
+        change(&mut other);
+        other
+    };
+    for other in [
+        of(|other| other.scope = MeasurementScope::Pool),
+        of(|other| other.resource = Some(LimitedResource::Workers)),
+        of(|other| other.metric = Some("max_worker_percent".into())),
+        of(|other| other.limit = Some(70.0)),
+        of(|other| other.value = None),
+        of(|other| other.sample_age_seconds = None),
+    ] {
+        assert!(!other.repeats(&first) && !first.repeats(&other), "{other:?}");
+    }
+    let unknown = |age| PressureReading::without_sample(MeasurementScope::Server, age);
+    assert!(unknown(Some(300)).repeats(&unknown(Some(360))));
+}

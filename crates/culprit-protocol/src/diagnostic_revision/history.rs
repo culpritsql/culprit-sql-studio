@@ -2,7 +2,7 @@
 use super::kept_answers::{self, KeptAnswer};
 use super::{
     AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, Miss, Moments, NotFollowed, OldMoment, Recurrence,
-    RevisionEpisode, StatementPause, UnseenEnd,
+    RevisionEpisode, StatementPause, Told, UnseenEnd,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -40,6 +40,7 @@ pub enum TransitionViolation {
     GoesOnIn,
     EarlierIncident,
     Investigation,
+    Told,
 }
 
 /// The episode owns its original evidence, read stages and analysis. Every consumer
@@ -53,6 +54,8 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     pub signal: Signal,
     /// Exact decimal revision. A state transition cannot silently overwrite a previous revision.
     pub revision: super::EpisodeRevision,
+    /// Which revisions a reader has.
+    pub told: Told,
     pub lifecycle: DiagnosticLifecycle,
     pub analysis: DiagnosticAnalysisStatus,
     pub report: Option<Report>,
@@ -209,6 +212,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             scope,
             signal,
             revision: super::EpisodeRevision::FIRST,
+            told: Told::first(),
             lifecycle,
             analysis: DiagnosticAnalysisStatus::Pending,
             report: None,
@@ -588,7 +592,7 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         Self: Clone + PartialEq,
     {
         let mut expected = self.clone();
-        expected.revision = next.revision;
+        (expected.revision, expected.told) = (next.revision, next.told.clone());
         expected.query_history.clone_from(&next.query_history);
         next.query_history.is_some() && self.query_history != next.query_history && expected == *next
     }
@@ -673,6 +677,10 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         {
             return Err(TransitionViolation::Investigation);
         }
+        let told = prior.map_or_else(Told::first, |prior| prior.told_after(current, self.investigation.as_deref()));
+        if current.told != told {
+            return Err(TransitionViolation::Told);
+        }
         Ok(())
     }
 }
@@ -723,6 +731,7 @@ mod tests {
             scope,
             signal: (),
             revision: super::super::EpisodeRevision::FIRST,
+            told: Told::first(),
             lifecycle: DiagnosticLifecycle::Uncertain,
             analysis: DiagnosticAnalysisStatus::Pending,
             report: None,

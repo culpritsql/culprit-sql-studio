@@ -309,6 +309,9 @@ impl FocusIntent for Intent {
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef> {
         match *self {}
     }
+    fn finding(&self, _: Option<u32>) -> Option<Message> {
+        match *self {}
+    }
     fn recorded_recipe(&self) -> (&str, u32) {
         match *self {}
     }

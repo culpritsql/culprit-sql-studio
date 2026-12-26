@@ -53,6 +53,15 @@ impl PressureReading {
         self.load().is_some() && self.metric.is_some()
     }
 
+    /// Whether it tells a reader nothing that `earlier` didn't. Two samples of a load that is above the same limit differ
+    /// in their value and their age, and neither is news. A new field has to be decided here.
+    pub fn repeats(&self, earlier: &Self) -> bool {
+        let Self { scope, resource, metric, value, limit, sample_age_seconds } = self;
+        (scope, resource, metric, limit) == (&earlier.scope, &earlier.resource, &earlier.metric, &earlier.limit)
+            && value.is_some() == earlier.value.is_some()
+            && sample_age_seconds.is_some() == earlier.sample_age_seconds.is_some()
+    }
+
     /// The reading is above its limit, or it says too little to go on.
     pub fn refusal(self) -> Error {
         let stop = if self.is_known() { CollectionStop::Pressure } else { CollectionStop::PressureUnavailable };

@@ -59,6 +59,7 @@ pub struct IncidentHistoryEntry {
     pub scope_label: ReportText,
     /// Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
     pub revision: crate::EpisodeRevision,
+    /// The published one before it. The steps between them said nothing new.
     pub previous_revision: Option<crate::EpisodeRevision>,
     pub predecessor_selected: bool,
     pub lifecycle: DiagnosticLifecycle,
@@ -99,7 +100,10 @@ impl IncidentHistoryEntry {
             && valid_digest(&self.revision_id)
             && valid_digest(&self.target_id)
             && valid_digest(&self.scope_id)
-            && self.previous_revision == self.revision.previous()
+            && match self.previous_revision {
+                Some(previous) => previous < self.revision,
+                None => self.revision == crate::EpisodeRevision::FIRST,
+            }
             && self.moments.as_ref().is_none_or(Moments::is_valid)
             && self.first_seen_at <= self.last_seen_at
             && valid_derived_utc(self.recorded_at.as_str())

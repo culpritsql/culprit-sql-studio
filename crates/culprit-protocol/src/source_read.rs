@@ -156,6 +156,10 @@ pub struct SourceReadStage<Focus, Answer> {
     #[ts(optional)]
     pub asked_as: Option<Box<Focus>>,
     pub state: SourceReadStageState<Answer>,
+    /// Why its last try had no answer, while it is asked again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_try: Option<DiagnosticAnalysisIssue>,
 }
 
 /// A refused question may be asked again while its incident goes on, and one whose try broke a rule also later. A stopped
@@ -225,10 +229,39 @@ impl<Answer: PartialEq> SourceReadStageState<Answer> {
 
 impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
     pub fn new(focus: Focus, state: SourceReadStageState<Answer>) -> Self {
-        Self { focus, asked_as: None, state }
+        Self { focus, asked_as: None, state, last_try: None }
+    }
+
+    /// Why it has no answer, or none so far.
+    pub fn reason(&self) -> Option<&DiagnosticAnalysisIssue> {
+        self.state.issue().or(self.last_try.as_ref())
+    }
+
+    /// Why it had no answer so far, once it is in this state.
+    fn last_try_in(&self, state: &SourceReadStageState<Answer>) -> Option<DiagnosticAnalysisIssue> {
+        let is_asked = matches!(state, SourceReadStageState::Collecting);
+        is_asked.then(|| DiagnosticAnalysisIssue::while_asked(self.reason())).flatten()
+    }
+
+    /// Whether a reader learns nothing from the next state of this question. A new field has to be decided here.
+    fn says_the_same(&self, next: &Self) -> bool
+    where
+        Answer: PartialEq,
+    {
+        // The reason has it.
+        let Self { focus, asked_as, state, last_try: _ } = self;
+        (focus, asked_as) == (&next.focus, &next.asked_as)
+            && if self.needs_work() && next.needs_work() {
+                DiagnosticAnalysisIssue::leave_the_same_open(self.reason(), next.reason())
+            } else {
+                *state == next.state
+            }
     }
 
     pub fn is_valid(&self) -> bool {
+        if self.last_try.is_some() && !matches!(self.state, SourceReadStageState::Collecting) {
+            return false;
+        }
         let Some(asked) = &self.asked_as else { return self.state.accepts_focus(&self.focus) };
         let SourceReadStageState::Answered { answer } = &self.state else { return false };
         self.focus.is_valid() && asked.accepts_answer(answer) && self.focus.shares_answer(asked, answer)
@@ -347,7 +380,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         let (asked, answer) =
             own.filter_map(Self::answered).find(|(asked, answer)| self.focus.shares_answer(asked, answer))?;
         let state = SourceReadStageState::Answered { answer: Box::new(answer.clone()) };
-        Some(Self { focus: self.focus.clone(), asked_as: Some(Box::new(asked.clone())), state })
+        Some(Self { focus: self.focus.clone(), asked_as: Some(Box::new(asked.clone())), state, last_try: None })
     }
 
     /// Whether the next revision of an incident may have this question in its new state.
@@ -356,7 +389,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         Answer: PartialEq,
     {
         if self.asked_as == next.asked_as {
-            return self.permits(&next.state, lifecycle);
+            return self.permits(&next.state, lifecycle) && next.last_try == self.last_try_in(&next.state);
         }
         self.asked_as.is_none() && next.is_valid() && self.needs_admission() && self.owes_work(lifecycle)
     }

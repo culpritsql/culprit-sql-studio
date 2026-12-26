@@ -169,9 +169,11 @@ pub fn record_investigation_attempt<Intent: FocusIntent + Clone>(
 }
 
 /// A retained execution is itself the answer. Other captures still need analysis of their original rows.
+/// `known` is why it had no answer so far.
 pub fn primary_investigation_progress(
     is_recorded_execution: bool,
     outcome: &DiagnosticInvestigationOutcome,
+    known: Option<&DiagnosticAnalysisIssue>,
 ) -> (DiagnosticAnalysisStatus, Option<DiagnosticAnalysisIssue>) {
     match (is_recorded_execution, outcome) {
         (true, DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone }) => {
@@ -182,7 +184,7 @@ pub fn primary_investigation_progress(
             (DiagnosticAnalysisStatus::Deferred, Some(issue.clone()))
         }
         (_, DiagnosticInvestigationOutcome::Admitted | DiagnosticInvestigationOutcome::Captured { .. }) => {
-            (DiagnosticAnalysisStatus::Collecting, None)
+            (DiagnosticAnalysisStatus::Collecting, DiagnosticAnalysisIssue::while_asked(known))
         }
     }
 }

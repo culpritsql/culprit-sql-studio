@@ -68,7 +68,12 @@ pub enum DiagnosticAnalysisStatus {
 }
 impl DiagnosticAnalysisStatus {
     pub fn needs_work(self) -> bool {
-        matches!(self, Self::Pending | Self::Deferred | Self::Collecting | Self::Partial)
+        self.has_no_answer_yet() || self == Self::Partial
+    }
+
+    /// Whether its question waits or runs. A reader isn't told which of the two, because that changes within seconds.
+    pub fn has_no_answer_yet(self) -> bool {
+        matches!(self, Self::Pending | Self::Deferred | Self::Collecting)
     }
 }
 

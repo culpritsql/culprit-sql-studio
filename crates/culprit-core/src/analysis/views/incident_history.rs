@@ -58,10 +58,6 @@ impl ReportedEpisode for DiagnosticEpisode {
         }
     }
 
-    fn finding(intent: &DiagnosticInvestigationIntent, found: Option<u32>) -> Option<Message> {
-        intent.focus.finding(found)
-    }
-
     fn native_guidance(&self) -> Guidance {
         let verdict =
             self.report.as_ref().and_then(DiagnosticReport::original_verdict).and_then(|v| v.detail(&self.signal));
@@ -142,10 +138,10 @@ impl ReportedEpisode for DiagnosticEpisode {
                 details.extend(shared_answer(stage));
                 details.extend(answer.history());
             }
-            if stage.state.lacks_permission() {
+            if stage.reason().is_some_and(DiagnosticAnalysisIssue::lacks_permission) {
                 details.extend(stage.focus.question.missing_right());
             }
-            guidance.record_stage(&stage.state, details);
+            guidance.record_stage(stage, details);
         }
         guidance
     }

@@ -379,7 +379,7 @@ fn every_missing_part_of_an_identity_has_its_own_sentence() {
 
 #[test]
 fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
-    assert_eq!(issue_message(&DiagnosticAnalysisIssue::Queued).render(), "The follow-up is waiting for its turn.");
+    assert_eq!(issue_message(&DiagnosticAnalysisIssue::Queued).render(), "This follow-up has no answer yet.");
     assert_eq!(
         issue_message(&DiagnosticAnalysisIssue::NoGapBetweenPolls).render(),
         "The follow-up is still waiting. There is no gap between the collector's polls that is long enough for it."
@@ -475,18 +475,18 @@ fn a_question_that_a_measured_load_put_off_names_the_number_and_the_limit() {
     assert_eq!(
         said(busy),
         "This follow-up has no answer yet. The CPU load on the server was too high for this read: \
-         avg_instance_cpu_percent was 92.4, and Culprit's limit is 80. The sample was 12.0 s old. Culprit asks again once a \
-         newer sample is below the limit."
+         avg_instance_cpu_percent was 92.4, and Culprit's limit is 80. The sample was 12.0 s old. Culprit keeps trying until \
+         a newer sample is below the limit."
     );
     assert_eq!(
         said(short),
         "This follow-up has no answer yet. The server itself reported that it was short of memory: system_memory_low. \
-         Culprit asks again once a sample shows that the load is low enough."
+         Culprit keeps trying until a sample shows that the load is low enough."
     );
     assert_eq!(
         said(unknown),
-        "This follow-up has no answer yet. The load was unknown: the server gave no usable sample. Culprit asks again once \
-         a sample shows that the load is low enough."
+        "This follow-up has no answer yet. The load was unknown: the server gave no usable sample. Culprit keeps trying \
+         until a sample shows that the load is low enough."
     );
 }
 
