@@ -147,8 +147,8 @@ pub async fn read<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Me
 pub async fn operational<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Metadata> {
     read_identity(reader, target, IdentityPurpose::Operational).await
 }
-/// The most that [`activity`] sends.
-pub const ACTIVITY_QUERIES: u32 = 5;
+/// The most that one of these reads sends: three statements, and two of them have bound values.
+pub const IDENTITY_QUERIES: u32 = 5;
 pub async fn activity<R: QueryRead>(reader: &mut R, target: Target<'_>) -> Result<Metadata> {
     read_identity(reader, target, IdentityPurpose::Activity).await
 }

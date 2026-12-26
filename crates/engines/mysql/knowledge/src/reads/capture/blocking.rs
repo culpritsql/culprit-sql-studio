@@ -17,7 +17,7 @@ const ONE_READ: u32 = 2;
 /// locks, the sessions once more, and the closing bound. Whoever is in the way of the request itself stays in the answer
 /// if there is no room for more.
 const KEPT_AT_THE_FIRST_LOOK: u32 = 3 * ONE_READ + KEPT_AT_THE_SECOND_LOOK;
-const KEPT_AT_THE_SECOND_LOOK: u32 = ONE_READ + metadata::ACTIVITY_QUERIES;
+const KEPT_AT_THE_SECOND_LOOK: u32 = ONE_READ + metadata::IDENTITY_QUERIES;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
 pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;

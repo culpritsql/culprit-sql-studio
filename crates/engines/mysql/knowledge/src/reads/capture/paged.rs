@@ -277,8 +277,11 @@ pub struct PagedRead {
     budget: CollectionBudget,
 }
 
-/// The session's own setup and the native context at both ends.
-const CONTEXT_QUERIES: u32 = 16;
+/// What the driver sends when a session opens: the version, autocommit, four settings and the time limit.
+pub const SETUP_QUERIES: u32 = 7;
+/// The session's setup, and at both ends which server answers. A list that left too little for the last one would lose
+/// everything that it has read.
+const CONTEXT_QUERIES: u32 = SETUP_QUERIES + 2 * native::metadata::IDENTITY_QUERIES;
 /// The server prepares a statement with bound values, and then it executes it.
 const QUERIES_OF_A_STATEMENT: u32 = 2;
 

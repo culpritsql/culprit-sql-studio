@@ -251,6 +251,17 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
         }
     }
 }
+fn table(name: &str) -> Rec {
+    Rec::from_values(vec![
+        ("name", name.into()),
+        ("engine", "InnoDB".into()),
+        ("table_type", "BASE TABLE".into()),
+        ("row_estimate", 7u64.into()),
+        ("data_bytes", 0u64.into()),
+        ("index_bytes", 0u64.into()),
+        ("has_pk", "1".into()),
+    ])
+}
 /// The tables are those of the whole database, whichever server answered. A cut list is complete for no check, so it says
 /// what it lacks.
 #[tokio::test]
@@ -258,17 +269,6 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
     use culprit_model::coverage::{ListedTables, SourcePart};
     use culprit_mysql_knowledge::{catalog::Kind, reads::capture::recipes::DECLARED};
     let list = DECLARED.iter().find(|read| read.id == "mysql.tables").unwrap();
-    let table = |name: &str| {
-        Rec::from_values(vec![
-            ("name", name.into()),
-            ("engine", "InnoDB".into()),
-            ("table_type", "BASE TABLE".into()),
-            ("row_estimate", 7u64.into()),
-            ("data_bytes", 0u64.into()),
-            ("index_bytes", 0u64.into()),
-            ("has_pk", "1".into()),
-        ])
-    };
     let first = ListedTables::First { read: 1, of: 2, stopped: CollectionStop::RowLimit };
     for (max_snapshot_rows, lacks) in [(2, None), (1, Some(SourcePart::Tables(first)))] {
         let budget = list.bounded(&CollectionBudget { page_rows: 1, max_snapshot_rows, ..Default::default() });
@@ -285,11 +285,44 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
         assert!(complete.unchanged && complete.settings_context.is_none());
         assert!(complete.execution.unwrap().completes_read(before.execution().unwrap()));
         // The context at both ends, and each statement with a bound value counts twice.
-        assert_eq!(reader.query_count(), 16 + 2 * 2);
+        assert_eq!(reader.query_count(), 17 + 2 * 2);
         let [culprit_protocol::SnapshotScope::Available { part, .. }] = &complete.scopes[..] else {
             panic!("one source")
         };
         assert_eq!(part, &lacks);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+/// At its end the read asks again which server answers. A list that left nothing for that would lose everything.
+#[tokio::test]
+async fn a_list_that_sends_every_statement_that_it_may_still_ends_with_its_answer() {
+    use culprit_mysql_knowledge::{
+        catalog::Kind,
+        reads::capture::{paged::SETUP_QUERIES, recipes::DECLARED},
+    };
+    let list = DECLARED.iter().find(|read| read.id == "mysql.tables").unwrap();
+    // The version, autocommit and the time limit come beside these.
+    assert_eq!(SETUP_QUERIES as usize, 3 + crate::connect::SESSION_SETUP.len());
+    // The tables, their rows, the tables again, and the rows of the one that somebody created. Each counts twice.
+    let max_queries = 17 + 2 * 4;
+    for maria in [false, true] {
+        let requested = CollectionBudget { max_queries, max_snapshot_rows: 1_000, ..Default::default() };
+        let budget = list.bounded(&requested);
+        let (mut reader, _) = reader(&budget, maria, true, true).await;
+        reader.read = PagedRead::new(MysqlSnapshotKind::Catalog(Kind::Tables), &budget);
+        let replies = &mut reader.io.native.replies;
+        replies.remove(3);
+        for tables in [501..502, 0..502, 0..501, 0..501] {
+            replies.insert(3, Ok(tables.map(|number| table(&format!("table_{number:03}"))).collect()));
+        }
+        reader.describe().await.unwrap();
+        assert_eq!(drain(&mut reader).await.unwrap().len(), 502);
+        let complete = reader.recheck().await.unwrap();
+        assert!(complete.unchanged);
+        assert_eq!(reader.query_count(), max_queries, "maria: {maria}");
+        let [culprit_protocol::SnapshotScope::Available { part: None, .. }] = &complete.scopes[..] else {
+            panic!("a whole list")
+        };
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
