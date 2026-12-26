@@ -29,6 +29,8 @@ const SUSPECT_EDITIONS: &[i64] = &{
 };
 
 #[cfg(test)]
+mod full_log;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::dataset::MssqlDataset;

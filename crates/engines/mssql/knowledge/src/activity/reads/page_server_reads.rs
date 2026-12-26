@@ -1,12 +1,17 @@
 //! Optional request-lifetime native counters use the same held metadata/profile authority as their request.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-requests-transact-sql
 use crate::row::{NativeRow, RowError, Val, invalid_data, optional_count};
+use crate::view_columns::column_bytes;
 use culprit_model::{Counter, Result};
 pub use culprit_mssql_portable::reports::page_reads::PageServerReadAvailability as Availability;
 
 pub const HYPERSCALE: &str = "CAST(SERVERPROPERTY('EngineEdition') AS int)=5 AND CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition'))=N'Hyperscale'";
-// One exact native system-view object/name/type. An invisible catalog field cannot authorize its projection.
-pub const CAPABILITY: &str = "CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int) IN(2,3,4,6,8,9,11,12) THEN 0 WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN CASE WHEN DATABASEPROPERTYEX(DB_NAME(),'Edition') IS NULL THEN 2 WHEN CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition'))<>N'Hyperscale' THEN 0 WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.dm_exec_requests') AND name=N'page_server_reads' AND system_type_id=TYPE_ID(N'bigint')) THEN 1 ELSE 3 END ELSE 2 END";
+// One exact column of a system view, by its name and size. One that the login can't see cannot authorize its projection.
+pub const CAPABILITY: &str = concat!(
+    "CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int) IN(2,3,4,6,8,9,11,12) THEN 0 WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN CASE WHEN DATABASEPROPERTYEX(DB_NAME(),'Edition') IS NULL THEN 2 WHEN CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition'))<>N'Hyperscale' THEN 0 WHEN ",
+    column_bytes!("sys.dm_exec_requests", "page_server_reads"),
+    "=8 THEN 1 ELSE 3 END ELSE 2 END"
+);
 
 pub fn availability(row: &NativeRow) -> Result<Availability> {
     decode(row, "request_page_server_read_availability")

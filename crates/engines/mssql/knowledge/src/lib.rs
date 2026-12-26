@@ -130,6 +130,7 @@ pub mod pressure_checks;
 pub mod scan_workload;
 pub mod workload_advice;
 
+mod view_columns;
 pub mod warehouse_replay;
 
 pub mod error_capture;
