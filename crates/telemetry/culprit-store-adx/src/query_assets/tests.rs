@@ -19,7 +19,7 @@ fn the_script_stops_at_the_first_command_that_fails() {
     let assets = configured(binding()).unwrap();
     assert!(assets.script.starts_with(".execute database script with (ContinueOnErrors=false) <|\n"));
     assert!(assets.script.ends_with('\n'));
-    assert_eq!(assets.examples.len(), 36);
+    assert_eq!(assets.examples.len(), 37);
     let text = assets.commands.join("\n");
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();
@@ -227,7 +227,7 @@ fn each_revision_shows_the_analysis_by_the_configured_rules_or_else_the_newest_a
     assert!(definition("ConfiguredInterpretation").contains("coalesce("), "unknown rules are other rules");
     let users = assets.commands.iter().filter(|command| command.contains("PilotShownAnalyses(Rows)"));
     let users = users.map(|command| defined_by(command)).collect::<Vec<_>>();
-    assert_eq!(users, ["PilotEpisodeCensus", "PilotHeadBasis", "PilotHistoryWindow"]);
+    assert_eq!(users, ["PilotEpisodeCensus", "PilotHeadBasis", "PilotHistoryWindow", "PilotNewIncidentWindow"]);
     let cases = definition("AnswerCases");
     let analysis = cases.find(&format!("| order by CaseId asc,Revision asc,{SHOWN_FIRST},"));
     assert!(analysis.unwrap() < cases.find("Seen=Found").unwrap(), "one analysis of a revision is one reading");

@@ -58,20 +58,24 @@ fn friendly_helpers_keep_publication_membership_and_closed_namespace_binding_for
     let assets = configured(b.clone()).unwrap();
     let text = assets.commands.join("\n");
     assert!(text.contains(&b.contract_id) && text.contains(&b.recovery_store_id) && text.contains(&b.schema_digest));
-    for table in ["CulpritIncidentsV1", "CulpritFindingsV1", "CulpritChangesV1"] {
-        assert!(text.contains(&format!("{table}NamespaceEligible")));
-        assert!(text.contains(&format!("{table}NamespaceRows")));
-    }
-    for guard in [
-        "PublishedManifest",
-        "PublishedSchema",
-        "PublishedEpoch",
-        "PublishedSequence",
-        "PublishedReferencesComplete",
-        "ExpectedRows",
-        "RowOrdinal",
+    for (view, table) in [
+        ("PilotIncidentRows", "CulpritIncidentsV1"),
+        ("PilotFindingRows", "CulpritFindingsV1"),
+        ("PilotChangeRows", "CulpritChangesV1"),
     ] {
-        assert!(text.contains(guard), "{guard}");
+        let rows = definition(&assets.commands, view);
+        for guard in [
+            table,
+            "PublishedManifest",
+            "PublishedSchema",
+            "PublishedEpoch",
+            "PublishedSequence",
+            "PublishedReferencesComplete",
+            "ExpectedRows",
+            "RowOrdinal",
+        ] {
+            assert!(rows.contains(guard), "{view}: {guard}");
+        }
     }
     for forbidden in ["skipvalidation", "COUNT(DISTINCT Query", "argMax(", "CREATE TABLE", ".create table"] {
         assert!(!text.contains(forbidden), "{forbidden}");
@@ -120,7 +124,7 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_show_the_latest_s
         alert.contains("PilotNewPublications(") && alert.contains("PilotConsistentOriginal"),
         "what arrived, and how it is now"
     );
-    assert!(alert.contains("InputReadComplete") && alert.contains("FirstRecordedObservation"));
+    assert!(!alert.contains("InputReadComplete"), "an incident is told at once, whatever else was missing");
     assert!(!alert.contains(&format!("{NEWS_HOURS}*1h")) && !alert.contains(&format!("INTERVAL {NEWS_HOURS} HOUR")));
     // An alert says since when it goes on, or until when it did. That is no reason to raise one or to be silent.
     for told in ["SeenFrom", "NativeFirstSeenAt", "SeenUntil", "NativeLastSeenAt", "IsOpen"] {

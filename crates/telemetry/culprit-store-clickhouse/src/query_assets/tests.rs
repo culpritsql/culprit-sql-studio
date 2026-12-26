@@ -18,7 +18,7 @@ fn the_script_replaces_views_that_run_with_the_rights_of_the_caller() {
     let text = assets.commands.join("\n");
     assert!(text.contains("SQL SECURITY INVOKER") && !text.contains("arg_max("));
     assert!(assets.script.starts_with("CREATE OR REPLACE VIEW ") && assets.script.ends_with(";\n"));
-    assert_eq!(assets.examples.len(), 27);
+    assert_eq!(assets.examples.len(), 28);
     let originals = text.find("PilotConsistentOriginals").unwrap();
     let basis = text.find("PilotHeadBasis").unwrap();
     let heads = text.find("PilotHeads").unwrap();
@@ -68,7 +68,7 @@ fn the_status_asks_for_its_rows_once_and_a_head_checks_only_its_incidents() {
     assert_eq!((uses("CountingFindings", "FindingRows"), uses("NewFindings", "CountingFindings")), (1, 1));
     // The same is true of a named subquery. What it found is asked once for the rows and once for all their cases.
     let new = assets.commands.iter().find(|command| command.contains("VIEW PilotNewFindings ")).unwrap();
-    assert_eq!(new.matches(" FROM Found").count(), 2);
+    assert_eq!(new.matches("FROM Found").count(), 2);
 }
 
 #[test]
@@ -109,11 +109,11 @@ fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_aler
 #[test]
 fn normal_resource_windows_delegate_to_the_existing_published_gold_owners_without_plumbing_or_new_rules() {
     let assets = configured(binding()).unwrap();
-    for (wrapper, owner) in [
-        ("IncidentsDuring", "Incidents"),
-        ("FindingsDuring", "Findings"),
-        ("ChangesDuring", "Changes"),
-        ("RecordedIncidentAlertsDuring", "NewIncidents"),
+    for (wrapper, owner, goes_by_arrival) in [
+        ("IncidentsDuring", "Incidents", false),
+        ("FindingsDuring", "Findings", false),
+        ("ChangesDuring", "Changes", false),
+        ("RecordedIncidentAlertsDuring", "NewIncidents", true),
     ] {
         let command = assets
             .commands
@@ -124,7 +124,7 @@ fn normal_resource_windows_delegate_to_the_existing_published_gold_owners_withou
             .unwrap();
         assert!(command.contains(&format!("FROM Pilot{owner}(resource={{resource:String}},from={{window_from:DateTime64(9, 'UTC')}},until={{window_until:DateTime64(9, 'UTC')}},asof=now64(9,'UTC'))")));
         assert_eq!(command.matches("now64(").count(), 1);
-        assert!(command.contains("toBool(0) AS PublicationTimeKnown"));
+        assert!(command.contains(&format!("toBool({}) AS PublicationTimeKnown", u8::from(goes_by_arrival))));
         for forbidden in [
             "CulpritIncidentsV1",
             "CulpritFindingsV1",
