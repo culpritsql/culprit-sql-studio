@@ -106,12 +106,13 @@ impl DerivedSighting {
             last_request_started_ms,
             last_request_ended_ms,
             logged_in_ms,
+            reserved_memory_bytes,
             wait,
             transaction,
             evidence,
         } = self;
         public((observed_at, waited, state, native_state, command, database, transaction, evidence));
-        public((elapsed_ms, last_request_started_ms, last_request_ended_ms, logged_in_ms));
+        public((elapsed_ms, last_request_started_ms, last_request_ended_ms, logged_in_ms, reserved_memory_bytes));
         if let Some(DerivedSightingWait { wait_type, resources, elapsed_ms }) = wait {
             public((wait_type, resources, elapsed_ms));
         }

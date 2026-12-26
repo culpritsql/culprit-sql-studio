@@ -48,6 +48,10 @@ pub trait ActivitySession {
     /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
     /// names only a part of what the request runs.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
+    /// The memory that the server has set aside for the current statement, if it says so.
+    fn reserved_memory(&self) -> Option<Counter> {
+        None
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -357,6 +361,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
 
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         self.as_deref().map(|session| session.run_keys(request)).unwrap_or_default()
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.as_deref().and_then(S::reserved_memory)
     }
 }
 

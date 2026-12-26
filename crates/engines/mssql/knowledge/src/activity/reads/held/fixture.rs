@@ -260,6 +260,7 @@ pub fn with_session(row: &NativeRow, native_state: &str) -> NativeRow {
         ("request_statement_handle", Val::Null),
         ("request_statement_context", Val::Null),
         ("request_plan_hash", Val::Null),
+        ("request_reserved_pages", of_request(Val::Int(0))),
         ("transaction_opened_by_user", opened_by_user),
         ("request_connection_id", of_request(Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into()))),
     ]);

@@ -3,7 +3,7 @@
 use std::convert::Infallible;
 
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, EngineId, MeasurementScope,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
     identity::{
         BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle,
@@ -89,6 +89,7 @@ impl BlockingClassifier for MadeUpEngine {
 pub(crate) struct Details {
     transaction: Option<String>,
     last_request: Option<[String; 2]>,
+    reserved_memory: Option<Counter>,
 }
 
 impl NativeSessionDetails for Details {
@@ -119,6 +120,10 @@ impl NativeSessionDetails for Details {
 
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         RunKey::of_statement(request.query_hash).into_iter().collect()
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.reserved_memory
     }
 }
 
@@ -188,6 +193,12 @@ pub(crate) fn in_transaction<Lock>(point: Point<Lock>, transaction: &str) -> Poi
 /// Says when the last request of a session began and ended.
 pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) -> Point<Lock> {
     let details = Details { last_request: Some([began.into(), ended.into()]), ..details_of(&point) };
+    with_details(point, details)
+}
+
+/// Says how much memory the server has set aside for its statement.
+pub(super) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
+    let details = Details { reserved_memory: Some(Counter::new(bytes)), ..details_of(&point) };
     with_details(point, details)
 }
 

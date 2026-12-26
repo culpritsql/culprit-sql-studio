@@ -105,6 +105,7 @@ fn census_row(id: i64, request: Option<i64>, native_state: &str) -> NativeRow {
             ("request_statement_handle", Val::Null),
             ("request_statement_context", Val::Null),
             ("request_plan_hash", Val::Null),
+            ("request_reserved_pages", if request.is_some() { Val::Int(0) } else { Val::Null }),
             ("transaction_opened_by_user", Val::Bool(true)),
             (
                 "request_connection_id",

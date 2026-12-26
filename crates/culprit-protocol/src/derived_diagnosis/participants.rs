@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, UnknownWaitOwner,
-    activity::{NativeSessionDetails, RequestPoint},
+    activity::{ActivitySession as _, NativeSessionDetails, RequestPoint},
 };
 use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
@@ -142,6 +142,8 @@ pub struct DerivedSighting {
     /// How long ago its last request had ended. For a session that runs nothing, that is how long it has been idle.
     pub last_request_ended_ms: Option<Counter>,
     pub logged_in_ms: Option<Counter>,
+    /// The memory that the server had set aside for its statement. How much of it the statement used isn't in here.
+    pub reserved_memory_bytes: Option<Counter>,
     /// What it waited for, with or without somebody who held it.
     pub wait: Option<DerivedSightingWait>,
     pub transaction: Option<DerivedTransaction>,
@@ -350,6 +352,7 @@ impl DerivedParticipant {
             last_request_started_ms: row.last_request_age_ms,
             last_request_ended_ms: row.session_context.as_ref().and_then(|session| session.last_request_end_age_ms),
             logged_in_ms: row.session_context.as_ref().and_then(|session| session.login_age_ms),
+            reserved_memory_bytes: row.session_context.reserved_memory(),
             wait: row.request_wait().map(|wait| DerivedSightingWait {
                 wait_type: text(wait.native_type.as_ref()),
                 resources: wait.identified_resources.clone(),
@@ -582,6 +585,7 @@ impl DerivedSighting {
             last_request_started_ms: None,
             last_request_ended_ms: None,
             logged_in_ms: None,
+            reserved_memory_bytes: None,
             wait: None,
             transaction: None,
             evidence,

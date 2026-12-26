@@ -37,6 +37,7 @@ pub fn session_with_plan(session: &str, plan: &str) -> ExecutionProfileFixture {
             statement_handle: None,
             statement_context: None,
             plan_hash: Some(plan.into()),
+            reserved_memory_bytes: None,
         }),
         transaction: None,
     };

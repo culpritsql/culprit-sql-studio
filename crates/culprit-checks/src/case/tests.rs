@@ -527,6 +527,7 @@ fn sighting() -> DerivedSighting {
         last_request_started_ms: Some(Counter::new(5)),
         last_request_ended_ms: Some(Counter::new(5)),
         logged_in_ms: Some(Counter::new(5)),
+        reserved_memory_bytes: Some(Counter::new(5)),
         wait: Some(DerivedSightingWait {
             wait_type: Some("LOCK".into()),
             resources: vec![page("7")],
@@ -560,6 +561,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
         last_request_started_ms: None,
         last_request_ended_ms: None,
         logged_in_ms: None,
+        reserved_memory_bytes: None,
         wait: None,
         transaction: None,
         evidence: DiagnosticEvidenceRef { record_id: digest(b"second row"), row_ordinal: 1, ..receipt("75") },
@@ -587,6 +589,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
     longer.last_request_started_ms = Some(Counter::new(9));
     longer.last_request_ended_ms = Some(Counter::new(9));
     longer.logged_in_ms = Some(Counter::new(9));
+    longer.reserved_memory_bytes = Some(Counter::new(9));
     longer.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(9));
     longer.transaction.as_mut().unwrap().age_ms = Some(Counter::new(9));
     let mut known = seen_as(sighting());

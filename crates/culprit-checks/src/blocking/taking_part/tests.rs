@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     blocking::made_up_engine::{
         ENGINE, Point, after_request, capture, focus_on, idle_session, in_transaction, index, receipt, request,
-        session_owner, text_of, waits_on,
+        session_owner, text_of, waits_on, with_memory,
     },
     case::Case as WholeCase,
 };
@@ -17,8 +17,8 @@ use culprit_model::{
 use culprit_protocol::{
     UnknownWaitOwner,
     activity::{
-        ActivityBlockingFocusResult, ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock, HeldLockMode,
-        LockedObject, MAX_CHAIN_MEMBERS,
+        ActivityBlockingFocusResult, ActivityWaitClass, ChainAnswer, CodeContent, CodeIdentity, CodePhase, HeldLock,
+        HeldLockMode, LockedObject, MAX_CHAIN_MEMBERS,
     },
     derived_diagnosis::participants::{DerivedParticipantStatement, DerivedUnproven},
 };
@@ -116,6 +116,47 @@ fn a_read_that_left_somebody_out_knows_no_head() {
     assert_eq!(roles(&taken, Role::LastKnownBlocker), ["51"]);
     assert_eq!(taken.get("51").unwrap().sightings[0].waited, None);
     assert!(roles(&taken, Role::HeadBlocker).is_empty());
+}
+
+/// A request that waits for the memory to run its query. Nobody blocks it.
+fn waits_for_memory(id: &str) -> Point {
+    let mut row = behind(id, session("99"), 7_000);
+    row.waiting_on_lock = Some(false);
+    let wait = row.wait.as_mut().unwrap();
+    (wait.owners, wait.native_type) = (Vec::new(), Some("QUERY_MEMORY".into()));
+    wait.class = Some(ActivityWaitClass::ExecutionGrant);
+    with_memory(row, 0)
+}
+
+#[test]
+fn a_wait_for_memory_shows_who_had_some_and_blames_nobody() {
+    let rows =
+        [waits_for_memory("60"), with_memory(request("61"), 512), with_memory(request("62"), 4_096), request("63")];
+    let taken = read(&rows, true, &rows[0].key, None);
+    let ids: Vec<_> = taken.entries.iter().map(DerivedParticipant::id).collect();
+    assert_eq!(ids, ["60", "62", "61"], "the one with the most comes first, and nothing is known of 63");
+    assert_eq!((roles(&taken, Role::Affected), roles(&taken, Role::Context)), (vec!["60"], vec!["62", "61"]));
+    let reserved = |id| taken.get(id).unwrap().sightings[0].reserved_memory_bytes.map(Counter::get);
+    assert_eq!([reserved("60"), reserved("61"), reserved("62")], [Some(0), Some(512), Some(4_096)]);
+    assert!(taken.edges.is_empty() && taken.shared_waits.is_empty());
+}
+
+#[test]
+fn only_a_wait_for_memory_asks_who_had_some() {
+    let rows = [behind("60", session("61"), 900), request("61"), with_memory(request("62"), 4_096)];
+    let taken = read(&rows, true, &rows[0].key, None);
+    assert_eq!(roles(&taken, Role::Context), Vec::<&str>::new());
+    assert_eq!(taken.entries.len(), 2);
+}
+
+/// A few hold most of the memory. The case has room for them, and counts the others.
+#[test]
+fn a_crowd_with_memory_is_counted_and_the_largest_stay() {
+    let others = (0..40).map(|number| with_memory(request(&(100 + number).to_string()), 1_000 + number));
+    let rows: Vec<_> = std::iter::once(waits_for_memory("60")).chain(others).collect();
+    let taken = read(&rows, true, &rows[0].key, None);
+    assert_eq!(taken.entries.len() + taken.omitted_entries as usize, rows.len());
+    assert!(taken.get("139").is_some() && taken.get("100").is_none(), "{:?}", roles(&taken, Role::Context));
 }
 
 /// Nobody moves up to the head of the chain because the real one is missing.

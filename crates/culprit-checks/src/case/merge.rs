@@ -341,6 +341,7 @@ fn absorb_sighting(known: &mut DerivedSighting, later: DerivedSighting) {
     known.last_request_started_ms = known.last_request_started_ms.max(later.last_request_started_ms);
     known.last_request_ended_ms = known.last_request_ended_ms.max(later.last_request_ended_ms);
     known.logged_in_ms = known.logged_in_ms.max(later.logged_in_ms);
+    known.reserved_memory_bytes = known.reserved_memory_bytes.max(later.reserved_memory_bytes);
     match (&mut known.wait, later.wait) {
         (Some(known), Some(later)) => {
             fill(&mut known.wait_type, later.wait_type);

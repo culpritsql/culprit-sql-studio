@@ -45,6 +45,7 @@ fn call(session: &str, ran: u64) -> ActivityObservation {
             statement_handle: None,
             statement_context: None,
             plan_hash: None,
+            reserved_memory_bytes: None,
         }),
         transaction: None,
     };

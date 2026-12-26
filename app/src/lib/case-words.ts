@@ -283,6 +283,8 @@ export function sightingWords(seen: DerivedSighting): string {
   for (const resource of seen.wait?.resources ?? []) {
     words.push(t("view.case.seen.resource", { resource: name(resource.native.id) }));
   }
+  const reserved = Number(seen.reserved_memory_bytes ?? 0);
+  if (reserved > 0) words.push(t("view.case.seen.reserved_memory", { size: bytes(reserved) }));
   return words.join(" ");
 }
 

@@ -205,6 +205,7 @@ fn a_session_without_sql_is_saved_with_its_client_and_what_it_waited_for() {
         last_request_started_ms: None,
         last_request_ended_ms: None,
         logged_in_ms: None,
+        reserved_memory_bytes: None,
         wait: Some(DerivedSightingWait {
             wait_type: Some("LCK_M_X".into()),
             resources: vec![],

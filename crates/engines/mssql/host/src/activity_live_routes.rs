@@ -97,6 +97,7 @@ fn active_census_row(writable: bool, begin: u32, wait_type: Option<&str>) -> Nat
         ("request_statement_handle", Val::Null),
         ("request_statement_context", Val::Null),
         ("request_plan_hash", Val::Null),
+        ("request_reserved_pages", Val::Int(0)),
         ("transaction_opened_by_user", Val::Bool(true)),
         ("request_connection_id", Val::Text("a8a44410-5033-4db1-9e90-79354ab31702".into())),
     ]);

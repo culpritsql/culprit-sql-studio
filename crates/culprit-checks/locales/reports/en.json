@@ -362,6 +362,7 @@
   "view.case.seen.database": "It used database {database}.",
   "view.case.seen.idle": "At {at} it was idle.",
   "view.case.seen.idle_in_transaction": "At {at} it was idle in an open transaction.",
+  "view.case.seen.reserved_memory": "It had {size} of memory reserved for its query.",
   "view.case.seen.resource": "What it waited for: {resource}.",
   "view.case.seen.running": "At {at} it was running.",
   "view.case.seen.transaction_request": "At {at} it was beginning, committing or rolling back a transaction.",

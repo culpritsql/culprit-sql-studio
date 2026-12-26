@@ -2133,6 +2133,12 @@ nine queries (at most six on Azure), three seconds per statement and ten seconds
 low server cost: qualify the source under representative load before scheduling it. Native application, login and host labels follow the
 existing activity collection policy; SQL literals are redacted. A shared snapshot keeps the labels.
 
+Every activity poll also records how much memory SQL Server has set aside for each request
+(`sys.dm_exec_requests.granted_query_memory`). The incident of a request that waits for memory lists the others that had
+some in the same poll, the ones with the most first. It needs no question and no further right, so it also works where the
+login may not read the memory grants. It shows who held memory, and neither how much of it they used nor who was to
+blame. A poll of one database doesn't see the requests of another one.
+
 ## Session and request census
 
 SQL Server Activity retains selected-database user sessions, including idle and dormant rows, together with their

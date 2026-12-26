@@ -49,6 +49,10 @@ pub trait NativeSessionDetails: Sized {
     /// What the time of the session's request belongs to, so that it can be compared with earlier runs. Empty if the server
     /// names only a part of what the request runs.
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
+    /// The memory that the server has set aside for the current statement, if it says so.
+    fn reserved_memory(&self) -> Option<Counter> {
+        None
+    }
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -144,5 +148,9 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey> {
         self.native.as_deref().map(|native| native.run_keys(request)).unwrap_or_default()
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.native.as_deref().and_then(Native::reserved_memory)
     }
 }

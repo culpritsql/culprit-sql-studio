@@ -13,8 +13,9 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{
-        ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, AskedChain, ChainAnswer, ChainMember,
-        LockTaker, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint, RequestWork,
+        ActivityFrameEvidence, ActivityIndex, ActivityLock, ActivitySession, ActivityWaitClass, AskedChain,
+        ChainAnswer, ChainMember, LockTaker, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint,
+        RequestWork,
     },
     blocking::{BlockingClassifier, WaitNode, WaitPosition},
     derived_diagnosis::participants::{
@@ -103,7 +104,8 @@ fn with_answer<N: Clone, L: Clone>(row: &RequestPoint<N, L>, answer: &ChainAnswe
     row
 }
 
-/// Everybody whom waits connect with `key`, and everybody who waits for `resource`.
+/// Everybody whom waits connect with `key`, and everybody who waits for `resource`. If the request itself waited for the
+/// memory of a query, also everybody who had some.
 ///
 /// One case has a fixed size. The request itself comes first, then those at the end of a chain, those in the middle, and
 /// the ones who waited longest. The others are counted.
@@ -115,7 +117,14 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_session);
     let (groups, candidates) = candidates(seen, &waits, key, resource);
-    let case = Case { seen, groups, candidates, start_times_round_to_ms: classifier.start_times_round_to_ms() };
+    let holding_memory = holding_memory(seen, key, &candidates);
+    let case = Case {
+        seen,
+        groups,
+        candidates,
+        holding_memory,
+        start_times_round_to_ms: classifier.start_times_round_to_ms(),
+    };
     largest_that_fits(|most| case.listing(most))
 }
 
@@ -168,6 +177,26 @@ fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
     (groups, candidates)
 }
 
+/// The others who had memory for their queries while this request waited for some, the most first. That shows who held
+/// memory, and not who used it up.
+fn holding_memory<'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    key: &ActivityKey,
+    known: &[Candidate<'a, RequestPoint<N, L>>],
+) -> Vec<Candidate<'a, RequestPoint<N, L>>> {
+    let rows = seen.index.by_key();
+    let own = rows.get(key).and_then(|row| row.request_wait()?.class);
+    if own != Some(ActivityWaitClass::ExecutionGrant) {
+        return Vec::new();
+    }
+    let known: BTreeSet<_> = known.iter().filter_map(|one| Some(&one.row?.key)).collect();
+    let reserved = |row: &RequestPoint<N, L>| row.session_context.reserved_memory().filter(|bytes| bytes.get() > 0);
+    let others = rows.values().filter(|row| !known.contains(&row.key));
+    let mut holding: Vec<_> = others.filter_map(|&row| Some((Reverse(reserved(row)?), row))).collect();
+    holding.sort_by_key(|(bytes, row)| (*bytes, &row.key));
+    holding.into_iter().map(|(_, row)| Candidate { roles: vec![Role::Context], ..Candidate::alone(row) }).collect()
+}
+
 /// Long texts can use up the space of a case before the number of its participants does.
 pub(crate) fn largest_that_fits(listing: impl Fn(usize) -> Result<DerivedParticipants>) -> Result<DerivedParticipants> {
     let mut listed = (1..=MAX_PARTICIPANTS).rev().step_by(3).map(&listing);
@@ -178,6 +207,7 @@ struct Case<'c, 'f, 'a, N, L> {
     seen: &'c SeenAt<'f, 'a, RequestPoint<N, L>>,
     groups: Vec<&'c WaitGroup<'a, RequestPoint<N, L>>>,
     candidates: Vec<Candidate<'a, RequestPoint<N, L>>>,
+    holding_memory: Vec<Candidate<'a, RequestPoint<N, L>>>,
     start_times_round_to_ms: u64,
 }
 
@@ -329,7 +359,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
     fn listing(&self, most: usize) -> Result<DerivedParticipants> {
         let mut taken = DerivedParticipants::default();
         let mut listed = Listed::default();
-        for one in self.candidates.iter().take(most) {
+        for one in self.candidates.iter().chain(&self.holding_memory).take(most) {
             let Some(participant) = self.participant(one) else { continue };
             let id = taken.add(participant?)?;
             if one.waiters > 0 {
@@ -339,7 +369,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
                 listed.requests.insert(&row.key, id);
             }
         }
-        taken.omitted_entries = count(self.candidates.len() - taken.entries.len());
+        taken.omitted_entries = count(self.candidates.len() + self.holding_memory.len() - taken.entries.len());
         self.connect(&listed, &mut taken)?;
         self.share(&mut taken)?;
         Ok(taken)

@@ -930,6 +930,7 @@ fn a_session_without_sql_arrives_with_its_client_its_wait_and_whom_it_waited_for
         last_request_started_ms: None,
         last_request_ended_ms: None,
         logged_in_ms: None,
+        reserved_memory_bytes: None,
         wait: Some(DerivedSightingWait {
             wait_type: Some("PAGELATCH_EX".into()),
             resources: vec![ObservedWaitResource {

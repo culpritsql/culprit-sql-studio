@@ -230,6 +230,9 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
         let resources = wait.resources.iter().map(|resource| MessageValue::name(&resource.native.id));
         words.extend(resources.map(|resource| message!("view.case.seen.resource", resource = resource)));
     }
+    if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0) {
+        words.push(message!("view.case.seen.reserved_memory", size = MessageValue::Bytes(reserved.get() as f64)));
+    }
     words
 }
 

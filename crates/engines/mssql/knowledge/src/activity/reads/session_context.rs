@@ -4,11 +4,12 @@ use crate::activity::session_context::{
     MssqlRequestExecution, MssqlSessionContext, MssqlSessionTimeTokens, MssqlSessionTransaction,
 };
 use crate::row::{
-    NativeRow, integer, invalid_data, optional_boolean, optional_counter, optional_signed_integer, optional_text, text,
+    NativeRow, RowError, integer, invalid_data, optional_boolean, optional_count, optional_counter,
+    optional_signed_integer, optional_text, text,
 };
 use crate::sql_time::native_time;
 use culprit_model::identity::SessionLifecycle;
-use culprit_model::{ActivityKey, ClientName, Result};
+use culprit_model::{ActivityKey, ClientName, Counter, Result};
 use culprit_protocol::activity::ActivitySessionContext;
 
 /// Fixed native establishment policy for held request inspection and administrative preflight/final guards.
@@ -23,6 +24,7 @@ const COLUMNS: &str = "1 AS session_context_collected,s.database_id AS session_d
  CONVERT(varchar(36),r.connection_id) AS request_connection_id,\
  r.transaction_id AS request_transaction_id,r.nest_level AS request_nest_level,\
  CONVERT(varchar(16),r.query_plan_hash,2) AS request_plan_hash,\
+ r.granted_query_memory AS request_reserved_pages,\
  tx.is_user_transaction AS transaction_opened_by_user";
 /// What Query Store calls a running statement. SQL Server 2012 doesn't have these columns.
 const STATEMENT_NAMES: &str = "CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle,\
@@ -44,12 +46,12 @@ pub fn decode(
     key: &ActivityKey,
     idle: bool,
     no_current_request: bool,
-) -> Result<Option<ActivitySessionContext<MssqlSessionContext>>> {
+) -> Result<Option<ActivitySessionContext<MssqlSessionContext>>, RowError> {
     if value(row, "session_context_collected").is_err() {
         return Ok(None);
     }
     if integer(row, "session_context_collected")? != 1 {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     let native_state = text(row, "native_session_state")?;
     let lifecycle = MssqlSessionContext::lifecycle_from_native_state(&native_state);
@@ -85,18 +87,23 @@ pub fn decode(
         })),
     };
     if !context.is_valid_for(key, idle) {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     Ok(Some(context))
 }
 
-fn request(row: &NativeRow) -> Result<MssqlRequestExecution> {
+/// SQL Server counts this memory in pages of 8 KB.
+const PAGE_BYTES: u64 = 8_192;
+
+fn request(row: &NativeRow) -> Result<MssqlRequestExecution, RowError> {
+    let reserved_pages = optional_count(row, "request_reserved_pages")?;
     Ok(MssqlRequestExecution {
         transaction_id: optional_counter(row, "request_transaction_id")?,
         nest_level: optional_counter(row, "request_nest_level")?,
         statement_handle: optional_text(row, "request_statement_handle")?,
         statement_context: optional_counter(row, "request_statement_context")?,
         plan_hash: optional_text(row, "request_plan_hash")?,
+        reserved_memory_bytes: reserved_pages.map(|pages| Counter::new(pages.get().saturating_mul(PAGE_BYTES))),
     })
 }
 

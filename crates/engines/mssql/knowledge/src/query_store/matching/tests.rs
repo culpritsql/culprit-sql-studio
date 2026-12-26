@@ -178,6 +178,7 @@ fn participant(code: &str, statement_handle: Option<&str>) -> DerivedParticipant
             statement_handle: statement_handle.map(Into::into),
             statement_context: Some("2".into()),
             plan_hash: Some(PLAN.into()),
+            reserved_memory_bytes: None,
         }),
         transaction: None,
     };

@@ -330,6 +330,7 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
         last_request_started_ms: None,
         last_request_ended_ms: None,
         logged_in_ms: None,
+        reserved_memory_bytes: None,
         wait: None,
         transaction: Some(DerivedTransaction {
             began: Some(DerivedTransactionStart::BeforeRequest),
@@ -352,6 +353,10 @@ fn a_moment_names_the_state_the_database_and_what_was_waited_for() {
         Message::from(said_of(&seen))
     }));
     assert!(states.iter().all(|text| text.contains(AT)));
+    seen.reserved_memory_bytes = Some(Counter::new(0));
+    assert!(!said_of(&seen).contains("memory"), "{}", said_of(&seen));
+    seen.reserved_memory_bytes = Some(Counter::new(3 * 1_048_576));
+    assert!(said_of(&seen).contains("3.0 MB of memory reserved"), "{}", said_of(&seen));
     seen.database = Some("shop".into());
     seen.wait = Some(DerivedSightingWait {
         wait_type: Some("PAGE_LATCH".into()),

@@ -1,6 +1,6 @@
 //! SQL Server session clocks, native state and optional idle connection evidence.
 use culprit_model::{
-    ActivityKey,
+    ActivityKey, Counter,
     identity::{SessionLifecycle, valid_activity_label as identifier},
 };
 use culprit_protocol::activity::{ActivitySessionContext, NativeSessionDetails, RunKey, RunningRequest};
@@ -81,6 +81,8 @@ pub struct MssqlRequestExecution {
     /// Query Store's ID of the settings that the statement was compiled with.
     pub statement_context: Option<String>,
     pub plan_hash: Option<String>,
+    /// The memory that SQL Server has set aside for the sorts and hashes of the statement. The statement can use less.
+    pub reserved_memory_bytes: Option<Counter>,
 }
 
 /// A transaction that a session has open.
@@ -217,6 +219,10 @@ impl NativeSessionDetails for MssqlSessionContext {
 
     fn plan_id(&self) -> Option<&str> {
         Self::plan_id(self)
+    }
+
+    fn reserved_memory(&self) -> Option<Counter> {
+        self.request.as_ref()?.reserved_memory_bytes
     }
 
     fn key_has_established_generation(key: &ActivityKey) -> bool {
@@ -497,6 +503,7 @@ mod tests {
                 statement_handle: None,
                 statement_context: None,
                 plan_hash: hash.map(str::to_owned),
+                reserved_memory_bytes: None,
             });
             assert_eq!(session.plan_id(), plan, "{hash:?}");
         }

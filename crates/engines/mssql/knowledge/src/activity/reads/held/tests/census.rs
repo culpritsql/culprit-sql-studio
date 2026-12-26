@@ -8,7 +8,7 @@ use crate::activity::session_context::{
 use crate::row::{NativeRow, Val};
 use crate::sql_parameter::SqlParameter;
 use crate::test_support::{activity::ActivitySource, request_memory::context};
-use culprit_model::MeasurementScope;
+use culprit_model::{Counter, MeasurementScope};
 use culprit_protocol::activity::{ActivityIndex as NativeActivityIndex, ActivitySession as _};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
@@ -65,6 +65,7 @@ fn a_running_request_keeps_its_transaction_and_what_names_its_statement() {
             ("request_statement_handle", Val::Text("0900AB".into())),
             ("request_statement_context", Val::Int(7)),
             ("request_plan_hash", Val::Text("0123456789ABCDEF".into())),
+            ("request_reserved_pages", Val::Int(4)),
         ],
     );
     let read = native(&row);
@@ -76,6 +77,7 @@ fn a_running_request_keeps_its_transaction_and_what_names_its_statement() {
             statement_handle: Some("0900AB".into()),
             statement_context: Some("7".into()),
             plan_hash: Some("0123456789ABCDEF".into()),
+            reserved_memory_bytes: Some(Counter::new(4 * 8_192)),
         })
     );
     assert_eq!(
@@ -140,12 +142,26 @@ async fn an_old_server_is_never_asked_for_columns_that_it_lacks() {
     assert!(!query.contains("r.statement_sql_handle") && !query.contains("r.statement_context_id"), "{query}");
     assert!(query.contains("CAST(NULL AS varchar(128)) AS request_statement_handle"));
     assert!(query.contains("r.transaction_id AS request_transaction_id"));
+    assert!(query.contains("r.granted_query_memory AS request_reserved_pages"));
     for major in [12, 16] {
         let (query, sampled) = poll_of(major).await;
         assert!(sampled);
         assert!(query.contains("CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle"));
         assert!(query.contains("r.statement_context_id AS request_statement_context"));
     }
+}
+
+/// One bad number doesn't cost the poll its other sessions, or this session its other facts.
+#[test]
+fn a_reserved_memory_that_can_not_be_right_is_only_missing() {
+    let reserved = |value| replace(&census_row(42, Some(0), "Running"), &[("request_reserved_pages", value)]);
+    let mut unread = Vec::new();
+    let rows = [reserved(Val::Int(-1)), reserved(Val::Int(0)), reserved(Val::Null), census_row(43, None, "Sleeping")];
+    let read = crate::row::decode_rows(&rows, &mut unread, rows::record).unwrap();
+    let known: Vec<_> = read.iter().map(|one| one.as_ref().unwrap().facts.session_context.reserved_memory()).collect();
+    assert_eq!(known, [None, Some(Counter::new(0)), None, None]);
+    let [unread] = unread.as_slice() else { panic!("{unread:?}") };
+    assert_eq!((unread.column.as_str(), unread.rows), ("request_reserved_pages", 1));
 }
 
 #[test]

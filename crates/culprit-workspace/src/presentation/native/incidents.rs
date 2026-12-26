@@ -190,6 +190,7 @@ mod tests {
             last_request_started_ms: None,
             last_request_ended_ms: None,
             logged_in_ms: None,
+            reserved_memory_bytes: None,
             wait: Some(DerivedSightingWait {
                 wait_type: Some("PAGELATCH_EX".into()),
                 resources: vec![ObservedWaitResource {
