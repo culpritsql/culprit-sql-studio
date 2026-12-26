@@ -19,6 +19,7 @@ culprit-portable-roster = { path = "../../../culprit-portable-roster", default-f
 culprit-protocol.workspace = true
 culprit-provider-contract.workspace = true
 culprit-read.workspace = true
+culprit-sqlite-knowledge.workspace = true
 culprit-sqlite-provider.workspace = true
 
 [dev-dependencies]

@@ -1937,6 +1937,7 @@ dependencies = [
  "culprit-protocol",
  "culprit-provider-contract",
  "culprit-read",
+ "culprit-sqlite-knowledge",
  "culprit-sqlite-provider",
  "rusqlite",
  "serde_json",

@@ -5273,7 +5273,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, error):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
             provider.write_text('#[cfg(test)] fn fixture() { let _ = "SELECT 1"; }\n'
-                                "fn read() { SnapshotAcquisition::from_sqlite(acquired); }")
+                                "fn read() { SqliteAcquisition::new(acquired); }")
             BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_sqlite_catalog_binding_cannot_interpret_recorded_catalog_properties(self):

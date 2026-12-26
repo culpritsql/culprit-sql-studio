@@ -1,5 +1,4 @@
 use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
-use culprit_sqlite_knowledge::scan::SqliteAcquisition;
 
 use crate::{ResolvedSnapshot, SnapshotDraft};
 use culprit_model::{Engine, ResolvedServer, Roster, error::Result, error_detail::CollectionStop};
@@ -11,7 +10,6 @@ mod clickhouse;
 mod mssql;
 mod mysql;
 mod postgres;
-mod sqlite;
 mod yugabyte;
 
 /// Settled provider input. Only the host opens it against the engine and roster chosen for the operation.
@@ -23,7 +21,6 @@ enum Acquisition {
     Yugabyte(Box<yugabyte::YugabytePending>),
     ClickHouse(Box<ClickHouseAcquisition>),
     Mysql(Box<culprit_mysql_knowledge::scan::MysqlAcquisition>),
-    Sqlite(Box<SqliteAcquisition>),
 }
 
 /// An engine's adapter hands over a snapshot that is finished. It already holds facts of its own engine only.
@@ -46,10 +43,6 @@ impl SnapshotAcquisition {
         Self(Acquisition::ClickHouse(Box::new(input)))
     }
 
-    pub fn from_sqlite(input: SqliteAcquisition) -> Self {
-        Self(Acquisition::Sqlite(Box::new(input)))
-    }
-
     /// Materialize the input for host enrichment after the driver has settled and the route was rechecked.
     pub fn compose(self, owner: Engine, roster: &Roster) -> Result<SnapshotDraft> {
         let base = match &self.0 {
@@ -58,7 +51,6 @@ impl SnapshotAcquisition {
             Acquisition::Yugabyte(input) => input.base(),
             Acquisition::ClickHouse(input) => input.base(),
             Acquisition::Mysql(input) => input.base(),
-            Acquisition::Sqlite(input) => input.base(),
         };
         let server = &base.fields().server;
         ResolvedServer::open(server, owner).map_err(|refused| refused.with_hint(server.engine.to_string()))?;
@@ -68,7 +60,6 @@ impl SnapshotAcquisition {
             Acquisition::Yugabyte(input) => input.compose()?,
             Acquisition::ClickHouse(input) => Snapshot::try_from(*input)?,
             Acquisition::Mysql(input) => Snapshot::try_from(*input)?,
-            Acquisition::Sqlite(input) => Snapshot::try_from(*input)?,
         };
         let draft = snapshot.into_draft()?;
         ResolvedSnapshot::open(&draft, roster, owner)?;

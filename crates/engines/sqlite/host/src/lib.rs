@@ -2,6 +2,7 @@
 mod capture;
 mod observation;
 mod recipes;
+mod snapshot;
 #[cfg(test)]
 mod tests;
 use culprit_core::{LiveState, SnapshotAcquisition};
@@ -60,7 +61,7 @@ impl ProviderReads for SqliteBinding {
         self.0.probe().await
     }
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        self.0.acquire(connection, options).await.map(SnapshotAcquisition::from_sqlite)
+        self.0.acquire(connection, options).await.and_then(snapshot::bind)
     }
 }
 
