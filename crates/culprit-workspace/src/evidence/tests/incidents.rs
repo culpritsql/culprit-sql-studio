@@ -73,7 +73,10 @@ impl Recorded {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::DerivedDiagnosis(Box::new(description)),
         };
-        self.fixture.append_capture(source, derived.into_records().collect(), sequence).await
+        // Nobody has an analysis before the end of what it saw.
+        let DerivedDiagnosisDescription { observed_from, observed_until, .. } = derived.description.clone();
+        let collected = [observed_from.as_str(), observed_until.as_str()];
+        self.fixture.append_collected(source, derived.into_records().collect(), sequence, collected).await
     }
     fn request(&self) -> IncidentRequest {
         let around = "2020-01-01T12:00:00Z";
@@ -133,6 +136,7 @@ pub(super) async fn scenario_with_a_longer_analysis() -> Scenario {
     let mut recorded = recorded().await;
     recorded.description.observed_from = "2020-01-01T11:00:00Z".into();
     recorded.description.observed_until = "2020-01-01T12:50:00Z".into();
+    recorded.description.recorded_at = "2020-01-01T12:51:00Z".into();
     published(recorded).await
 }
 async fn published(recorded: Recorded) -> Scenario {

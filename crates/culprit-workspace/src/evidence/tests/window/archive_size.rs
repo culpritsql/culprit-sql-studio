@@ -22,9 +22,13 @@ fn quiet(found: &DerivedDiagnosis, alias: &str, from: chrono::DateTime<chrono::U
     sealed(quiet, format!("quiet-{}", from.timestamp()))
 }
 
-/// The same analysis with only some of its findings.
+/// The analysis of another read, which has only some of the findings. Two analyses of one read would both have judged every
+/// check, so the findings of the older one wouldn't count.
 fn with_findings(found: &DerivedDiagnosis, kept: std::ops::Range<usize>) -> DerivedDiagnosis {
     let (mut part, name) = (found.clone(), format!("part-{}", kept.start));
+    let read_until = culprit_model::parse_utc_instant(&found.description.judged_read_until).unwrap();
+    let later = chrono::Duration::minutes(1 + i64::try_from(kept.start).unwrap());
+    part.description.judged_read_until = (read_until + later).to_rfc3339();
     part.findings = found.findings[kept].to_vec();
     part.description.counts.findings = u32::try_from(part.findings.len()).unwrap();
     sealed(part, name)
