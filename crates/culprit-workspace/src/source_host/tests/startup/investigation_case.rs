@@ -21,6 +21,9 @@ const STORE: &str = "store";
 pub(super) const NEIGHBOR: i64 = 61;
 /// The question that every long-running request gets.
 pub(super) const GENERAL: &str = "mssql.current-request-work";
+/// What the collector asks about the request that waits for a page beside each case.
+const PAGE: &str = "mssql.focused-page-wait";
+const PAGE_WRITERS: &str = "mssql.focused-page-wait-writers";
 pub(super) const GENERAL_ANSWER: &str = "SQL Server reported these counters for the request so far.";
 /// The page wait is asked about at the first poll, and is a long-running request by the second one.
 pub(super) const POLLS: usize = 3;
@@ -169,7 +172,8 @@ impl Case {
         if let Some(recipe) = self.stops_after {
             collector.has_answer(SHOP, recipe).await;
         }
-        collector.polls_and_asks(POLLS, &[(SHOP, self.asked.len()), (STORE, 1)], MOST_POLLS).await;
+        let answers: [(&str, &[&str]); 2] = [(SHOP, &self.asked), (STORE, &[PAGE, PAGE_WRITERS, GENERAL])];
+        collector.polls_and_answers(POLLS, &answers, MOST_POLLS).await;
         collector.delivers_the_rest().await;
 
         let named = collector.log.missing_rights.lock().unwrap().clone().unwrap_or_default();

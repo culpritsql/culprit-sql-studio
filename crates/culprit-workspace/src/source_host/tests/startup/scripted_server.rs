@@ -569,41 +569,64 @@ impl Collector {
         Self { config, runtime, archive, local, servers, warehouse, log: Samples::default(), _root: root }
     }
 
-    /// Stops as soon as the collector has this many polls of every database.
+    /// Stops as soon as the collector has this many polls of every database and one sample more.
     pub(super) async fn polls(&self, times: usize) {
-        let accepted = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
-        self.process(|servers| servers.values().all(|server| server.censuses >= times), accepted).await;
+        self.process(self.and_one_sample(|servers| servers.values().all(|server| server.censuses >= times))).await;
     }
 
-    /// The same, and this many questions about each of these databases too. It doesn't wait for a question any longer than
-    /// for `at_most` polls, so one that nobody asks fails its test and doesn't hold it up.
-    pub(super) async fn polls_and_asks(&self, times: usize, questions: &[(&str, usize)], at_most: usize) {
-        let accepted = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+    /// The same, and the answers from each of these databases too, by the recipes that bring them. It doesn't wait for an
+    /// answer any longer than for `at_most` polls, so a question that nobody asks fails its test and doesn't hold it up.
+    pub(super) async fn polls_and_answers(&self, times: usize, answers: &[(&str, &[&str])], at_most: usize) {
         let reached = |servers: &BTreeMap<String, Server>| {
             let polled = |times| servers.values().all(|server| server.censuses >= times);
-            let asked = |(database, count): &(&str, usize)| servers[*database].investigated.len() >= *count;
-            polled(at_most) || polled(times) && questions.iter().all(asked)
+            let has = |(database, recipes): &(&str, &[&str])| {
+                let wanted = |recipe: &&str| recipes.iter().filter(|one| *one == recipe).count();
+                recipes.iter().all(|recipe| self.log.ended(database, |ended| ended == *recipe) >= wanted(recipe))
+            };
+            polled(at_most) || polled(times) && answers.iter().all(has)
         };
-        self.process(reached, accepted).await;
+        let mut reached = self.and_one_sample(reached);
+        self.process(|servers| reached(servers) && self.asks_nothing(servers)).await;
     }
 
     /// Stops as soon as the collector has the answer of this database to this question.
     pub(super) async fn has_answer(&self, database: &str, recipe: &str) {
-        let asked = |servers: &BTreeMap<String, Server>| {
-            servers[database].investigated.iter().any(|(asked, _)| *asked == recipe)
-        };
-        self.process(asked, || self.log.taken.lock().unwrap().get(database).map_or(0, Vec::len)).await;
+        let has_answer = || self.log.ended(database, |ended| ended == recipe) > 0;
+        self.process(|servers| has_answer() && self.asks_nothing(servers)).await;
     }
 
-    /// One process, from its start until it has one sample more than when this became true.
-    async fn process(&self, reached: impl Fn(&BTreeMap<String, Server>) -> bool, accepted: impl Fn() -> usize) {
-        let answered = || reached(&self.servers.lock().unwrap());
-        let script = async {
-            while !answered() {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+    /// False between a scripted question and its answer. The next process would ask such a question again, and nobody
+    /// could tell that from a question that is asked twice for no reason.
+    fn asks_nothing(&self, servers: &BTreeMap<String, Server>) -> bool {
+        servers.values().all(|server| self.answers(server) >= server.investigated.len())
+    }
+
+    /// How many scripted questions about this database have their answer. Each script names its recipe as the collector does.
+    fn answers(&self, server: &Server) -> usize {
+        self.log.ended(&server.database, |ended| server.scripts.iter().any(|script| script.recipe == ended))
+    }
+
+    /// True from the first sample on that came after this was true.
+    fn and_one_sample(
+        &self,
+        reached: impl Fn(&BTreeMap<String, Server>) -> bool,
+    ) -> impl FnMut(&BTreeMap<String, Server>) -> bool {
+        let taken = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+        let mut before = None;
+        move |servers| match before {
+            Some(before) => taken() > before,
+            None => {
+                before = reached(servers).then(taken);
+                false
             }
-            let before = accepted();
-            while accepted() == before {
+        }
+    }
+
+    /// One process, from its start until this is true.
+    async fn process(&self, mut reached: impl FnMut(&BTreeMap<String, Server>) -> bool) {
+        let mut reached = || reached(&self.servers.lock().unwrap());
+        let script = async {
+            while !reached() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };

@@ -710,6 +710,8 @@ pub(super) fn found_no_slot(event: &FleetCollectionEvent) -> bool {
 #[derive(Default)]
 pub(super) struct Samples {
     pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
+    /// The recipes of the reads of each database that have ended, also when the server refused one.
+    ended: Mutex<BTreeMap<String, Vec<String>>>,
     pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
     pub(super) quarantined: Mutex<Vec<(String, String)>>,
     /// Every message about the archive.
@@ -726,6 +728,7 @@ impl ServiceReporter for Samples {
         if found_no_slot(event) {
             return Ok(());
         }
+        self.ended.lock().unwrap().entry(event.connection.clone()).or_default().push(event.schedule.clone());
         if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
             assert!(refused.missing_right.is_some());
             rights.push(event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap().message().render());
@@ -768,6 +771,11 @@ impl Accepted for Samples {
 }
 
 impl Samples {
+    /// How many reads of this database with one of these recipes have ended.
+    pub(super) fn ended(&self, database: &str, is_one: impl Fn(&str) -> bool) -> usize {
+        self.ended.lock().unwrap().get(database).map_or(0, |ended| ended.iter().filter(|recipe| is_one(recipe)).count())
+    }
+
     /// A poll is due every minute and may start this much later.
     pub(super) const LONGEST_GAP: Duration = Duration::from_secs(75);
 
