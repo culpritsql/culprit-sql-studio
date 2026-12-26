@@ -1798,6 +1798,7 @@ version = "0.7.3"
 dependencies = [
  "async-trait",
  "culprit-admission",
+ "culprit-checks",
  "culprit-core",
  "culprit-model",
  "culprit-native-collector",
