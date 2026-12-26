@@ -150,7 +150,7 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
         let expected = serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap();
         for roster in [&full, &excluding, &culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap()]
         {
-            let error = original_observation_in(&original, selected, roster).err().expect("malformed original");
+            let error = original_observation_in(&original, selected, roster).expect_err("malformed original");
             assert_eq!(serde_json::to_value(error).unwrap(), expected);
         }
     }

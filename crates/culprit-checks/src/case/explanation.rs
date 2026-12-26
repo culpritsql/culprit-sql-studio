@@ -38,15 +38,14 @@ impl CaseExplanation {
         self.case.merge(participants)?;
         self.case.measured(shares);
         let words = &mut self.words;
-        let append: [(_, fn(&mut IncidentExplanation, Message)); 3] = [
-            (victim_summary, IncidentExplanation::append_victim_message),
-            (action, IncidentExplanation::append_action_message),
-            (verify, IncidentExplanation::append_verify_message),
-        ];
-        for (message, append) in append {
-            if let Some(message) = message {
-                append(words, message);
-            }
+        if let Some(summary) = victim_summary {
+            words.append_victim_message(summary);
+        }
+        if let Some(action) = action {
+            words.append_action_message(action);
+        }
+        if let Some(verify) = verify {
+            words.append_verify_message(verify);
         }
         claims.into_iter().for_each(|(kind, claim)| words.claim(kind, claim));
         limitations.into_iter().for_each(|limitation| words.add_limitation(limitation));

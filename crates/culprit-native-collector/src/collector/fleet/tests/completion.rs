@@ -31,7 +31,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     history.coverage = StateSourceCoverage::observed(history.coverage.source.clone(), 1, false);
     history.coverage.stopped = Some(CollectionStop::RowLimit);
     history.native_rows = 2;
-    *coverage = history.coverage.clone();
+    **coverage = history.coverage.clone();
     assert!(original.observation.covers_request(), "the partial original remains valid for offline analysis");
     *backend.description_override.lock().unwrap() = Some(original.clone());
 
@@ -65,7 +65,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     };
     history.coverage = StateSourceCoverage::collected(history.coverage.source.clone(), 1);
     history.native_rows = 1;
-    *coverage = history.coverage.clone();
+    **coverage = history.coverage.clone();
     *backend.description_override.lock().unwrap() = Some(original);
     let retry = work::execute(
         &admitted(&backend),

@@ -21,7 +21,7 @@ use crate::read_request::{
 };
 use crate::reads::{Flavor, native, native::catalog::Kind};
 use crate::resource_discovery::InstanceRead;
-use culprit_model::{Result, error::DeclaredRight};
+use culprit_model::Result;
 use culprit_protocol::{
     CollectionBudget, RecipePurpose,
     recipes::{DeclaredReads, rights_among},
