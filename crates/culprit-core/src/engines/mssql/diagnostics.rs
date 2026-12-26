@@ -26,14 +26,6 @@ impl NativeDiagnosticInputs for Mssql {
 }
 
 impl NativeSourceScope for Mssql {
-    fn focused_references_complete(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        references: &crate::telemetry::ObservationReferences,
-    ) -> bool {
-        references.mssql_focused_complete(source)
-    }
-
     fn only_probed_profile(
         &self,
         metrics: &crate::telemetry::ReadWorkMetrics,

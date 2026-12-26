@@ -1,14 +1,6 @@
 //! Check collection target, member, partition and provenance for each original read.
 
 pub trait NativeSourceScope: Send + Sync {
-    fn focused_references_complete(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        _references: &crate::telemetry::ObservationReferences,
-    ) -> bool {
-        source.focused_request_memory_result().is_none() && source.focused_compilation_admission().is_none()
-    }
-
     /// Only the owner of a failed read's queries can tell a capability check from a read that may have returned rows.
     fn only_probed_profile(
         &self,

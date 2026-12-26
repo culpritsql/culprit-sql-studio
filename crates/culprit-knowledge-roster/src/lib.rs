@@ -535,6 +535,11 @@ macro_rules! each_engine {
             $each($crate::mssql::ID, $($union)+::Mssql),
         ]
     };
+    (investigations, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+        ]
+    };
     (incidents, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),

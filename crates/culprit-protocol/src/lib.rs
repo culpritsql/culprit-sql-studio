@@ -88,6 +88,7 @@ pub mod own_followups;
 pub mod own_histories;
 pub mod own_incidents;
 pub mod own_intervals;
+pub mod own_promised_rows;
 pub mod own_recipes;
 pub mod own_remote_reads;
 pub mod own_rows;

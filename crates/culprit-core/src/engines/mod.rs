@@ -26,6 +26,7 @@ mod native;
 pub(crate) mod own_catalog;
 mod own_policies;
 pub(crate) mod place;
+pub(crate) mod promised_rows;
 pub(crate) mod remote_reads;
 pub(crate) mod replication;
 pub(crate) mod settings;

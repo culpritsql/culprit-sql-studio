@@ -144,6 +144,7 @@ pub mod asked_texts;
 pub mod lock_proof;
 pub mod memory;
 pub mod participant;
+mod promised;
 pub mod task_space;
 
 pub mod workers;
