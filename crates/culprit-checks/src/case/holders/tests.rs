@@ -66,7 +66,7 @@ fn the_largest_holders_come_first_however_long_the_small_ones_wait() {
         assert_eq!(who_held(&judged), ["58", "59"], "nobody with 3 MB is blamed");
         let headline = judged.verdict.headline.as_ref().unwrap().render();
         assert!(headline.contains("58") && headline.contains("59") && !headline.contains("more"), "{headline}");
-        assert!(headline.contains("Together they held 623.9 MB of 1.0 GB."), "{headline}");
+        assert!(headline.contains("Together they held 624 MB of 1.0 GB."), "{headline}");
         let line = judged.participants.small_holders.as_ref().unwrap();
         assert_eq!((line.holders as usize, line.most_each), (small, Counter::new(3_184 * KIB)));
         assert_eq!(line.together.amount, Counter::new(small as u64 * 3_184 * KIB));

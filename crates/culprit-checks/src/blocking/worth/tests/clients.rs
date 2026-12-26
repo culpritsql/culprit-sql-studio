@@ -7,7 +7,10 @@ use crate::blocking::{
 };
 use culprit_check_kit::incident_limit::{Trouble, WaitLimit};
 use culprit_model::{ActivityKey, Counter, UtcInstant, plan::ActivityClient};
-use culprit_protocol::blocking::{Contended, KnownClient, PollWatch};
+use culprit_protocol::{
+    activity::ActivityCounters,
+    blocking::{Contended, KnownClient, PollWatch},
+};
 
 /// The application, who shows it, and how many of its requests wait.
 type Told = (String, String, usize);
@@ -149,7 +152,7 @@ fn a_case_goes_on_with_another_request_only_if_that_one_has_stopped_too() {
 fn a_server_that_measures_nothing_shows_it_by_the_same_request_in_two_polls() {
     let without = |id| {
         let mut row = of("shop-api", id, 0);
-        row.request_counters = None;
+        row.request_counters = Some(ActivityCounters::default());
         row.wait.as_mut().unwrap().elapsed_ms = None;
         row
     };
