@@ -1,4 +1,4 @@
-//! Normal three-baseline enrollment, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
+//! Normal enrollment of every baseline, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
 
 use super::*;
 use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedGuidance};
@@ -15,7 +15,7 @@ async fn prove(fixture: &mut BlockingFixture) {
     let directory = owned::automatic_directory().unwrap();
     let (config, workspace, plan) = configured(&fixture.specification, &directory);
     let inventory = plan.inventory.as_ref().unwrap();
-    assert_eq!(inventory.targets[0].schedules.len(), 3);
+    assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
     for schedule in &inventory.targets[0].schedules {
         assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
     }

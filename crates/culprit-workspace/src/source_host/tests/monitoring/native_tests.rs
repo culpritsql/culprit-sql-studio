@@ -25,12 +25,14 @@ const BASELINES: [&str; 5] =
     ["postgres.activity", "postgres.indexes", "postgres.settings", "postgres.statement-counters", "postgres.tables"];
 const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
 
-/// The statement counters can ask one question more: which statements to list on a crowded server.
+/// The statement counters can ask one question more: which statements to list on a crowded server. A poll can ask two
+/// more: about whoever is in the way, and about the texts.
 fn most_queries(schedule: &str) -> u32 {
     match schedule {
         "postgres.blocking" => super::BLOCKING_QUERIES,
         "postgres.readable-secondary-recovery" => 9,
-        "postgres.activity" | "postgres.statement-counters" => 7,
+        "postgres.activity" => 8,
+        "postgres.statement-counters" => 7,
         // Enough for a long list in parts.
         "postgres.tables" | "postgres.indexes" => 115,
         _ => 6,
