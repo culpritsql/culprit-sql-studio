@@ -346,7 +346,7 @@ fn worker_question(read: &Captured, update: &DiagnosticObservationUpdate) -> Res
         let episode = episode.clone().finish_original_observation_planning()?;
         let Some(focus) = episode.source_read_focus(question)? else { continue };
         let execution =
-            SourceReadExecutionScope::from_context(focus.question, &focus.original_context(read.source()?)?)?;
+            SourceReadExecutionScope::from_context(focus.question, &read.source()?.source_read_context()?)?;
         return Ok(Some((episode, focus, execution)));
     }
     Ok(None)
