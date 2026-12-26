@@ -16,6 +16,7 @@ use culprit_model::{
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementLocator,
     request_work::{
+        compiler::{MAX_FOCUSED_COMPILER_GATEWAYS, focus::ActivityCompilationAdmissionFocusResult},
         execution_profile::MssqlParallelExchangeWait,
         page_waits::{
             capture::{ActivityRequestSelector, AskedRequests, MAX_ASKED_REQUESTS},
@@ -24,12 +25,15 @@ use culprit_mssql::{
     },
     source_read::statement_definitions::MAX_SELECTED_STATEMENTS,
 };
-use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::{
+    capture::MssqlQuestion,
+    reports::focus::{CompilationAdmissionMembership, FocusSourceState},
+};
 use culprit_protocol::{
     CollectionStatus, CollectionStop, CollectionSubject, LocalResourceReadScope, NativeReadContext, ReferenceCoverage,
     activity::{
-        AskedChain, ChainMember, MAX_ACTIVITY_FRAME_OBSERVATIONS, MAX_ANSWER_BYTES, MAX_CHAIN_MEMBERS,
-        MAX_QUESTION_TEXT_BYTES,
+        ActivityWaitClass, AskedChain, ChainAnswer, ChainMember, MAX_ACTIVITY_FRAME_OBSERVATIONS, MAX_ANSWER_BYTES,
+        MAX_CHAIN_MEMBERS, MAX_QUESTION_TEXT_BYTES,
     },
 };
 use serde::Serialize;
@@ -135,8 +139,8 @@ fn written(value: &impl Serialize) -> usize {
     durable_fs::json_bytes(value, usize::MAX).unwrap().len()
 }
 
-/// The size of the file, written as the collector writes it. The answer repeats the question, except its lists.
-fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
+/// The size of the file with the question, written as the collector writes it.
+fn size_of_question(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
     let mut intent = super::saved::page_wait_investigation();
     intent.focus = focus.clone();
     let selection = match focus {
@@ -173,7 +177,11 @@ fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
         files: vec![],
         references: ReferenceCoverage::default(),
     };
-    let manifest = written(&ManifestWithBinding { manifest: &manifest, local_saved_binding: None });
+    written(&ManifestWithBinding { manifest: &manifest, local_saved_binding: None })
+}
+
+/// The size of the file with the question and what the answer repeats of it, which is everything except its lists.
+fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
     let mut repeated = focus.clone();
     match &mut repeated {
         DiagnosticFocus::Blocking { chain, .. } => *chain = AskedChain::none(),
@@ -186,7 +194,49 @@ fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
         },
         _ => (),
     }
-    manifest + written(&repeated)
+    size_of_question(focus, poll) + written(&repeated)
+}
+
+/// The rows of the capture name the gateways, so a server with many resource pools takes no more room than any other.
+#[tokio::test]
+async fn a_compile_answer_with_every_gateway_and_everybodys_texts_fits_into_the_file_of_its_capture() {
+    let mut waiter = widest(writer_focus().await.waiter.participant);
+    waiter.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::CompilationAdmission);
+    let waiters = AskedChain::of((1..=2 * MAX_CHAIN_MEMBERS).map(|session| {
+        let mut other = waiter.original.clone();
+        other.key.session.id = session.to_string();
+        ChainMember::of(&other)
+    }));
+    let text = "x".repeat(MAX_QUESTION_TEXT_BYTES);
+    let answers = waiters.members.iter().map(|member| {
+        let mut answer = ChainAnswer::about(member);
+        answer.statement = DefinitionPayload::Available {
+            sha256: Digest::sha256(text.as_bytes()),
+            text: text.clone(),
+            redaction_version: u32::MAX,
+            recompile_on_execution: Some(true),
+            cut_by_source: true,
+        };
+        answer
+    });
+    let said = waiter.take_answers(&waiters, answers.collect(), vec![]);
+    assert!(said.answers.iter().filter(|answer| answer.statement.is_available()).count() > 5, "{said:?}");
+    let answer = ActivityCompilationAdmissionFocusResult {
+        focus: waiter.clone(),
+        observed_from: waiter.original_observed_at.clone(),
+        observed_until: waiter.original_observed_at.clone(),
+        source: FocusSourceState::Matched,
+        membership: CompilationAdmissionMembership::Observed,
+        gateways: MAX_FOCUSED_COMPILER_GATEWAYS as u32,
+        waiters: Some(said),
+    };
+    assert!(answer.is_valid() && answer.answers(Some(&waiters)));
+    let question = DiagnosticFocus::Mssql(MssqlDiagnosticFocus::CompilationAdmission {
+        focus: Box::new(waiter.clone()),
+        waiters: Some(waiters),
+    });
+    let used = size_of_question(&question, &poll_of(&waiter)) + written(&answer) + COSTS_AND_FILES;
+    assert!(used + MARGIN <= MAX_MANIFEST_BYTES, "{used} of {MAX_MANIFEST_BYTES}");
 }
 
 #[tokio::test]

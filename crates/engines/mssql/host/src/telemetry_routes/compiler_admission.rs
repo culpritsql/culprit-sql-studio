@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::activity::reads::held::fixture::details;
+use culprit_mssql::request_work::compiler::{MAX_FOCUSED_COMPILER_GATEWAYS, focus::CompilerEvidence};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 
@@ -9,6 +10,7 @@ use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::coverage::SourceState;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
+use std::collections::BTreeSet;
 
 fn waiter_row() -> NativeRow {
     replace(
@@ -23,13 +25,13 @@ fn waiter_row() -> NativeRow {
     )
 }
 
-fn gateway_row() -> NativeRow {
+fn gateway_row(pool: i64, name: &str, waiting: i64) -> NativeRow {
     NativeRow::of(&[
-        ("pool_id", Val::Int(2)),
-        ("name", Val::Text("Big Gateway".into())),
+        ("pool_id", Val::Int(pool)),
+        ("name", Val::Text(name.into())),
         ("max_count", Val::Int(1)),
         ("active_count", Val::Int(1)),
-        ("waiter_count", Val::Int(2)),
+        ("waiter_count", Val::Int(waiting)),
         ("threshold_factor", Val::Int(8)),
         ("threshold", Val::Int(9_007_199_254_740_993)),
         ("is_active", Val::Bool(true)),
@@ -37,9 +39,13 @@ fn gateway_row() -> NativeRow {
 }
 
 fn replies(row: NativeRow, enrich: bool, changed_final: bool) -> Replies {
+    replies_with(row, enrich.then(|| vec![gateway_row(2, "Big Gateway", 2)]), changed_final)
+}
+
+fn replies_with(row: NativeRow, gateways: Option<Vec<NativeRow>>, changed_final: bool) -> Replies {
     let mut replies = vec![Ok(vec![azure_platform()]), Ok(vec![database_context(5)]), Ok(vec![row])];
-    if enrich {
-        replies.extend([Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]), Ok(vec![gateway_row()])]);
+    if let Some(gateways) = gateways {
+        replies.extend([Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]), Ok(gateways)]);
     }
     replies.push(Ok(vec![database_context(5)]));
     let last = if changed_final {
@@ -82,6 +88,57 @@ async fn focused_source_binds_exact_question_raw_receipts_and_confirmed_completi
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// The answer says only how many gateways there are. Each row has the name and the numbers of its own one.
+#[tokio::test]
+async fn every_gateway_of_many_resource_pools_is_found_again_and_none_twice_or_missing() {
+    let gates = ["Big Gateway", "Medium Gateway", "Small Gateway"];
+    let read = (0..MAX_FOCUSED_COMPILER_GATEWAYS as i64).map(|at| (1 + at / 3, gates[at as usize % 3], 100 + at));
+    let read = read.collect::<Vec<_>>();
+    let req = request().await;
+    let rows = read.iter().map(|&(pool, name, waiting)| gateway_row(pool, name, waiting)).collect();
+    let (mut source, _) = source(replies_with(waiter_row(), Some(rows), false), &req, None);
+    let description = source.describe().await.unwrap();
+    let (mut records, mut cursor) = (vec![], None);
+    loop {
+        let page = source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap();
+        let CollectionRead::Page { records: page, next_cursor } = page else { panic!("a full answer has room") };
+        records.extend(page.into_iter().map(|record| match record {
+            TelemetryRecord::Operational(row) => row,
+            _ => panic!("operational"),
+        }));
+        cursor = next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+
+    let SourceObservation::Snapshot {
+        scope: Some(EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result })),
+        ..
+    } = &description.observation
+    else {
+        panic!()
+    };
+    assert_eq!(result.gateways as usize, read.len());
+    let named = records.iter().filter_map(|row| row.compiler_gateway_facts().ok()).map(|gateway| {
+        let pool = gateway.resource_pool_id.parse::<i64>().unwrap();
+        (pool, gateway.identity.id.as_str(), gateway.waiting_compilers as i64)
+    });
+    assert_eq!(named.collect::<BTreeSet<_>>(), read.iter().copied().collect());
+
+    assert!(result.matches_observations(&records));
+    let last = records.len() - 1;
+    assert!(!result.matches_observations(&records[..last]), "one gateway is missing");
+    let mut twice = records.clone();
+    twice[last] = twice[1].clone();
+    assert!(!result.matches_observations(&twice), "one gateway is there twice, and another one is missing");
+    twice = records.clone();
+    twice.push(records[1].clone());
+    assert!(!result.matches_observations(&twice), "one gateway is there twice beside all the others");
 }
 
 #[tokio::test]
