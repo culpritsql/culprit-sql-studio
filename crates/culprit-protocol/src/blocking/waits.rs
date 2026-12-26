@@ -64,6 +64,14 @@ impl SeenQueue {
             && self.lock_digest.as_ref().is_none_or(OriginalDigest::can_be_opened)
     }
 
+    /// Only the collector recognizes a lock, and it has the originals. Whoever has this digest can try values for the locked
+    /// row until one fits.
+    pub fn for_everybody(&self) -> Self {
+        let Self { head, lock_digest, only_counted } = self;
+        let lock_digest = lock_digest.as_ref().map(|_| OriginalDigest::withheld());
+        Self { head: head.clone(), lock_digest, only_counted: *only_counted }
+    }
+
     /// A poll can find out for whom they wait, but none of them takes it back. The lock can change only with a new poll.
     pub fn may_become(&self, next: &Self, seen_again: bool) -> bool {
         (seen_again || self == next) && self.head.as_ref().is_none_or(|head| next.head.as_ref() == Some(head))

@@ -3,7 +3,7 @@ use super::{
     ArchiveDomain, Assembly, BTreeMap, DerivedInputReference, DerivedInputRole, DiagnosticAncestryReference,
     DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap,
     EvidenceGapReason, EvidenceRelationship, IncidentEvidenceAvailability, IncidentReadGap,
-    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, intact, invalid, range_id_for, references,
+    MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result, intact, range_id_for, references,
 };
 use culprit_model::OriginalDigest;
 
@@ -120,23 +120,15 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             } else {
                 let selected = self.record_lookup(&requested).await?;
                 for link in &mut links {
-                    link.availability = match &link.reference {
-                        Some(reference) if !selected.was_asked_for(reference)? => {
-                            IncidentEvidenceAvailability::LimitReached
-                        }
-                        Some(reference) if selected.selected(reference)?.is_none() => {
-                            let gaps = selected.gaps(reference)?;
-                            if gaps.is_empty() {
-                                return Err(invalid());
-                            }
-                            self.gaps.push(IncidentReadGap::OriginalUnavailable {
-                                reference: Box::new(reference.clone()),
-                                gaps: gaps.clone(),
-                            });
-                            IncidentEvidenceAvailability::Unavailable { gaps }
-                        }
-                        _ => IncidentEvidenceAvailability::Authenticated,
+                    let Some(reference) = &link.reference else {
+                        link.availability = IncidentEvidenceAvailability::Authenticated;
+                        continue;
                     };
+                    link.availability = selected.availability(reference)?;
+                    if let IncidentEvidenceAvailability::Unavailable { gaps } = &link.availability {
+                        let (reference, gaps) = (Box::new(reference.clone()), gaps.clone());
+                        self.note(IncidentReadGap::OriginalUnavailable { reference, gaps });
+                    }
                 }
             }
             relationships.extend(links);

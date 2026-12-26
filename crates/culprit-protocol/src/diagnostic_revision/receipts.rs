@@ -1,6 +1,6 @@
 //! One walk checks every original, including first, peak and capture-only proofs.
 //! The digest has its own stable input order, independent of the ancestry presentation order.
-use super::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, FocusIntent, RevisionEpisode};
+use super::{DiagnosticInvestigationEvent, EpisodeHistory, FocusIntent, RevisionEpisode};
 use crate::source_read::SourceReadStageState;
 use crate::{
     DiagnosticAncestryReference, DiagnosticAncestryRole as Role, DiagnosticAncestryTarget as Target,
@@ -32,6 +32,20 @@ pub trait DiagnosticReferences {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef>;
 }
 
+/// What a question names, in the revision itself or in its public copy.
+pub(super) struct QuestionOriginals<'a> {
+    pub(super) asked_from: Vec<&'a DiagnosticEvidenceRef>,
+    pub(super) result: Option<&'a DiagnosticCaptureRef>,
+    pub(super) answered_from: Vec<&'a DiagnosticEvidenceRef>,
+}
+
+/// The same of an investigation.
+pub(super) struct InvestigationOriginals<'a> {
+    pub(super) asked_from: Vec<&'a DiagnosticEvidenceRef>,
+    pub(super) shared_owner: Option<&'a DiagnosticEvidenceRef>,
+    pub(super) captured: Option<&'a DiagnosticCaptureRef>,
+}
+
 #[derive(Default)]
 pub struct RevisionEvidence<'a> {
     originals: OriginalReceipts<'a>,
@@ -48,27 +62,48 @@ impl<'a> RevisionEvidence<'a> {
         event: Option<&'a DiagnosticInvestigationEvent<E::Intent>>,
     ) -> Result<()> {
         let history = episode.history();
+        let questions = history.source_reads.iter().map(|stage| QuestionOriginals {
+            asked_from: stage.focus.references().collect(),
+            result: stage.result(),
+            answered_from: match &stage.state {
+                SourceReadStageState::Answered { answer } => answer.references().collect(),
+                _ => Vec::new(),
+            },
+        });
+        let investigation = event.map(|event| InvestigationOriginals {
+            asked_from: event.intent.references().collect(),
+            shared_owner: event.intent.shared_owner(),
+            captured: event.outcome.captured(),
+        });
+        self.visit(history, questions, investigation)
+    }
+
+    /// The order and the roles belong to the digest of a revision, so its public copy goes the same way.
+    pub(super) fn visit<Source, Signal: DiagnosticReferences, Report: DiagnosticReferences, Stages>(
+        &mut self,
+        history: &'a EpisodeHistory<Source, Signal, Report, Stages>,
+        questions: impl IntoIterator<Item = QuestionOriginals<'a>>,
+        investigation: Option<InvestigationOriginals<'a>>,
+    ) -> Result<()> {
         self.related(Role::FirstObservation, &history.first)?;
         self.input(Role::LatestObservation, &history.latest)?;
         if let Some(peak) = &history.peak {
             self.related(Role::PeakObservation, peak)?;
         }
-        self.inputs(Role::SignalEvidence, &history.signal)?;
+        self.inputs(Role::SignalEvidence, history.signal.references())?;
         if let Some(report) = &history.report {
-            self.inputs(Role::ReportedEvidence, report)?;
+            self.inputs(Role::ReportedEvidence, report.references())?;
         }
         let answers = history.answers.iter().map(|answer| &answer.capture);
         for capture in answers.chain(&history.earlier_texts).chain(&history.query_history) {
             self.capture(Role::SourceResult, capture)?;
         }
-        for stage in history.source_reads.iter() {
-            self.inputs(Role::SourceBasis, &stage.focus)?;
-            if let Some(result) = stage.result() {
+        for question in questions {
+            self.inputs(Role::SourceBasis, question.asked_from)?;
+            if let Some(result) = question.result {
                 self.capture(Role::SourceResult, result)?;
             }
-            if let SourceReadStageState::Answered { answer } = &stage.state {
-                self.inputs(Role::AnswerEvidence, answer.as_ref())?;
-            }
+            self.inputs(Role::AnswerEvidence, question.answered_from)?;
         }
         if let Some(proof) = &history.recovery {
             self.capture(Role::Recovery, proof.capture())?;
@@ -76,20 +111,20 @@ impl<'a> RevisionEvidence<'a> {
                 self.input(Role::Recovery, reference)?;
             }
         }
-        if let Some(event) = event {
-            self.inputs(Role::Investigation, event.intent.as_ref())?;
-            if let Some(owner) = event.intent.shared_owner() {
+        if let Some(investigation) = investigation {
+            self.inputs(Role::Investigation, investigation.asked_from)?;
+            if let Some(owner) = investigation.shared_owner {
                 self.input(Role::SharedExecutionOwner, owner)?;
             }
-            if let DiagnosticInvestigationOutcome::Captured { capture, .. } = &event.outcome {
+            if let Some(capture) = investigation.captured {
                 self.capture(Role::Investigation, capture)?;
             }
         }
         Ok(())
     }
 
-    fn inputs(&mut self, role: Role, source: &'a impl DiagnosticReferences) -> Result<()> {
-        for reference in source.references() {
+    fn inputs(&mut self, role: Role, rows: impl IntoIterator<Item = &'a DiagnosticEvidenceRef>) -> Result<()> {
+        for reference in rows {
             self.input(role, reference)?;
         }
         Ok(())

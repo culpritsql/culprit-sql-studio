@@ -17,10 +17,22 @@ pub struct DefinitionRequest<Binding> {
     pub binding: Binding,
 }
 
+/// What the archive has of the public copy of a row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArchivedCopy<Copy> {
+    /// Rows of this kind have none.
+    None,
+    /// It was too large for the archive's row.
+    TooLarge,
+    Whole(Copy),
+}
+
 /// This is a contract for reconstructing native values, independent of the store that transports them.
 pub trait EvidenceDomain: RangeDomain<Source: EngineOwners<EngineId>> {
     type Row: RetainedRecord<Source = Self::Source> + DeserializeOwned + Debug + Send + Sync;
     type DefinitionBinding: Clone + Debug + Send + Sync;
+    /// What everybody may read of a row whose original is private.
+    type PublicCopy: EngineOwners<EngineId> + Clone + PartialEq + Debug + Send + Sync;
     type MetricsSummary: serde::Serialize;
 
     fn definition_requests(
@@ -51,4 +63,15 @@ pub trait EvidenceDomain: RangeDomain<Source: EngineOwners<EngineId>> {
         stream: TelemetryStream,
         fields: &Map<String, Value>,
     ) -> Result<DecodedProjection<Self::Row>>;
+
+    /// The public copy that the archive shows of a row.
+    fn archived_copy(
+        source: &Self::Source,
+        stream: TelemetryStream,
+        fields: &Map<String, Value>,
+    ) -> Result<ArchivedCopy<Self::PublicCopy>>;
+
+    /// The same copy made from the original. The archive was written with it, so both are equal. `None` for a kind of row that has
+    /// none.
+    fn public_copy(row: &Self::Row) -> Result<Option<Self::PublicCopy>>;
 }

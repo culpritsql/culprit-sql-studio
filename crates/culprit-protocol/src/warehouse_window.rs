@@ -1,12 +1,14 @@
 //! Bounded warehouse windows and their admitted report slots.
 use crate::{
     CollectedComparisonGap, CollectedEvidenceMetrics, DamagedRows, DiagnosticCaptureRef, EvidenceGap,
-    PublishedResourceCursor, PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector,
-    PublishedResourceWindow, derived_diagnosis::RankedAnswers, published_resources::field,
+    EvidenceGapReason, PublishedResourceCursor, PublishedResourceGap, PublishedResourceRequest,
+    PublishedResourceSelector, PublishedResourceWindow,
+    derived_diagnosis::{DerivedAnswerKind, RankedAnswers},
+    published_resources::field,
 };
 use culprit_model::{
     Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
-    error_detail::DeliveryProblem, format::short_when,
+    error_detail::DeliveryProblem, format::short_when, i18n::MessageValue, message,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -164,9 +166,13 @@ pub enum WarehouseWindowGap {
         is_late: bool,
     },
     MorePublishedAnalyses,
-    /// The window has so many more cases than this page and the ones before it tell.
+    /// The window has so many more cases than this page and the ones before it tell or name.
     MoreCases {
         cases: u32,
+    },
+    /// The page has this case, but not the newest answer about it.
+    UnreadCase {
+        case: Box<UnreadCase>,
     },
     /// So many analyses of the window announce more than the warehouse has of them.
     UnreadAnalyses {
@@ -207,6 +213,70 @@ pub enum WarehouseWindowGap {
         damaged: DamagedRows,
     },
 }
+/// A case whose newest answer this page can't show. Whoever reads the page still learns which one it is, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct UnreadCase {
+    pub kind: DerivedAnswerKind,
+    pub case_id: String,
+    /// `None` if not even its analysis was there.
+    pub title: Option<String>,
+    pub seen_from: UtcInstant,
+    pub seen_until: UtcInstant,
+    pub reason: UnreadReason,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum UnreadReason {
+    /// One read may not cost more.
+    NoRoom,
+    /// What is missing only waits for its publication.
+    NotVisibleYet,
+    /// The archive lacks something that the answer rests on.
+    Unavailable { gaps: Vec<EvidenceGap> },
+    /// What the archive has of it is damaged or contradicts itself.
+    Damaged,
+}
+
+impl UnreadReason {
+    pub fn of(gaps: &[EvidenceGap]) -> Self {
+        if gaps.iter().all(|gap| gap.reason == EvidenceGapReason::Damaged) {
+            return Self::Damaged;
+        }
+        match EvidenceGap::not_visible_yet(gaps) {
+            true => Self::NotVisibleYet,
+            false => Self::Unavailable { gaps: gaps.to_vec() },
+        }
+    }
+}
+
+impl UnreadCase {
+    fn explanation(&self) -> String {
+        let named = || MessageValue::keyword(if self.title.is_some() { "yes" } else { "no" });
+        let title = || MessageValue::name(self.title.as_deref().unwrap_or_default());
+        let id = || MessageValue::name(&self.case_id);
+        let at = || MessageValue::Timestamp(self.seen_until.to_string());
+        let said = match &self.reason {
+            UnreadReason::NoRoom => {
+                message!("window.reader.unread_case.no_room", named = named(), title = title(), id = id(), at = at())
+            }
+            UnreadReason::NotVisibleYet => {
+                message!("window.reader.unread_case.waiting", named = named(), title = title(), id = id(), at = at())
+            }
+            UnreadReason::Unavailable { .. } => {
+                message!("window.reader.unread_case.missing", named = named(), title = title(), id = id(), at = at())
+            }
+            UnreadReason::Damaged => {
+                message!("window.reader.unread_case.damaged", named = named(), title = title(), id = id(), at = at())
+            }
+        };
+        said.render()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 #[ts(rename = "WarehouseWindowReportFields", export_to = "protocol/")]
@@ -346,6 +416,7 @@ impl WarehouseWindowGap {
                 let count = culprit_model::format::count(f64::from(*cases));
                 culprit_model::t!("window.reader.more_cases", n = *cases, count = count)
             }
+            Self::UnreadCase { case } => case.explanation(),
             Self::UnreadAnalyses { analyses } => {
                 let count = culprit_model::format::count(f64::from(*analyses));
                 culprit_model::t!("window.reader.unread_analyses", n = *analyses, count = count)

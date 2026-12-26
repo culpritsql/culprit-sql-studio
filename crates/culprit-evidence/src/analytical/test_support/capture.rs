@@ -2,7 +2,7 @@
 use crate::{
     analytical::{
         ProjectionCatalog,
-        evidence::{DefinitionRequest, EvidenceDomain},
+        evidence::{ArchivedCopy, DefinitionRequest, EvidenceDomain},
         publication::{CaptureContext, PublicationContent, PublicationRow},
         schema::{ProjectedRow, capture::DefinitionInventory, samples::Resource},
     },
@@ -155,6 +155,8 @@ impl RangeDomain for FixtureDomain {
 impl EvidenceDomain for FixtureDomain {
     type Row = FixtureRow;
     type DefinitionBinding = ();
+    /// Its rows have no private part.
+    type PublicCopy = String;
     type MetricsSummary = ();
 
     fn definition_requests(_: &FixtureSource, _: &FixtureRow) -> Result<Vec<DefinitionRequest<()>>> {
@@ -223,6 +225,13 @@ impl EvidenceDomain for FixtureDomain {
         let row = FixtureRow { stream, data: FixtureSample { at, data_io_accounting } };
         row.validate_retained(source)?;
         Ok(DecodedProjection::Record(Box::new(row)))
+    }
+
+    fn archived_copy(_: &FixtureSource, _: TelemetryStream, _: &Map<String, Value>) -> Result<ArchivedCopy<String>> {
+        Ok(ArchivedCopy::None)
+    }
+    fn public_copy(_: &FixtureRow) -> Result<Option<String>> {
+        Ok(None)
     }
 }
 

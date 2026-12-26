@@ -7,8 +7,8 @@ use culprit_evidence::{
     analytical::evidence::{
         DamagedRowSet, EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget,
         IncidentCandidateCursor, IncidentCandidateHint, IncidentCandidateSelection, IncidentDiscoveryPage,
-        IncidentDiscoveryRequest, MAX_INCIDENT_CANDIDATE_PAGE_ROWS, RecoveryPayloadBudget, SelectedEvidenceRecords,
-        VerifiedEvidenceRecord, intact,
+        IncidentDiscoveryRequest, MAX_INCIDENT_CANDIDATE_PAGE_ROWS, Originals, RecoveryPayloadBudget,
+        SelectedEvidenceRecords, VerifiedEvidenceRecord, intact,
     },
     original_projection::references,
     reader_contract::{
@@ -25,10 +25,10 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, EvidenceGap, EvidenceGapReason, IncidentDatabaseSelector, IncidentEvidenceAvailability,
     IncidentReadGap, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES, MAX_DIAGNOSTIC_ANCESTRY_LINKS,
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceSelector,
-    PublishedResourceWindow, TelemetryStream, WarehouseArtifactQuery, WarehouseWindowGap, WarehouseWindowQuery,
-    WarehouseWindowView, WindowOriginal, WindowWorkload, batch_id,
+    PublishedResourceWindow, TelemetryStream, UnreadReason, WarehouseArtifactQuery, WarehouseWindowGap,
+    WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, WindowWorkload, batch_id,
     derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
-    reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS,
+    reports::incident_history_report::{IncidentHistoryProvenance, MAX_INCIDENT_HISTORY_REVISIONS},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -125,7 +125,8 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         cancellation: &CancellationToken,
     ) -> Result<IncidentReport<D>> {
         request.discovery(None, None).within_budget(request.budget)?;
-        Assembly::new(self.session(request.budget, cancellation)?, &self.contract).read(request).await
+        let session = self.session(request.budget, cancellation)?;
+        Assembly::new(session, &self.contract, Originals::WithinRoom).read(request).await
     }
 }
 
@@ -140,17 +141,22 @@ async fn complete_resource<'a, D: ArchiveDomain>(
     request: IncidentRequest,
 ) -> Result<IncidentReport<D>> {
     session.validate_resource_selector(selector).await?;
-    Box::pin(Assembly::new(session, contract).read(&request)).await
+    Box::pin(Assembly::new(session, contract, Originals::WithinRoom).read(&request)).await
 }
 
-struct SelectedRevision<R> {
-    row: R,
+/// One revision as the archive shows it to everybody.
+struct SelectedRevision<Copy> {
+    copy: Copy,
     previous: Option<culprit_protocol::EpisodeRevision>,
     reference: DiagnosticEvidenceRef,
+    /// This read opened the private original too, and both say the same.
+    is_authenticated: bool,
 }
 struct Assembly<'a, D: ArchiveDomain> {
     session: EvidenceSession<'a, D>,
     contract: &'a Contract,
+    /// A list opens one only for what the archive can't show. The detail of an incident opens those that it has room for.
+    originals: Originals,
     captures: BTreeMap<String, Arc<EvidenceCapture<D>>>,
     metadata: BTreeMap<String, EvidenceCaptureMetadata<D>>,
     missing_originals: BTreeSet<String>,
@@ -159,7 +165,7 @@ struct Assembly<'a, D: ArchiveDomain> {
     /// The damaged rows that no capture above has among its gaps.
     damaged: DamagedRowSet,
     selected_records: records::RecordSelections<D>,
-    revisions: BTreeMap<(u32, String, culprit_protocol::EpisodeRevision), SelectedRevision<D::Revision>>,
+    revisions: BTreeMap<(u32, String, culprit_protocol::EpisodeRevision), SelectedRevision<D::PublicCopy>>,
     incidents: BTreeMap<(String, String), D::Incident>,
     input_captures: BTreeMap<String, (DiagnosticEvidenceRef, DerivedInputReference)>,
     analyses: BTreeMap<String, AnalysisContext>,
@@ -170,16 +176,20 @@ struct Assembly<'a, D: ArchiveDomain> {
     /// Something had no room any more. What was read before stays, and whoever asked is told that it isn't everything.
     is_limited: bool,
 }
+/// An incident that belongs to its revision, or why nobody can tell.
+type Proven<Incident> = std::result::Result<Incident, UnreadReason>;
+
 enum Captured<D: ArchiveDomain> {
     Read(Arc<EvidenceCapture<D>>),
     NoRoom,
     Unavailable(EvidenceGapReason),
 }
 impl<'a, D: ArchiveDomain> Assembly<'a, D> {
-    fn new(session: EvidenceSession<'a, D>, contract: &'a Contract) -> Self {
+    fn new(session: EvidenceSession<'a, D>, contract: &'a Contract, originals: Originals) -> Self {
         Self {
             session,
             contract,
+            originals,
             captures: BTreeMap::new(),
             metadata: BTreeMap::new(),
             missing_originals: BTreeSet::new(),
@@ -213,7 +223,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
     fn note_capture_limit(&mut self) {
         self.note(IncidentReadGap::CaptureLimit);
     }
-    /// Once is enough for a gap that names nothing.
+    /// Once is enough for each gap.
     fn note(&mut self, gap: IncidentReadGap) {
         if !self.gaps.contains(&gap) {
             self.gaps.push(gap);
@@ -309,7 +319,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         }
         for revision in self.revisions.values() {
             self.session.check()?;
-            owners.inspect(&revision.row)?;
+            owners.inspect(&revision.copy)?;
         }
         for analysis in self.analyses.values() {
             self.session.check()?;
@@ -322,7 +332,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
     async fn authenticate_ancestry(&mut self) -> Result<Vec<EvidenceRelationship>> {
         let mut ancestry = Ancestry::default();
         for revision in self.revisions.values() {
-            ancestry.observe(D::ancestry(&revision.row)?, &revision.reference)?;
+            ancestry.observe(D::ancestry(&revision.copy)?, &revision.reference)?;
         }
         for (revision, input) in self.input_captures.values() {
             ancestry.input_capture(revision, input)?;
@@ -340,8 +350,13 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         if let Some(damaged) = self.damaged_rows() {
             self.gaps.push(IncidentReadGap::DamagedRows { damaged });
         }
-        let revisions = self.revisions.values().map(|row| (&row.row, &row.reference));
-        let history = D::history(revisions, self.gaps.is_empty())?;
+        // Choosing the analyses left one of each revision.
+        let provenance = match self.revisions.values().all(|revision| revision.is_authenticated) {
+            true => IncidentHistoryProvenance::AuthenticatedCapture,
+            false => IncidentHistoryProvenance::PublishedRow,
+        };
+        let entries = self.incidents.values().map(ArchivedIncident::entry);
+        let history = D::history(entries, provenance, self.gaps.is_empty())?;
         Ok(culprit_protocol::IncidentReadReport {
             database: request.database.clone(),
             from: request.from.clone(),
@@ -505,7 +520,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             });
             return Ok(None);
         }
-        self.observe_incident(incident, description, &capture).await
+        Ok(self.observe_incident(incident, description, &capture).await?.ok())
     }
     fn leave_out(&mut self, hint: &IncidentCandidateHint) {
         let position = &hint.position;
@@ -517,7 +532,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         incident: &D::Incident,
         description: &DerivedDiagnosisDescription,
         analysis: &EvidenceCapture<D>,
-    ) -> Result<Option<D::Incident>> {
+    ) -> Result<Proven<D::Incident>> {
         match intact(self.prove_incident(incident, description, analysis).await)? {
             Some(proven) => Ok(proven),
             None if !self.session.can_go_on() => Err(invalid()),
@@ -526,18 +541,18 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
                 let range = range_id_for(self.contract, &original.capture)?;
                 let ordinal = original.row_ordinal.saturating_add(1);
                 self.damaged.insert_row(&range, &original.batch_id, ordinal, Some(&description.recorded_at));
-                Ok(None)
+                Ok(Err(UnreadReason::Damaged))
             }
         }
     }
     /// Both row discovery and whole-window publication reads arrive here after the same canonical decoder/proof.
-    /// The original revision and all its ancestry are still independently reopened through this one session.
+    /// The revision and all its ancestry are still looked up independently through this one session.
     async fn prove_incident(
         &mut self,
         incident: &D::Incident,
         description: &DerivedDiagnosisDescription,
         analysis: &EvidenceCapture<D>,
-    ) -> Result<Option<D::Incident>> {
+    ) -> Result<Proven<D::Incident>> {
         if !incident.fits_description(description) {
             return Err(invalid());
         }
@@ -553,21 +568,33 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             self.analyses.insert(analysis_key, context);
         }
         let selected = self.record_lookup(std::slice::from_ref(&original)).await?;
-        if !selected.was_asked_for(&original)? {
-            return Ok(None);
+        let availability = selected.availability(&original)?;
+        if let IncidentEvidenceAvailability::Unavailable { gaps } = &availability {
+            let (reference, gaps) = (Box::new(original.clone()), gaps.clone());
+            self.note(IncidentReadGap::OriginalUnavailable { reference, gaps });
         }
-        let Some(row) = selected.selected(&original)? else {
-            self.gaps.push(IncidentReadGap::OriginalUnavailable {
-                reference: Box::new(original.clone()),
-                gaps: selected.gaps(&original)?,
-            });
-            return Ok(None);
+        let Some(copy) = selected.copy(&original)? else {
+            return Ok(Err(match availability {
+                IncidentEvidenceAvailability::LimitReached => UnreadReason::NoRoom,
+                IncidentEvidenceAvailability::Unavailable { gaps } => UnreadReason::of(&gaps),
+                // The row isn't the revision that the incident says it explains.
+                IncidentEvidenceAvailability::Authenticated | IncidentEvidenceAvailability::Published => {
+                    return Err(invalid());
+                }
+            }));
         };
         let source = selected.source(&original)?.ok_or_else(invalid)?;
-        // Only this exact row is selected. The existing source/row validator retains partial-roster semantics;
-        // it does not fabricate a complete diagnostic capture from one authenticated revision.
         let entry = incident.entry();
-        let revision = D::bind_revision(source, &original, row.row(), entry, description)?;
+        D::bind_revision(source, &original, copy, entry, description)?;
+        let opened = selected.original(&original)?.map(|row| D::public_copy(&row.row().record)).transpose()?;
+        let is_authenticated = opened.as_ref().is_some_and(|opened| opened.as_ref() == Some(copy));
+        if opened.is_some() && !is_authenticated {
+            self.note(IncidentReadGap::OriginalDiffers {
+                episode_id: entry.episode_id.clone(),
+                revision: entry.revision,
+                reference: Box::new(original.clone()),
+            });
+        }
         for input in &description.inputs {
             let key = culprit_protocol::capture_digest(&(&original, input))?;
             if self.input_captures.len() < MAX_DIAGNOSTIC_ANCESTRY_LINKS || self.input_captures.contains_key(&key) {
@@ -578,14 +605,12 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         }
         let key = (entry.controller_version, entry.episode_id.clone(), entry.revision);
         if let Some(prior) = self.revisions.get(&key) {
-            if prior.row != *revision || prior.reference != original {
+            if prior.copy != *copy || prior.reference != original {
                 return Err(DeliveryProblem::Conflict.error());
             }
         } else {
-            self.revisions.insert(
-                key,
-                SelectedRevision { row: revision.clone(), reference: original, previous: entry.previous_revision },
-            );
+            let (copy, previous) = (copy.clone(), entry.previous_revision);
+            self.revisions.insert(key, SelectedRevision { copy, previous, reference: original, is_authenticated });
         }
         let analysis_key = (incident.analysis_id().to_owned(), entry.revision_id.clone());
         if let Some(prior) = self.incidents.get(&analysis_key) {
@@ -595,7 +620,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         } else {
             self.incidents.insert(analysis_key, incident.clone());
         }
-        Ok(Some(incident.clone()))
+        Ok(Ok(incident.clone()))
     }
     fn predecessor_gaps(&mut self) {
         for ((controller, episode, _), revision) in &self.revisions {

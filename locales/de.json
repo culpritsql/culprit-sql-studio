@@ -11574,6 +11574,7 @@
       "view.incident_history.limit.partial": "8732955740893f7c87122d7e32b63d068e941ad05ece23676d928bf012e53b7e",
       "view.incident_history.limit.predecessor": "4c2608c6d06042316d2040f0b13eff9e3b6d0c60af2c0450ab22c20fd192d1fc",
       "view.incident_history.limit.prior_attempt": "46580ebe9b9fc44db12177bc2bdf85e5eec345561d146c16f8cd15898651c421",
+      "view.incident_history.limit.published": "3907e5d7f1444b47edb11db7ec91b14ad093b48e0a35e9ed5c95b55592a15bdc",
       "view.incident_history.limit.references": "3019d5a1660c21fd229d2668c9dda4a5ca09301b7d0e198db8b158bc02fc4a80",
       "view.incident_history.limit.selection": "a094b17d37e093127de96955f4248af301b6ea12f06f416c4e830bbde5b385fa",
       "view.incident_history.missing_step": "c17d012f3c89816eac8e3c8bc4cd91e325eaa5ba66b04f6545dc668e0fedd00c",
@@ -14445,6 +14446,7 @@
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
       "window.reader.no_warnings": "8fb1b6fb92913cd49763fed2a7acbe78539317196c525137e5cd81619a3f17c7",
       "window.reader.not_visible_yet": "0c8e2593d50eb80df7117d4cc13686ad42a63192fee2c384b3db193e53c7dd14",
+      "window.reader.original_differs": "7e370d849f4842a2bc1e9ecba7bbb304a1a7dcd71b608159658134af797513c0",
       "window.reader.original_limit": "61a4c8b541c200ed15a9d4c8e767bcce365424206e2f34c7faca0d3183726152",
       "window.reader.other_rules": "576c1938955f7f43617402f412e3d890aaf1bda280df21f36a1de643c1f7e728",
       "window.reader.others_agree": "acbb0201fea0f36112cf0ca8c0c57a1e52b80fe0c080b9291470afe3efe93879",
@@ -14465,6 +14467,10 @@
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
       "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
+      "window.reader.unread_case.damaged": "1dd1900f7e2aa68aae0699fe49a09cfe47ee611cf2021a59bad8d111e3016ac4",
+      "window.reader.unread_case.missing": "9a1eae911cddd9d535e2de0d52463bc358efc54adf908d800dee1df0ba509daf",
+      "window.reader.unread_case.no_room": "c8a31adaa8b35769a90af1b761ef2de2c10720d6a78ebe526842f88c9b0157c7",
+      "window.reader.unread_case.waiting": "d5be659ec02a9a7f7257322863421d8933e3c259d99a4b4a4e946a34c4eb1bdc",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -26036,6 +26042,7 @@
   "view.incident_history.limit.partial": "Die ausgewählte Erfassung konnte nicht vollständig gelesen werden. Fehlende Revisionen belegen weder einen gesunden noch einen behobenen Zustand.",
   "view.incident_history.limit.predecessor": "Die unmittelbar vorherige Revision wurde nicht ausgewählt; die frühere Übergangskette bleibt unvollständig.",
   "view.incident_history.limit.prior_attempt": "Ein früheres Untersuchungsereignis ist referenziert, sein Inhalt gehört aber nicht zu den ausgewählten Revisionen.",
+  "view.incident_history.limit.published": "Die Prüfsummen des Archivs belegen die öffentlichen Kopien dieser Revisionen. Nicht alle privaten Originale wurden geöffnet, daher wird über sie hier nichts gesagt.",
   "view.incident_history.limit.references": "Belegverweise bewahren die ursprünglichen Identitäten. Ihre Inhalte wurden nicht erneut geöffnet; die aktuelle Verfügbarkeit bleibt unbekannt.",
   "view.incident_history.limit.selection": "Nur ausgewählte unveränderliche Revisionen werden gezeigt. Nicht ausgewählte oder spätere Übergänge können Lebenszyklus oder Analyse ändern; diese Auswahl belegt keinen aktuellen Controllerzustand.",
   "view.incident_history.missing_step": "Diese Stichprobe hat auch einen Vorfall gesehen, der hier fehlt, weil sein Schritt eine Regel von Culprit verletzt hat (Art {kind}, Regel {rule}). War der Vorfall schon offen, bleibt er, wie er war. Bitte melden Sie die Regel.",
@@ -28907,6 +28914,7 @@
   "window.reader.no_originals": "In der begrenzten Auswahl wurde kein veröffentlichtes Original gefunden; der native Zustand bleibt unbekannt.",
   "window.reader.no_warnings": "Am Ende dieses Zeitraums gilt keine Frühwarnung mehr.",
   "window.reader.not_visible_yet": "Einige gesammelte Daten sind im Warehouse noch nicht sichtbar. Aktualisieren Sie später, um sie zu sehen.",
+  "window.reader.original_differs": "Das private Original der Revision {revision} des Vorfalls {id} sagt etwas anderes als seine öffentliche Kopie im Archiv. Was hier steht, stammt aus der öffentlichen Kopie.",
   "window.reader.original_limit": "Die begrenzte Originalauswahl wurde ausgeschöpft; dieser Zeitraum ist unvollständig.",
   "window.reader.other_rules": "Diese gespeicherte Analyse verwendet eine andere Regelrichtlinie; sie wurde für diese Anfrage nicht erneut analysiert.",
   "window.reader.others_agree": "{n, plural, one {{count} weitere Analyse dieses Stands (Regeln {versions}) hat dasselbe Ergebnis.} other {{count} weitere Analysen dieses Stands (Regeln {versions}) haben dasselbe Ergebnis.}}",
@@ -28927,6 +28935,10 @@
   "window.reader.unlinked_inputs": "{n, plural, one {Dieser Befund stützt sich auf {count} weitere Originalzeile, die nicht verlinkt ist.} other {Dieser Befund stützt sich auf {count} weitere Originalzeilen, die nicht verlinkt sind.}} Die Links führen zu den wichtigsten Zeilen.",
   "window.reader.unplaced": "Ein Original hat keine qualifizierte UTC-Zeit für diesen Zeitraum.",
   "window.reader.unread_analyses": "{n, plural, one {{count} Analyse dieses Zeitraums ist noch nicht vollständig im Warehouse angekommen. Was sie gefunden hat, ist noch nicht bekannt.} other {{count} Analysen dieses Zeitraums sind noch nicht vollständig im Warehouse angekommen. Was sie gefunden haben, ist noch nicht bekannt.}}",
+  "window.reader.unread_case.damaged": "Die neueste Antwort zu {named, select, yes {„{title}“ (Fall {id})} other {Fall {id}}} wird hier nicht gezeigt, weil das, was das Archiv davon hat, beschädigt ist oder sich widerspricht. Der Fall wurde zuletzt am {at} gesehen.",
+  "window.reader.unread_case.missing": "Die neueste Antwort zu {named, select, yes {„{title}“ (Fall {id})} other {Fall {id}}} wird hier nicht gezeigt, weil dem Archiv etwas fehlt, worauf sie beruht. Der Fall wurde zuletzt am {at} gesehen.",
+  "window.reader.unread_case.no_room": "Die neueste Antwort zu {named, select, yes {„{title}“ (Fall {id})} other {Fall {id}}} wird hier nicht gezeigt, weil diese Abfrage ihre Grenze erreicht hat. Der Fall wurde zuletzt am {at} gesehen. Wählen Sie einen kürzeren Zeitraum um diese Zeit, um sie zu sehen.",
+  "window.reader.unread_case.waiting": "Die neueste Antwort zu {named, select, yes {„{title}“ (Fall {id})} other {Fall {id}}} wird hier noch nicht gezeigt, weil ihre Daten im Warehouse noch nicht sichtbar sind. Der Fall wurde zuletzt am {at} gesehen. Aktualisieren Sie später, um sie zu sehen.",
   "window.reader.unsupported": "Für ein aufbewahrtes Original gibt es keinen unterstützten Analyseweg für diesen Zeitraum.",
   "window.reader.workload_not_requested": "Veröffentlichte Antworten werden angezeigt; eine vollständige Lastrekonstruktion ist als separate begrenzte Anfrage verfügbar."
 }

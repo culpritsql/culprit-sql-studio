@@ -39,6 +39,11 @@ mod moments;
 pub use moments::{EarlierMoments, Moment, MomentTime, Moments};
 mod not_followed;
 pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
+mod published;
+pub use published::{
+    InputPositions, PublishedAdmission, PublishedEpisode, PublishedExecution, PublishedInvestigation, PublishedLineage,
+    PublishedQuestion, PublishedQuestionState, PublishedRevision, ReusedContext, WithheldPart,
+};
 mod recorded;
 pub use recorded::Recorded;
 mod runs;

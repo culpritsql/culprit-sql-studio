@@ -32,6 +32,7 @@
       "window.reader.no_intervals": "18386d693f7593765f22fdef1b79fee7ef90f7178a63e5f7bc255f74b5d878ab",
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
       "window.reader.not_visible_yet": "0c8e2593d50eb80df7117d4cc13686ad42a63192fee2c384b3db193e53c7dd14",
+      "window.reader.original_differs": "7e370d849f4842a2bc1e9ecba7bbb304a1a7dcd71b608159658134af797513c0",
       "window.reader.original_limit": "61a4c8b541c200ed15a9d4c8e767bcce365424206e2f34c7faca0d3183726152",
       "window.reader.other_rules": "576c1938955f7f43617402f412e3d890aaf1bda280df21f36a1de643c1f7e728",
       "window.reader.others_agree": "acbb0201fea0f36112cf0ca8c0c57a1e52b80fe0c080b9291470afe3efe93879",
@@ -52,6 +53,10 @@
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
       "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
+      "window.reader.unread_case.damaged": "1dd1900f7e2aa68aae0699fe49a09cfe47ee611cf2021a59bad8d111e3016ac4",
+      "window.reader.unread_case.missing": "9a1eae911cddd9d535e2de0d52463bc358efc54adf908d800dee1df0ba509daf",
+      "window.reader.unread_case.no_room": "c8a31adaa8b35769a90af1b761ef2de2c10720d6a78ebe526842f88c9b0157c7",
+      "window.reader.unread_case.waiting": "d5be659ec02a9a7f7257322863421d8933e3c259d99a4b4a4e946a34c4eb1bdc",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -87,6 +92,7 @@
   "window.reader.no_intervals": "워크로드 재구성에 사용할 수 있는 호환 네이티브 런타임 구간이 없습니다.",
   "window.reader.no_originals": "제한된 선택 범위에서 게시된 원본을 찾지 못했으며, 네이티브 상태는 여전히 알 수 없습니다.",
   "window.reader.not_visible_yet": "수집된 데이터 중 일부가 아직 웨어하우스에 표시되지 않습니다. 나중에 새로 고치면 볼 수 있습니다.",
+  "window.reader.original_differs": "인시던트 {id}의 리비전 {revision}에 대한 비공개 원본은 아카이브의 공개 사본과 내용이 다릅니다. 여기에 표시된 내용은 공개 사본에서 가져온 것입니다.",
   "window.reader.original_limit": "원본 선택 한도에 도달하여 부분 시간 창만 포함되었습니다.",
   "window.reader.other_rules": "저장된 이 분석은 다른 규칙 정책을 사용하며, 이번 요청에 맞춰 재분석되지 않았습니다.",
   "window.reader.others_agree": "{n, plural, other {이 상태에 대한 다른 분석 {count}개(규칙 {versions})의 결과도 같습니다.}}",
@@ -107,6 +113,10 @@
   "window.reader.unlinked_inputs": "{n, plural, other {이 진단 항목의 근거가 되는 원본 행이 {count}개 더 있지만 링크는 없습니다.}} 링크는 가장 중요한 행으로 연결됩니다.",
   "window.reader.unplaced": "원본에 이 시간 창에 대한 적격 UTC 시각이 없습니다.",
   "window.reader.unread_analyses": "{n, plural, other {이 기간의 분석 {count}건이 아직 웨어하우스에 모두 도착하지 않았습니다. 무엇을 찾았는지는 아직 알 수 없습니다.}}",
+  "window.reader.unread_case.damaged": "{named, select, yes {“{title}”(사례 {id})} other {사례 {id}}}에 대한 최신 답변은 아카이브에 있는 내용이 손상되었거나 서로 모순되어 여기에 표시되지 않습니다. 이 사례가 마지막으로 확인된 시각은 {at}입니다.",
+  "window.reader.unread_case.missing": "{named, select, yes {“{title}”(사례 {id})} other {사례 {id}}}에 대한 최신 답변은 그 근거 중 일부가 아카이브에 없어 여기에 표시되지 않습니다. 이 사례가 마지막으로 확인된 시각은 {at}입니다.",
+  "window.reader.unread_case.no_room": "{named, select, yes {“{title}”(사례 {id})} other {사례 {id}}}에 대한 최신 답변은 이 읽기가 한도에 도달하여 여기에 표시되지 않습니다. 이 사례가 마지막으로 확인된 시각은 {at}입니다. 보려면 그 시각 전후로 더 짧은 기간을 지정하세요.",
+  "window.reader.unread_case.waiting": "{named, select, yes {“{title}”(사례 {id})} other {사례 {id}}}에 대한 최신 답변은 데이터가 아직 웨어하우스에 표시되지 않아 여기에 아직 표시되지 않습니다. 이 사례가 마지막으로 확인된 시각은 {at}입니다. 나중에 새로 고치면 볼 수 있습니다.",
   "window.reader.unsupported": "보존된 원본에 이 시간 창에서 지원되는 분석 경로가 없습니다.",
   "window.reader.workload_not_requested": "게시된 진단 결과만 표시되며, 전체 워크로드 재구성은 별도의 범위 제한 요청으로 조회할 수 있습니다."
 }

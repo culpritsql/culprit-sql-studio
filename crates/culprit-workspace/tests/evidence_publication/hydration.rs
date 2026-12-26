@@ -188,7 +188,11 @@ fn gaps(range: &CommittedRange) -> StagedRows {
 }
 
 fn damaged(gaps: Vec<EvidenceGap>) -> Vec<EvidenceGap> {
-    gaps.into_iter().map(|gap| EvidenceGap { reason: EvidenceGapReason::Damaged, ..gap }).collect()
+    as_reason(gaps, EvidenceGapReason::Damaged)
+}
+
+fn as_reason(gaps: Vec<EvidenceGap>, reason: EvidenceGapReason) -> Vec<EvidenceGap> {
+    gaps.into_iter().map(|gap| EvidenceGap { reason, ..gap }).collect()
 }
 
 fn two_streams() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -414,6 +418,7 @@ async fn corrupt_truncated_and_late_error_native_tails_do_not_release_early_rows
         let restored = restore(
             &fixture.range,
             &fixture.recovery,
+            Originals::Every,
             RecoveryPayloadBudget::default(),
             &mut capture.records,
             &mut capture.gaps,
@@ -428,6 +433,56 @@ async fn corrupt_truncated_and_late_error_native_tails_do_not_release_early_rows
         } else {
             restored.unwrap();
             assert_eq!(capture.gaps, damaged(before));
+        }
+    }
+}
+
+/// The archive still shows what everybody may read of such a row. So nothing about its original fails the read.
+#[tokio::test]
+async fn a_row_that_is_only_private_stays_readable_without_its_original() {
+    use EvidenceGapReason::{DetailInRecovery, OriginalDamaged, OriginalUnavailable};
+    let small = RecoveryPayloadBudget { max_objects: 1, max_bytes: 1 };
+    for (originals, fault, budget, reason) in [
+        (Originals::WithinRoom, Fault::LateError, RecoveryPayloadBudget::default(), OriginalUnavailable),
+        (Originals::WithinRoom, Fault::Truncate, RecoveryPayloadBudget::default(), OriginalDamaged),
+        (Originals::WithinRoom, Fault::None, small, DetailInRecovery),
+        (Originals::ForUnshownRows, Fault::None, RecoveryPayloadBudget::default(), DetailInRecovery),
+    ] {
+        let fixture = Fixture::objects().await;
+        *fixture.recovery.fault.lock().unwrap() = fault;
+        let mut capture = gaps(&fixture.range);
+        let before = capture.gaps.clone();
+        let (records, gaps, metrics) = (&mut capture.records, &mut capture.gaps, &mut capture.metrics);
+        restore(&fixture.range, &fixture.recovery, originals, budget, records, gaps, metrics).await.unwrap();
+        assert!(records.is_empty(), "{reason:?}");
+        assert_eq!(*gaps, as_reason(before, reason));
+        assert_eq!(fixture.reads(), usize::from(reason != DetailInRecovery), "{reason:?}");
+    }
+}
+
+/// The archive shows nothing of such a row, so its original is opened like that of a damaged one. Without the original it's
+/// still not called damaged.
+#[tokio::test]
+async fn a_row_that_was_too_large_for_the_archive_needs_its_original() {
+    use EvidenceGapReason::TooLargeForArchive;
+    let whole = RecoveryPayloadBudget::default();
+    let small = RecoveryPayloadBudget { max_objects: 1, max_bytes: 1 };
+    for originals in [Originals::WithinRoom, Originals::ForUnshownRows] {
+        for (fault, budget, is_read) in [
+            (Fault::None, whole, true),
+            (Fault::LateError, whole, false),
+            (Fault::Truncate, whole, false),
+            (Fault::None, small, false),
+        ] {
+            let fixture = Fixture::objects().await;
+            *fixture.recovery.fault.lock().unwrap() = fault;
+            let mut capture = gaps(&fixture.range);
+            let too_large = as_reason(std::mem::take(&mut capture.gaps), TooLargeForArchive);
+            capture.gaps.clone_from(&too_large);
+            let (records, gaps, metrics) = (&mut capture.records, &mut capture.gaps, &mut capture.metrics);
+            restore(&fixture.range, &fixture.recovery, originals, budget, records, gaps, metrics).await.unwrap();
+            assert_eq!(records.len(), if is_read { too_large.len() } else { 0 }, "{originals:?}");
+            assert_eq!(*gaps, if is_read { vec![] } else { too_large }, "{originals:?}");
         }
     }
 }
@@ -448,6 +503,7 @@ async fn a_wrong_native_receipt_in_a_later_object_costs_only_the_rows_of_that_ob
     restore(
         &range,
         &recovery,
+        Originals::Every,
         RecoveryPayloadBudget::default(),
         &mut capture.records,
         &mut capture.gaps,

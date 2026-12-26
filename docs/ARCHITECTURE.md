@@ -879,6 +879,11 @@ by default. An explicit recovery-payload budget allows the same reader to verify
 the matching recovery store and reconstruct those gaps. Object and cumulative whole-batch byte limits are separate
 from warehouse and proof budgets; Workspace owns one deadline and cancellation for the entire read. Missing
 publication, warehouse rows or projection proofs remain gaps. Native unavailable values remain unavailable.
+An incident's revision has a public form, `culprit_protocol::diagnostic_revision::PublishedRevision`. Core makes it in
+`telemetry::publication::published`, the archive stores it, and `archived_revision` reads it back with the same type. It
+names what only the private original has. A window needs no original for it, unless the row is damaged or was too large.
+The digest of the row proves the public form and says nothing about the original, so a reader calls a revision
+authenticated only after it opened the original and both say the same.
 Read metrics retain native recovery objects and bytes in both raw captures and derived analysis contexts.
 Object definitions use that same reader, payload inventory and native-version verification as operational facts.
 The `collected_resources::cached_plans` consumer reuses point-capture validation and existing source-owned parsers;

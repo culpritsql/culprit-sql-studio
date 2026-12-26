@@ -18,7 +18,7 @@ use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 /// Incidents that ask this question next, one for each way to it. A new question doesn't compile before it has one here.
-async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runtime> {
+pub(super) async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runtime> {
     use SourceReadQuestion::{Mssql, Mysql, Postgres, ReadableSecondaryRecovery};
     let from = Runtime::from_fixture;
     vec![match question {

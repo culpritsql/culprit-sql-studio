@@ -77,22 +77,7 @@ pub fn decode_record(
 }
 
 fn restore_observation(source: &CollectionDescription, kind: &str, details: &mut Value) -> Result<()> {
-    if kind == "diagnostic-revision" {
-        let scope = details.pointer_mut("/episode/scope").ok_or_else(|| locate_error!(invalid()))?;
-        let reference = scope.as_object().ok_or_else(|| locate_error!(invalid()))?;
-        if reference.len() != 1 {
-            return Err(locate_error!(invalid()));
-        }
-        let key = reference.get("key").and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))?;
-        let SourceObservation::Diagnostics(description) = &source.observation else {
-            return Err(locate_error!(invalid()));
-        };
-        let original = description.scope_bindings.get(key).ok_or_else(|| locate_error!(invalid()))?;
-        if original.key().map_err(|_| locate_error!(invalid()))? != key {
-            return Err(locate_error!(invalid()));
-        }
-        *scope = serde_json::to_value(original).map_err(|_| locate_error!(invalid()))?;
-    }
+    super::revisions::restore(source, kind, details)?;
     crate::engines::native_spec_for_id(&source.target.engine()).publication().restore(source, kind, details)?;
     Ok(())
 }

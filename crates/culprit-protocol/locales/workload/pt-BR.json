@@ -32,6 +32,7 @@
       "window.reader.no_intervals": "18386d693f7593765f22fdef1b79fee7ef90f7178a63e5f7bc255f74b5d878ab",
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
       "window.reader.not_visible_yet": "0c8e2593d50eb80df7117d4cc13686ad42a63192fee2c384b3db193e53c7dd14",
+      "window.reader.original_differs": "7e370d849f4842a2bc1e9ecba7bbb304a1a7dcd71b608159658134af797513c0",
       "window.reader.original_limit": "61a4c8b541c200ed15a9d4c8e767bcce365424206e2f34c7faca0d3183726152",
       "window.reader.other_rules": "576c1938955f7f43617402f412e3d890aaf1bda280df21f36a1de643c1f7e728",
       "window.reader.others_agree": "acbb0201fea0f36112cf0ca8c0c57a1e52b80fe0c080b9291470afe3efe93879",
@@ -52,6 +53,10 @@
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
       "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
+      "window.reader.unread_case.damaged": "1dd1900f7e2aa68aae0699fe49a09cfe47ee611cf2021a59bad8d111e3016ac4",
+      "window.reader.unread_case.missing": "9a1eae911cddd9d535e2de0d52463bc358efc54adf908d800dee1df0ba509daf",
+      "window.reader.unread_case.no_room": "c8a31adaa8b35769a90af1b761ef2de2c10720d6a78ebe526842f88c9b0157c7",
+      "window.reader.unread_case.waiting": "d5be659ec02a9a7f7257322863421d8933e3c259d99a4b4a4e946a34c4eb1bdc",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -87,6 +92,7 @@
   "window.reader.no_intervals": "Nenhum intervalo nativo compatível de tempo de execução está disponível para reconstrução da carga de trabalho.",
   "window.reader.no_originals": "Nenhum original publicado foi encontrado na seleção limitada; a saúde nativa permanece desconhecida.",
   "window.reader.not_visible_yet": "Alguns dados coletados ainda não estão visíveis no warehouse. Atualize mais tarde para vê-los.",
+  "window.reader.original_differs": "O original privado da revisão {revision} do incidente {id} diz algo diferente da sua cópia pública no arquivo. O que é mostrado aqui vem da cópia pública.",
   "window.reader.original_limit": "O limite da seleção limitada de originais foi atingido; esta é uma janela parcial.",
   "window.reader.other_rules": "Esta análise armazenada usa uma política de regras diferente; ela não foi reanalisada para esta requisição.",
   "window.reader.others_agree": "{n, plural, one {Mais {count} análise deste estado (regras {versions}) tem o mesmo resultado.} other {Mais {count} análises deste estado (regras {versions}) têm o mesmo resultado.}}",
@@ -107,6 +113,10 @@
   "window.reader.unlinked_inputs": "{n, plural, one {Este achado se baseia em mais {count} linha original que não tem link.} other {Este achado se baseia em mais {count} linhas originais que não têm link.}} Os links levam às linhas mais importantes.",
   "window.reader.unplaced": "Um original não possui relógio UTC qualificado para esta janela.",
   "window.reader.unread_analyses": "{n, plural, one {{count} análise deste período ainda não chegou por completo ao warehouse. Ainda não se sabe o que ela encontrou.} other {{count} análises deste período ainda não chegaram por completo ao warehouse. Ainda não se sabe o que elas encontraram.}}",
+  "window.reader.unread_case.damaged": "A resposta mais recente sobre {named, select, yes {“{title}” (caso {id})} other {o caso {id}}} não é mostrada aqui, porque o que o arquivo tem dela está danificado ou se contradiz. O caso foi visto pela última vez em {at}.",
+  "window.reader.unread_case.missing": "A resposta mais recente sobre {named, select, yes {“{title}” (caso {id})} other {o caso {id}}} não é mostrada aqui, porque falta ao arquivo algo em que ela se baseia. O caso foi visto pela última vez em {at}.",
+  "window.reader.unread_case.no_room": "A resposta mais recente sobre {named, select, yes {“{title}” (caso {id})} other {o caso {id}}} não é mostrada aqui, porque esta leitura atingiu o limite. O caso foi visto pela última vez em {at}. Peça um período mais curto em torno desse horário para vê-la.",
+  "window.reader.unread_case.waiting": "A resposta mais recente sobre {named, select, yes {“{title}” (caso {id})} other {o caso {id}}} ainda não é mostrada aqui, porque seus dados ainda não estão visíveis no warehouse. O caso foi visto pela última vez em {at}. Atualize mais tarde para vê-la.",
   "window.reader.unsupported": "Um original retido não possui rota de análise compatível para esta janela.",
   "window.reader.workload_not_requested": "As respostas publicadas são exibidas; a reconstrução completa da carga de trabalho está disponível como uma requisição limitada separada."
 }

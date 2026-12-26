@@ -35,6 +35,8 @@ use serde_json::json;
 use std::{collections::BTreeSet, sync::atomic::Ordering};
 use tokio_util::sync::CancellationToken;
 
+mod questions;
+
 pub(super) struct Scenario {
     pub(super) fixture: Fixture,
     pub(super) request: IncidentRequest,
@@ -203,7 +205,20 @@ async fn recorded() -> Recorded {
         let diagnostic = session.read(&range.manifest().range_id, &[EvidenceFamily::OperationalSamples]).await.unwrap();
         history_entries.extend(crate::collected_resources::incident_history(&diagnostic).unwrap().report.entries);
     }
-    let description = DerivedDiagnosisDescription {
+    let revisions = [&first_range, &final_range].map(capture_ref);
+    let description = analysis_of(&source.target, revisions, [original.capture_ref(), empty.clone()]);
+    Recorded { fixture, target: source.target, description, entries: history_entries, original, empty }
+}
+/// An analysis of these revisions and of what was seen for them.
+fn analysis_of(
+    target: &CollectionTarget,
+    revisions: impl IntoIterator<Item = DiagnosticCaptureRef>,
+    seen: impl IntoIterator<Item = DiagnosticCaptureRef>,
+) -> DerivedDiagnosisDescription {
+    let input = |role: DerivedInputRole| move |capture| DerivedInputReference { capture, role, catalog: None };
+    let revisions = revisions.into_iter().map(input(DerivedInputRole::Revision));
+    let inputs: Vec<_> = revisions.chain(seen.into_iter().map(input(DerivedInputRole::Observation))).collect();
+    DerivedDiagnosisDescription {
         analysis_id: String::new(),
         analyzer: ComponentVersion::package("controlled-canonical-synthesis", "1", None),
         rules_version: "1".into(),
@@ -211,34 +226,17 @@ async fn recorded() -> Recorded {
         display: DerivedDisplayContext {
             connection_alias: "saved-alias".into(),
             environment: None,
-            database_name: Some(source.target.database().unwrap().database.clone()),
+            database_name: Some(target.database().unwrap().database.clone()),
         },
         recorded_at: ANALYZED_AT.into(),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         judged_read_from: "2020-01-01T12:00:00Z".into(),
         judged_read_until: "2020-01-01T12:00:01Z".into(),
-        inputs: vec![
-            DerivedInputReference {
-                capture: capture_ref(&first_range),
-                role: DerivedInputRole::Revision,
-                catalog: None,
-            },
-            DerivedInputReference {
-                capture: capture_ref(&final_range),
-                role: DerivedInputRole::Revision,
-                catalog: None,
-            },
-            DerivedInputReference {
-                capture: original.capture_ref(),
-                role: DerivedInputRole::Observation,
-                catalog: None,
-            },
-            DerivedInputReference { capture: empty.clone(), role: DerivedInputRole::Observation, catalog: None },
-        ],
+        inputs,
         origin: AnalysisOrigin::ArchivedTelemetry,
         input_read_complete: true,
-        counts: DerivedDiagnosisCounts { incidents: 2, findings: 0, changes: 0 },
+        counts: DerivedDiagnosisCounts::default(),
         finding_evaluations: Default::default(),
         change_evaluations: vec![],
         context_issues: vec![],
@@ -250,8 +248,7 @@ async fn recorded() -> Recorded {
                 reason: DerivedOutputGap::CatalogComparisonUnavailable,
             },
         },
-    };
-    Recorded { fixture, target: source.target, description, entries: history_entries, original, empty }
+    }
 }
 async fn append_revision(
     fixture: &Fixture,
@@ -260,6 +257,22 @@ async fn append_revision(
     parent: DiagnosticCaptureRef,
     sequence: u64,
 ) -> CommittedRange {
+    let (source, records) = capture_of_revision(target, revision, parent, sequence);
+    fixture.append_capture(source, records, sequence).await
+}
+fn record_of(revision: DiagnosticRevision) -> TelemetryRecord {
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    ))
+}
+fn capture_of_revision(
+    target: &CollectionTarget,
+    revision: DiagnosticRevision,
+    parent: DiagnosticCaptureRef,
+    sequence: u64,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut checkpoint = DiagnosticCheckpointPart {
         id: String::new(),
         controller_version: revision.controller_version,
@@ -289,15 +302,7 @@ async fn append_revision(
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
         }),
     };
-    let records = vec![
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
-            DIAGNOSTICS_SOURCE,
-            revision.id.clone(),
-            culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
-        )),
-        TelemetryRecord::DiagnosticCheckpoint(checkpoint),
-    ];
-    fixture.append_capture(source, records, sequence).await
+    (source, vec![record_of(revision), TelemetryRecord::DiagnosticCheckpoint(checkpoint)])
 }
 
 fn capture_ref(range: &CommittedRange) -> DiagnosticCaptureRef {

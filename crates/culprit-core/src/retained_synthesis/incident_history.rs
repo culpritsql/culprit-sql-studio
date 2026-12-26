@@ -68,7 +68,7 @@ pub(super) fn explain_revisions(revisions: &[BoundRevision<'_>], read_complete: 
     explain(&selected, IncidentHistoryProvenance::AuthenticatedCapture, read_complete)
 }
 
-fn qualified_header(source: &CollectionDescription) -> Result<&DiagnosticCaptureDescription> {
+pub(crate) fn qualified_header(source: &CollectionDescription) -> Result<&DiagnosticCaptureDescription> {
     let SourceObservation::Diagnostics(header) = &source.observation else { return Err(locate_error!(invalid())) };
     if !header.is_valid() || source.source != DIAGNOSTICS_SOURCE {
         return Err(locate_error!(invalid()));

@@ -32,6 +32,7 @@
       "window.reader.no_intervals": "18386d693f7593765f22fdef1b79fee7ef90f7178a63e5f7bc255f74b5d878ab",
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
       "window.reader.not_visible_yet": "0c8e2593d50eb80df7117d4cc13686ad42a63192fee2c384b3db193e53c7dd14",
+      "window.reader.original_differs": "7e370d849f4842a2bc1e9ecba7bbb304a1a7dcd71b608159658134af797513c0",
       "window.reader.original_limit": "61a4c8b541c200ed15a9d4c8e767bcce365424206e2f34c7faca0d3183726152",
       "window.reader.other_rules": "576c1938955f7f43617402f412e3d890aaf1bda280df21f36a1de643c1f7e728",
       "window.reader.others_agree": "acbb0201fea0f36112cf0ca8c0c57a1e52b80fe0c080b9291470afe3efe93879",
@@ -52,6 +53,10 @@
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
       "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
+      "window.reader.unread_case.damaged": "1dd1900f7e2aa68aae0699fe49a09cfe47ee611cf2021a59bad8d111e3016ac4",
+      "window.reader.unread_case.missing": "9a1eae911cddd9d535e2de0d52463bc358efc54adf908d800dee1df0ba509daf",
+      "window.reader.unread_case.no_room": "c8a31adaa8b35769a90af1b761ef2de2c10720d6a78ebe526842f88c9b0157c7",
+      "window.reader.unread_case.waiting": "d5be659ec02a9a7f7257322863421d8933e3c259d99a4b4a4e946a34c4eb1bdc",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -87,6 +92,7 @@
   "window.reader.no_intervals": "没有可用于重建工作负载的兼容原生运行时区间。",
   "window.reader.no_originals": "在限定选择范围内未找到已发布的原始记录；原生健康状况仍然未知。",
   "window.reader.not_visible_yet": "部分已收集的数据在仓库中尚不可见。请稍后刷新查看。",
+  "window.reader.original_differs": "事件 {id} 的修订 {revision} 的非公开原件与归档中的公开副本内容不同。此处显示的是公开副本的内容。",
   "window.reader.original_limit": "已达到原始记录的限定选择上限；当前仅为部分窗口。",
   "window.reader.other_rules": "此已存储分析使用了不同的规则策略，尚未针对本次请求重新分析。",
   "window.reader.others_agree": "{n, plural, other {对这一状态的另外 {count} 个分析（规则 {versions}）结果相同。}}",
@@ -107,6 +113,10 @@
   "window.reader.unlinked_inputs": "{n, plural, other {此诊断项还依据另外 {count} 个原始行，但它们没有链接。}}链接指向最重要的行。",
   "window.reader.unplaced": "某条原始记录缺少适用于此窗口的有效 UTC 时钟。",
   "window.reader.unread_analyses": "{n, plural, other {此时段有 {count} 项分析尚未完整到达数据仓库。它们发现了什么目前尚不清楚。}}",
+  "window.reader.unread_case.damaged": "关于{named, select, yes {“{title}”（案例 {id}）} other {案例 {id} }}的最新回答未在此显示，因为归档中的相关内容已损坏或自相矛盾。该案例最后一次出现于 {at}。",
+  "window.reader.unread_case.missing": "关于{named, select, yes {“{title}”（案例 {id}）} other {案例 {id} }}的最新回答未在此显示，因为归档中缺少其所依据的部分内容。该案例最后一次出现于 {at}。",
+  "window.reader.unread_case.no_room": "关于{named, select, yes {“{title}”（案例 {id}）} other {案例 {id} }}的最新回答未在此显示，因为本次读取已达到上限。该案例最后一次出现于 {at}。如需查看，请选择该时间前后更短的时段。",
+  "window.reader.unread_case.waiting": "关于{named, select, yes {“{title}”（案例 {id}）} other {案例 {id} }}的最新回答尚未在此显示，因为其数据在仓库中尚不可见。该案例最后一次出现于 {at}。请稍后刷新查看。",
   "window.reader.unsupported": "某条已保留的原始记录在此窗口下无受支持的分析路径。",
   "window.reader.workload_not_requested": "当前仅显示已发布的诊断结果；完整工作负载重建可通过单独的限定请求获取。"
 }

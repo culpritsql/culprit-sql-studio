@@ -8,6 +8,7 @@ mod every_question;
 mod no_route;
 pub(in crate::collector::fleet::investigations) mod page_tasks;
 pub(in crate::collector::fleet::investigations) mod page_writers;
+mod public_copies;
 mod receipts;
 mod recorded;
 mod request_memory;

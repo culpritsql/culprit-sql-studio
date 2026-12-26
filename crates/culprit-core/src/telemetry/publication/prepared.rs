@@ -61,28 +61,10 @@ pub(super) fn operational(
     let input = &mut native.document;
     crate::engines::native_spec_for_id(&source.target.engine()).publication().prepare(row, input)?;
     if let ObservationBody::DiagnosticRevision(revision) = &row.body {
-        // The authenticated recovery description owns every original native scope. This opaque reference also
-        // preserves older replica epochs without duplicating private database or compute-member identity.
         *input
-            .pointer_mut("/record/data/body/data/episode/scope")
-            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.diagnostic_scope"))? =
-            json!({"key": revision.episode.scope.key()?});
-        let stages = revision
-            .episode
-            .source_reads
-            .iter()
-            .map(|stage| super::investigations::source_stage(&revision.episode, stage))
-            .collect::<Result<Vec<_>>>()?;
-        *input
-            .pointer_mut("/record/data/body/data/episode/source_reads")
-            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.source_reads"))? =
-            Value::Array(stages);
-        if let Some(investigation) = &revision.investigation {
-            *input
-                .pointer_mut("/record/data/body/data/investigation")
-                .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.investigation"))? =
-                super::investigations::event(investigation)?;
-        }
+            .pointer_mut("/record/data/body/data")
+            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.revision"))? =
+            super::revisions::archive(revision)?;
     }
     let envelope = if row.identity.is_none() && row.window.is_none() && row.coverage.is_none() {
         Value::Null

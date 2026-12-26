@@ -10,6 +10,7 @@ use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+    diagnostic_revision::DiagnosticReferences,
 };
 
 use culprit_core::evidence::{Envelope, capture_context};
@@ -212,14 +213,18 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
         }
 
         let prepared = project_record(&record, &recovery.manifest.source).unwrap();
+        let mut expected = original["data"]["body"]["data"].clone();
+        let inputs = expected["inputs"].as_array().unwrap();
+        let place = |row: &DiagnosticEvidenceRef| inputs.iter().position(|input| *input == json!(row)).unwrap();
         let public_event = json!({
             "key": event.key().unwrap(),
             "lineage": expected_lineage(&intent),
             "attempt": event.attempt,
             "source_work": event.source_work,
             "outcome": event.outcome,
+            "asked_from": intent.references().map(place).collect::<Vec<_>>(),
+            "withheld": ["focus", "scope", "trial"],
         });
-        let mut expected = original["data"]["body"]["data"].clone();
         expected["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
         expected["investigation"] = public_event.clone();
         assert_diagnostic_projection(&prepared, &record, &expected);

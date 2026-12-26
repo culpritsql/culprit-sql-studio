@@ -1,14 +1,17 @@
 //! Exact native receipt positions use the SAME publication/membership/index/page/decoder/EOF owners.
 //! The result deliberately cannot impersonate a complete EvidenceCapture or OriginalProjection.
 use super::*;
+use crate::analytical::evidence::hydration::{self, Originals};
 use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 impl EvidenceReader {
+    /// Exactly these rows, each with its public copy. `originals` says which of them get their private part too.
     pub async fn read_records<D: EvidenceDomain>(
         &self,
         range: &CommittedRange<D>,
         references: &[DiagnosticEvidenceRef],
+        originals: Originals,
         budget: EvidenceReadBudget,
         recovery: Option<&dyn RecoveryRead<D>>,
     ) -> Result<SelectedEvidenceRecords<D>> {
@@ -22,7 +25,8 @@ impl EvidenceReader {
         }
         let catalog = self.admit(range)?;
         let requested = requested(range, references, budget)?;
-        let result = tokio::time::timeout_at(deadline, self.selected(range, requested, budget, catalog, recovery))
+        let reading = self.selected(range, requested, budget, catalog, recovery, originals);
+        let result = tokio::time::timeout_at(deadline, reading)
             .await
             .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         if tokio::time::Instant::now() >= deadline {
@@ -38,6 +42,7 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
         catalog: Arc<dyn ProjectionCatalog>,
         recovery: Option<&dyn RecoveryRead<D>>,
+        originals: Originals,
     ) -> Result<SelectedEvidenceRecords<D>> {
         let metadata = self.metadata(range, budget, catalog.clone()).await?;
         let metrics = CollectedEvidenceMetrics {
@@ -49,6 +54,7 @@ impl EvidenceReader {
             metadata,
             requested,
             records: vec![],
+            copies: ArchivedCopies::default(),
             metrics,
             definition_links: vec![],
         };
@@ -74,21 +80,15 @@ impl EvidenceReader {
                 catalog.as_ref(),
                 &mut state,
                 BatchSelection::Ordinals(&wanted),
-                ReadRows { records: &mut selected.records, gaps: &mut selected.gaps },
+                ReadRows { records: &mut selected.records, copies: &mut selected.copies, gaps: &mut selected.gaps },
             )
             .await?;
         }
         if let Some(budget) = budget.recovery_payloads {
             let recovery = recovery.ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
-            super::super::hydration::restore(
-                range,
-                recovery,
-                budget,
-                &mut selected.records,
-                &mut selected.gaps,
-                &mut selected.metrics,
-            )
-            .await?;
+            let (records, gaps, metrics) = (&mut selected.records, &mut selected.gaps, &mut selected.metrics);
+            hydration::restore(range, recovery, originals, budget, records, gaps, metrics).await?;
+            selected.copies.add_from(range, &selected.records)?;
         }
         selected.records.sort_by(|a, b| (a.batch_id(), a.row_ordinal()).cmp(&(b.batch_id(), b.row_ordinal())));
         for reference in selected.requested.values() {

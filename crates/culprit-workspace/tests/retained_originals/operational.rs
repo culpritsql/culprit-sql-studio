@@ -309,7 +309,7 @@ async fn a_mismatched_empty_header_is_refused_before_any_warehouse_row_is_reques
     let (reader, range) = reopen_empty_header(archive).await;
     for refusal in [
         reader.read_metadata(&range, EvidenceReadBudget::default()).await.err(),
-        reader.read_records(&range, &[], EvidenceReadBudget::default(), None).await.err(),
+        reader.read_records(&range, &[], Originals::Every, EvidenceReadBudget::default(), None).await.err(),
         reader
             .read_capture(&range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await

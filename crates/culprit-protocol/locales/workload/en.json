@@ -32,6 +32,7 @@
   "window.reader.no_originals": "No published original was found in the bounded selection; native health remains unknown.",
   "window.reader.no_warnings": "No early warning still applies at the end of this window.",
   "window.reader.not_visible_yet": "Some collected data is not visible in the warehouse yet. Refresh later to see it.",
+  "window.reader.original_differs": "The private original of revision {revision} of incident {id} says something else than its public copy in the archive. What is shown here comes from the public copy.",
   "window.reader.original_limit": "The bounded original-selection limit was reached; this is a partial window.",
   "window.reader.other_rules": "This stored analysis uses a different rules policy; it has not been reanalyzed for this request.",
   "window.reader.others_agree": "{n, plural, one {{count} other analysis of this state (rules {versions}) has the same result.} other {{count} other analyses of this state (rules {versions}) have the same result.}}",
@@ -52,6 +53,10 @@
   "window.reader.unlinked_inputs": "{n, plural, one {This finding rests on {count} more original row that has no link.} other {This finding rests on {count} more original rows that have no link.}} The links lead to the rows that matter most.",
   "window.reader.unplaced": "An original has no qualified UTC clock for this window.",
   "window.reader.unread_analyses": "{n, plural, one {{count} analysis of this window hasn't fully arrived in the warehouse. What it found isn't known yet.} other {{count} analyses of this window haven't fully arrived in the warehouse. What they found isn't known yet.}}",
+  "window.reader.unread_case.damaged": "The newest answer about {named, select, yes {“{title}” (case {id})} other {case {id}}} isn't shown here, because what the archive has of it is damaged or contradicts itself. The case was last seen at {at}.",
+  "window.reader.unread_case.missing": "The newest answer about {named, select, yes {“{title}” (case {id})} other {case {id}}} isn't shown here, because the archive lacks something that it rests on. The case was last seen at {at}.",
+  "window.reader.unread_case.no_room": "The newest answer about {named, select, yes {“{title}” (case {id})} other {case {id}}} isn't shown here, because this read reached its limit. The case was last seen at {at}. Ask for a shorter window around that time to see it.",
+  "window.reader.unread_case.waiting": "The newest answer about {named, select, yes {“{title}” (case {id})} other {case {id}}} isn't shown here yet, because its data is not visible in the warehouse yet. The case was last seen at {at}. Refresh later to see it.",
   "window.reader.unsupported": "A retained original has no supported analysis route for this window.",
   "window.reader.workload_not_requested": "Published answers are shown; full workload reconstruction is available as a separate bounded request."
 }

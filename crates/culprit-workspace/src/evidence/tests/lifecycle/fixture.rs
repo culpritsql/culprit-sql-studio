@@ -3,13 +3,13 @@ use crate::capture_fixtures::Recovery;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
-use culprit_core::evidence::{CommittedRange, RangeManifest};
+use culprit_core::evidence::{CommittedRange, NativePublication, RangeManifest};
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
-use culprit_evidence::analytical::publication;
+use culprit_evidence::analytical::publication::{self, PublicationDomain, PublicationRow, PublicationSource};
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::JsonProjection;
-use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
+use culprit_evidence::analytical::{ProjectionCatalog, RowProjection, schema::ProjectedRow};
 use culprit_evidence::delivery::mutations::{RecoveryWrite as _, commit_staged};
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
@@ -484,7 +484,8 @@ impl Fixture {
         describe(&mut native.manifest);
         let archive =
             Arc::new(ObjectRecoveryStore::create(objects.clone(), native.manifest.contract.clone()).await.unwrap());
-        let material = archive_capture(objects.clone(), catalog.clone(), archive, native).await;
+        let material =
+            archive_capture(objects.clone(), catalog.clone(), archive, native, Arc::new(NativePublication)).await;
         let manifest = material.range.manifest().clone();
         let largest_row_response_bytes = material.largest_row_response_bytes;
         let store = Arc::new(Store {
@@ -565,11 +566,25 @@ impl Fixture {
         let schema = self.store.catalog.digest();
         self.append(Recovery::capture_as("fixture:archive", schema, source, rows, capture)).await
     }
+    /// The same, by a collector whose table shows `shown` in the place of the original that it keeps.
+    pub(in crate::evidence::tests) async fn append_contradicting(
+        &self,
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        sequence: u64,
+        shown: TelemetryRecord,
+    ) -> CommittedRange {
+        let native = Recovery::capture("fixture:archive", self.store.catalog.digest(), source, rows, sequence);
+        self.append_written_by(native, Arc::new(Contradicting(shown))).await
+    }
     async fn append(&self, native: Recovery) -> CommittedRange {
+        self.append_written_by(native, Arc::new(NativePublication)).await
+    }
+    async fn append_written_by(&self, native: Recovery, writer: Arc<Writer>) -> CommittedRange {
         self.objects.readonly.store(false, Ordering::SeqCst);
         let archive =
             Arc::new(ObjectRecoveryStore::open(self.objects.clone(), native.manifest.contract.clone()).await.unwrap());
-        let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native).await;
+        let material = archive_capture(self.objects.clone(), self.store.catalog.clone(), archive, native, writer).await;
         let range = material.range;
         let mut existing = self.store.rows.lock().unwrap();
         for (batch, rows) in material.rows {
@@ -611,6 +626,17 @@ impl Fixture {
         let batch = range.manifest().batches.iter().find(|batch| batch.stream == stream).unwrap();
         self.store.rows.lock().unwrap().get_mut(&batch.batch_id).unwrap().remove(position);
     }
+    /// What the archive has in this column of the first row of a capture.
+    pub(in crate::evidence::tests) fn first_cell(
+        &self,
+        range: &CommittedRange,
+        stream: TelemetryStream,
+        column: &str,
+    ) -> Value {
+        let columns = self.store.catalog.get(stream).unwrap().columns();
+        let column = columns.iter().position(|known| known.name == column).unwrap();
+        self.rows_for(range, stream)[0][column].clone()
+    }
     /// Changes what the table holds in one row, as a fault of the store or a wrong write would.
     pub(in crate::evidence::tests) fn corrupt_row(
         &self,
@@ -638,6 +664,21 @@ impl Fixture {
         self.store.candidate_pages.lock().unwrap().extend(pages);
     }
 }
+type Writer = dyn PublicationDomain<CollectionDescription, ExportedRecord>;
+struct Contradicting(TelemetryRecord);
+impl PublicationDomain<CollectionDescription, ExportedRecord> for Contradicting {
+    fn observation(&self, source: PublicationSource<'_, CollectionDescription>) -> Result<Value> {
+        NativePublication.observation(source)
+    }
+    fn prepare_row(
+        &self,
+        input: &mut ProjectedRow,
+        row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
+    ) -> Result<()> {
+        let shown = ExportedRecord { record: self.0.clone(), ..row.row().clone() };
+        NativePublication.prepare_row(input, PublicationRow::new(row.source(), &shown))
+    }
+}
 struct ArchiveMaterial {
     range: CommittedRange,
     rows: BTreeMap<String, Vec<Vec<Value>>>,
@@ -649,6 +690,7 @@ async fn archive_capture(
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
     archive: Arc<ObjectRecoveryStore>,
     native: Recovery,
+    writer: Arc<Writer>,
 ) -> ArchiveMaterial {
     let manifest = native.manifest.clone();
     let fence = archive.acquire().await.unwrap();
@@ -667,13 +709,7 @@ async fn archive_capture(
     commit_staged(&*archive, &fence, expected.as_deref(), Arc::new(manifest.clone()), &staged).await.unwrap();
     let range = reopen(archive.as_ref(), &manifest.range_id).await.unwrap();
     let indexes = culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects);
-    let encoder = BatchEncoder::new(
-        catalog.clone(),
-        archive,
-        scratch.path(),
-        std::sync::Arc::new(culprit_core::evidence::NativePublication),
-    )
-    .unwrap();
+    let encoder = BatchEncoder::new(catalog.clone(), archive, scratch.path(), writer).unwrap();
     let mut rows = BTreeMap::new();
     let mut largest_row_response_bytes = 0;
     for batch in manifest.batches.iter().filter(|batch| batch.delivery_required) {

@@ -32,6 +32,7 @@
       "window.reader.no_intervals": "18386d693f7593765f22fdef1b79fee7ef90f7178a63e5f7bc255f74b5d878ab",
       "window.reader.no_originals": "45863597acec1e028d22a89add62896b1a026f0250fb8ccc76d13a183aeade5e",
       "window.reader.not_visible_yet": "0c8e2593d50eb80df7117d4cc13686ad42a63192fee2c384b3db193e53c7dd14",
+      "window.reader.original_differs": "7e370d849f4842a2bc1e9ecba7bbb304a1a7dcd71b608159658134af797513c0",
       "window.reader.original_limit": "61a4c8b541c200ed15a9d4c8e767bcce365424206e2f34c7faca0d3183726152",
       "window.reader.other_rules": "576c1938955f7f43617402f412e3d890aaf1bda280df21f36a1de643c1f7e728",
       "window.reader.others_agree": "acbb0201fea0f36112cf0ca8c0c57a1e52b80fe0c080b9291470afe3efe93879",
@@ -52,6 +53,10 @@
       "window.reader.unlinked_inputs": "ce3e2e90b385ea0bfc33ee4332d7ff984a3b759062da214987cc574a5b2a7993",
       "window.reader.unplaced": "7ea1a44b63bd52035d932dc4223804fa7cdb7402b307ffe2bfc1a0e2a6ea57dd",
       "window.reader.unread_analyses": "7410eeb4d9e2aa0556665925588bbae44fb637aaa9adacdf0bdf350ce6b4e816",
+      "window.reader.unread_case.damaged": "1dd1900f7e2aa68aae0699fe49a09cfe47ee611cf2021a59bad8d111e3016ac4",
+      "window.reader.unread_case.missing": "9a1eae911cddd9d535e2de0d52463bc358efc54adf908d800dee1df0ba509daf",
+      "window.reader.unread_case.no_room": "c8a31adaa8b35769a90af1b761ef2de2c10720d6a78ebe526842f88c9b0157c7",
+      "window.reader.unread_case.waiting": "d5be659ec02a9a7f7257322863421d8933e3c259d99a4b4a4e946a34c4eb1bdc",
       "window.reader.unsupported": "285159accd594d0ef8531efa49ec9b0405f5161dec7fdbe4f279109b6b8dcb6b",
       "window.reader.workload_not_requested": "fd9d2181b5f7821f4f5b7f2f6bad393f4ad5d9f48d99c93a2ea16aff2dbde996"
     }
@@ -87,6 +92,7 @@
   "window.reader.no_intervals": "Нет совместимых нативных интервалов времени выполнения для реконструкции рабочей нагрузки.",
   "window.reader.no_originals": "В пределах ограниченной выборки опубликованных исходных данных не найдено; состояние базы данных остаётся неизвестным.",
   "window.reader.not_visible_yet": "Некоторые собранные данные ещё не видны в хранилище. Обновите позже, чтобы увидеть их.",
+  "window.reader.original_differs": "Закрытый оригинал ревизии {revision} инцидента {id} говорит не то же, что его открытая копия в архиве. Здесь показана открытая копия.",
   "window.reader.original_limit": "Достигнут лимит выборки исходных данных; окно представлено частично.",
   "window.reader.other_rules": "В этом сохранённом анализе применялась другая политика правил; повторный анализ для данного запроса не выполнялся.",
   "window.reader.others_agree": "{n, plural, one {Ещё {count} анализ этого состояния (правила {versions}) дал тот же результат.} few {Ещё {count} анализа этого состояния (правила {versions}) дали тот же результат.} many {Ещё {count} анализов этого состояния (правила {versions}) дали тот же результат.} other {Ещё {count} анализа этого состояния (правила {versions}) дали тот же результат.}}",
@@ -107,6 +113,10 @@
   "window.reader.unlinked_inputs": "{n, plural, one {Эта проблема основана ещё на {count} исходной строке, для которой нет ссылки.} few {Эта проблема основана ещё на {count} исходных строках, для которых нет ссылок.} many {Эта проблема основана ещё на {count} исходных строках, для которых нет ссылок.} other {Эта проблема основана ещё на {count} исходной строки, для которых нет ссылок.}} Ссылки ведут к самым важным строкам.",
   "window.reader.unplaced": "У исходного набора данных нет подтверждённой метки времени UTC для этого окна.",
   "window.reader.unread_analyses": "{n, plural, one {{count} анализ за этот период ещё не полностью поступил в хранилище. Что он нашёл, пока неизвестно.} few {{count} анализа за этот период ещё не полностью поступили в хранилище. Что они нашли, пока неизвестно.} many {{count} анализов за этот период ещё не полностью поступили в хранилище. Что они нашли, пока неизвестно.} other {{count} анализа за этот период ещё не полностью поступили в хранилище. Что они нашли, пока неизвестно.}}",
+  "window.reader.unread_case.damaged": "Последний ответ о случае {named, select, yes {«{title}» ({id})} other {{id}}} здесь не показан, потому что его данные в архиве повреждены или противоречат друг другу. Случай в последний раз замечен {at}.",
+  "window.reader.unread_case.missing": "Последний ответ о случае {named, select, yes {«{title}» ({id})} other {{id}}} здесь не показан, потому что в архиве нет чего-то, на чём он основан. Случай в последний раз замечен {at}.",
+  "window.reader.unread_case.no_room": "Последний ответ о случае {named, select, yes {«{title}» ({id})} other {{id}}} здесь не показан, потому что это чтение достигло предела. Случай в последний раз замечен {at}. Чтобы увидеть ответ, выберите более короткий период около этого времени.",
+  "window.reader.unread_case.waiting": "Последний ответ о случае {named, select, yes {«{title}» ({id})} other {{id}}} здесь ещё не показан, потому что его данные ещё не видны в хранилище. Случай в последний раз замечен {at}. Обновите позже, чтобы увидеть ответ.",
   "window.reader.unsupported": "Для сохранённого исходного набора данных нет поддерживаемого маршрута анализа в этом окне.",
   "window.reader.workload_not_requested": "Показаны опубликованные результаты диагностики; полная реконструкция рабочей нагрузки доступна через отдельный ограниченный запрос."
 }

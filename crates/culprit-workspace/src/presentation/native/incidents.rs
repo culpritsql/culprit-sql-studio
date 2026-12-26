@@ -43,8 +43,8 @@ pub fn incidents(report: &IncidentReadReport) -> String {
         append(&mut output, t!("incident.cli.verification", verification = lines(&incident.verification)));
     }
     for gap in &report.gaps {
-        if let culprit_protocol::IncidentReadGap::DamagedRows { damaged } = gap {
-            append(&mut output, damaged.explanation());
+        if let Some(explanation) = gap.explanation() {
+            append(&mut output, explanation);
         }
     }
     if !report.discovery_complete {

@@ -1140,7 +1140,7 @@ async fn a_history_names_the_incidents_that_did_not_take_their_step() {
 #[tokio::test]
 async fn reopened_incidents_require_the_original_history_links_and_source_metadata() {
     use crate::retained_synthesis::incident_history::{explain_revisions, retained};
-    use culprit_evidence::reader_contract::archive::ArchiveDomain;
+    use culprit_evidence::{analytical::evidence::EvidenceDomain, reader_contract::archive::ArchiveDomain};
 
     let capture = revision_capture().await;
     let original = capture.verified_original().unwrap();
@@ -1151,9 +1151,9 @@ async fn reopened_incidents_require_the_original_history_links_and_source_metada
     description.inputs[0].capture = reference.capture_ref();
     description.analysis_id = description.expected_analysis_id().unwrap();
     assert!(description.is_valid());
+    let copy = NativeRange::public_copy(&original.records()[0].row().record).unwrap().unwrap();
     let bind = |entry: &culprit_protocol::reports::incident_history_report::IncidentHistoryEntry| {
-        NativeRange::bind_revision(original.source(), reference, original.records()[0].row(), entry, &description)
-            .map(drop)
+        NativeRange::bind_revision(original.source(), reference, &copy, entry, &description)
     };
     bind(&entry).unwrap();
 

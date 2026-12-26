@@ -4124,8 +4124,8 @@ PLAIN_DIGESTS = {
     "only a store and its delivery read it": {
         "BatchManifest.sha256", "BodyVersion.digest", "CaptureContext.manifest_sha256", "CommitIndex.manifest_digest",
         "DiagnosticHead.manifest_digest", "OriginalHistoryPointer.manifest_digest", "PartialFile.sha256",
-        "PublicSourceReadStage.content_sha256", "Publication.manifest_digest", "RangeManifest.capture_manifest_sha256",
-        "RowReceipt.payload_digest", "RowReceipt.record_id", "SlowBody.digest", "StagedBatch.sha256",
+        "Publication.manifest_digest", "RangeManifest.capture_manifest_sha256", "RowReceipt.payload_digest",
+        "RowReceipt.record_id", "SlowBody.digest", "StagedBatch.sha256",
     },
     "it covers a text whose values are masked": {
         "DefinitionPayload.sha256", "MssqlExecutionOperators.plan_sha256", "Sql.sha256", "StatementFamily.text_digest",

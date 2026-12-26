@@ -399,6 +399,80 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
     }
 }
 
+impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// The same incident with its questions in another form. It names every field, so that a new one asks whoever adds it
+    /// whether everybody may read it: the public copy of an incident is made here.
+    pub fn with_questions<Questions>(
+        &self,
+        source_reads: Questions,
+    ) -> EpisodeHistory<Source, Signal, Report, Questions> {
+        let Self {
+            id,
+            scope,
+            signal,
+            revision,
+            told,
+            lifecycle,
+            analysis,
+            report,
+            source_reads: _,
+            issue,
+            first_seen_at,
+            last_seen_at,
+            first,
+            peak,
+            latest,
+            recovery,
+            recurrence,
+            whole_hour,
+            answers,
+            earlier_texts,
+            has_every_text,
+            can_be_named_later,
+            goes_on_in,
+            queue,
+            moments,
+            not_followed,
+            unseen_end,
+            earlier,
+            query_history,
+            investigation_event,
+        } = self;
+        EpisodeHistory {
+            id: id.clone(),
+            scope: scope.clone(),
+            signal: signal.clone(),
+            revision: *revision,
+            told: told.clone(),
+            lifecycle: *lifecycle,
+            analysis: *analysis,
+            report: report.clone(),
+            source_reads,
+            issue: issue.clone(),
+            first_seen_at: first_seen_at.clone(),
+            last_seen_at: last_seen_at.clone(),
+            first: first.clone(),
+            peak: peak.clone(),
+            latest: latest.clone(),
+            recovery: recovery.clone(),
+            recurrence: recurrence.clone(),
+            whole_hour: whole_hour.clone(),
+            answers: answers.clone(),
+            earlier_texts: earlier_texts.clone(),
+            has_every_text: *has_every_text,
+            can_be_named_later: *can_be_named_later,
+            goes_on_in: goes_on_in.clone(),
+            queue: queue.as_ref().map(SeenQueue::for_everybody),
+            moments: moments.clone(),
+            not_followed: not_followed.clone(),
+            unseen_end: unseen_end.clone(),
+            earlier: earlier.clone(),
+            query_history: query_history.clone(),
+            investigation_event: investigation_event.clone(),
+        }
+    }
+}
+
 impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
     /// Its own, and that of the incident that it goes on in.
     pub(super) fn has_valid_ids(&self) -> bool {

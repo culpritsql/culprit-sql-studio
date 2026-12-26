@@ -11,13 +11,13 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
-    DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, PublishedResourceWindow, WarehouseIncidentReplies,
     WindowNativeClock, WindowRowPlacement,
     derived_diagnosis::{
         DerivedCase, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, RankedAnswers, RecordedFinding,
         participants::DerivedActor,
     },
-    reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
+    reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryProvenance, IncidentHistoryReport},
 };
 use serde::Serialize;
 
@@ -277,7 +277,6 @@ pub trait ArchiveDomain:
     type Incident: ArchivedIncident;
     type Finding: ArchivedFinding;
     type Change: ArchivedChange;
-    type Revision: Clone + PartialEq + EngineOwners<EngineId> + Send + Sync;
     type Publication: PublishedAnswers<Finding = Self::Finding, Change = Self::Change>;
     type Analysis: Serialize + Send;
     type Limitation: Serialize + Send;
@@ -294,18 +293,22 @@ pub trait ArchiveDomain:
 
     fn pipeline() -> Self::Pipeline;
     fn published(row: &Self::Row) -> Option<ArchivedRow<'_, Self>>;
-    fn bind_revision<'a>(
+    /// Whether a saved incident explains exactly this revision. `source` is the capture of the revision, and `copy` what
+    /// the archive shows of it.
+    fn bind_revision(
         source: &Self::Source,
         original: &DiagnosticEvidenceRef,
-        row: &'a ExportedRecord<Self::Row>,
+        copy: &Self::PublicCopy,
         entry: &IncidentHistoryEntry,
         description: &DerivedDiagnosisDescription,
-    ) -> Result<&'a Self::Revision>;
+    ) -> Result<()>;
     /// Those that this build ships.
     fn current_rules() -> AnalysisRules;
-    fn ancestry(revision: &Self::Revision) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
+    fn ancestry(copy: &Self::PublicCopy) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
+    /// In the words that the collector saved with each revision.
     fn history<'a>(
-        revisions: impl Iterator<Item = (&'a Self::Revision, &'a DiagnosticEvidenceRef)>,
+        entries: impl ExactSizeIterator<Item = &'a IncidentHistoryEntry>,
+        provenance: IncidentHistoryProvenance,
         complete: bool,
     ) -> Result<IncidentHistoryReport>;
 

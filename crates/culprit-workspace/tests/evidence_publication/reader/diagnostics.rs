@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use culprit_core::telemetry::{
+    EngineSignal, MssqlDiagnosticSignal,
+    publication::{self, PublishedQuestion},
+};
 use culprit_evidence::delivery::evidence::RowReceipt;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, valid_digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -124,7 +127,10 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
         let stages = input.get("Details").unwrap()["episode"]["source_reads"].as_array().unwrap();
         let [public] = stages.as_slice() else { panic!("one enrolled temporary-space question") };
         let keys = public.as_object().unwrap().keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(keys, ["question", "focus_key", "state", "result", "content_sha256"].into_iter().collect());
+        let shown =
+            ["question", "focus_key", "state", "result", "asked_from", "answered_from", "content_sha256", "withheld"];
+        assert_eq!(keys, shown.into_iter().collect());
+        assert_eq!(public["withheld"], json!(["target", "proof", "answer"]));
         assert_eq!(public["state"], "answered");
         assert_eq!(public["question"], serde_json::json!({"mssql": "temporary-space-contributors"}));
         assert!(valid_digest(public["content_sha256"].as_str().unwrap()));
@@ -139,6 +145,7 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
             decode::record(&range, batch.stream, &values, &batch.rows[0]).unwrap(),
             decode::Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired)
         ));
+        let copy = |values: &Map<String, Value>| publication::archived_revision(&source, batch.stream, values);
         assert_eq!(serde_json::to_vec(&original).unwrap(), original_bytes);
         let restored: ExportedRecord = serde_json::from_slice(&original_bytes).unwrap();
         assert_eq!(restored, original);
@@ -149,6 +156,7 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
         else {
             panic!()
         };
+        assert_eq!(copy(&values).unwrap(), ArchivedCopy::Whole(publication::published(revision).unwrap()));
         let SourceReadStageState::Answered { answer } = &revision
             .episode
             .source_reads
@@ -173,6 +181,22 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
                 decode::record(&range, batch.stream, &changed, &batch.rows[0]).unwrap(),
                 decode::Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired)
             ));
+        }
+        let unknown = json!("something that this release doesn't know");
+        let changes: [(&str, &dyn Fn(&mut Value)); 4] = [
+            ("an answer without its capture", &|details| details["episode"]["source_reads"][0]["result"] = Value::Null),
+            ("a row that isn't there", &|details| {
+                details["episode"]["source_reads"][0]["asked_from"] = json!([u32::MAX]);
+            }),
+            ("a part that nobody named", &|details| {
+                details["episode"]["source_reads"][0]["answer"] = unknown.clone();
+            }),
+            ("another revision", &|details| details["id"] = json!(digest(b"another revision"))),
+        ];
+        for (what, change) in changes {
+            let mut changed = values.clone();
+            change(changed.get_mut("Details").unwrap());
+            assert!(copy(&changed).is_err(), "{what}");
         }
     }
 }
@@ -226,14 +250,14 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
         )
         .unwrap();
         episode.source_reads = SourceReadStages::from_stages(vec![stage.clone()]).unwrap();
-        let public = culprit_core::telemetry::publication::source_stage(&episode, &stage).unwrap();
-        assert_eq!(public.as_object().unwrap().len(), 5);
-        assert_eq!(public["focus_key"], focus.key().unwrap());
-        assert_eq!(public["content_sha256"], digest(&raw));
-        assert!(
-            serde_json::from_value::<SourceReadStage>(public).is_err(),
-            "public consistency metadata is not source authority"
-        );
+        let inputs = std::slice::from_ref(focus.basis.as_ref());
+        let public = publication::question(&episode, &stage, inputs).unwrap();
+        assert!(publication::question(&episode, &stage, &[]).is_err(), "it starts from a row that nobody named");
+        assert_eq!((&public.focus_key, public.question), (&focus.key().unwrap(), focus.question));
+        assert_eq!(public.content_sha256, digest(&raw));
+        let row = serde_json::to_value(&public).unwrap();
+        assert_eq!(serde_json::from_value::<PublishedQuestion>(row.clone()).unwrap(), public);
+        assert!(serde_json::from_value::<SourceReadStage>(row).is_err(), "a public copy is not source authority");
         assert_eq!(serde_json::to_vec(&stage).unwrap(), raw);
     }
 }

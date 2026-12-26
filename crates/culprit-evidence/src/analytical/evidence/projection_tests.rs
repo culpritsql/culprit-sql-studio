@@ -1,6 +1,7 @@
 //! A portable archive point exercises replay without a native provider, store or credential.
 use super::{
     CollectedEvidenceMetrics, EvidenceCapture, EvidenceFamily, EvidenceGap, EvidenceGapReason, VerifiedEvidenceRecord,
+    copies::ArchivedCopies,
 };
 use crate::analytical::{
     catalog::PhysicalCatalog,
@@ -36,6 +37,7 @@ fn captured_point() -> EvidenceCapture<FixtureDomain> {
         collected_until: manifest.collected_until,
         families: vec![EvidenceFamily::ResourceSamples],
         records: vec![record],
+        copies: ArchivedCopies::default(),
         gaps: vec![],
         metrics: CollectedEvidenceMetrics {
             selected_rows: 1,

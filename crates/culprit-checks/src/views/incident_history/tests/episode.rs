@@ -2,16 +2,17 @@
 use crate::views::incident_history::{Guidance, NativeLinks, ReportedEpisode};
 use culprit_check_kit::test_support::profile::ID;
 use culprit_model::{
-    ActivityKey, DatabaseIdentity, EngineId, MeasurementScope, NativeActivityIdentity, Result, UtcInstant,
-    i18n::Message, message, plan::digest, workload::family::StatementId,
+    ActivityKey, ComponentVersion, DatabaseIdentity, EngineId, MeasurementScope, NativeActivityIdentity, Result,
+    UtcInstant, i18n::Message, message, plan::digest, workload::family::StatementId,
 };
 use culprit_protocol::{
-    ActivityPopulation, CheckpointEpisode, CollectionTarget, DatasetFields, DiagnosticEvidenceRef,
+    ActivityPopulation, CheckpointEpisode, CollectionBudget, CollectionTarget, DatasetFields, DiagnosticEvidenceRef,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     diagnostic_revision::{
         AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory,
-        FocusIntent, HistoryOf, OldMoment, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode,
-        RevisionEvidence, RevisionReport, RevisionSignal,
+        FocusIntent, HistoryOf, InputPositions, OldMoment, OriginalSpan, PublishedAdmission, PublishedExecution,
+        PublishedInvestigation, PublishedLineage, PublishedRevision, RecoveryBasis, ReportOrigin, RevisionEpisode,
+        RevisionEvidence, RevisionReport, RevisionSignal, WithheldPart,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
@@ -285,6 +286,44 @@ impl ReportedEpisode for Episode {
     }
     fn missing_right(question: &Question) -> Option<Message> {
         (question.recipe != "needs-nothing").then(missing_right)
+    }
+}
+
+/// What the archive shows everybody of a revision.
+pub(super) type Published = PublishedRevision<Never, Waits, Report, (), ()>;
+
+pub(super) fn published(revision: &Revision) -> Published {
+    let history = &revision.episode.0;
+    let investigation = revision.investigation.as_deref().map(|event| PublishedInvestigation {
+        key: event.key().unwrap(),
+        lineage: PublishedLineage {
+            intent_key: digest(b"question"),
+            episode_id: history.id.clone(),
+            episode_revision: history.revision,
+            recipe_id: event.intent.recipe.clone(),
+            recipe_version: 3,
+            budget: CollectionBudget::default(),
+            component: ComponentVersion { component: "collector".into(), version: None, revision: None },
+            admission: PublishedAdmission::Measured {
+                qualification_key: digest(b"trial"),
+                cost_evidence: Box::new(waiting_in("trial")),
+            },
+            execution: PublishedExecution::Database,
+        },
+        attempt: event.attempt.clone(),
+        source_work: event.source_work,
+        outcome: event.outcome.clone(),
+        asked_from: InputPositions::default(),
+        withheld: vec![WithheldPart::Focus, WithheldPart::Scope, WithheldPart::Trial],
+    });
+    PublishedRevision {
+        id: revision.id.clone(),
+        controller_version: revision.controller_version,
+        episode: history.with_questions(Vec::new()),
+        previous_revision: revision.previous_revision,
+        inputs: revision.inputs.clone(),
+        analyzed_at: revision.analyzed_at.clone(),
+        investigation: investigation.map(Box::new),
     }
 }
 

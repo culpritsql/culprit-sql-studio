@@ -1,6 +1,6 @@
 //! What a recorded history says, and which saved entry belongs to which recorded revision.
 use super::*;
-use IncidentHistoryProvenance::{AuthenticatedCapture, ImportedArtifact};
+use IncidentHistoryProvenance::{AuthenticatedCapture, ImportedArtifact, PublishedRow};
 use culprit_model::{
     ComponentVersion, ErrorCode, LimitedResource, MeasurementScope,
     analysis_provenance::AnalysisOrigin,
@@ -12,9 +12,9 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticRecoveryProof, TelemetryStream,
     collector_fleet::DiagnosticAttemptReceipt,
-    diagnostic_revision::{DiagnosticInvestigationEvent, NotFollowed, ReadLacks, UnseenEnd},
+    diagnostic_revision::{DiagnosticInvestigationEvent, Moment, Moments, NotFollowed, ReadLacks, UnseenEnd},
 };
-use episode::{Question, Report, Waits, after, at, opened, opened_as, reference, waiting_in};
+use episode::{Published, Question, Report, Waits, after, at, opened, opened_as, published, reference, waiting_in};
 
 mod episode;
 
@@ -79,20 +79,30 @@ fn captured() -> DiagnosticInvestigationOutcome {
     DiagnosticInvestigationOutcome::Captured { capture: waiting_in("answer").capture_ref(), found: None }
 }
 
-/// Every recorded field has to agree. One that differs belongs to another revision.
+/// What the collector saved with its analysis of this revision. It never has the one before at hand.
+fn saved(revision: &episode::Revision) -> IncidentHistoryEntry {
+    let original = receipt(&revision.id);
+    let item = HistoryRevision { revision, original: Some(&original) };
+    explain(&[item], AuthenticatedCapture, true).unwrap().entries.remove(0)
+}
+
+fn matches(copy: &Published, original: &DiagnosticEvidenceRef, entry: &IncidentHistoryEntry) -> bool {
+    let nothing = NativeLinks { baselines: Vec::new(), replication: None, reused: Vec::new(), followups: Vec::new() };
+    matches_recorded_entry(copy, original, nothing, entry, &description()).unwrap()
+}
+
+/// Every recorded field has to agree with the revision's public copy. One that differs belongs to another revision.
 #[test]
 fn a_saved_entry_belongs_to_one_revision() {
     let revision = investigated(captured());
     let original = receipt(&revision.id);
-    let item = HistoryRevision { revision: &revision, original: Some(&original) };
-    let entry = || {
-        let report = explain(std::slice::from_ref(&item), AuthenticatedCapture, true).unwrap();
-        report.entries.into_iter().next().unwrap()
-    };
-    let matches = |entry: &IncidentHistoryEntry| item.matches_recorded_entry(entry, &description()).unwrap();
-    assert!(matches(&entry()));
+    let entry = || saved(&revision);
+    let copy = published(&revision);
+    assert!(matches(&copy, &original, &entry()));
     let other = digest(b"other");
-    let changes: [(&str, Change); 22] = [
+    let once = Moment::at(&at(0));
+    let over_at_once = Moments { times: 1, first: once.clone(), last: once, has_gap: false, before: None };
+    let changes: [(&str, Change); 23] = [
         ("original", &|entry| entry.original = None),
         ("controller", &|entry| entry.controller_version += 1),
         ("revision ID", &|entry| entry.revision_id.clone_from(&other)),
@@ -107,6 +117,7 @@ fn a_saved_entry_belongs_to_one_revision() {
         ("lifecycle", &|entry| entry.lifecycle = DiagnosticLifecycle::Resolved),
         ("analysis", &|entry| entry.analysis = DiagnosticAnalysisStatus::Analyzed),
         ("issue", &|entry| entry.issue = Some(DiagnosticAnalysisIssue::Capacity)),
+        ("moments", &|entry| entry.moments = Some(over_at_once.clone())),
         ("first seen", &|entry| entry.first_seen_at = at(9)),
         ("last seen", &|entry| entry.last_seen_at = at(9)),
         ("recorded", &|entry| entry.recorded_at = at(9)),
@@ -119,11 +130,69 @@ fn a_saved_entry_belongs_to_one_revision() {
     for (field, change) in changes {
         let mut changed = entry();
         change(&mut changed);
-        assert!(!matches(&changed), "{field}");
+        assert!(!matches(&copy, &original, &changed), "{field}");
     }
-    let entry = entry();
-    let unsigned = HistoryRevision { revision: &revision, original: None };
-    assert!(!unsigned.matches_recorded_entry(&entry, &description()).unwrap());
+}
+
+/// The same from the other side: a public copy that says anything else doesn't get this analysis.
+#[test]
+fn a_public_copy_that_differs_has_no_analysis_of_its_original() {
+    let revision = investigated(captured());
+    let (original, entry) = (receipt(&revision.id), saved(&revision));
+    let changes: [(&str, &dyn Fn(&mut Published)); 14] = [
+        ("controller", &|copy| copy.controller_version += 1),
+        ("revision ID", &|copy| copy.id = digest(b"other")),
+        ("revision", &|copy| copy.episode.revision = copy.episode.revision.checked_next().unwrap()),
+        ("previous step", &|copy| copy.previous_revision = None),
+        ("previous revision", &|copy| copy.episode.told.previous = copy.episode.revision.checked_next()),
+        ("lifecycle", &|copy| copy.episode.lifecycle = DiagnosticLifecycle::Resolved),
+        ("analysis", &|copy| copy.episode.analysis = DiagnosticAnalysisStatus::Analyzed),
+        ("issue", &|copy| copy.episode.issue = Some(DiagnosticAnalysisIssue::Capacity)),
+        ("first seen", &|copy| copy.episode.first_seen_at = at(9)),
+        ("last seen", &|copy| copy.episode.last_seen_at = at(9)),
+        ("analysis time", &|copy| copy.analyzed_at = at(9)),
+        ("evidence", &|copy| copy.episode.latest = copy.episode.first.clone()),
+        ("recipe", &|copy| copy.investigation.as_mut().unwrap().lineage.recipe_id = "another".into()),
+        ("recipe version", &|copy| copy.investigation.as_mut().unwrap().lineage.recipe_version += 1),
+    ];
+    for (field, change) in changes {
+        let mut copy = published(&revision);
+        change(&mut copy);
+        assert!(!matches(&copy, &original, &entry), "{field}");
+    }
+    assert!(!matches(&published(&revision), &receipt(&digest(b"other")), &entry), "a receipt of another revision");
+}
+
+/// The saved sentences stay as they are. Only whether the revision before is here too depends on what was read now.
+#[test]
+fn a_history_from_the_archive_keeps_the_saved_words_and_knows_which_revisions_are_here() {
+    let first = opened();
+    let next = after(&first, |history| history.lifecycle = DiagnosticLifecycle::Uncertain);
+    let entries = [saved(&next), saved(&first)];
+    let missing = ReportText::from(without_predecessor());
+    let misses = |entry: &IncidentHistoryEntry| entry.reasons.contains(&missing);
+    assert!(misses(&entries[0]) && !misses(&entries[1]));
+
+    let whole = recorded(entries.iter(), PublishedRow, true).unwrap();
+    assert_eq!(whole.entries.iter().map(|entry| entry.revision.get()).collect::<Vec<_>>(), [1, 2]);
+    assert!(whole.entries.iter().all(|entry| entry.predecessor_selected && !misses(entry)));
+    assert_eq!((&whole.entries[1].title, &whole.entries[1].phase), (&entries[0].title, &entries[0].phase));
+    assert_eq!(whole.source_state, Some(SourceState::Collected));
+
+    let part = recorded(entries[..1].iter(), PublishedRow, false).unwrap();
+    assert_eq!(part.entries, entries[..1]);
+    assert_eq!(part.source_state, Some(SourceState::Partial));
+}
+
+/// Nobody may read "authenticated" about an original that nobody opened.
+#[test]
+fn a_history_says_what_proves_it() {
+    let entries = [saved(&opened())];
+    let proof = |provenance| recorded(entries.iter(), provenance, true).unwrap().limitations.remove(0);
+    let public = proof(PublishedRow);
+    assert_eq!(public, t!("view.incident_history.limit.published"));
+    assert!(!public.contains("authenticated"), "{public}");
+    assert_eq!(proof(AuthenticatedCapture), t!("view.incident_history.limit.authenticated"));
 }
 
 /// The receipt has to name this very revision in the collector's own source.

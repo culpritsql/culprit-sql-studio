@@ -69,6 +69,7 @@ This version is about one question: something is wrong with a database, so who i
 ### Archive
 
 - **The worst first.** `culprit window` begins with the worst case of the time you ask for and says how many it leaves out. If it reaches a limit, you get what was read until then. How long it takes no longer depends on the size of the archive.
+- **Every incident of the time you ask for.** To show an incident that Culprit had asked the server about, `culprit window` needed the private original of its record, and one answer opens at most eight originals. The other incidents were only counted. Now the archive's own rows are enough. An incident that still can't be read is named with its ID and the reason, and an answer says when nobody opened the originals behind it.
 - **What is gone.** A check that found more cases than it lists no longer counts as proof that a case it doesn't list is gone. In the answers of `window`, also for agents, `conclusive_checks` leaves such a check out.
 - **Findings after an update.** The lists keep what the earlier version found until the new one has looked at the same read again. If it finds nothing there, the finding is gone. If it lacks something that the check needs, the earlier answer stays. Until now, the lists of the warehouse left out every finding of the earlier version at once.
 - **Not there yet isn't good news.** If you ask for an hour that just ended, its query history can still be on its way. `culprit window` now says up to when it has arrived and when the next part usually comes, and it says when that part is late.

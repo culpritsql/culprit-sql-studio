@@ -106,7 +106,9 @@ share one deadline and one read allowance, and no page or phase starts a new one
 
 This selects a ten-minute window and resolves published incident revisions and their exact original evidence across
 captures. It does not resolve source credentials or open a database provider. Read gaps and selection limits remain
-explicit; incomplete discovery returns exit code 2. The lower-level per-capture commands below remain available for
+explicit; incomplete discovery returns exit code 2. An incident is shown from its row in the archive. The read also opens
+the private originals that it has room for, at most eight, and says when an original can't be read or says something
+else than its public copy. The lower-level per-capture commands below remain available for
 inspecting individual evidence families.
 
 `culprit window` answers for a longer time. Its first page begins with the worst case, and a line says how many cases of

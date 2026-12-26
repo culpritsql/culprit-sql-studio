@@ -57,6 +57,12 @@ impl<D: ArchiveDomain> OriginalRows<D> {
             Self::Selected(selected) => selected.selected(reference),
         }
     }
+    fn copy(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&D::PublicCopy>> {
+        match self {
+            Self::Capture(capture) => capture.public_copy(reference),
+            Self::Selected(selected) => selected.public_copy(reference),
+        }
+    }
     fn source(&self) -> &D::Source {
         match self {
             Self::Capture(capture) => capture.source(),
@@ -79,21 +85,43 @@ impl<D: ArchiveDomain> RecordLookup<D> {
     pub(super) fn new() -> Self {
         Self { rows: BTreeMap::new(), unavailable: BTreeMap::new() }
     }
-    pub(super) fn selected(
+    /// The row with everything that its original has.
+    pub(super) fn original(
         &self,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Option<&VerifiedEvidenceRecord<D::Row>>> {
         self.rows.get(&key(reference)?).map(|rows| rows.selected(reference)).transpose().map(Option::flatten)
     }
+    /// What the archive shows everybody of a row whose original is private.
+    pub(super) fn copy(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&D::PublicCopy>> {
+        self.rows.get(&key(reference)?).map(|rows| rows.copy(reference)).transpose().map(Option::flatten)
+    }
+    /// What this read can say of a row.
+    pub(super) fn availability(&self, reference: &DiagnosticEvidenceRef) -> Result<IncidentEvidenceAvailability> {
+        if !self.was_asked_for(reference)? {
+            return Ok(IncidentEvidenceAvailability::LimitReached);
+        }
+        if self.original(reference)?.is_some() {
+            return Ok(IncidentEvidenceAvailability::Authenticated);
+        }
+        let gaps = self.gaps(reference)?;
+        if gaps.is_empty() {
+            return Err(invalid());
+        }
+        Ok(match gaps.iter().all(|gap| gap.reason.is_only_private()) {
+            true => IncidentEvidenceAvailability::Published,
+            false => IncidentEvidenceAvailability::Unavailable { gaps },
+        })
+    }
     pub(super) fn source(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&D::Source>> {
         Ok(self.rows.get(&key(reference)?).map(OriginalRows::source))
     }
     /// False if this action had no room to look the row up. Nobody knows then whether it is there.
-    pub(super) fn was_asked_for(&self, reference: &DiagnosticEvidenceRef) -> Result<bool> {
+    fn was_asked_for(&self, reference: &DiagnosticEvidenceRef) -> Result<bool> {
         let key = key(reference)?;
         Ok(self.rows.contains_key(&key) || self.unavailable.contains_key(&key.0))
     }
-    pub(super) fn gaps(&self, reference: &DiagnosticEvidenceRef) -> Result<Vec<EvidenceGap>> {
+    fn gaps(&self, reference: &DiagnosticEvidenceRef) -> Result<Vec<EvidenceGap>> {
         let key = key(reference)?;
         Ok(match self.rows.get(&key) {
             Some(rows) => ancestry::row_gaps(rows.gaps(), reference),
@@ -162,7 +190,7 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
                 }
                 continue;
             }
-            let selected = match self.session.read_records(&missing).await {
+            let selected = match self.session.read_records(&missing, self.originals).await {
                 Ok(selected) => Arc::new(selected),
                 Err(error) if self.stops_at(&error) => continue,
                 Err(error) => return Err(error),

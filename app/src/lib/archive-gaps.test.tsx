@@ -37,6 +37,14 @@ test("damaged rows are counted, and nothing else is called missing because of th
   expect(shown([gap("damaged")])).toEqual({ waiting: false, partial: true });
 });
 
+test("a private original that contradicts its public copy is named, and nothing is called missing because of it", () => {
+  const reference = warehouseIncidentCase().report.incidents[0]!.revision_reference;
+  const differs = { kind: "original-differs", episode_id: "lock-7", revision: "3", reference } as const;
+  const html = renderToStaticMarkup(<ArchiveGaps gaps={[differs]} partial={partial} />);
+  expect(html).toContain("The private original of revision 3 of incident lock-7 says something else than its public copy");
+  expect(html).not.toContain(partial);
+});
+
 test("an incident reads the reason inside the capture that could not be shown", () => {
   const value = warehouseIncidentCase();
   const candidate = { kind: "candidate-unavailable", range_id: "range", batch_id: "batch", row_ordinal: 1 } as const;

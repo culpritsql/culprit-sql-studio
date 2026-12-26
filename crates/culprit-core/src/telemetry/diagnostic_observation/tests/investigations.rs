@@ -555,8 +555,8 @@ fn public_provenance_never_reuses_an_intent_key_after_the_saved_admission_change
     let intent = scenario().intent();
     let mut saved = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     let public = crate::telemetry::publication::lineage(&saved).unwrap();
-    assert_eq!(public["intent_key"], intent.key().unwrap());
-    assert!(public.get("focus").is_none());
+    assert_eq!(public.intent_key, intent.key().unwrap());
+    assert!(serde_json::to_value(&public).unwrap().get("focus").is_none());
     saved.intent.qualification.measured_mut().unwrap().evidence.row_ordinal += 1;
     assert!(!saved.matches_intent(&intent.focus, &intent));
     assert!(crate::telemetry::publication::lineage(&saved).is_err());

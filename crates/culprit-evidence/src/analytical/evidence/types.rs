@@ -1,4 +1,4 @@
-use super::{EvidenceDefinitionLink, EvidenceDomain};
+use super::{EvidenceDefinitionLink, EvidenceDomain, copies::ArchivedCopies};
 use crate::delivery::range::RangeDomain;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -254,6 +254,8 @@ pub struct EvidenceCapture<D: EvidenceDomain> {
     pub(super) collected_until: String,
     pub(super) families: Vec<EvidenceFamily>,
     pub(super) records: Vec<VerifiedEvidenceRecord<D::Row>>,
+    #[serde(skip_serializing)]
+    pub(super) copies: ArchivedCopies<D::PublicCopy>,
     pub(super) gaps: Vec<EvidenceGap>,
     pub(super) metrics: CollectedEvidenceMetrics,
 }
@@ -299,6 +301,10 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
     pub fn records(&self) -> &[VerifiedEvidenceRecord<D::Row>] {
         &self.records
     }
+    /// What everybody may read of this row, if its original is private.
+    pub fn public_copy(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&D::PublicCopy>> {
+        self.copies.of(reference)
+    }
     pub fn gaps(&self) -> &[EvidenceGap] {
         &self.gaps
     }
@@ -320,6 +326,7 @@ pub struct SelectedEvidenceRecords<D: EvidenceDomain> {
     pub(super) requested: std::collections::BTreeMap<(String, u32), DiagnosticEvidenceRef>,
     pub(super) definition_links: Vec<EvidenceDefinitionLink<D>>,
     pub(super) records: Vec<VerifiedEvidenceRecord<D::Row>>,
+    pub(super) copies: ArchivedCopies<D::PublicCopy>,
     pub(super) gaps: Vec<EvidenceGap>,
     pub(super) metrics: CollectedEvidenceMetrics,
 }
@@ -347,6 +354,13 @@ impl<D: EvidenceDomain> SelectedEvidenceRecords<D> {
     /// Completeness of the explicitly requested positions only, never the original family or native population.
     pub fn is_selection_complete(&self) -> bool {
         self.gaps.is_empty()
+    }
+    /// What everybody may read of this row, if its original is private.
+    pub fn public_copy(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&D::PublicCopy>> {
+        if !self.contains_reference(reference)? {
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
+        }
+        self.copies.of(reference)
     }
     pub fn contains_reference(&self, reference: &DiagnosticEvidenceRef) -> Result<bool> {
         Ok(self.original(reference)?.is_some())

@@ -1,10 +1,11 @@
 //! Bounded investigation of a specifically selected committed capture. Native manifests and immutable projection
 //! indexes establish trust; a warehouse row never becomes an arbitrary Snapshot or a claim of current state.
+mod copies;
 mod damaged;
 pub use damaged::{DamagedRowSet, intact};
 mod decode;
 mod domain;
-pub use domain::{DefinitionRequest, EvidenceDomain};
+pub use domain::{ArchivedCopy, DefinitionRequest, EvidenceDomain};
 mod definition_links;
 pub use definition_links::EvidenceDefinitionLink;
 mod fleet;
@@ -22,6 +23,7 @@ mod window_arrival;
 mod window_parts;
 
 pub use fleet::{FleetDiscoveryPage, FleetResourceQuery};
+pub use hydration::Originals;
 pub use incidents::{
     IncidentCandidateCursor, IncidentCandidateHint, IncidentCandidatePosition, IncidentCandidateSelection,
     IncidentDiscoveryPage, IncidentDiscoveryRequest, MAX_INCIDENT_CANDIDATE_PAGE_ROWS,

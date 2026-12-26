@@ -140,7 +140,7 @@ impl Fixture {
         references: &[DiagnosticEvidenceRef],
         budget: EvidenceReadBudget,
     ) -> Result<SelectedEvidenceRecords> {
-        self.reader.read_records(&self.range, references, budget, Some(&self.recovery)).await
+        self.reader.read_records(&self.range, references, Originals::Every, budget, Some(&self.recovery)).await
     }
 }
 fn many_queries(count: u32) -> (CollectionDescription, Vec<TelemetryRecord>) {

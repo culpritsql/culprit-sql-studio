@@ -1,6 +1,6 @@
-use crate::telemetry::{NativeRange, ReadWorkSummary, TelemetryRecord};
+use crate::telemetry::{NativeRange, ReadWorkSummary, TelemetryRecord, publication::PublishedRevision};
 use culprit_evidence::analytical::{
-    evidence::{DefinitionRequest, EvidenceDomain},
+    evidence::{ArchivedCopy, DefinitionRequest, EvidenceDomain},
     publication::{CaptureContext, PublicationContent, PublicationRow},
     schema::ProjectedRow,
 };
@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 impl EvidenceDomain for NativeRange {
     type Row = TelemetryRecord;
     type DefinitionBinding = StatementReferences;
+    type PublicCopy = PublishedRevision;
     type MetricsSummary = ReadWorkSummary;
 
     fn definition_requests(
@@ -79,6 +80,20 @@ impl EvidenceDomain for NativeRange {
         fields: &Map<String, Value>,
     ) -> Result<DecodedProjection<Self::Row>> {
         crate::telemetry::publication::decode_record(source, stream, fields)
+    }
+
+    fn archived_copy(
+        source: &Self::Source,
+        stream: TelemetryStream,
+        fields: &Map<String, Value>,
+    ) -> Result<ArchivedCopy<PublishedRevision>> {
+        crate::telemetry::publication::archived_revision(source, stream, fields)
+    }
+
+    fn public_copy(row: &TelemetryRecord) -> Result<Option<PublishedRevision>> {
+        let TelemetryRecord::Operational(row) = row else { return Ok(None) };
+        let crate::ObservationBody::DiagnosticRevision(revision) = &row.body else { return Ok(None) };
+        crate::telemetry::publication::published(revision).map(Some)
     }
 }
 

@@ -17,8 +17,32 @@ pub enum EvidenceGapReason {
     MissingRows,
     DetailInRecovery,
     NativeRepresentationRequired,
+    /// The archive has the row, but what everybody may see of it was too large for it. Only the original has it.
+    TooLargeForArchive,
     /// What the archive holds isn't what was published, so nothing of it is shown.
     Damaged,
+    /// The archive shows the row, but its private original can't be read any more.
+    OriginalDamaged,
+    /// The archive shows the row, but the recovery store didn't hand out its private original.
+    OriginalUnavailable,
+}
+
+impl EvidenceGapReason {
+    /// The archive has the row, and its digest fits. What the archive leaves out is only in the private original.
+    pub fn is_only_private(self) -> bool {
+        match self {
+            Self::DetailInRecovery | Self::NativeRepresentationRequired => true,
+            Self::OriginalNotCommitted
+            | Self::NotPublished
+            | Self::FamilyNotCaptured
+            | Self::ProjectionProofUnavailable
+            | Self::MissingRows
+            | Self::TooLargeForArchive
+            | Self::Damaged
+            | Self::OriginalDamaged
+            | Self::OriginalUnavailable => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
@@ -33,6 +57,11 @@ impl EvidenceGap {
     /// Whether everything that is missing only waits for its publication, so a later read shows it.
     pub fn not_visible_yet(gaps: &[Self]) -> bool {
         !gaps.is_empty() && gaps.iter().all(|gap| gap.reason == EvidenceGapReason::NotPublished)
+    }
+
+    /// Whether nothing is missing but what everybody may not see.
+    pub fn is_only_private(gaps: &[Self]) -> bool {
+        !gaps.is_empty() && gaps.iter().all(|gap| gap.reason.is_only_private())
     }
 }
 

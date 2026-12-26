@@ -134,8 +134,8 @@ async fn a_workload_plan_link_reopens_just_its_verified_adx_definition_without_b
     let reference = &section.plan_references[query.plan_id.as_ref().unwrap()];
     let rows = fixture.rows_for(EvidenceFamily::PlanDefinitions);
     fixture.replies(vec![vec![rows[reference.row_ordinal as usize].clone()]]);
-    let selected =
-        fixture.reader().read_records(&fixture.range, std::slice::from_ref(reference), budget(), None).await.unwrap();
+    let (reader, references) = (fixture.reader(), std::slice::from_ref(reference));
+    let selected = reader.read_records(&fixture.range, references, Originals::Every, budget(), None).await.unwrap();
     assert!(selected.is_selection_complete());
     assert_eq!(selected.metrics().returned_rows, 1);
     let actual = selected.selected(reference).unwrap().unwrap().row();

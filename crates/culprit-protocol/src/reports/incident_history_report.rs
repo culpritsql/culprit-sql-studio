@@ -19,6 +19,9 @@ pub mod selection;
 pub enum IncidentHistoryProvenance {
     /// The original capture reader authenticated the selected revision bodies, not every referenced payload.
     AuthenticatedCapture,
+    /// The archive's own digest proved the public copies of the revisions. Nobody opened every private original, so nothing
+    /// is said about those.
+    PublishedRow,
     /// Canonical JSONL was structurally checked. No manifest, archive or source authority was authenticated.
     ImportedArtifact,
 }

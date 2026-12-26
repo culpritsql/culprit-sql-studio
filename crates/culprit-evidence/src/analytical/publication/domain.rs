@@ -21,6 +21,9 @@ pub struct PublicationRow<'a, S, R> {
     pub(crate) row: &'a R,
 }
 impl<'a, S, R> PublicationRow<'a, S, R> {
+    pub fn new(source: &'a S, row: &'a R) -> Self {
+        Self { source, row }
+    }
     pub fn source(&self) -> &'a S {
         self.source
     }

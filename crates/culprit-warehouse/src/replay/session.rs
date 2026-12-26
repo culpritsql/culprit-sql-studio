@@ -8,6 +8,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryPage;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
+use culprit_evidence::analytical::evidence::Originals;
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata, SelectedEvidenceRecords};
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_evidence::delivery::{object_store::TypedRecoveryReader, recovery::CommittedRange};
@@ -179,9 +180,13 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         families: &[EvidenceFamily],
         expected: Option<&DiagnosticCaptureRef>,
     ) -> Result<EvidenceCapture<D>> {
+        let may_open_originals = self.allowance.recovery_payloads.is_some();
         self.read_with(
             range_id,
             |budget| {
+                if may_open_originals && budget.recovery_payloads.is_none() {
+                    return Err(capacity());
+                }
                 if expected.is_some_and(|reference| !reference.is_valid()) {
                     return Err(DeliveryProblem::InvalidContract.error());
                 }
@@ -201,13 +206,19 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
 
     /// Exact row receipts share this same action allowance. The result is only the requested positions;
     /// no complete native capture/population or current source authority is manufactured.
-    pub async fn read_records(&mut self, references: &[DiagnosticEvidenceRef]) -> Result<SelectedEvidenceRecords<D>> {
+    pub async fn read_records(
+        &mut self,
+        references: &[DiagnosticEvidenceRef],
+        originals: Originals,
+    ) -> Result<SelectedEvidenceRecords<D>> {
         let first = references.first().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         let range_id = range_id_for(&self.service.contract, &first.capture)?;
+        let needs_originals = originals == Originals::Every && self.allowance.recovery_payloads.is_some();
         self.read_with(
             &range_id,
             |budget| {
-                if references.len() > budget.max_rows as usize {
+                if references.len() > budget.max_rows as usize || needs_originals && budget.recovery_payloads.is_none()
+                {
                     return Err(capacity());
                 }
                 if references.iter().any(|reference| {
@@ -221,7 +232,8 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                 Ok(())
             },
             |service, range, recovery, budget| async move {
-                let selected = service.reader.read_records(&range, references, budget, Some(&recovery)).await?;
+                let selected =
+                    service.reader.read_records(&range, references, originals, budget, Some(&recovery)).await?;
                 let metrics = selected.metrics().clone();
                 Ok((selected, metrics))
             },
@@ -247,7 +259,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     }
 
     /// The capture of a range that the warehouse named. `choose` says from its original description which rows are worth a
-    /// read. Without any, the warehouse isn't asked.
+    /// read. Without any, the warehouse isn't asked. A row too large for the archive stays a gap if its original has no room.
     pub(super) async fn read_named(
         &mut self,
         range_id: &str,
@@ -270,7 +282,9 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                     return Ok((NamedCapture::NotWanted, original.usage()?));
                 }
                 let read = |service: &'a EvidenceService<D>, range, recovery, budget| async move {
-                    let capture = service.reader.read_capture(&range, &families, budget, Some(&recovery)).await?;
+                    let (reader, originals) = (&service.reader, Originals::WithinRoom);
+                    let capture =
+                        reader.read_capture_with(&range, &families, originals, budget, Some(&recovery)).await?;
                     let metrics = capture.metrics().clone();
                     Ok((NamedCapture::Read(Box::new(capture)), metrics))
                 };
@@ -438,7 +452,9 @@ impl SessionUsage {
     }
 }
 
+/// An allowance for originals that is used up is none any more. Whatever needs no original goes on.
 fn prepare_budget(mut budget: EvidenceReadBudget, metadata_bytes: u64) -> Result<EvidenceReadBudget> {
+    budget.recovery_payloads = budget.recovery_payloads.filter(|left| left.max_objects > 0 && left.max_bytes > 0);
     budget.page_rows = budget.page_rows.min(budget.max_rows);
     budget.page_bytes = u64::from(budget.page_bytes).min(budget.max_bytes) as u32;
     budget.max_proof_bytes = budget.max_proof_bytes.checked_sub(metadata_bytes).ok_or_else(capacity)?;
@@ -465,6 +481,7 @@ fn add_metrics(total: &mut CollectedEvidenceMetrics, used: &CollectedEvidenceMet
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
     fn capture(response_bytes: u64, expanded_bytes: u64) -> SessionUsage {
         SessionUsage {
@@ -489,5 +506,18 @@ mod tests {
         add_metrics(&mut totals, &second.metrics).unwrap();
         assert_eq!(totals.response_bytes, 5 * MIB);
         assert_eq!(totals.expanded_bytes, 9 * MIB);
+    }
+
+    #[test]
+    fn a_read_goes_on_after_the_last_original_that_it_may_open() {
+        let all = RecoveryPayloadBudget { max_objects: 1, max_bytes: 4096 };
+        let budget = EvidenceReadBudget { recovery_payloads: Some(all), ..Default::default() };
+        for (objects, bytes, has_room) in [(0, 0, true), (1, 1024, false), (0, 4096, false)] {
+            let mut read = capture(1, 1);
+            (read.metrics.recovery_objects, read.metrics.recovery_bytes) = (objects, bytes);
+            let next = prepare_budget(read.remaining(budget).unwrap(), 0).unwrap();
+            let is_left = next.recovery_payloads.is_some();
+            assert_eq!(is_left, has_room, "{objects} originals with {bytes} bytes");
+        }
     }
 }

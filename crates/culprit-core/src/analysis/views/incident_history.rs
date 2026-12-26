@@ -1,7 +1,8 @@
 //! Bind the concrete native signal and source-read answers to the shared history view.
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalCondition,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, SourceReadStageState, shared_answer,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, DiagnosticSourceKind, SourceReadQuestion,
+    SourceReadStageState, publication::PublishedRevision, shared_answer,
 };
 use culprit_check_kit::{
     own_signals::{OwnSignal, SignalName},
@@ -16,9 +17,9 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::{
-    ActivityCondition, DiagnosticLifecycle,
+    ActivityCondition, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::{NativeIncident, Recurrence},
+    diagnostic_revision::{EpisodeHistory, NativeIncident, Recurrence, RevisionEpisode},
 };
 mod mssql;
 
@@ -28,27 +29,9 @@ impl ReportedEpisode for DiagnosticEpisode {
     }
 
     fn native_links(&self) -> NativeLinks<'_> {
-        let reused = self
-            .source_reads
-            .iter()
-            .filter_map(|stage| {
-                let reuse = self.source_read_context_reuse(&stage.focus)?;
-                let (label, _) = reuse.question.history_reuse()?;
-                Some((label, reuse.reference))
-            })
-            .collect();
-        NativeLinks {
-            baselines: (self.signal.counter_interval().map(|interval| interval.evidence().before).into_iter())
-                .chain(self.report.as_ref().and_then(DiagnosticReport::compared_with))
-                .chain(self.recovery.as_ref().and_then(DiagnosticRecoveryProof::compared_with))
-                .collect(),
-            replication: self
-                .signal
-                .replication_pressure()
-                .map(|point| (&point.baseline.reference, &point.increase.reference)),
-            reused,
-            followups: self.source_read_captures().collect(),
-        }
+        let reused = self.source_reads.iter().filter_map(|stage| self.source_read_context_reuse(&stage.focus));
+        let reused = reused.map(|reuse| (reuse.question, reuse.reference));
+        links(self.history(), reused, self.source_read_captures())
     }
 
     fn missing_right(intent: &DiagnosticInvestigationIntent) -> Option<Message> {
@@ -144,6 +127,31 @@ impl ReportedEpisode for DiagnosticEpisode {
             guidance.record_stage(stage, details);
         }
         guidance
+    }
+}
+
+/// The links of a revision's public copy. They are the same ones as those of its original.
+pub(crate) fn published_links(revision: &PublishedRevision) -> NativeLinks<'_> {
+    let questions = &revision.episode.source_reads;
+    let reused = questions.iter().filter_map(|question| question.context_reuse.as_ref());
+    let reused = reused.map(|reuse| (reuse.question, &reuse.reference));
+    links(&revision.episode, reused, questions.iter().filter_map(|question| question.result.as_ref()))
+}
+
+fn links<'a, Stages>(
+    episode: &'a EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, Stages>,
+    reused: impl Iterator<Item = (SourceReadQuestion, &'a DiagnosticEvidenceRef)>,
+    followups: impl Iterator<Item = &'a DiagnosticCaptureRef>,
+) -> NativeLinks<'a> {
+    let signal = &episode.signal;
+    NativeLinks {
+        baselines: (signal.counter_interval().map(|interval| interval.evidence().before).into_iter())
+            .chain(episode.report.as_ref().and_then(DiagnosticReport::compared_with))
+            .chain(episode.recovery.as_ref().and_then(DiagnosticRecoveryProof::compared_with))
+            .collect(),
+        replication: signal.replication_pressure().map(|point| (&point.baseline.reference, &point.increase.reference)),
+        reused: reused.filter_map(|(question, row)| Some((question.history_reuse()?.0, row))).collect(),
+        followups: followups.collect(),
     }
 }
 

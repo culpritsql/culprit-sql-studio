@@ -4,6 +4,7 @@ use super::{
     JsonSizeError, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceRequest, PublishedResourceWindow, Result,
     WarehouseWindowGap, WarehouseWindowQuery, WindowOriginal, capacity, invalid, reference,
     selection::{self, Listing},
+    whole_capture,
 };
 use crate::replay::{resources::selection_of, session::NamedCapture, target};
 use culprit_evidence::analytical::publication::PublishedSource;
@@ -17,8 +18,8 @@ use culprit_evidence::{
 use culprit_model::{UtcInstant, derived_diagnosis::DerivedInputRole};
 use culprit_protocol::{
     DiagnosticEvidenceRef, EvidenceGap, EvidenceGapReason, IncidentDatabaseSelector, IncidentEvidenceAvailability,
-    IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, WindowNativeClock, WindowRowPlacement,
-    WindowRowTime,
+    IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS, PublishedResourceGap, UnreadCase, UnreadReason, WindowNativeClock,
+    WindowRowPlacement, WindowRowTime, derived_diagnosis::RankedAnswer,
 };
 use std::collections::{BTreeMap, BTreeSet};
 mod placement;
@@ -73,11 +74,21 @@ impl<D: ArchiveDomain> ReadPage<D> {
             }
             let mark = (gaps.len(), assembly.gaps.len());
             match assembly.named_analysis(&listed.range_id, request).await? {
-                Named::NotCommitted => self.note_missing(gaps),
+                Named::NotCommitted => {
+                    self.note_missing(gaps);
+                    let missing = whole_capture(EvidenceGapReason::OriginalNotCommitted);
+                    gaps.extend(
+                        listed
+                            .cases
+                            .iter()
+                            .map(|case| unread(case, None, UnreadReason::of(std::slice::from_ref(&missing)))),
+                    );
+                }
                 // The list calls something an analysis that is none.
                 Named::Damaged | Named::NotWanted => {
                     let seen_until = listed.cases.iter().map(|case| case.seen_until.canonical()).max();
                     assembly.damaged.insert_capture(&listed.range_id, seen_until.as_deref());
+                    gaps.extend(listed.cases.iter().map(|case| unread(case, None, UnreadReason::Damaged)));
                 }
                 // Nothing was read, so there is no answer that the error would hide.
                 Named::NoRoom if self.included == 0 && self.originals.is_empty() => return Err(capacity()),
@@ -212,7 +223,7 @@ impl<D: ArchiveDomain> Published<D> {
         for input in &description.inputs {
             let range = range_id_for(assembly.contract, &input.capture.capture)?;
             match assembly.authenticate_header(&range, &input.capture).await? {
-                IncidentEvidenceAvailability::Authenticated => {}
+                IncidentEvidenceAvailability::Authenticated | IncidentEvidenceAvailability::Published => {}
                 IncidentEvidenceAvailability::Unavailable { gaps } => {
                     complete = false;
                     only_waits &= EvidenceGap::not_visible_yet(&gaps);
@@ -232,6 +243,7 @@ impl<D: ArchiveDomain> Published<D> {
         // Keep the gap's position until the original owners have been admitted and the clock is known.
         gaps.push(WarehouseWindowGap::UnplacedNativeClock { original: analysis.clone() });
         let headers_complete = complete;
+        let mut incidents = Vec::new();
         let mut findings = Vec::new();
         let mut changes = Vec::new();
         for record in capture.records() {
@@ -269,7 +281,8 @@ impl<D: ArchiveDomain> Published<D> {
                     };
                     // One that began before the window and still goes on belongs to it.
                     if is_listed || incident_clock.overlaps(&request.window)? == Some(true) {
-                        assembly.observe_incident(incident, description, capture).await?;
+                        let proven = assembly.observe_incident(incident, description, capture).await?;
+                        incidents.push((incident.reading().answer, proven.err()));
                     }
                 }
             }
@@ -281,6 +294,10 @@ impl<D: ArchiveDomain> Published<D> {
                 false => WarehouseWindowGap::IncompletePublishedAnalysis { analysis: capture },
             });
         }
+        let context = AnalysisContext { capture: analysis.clone(), description: description.clone() };
+        let owner = target::<D>(capture.source())?.engine();
+        let publication = D::Publication::from_original(context, owner, findings, changes, complete);
+        note_unread(cases, &incidents, &publication, capture.gaps(), gaps)?;
         let body = complete.then(|| body_fingerprint(capture)).transpose()?;
         let scope = D::captured_range(capture.source())?.scope_id;
         let key = (scope, description.analysis_id.clone());
@@ -297,15 +314,43 @@ impl<D: ArchiveDomain> Published<D> {
         if let Some(body) = body {
             self.bodies.insert(key, (self.output.len(), body));
         }
-        self.output.push(D::Publication::from_original(
-            AnalysisContext { capture: analysis, description: description.clone() },
-            target::<D>(capture.source())?.engine(),
-            findings,
-            changes,
-            complete,
-        ));
+        self.output.push(publication);
         Ok(true)
     }
+}
+
+/// Names each case that the page has because of this analysis and that no row of it tells.
+fn note_unread<P: PublishedAnswers>(
+    cases: &[CountedCase],
+    incidents: &[(RankedAnswer, Option<UnreadReason>)],
+    publication: &P,
+    missing: &[EvidenceGap],
+    gaps: &mut Vec<WarehouseWindowGap>,
+) -> Result<()> {
+    let findings = publication.readings()?;
+    let told = findings.iter().map(|reading| (&reading.answer, None));
+    let told: Vec<_> = incidents.iter().map(|(answer, why)| (answer, why.as_ref())).chain(told).collect();
+    for case in cases {
+        match told.iter().find(|(answer, _)| answer.kind == case.kind && answer.case_id == case.case_id) {
+            Some((_, None)) => {}
+            Some((answer, Some(why))) => gaps.push(unread(case, Some(&answer.title), (*why).clone())),
+            None => gaps.push(unread(case, None, UnreadReason::of(missing))),
+        }
+    }
+    Ok(())
+}
+
+fn unread(case: &CountedCase, title: Option<&str>, reason: UnreadReason) -> WarehouseWindowGap {
+    let CountedCase { kind, case_id, seen_from, seen_until, readings: _ } = case;
+    let case = UnreadCase {
+        kind: *kind,
+        case_id: case_id.clone(),
+        title: title.map(str::to_owned),
+        seen_from: seen_from.clone(),
+        seen_until: seen_until.clone(),
+        reason,
+    };
+    WarehouseWindowGap::UnreadCase { case: Box::new(case) }
 }
 
 pub(super) fn place<D: ArchiveDomain>(
@@ -358,13 +403,14 @@ fn authenticate_rows<'a, D: ArchiveDomain>(
 ) -> Result<bool> {
     let mut complete = true;
     for reference in references {
-        if !selected.was_asked_for(reference)? {
-            (complete, *only_waits) = (false, false);
-        } else if selected.selected(reference)?.is_none() {
-            let gaps = selected.gaps(reference)?;
-            *only_waits &= EvidenceGap::not_visible_yet(&gaps);
-            assembly.gaps.push(IncidentReadGap::OriginalUnavailable { reference: Box::new(reference.clone()), gaps });
-            complete = false;
+        match selected.availability(reference)? {
+            IncidentEvidenceAvailability::Authenticated | IncidentEvidenceAvailability::Published => {}
+            IncidentEvidenceAvailability::LimitReached => (complete, *only_waits) = (false, false),
+            IncidentEvidenceAvailability::Unavailable { gaps } => {
+                *only_waits &= EvidenceGap::not_visible_yet(&gaps);
+                assembly.note(IncidentReadGap::OriginalUnavailable { reference: Box::new(reference.clone()), gaps });
+                complete = false;
+            }
         }
     }
     Ok(complete)

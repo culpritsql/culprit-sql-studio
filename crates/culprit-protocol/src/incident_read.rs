@@ -14,7 +14,10 @@ pub use interpretation::{IncidentInterpretation, OtherInterpretation};
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum IncidentEvidenceAvailability {
+    /// This read opened the original, or the archive has all of it.
     Authenticated,
+    /// The archive's digest proves what it shows of the row. The rest is only in the private original, which nobody opened.
+    Published,
     /// No row is invented from a public key or a neighboring capture. These are archive read gaps only.
     Unavailable {
         gaps: Vec<EvidenceGap>,
@@ -59,6 +62,12 @@ pub enum IncidentReadGap {
         reference: Box<DiagnosticEvidenceRef>,
         gaps: Vec<EvidenceGap>,
     },
+    /// The private original of this revision says something else than what the archive shows of it.
+    OriginalDiffers {
+        episode_id: String,
+        revision: crate::EpisodeRevision,
+        reference: Box<DiagnosticEvidenceRef>,
+    },
     PredecessorNotSelected {
         episode_id: String,
         controller_version: u32,
@@ -69,6 +78,27 @@ pub enum IncidentReadGap {
         damaged: DamagedRows,
     },
 }
+impl IncidentReadGap {
+    /// What a person has to know of it, whatever else the read had.
+    pub fn explanation(&self) -> Option<String> {
+        match self {
+            Self::DamagedRows { damaged } => Some(damaged.explanation()),
+            Self::OriginalDiffers { episode_id, revision, .. } => {
+                let revision = culprit_model::format::digits(revision.to_string());
+                Some(culprit_model::t!("window.reader.original_differs", id = episode_id, revision = revision))
+            }
+            Self::CandidateLimit
+            | Self::CandidateClockBoundary { .. }
+            | Self::EpisodeLimit
+            | Self::CaptureLimit
+            | Self::CandidateUnavailable { .. }
+            | Self::CaptureUnavailable { .. }
+            | Self::OriginalUnavailable { .. }
+            | Self::PredecessorNotSelected { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct IncidentAnalysisContext<Description> {

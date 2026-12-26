@@ -3,16 +3,18 @@ use super::{
     Arc, ArchiveDomain, Assembly, CancellationToken, Captured, DeliveryProblem, EvidenceCapture,
     EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService,
     EvidenceSession, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
-    MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow,
-    Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal, WindowReport,
-    WindowWorkload, ancestry::whole_capture, capacity, invalid, named,
+    MAX_PUBLISHED_RESOURCE_PAGE_ROWS, Originals, PublishedResourceCursor, PublishedResourceRequest,
+    PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal,
+    WindowReport, WindowWorkload, ancestry::whole_capture, capacity, invalid, named,
 };
 use crate::replay::{resources::SelectedPublications, session::metadata_reference};
 use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceClock};
 use culprit_evidence::analytical::ranked_answers::{CountedCase, CountedPage};
 use culprit_evidence::{original_projection::references::from_capture as reference, reader_contract};
 use culprit_model::serialization::JsonSizeError;
-use culprit_protocol::{WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS};
+use culprit_protocol::{
+    UnreadCase, WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS,
+};
 mod published;
 mod selection;
 mod workload;
@@ -125,7 +127,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     budget: EvidenceReadBudget,
     session: EvidenceSession<'a, D>,
 ) -> Result<SelectedWindow<'a, D>> {
-    let mut assembly = Assembly::new(session, &service.contract);
+    let mut assembly = Assembly::new(session, &service.contract, Originals::ForUnshownRows);
     // This is a local selected-input ceiling. Every actual read still intersects the original action budget.
     assembly.capture_limit = MAX_COLLECTED_WINDOW_INPUTS;
     assembly.session.validate_resource_selector(&request.resource).await?;
@@ -271,7 +273,13 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
         let page = self.counted.map(|counted| CountedPage { cases: counted.cases, answered: &self.answered });
         let answers = reader_contract::archive::answers::<D>(&incidents, &self.published, window, page)?;
         if let Some(counted) = self.counted {
-            let told = self.cases_before.saturating_add(u32::try_from(answers.worst.len()).unwrap_or(u32::MAX));
+            let is_told = |case: &UnreadCase| {
+                answers.worst.iter().any(|told| told.kind == case.kind && told.case_id == case.case_id)
+            };
+            let named =
+                self.gaps.iter().filter(|gap| matches!(gap, WarehouseWindowGap::UnreadCase { case } if !is_told(case)));
+            let told = u32::try_from(answers.worst.len() + named.count()).unwrap_or(u32::MAX);
+            let told = self.cases_before.saturating_add(told);
             match counted.cases.checked_sub(told).filter(|cases| *cases > 0) {
                 Some(cases) => self.gaps.push(WarehouseWindowGap::MoreCases { cases }),
                 None if self.next.is_some() => self.gaps.push(WarehouseWindowGap::MorePublishedAnalyses),

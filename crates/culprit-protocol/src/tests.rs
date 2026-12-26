@@ -643,6 +643,8 @@ fn export_protocol_declarations() {
     WarehouseWindowComparison::export(&config).unwrap();
     WarehouseWindowComparisonQuery::export(&config).unwrap();
     WarehouseWindowGap::export(&config).unwrap();
+    UnreadCase::export(&config).unwrap();
+    UnreadReason::export(&config).unwrap();
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();

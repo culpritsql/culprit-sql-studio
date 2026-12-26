@@ -1,14 +1,16 @@
+use super::published_links;
 use crate::telemetry::{
     DIAGNOSTICS_SOURCE, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal,
+    DiagnosticScope, DiagnosticSignal, publication::published,
 };
-use culprit_checks::views::incident_history::{HistoryRevision, explain};
+use culprit_checks::views::incident_history::{HistoryRevision, explain, matches_recorded_entry};
 use culprit_model::{
     ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, Result, SourceState,
     error_detail::DeliveryProblem, plan::digest, t,
 };
-use culprit_protocol::reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS;
-use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
+use culprit_protocol::reports::incident_history_report::{
+    IncidentHistoryEntry, IncidentHistoryProvenance, IncidentHistoryReport, MAX_INCIDENT_HISTORY_REVISIONS,
+};
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
@@ -164,13 +166,10 @@ fn authenticated_revision_receipts_must_match_original_kind_identity_and_source(
     assert_eq!(report.source_state, Some(SourceState::Collected));
     assert_eq!(report.entries[0].original.as_ref(), Some(&reference));
     let description = crate::derived_diagnosis::tests::description();
-    let matches_recorded =
-        |reference: &DiagnosticEvidenceRef,
-         entry: &culprit_protocol::reports::incident_history_report::IncidentHistoryEntry| {
-            HistoryRevision { revision: &row, original: Some(reference) }
-                .matches_recorded_entry(entry, &description)
-                .unwrap()
-        };
+    let copy = published(&row).unwrap();
+    let matches_recorded = |reference: &DiagnosticEvidenceRef, entry: &IncidentHistoryEntry| {
+        matches_recorded_entry(&copy, reference, published_links(&copy), entry, &description).unwrap()
+    };
     let mut entry = report.entries.into_iter().next().unwrap();
     assert!(matches_recorded(&reference, &entry));
     entry.scope = culprit_model::MeasurementScope::Server;

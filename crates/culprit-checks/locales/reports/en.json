@@ -1161,6 +1161,7 @@
   "view.incident_history.limit.partial": "The selected capture could not be read completely. Missing revisions are not a healthy or resolved result.",
   "view.incident_history.limit.predecessor": "The immediately preceding revision was not selected; the earlier transition chain remains incomplete.",
   "view.incident_history.limit.prior_attempt": "An earlier investigation event is referenced, but its body is not among the selected revisions.",
+  "view.incident_history.limit.published": "The archive's digests prove the public copies of these revisions. Their private originals weren't all opened, so nothing is said about those here.",
   "view.incident_history.limit.references": "Evidence links retain original identities. Their payloads were not reopened, so current payload availability remains unknown.",
   "view.incident_history.limit.selection": "Only selected immutable revisions are shown. Unselected or later transitions may change the lifecycle or analysis; this selection does not establish current controller state.",
   "view.incident_history.missing_step": "This sample also saw an incident that is missing here, because its step broke a rule of Culprit (kind {kind}, rule {rule}). If the incident was open already, it stays as it was. Please report the rule.",

@@ -1,3 +1,4 @@
+use super::copies::ArchivedCopies;
 use super::damaged::Listed;
 use super::decode;
 use super::*;
@@ -51,6 +52,7 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
             collected_until: manifest.collected_until.clone(),
             families: families.to_vec(),
             records: vec![],
+            copies: ArchivedCopies::default(),
             gaps: vec![],
             metrics: CollectedEvidenceMetrics::default(),
         })
@@ -306,10 +308,22 @@ impl EvidenceReader {
         Ok(listed)
     }
 
+    /// Every row of these families with all that its original has, if the budget allows originals at all.
     pub async fn read_capture<D: EvidenceDomain>(
         &self,
         range: &CommittedRange<D>,
         families: &[EvidenceFamily],
+        budget: EvidenceReadBudget,
+        recovery: Option<&dyn RecoveryRead<D>>,
+    ) -> Result<EvidenceCapture<D>> {
+        self.read_capture_with(range, families, Originals::Every, budget, recovery).await
+    }
+
+    pub async fn read_capture_with<D: EvidenceDomain>(
+        &self,
+        range: &CommittedRange<D>,
+        families: &[EvidenceFamily],
+        originals: Originals,
         budget: EvidenceReadBudget,
         recovery: Option<&dyn RecoveryRead<D>>,
     ) -> Result<EvidenceCapture<D>> {
@@ -336,7 +350,8 @@ impl EvidenceReader {
         if rows > budget.max_rows as usize {
             return Err(locate_error!(capacity()));
         }
-        let mut capture = tokio::time::timeout_at(deadline, self.read(range, families, budget, catalog, recovery))
+        let reading = self.read(range, families, originals, budget, catalog, recovery);
+        let mut capture = tokio::time::timeout_at(deadline, reading)
             .await
             .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         capture.metrics.selected_rows = u32::try_from(rows).map_err(|_| locate_error!(capacity()))?;
@@ -352,6 +367,7 @@ impl EvidenceReader {
         &self,
         range: &CommittedRange<D>,
         families: &[EvidenceFamily],
+        originals: Originals,
         budget: EvidenceReadBudget,
         catalog: Arc<dyn ProjectionCatalog>,
         recovery: Option<&dyn RecoveryRead<D>>,
@@ -389,22 +405,24 @@ impl EvidenceReader {
                     catalog.as_ref(),
                     &mut state,
                     BatchSelection::All,
-                    ReadRows { records: &mut capture.records, gaps: &mut capture.gaps },
+                    ReadRows { records: &mut capture.records, copies: &mut capture.copies, gaps: &mut capture.gaps },
                 )
                 .await?;
             }
         }
         if let Some(budget) = budget.recovery_payloads {
             let recovery = recovery.ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
-            super::hydration::restore(
+            hydration::restore(
                 range,
                 recovery,
+                originals,
                 budget,
                 &mut capture.records,
                 &mut capture.gaps,
                 &mut capture.metrics,
             )
             .await?;
+            capture.copies.add_from(range, &capture.records)?;
         }
         capture
             .records
@@ -518,7 +536,7 @@ impl EvidenceReader {
         catalog: &dyn ProjectionCatalog,
         state: &mut ReadState<'_>,
         selection: BatchSelection<'_>,
-        rows: ReadRows<'_, D::Row>,
+        rows: ReadRows<'_, D>,
     ) -> Result<()> {
         if batch.rows.is_empty() {
             return Ok(());
@@ -576,7 +594,7 @@ impl EvidenceReader {
                     continue;
                 }
                 let receipt = &batch.rows[ordinal - 1];
-                match intact(self.decoded(range, batch, receipt, &row, state).await)? {
+                match intact(self.decoded(range, batch, receipt, &row, state, rows.copies).await)? {
                     None => {
                         damaged.insert(ordinal);
                         continue;
@@ -612,6 +630,7 @@ impl EvidenceReader {
         receipt: &RowReceipt,
         row: &[Value],
         state: &mut ReadState<'_>,
+        copies: &mut ArchivedCopies<D::PublicCopy>,
     ) -> Result<Decoded<ExportedRecord<D::Row>>> {
         let values = self.store.logical_values(batch.stream, row)?;
         let expansion = crate::analytical::payloads::expanded_bytes(batch.stream, &values)?;
@@ -620,7 +639,9 @@ impl EvidenceReader {
             // A small page can expand into many large plans. Recheck cancellation between bodies.
             tokio::task::yield_now().await;
         }
-        decode::record::<D>(range, batch.stream, &values, receipt)
+        let record = decode::record::<D>(range, batch.stream, &values, receipt)?;
+        let is_shown = copies.read(range, batch, &values, receipt)?;
+        Ok(if is_shown { record } else { Decoded::Unavailable(EvidenceGapReason::TooLargeForArchive) })
     }
 }
 
@@ -630,8 +651,9 @@ enum Publication {
     Missing,
 }
 
-struct ReadRows<'a, Row: culprit_protocol::RetainedRecord> {
-    records: &'a mut Vec<VerifiedEvidenceRecord<Row>>,
+struct ReadRows<'a, D: EvidenceDomain> {
+    records: &'a mut Vec<VerifiedEvidenceRecord<D::Row>>,
+    copies: &'a mut ArchivedCopies<D::PublicCopy>,
     gaps: &'a mut Vec<EvidenceGap>,
 }
 #[derive(Clone, Copy)]

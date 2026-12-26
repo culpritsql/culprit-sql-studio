@@ -2,8 +2,9 @@
 mod columns;
 mod context;
 mod decode;
-mod investigations;
+mod named_rows;
 mod prepared;
+mod revisions;
 
 /// Only owner-curated coverage crosses a selected-read binding. The union is transparent
 /// because each native public context already carries its own wire discriminator.
@@ -17,4 +18,7 @@ pub(crate) use columns::project_into;
 pub use columns::project_record;
 pub use context::observation;
 pub use decode::decode_record;
-pub use investigations::{lineage, source_stage};
+pub use revisions::{
+    PublishedInvestigation, PublishedLineage, PublishedQuestion, PublishedRevision, archived_revision, lineage,
+    published, question,
+};

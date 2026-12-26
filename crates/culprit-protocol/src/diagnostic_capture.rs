@@ -534,23 +534,42 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
 impl<S: crate::diagnostic_scope::DiagnosticSource>
     DiagnosticCaptureDescription<crate::diagnostic_scope::DiagnosticScope<S>>
 {
-    /// Analysis time belongs to the controller update, independently of the episode's
-    /// observation clocks. A revision ID alone does not bind it to that update.
     pub fn validate_revision<E: crate::diagnostic_revision::RevisionEpisode<Source = S>>(
         &self,
         target: &CollectionTarget,
         revision: &crate::diagnostic_revision::DiagnosticRevision<E, E::Intent>,
     ) -> Result<()> {
-        if revision.controller_version != self.controller_version {
+        let scope = &revision.episode.history().scope;
+        self.validate_step(target, revision.controller_version, &revision.analyzed_at, scope)
+    }
+
+    /// The public copy belongs to this update by the same marks as its original.
+    pub fn validate_published<Signal, Report, Question, Selector>(
+        &self,
+        target: &CollectionTarget,
+        revision: &crate::diagnostic_revision::PublishedRevision<S, Signal, Report, Question, Selector>,
+    ) -> Result<()> {
+        self.validate_step(target, revision.controller_version, &revision.analyzed_at, &revision.episode.scope)
+    }
+
+    /// Analysis time belongs to the controller update, independently of the episode's
+    /// observation clocks. A revision ID alone does not bind it to that update.
+    fn validate_step(
+        &self,
+        target: &CollectionTarget,
+        controller_version: u32,
+        analyzed_at: &culprit_model::UtcInstant,
+        scope: &crate::diagnostic_scope::DiagnosticScope<S>,
+    ) -> Result<()> {
+        if controller_version != self.controller_version {
             return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_controller_matches"));
         }
-        if revision.analyzed_at != self.analyzed_at {
+        if *analyzed_at != self.analyzed_at {
             return Err(culprit_model::locate_error!(
                 invalid_page(),
                 "telemetry.export.revision_analysis_time_matches"
             ));
         }
-        let scope = &revision.episode.history().scope;
         if scope.target.telemetry_id()? != target.telemetry_id()? {
             return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_target_matches"));
         }

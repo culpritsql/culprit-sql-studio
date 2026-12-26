@@ -5,7 +5,7 @@ use super::{
 };
 use culprit_evidence::{
     analytical::{
-        evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords},
+        evidence::{EvidenceReadBudget, Originals, RecoveryPayloadBudget, SelectedEvidenceRecords},
         publication::PublishedSource,
     },
     reader_contract::archive::RetainedPlan,
@@ -231,7 +231,7 @@ async fn select_group<D: ArchiveDomain>(
         EvidenceMetadataLookup::Available(metadata) => metadata,
     };
     let scope = original_scope(target::<D>(metadata.source())?, &query.resource)?;
-    let selected = Arc::new(session.read_records(references).await?);
+    let selected = Arc::new(session.read_records(references, Originals::Every).await?);
     let names = Names::of(&references[0]);
     let mut wanted = BTreeMap::new();
     for link in selected.definition_links() {
@@ -252,7 +252,7 @@ async fn select_group<D: ArchiveDomain>(
     let linked = if wanted.is_empty() {
         None
     } else {
-        Some(Arc::new(session.read_records(&wanted.into_values().collect::<Vec<_>>()).await?))
+        Some(Arc::new(session.read_records(&wanted.into_values().collect::<Vec<_>>(), Originals::Every).await?))
     };
     let mut admitted = BTreeMap::new();
     for reference in references {

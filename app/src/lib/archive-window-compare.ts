@@ -13,6 +13,7 @@ const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "history-not-arrived": true, // a check of the query history can still find something
   "more-published-analyses": false, // only says that a next page follows
   "more-cases": false, // the findings of the next pages; the last page has no next one only if all were read
+  "unread-case": false, // names one case; whatever hides a finding has a gap of its own
   "unread-analyses": true, // what they found hasn't arrived
   "read-limit-reached": false, // only says why the page ends; what it couldn't prove has a gap of its own
   "publication-discovery": true,

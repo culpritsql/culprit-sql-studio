@@ -587,6 +587,10 @@ macro_rules! analytical_store_conformance_tests {
                 $crate::adapter_conformance::store_conformance::diagnostics::selected_incident_revisions_survive_recovery_even_when_resolved_episodes_leave_working_set::<$harness>().await;
             }
             #[tokio::test]
+            async fn a_revision_is_read_from_its_row_alone_until_somebody_asks_for_its_original() {
+                $crate::adapter_conformance::store_conformance::diagnostics::a_revision_is_read_from_its_row_alone_until_somebody_asks_for_its_original::<$harness>().await;
+            }
+            #[tokio::test]
             async fn automatic_query_compilation_answers_require_original_recovery_and_preserve_context() {
                 $crate::adapter_conformance::store_conformance::diagnostics::automatic_query_compilation_answers_require_original_recovery_and_preserve_context::<$harness>().await;
             }

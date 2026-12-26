@@ -54,6 +54,13 @@ impl DiagnosticInvestigationOutcome {
             Self::Refused { issue } => SourceReadStageState::Refused { issue: issue.clone() },
         })
     }
+
+    pub fn captured(&self) -> Option<&DiagnosticCaptureRef> {
+        match self {
+            Self::Captured { capture, .. } => Some(capture),
+            Self::Admitted | Self::Stopped { .. } | Self::Refused { .. } => None,
+        }
+    }
 }
 
 impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
