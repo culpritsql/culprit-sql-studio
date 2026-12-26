@@ -811,7 +811,7 @@ macro_rules! engine_captures {
 /// Declare the closed unions of the incidents that an engine finds by itself, and of the captures that hold them.
 #[macro_export]
 macro_rules! engine_incidents {
-    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident) => {
+    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident; $(#[$verdict_meta:meta])* $verdict_vis:vis enum $verdicts:ident) => {
         $(#[$family_meta])*
         $family_vis enum $families {
             Mssql($crate::mssql::diagnostic_incident::MssqlIncidentFamily),
@@ -959,6 +959,43 @@ macro_rules! engine_incidents {
             fn from(any: &'a $incidents) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
                 match any { $incidents::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        $(#[$verdict_meta])*
+        $verdict_vis enum $verdicts {
+            Mysql($crate::mysql::incidents::MysqlVerdict),
+        }
+
+        impl From<$crate::mysql::incidents::MysqlVerdict> for $verdicts {
+            fn from(own: $crate::mysql::incidents::MysqlVerdict) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $verdicts> for Option<&'a $crate::mysql::incidents::MysqlVerdict> {
+            fn from(any: &'a $verdicts) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                match any { $verdicts::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<::core::convert::Infallible> for $verdicts {
+            fn from(none: ::core::convert::Infallible) -> Self {
+                match none {}
+            }
+        }
+
+        impl<'a> From<&'a $verdicts> for Option<&'a ::core::convert::Infallible> {
+            fn from(_: &'a $verdicts) -> Self {
+                None
+            }
+        }
+
+        impl $incidents {
+            fn explained_by(&self, verdict: &$verdicts) -> Option<::culprit_protocol::own_incidents::IncidentDetail> {
+                match self { Self::Mssql(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Postgres(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Yugabyte(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Mysql(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), }
             }
         }
     };

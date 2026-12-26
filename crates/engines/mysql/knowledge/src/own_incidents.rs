@@ -5,7 +5,8 @@ use crate::{
     diagnostic_incident::MysqlDiagnosticIncident,
     facts::MysqlFact,
     incidents::{
-        MysqlIncidentFamily as Family, channel_failure_from_sample, channel_running_from_sample, recorded_allocator,
+        MysqlIncidentFamily as Family, MysqlPurgedGtids, MysqlVerdict, channel_failure_from_sample,
+        channel_running_from_sample, recorded_allocator,
     },
     replication_trends::{RecordedReplicationMember, ReplicationCaptureScope},
     thread_pool::{self, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
@@ -150,6 +151,16 @@ where
             (Family::GlobalStatus | Family::Digests | Family::Allocators, _) => false,
             (Family::Channels | Family::ThreadPool | Family::Galera | Family::Group, _) => false,
         }
+    }
+
+    fn verdict(
+        incident: &MysqlDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<MysqlVerdict> {
+        let MysqlDiagnosticIncident::ChannelStopped(_) = incident else { return None };
+        let IncidentRow::Replica { source, sample: ReplicaSample::Shared(point) } = row else { return None };
+        MysqlPurgedGtids::from_replication_sample(source, point).map(|_| MysqlVerdict::SourcePurgedGtids)
     }
 
     fn detail(

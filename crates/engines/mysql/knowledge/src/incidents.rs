@@ -90,6 +90,17 @@ impl IncidentFamily for MysqlIncidentFamily {
     }
 }
 
+/// What the server itself says about why a replica stopped.
+#[derive(
+    serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners,
+)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MysqlVerdict {
+    /// The source has already removed transactions that the replica still needs.
+    #[serde(rename = "mysql-source-purged-gtids")]
+    SourcePurgedGtids,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]

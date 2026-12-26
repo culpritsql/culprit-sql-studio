@@ -89,6 +89,13 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
         row: &IncidentRow<'_, Self, Row>,
     ) -> bool;
 
+    /// The reason that the server gave for the incident in this row.
+    fn verdict(
+        incident: &Self::Incident,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<<Self::Incident as OwnIncident>::Verdict>;
+
     /// What the row that proves an incident adds to the words about it.
     fn detail(
         incident: &Self::Incident,

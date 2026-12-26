@@ -22,6 +22,7 @@ use culprit_protocol::{
     scheduler::SchedulerOriginal,
 };
 use serde::Serialize;
+use std::convert::Infallible;
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 
@@ -90,6 +91,14 @@ where
             // A failed run stays failed, whatever the next one does.
             (Family::AvailabilityGroups | Family::AgentJobs, _) => false,
         }
+    }
+
+    fn verdict(
+        _: &MssqlDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Infallible> {
+        None
     }
 
     fn detail(

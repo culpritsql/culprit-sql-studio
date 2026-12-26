@@ -1,5 +1,5 @@
 //! Ask the engine of a capture which incidents it holds.
-use super::{EngineIncident, ProviderIncidentSource};
+use super::{EngineIncident, OriginalObservationVerdict, ProviderIncidentSource};
 use crate::{
     Observation,
     facts::EngineFact,
@@ -46,6 +46,12 @@ pub(super) trait IncidentRules: Send + Sync {
     ) -> Option<bool>;
     fn is_over(&self, family: ProviderIncidentSource, source: &CollectionDescription, record: &TelemetryRecord)
     -> bool;
+    fn verdict(
+        &self,
+        incident: &EngineIncident,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<OriginalObservationVerdict>;
     fn detail(
         &self,
         incident: &EngineIncident,
@@ -125,6 +131,7 @@ where
     for<'a> Option<&'a Incident<Own>>: From<&'a EngineIncident>,
     ProviderIncidentSource: From<Family<Own>>,
     EngineIncident: From<Incident<Own>>,
+    OriginalObservationVerdict: From<<Incident<Own> as OwnIncident>::Verdict>,
 {
     fn classify(&self, source: &CollectionDescription) -> Option<(ProviderIncidentSource, MeasurementScope)> {
         let read = Self::read(source)?;
@@ -180,6 +187,16 @@ where
     ) -> bool {
         let asked = Option::<&Family<Own>>::from(&family).zip(Self::read(source)).zip(Self::row(record));
         asked.is_some_and(|((&family, read), row)| Own::is_over(family, &read, &row))
+    }
+
+    fn verdict(
+        &self,
+        incident: &EngineIncident,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<OriginalObservationVerdict> {
+        let incident = Option::<&Incident<Own>>::from(incident)?;
+        Own::verdict(incident, &Self::read(source)?, &Self::row(record)?).map(OriginalObservationVerdict::from)
     }
 
     fn detail(

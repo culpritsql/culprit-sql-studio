@@ -12,11 +12,12 @@ use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
-use culprit_protocol::own_incidents::{IncidentFamily, OwnIncident};
+use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_yugabyte_portable::reports::TerminationReason;
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use std::time::Duration;
 use ts_rs::TS;
 
@@ -62,9 +63,14 @@ impl IncidentFamily for YugabyteIncidentFamily {
 
 impl OwnIncident for YugabyteDiagnosticIncident {
     type Family = YugabyteIncidentFamily;
+    type Verdict = Infallible;
 
     fn family(&self) -> YugabyteIncidentFamily {
         YugabyteIncidentFamily::Operational
+    }
+
+    fn explained_by(&self, verdict: &Infallible) -> Option<IncidentDetail> {
+        match *verdict {}
     }
 }
 

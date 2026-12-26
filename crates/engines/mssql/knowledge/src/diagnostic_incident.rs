@@ -5,10 +5,11 @@ use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
-use culprit_protocol::own_incidents::{IncidentFamily, OwnIncident};
+use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -43,12 +44,17 @@ pub enum MssqlDiagnosticIncident {
 
 impl OwnIncident for MssqlDiagnosticIncident {
     type Family = MssqlIncidentFamily;
+    type Verdict = Infallible;
 
     fn family(&self) -> MssqlIncidentFamily {
         match self {
             Self::MovementSuspended { .. } => MssqlIncidentFamily::AvailabilityGroups,
             Self::AgentJobFailed { .. } => MssqlIncidentFamily::AgentJobs,
         }
+    }
+
+    fn explained_by(&self, verdict: &Infallible) -> Option<IncidentDetail> {
+        match *verdict {}
     }
 }
 

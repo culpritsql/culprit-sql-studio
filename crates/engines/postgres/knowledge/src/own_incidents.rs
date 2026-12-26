@@ -22,7 +22,7 @@ use culprit_protocol::{
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
-use std::num::NonZeroU16;
+use std::{convert::Infallible, num::NonZeroU16};
 
 type Fact<Observed, Focus, Actor, Original, Conflicts, Replay> =
     PostgresFact<Observed, Focus, Actor, Original, Conflicts, Replay>;
@@ -169,6 +169,14 @@ where
             // The absence of a failure, a slot or an old transaction doesn't show that its cause is gone.
             (Family::Database | Family::Sequences | Family::Cleanup | Family::Archiver | Family::Slots, _) => false,
         }
+    }
+
+    fn verdict(
+        _: &PostgresDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Infallible> {
+        None
     }
 
     fn detail(

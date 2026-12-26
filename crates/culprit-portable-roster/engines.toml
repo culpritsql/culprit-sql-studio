@@ -51,6 +51,7 @@ plan_rules = [
 # gauge is the type of the numbers with which this engine shows that a replica falls behind.
 # recipe is the type of the focused questions that only this engine can ask.
 # incidents names the types of the incidents that this engine finds in its own captures, and of the captures that hold them.
+# verdict is the type of the reasons that its server gives for them, if it gives any.
 
 # The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
 # group in its `answers` makes the compiler ask it for every answer of that group.
@@ -166,7 +167,7 @@ answers = ["samples", "request_work", "jobs", "failures", "questions", "health"]
 datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
 histories = true
 gauge = "replication_trends::MysqlReplicationGauge"
-incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily" }
+incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily", verdict = "incidents::MysqlVerdict" }
 
 [[engines]]
 package = "culprit-sqlite-portable"

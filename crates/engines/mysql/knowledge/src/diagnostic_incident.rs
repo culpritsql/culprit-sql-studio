@@ -2,7 +2,7 @@
 use crate::{
     admission_history::MysqlConnectionRefusalInterval,
     digest_history::MysqlDigestRegression,
-    incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily},
+    incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily, MysqlVerdict},
     innodb_purge::InnodbPurgeBacklog,
     innodb_waits::InnodbWaitInterval,
     member_history::{ReplicationMemberCondition, ReplicationMemberIdentity, ReplicationMemberInterval},
@@ -15,7 +15,7 @@ use culprit_model::{ids::valid_evidence_key as valid_key, resources::LowSequence
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
-use culprit_protocol::own_incidents::OwnIncident;
+use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -61,6 +61,7 @@ pub enum MysqlDiagnosticIncident {
 
 impl OwnIncident for MysqlDiagnosticIncident {
     type Family = MysqlIncidentFamily;
+    type Verdict = MysqlVerdict;
 
     fn family(&self) -> MysqlIncidentFamily {
         match self {
@@ -78,6 +79,12 @@ impl OwnIncident for MysqlDiagnosticIncident {
             Self::GaleraNonPrimary | Self::GaleraDisconnected => MysqlIncidentFamily::Galera,
             Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MysqlIncidentFamily::Group,
         }
+    }
+
+    fn explained_by(&self, MysqlVerdict::SourcePurgedGtids: &MysqlVerdict) -> Option<IncidentDetail> {
+        let Self::ChannelStopped(failure) = self else { return None };
+        let purged = failure.purged_gtid_subject()?;
+        Some(IncidentDetail { explanation: purged.explanation(), investigation: Some(purged.investigation()) })
     }
 }
 

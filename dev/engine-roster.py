@@ -39,9 +39,10 @@ class Datasets:
 
 @dataclass(frozen=True)
 class Incidents:
-    """The incidents that an engine finds by itself, and the captures that can hold them."""
+    """The incidents that an engine finds by itself, the captures that can hold them, and the reasons its server gives."""
     incident: str
     family: str
+    verdict: str | None = None
 
 
 @dataclass(frozen=True)
@@ -160,9 +161,9 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
                               or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in datasets.values())):
         raise ValueError(f"{tag}: datasets must be the paths of two Rust types, dataset and question")
     incidents = row.get("incidents")
-    if "incidents" in row and (not isinstance(incidents, dict) or incidents.keys() != {"incident", "family"}
+    if "incidents" in row and (not isinstance(incidents, dict) or not {"incident", "family"} <= incidents.keys() <= {"incident", "family", "verdict"}
                                or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in incidents.values())):
-        raise ValueError(f"{tag}: incidents must be the paths of two Rust types, incident and family")
+        raise ValueError(f"{tag}: incidents must be the paths of two Rust types, incident and family, and may have a verdict")
     if type(row.get("histories", False)) is not bool:
         raise ValueError(f"{tag}: histories must say whether the engine compares its counters over several captures")
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
@@ -1272,12 +1273,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
 
         families = [(variant, f"{module}::{own.family}") for variant, module, own in having]
         found = [(variant, f"{module}::{own.incident}") for variant, module, own in having]
+        reasons = [(variant, f"{module}::{own.verdict}") for variant, module, own in having if own.verdict]
         return [
             "",
             "/// Declare the closed unions of the incidents that an engine finds by itself, and of the captures that hold them.",
             "#[macro_export]",
             "macro_rules! engine_incidents {",
-            "    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident) => {",
+            "    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $incidents:ident; $(#[$verdict_meta:meta])* $verdict_vis:vis enum $verdicts:ident) => {",
             "        $(#[$family_meta])*",
             "        $family_vis enum $families {",
             *(f"            {variant}({path})," for variant, path in families),
@@ -1311,6 +1313,30 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             *lifts("$families", families),
             *lifts("$incidents", found),
+            "",
+            "        $(#[$verdict_meta])*",
+            "        $verdict_vis enum $verdicts {",
+            *(f"            {variant}({path})," for variant, path in reasons),
+            "        }",
+            *lifts("$verdicts", reasons),
+            "",
+            "        impl From<::core::convert::Infallible> for $verdicts {",
+            "            fn from(none: ::core::convert::Infallible) -> Self {",
+            "                match none {}",
+            "            }",
+            "        }",
+            "",
+            "        impl<'a> From<&'a $verdicts> for Option<&'a ::core::convert::Infallible> {",
+            "            fn from(_: &'a $verdicts) -> Self {",
+            "                None",
+            "            }",
+            "        }",
+            "",
+            "        impl $incidents {",
+            f"            fn explained_by(&self, verdict: &$verdicts) -> Option<{form}::IncidentDetail> {{",
+            "                match self { " + " ".join(f"Self::{variant}(own) => Option::<&_>::from(verdict).and_then(|verdict| {form}::OwnIncident::explained_by(own, verdict))," for variant, _ in found) + " }",
+            "            }",
+            "        }",
             "    };",
             "}",
         ]

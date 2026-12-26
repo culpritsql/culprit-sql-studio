@@ -10,17 +10,15 @@ use culprit_protocol::diagnostic_revision::NativeIncident;
 mod own;
 mod presentation;
 mod recovery;
-mod replication;
+#[cfg(test)]
+mod replication_tests;
 #[cfg(test)]
 mod sequences_tests;
 mod source;
 mod verdict;
 
 pub(super) use own::ByRow;
-pub use presentation::OriginalIncidentDetail;
-pub use replication::mysql_purged_gtids_from_observation;
 pub(super) use source::shared_extent;
-pub use verdict::OriginalObservationVerdict;
 
 culprit_knowledge_roster::engine_incidents! {
     /// The captures in which an engine finds incidents by itself.
@@ -33,7 +31,12 @@ culprit_knowledge_roster::engine_incidents! {
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
     #[serde(untagged)]
     #[ts(export)]
-    pub enum EngineIncident
+    pub enum EngineIncident;
+    /// The reason that the server itself gave for an incident.
+    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum OriginalObservationVerdict
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

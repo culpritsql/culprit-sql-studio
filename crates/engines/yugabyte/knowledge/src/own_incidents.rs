@@ -14,6 +14,7 @@ use culprit_protocol::{
     DatasetFields,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
+use std::convert::Infallible;
 
 fn storage_wait<Read, Source, Row>(
     read: &IncidentRead<'_, YugabyteFact<Read>, Source>,
@@ -101,6 +102,14 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
     /// Samples and records of ended queries say only that something happened.
     fn is_over(_: Family, _: &IncidentRead<'_, Self, Source>, _: &IncidentRow<'_, Self, Row>) -> bool {
         false
+    }
+
+    fn verdict(
+        _: &YugabyteDiagnosticIncident,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<Infallible> {
+        None
     }
 
     fn detail(

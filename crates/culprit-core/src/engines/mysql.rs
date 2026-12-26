@@ -234,9 +234,10 @@ impl super::NativeReplication for Mysql {
     }
 
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
-        let (native, _) = row.native_sample()?;
+        let (native, sample) = row.native_sample()?;
         let details = culprit_mysql_knowledge::replica_view::explain(&native, || {
-            let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
+            let condition =
+                culprit_mysql_knowledge::incidents::MysqlPurgedGtids::from_replication_sample(&row.source, sample)?;
             Some((condition.explanation(), condition.investigation()))
         })?;
         Some((details, None))
