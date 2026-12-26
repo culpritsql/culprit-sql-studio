@@ -1092,10 +1092,10 @@ fn what_the_machines_had_left_arrives_beside_the_claims() {
     let value = presentation::value(&report).unwrap();
     let shown = &value["incidents"][0];
     assert_eq!(shown["machines"], json!(["Node n1 had 1.0 GB left."]));
-    assert_eq!((&shown["claims"], &shown["case_text_truncated"]), (&json!([]), &json!(false)));
+    assert_eq!((&shown["claims"], &shown["text_truncated"]), (&json!([]), &json!(false)));
     let machines = report.incidents[0].case.machines.as_mut().unwrap();
     machines.said = vec![said(&"x".repeat(8_000))];
-    assert_eq!(presentation::value(&report).unwrap()["incidents"][0]["case_text_truncated"], true);
+    assert_eq!(presentation::value(&report).unwrap()["incidents"][0]["text_truncated"], true);
 }
 
 #[test]

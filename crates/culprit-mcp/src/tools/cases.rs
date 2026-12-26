@@ -41,7 +41,6 @@ pub(crate) struct Case<'a> {
     shared_waits: Cut<Said<&'a DerivedSharedWait>>,
     parts: Cut<Said<&'a ResponsiblePart>>,
     not_saved: NotSaved,
-    #[serde(rename = "case_text_truncated")]
     text_truncated: bool,
 }
 impl<'a> Case<'a> {
@@ -83,6 +82,11 @@ impl<'a> Case<'a> {
                 ends_of_texts: case.shortens_texts,
             },
         }
+    }
+    /// `texts` are shown in the same object as the case, so one flag says for all of them whether one is cut.
+    pub fn beside(mut self, texts: &[&str]) -> Self {
+        self.text_truncated |= texts.iter().any(|text| truncated(text));
+        self
     }
     pub fn complete(&self) -> bool {
         !self.text_truncated

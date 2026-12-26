@@ -271,7 +271,6 @@ struct Incident<'a> {
     case: Case<'a>,
     developer_action: String,
     verification: String,
-    text_truncated: bool,
 }
 impl<'a> Incident<'a> {
     fn new(report: &'a IncidentReadReport, row: &'a DerivedIncident) -> Self {
@@ -283,17 +282,13 @@ impl<'a> Incident<'a> {
             original_interval: &row.original_interval,
             revision_reference: &row.revision_reference,
             victim_summary: preview(&row.victim_summary),
-            case: Case::new(&row.case),
+            case: Case::new(&row.case).beside(&[&row.victim_summary, &row.developer_action, &row.verification]),
             developer_action: preview(&row.developer_action),
             verification: preview(&row.verification),
-            text_truncated: [&row.victim_summary, &row.developer_action, &row.verification]
-                .into_iter()
-                .any(|text| truncated(text)),
         }
     }
     fn complete(&self) -> bool {
-        !self.text_truncated
-            && self.entry.complete()
+        self.entry.complete()
             && self.interpretation.as_ref().is_none_or(Interpretation::complete)
             && self.case.complete()
     }

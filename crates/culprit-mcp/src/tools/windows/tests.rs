@@ -426,6 +426,11 @@ fn a_window_is_told_in_the_names_of_its_record() {
             assert_eq!((&statement["sql"]["state"], &statement["sql"]["text"]), (&json!(state), &text));
             assert_eq!(statement["sql"]["reason"], reason);
         }
+        // Whether a text is cut has the same name here as in an incident.
+        assert_eq!(answered(&row)["case"]["text_truncated"], json!(false));
+        let mut long = row.clone();
+        long.case.headline = Some(culprit_model::i18n::Message::from("x".repeat(8_000)).into());
+        assert_eq!(answered(&long)["case"]["text_truncated"], json!(true));
         let missing = DerivedFinding { unlinked_inputs: std::num::NonZeroU32::new(44), ..row };
         assert_eq!(answered(&missing)["unlinked_inputs"], json!(44));
         assert_eq!(answered(&missing).get("outlook"), None);
