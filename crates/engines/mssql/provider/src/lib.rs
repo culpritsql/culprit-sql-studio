@@ -126,8 +126,8 @@ pub use culprit_mssql_knowledge::{
     catalog::{
         capture::CatalogRead,
         reads::{
-            capture::CatalogRequest, missing_indexes::capture::MissingIndexesRequest,
-            settings::capture::SettingsRequest, table_memory::capture::TableMemoryRequest,
+            missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest,
+            table_memory::capture::TableMemoryRequest,
         },
     },
     columnstore_rowgroups::MssqlColumnstoreTarget,

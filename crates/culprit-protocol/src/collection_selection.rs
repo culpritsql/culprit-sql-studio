@@ -21,9 +21,6 @@ pub enum SnapshotInput<Row, Target> {
         partition: Option<Box<SourcePartition>>,
     },
     Target(Box<Target>),
-    /// Go on with a catalog behind the last row of an earlier capture, as [`culprit_model::coverage::CatalogPart`]
-    /// names it.
-    After(Vec<i32>),
 }
 
 /// What a request selected, lent to the engine that judges the answer.
@@ -37,8 +34,6 @@ pub enum Selected<'a, Row, Own> {
         partition: Option<&'a SourcePartition>,
     },
     Target(&'a Own),
-    /// The rest of a catalog, behind this row.
-    After(&'a [i32]),
 }
 
 impl<'a, Row, Target> Selected<'a, Row, Target> {
@@ -50,7 +45,6 @@ impl<'a, Row, Target> Selected<'a, Row, Target> {
                 Self::Focused { focus, partition: partition.as_deref() }
             }
             Some(SnapshotInput::Target(target)) => Self::Target(target),
-            Some(SnapshotInput::After(row)) => Self::After(row),
         }
     }
 
@@ -65,7 +59,6 @@ impl<'a, Row, Target> Selected<'a, Row, Target> {
             Self::Source(source) => Selected::Source(source),
             Self::Focused { focus, partition } => Selected::Focused { focus, partition },
             Self::Target(target) => Selected::Target(target.lend()?),
-            Self::After(row) => Selected::After(row),
         })
     }
 }
@@ -153,11 +146,6 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
         Self::Snapshot { dataset, input: None }
     }
 
-    /// Go on with a catalog behind the last row of an earlier capture.
-    pub const fn continued_snapshot(dataset: DatasetFields<D>, after: Vec<i32>) -> Self {
-        Self::Snapshot { dataset, input: Some(SnapshotInput::After(after)) }
-    }
-
     pub fn source_snapshot(dataset: DatasetFields<D>, source: impl Into<String>) -> Self {
         Self::Snapshot { dataset, input: Some(SnapshotInput::Source(source.into())) }
     }
@@ -219,14 +207,6 @@ impl<D, Row, Target, Focus, Execution> CollectionSelection<D, Row, Target, Focus
     pub fn shared_partition(&self) -> Option<&SourcePartition> {
         match self {
             Self::Snapshot { input: Some(SnapshotInput::Focused { partition, .. }), .. } => partition.as_deref(),
-            _ => None,
-        }
-    }
-
-    /// The last row of the capture that this one goes on from.
-    pub fn catalog_position(&self) -> Option<&Vec<i32>> {
-        match self {
-            Self::Snapshot { input: Some(SnapshotInput::After(after)), .. } => Some(after),
             _ => None,
         }
     }
@@ -293,10 +273,9 @@ mod tests {
         let plain = Selection::plain_snapshot(dataset);
         let source = Selection::source_snapshot(dataset, "selected");
         let target = Selection::target_snapshot(dataset, "target");
-        let continued = Selection::continued_snapshot(dataset, vec![-7, 2]);
         let wire = to_value(&plain).unwrap();
         assert_eq!(wire, json!({"kind":"snapshot","dataset":to_value(dataset).unwrap()}));
-        for selection in [plain, source, target, continued] {
+        for selection in [plain, source, target] {
             let value = to_value(&selection).unwrap();
             assert_eq!(from_value::<Selection>(value.clone()).unwrap(), selection);
             for field in ["source", "target", "focus", "partition"] {

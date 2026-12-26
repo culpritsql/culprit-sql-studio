@@ -14,8 +14,8 @@ impl CatalogRecipe for Tables {
     async fn layout<R: SqlServerSession>(&self, _reader: &mut R, _budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok(tables::Layout::new(true))
     }
-    fn query(&self, layout: &Self::Layout) -> String {
-        tables::window_sql(layout, CatalogWindow::Seek)
+    fn query(&self, layout: &Self::Layout, window: CatalogWindow) -> String {
+        tables::window_sql(layout, window)
     }
     fn decode(&self, row: &NativeRow, layout: &Self::Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Table(Box::new(tables::decode(row, layout)?)))

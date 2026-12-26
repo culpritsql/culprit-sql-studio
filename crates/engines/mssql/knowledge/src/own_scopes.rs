@@ -109,8 +109,6 @@ where
                     self.matches_focused_selection(source, subject, focus, partition)
                 }
                 Selected::Target(target) => self.matches_target_selection(source, snapshot, subject, target),
-                // Only a catalog is read in parts, and a catalog has no scope of its own.
-                Selected::After(_) => false,
             }
     }
 

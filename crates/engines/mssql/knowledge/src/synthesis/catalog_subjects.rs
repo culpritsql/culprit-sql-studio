@@ -2,10 +2,11 @@
 //! created and changed last, and a name never outweighs them.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
+use culprit_model::coverage::ListedTables;
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 use culprit_protocol::{
     DatasetFields,
-    saved_catalog::{CatalogRead, ChangedInBetween},
+    saved_catalog::{CatalogRead, ChangedInBetween, ChangedRows},
 };
 
 use crate::catalog::{
@@ -64,7 +65,13 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     /// | a new foreign key, for both of its tables | rows inserted, the table truncated |
     /// | a foreign key switched off, for the table that has it | |
     pub fn compare_captures(reads: &[CatalogRead<'_, Self>]) -> ChangedInBetween {
-        let rows = || reads.iter().flat_map(|read| read.own().flatten());
+        let gone = reads.iter().map(Self::rows_of_gone_tables).collect::<Vec<_>>();
+        let rows_of = |at: usize| {
+            let gone = &gone[at];
+            let there = move |(row, _): &(usize, _)| !gone.contains(row);
+            reads[at].own().enumerate().filter(there).filter_map(|(at, row)| Some((at, row?)))
+        };
+        let rows = || (0..reads.len()).flat_map(rows_of).map(|(_, row)| row);
         let mut subjects = MssqlCatalogSubjects::default();
         for row in rows() {
             subjects.observe(row);
@@ -85,14 +92,21 @@ impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
         for row in rows() {
             subjects.include_the_table(row);
         }
-        if subjects.replaced.is_empty() && subjects.altered.is_empty() {
+        if gone.iter().all(BTreeSet::is_empty) && subjects.replaced.is_empty() && subjects.altered.is_empty() {
             return ChangedInBetween::Nothing;
         }
-        let changed = |read: &CatalogRead<'_, Self>| {
-            let rows = read.own().enumerate();
-            rows.filter(|(_, row)| row.is_some_and(|row| subjects.is_changed(row))).map(|(at, _)| at).collect()
-        };
-        ChangedInBetween::Rows(reads.iter().map(changed).collect())
+        let changed = |at| rows_of(at).filter(|(_, row)| subjects.is_changed(row)).map(|(at, _)| at).collect();
+        let changed = (0..reads.len()).map(changed).collect::<Vec<BTreeSet<_>>>();
+        let rows = changed.into_iter().zip(gone).map(|(changed, gone)| ChangedRows { changed, gone });
+        ChangedInBetween::Rows(rows.collect())
+    }
+
+    /// A list in parts names them by their numbers, so the rows of a new table with the same name are not among these.
+    fn rows_of_gone_tables(read: &CatalogRead<'_, Self>) -> BTreeSet<usize> {
+        let lists = read.sources.iter().filter_map(|source| source.tables.as_ref());
+        let gone = lists.flat_map(ListedTables::gone).filter_map(|table| table.parse().ok()).collect::<BTreeSet<u32>>();
+        let is_gone = |row: &Self| About::row(row).listed().is_some_and(|table| gone.contains(&table.object_id));
+        read.own().enumerate().filter(|(_, row)| row.is_some_and(is_gone)).map(|(at, _)| at).collect()
     }
 }
 
@@ -164,6 +178,12 @@ impl<'a> About<'a> {
             _ => return Self { own: [None, None], referenced: None },
         };
         Self { own: [Some(object), parent], referenced }
+    }
+
+    /// What the list with this row goes by: the table, also for a row with a number of its own.
+    fn listed(&self) -> Option<&'a MssqlObjectIdentity> {
+        let [object, table] = &self.own;
+        table.as_ref().or(object.as_ref()).map(|subject| subject.identity)
     }
 }
 
@@ -359,7 +379,7 @@ mod tests {
         dataset::MssqlDataset,
         test_support::indexed_views::view,
     };
-    use culprit_model::DatabaseIdentity;
+    use culprit_model::{DatabaseIdentity, StateSourceCoverage, coverage::SourcePart};
     use culprit_protocol::{CollectionTarget, saved_catalog::SavedCatalogRow};
 
     type Fact = MssqlFact<(), (), ()>;
@@ -467,18 +487,27 @@ mod tests {
 
     /// The positions of the changed rows in each capture. `None` if the captures are about two databases.
     fn changed(captures: &[Capture]) -> Option<Vec<Vec<usize>>> {
+        let rows = compared(captures, &[])?;
+        Some(rows.into_iter().map(|rows| rows.changed.into_iter().collect()).collect())
+    }
+
+    /// These tables were gone when the first capture ended.
+    fn compared(captures: &[Capture], gone: &[&str]) -> Option<Vec<ChangedRows>> {
+        let gone = gone.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let part = (!gone.is_empty()).then_some(SourcePart::Tables(ListedTables::Without { gone }));
+        let sources = [StateSourceCoverage::collected("fixture".into(), 1).with_part(part)];
         let target = CollectionTarget::from(DatabaseIdentity::server(crate::ID, "shop", "sql.invalid", 1433, None));
-        let reads = captures.iter().map(|(dataset, rows)| CatalogRead {
+        let reads = captures.iter().enumerate().map(|(at, (dataset, rows))| CatalogRead {
             target: &target,
             dataset: *dataset,
             observed_until: "2026-10-01T12:30:00Z",
-            sources: &[],
+            sources: if at == 0 { &sources } else { &[] },
             rows: rows.iter().map(|row| Some(SavedCatalogRow::Own(row))).collect(),
             complete: true,
         });
         match Fact::compare_captures(&reads.collect::<Vec<_>>()) {
-            ChangedInBetween::Nothing => Some(captures.iter().map(|_| vec![]).collect()),
-            ChangedInBetween::Rows(rows) => Some(rows.into_iter().map(|rows| rows.into_iter().collect()).collect()),
+            ChangedInBetween::Nothing => Some(captures.iter().map(|_| ChangedRows::default()).collect()),
+            ChangedInBetween::Rows(rows) => Some(rows),
             ChangedInBetween::Database => None,
         }
     }
@@ -523,6 +552,29 @@ mod tests {
         assert_eq!(changed(&[known, later]), Some(vec![vec![0], vec![0, 1]]));
         let only_in_case = || objects(vec![table(ORDERS, BEFORE), table((101, "Orders"), BEFORE)]);
         assert_eq!(changed(&[only_in_case(), only_in_case()]), Some(vec![vec![], vec![]]));
+    }
+
+    /// A migration creates a new table, copies the rows and swaps the names while the list is read. If one of the two was
+    /// read before that and the other after it, both rows have the same name.
+    #[test]
+    fn a_table_that_was_dropped_while_its_list_was_read_leaves_it_whole_and_nothing_is_said_about_two_with_one_name() {
+        let listed = || indexes(vec![index(ORDERS, "id", BEFORE), index((102, "orders"), "id", BEFORE)]);
+        let tables = || (DatasetFields::Tables, vec![]);
+        let known = objects(vec![table((102, "orders"), BEFORE)]);
+        let rows = |captures: &[Capture], gone: &[&str]| {
+            let positions = |rows: BTreeSet<usize>| rows.into_iter().collect::<Vec<_>>();
+            let rows = compared(captures, gone).unwrap().into_iter();
+            rows.map(|rows| (positions(rows.gone), positions(rows.changed))).collect::<Vec<_>>()
+        };
+        let old = ORDERS.0.to_string();
+        let both = [listed(), known];
+        assert_eq!(rows(&both, &[&old]), [(vec![0], vec![]), (vec![], vec![])]);
+        assert_eq!(rows(&both, &[]), [(vec![], vec![0, 1]), (vec![], vec![0])], "two tables with one name");
+        assert_eq!(rows(&[listed()], &[]), [(vec![], vec![0, 1])], "also without another list");
+        assert_eq!(rows(&[listed(), tables()], &[&old]), [(vec![0], vec![1]), (vec![], vec![])], "it is new");
+        let keys = (DatasetFields::ForeignKeys, vec![foreign_key()]);
+        assert_eq!(rows(std::slice::from_ref(&keys), &[&LINES.0.to_string()]), [(vec![0], vec![])], "by its table");
+        assert_eq!(rows(&[keys], &["300"]), [(vec![], vec![])], "its own number is none of a table");
     }
 
     /// Somebody adds an index to the orders. The key that refers to them is still the same.

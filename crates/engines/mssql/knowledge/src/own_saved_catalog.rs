@@ -9,7 +9,7 @@ use culprit_model::{GenericSection, Result};
 use culprit_protocol::{
     DatasetFields,
     saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, TableOption},
-    synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
+    synthesis_catalog::{CatalogPolicy, ListedTable, coverage::CatalogCoverage},
 };
 
 impl<Request, Source, Row> SavedCatalog for MssqlFact<Request, Source, Row> {
@@ -19,7 +19,7 @@ impl<Request, Source, Row> SavedCatalog for MssqlFact<Request, Source, Row> {
         requires_local_owner_without_incarnation: true,
         shares_cluster_catalog: false,
         numbers: None,
-        listed_table: None,
+        listed_table: ListedTable::InOwnFacts,
     };
     const SOURCES: CatalogSources = CatalogSources::AsRead;
     type Table = ProjectedTable;

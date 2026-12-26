@@ -1,7 +1,7 @@
 use super::fixture::row;
 use super::*;
 use crate::catalog::reads::changes::changes;
-use crate::catalog::sql::objects as select_sql;
+use crate::catalog::sql::{CatalogWindow, ObjectSelection, objects as select_sql};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 
@@ -30,8 +30,8 @@ async fn interactive_changes_share_decoding_and_keep_since_values_out_of_sql() {
     assert_eq!(change.at, "2020-01-01T07:00:00Z");
     assert!(!reader.calls[0].sql.contains("2020-01-01"));
     assert_eq!(reader.calls[0].limit, 301);
-    assert!(select_sql(false).contains("created_without_offset"));
-    assert!(!select_sql(false).contains("GETUTCDATE"));
+    let all = select_sql(ObjectSelection::All(CatalogWindow::Between));
+    assert!(all.contains("created_without_offset") && !all.contains("GETUTCDATE"));
     assert_eq!(reader.calls[0].parameters[0], crate::sql_parameter::SqlParameter::Integer(301));
     let mut reader = FakeRead::new(vec![]);
     assert!(changes(&mut reader, "invalid").await.unwrap().is_empty());

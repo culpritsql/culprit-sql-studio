@@ -46,7 +46,7 @@ pub(crate) fn script(read: CatalogRead, edition: i64, rows: Vec<NativeRow>) -> S
         ),
     };
     let batches = vec![Ok(ReadBatch { rows, complete: true })];
-    StreamScript { replies, batches, generation: Some(1), ..Default::default() }
+    StreamScript { replies, batches, generation: Some(1), ..Default::default() }.with_known_objects(read)
 }
 
 /// The catalog's own row for as many objects.
@@ -83,15 +83,7 @@ struct Answer {
 
 impl Scheduled {
     fn new(read: CatalogRead, script: StreamScript, limit: impl Fn(&mut CollectionBudget)) -> Self {
-        Self::of(read, CollectionSelection::plain_snapshot(catalog_dataset(read)), script, limit)
-    }
-
-    fn of(
-        read: CatalogRead,
-        selection: CollectionSelection,
-        script: StreamScript,
-        limit: impl Fn(&mut CollectionBudget),
-    ) -> Self {
+        let selection = CollectionSelection::plain_snapshot(catalog_dataset(read));
         let mut request =
             CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
         let declared = crate::declaration();
@@ -140,7 +132,7 @@ async fn every_scheduled_catalog_answers_over_the_connection_and_role_that_disco
             Ok(Answer { records, pages, description }) => {
                 assert_eq!((records, pages), (count as usize, count.max(1) as usize), "{read:?} on {edition}");
                 assert_eq!(description.observation.snapshot().unwrap().records as i64, count);
-                assert_eq!(catalog.trace.stream_count(), 1, "one statement reads all these rows");
+                assert_eq!(catalog.trace.stream_count(), native::statements(read), "one of them reads all these rows");
             }
             Err((step, error)) => wrong.push(format!(
                 "{read:?} on edition {edition}, {count} rows: {step:?} failed after {} statements and {} data queries: {error:?}",
@@ -168,7 +160,7 @@ fn answers_differently(replies: &mut [std::result::Result<Vec<NativeRow>, Script
 #[tokio::test]
 async fn a_withdrawn_approval_or_a_replaced_connection_stops_every_catalog_before_its_next_statement() {
     for (read, edition) in catalogs() {
-        for (step, streams) in [(Step::Describe, 0), (Step::Read, 0), (Step::Finish, 1)] {
+        for (step, streams) in [(Step::Describe, 0), (Step::Read, 0), (Step::Finish, native::statements(read))] {
             let whole = script(read, edition, rows(read, 1));
             let mut withdrawn = Scheduled::new(read, whole, |_| {});
             let sent = std::cell::Cell::new(0);
@@ -186,7 +178,7 @@ async fn a_withdrawn_approval_or_a_replaced_connection_stops_every_catalog_befor
             assert_eq!(withdrawn.trace.stream_count(), streams);
             assert_eq!(withdrawn.source.close().await, SourceShutdown::Quiescent);
         }
-        for (step, streams) in [(Step::Read, 0), (Step::Finish, 1)] {
+        for (step, streams) in [(Step::Read, 0), (Step::Finish, native::statements(read))] {
             let mut replaced = Scheduled::new(read, script(read, edition, rows(read, 1)), |_| {});
             let stopped = replaced
                 .answer(|now, trace, _| {
@@ -214,7 +206,7 @@ async fn another_role_or_database_behind_the_rows_never_completes_a_catalog() {
             let mut changed = Scheduled::new(read, script, |_| {});
             let (at, _) = changed.answer(|_, _, _| {}).await.err().expect("another owner");
             assert_eq!(at, Step::Finish, "{read:?} on {edition} with another {column}");
-            assert_eq!(changed.trace.stream_count(), 1);
+            assert_eq!(changed.trace.stream_count(), native::statements(read));
             assert_eq!(changed.source.close().await, SourceShutdown::Quiescent);
         }
     }
@@ -278,28 +270,34 @@ async fn a_cancelled_catalog_closes_its_connection_and_publishes_nothing_as_comp
     }
 }
 
-/// The first statement of a paged catalog asks for 50 rows, and each later one starts behind the last row.
+/// The first part has 50 objects. When all parts have come, the list asks once more which objects there are.
 #[tokio::test]
-async fn a_catalog_with_more_rows_than_one_statement_asks_for_sends_as_many_data_queries_as_it_needs() {
-    for read in [CatalogRead::Tables, CatalogRead::Columns, CatalogRead::Indexes, CatalogRead::Statistics] {
-        for edition in EDITIONS {
-            let mut all = rows(read, 51);
-            let last = all.pop().unwrap();
-            let mut script = script(read, edition, all);
-            script.batches.push(batch(last, true));
-            let column = if edition == 5 { "max_worker_percent" } else { "process_physical_low" };
-            let pressed = |reply: &std::result::Result<Vec<NativeRow>, ScriptError>| {
-                reply.as_ref().is_ok_and(|rows| rows[0].columns().any(|(name, _)| name == column))
-            };
-            let position = script.replies.iter().rposition(pressed).unwrap();
-            let load = script.replies[position].as_ref().unwrap().clone();
-            script.replies.insert(position, Ok(load));
-            let mut catalog = Scheduled::new(read, script, |_| {});
-            let answer = catalog.answer(|_, _, _| {}).await.unwrap_or_else(|error| panic!("{read:?}: {error:?}"));
-            assert_eq!(answer.records, 51);
-            assert_eq!(catalog.trace.stream_count(), 2, "{read:?} on {edition}");
-            assert_eq!(catalog.source.close().await, SourceShutdown::Quiescent);
+async fn a_catalog_with_many_objects_looks_at_the_load_before_each_of_its_data_queries() {
+    for (read, edition) in catalogs().filter(|(read, _)| native::statements(*read) > 1) {
+        let of_a_table = |row: &NativeRow| row.columns().any(|(name, _)| name == "parent_id");
+        let mut all = rows(read, 51);
+        for (row, table) in all.iter_mut().zip(1..).filter(|(row, _)| of_a_table(row)) {
+            *row = replace(row, &[("parent_id", Val::Int(table))]);
         }
+        let mut script = script(read, edition, all.clone());
+        let last = all.pop().unwrap();
+        let objects = script.batches[0].as_ref().unwrap().rows.clone();
+        script.batches.pop();
+        script.batches.extend([all, vec![last], objects].map(|rows| Ok(ReadBatch { rows, complete: true })));
+        let column = if edition == 5 { "max_worker_percent" } else { "process_physical_low" };
+        let is_load = |reply: &std::result::Result<Vec<NativeRow>, ScriptError>| {
+            reply.as_ref().is_ok_and(|rows| rows[0].columns().any(|(name, _)| name == column))
+        };
+        let position = script.replies.iter().rposition(is_load).unwrap();
+        let load = script.replies[position].as_ref().unwrap().clone();
+        script.replies.splice(position..position, [Ok(load.clone()), Ok(load)]);
+        let mut catalog = Scheduled::new(read, script, |_| {});
+        let answer = catalog.answer(|_, _, _| {}).await.unwrap_or_else(|error| panic!("{read:?}: {error:?}"));
+        assert_eq!(answer.records, 51);
+        let source = &answer.description.observation.snapshot().unwrap().sources[0];
+        assert!(source.complete_scope && source.tables.is_none(), "{read:?} on {edition}");
+        assert_eq!(catalog.trace.stream_count(), 4, "{read:?} on {edition}");
+        assert_eq!(catalog.source.close().await, SourceShutdown::Quiescent);
     }
 }
 
@@ -312,36 +310,11 @@ async fn every_scheduled_catalog_is_published_with_its_rows_even_when_it_has_non
             outbox_capture::capture("scheduled-catalog", request, source).await;
         assert_eq!(manifest.status, CollectionStatus::Complete, "{read:?} on {edition}");
         assert_eq!(manifest.source_queries as usize, trace.calls().len());
-        assert_eq!((trace.stream_count(), trace.close_count()), (1, 1));
+        assert_eq!((trace.stream_count(), trace.close_count()), (native::statements(read), 1));
         let snapshot = manifest.description.as_ref().unwrap().observation.snapshot().unwrap().clone();
         assert_eq!(snapshot.records as i64, count);
         assert_eq!(outbox.verify(&manifest.capture.observation_id).await.unwrap().status, CollectionStatus::Complete);
         let published = std::fs::read_to_string(output.join(catalog_dataset(read).stream().file_name())).unwrap();
         assert_eq!(published.lines().count() as i64, count, "{read:?} on {edition}");
     }
-}
-
-/// A catalog over the row limit goes on in the next capture, which needs the same approval.
-#[tokio::test]
-async fn the_next_part_of_a_scheduled_catalog_passes_its_guard_too() {
-    let mut parts = 0;
-    for (read, edition) in catalogs().filter(|(read, _)| catalog_dataset(*read).is_read_in_parts()) {
-        let one = |budget: &mut CollectionBudget| (budget.page_rows, budget.max_snapshot_rows) = (1, 1);
-        let mut both = rows(read, 2);
-        let last = both.split_off(1);
-        let part = async |mut catalog: Scheduled| {
-            let answer = catalog.answer(|_, _, _| {}).await;
-            let answer = answer.unwrap_or_else(|error| panic!("{read:?} on {edition}: {error:?}"));
-            assert_eq!(answer.records, 1, "{read:?} on {edition}");
-            answer.description.observation.snapshot().unwrap().sources[0].part.clone().unwrap()
-        };
-        both.extend(last.clone());
-        let first = part(Scheduled::new(read, script(read, edition, both), one)).await;
-        let position = first.through.clone().expect("there is more to read");
-        let selection = CollectionSelection::continued_snapshot(catalog_dataset(read), position);
-        let rest = part(Scheduled::of(read, selection, script(read, edition, last), one)).await;
-        assert_eq!((rest.after, rest.through), (first.through, None), "{read:?} on {edition}");
-        parts += 1;
-    }
-    assert_eq!(parts, 9 * EDITIONS.len());
 }

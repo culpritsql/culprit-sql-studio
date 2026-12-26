@@ -125,7 +125,6 @@ impl JobExecutionAssessment {
                     error_code: source.error_code,
                     missing_right: None,
                     unread_counts: Vec::new(),
-                    part: None,
                     costliest: None,
                     failure_kinds: None,
                     calls_without_entry: None,

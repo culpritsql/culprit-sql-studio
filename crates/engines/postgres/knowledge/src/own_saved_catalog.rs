@@ -8,7 +8,7 @@ use culprit_model::{
 use culprit_protocol::{
     DatasetFields,
     saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, TableOption},
-    synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
+    synthesis_catalog::{CatalogPolicy, ListedTable, coverage::CatalogCoverage},
 };
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay> SavedCatalog
@@ -18,7 +18,7 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay> SavedCatalog
         requires_local_owner_without_incarnation: false,
         shares_cluster_catalog: false,
         numbers: Some(crate::family::retained_catalog::numbers),
-        listed_table: Some(crate::family::retained_catalog::listed_table),
+        listed_table: ListedTable::Of(crate::family::retained_catalog::listed_table),
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
     type Table = TableStat;

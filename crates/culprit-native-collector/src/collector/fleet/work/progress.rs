@@ -1,13 +1,10 @@
 //! Decide progress from the exact journaled request and a settled scheduled capture.
 //! Query history has its own discovery cursor and interval receipts.
 
-use super::{CatalogPosition, Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
+use super::{Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
-use culprit_model::{
-    CaptureIdentity, Error, Result, StateSourceCoverage, coverage::ListedTables, error_detail::CollectionStop,
-    locate_error, plan::digest,
-};
+use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, TelemetryRange};
 
 pub(super) struct Progress {
@@ -38,8 +35,7 @@ const LARGE_LIST_ROWS: u32 = 10_000;
 fn has_large_list(manifest: &CollectionManifest) -> bool {
     let snapshot = manifest.description.as_ref().and_then(|source| source.observation.snapshot());
     snapshot.filter(|snapshot| snapshot.dataset.is_catalog()).is_some_and(|list| {
-        let ended_early = |source: &StateSourceCoverage| matches!(source.tables, Some(ListedTables::First { .. }));
-        list.records > LARGE_LIST_ROWS || list.sources.iter().any(ended_early)
+        list.records > LARGE_LIST_ROWS || list.sources.iter().any(|source| source.cut_message().is_some())
     })
 }
 
@@ -108,15 +104,7 @@ impl Checkpoint {
             durable_gaps.push(gap(range, reason)?);
         }
         let mut expired = None;
-        if action == Action::Retry {
-            if let Some(position) = self.catalog.take() {
-                self.catalog = position.after_failure(&manifest.status);
-                if self.catalog.is_none() {
-                    self.pending = None;
-                }
-            }
-        } else {
-            self.catalog = CatalogPosition::following(manifest);
+        if action != Action::Retry {
             if let Some((from, until)) = history_window(&request) {
                 let expired_at = (action == Action::NativeRetention).then_some(now);
                 let history = manifest.description.as_ref().and_then(|source| source.observation.sample_history());

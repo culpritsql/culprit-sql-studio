@@ -1,6 +1,6 @@
 use super::fixture::row;
 use super::*;
-use crate::catalog::sql::{TriggerSelection as Selection, triggers as select_sql};
+use crate::catalog::sql::{CatalogWindow, TriggerSelection as Selection, triggers as select_sql};
 use crate::catalog::triggers::MssqlDmlTrigger;
 use crate::row::{Val, replace};
 use crate::session::ReadError;
@@ -32,9 +32,9 @@ fn hidden_event_properties_remain_unknown_and_do_not_become_disabled_or_empty_tr
             .is_err()
     );
     assert!(select_sql(Selection::ActiveTables).contains("tr.is_disabled=0 AND parent.type='U'"));
-    assert!(!select_sql(Selection::AllDml).contains("tr.is_disabled=0"));
-    assert!(select_sql(Selection::AllDml).contains("TOP (@P1)"));
-    assert!(select_sql(Selection::AllDml).contains("MAXDOP 1"));
+    let all = select_sql(Selection::AllDml(CatalogWindow::Between));
+    assert!(!all.contains("tr.is_disabled=0"));
+    assert!(all.contains("TOP (@P1)") && all.contains("MAXDOP 1"));
 }
 #[tokio::test]
 async fn application_reads_use_the_same_decoder_and_do_not_retry_an_interrupted_catalog_query() {

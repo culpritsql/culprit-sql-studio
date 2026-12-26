@@ -6,7 +6,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_mssql_knowledge::{
-    catalog::{capture::CatalogRead, reads::capture::CatalogRequest},
+    catalog::{capture::CatalogRead, reads::capture::fixture::known_objects},
     session::SqlServerSession,
 };
 use culprit_protocol::CollectionSubject;
@@ -69,10 +69,10 @@ impl NativeStreamRead for SlowServer {
     }
 }
 
-/// As many rows as the first page asks for, so that another one follows.
-fn full_page(read: CatalogRead) -> Vec<Rec> {
-    let of = |id| [("object_id", Val::Int(id)), ("full_text_object_id", Val::Int(id))];
-    (1..=50).map(|id| replace(&row(read), &of(id)[..if read == CatalogRead::Tables { 2 } else { 1 }])).collect()
+/// Which objects there are: more than the first part has.
+fn many_objects(read: CatalogRead) -> Vec<Rec> {
+    let one = known_objects(read, [&row(read)]).unwrap();
+    (1..=51).map(|id| replace(&one[0], &[("object_id", Val::Int(id))])).collect()
 }
 
 /// Reads until the first error, closes, and returns the account and the statements that asked for a page.
@@ -116,7 +116,7 @@ async fn stopped(
         approval: None,
     };
     let session = ReadSession::new(provider.pool.clone(), budget);
-    let mut reader = CatalogRequest { read, after: None }.declare(opening, OnSession(session));
+    let mut reader = read.declare(opening, OnSession(session));
     let error = async {
         reader.describe().await?;
         reader.begin().await?;
@@ -157,11 +157,11 @@ async fn every_catalog_names_the_page_that_ran_out_of_time() {
 #[tokio::test(start_paused = true)]
 async fn a_later_page_is_counted_and_its_limit_told_apart() {
     for read in [CatalogRead::Tables, CatalogRead::Indexes] {
-        let pages = || vec![(FAST, full_page(read)), (NEVER, vec![])];
+        let pages = || vec![(FAST, many_objects(read)), (FAST, vec![]), (NEVER, vec![])];
         let (account, sent) = stopped(read, FAST, pages(), |_| {}).await;
-        assert_eq!((account.page, account.limit), (Some(2), Some(TimeLimit::Statement)), "{read:?}");
-        assert_eq!(sent.len(), 2);
-        assert_eq!(account.statement.unwrap().template_id, digest(sent[1].as_bytes()));
+        assert_eq!((account.page, account.limit), (Some(3), Some(TimeLimit::Statement)), "{read:?}");
+        assert_eq!(sent.len(), 3);
+        assert_eq!(account.statement.unwrap().template_id, digest(sent[2].as_bytes()));
 
         // With less time left for the whole capture than a statement may take, that limit is the one it runs into.
         let (account, _) = stopped(read, FAST, vec![(NEVER, vec![])], |budget| budget.total_timeout_ms = 1_200).await;

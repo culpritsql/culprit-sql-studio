@@ -306,7 +306,6 @@ fn report_for(
             missing_right: None,
             stopped: None,
             unread_counts: Vec::new(),
-            part: None,
             costliest: None,
             failure_kinds: None,
             calls_without_entry: None,

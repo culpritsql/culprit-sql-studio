@@ -3,7 +3,7 @@
 pub mod coverage;
 mod policy;
 
-pub use policy::{CatalogPolicy, SavedNumbers, SavedObject, TableNumber};
+pub use policy::{CatalogPolicy, ListedTable, SavedNumbers, SavedObject, TableNumber};
 
 use crate::derived_diagnosis::JUDGED_INPUT;
 use chrono::{DateTime, Utc};

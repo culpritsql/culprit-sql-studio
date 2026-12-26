@@ -1,9 +1,12 @@
-//! A catalog that doesn't fit into one capture, up to the file and the checkpoint that the collector keeps.
+//! A catalog that doesn't fit into one capture, up to the file and the coverage that the collector keeps.
 
 use super::*;
 use crate::outbox_capture::SingleSource;
 use culprit_admission::SourceGate;
-use culprit_model::{coverage::CatalogPart, coverage::SourceState};
+use culprit_model::{
+    coverage::{ListedTables, SourceState},
+    error_detail::CollectionStop,
+};
 use culprit_native_collector::collector::capture::collect_once;
 use culprit_protocol::CollectionStatus;
 use tokio_util::sync::CancellationToken;
@@ -15,15 +18,14 @@ fn table(object: i64) -> NativeRow {
     )
 }
 
-async fn capture(after: Option<Vec<i32>>, objects: std::ops::RangeInclusive<i64>) -> (CollectionManifest, Vec<String>) {
-    let dataset = catalog_dataset(CatalogRead::Tables);
-    let budget = CollectionBudget { page_rows: 2, max_snapshot_rows: 3, ..Default::default() };
-    let selection = match after {
-        Some(after) => CollectionSelection::continued_snapshot(dataset, after),
-        None => CollectionSelection::plain_snapshot(dataset),
+#[tokio::test]
+async fn a_catalog_over_the_row_limit_is_a_finished_capture_that_says_how_many_tables_it_lacks() {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(catalog_dataset(CatalogRead::Tables)),
+        budget: CollectionBudget { page_rows: 2, max_snapshot_rows: 3, ..Default::default() },
     };
-    let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget };
-    let rows = objects.map(table).collect();
+    let rows = (1..=5).map(table).collect();
     let (source, trace) = azure_catalog_capture(CatalogRead::Tables, &request, rows, true, true);
     let request = CollectionRequest { budget: bounded_budget(CatalogRead::Tables, &request.budget), ..request };
     let root = tempfile::tempdir().unwrap();
@@ -36,48 +38,15 @@ async fn capture(after: Option<Vec<i32>>, objects: std::ops::RangeInclusive<i64>
     )
     .await
     .unwrap();
-    let statement = trace.calls().into_iter().find(|call| call.sql.contains("TOP (@P1)")).unwrap();
-    (manifest, statement.parameters.iter().map(|parameter| format!("{parameter:?}")).collect())
-}
-
-#[tokio::test]
-async fn a_catalog_over_the_row_limit_is_a_finished_capture_and_the_next_one_reads_the_rest() {
-    let (first, _) = capture(None, 1..=4).await;
-    let (rest, parameters) = capture(Some(vec![3]), 4..=5).await;
-    let part = |after, through| Some(CatalogPart { after, through });
-    for (manifest, records, expected) in [(first, 3, part(None, Some(vec![3]))), (rest, 2, part(Some(vec![3]), None))] {
-        assert_eq!(manifest.status, CollectionStatus::Complete);
-        let snapshot = manifest.description.as_ref().unwrap().observation.snapshot().unwrap();
-        let [source] = snapshot.sources.as_slice() else { panic!("one source") };
-        assert_eq!((snapshot.records, source.records, source.state), (records, records, SourceState::Partial));
-        assert_eq!(source.part, expected);
-        let outcome = culprit_model::coverage::read_outcome(source, records as usize, true).unwrap();
-        assert!(outcome.reason_text().unwrap().contains("object ID 3"));
-    }
-    assert_eq!(parameters, ["Integer(4)", "Integer(4)"], "one row more than there is room, from the next ID on");
-}
-
-/// A capture that goes on somewhere else than asked would leave a hole that nobody sees.
-#[tokio::test]
-async fn an_answer_to_another_position_and_a_position_that_names_no_row_are_refused() {
-    let (manifest, _) = capture(Some(vec![3]), 4..=5).await;
-    let source = manifest.description.unwrap();
-    let mut request = manifest.request;
-    source.matches_request(&request).unwrap();
-    let dataset = catalog_dataset(CatalogRead::Tables);
-    for selection in
-        [CollectionSelection::continued_snapshot(dataset, vec![2]), CollectionSelection::plain_snapshot(dataset)]
-    {
-        request.selection = selection;
-        assert!(source.matches_request(&request).is_err());
-    }
-    for (dataset, after) in [
-        (dataset, vec![]),
-        (dataset, vec![1, 2, 3, 4]),
-        (SnapshotDataset::Settings, vec![1]),
-        (catalog_dataset(CatalogRead::IndexOperations), vec![1]),
-    ] {
-        request.selection = CollectionSelection::continued_snapshot(dataset, after);
-        assert!(request.validate().is_err());
-    }
+    assert_eq!(manifest.status, CollectionStatus::Complete);
+    let snapshot = manifest.description.as_ref().unwrap().observation.snapshot().unwrap();
+    let [source] = snapshot.sources.as_slice() else { panic!("one source") };
+    assert_eq!((snapshot.records, source.records, source.state), (3, 3, SourceState::Partial));
+    let first = ListedTables::First { read: 3, of: 5, stopped: CollectionStop::RowLimit };
+    assert_eq!(source.tables, Some(first));
+    let outcome = culprit_model::coverage::read_outcome(source, 3, true).unwrap();
+    assert!(outcome.reason_text().unwrap().contains("3 of the 5 tables"), "{:?}", outcome.reason_text());
+    let statement = trace.calls().into_iter().find(|call| call.sql.contains("BETWEEN")).unwrap();
+    let parameters = statement.parameters.iter().map(|parameter| format!("{parameter:?}")).collect::<Vec<_>>();
+    assert_eq!(parameters[0], "Integer(4)", "one row more than there is room for");
 }

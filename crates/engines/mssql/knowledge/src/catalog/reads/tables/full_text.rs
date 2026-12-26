@@ -1,5 +1,5 @@
 //! A one-to-zero-or-one persisted catalog companion, never a full-text population/queue traversal.
-use crate::catalog::sql::{CatalogWindow, TABLE_PAGE};
+use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText};
 use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::Result;
@@ -19,7 +19,6 @@ const UNAVAILABLE_COLUMNS: &str = r#"CAST(NULL AS int) AS full_text_object_id,CA
 /// Fixed catalog-layout and permission checks do not dispatch a second read or retry an unavailable source.
 pub(super) fn query(window: CatalogWindow, table_query: impl Fn(&str, &str) -> super::temporal::QueryParts) -> String {
     let (keys, key_arguments) = window.range();
-    let (page, verification) = (window.declaration(TABLE_PAGE), window.verification());
     let joined = super::temporal::expression(table_query(
         COLUMNS,
         &format!("LEFT JOIN {CATALOG} ft ON ft.object_id=t.object_id"),
@@ -43,7 +42,7 @@ DECLARE /* culprit */ @culprit_full_text_availability int=CASE
     OR (name=N'change_tracking_state' AND system_type_id=TYPE_ID(N'char') AND max_length=1)))=6 THEN 0
  ELSE 1 END;
 {temporal}
-{page}{index_operations}
+{index_operations}
 DECLARE /* culprit */ @culprit_index_major int=@culprit_temporal_major,
  @culprit_index_edition int=@culprit_temporal_edition,
  @culprit_index_metadata int=@culprit_temporal_metadata;
@@ -55,7 +54,7 @@ ELSE
  SET /* culprit */ @culprit_table_sql={unavailable};
 EXEC /* culprit */ sys.sp_executesql @culprit_table_sql,
  N'@P1 int{keys},@culprit_full_text_availability int{parameters}',
- @P1=@P1{key_arguments},@culprit_full_text_availability=@culprit_full_text_availability{arguments};{verification}"#
+ @P1=@P1{key_arguments},@culprit_full_text_availability=@culprit_full_text_availability{arguments};"#
     )
 }
 

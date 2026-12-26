@@ -41,7 +41,7 @@ pub(super) fn replies(read: CatalogRead, edition: i64, before: NativeRow, after:
     if read == CatalogRead::IndexOperations {
         replies.push(Ok(vec![native::index_operation_layout()]));
     }
-    replies.push(Ok(vec![instance_pressure()]));
+    replies.extend((0..native::statements(read)).map(|_| Ok(vec![instance_pressure()])));
     replies.extend(native_owner(edition, after));
     if read != CatalogRead::IndexOperations {
         replies.push(Ok(vec![native::clock(UNTIL)]));
@@ -90,8 +90,9 @@ async fn completes(read: CatalogRead, edition: i64, writable: bool) {
         completed.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
     ));
-    assert_eq!(trace.stream_count(), 1);
-    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 13);
+    let statements = native::statements(read);
+    assert_eq!(trace.stream_count(), statements);
+    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + 2 * statements);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 }
@@ -149,16 +150,16 @@ async fn changed_file_recovery_creation_member_process_role_or_transport_cannot_
             let mut data =
                 replies(CatalogRead::Tables, edition, authority(edition, true, FROM), authority(edition, true, UNTIL));
             if change == "member" {
-                let Ok(rows) = &data[7] else { panic!() };
-                data[7] = Ok(vec![replace(&rows[0], &[("server_name", Val::Text("different-member".into()))])]);
+                let Ok(rows) = &data[8] else { panic!() };
+                data[8] = Ok(vec![replace(&rows[0], &[("server_name", Val::Text("different-member".into()))])]);
             } else if change == "process" {
-                data[8] = Ok(vec![instance_epoch(101)]);
+                data[9] = Ok(vec![instance_epoch(101)]);
             }
             let script = StreamScript {
                 replies: data,
                 batches: vec![batch(native::row(CatalogRead::Tables), true)],
                 generation: Some(1),
-                change_generation_at: (change == "transport").then_some(8),
+                change_generation_at: (change == "transport").then_some(10),
                 ..Default::default()
             };
             let (mut source, _) = source(CatalogRead::Tables, script, CollectionBudget::default());
@@ -201,7 +202,7 @@ async fn missing_native_owner_role_or_transport_stops_before_pressure_layout_and
 async fn hidden_initial_metadata_never_becomes_an_empty_catalog_and_lost_final_visibility_stays_partial() {
     for final_visibility in [false, true] {
         let mut data = replies(CatalogRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL));
-        let position = if final_visibility { 10 } else { 4 };
+        let position = if final_visibility { 11 } else { 4 };
         data[position] = Ok(vec![replace(&native::clock(UNTIL), &[("metadata_visibility", Val::Int(0))])]);
         let script = StreamScript {
             replies: data,
@@ -263,14 +264,14 @@ async fn only_a_drained_single_stream_can_recheck_and_empty_scope_is_confirmed_w
                 culprit_model::coverage::SourceState::Collected
             }
         );
-        assert_eq!(trace.stream_count(), 1);
+        assert_eq!(trace.stream_count(), 2);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 
 #[tokio::test]
 async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never_publish_complete_catalogs() {
-    for case in ["foreign-row", "late-error", "caller-12"] {
+    for case in ["foreign-row", "late-error", "caller-14"] {
         let row = if case == "foreign-row" {
             replace(&native::row(CatalogRead::Tables), &[("database_id", Val::Int(6))])
         } else {
@@ -289,11 +290,11 @@ async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never
             ..Default::default()
         };
         let budget =
-            CollectionBudget { max_queries: if case == "caller-12" { 12 } else { 13 }, ..CollectionBudget::default() };
+            CollectionBudget { max_queries: if case == "caller-14" { 14 } else { 15 }, ..CollectionBudget::default() };
         let (mut source, trace) = source(CatalogRead::Tables, script, budget);
         source.describe().await.unwrap();
         let page = source.read_page(TelemetryStream::OperationalSamples, None).await;
-        let stop = if case == "caller-12" {
+        let stop = if case == "caller-14" {
             page.unwrap();
             CollectionStop::from_error(&source.finish().await.unwrap_err())
         } else {

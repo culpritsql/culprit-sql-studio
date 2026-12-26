@@ -1,6 +1,7 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use crate::catalog::reads::statistics;
+use crate::catalog::sql::CatalogWindow;
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -13,8 +14,8 @@ impl CatalogRecipe for Statistics {
     async fn layout<R: SqlServerSession>(&self, _reader: &mut R, _budget: &CollectionBudget) -> Result<()> {
         Ok(())
     }
-    fn query(&self, _: &()) -> String {
-        statistics::window_sql(crate::catalog::sql::CatalogWindow::Seek)
+    fn query(&self, _: &(), window: CatalogWindow) -> String {
+        statistics::window_sql(window)
     }
     fn decode(&self, row: &NativeRow, _: &()) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::Statistics(Box::new(crate::catalog::statistics::MssqlStatisticsSnapshot::decode(row)?)))

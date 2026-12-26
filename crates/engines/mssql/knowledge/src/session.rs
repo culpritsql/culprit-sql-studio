@@ -85,10 +85,10 @@ pub trait StreamDeclaration: Send + Sync {
     /// An absent statement is a native not-applicable result, distinct from an empty stream.
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
-    /// Called only after a statement drains. A continuation uses the original description and passes through
-    /// admission again on the next demand.
-    fn advance(&mut self, _time: StreamTime) -> bool {
-        false
+    /// Called only after a statement drains. If another one follows, it says how long the server rests before it. That
+    /// one uses the original description and passes through admission again on the next demand.
+    fn advance(&mut self, _time: StreamTime) -> Option<Duration> {
+        None
     }
     async fn recheck<S: SqlServerSession>(
         &self,

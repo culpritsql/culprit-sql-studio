@@ -1,8 +1,8 @@
 //! What the streamed reads send, in every layout that a server can report.
 use crate::catalog::{
     capture::CatalogRead,
-    reads::{index_operations, indexes, partitions, statistics, tables, triggers},
-    sql::{self, CatalogWindow},
+    reads::{capture::object_list::objects_sql, index_operations, indexes, partitions, statistics, tables, triggers},
+    sql::{self, CatalogWindow, ObjectSelection},
 };
 use crate::plan_cache::reads::{
     actual,
@@ -17,27 +17,30 @@ use culprit_protocol::CollectionBudget;
 
 pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<String> {
     let limit = MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize);
-    let sql = match read {
-        CatalogRead::Tables => tables::window_sql(&tables::Layout::new(true), CatalogWindow::Seek),
+    let about = |window| match read {
+        CatalogRead::Tables => vec![tables::window_sql(&tables::Layout::new(true), window)],
         CatalogRead::Indexes => {
-            indexes::window_sql(&indexes::Layout { with_dmvs: true, expression_limit: limit }, CatalogWindow::Seek)
+            vec![indexes::window_sql(&indexes::Layout { with_dmvs: true, expression_limit: limit }, window)]
         }
         CatalogRead::IndexOperations => {
             let mut statements = vec![index_operations::Layout::inventory_sql()];
             for layout in index_operations::Layout::declared_layouts() {
                 statements.push(index_operations::select_sql(&layout));
             }
-            return statements;
+            statements
         }
-        CatalogRead::Columns => sql::column_window(limit, CatalogWindow::Seek),
-        CatalogRead::CheckConstraints => sql::check_constraints(limit),
-        CatalogRead::ForeignKeys => sql::foreign_key_window(CatalogWindow::Seek),
-        CatalogRead::Statistics => statistics::window_sql(CatalogWindow::Seek),
-        CatalogRead::Objects => sql::objects(false),
-        CatalogRead::Triggers => triggers::select_sql(triggers::Selection::AllDml),
-        CatalogRead::Partitions => partitions::select_sql(partitions::Selection::AllIndexes, limit),
+        CatalogRead::Columns => vec![sql::column_window(limit, window)],
+        CatalogRead::CheckConstraints => vec![sql::check_constraints(limit, window)],
+        CatalogRead::ForeignKeys => vec![sql::foreign_key_window(window)],
+        CatalogRead::Statistics => vec![statistics::window_sql(window)],
+        CatalogRead::Objects => vec![sql::objects(ObjectSelection::All(window))],
+        CatalogRead::Triggers => vec![triggers::select_sql(triggers::Selection::AllDml(window))],
+        CatalogRead::Partitions => vec![partitions::select_sql(partitions::Selection::AllIndexes(window), limit)],
     };
-    vec![sql]
+    match objects_sql(read) {
+        Some(objects) => std::iter::once(objects).chain(CatalogWindow::PARTS.into_iter().flat_map(about)).collect(),
+        None => about(CatalogWindow::All),
+    }
 }
 
 /// The load is checked again before the stream starts.

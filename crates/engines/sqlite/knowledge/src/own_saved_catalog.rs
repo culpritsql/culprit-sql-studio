@@ -14,7 +14,7 @@ use culprit_protocol::{
     saved_catalog::{
         CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, SavedCatalogRow, TableOption,
     },
-    synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
+    synthesis_catalog::{CatalogPolicy, ListedTable, coverage::CatalogCoverage},
 };
 
 /// The declared read that this capture came from. `None` if another source brought it.
@@ -29,7 +29,7 @@ impl SavedCatalog for SqliteFact {
         requires_local_owner_without_incarnation: false,
         shares_cluster_catalog: false,
         numbers: None,
-        listed_table: None,
+        listed_table: ListedTable::Never,
     };
     const SOURCES: CatalogSources = CatalogSources::AsRead;
     type Table = TableStat;

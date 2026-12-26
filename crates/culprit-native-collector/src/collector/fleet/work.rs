@@ -24,10 +24,8 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-mod catalog;
 mod progress;
 mod retained;
-use catalog::CatalogPosition;
 use progress::Refusal;
 pub(super) use progress::record_gap;
 use retained::Retained;
@@ -41,8 +39,6 @@ pub struct Checkpoint {
     pub(super) pending_gap: Option<TelemetryRange>,
     /// What the source last said about how far back its resource history reaches.
     pub(super) retained: Option<Retained>,
-    /// Where the next capture of a large catalog goes on. Absent when it starts at the beginning.
-    pub(super) catalog: Option<CatalogPosition>,
     /// Where the source of events said that the next read goes on.
     pub(super) events: Option<String>,
     pub(super) history: Option<history::Scan>,

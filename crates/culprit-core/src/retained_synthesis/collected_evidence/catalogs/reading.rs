@@ -268,7 +268,7 @@ where
             .unzip();
         match Catalog::<Own>::changed_in_between(&catalogs) {
             ChangedInBetween::Nothing => {}
-            ChangedInBetween::Rows(rows) => selection.leave_out(inputs.into_iter().zip(rows)),
+            ChangedInBetween::Rows(rows) => selection.leave_out_changed(inputs.into_iter().zip(rows)),
             ChangedInBetween::Database => selection.withhold_catalogs(),
         }
         CatalogContext::of(selection, owner, Reading { host: self, left: Default::default() })

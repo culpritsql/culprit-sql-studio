@@ -1,5 +1,6 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
+use crate::catalog::sql::{CatalogWindow, check_constraints};
 use crate::row::{NativeRow, RowError};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -13,8 +14,8 @@ impl CatalogRecipe for CheckConstraints {
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize), reader.engine()))
     }
-    fn query(&self, (limit, _): &Self::Layout) -> String {
-        crate::catalog::sql::check_constraints(*limit)
+    fn query(&self, (limit, _): &Self::Layout, window: CatalogWindow) -> String {
+        check_constraints(*limit, window)
     }
     fn decode(&self, row: &NativeRow, (limit, engine): &Self::Layout) -> Result<CatalogRow, RowError> {
         Ok(CatalogRow::CheckConstraint(Box::new(crate::catalog::check_constraints::MssqlCheckConstraint::decode(

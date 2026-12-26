@@ -2085,36 +2085,27 @@ gets no advice about its tables and indexes.
 
 A configuration of your own that sets `max_snapshot_rows` to 10,000 keeps that limit. The shipped one allows 100,000.
 
-### SQL Server catalogs in pages
+### Many tables on SQL Server
 
-SQL Server's tables, indexes, columns and statistics are read in pages, each with a statement of its own that has one
-second. The first page has 50 rows. Each later one aims at a quarter of that second and has at most 1,000 rows. After a
-page that took more than half a second, the next is half as large. A page of tables or indexes sums the storage of its own
-tables only, not of the whole database. This keeps each statement short. It doesn't make the whole catalog cheaper: four
-pages of 1,000 tables cost more than one statement over all of them.
+SQL Server's tables, indexes, columns, statistics, foreign keys, check constraints, triggers, objects and partition
+boundaries are nine lists, and each is read in the same way: which tables there are, their rows in parts with a rest after
+each, and once more which tables there are. The limits are the same too: one second for a statement, 15 seconds for the
+whole list and 100,000 rows. Large lists come once a day. A table that gets another name meanwhile is treated as on
+PostgreSQL. Three things differ:
 
-A capture has at most 10,000 rows, 12 pages and 10 seconds. If it reaches one of these limits or the size limit of its
-file, or if a page of 10 rows still takes more than half a second, it ends in good order with the rows it has. Its source
-is then marked incomplete, with the number of rows that were read. A statement that does run into its second ends the
-connection. Then the capture is incomplete, and its earlier pages are kept for inspection but don't count as evidence.
+- **It begins with little.** SQL Server ends the connection if a statement runs into its second, and the whole list is lost
+  with it. So the first statements ask which tables there are, 1,000 at a time, and then for the rows of 50. After a quick
+  answer, the next statement asks for up to four times as many, but for no more than 500 tables. After a statement that took
+  more than half a second, it asks for half as many. Only a database with more than 50,000 tables gets larger parts.
+- **It looks at the load each time.** If the server has become too busy before the next statement, the read gives up and
+  tries again later.
+- **Some lists have more than tables.** The lists of indexes and triggers have views too, and the list of objects also has
+  procedures, functions and triggers. All of them count when the list says how many it reached.
 
-The next capture of an incomplete catalog goes on behind the last row, and after the end the one after it starts at the
-beginning again. Each capture says which part it has: the object IDs of the row that it starts behind and of its last row.
-A catalog that needs four captures is read once a day, because a catalog is due every six hours. Foreign keys, check
-constraints, triggers, objects and partition boundaries have one statement for each capture and go on in the same way. If
-two captures in a row fail at the same place, the next one starts at the beginning. The operation counters of indexes come
-in no order, so a capture that reaches a limit there always starts at the beginning.
+The operation counters of indexes come in no order, so they are read with one statement and up to 10,000 rows. If there are
+more, no check uses them.
 
-An object that an incomplete capture doesn't have can still exist. It can belong to another part. The findings of the
-collector and the warehouse's functions for the current state therefore use complete captures only. The rows of every part
-are in the tables of the warehouse.
-
-`max_snapshot_rows` and `max_pages` in the configuration can lower the limit of 10,000 rows. The shipped values don't. With 250
-rows for each page of the file and up to 12 statements, 10,000 rows need at most 53 pages, and the 32 MiB of a catalog's
-file leave about 3 KB for each row.
-
-The statements alone were measured on SQL Server 2022 and 2025 with 4,000 small tables. Of the boxed versions, the collector
-reads these catalogs only from SQL Server 2022, not from 2025 yet. On Hyperscale nobody has measured them yet.
+Of the boxed versions, the collector reads these lists only from SQL Server 2022, not from 2025 yet.
 
 ### SQL Server Query Store in Standard mode
 

@@ -7,14 +7,18 @@ use culprit_model::{
 use culprit_mssql_knowledge::session::{StreamDeclaration, StreamTime};
 use culprit_protocol::{SnapshotRecheck, SourceShutdown};
 use culprit_read::{NativePagedCapture, ReadBatch};
-use std::{convert::Infallible, time::Instant};
+use std::{
+    convert::Infallible,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Pending,
     Described,
     Active,
-    BetweenStatements,
+    /// The server rests so long before the next one.
+    BetweenStatements(Duration),
     NotApplicable,
     Drained,
     Retired,
@@ -71,7 +75,8 @@ impl<R: NativeStreamRead, D: StreamDeclaration> StreamReader<R, D> {
     }
     async fn read_batch(&mut self) -> Result<ReadBatch<D::Row>> {
         loop {
-            if self.stage == Stage::BetweenStatements {
+            if let Stage::BetweenStatements(pause) = self.stage {
+                tokio::time::sleep(pause).await;
                 self.stage = Stage::Described;
                 // A declaration that has nothing more to ask ends the capture with the rows that it has.
                 self.begin_page().await?;
@@ -92,7 +97,7 @@ impl<R: NativeStreamRead, D: StreamDeclaration> StreamReader<R, D> {
             } else {
                 self.steps.complete();
                 let time = StreamTime { statement: self.began.elapsed(), capture: self.opened.elapsed() };
-                if self.declaration.advance(time) { Stage::BetweenStatements } else { Stage::Drained }
+                self.declaration.advance(time).map_or(Stage::Drained, Stage::BetweenStatements)
             };
             let complete = self.stage == Stage::Drained;
             // A batch whose rows were all left out has nothing to hand over, and neither has the empty end of a

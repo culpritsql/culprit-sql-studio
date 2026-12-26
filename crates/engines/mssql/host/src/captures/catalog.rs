@@ -22,9 +22,7 @@ pub(crate) fn prepare_catalog_capture(request: &CollectionRequest, read: Catalog
     request.validate()?;
     request.subject.require_database()?;
     match &request.selection {
-        CollectionSelection::Snapshot { dataset, input: None | Some(SnapshotInput::After(_)) }
-            if *dataset == catalog_dataset(read) =>
-        {
+        CollectionSelection::Snapshot { dataset, input: None } if *dataset == catalog_dataset(read) => {
             Ok(CatalogBinding)
         }
         _ => Err(CollectionStop::InvalidPage.error()),

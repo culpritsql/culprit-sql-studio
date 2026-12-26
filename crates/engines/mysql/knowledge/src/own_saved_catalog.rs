@@ -8,7 +8,7 @@ use culprit_model::{
 use culprit_protocol::{
     DatasetFields,
     saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, TableOption},
-    synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
+    synthesis_catalog::{CatalogPolicy, ListedTable, coverage::CatalogCoverage},
 };
 
 impl<Observed, Read, Focus> SavedCatalog for MysqlFact<Observed, Read, Focus> {
@@ -17,7 +17,7 @@ impl<Observed, Read, Focus> SavedCatalog for MysqlFact<Observed, Read, Focus> {
         requires_local_owner_without_incarnation: false,
         shares_cluster_catalog: false,
         numbers: None,
-        listed_table: Some(crate::catalog::listed_table),
+        listed_table: ListedTable::Of(crate::catalog::listed_table),
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
     type Table = TableStat;

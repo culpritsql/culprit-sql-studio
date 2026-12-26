@@ -4,7 +4,7 @@ use crate::telemetry::held::tests::server::{Answer, HOST, PORT, ScriptedSession,
 use crate::telemetry::held::tests::{Captured, owner};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
-    catalog::{capture::CatalogRead, reads::capture::CatalogRequest},
+    catalog::{capture::CatalogRead, reads::capture::fixture::known_objects},
     plan_cache::reads::capture::CacheRequest,
     plan_capture::cache::{CacheFocus, CacheRead, CacheSelection},
     query_store::identity::query_id_generation,
@@ -13,6 +13,7 @@ use culprit_mssql_knowledge::{
 };
 use culprit_protocol::{CollectionSubject, LocalResourceReadScope};
 use futures_util::future::LocalBoxFuture;
+use std::collections::VecDeque;
 
 const AT: &str = "2020-01-01T06:02:00Z";
 
@@ -33,23 +34,17 @@ impl<Header: Send + Sync + 'static, Row: Send + 'static> StreamHolder<Header, Ro
     }
 }
 
-async fn play<D: StreamRequest>(
-    read: &CaptureRead,
-    request: D,
-    server: Server,
-    answers: Vec<Answer>,
-    source: &str,
-) -> Captured
+async fn play<D: StreamRequest>(read: &CaptureRead, request: D, mut session: ScriptedSession, source: &str) -> Captured
 where
     D::Header: 'static,
     D::Row: 'static,
 {
     let budget = crate::capture_budgets::bind(read.limit, &CollectionBudget::default());
-    let mut session = server.answering(answers);
+    let server = format!("{:?}", session.server);
     session.query_limit = crate::capture_budgets::after_setup(budget.clone()).unwrap().max_queries;
     let opening =
         Opening { subject: CollectionSubject::Database, budget, host: HOST.into(), port: PORT, approval: None };
-    let captured = request.declare(opening, Played(session, format!("{server:?}"))).await;
+    let captured = request.declare(opening, Played(session, server)).await;
     Captured { sources: vec![source.into()], ..captured }
 }
 
@@ -93,11 +88,23 @@ pub(in crate::telemetry) async fn catalog(read: &CaptureRead, kind: CatalogRead)
                 (&["AS int) AS edition"], vec![Rec::of(&[("edition", Val::Int(server.edition()))])]),
                 (&[], vec![in_this_database(&rows::row(kind))]),
             ]);
-            let request = CatalogRequest { read: kind, after: None };
-            captured.push(play(read, request, server, answers, kind.source()).await);
+            let session = ScriptedSession { objects: objects(kind), ..server.answering(answers) };
+            captured.push(play(read, kind, session, kind.source()).await);
         }
     }
     captured
+}
+
+/// Too many for one statement. Another one is there when the parts have come. None for a catalog that asks for none.
+fn objects(kind: CatalogRead) -> VecDeque<Vec<Rec>> {
+    let Some(one) = known_objects(kind, [&in_this_database(&crate::telemetry::streamed::catalog_script::row(kind))])
+    else {
+        return VecDeque::new();
+    };
+    let first = crate::read::integer(&one[0], "object_id").unwrap();
+    [51, 52]
+        .map(|many| (first..first + many).map(|id| replace(&one[0], &[("object_id", Val::Int(id))])).collect())
+        .into()
 }
 
 pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> Vec<Captured> {
@@ -141,7 +148,7 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
                 (&[], vec![row.clone()]),
             ]);
             let request = CacheRequest { read: kind, focus: selected.then(&focus) };
-            captured.push(play(read, request, server, answers, kind.source()).await);
+            captured.push(play(read, request, server.answering(answers), kind.source()).await);
         }
     }
     captured
@@ -208,7 +215,7 @@ async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead) -> Ve
     let mut captured = Vec::new();
     for (focus, configured_rate_columns) in focuses {
         let answers = logical_answers(server, kind, configured_rate_columns);
-        captured.push(play(read, LogicalRequest { read: kind, focus }, server, answers, kind.source()).await);
+        captured.push(play(read, LogicalRequest { read: kind, focus }, server.answering(answers), kind.source()).await);
     }
     captured
 }

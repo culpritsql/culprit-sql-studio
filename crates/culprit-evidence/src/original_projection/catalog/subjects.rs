@@ -4,7 +4,7 @@ use super::{CatalogRow, selection::Original};
 use culprit_model::coverage::{ListedTables, StateSourceCoverage};
 use culprit_protocol::{
     RetainedRecord,
-    synthesis_catalog::{SavedNumbers, SavedObject, TableNumber},
+    synthesis_catalog::{ListedTable, SavedNumbers, SavedObject, TableNumber},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,14 +19,18 @@ pub(super) fn objects_in<'a, Row: RetainedRecord + CatalogRow>(
 pub(super) fn rows_of_gone_tables<'a>(
     sources: &[StateSourceCoverage],
     objects: impl Iterator<Item = (usize, SavedObject<'a>)>,
-    table: Option<fn(SavedObject<'a>) -> Option<&'a str>>,
+    table: ListedTable,
 ) -> Option<BTreeSet<usize>> {
     let lists = sources.iter().filter_map(|source| source.tables.as_ref());
     let gone: BTreeSet<&str> = lists.flat_map(ListedTables::gone).map(String::as_str).collect();
     if gone.is_empty() {
         return Some(BTreeSet::new());
     }
-    let table = table?;
+    let table = match table {
+        ListedTable::Never => return None,
+        ListedTable::InOwnFacts => return Some(BTreeSet::new()),
+        ListedTable::Of(table) => table,
+    };
     Some(objects.filter(|(_, row)| table(*row).is_some_and(|table| gone.contains(table))).map(|(at, _)| at).collect())
 }
 
@@ -127,10 +131,11 @@ mod tests {
         let none = BTreeMap::new();
         let named = |id| SavedObject { id, qualifiers: &none, properties: None };
         let rows = || ["orders", "orders_new", "lines"].map(named).into_iter().enumerate();
-        let by_id: fn(SavedObject<'_>) -> Option<&str> = |row| Some(row.id);
-        assert_eq!(rows_of_gone_tables(&source(&["orders_new", "users"]), rows(), Some(by_id)), Some([1].into()));
-        assert_eq!(rows_of_gone_tables(&source(&["orders_new"]), rows(), None), None);
-        assert_eq!(rows_of_gone_tables(&source(&[]), rows(), None), Some(BTreeSet::new()));
+        let gone = |tables: &[&str], table| rows_of_gone_tables(&source(tables), rows(), table);
+        assert_eq!(gone(&["orders_new", "users"], ListedTable::Of(|row| Some(row.id))), Some([1].into()));
+        assert_eq!(gone(&["orders_new"], ListedTable::Never), None);
+        assert_eq!(gone(&[], ListedTable::Never), Some(BTreeSet::new()));
+        assert_eq!(gone(&["orders_new"], ListedTable::InOwnFacts), Some(BTreeSet::new()), "it finds them itself");
     }
 
     #[test]
@@ -155,6 +160,8 @@ mod tests {
         assert_eq!(replaced(&[&[row("orders", "1")], &[row("invoices", "1")]]), ["invoices", "orders"]);
         let swapped = replaced(&[&[row("orders", "1")], &[row("orders", "2"), row("orders_old", "1")]]);
         assert_eq!(swapped, ["orders", "orders_old"]);
+        // In one list that was read in parts, one of them before the swap and the other after it.
+        assert_eq!(replaced(&[&[row("orders", "1"), row("orders", "2"), row("lines", "3")]]), ["orders"]);
     }
 
     /// Before, the indexes of one new table made those of all others unreadable.

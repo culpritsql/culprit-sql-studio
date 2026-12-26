@@ -250,7 +250,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         .into(),
                     })
                 }
-                CollectionSelection::Snapshot { dataset, input: None | Some(SnapshotInput::After(_)) } => {
+                CollectionSelection::Snapshot { dataset, input: None } => {
                     let sources = self
                         .state_sources
                         .lock()

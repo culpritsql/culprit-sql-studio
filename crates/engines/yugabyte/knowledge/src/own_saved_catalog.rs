@@ -8,7 +8,7 @@ use culprit_model::{GenericSection, Result, catalog::TableStat};
 use culprit_protocol::{
     DatasetFields,
     saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, TableOption},
-    synthesis_catalog::{CatalogPolicy, coverage::CatalogCoverage},
+    synthesis_catalog::{CatalogPolicy, ListedTable, coverage::CatalogCoverage},
 };
 
 impl<Read> SavedCatalog for YugabyteFact<Read> {
@@ -16,7 +16,7 @@ impl<Read> SavedCatalog for YugabyteFact<Read> {
         requires_local_owner_without_incarnation: false,
         shares_cluster_catalog: true,
         numbers: Some(crate::family::retained_catalog::numbers),
-        listed_table: None,
+        listed_table: ListedTable::Never,
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
     type Table = TableStat;

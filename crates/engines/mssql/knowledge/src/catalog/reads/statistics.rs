@@ -12,7 +12,7 @@ pub use crate::catalog::sql::CATALOG_CHANGED;
 pub mod fixture;
 
 pub fn select_sql() -> String {
-    window_sql(CatalogWindow::FromStart)
+    window_sql(CatalogWindow::All)
 }
 
 pub(crate) fn window_sql(window: CatalogWindow) -> String {

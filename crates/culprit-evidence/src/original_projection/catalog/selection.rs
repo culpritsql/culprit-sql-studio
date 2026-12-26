@@ -18,6 +18,7 @@ use culprit_model::{Result, Roster, derived_diagnosis::DerivedContextIssue as Is
 use culprit_protocol::{
     CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription,
     derived_diagnosis::JUDGED_INPUT,
+    saved_catalog::ChangedRows,
     settings::SettingObservation,
     synthesis_catalog::{CatalogPolicy, CatalogRole, SavedNumbers, SavedObject},
 };
@@ -252,9 +253,16 @@ where
         }
     }
 
-    /// The engine found these rows, by their positions in each of the `originals`. Nothing is said about them, and the
-    /// others stay.
-    pub fn leave_out(&mut self, rows: impl IntoIterator<Item = (u16, BTreeSet<usize>)>) {
+    /// The engine found these rows in its own facts, by their positions in each of the `originals`.
+    pub fn leave_out_changed(&mut self, rows: impl IntoIterator<Item = (u16, ChangedRows)>) {
+        for (input, ChangedRows { changed, gone }) in rows {
+            self.gone.entry(input).or_default().extend(gone);
+            self.leave_out([(input, changed)]);
+        }
+    }
+
+    /// Nothing is said about these rows, and the others stay.
+    fn leave_out(&mut self, rows: impl IntoIterator<Item = (u16, BTreeSet<usize>)>) {
         for (input, rows) in rows.into_iter().filter(|(_, rows)| !rows.is_empty()) {
             self.left_out.entry(input).or_default().extend(rows);
             self.changed_subject();

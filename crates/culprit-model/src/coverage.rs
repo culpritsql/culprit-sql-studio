@@ -792,49 +792,6 @@ impl UnplacedAnswer {
     }
 }
 
-/// The part of a catalog that one capture read. A row is named by the ID of its object, followed by the IDs of what
-/// belongs to the object, such as an index and its partition. Both ends are in the order of these IDs.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub struct CatalogPart {
-    /// The last row of the capture before. Absent when this one starts at the beginning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub after: Option<Vec<i32>>,
-    /// The last row of this capture. Absent when it reaches the end.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub through: Option<Vec<i32>>,
-}
-
-impl CatalogPart {
-    /// Whether these IDs can name a row.
-    pub fn names_row(ids: &[i32]) -> bool {
-        (1..=3).contains(&ids.len())
-    }
-
-    fn is_valid(&self) -> bool {
-        self.after.iter().chain(&self.through).all(|ids| Self::names_row(ids))
-            && match (&self.after, &self.through) {
-                (Some(after), Some(through)) => after < through,
-                (after, through) => after.is_some() || through.is_some(),
-            }
-    }
-
-    fn message(&self, source: &str) -> crate::i18n::Message {
-        let object = |ids: &Option<Vec<i32>>| ids.as_ref().and_then(|ids| ids.first()).map(ToString::to_string);
-        match (object(&self.after), object(&self.through)) {
-            (Some(from), Some(to)) => {
-                crate::message!("collection.catalog_part.middle", source = source, from = from, to = to)
-            }
-            (Some(from), None) => crate::message!("collection.catalog_part.end", source = source, from = from),
-            (None, to) => {
-                crate::message!("collection.catalog_part.start", source = source, to = to.unwrap_or_default())
-            }
-        }
-    }
-}
-
 /// How many entries of a list one capture read, when it takes the ones that cost the server the most first.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -930,7 +887,6 @@ impl CallsWithoutEntry {
 /// Why a capture that ended in good order doesn't have all rows of a source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourcePart {
-    Catalog(CatalogPart),
     Costliest(CostliestPart),
     /// The list of the entries ended at its own row limit, so there are at least this many.
     CostliestOfMore(CostliestPart),
@@ -958,8 +914,9 @@ pub enum SourcePart {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub enum ListedTables {
-    /// All that there were at the end. The list also has rows of `gone`, which were dropped or renamed while it was read:
-    /// whoever judges it leaves them out. Each is named the way its rows name it, by a number where the server has one.
+    /// All that there were at the end. The list also has rows of `gone`, which the server had no longer by then: whoever
+    /// judges it leaves them out. Each is named the way its rows name it. That is a number where the server gives one, and
+    /// otherwise the name, so a table with another name is gone as well, and the list also has it under the new one.
     Without { gone: Vec<String> },
     /// Everything about the first `read` of `of` tables. `stopped` says why the read went no further.
     First {
@@ -1033,8 +990,7 @@ impl SourcePart {
     pub fn leaves_something_out(&self) -> bool {
         match self {
             Self::Tables(tables) => tables.gone().is_empty(),
-            Self::Catalog(_)
-            | Self::Costliest(_)
+            Self::Costliest(_)
             | Self::CostliestOfMore(_)
             | Self::FailureKinds(_)
             | Self::FirstRows { .. }
@@ -1283,10 +1239,6 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<UnreadCount>>", optional)]
     pub unread_counts: Vec<UnreadCount>,
-    /// Set when the capture has only a part of a catalog.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub part: Option<CatalogPart>,
     /// Set when the capture has only the entries that cost the server the most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1448,28 +1400,27 @@ impl StateSourceCoverage {
             _ => None,
         };
         (self.all_rows, self.tables) = (None, None);
-        (self.part, self.costliest, self.calls_without_entry) = match part {
-            Some(SourcePart::Catalog(part)) => (Some(part), None, None),
-            Some(SourcePart::Costliest(part)) => (None, Some(part), None),
+        (self.costliest, self.calls_without_entry) = match part {
+            Some(SourcePart::Costliest(part)) => (Some(part), None),
             Some(SourcePart::CostliestOfMore(part)) => {
                 self.stopped = Some(CollectionStop::RowLimit);
-                (None, Some(part), None)
+                (Some(part), None)
             }
-            Some(SourcePart::FullList { calls, costliest }) => (None, costliest, Some(calls)),
+            Some(SourcePart::FullList { calls, costliest }) => (costliest, Some(calls)),
             Some(SourcePart::FirstRows { of }) => {
                 self.stopped = Some(CollectionStop::RowLimit);
                 self.all_rows = of;
-                (None, None, None)
+                (None, None)
             }
             Some(SourcePart::FirstBytes) => {
                 self.stopped = Some(CollectionStop::ByteLimit);
-                (None, None, None)
+                (None, None)
             }
             Some(SourcePart::Tables(tables)) => {
                 self.tables = Some(tables);
-                (None, None, None)
+                (None, None)
             }
-            Some(SourcePart::FailureKinds(_) | SourcePart::UnknownRest) | None => (None, None, None),
+            Some(SourcePart::FailureKinds(_) | SourcePart::UnknownRest) | None => (None, None),
         };
         self
     }
@@ -1492,7 +1443,6 @@ impl StateSourceCoverage {
     /// What this source lacks although the capture ended in good order.
     pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let rest = self.unknown_rest.then(|| crate::message!("collection.unknown_rest", source = self.source.as_str()));
-        let part = self.part.as_ref().map(|part| part.message(&self.source));
         let costliest = self.costliest.map(|part| part.message(&self.source, self.has_more_than_listed()));
         let failure_kinds = self.failure_kinds.map(|part| part.message(&self.source));
         let tables = self.tables.as_ref().and_then(|tables| tables.message(&self.source));
@@ -1514,7 +1464,7 @@ impl StateSourceCoverage {
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
         let of_sessions = [waits, blockers, transactions, memory, texts, unplaced];
-        let of_rows = [rest, part, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, late];
+        let of_rows = [rest, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, late];
         let known = of_rows.into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
@@ -1523,8 +1473,7 @@ impl StateSourceCoverage {
     /// Why a limit ended the list before its last row, so that no check judges it. None if it isn't such a list.
     pub fn cut_message(&self) -> Option<crate::i18n::Message> {
         let has_first_tables = matches!(self.tables, Some(ListedTables::First { .. }));
-        let is_cut = self.part.is_some() || self.stopped.is_some() || has_first_tables;
-        if self.state != SourceState::Partial || !is_cut {
+        if self.state != SourceState::Partial || !(self.stopped.is_some() || has_first_tables) {
             return None;
         }
         self.missing_rows_message().or_else(|| self.first_rows_message())
@@ -1538,8 +1487,7 @@ impl StateSourceCoverage {
     /// What a source that ended at a limit of rows or bytes says about the rows that it lacks, unless it knows more about
     /// them.
     fn first_rows_message(&self) -> Option<crate::i18n::Message> {
-        if self.part.is_some()
-            || self.costliest.is_some()
+        if self.costliest.is_some()
             || self.failure_kinds.is_some()
             || self.unread_log.is_some()
             || !self.unread_counts.is_empty()
@@ -1604,7 +1552,6 @@ impl StateSourceCoverage {
             time_limit_ms: None,
             stopped: None,
             unread_counts: Vec::new(),
-            part: None,
             costliest: None,
             failure_kinds: None,
             calls_without_entry: None,
@@ -1663,7 +1610,6 @@ impl StateSourceCoverage {
             && self.time_limit_ms.is_none_or(|limit| {
                 limit > 0 && self.state == SourceState::Unavailable && self.error_code == Some(ErrorCode::Timeout)
             })
-            && self.part.as_ref().is_none_or(|part| self.state == SourceState::Partial && part.is_valid())
             && self.costliest.is_none_or(|part| {
                 let leaves_out = part.read < part.of || part.read == part.of && self.has_more_than_listed();
                 self.state == SourceState::Partial && leaves_out
@@ -2188,30 +2134,6 @@ mod tests {
     const PRIMARY: Source =
         Source { name: "Custom stats", reads: "custom statistics", delivers: &[Capability::TableStats], needs: &[] };
     const SECONDARY: Source = Source { name: "Custom_stats", ..PRIMARY };
-
-    #[test]
-    fn a_part_of_a_catalog_is_never_the_whole_and_says_where_it_starts_and_ends() {
-        let part = |after: &[i32], through: &[i32]| {
-            let ids = |ids: &[i32]| (!ids.is_empty()).then(|| ids.to_vec());
-            Some(SourcePart::Catalog(CatalogPart { after: ids(after), through: ids(through) }))
-        };
-        let read = |part| StateSourceCoverage::collected("sys.columns".into(), 2).with_part(part);
-        assert_eq!(read(None), StateSourceCoverage::collected("sys.columns".into(), 2));
-        for (after, through, reason) in [
-            (vec![], vec![7, 2], "sys.columns was read only up to object ID 7. "),
-            (vec![-7, 2], vec![7], "sys.columns was read only from object ID -7 to 7. "),
-            (vec![-7], vec![], "sys.columns was read only from object ID -7 on. "),
-        ] {
-            let source = read(part(&after, &through));
-            assert!(source.is_valid() && !source.fully_observed());
-            let outcome = read_outcome(&source, 2, true).unwrap();
-            assert_eq!(outcome.state, SourceState::Partial);
-            assert!(outcome.reason_text().unwrap().starts_with(reason));
-        }
-        for (after, through) in [(vec![], vec![]), (vec![7], vec![7]), (vec![7], vec![-7]), (vec![1; 4], vec![])] {
-            assert!(!read(part(&after, &through)).is_valid());
-        }
-    }
 
     #[test]
     fn a_read_of_the_costliest_entries_says_how_many_there_are() {

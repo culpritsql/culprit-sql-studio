@@ -1,4 +1,4 @@
-//! What a page of the catalog costs on a real SQL Server, in logical reads. Its times would depend on the machine.
+//! What a part of the catalog costs on a real SQL Server, in logical reads. Its times would depend on the machine.
 use super::*;
 use crate::{
     conn::{Pool, SessionKind},
@@ -6,34 +6,19 @@ use crate::{
     test_support::{batch, config},
 };
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
-use culprit_mssql_knowledge::{
-    catalog::{
-        capture::{CatalogRead, CatalogRow},
-        reads::capture::CatalogRequest,
-    },
-    session::StreamQuery,
+use culprit_mssql_knowledge::catalog::{
+    capture::{CatalogRead, CatalogRow},
+    reads::capture::{CatalogRecipe, indexes::Indexes, tables::Tables},
+    sql::CatalogWindow,
 };
-use culprit_protocol::{CollectionSubject, SnapshotScope};
-use futures_util::{FutureExt, future::LocalBoxFuture};
+use culprit_protocol::{CollectionSubject, SnapshotScope, list_parts::NEW_PART};
+use futures_util::FutureExt;
 use std::{
     panic::AssertUnwindSafe,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const TABLES: usize = 1_500;
-
-/// Asks the stream for its first page and doesn't read it.
-struct FirstPage(ReadSession);
-impl<Header: Send + Sync + 'static, Row: Send + 'static> StreamHolder<Header, Row> for FirstPage {
-    type Held = LocalBoxFuture<'static, (ReadSession, StreamQuery)>;
-    fn hold(mut self, mut stream: impl StreamDeclaration<Header = Header, Row = Row> + 'static) -> Self::Held {
-        Box::pin(async move {
-            stream.describe(&mut self.0).await.unwrap();
-            let page = stream.begin(&mut self.0).await.unwrap().unwrap();
-            (self.0, page)
-        })
-    }
-}
 
 async fn logical_reads(reader: &mut ReadSession) -> i64 {
     let sql = "SELECT logical_reads FROM sys.dm_exec_sessions WHERE session_id=@@SPID";
@@ -52,7 +37,7 @@ async fn cost(reader: &mut ReadSession, sql: &str, parameters: &[i64]) -> (Vec<R
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server 2022, the only boxed version whose catalogs a capture reads, and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
-async fn a_page_of_the_catalog_reads_no_more_than_the_statement_over_the_whole_database() {
+async fn a_part_of_the_catalog_reads_only_what_belongs_to_its_tables() {
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     let master = Arc::new(Pool::new(config(port, "master", &password, "culprit"), None));
@@ -88,7 +73,8 @@ END;"#
         max_snapshot_rows: 10_000,
         statement_timeout_ms: 30_000,
         total_timeout_ms: 120_000,
-        max_queries: 100,
+        max_queries: crate::capture_budgets::catalog(CatalogRead::Tables, &CollectionBudget::upper_limits())
+            .max_queries,
         page_bytes: 8 * 1024 * 1024,
         ..CollectionBudget::default()
     };
@@ -100,39 +86,41 @@ END;"#
         port,
         approval: None,
     };
+    let tables = crate::tables::Layout::new(true);
     let indexes = crate::indexes::Layout { with_dmvs: true, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
-    for (read, whole) in [
-        (CatalogRead::Tables, crate::tables::select_sql(&crate::tables::Layout::new(true))),
-        (CatalogRead::Indexes, crate::indexes::select_sql(&indexes)),
-    ] {
-        let request = CatalogRequest { read, after: None };
-        let (mut reader, page) = request.clone().declare(opening(), FirstPage(session())).await;
-        // One key for tables and two for indexes.
-        let start = |rows: i64, from: i64| [vec![rows, from], vec![0; page.parameters.len() - 2]].concat();
-        for rows in [50, 200, 1_000] {
-            let (expected, before) = cost(&mut reader, &whole, &[rows]).await;
-            let (first, reads) = cost(&mut reader, &page.sql, &start(rows, i64::from(i32::MIN))).await;
-            let ids = |rows: &[Rec]| {
-                rows.iter().map(|row| crate::read::integer(row, "object_id").unwrap()).collect::<Vec<_>>()
-            };
-            assert_eq!(ids(&first), ids(&expected));
-            let (late, late_reads) = cost(&mut reader, &page.sql, &start(rows, *ids(&first).last().unwrap() + 1)).await;
-            assert_eq!(
-                late.len(),
-                if read == CatalogRead::Tables { rows.min(TABLES as i64 - rows) } else { rows } as usize
-            );
-            eprintln!("{read:?}, {rows} rows: {before} logical reads, as a page {reads}, the next page {late_reads}");
-            assert!(reads.max(late_reads) * 10 <= before * 11, "{read:?}, {rows} rows");
+    let about = |read, window| match read {
+        CatalogRead::Tables => Tables.query(&tables, window),
+        _ => Indexes.query(&indexes, window),
+    };
+    for (read, rows_of_a_table) in [(CatalogRead::Tables, 1), (CatalogRead::Indexes, 3)] {
+        let mut reader = session();
+        let limit = (TABLES * rows_of_a_table) as i64 + 1;
+        let ids =
+            |rows: &[Rec]| rows.iter().map(|row| crate::read::integer(row, "object_id").unwrap()).collect::<Vec<_>>();
+        let (all, before) = cost(&mut reader, &about(read, CatalogWindow::All), &[limit]).await;
+        let mut numbers = ids(&all);
+        assert!(numbers.is_sorted());
+        numbers.dedup();
+        assert_eq!((all.len(), numbers.len()), (TABLES * rows_of_a_table, TABLES));
+        let part =
+            |tables: &[i64]| all.iter().filter(|row| tables.contains(&ids(std::slice::from_ref(*row))[0])).count();
+        for first in [0, TABLES - 500] {
+            let tables = &numbers[first..first + 500];
+            let between = [limit, tables[0], tables[499]];
+            let (rows, reads) = cost(&mut reader, &about(read, CatalogWindow::Between), &between).await;
+            assert!(rows.len() == part(tables) && ids(&rows).iter().all(|id| tables.contains(id)));
+            eprintln!("{read:?}: {before} logical reads for all tables, {reads} for 500 from {first}");
+            assert!(reads * 2 < before, "{read:?} from {first}");
         }
-        // A table that is dropped between the two halves of the statement leaves one row less than the page had.
-        let short = page.sql.replacen("COUNT(*)\nFROM (SELECT TOP", "COUNT(*)+1\nFROM (SELECT TOP", 1);
-        assert_ne!(short, page.sql);
-        let parameters = start(50, i64::from(i32::MIN)).into_iter().map(Parameter::Integer).collect();
-        let changed = reader.query(&short, parameters, 50).await.unwrap_err();
-        assert_eq!(changed.stop(), Some(CollectionStop::SourceChanged));
+        let some = numbers.iter().copied().step_by(TABLES / NEW_PART).take(NEW_PART).collect::<Vec<_>>();
+        let these = [vec![limit], some.clone()].concat();
+        let (rows, reads) = cost(&mut reader, &about(read, CatalogWindow::These), &these).await;
+        assert!(rows.len() == part(&some) && ids(&rows).iter().all(|id| some.contains(id)));
+        eprintln!("{read:?}: {reads} for {NEW_PART} new ones");
+        assert!(reads * 2 < before, "{read:?}");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
-        let mut whole = request.declare(opening(), OnSession(session()));
+        let mut whole = read.declare(opening(), OnSession(session()));
         whole.describe().await.unwrap();
         whole.begin().await.unwrap();
         let mut ids = Vec::new();
@@ -148,9 +136,9 @@ END;"#
             }
         }
         assert!(ids.is_sorted_by(|before, after| before < after));
-        assert_eq!(ids.len(), if read == CatalogRead::Tables { TABLES } else { TABLES * 3 });
+        assert_eq!(ids.len(), TABLES * rows_of_a_table);
         let scopes = whole.recheck().await.unwrap().scopes;
-        assert!(matches!(scopes.as_slice(), [SnapshotScope::Available { complete: true, .. }]));
+        assert!(matches!(scopes.as_slice(), [SnapshotScope::Available { complete: true, part: None, .. }]));
         assert_eq!(whole.close().await, SourceShutdown::Quiescent);
     }
 }

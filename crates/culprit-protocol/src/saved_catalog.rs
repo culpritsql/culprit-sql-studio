@@ -79,12 +79,22 @@ impl<'a, Own: FactOwner> CatalogRead<'a, Own> {
     }
 }
 
+/// Rows of one capture, by their positions.
+#[derive(Default)]
+pub struct ChangedRows {
+    /// About something that was changed between the captures. Nothing is said about them.
+    pub changed: BTreeSet<usize>,
+    /// About a table that was gone when the read of this list ended. Without them the list is whole. Only an engine with
+    /// [`ListedTable::InOwnFacts`](crate::synthesis_catalog::ListedTable::InOwnFacts) finds them here.
+    pub gone: BTreeSet<usize>,
+}
+
 /// What somebody changed between the captures, as their rows show it.
 pub enum ChangedInBetween {
     /// Nothing that the rows show.
     Nothing,
-    /// In each capture, the positions of the rows about something that was changed. Nothing is said about them.
-    Rows(Vec<BTreeSet<usize>>),
+    /// In each capture, the rows that don't fit the others.
+    Rows(Vec<ChangedRows>),
     /// The captures are about different databases, so none of them belongs to another.
     Database,
 }

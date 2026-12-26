@@ -12,7 +12,7 @@ use culprit_model::{
     catalog::CatalogExpression,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
-use culprit_mssql_provider::{CatalogRead, CatalogRequest, StreamedCapture, sources};
+use culprit_mssql_provider::{CatalogRead, StreamedCapture, sources};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::{ReadBatch, SnapshotSource};
 use scripted::{StreamReply, StreamScript, catalog as native};
@@ -21,7 +21,7 @@ mod parts;
 mod records;
 pub(crate) mod scheduled;
 
-type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRequest>, CatalogBinding>;
+type Source = SnapshotSource<BuiltinCaptureFiles, StreamedCapture<CatalogRead>, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {
@@ -37,11 +37,11 @@ fn identity() -> NativeRow {
     ])
 }
 
+/// `script` has the rows of the catalog.
 fn bind(read: CatalogRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let mut request = request.clone();
     request.budget = bounded_budget(read, &request.budget);
-    let after = request.selection.catalog_position().cloned();
-    let (capture, trace) = script.catalog(CatalogRequest { read, after }, &request.budget).unwrap();
+    let (capture, trace) = script.with_known_objects(read).catalog(read, &request.budget).unwrap();
     let binding = prepare_catalog_capture(&request, read).unwrap();
     (SnapshotSource::new(capture, binding, &request).unwrap(), trace)
 }
@@ -88,11 +88,9 @@ fn azure_replies(read: CatalogRead, visible: bool, final_visible: bool) -> Repli
     if read == CatalogRead::IndexOperations {
         replies.push(Ok(vec![native::index_operation_layout()]));
     }
-    replies.extend([
-        Ok(vec![native::pressure()]),
-        Ok(vec![identity()]),
-        Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)]),
-    ]);
+    // The load, before each data query.
+    replies.extend((0..native::statements(read)).map(|_| Ok(vec![native::pressure()])));
+    replies.extend([Ok(vec![identity()]), Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)])]);
     replies
 }
 
@@ -208,9 +206,9 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         assert_eq!(table.estimated_rows, Some(Counter::new(9_007_199_254_740_993)));
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(completed.observation.snapshot().unwrap().records, 1);
-        assert_eq!(trace.stream_count(), 1);
-        assert_eq!(trace.calls().len(), 8);
-        assert_eq!(source.query_count(), 8);
+        assert_eq!(trace.stream_count(), 2);
+        assert_eq!(trace.calls().len(), 10);
+        assert_eq!(source.query_count(), 10);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }
@@ -244,7 +242,7 @@ async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_
             let snapshot = completed.observation.snapshot().unwrap();
             assert_eq!(snapshot.records, 1);
             assert_eq!(snapshot.sources[0].source, sources::FOREIGN_KEYS.name);
-            assert_eq!(trace.stream_count(), 1);
+            assert_eq!(trace.stream_count(), 2);
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }

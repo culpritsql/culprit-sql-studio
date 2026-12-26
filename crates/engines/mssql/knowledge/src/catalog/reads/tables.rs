@@ -25,7 +25,7 @@ impl Layout {
 }
 
 pub fn select_sql(layout: &Layout) -> String {
-    window_sql(layout, CatalogWindow::FromStart)
+    window_sql(layout, CatalogWindow::All)
 }
 
 pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {

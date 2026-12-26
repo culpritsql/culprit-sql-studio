@@ -13,7 +13,7 @@ use culprit_model::{Bounded, Result};
 /// Objects listed per scan, newest change first.
 const MAX_OBJECTS: usize = 300;
 
-use crate::catalog::sql::objects as select_sql;
+use crate::catalog::sql::{ObjectSelection, objects as select_sql};
 
 pub async fn changes(client: &mut impl SqlServerSession, since: &str) -> Result<Vec<CatalogChangeEvent>> {
     // These UTC values retain the app's existing current-offset estimate; export keeps native local dates instead.
@@ -21,7 +21,7 @@ pub async fn changes(client: &mut impl SqlServerSession, since: &str) -> Result<
     let Some(since) = sql_timestamp(since) else { return Ok(Vec::new()) };
     let rows = client
         .query(
-            &select_sql(true),
+            &select_sql(ObjectSelection::ChangedSince),
             vec![SqlParameter::Integer(MAX_OBJECTS as i64 + 1), SqlParameter::Text(since.clone())],
             MAX_OBJECTS + 1,
         )

@@ -10,9 +10,19 @@ pub struct CatalogPolicy {
     pub shares_cluster_catalog: bool,
     /// The numbers in a saved row. `None` if the server gives its databases and tables none, or no saved row has them.
     pub numbers: Option<for<'a> fn(SavedObject<'a>) -> SavedNumbers<'a>>,
-    /// The table that a saved row is about, named the way the engine's lists name the tables that were gone when the read
-    /// ended. `None` for an engine that doesn't read its lists in parts.
-    pub listed_table: Option<for<'a> fn(SavedObject<'a>) -> Option<&'a str>>,
+    pub listed_table: ListedTable,
+}
+
+/// How an engine finds the saved rows about tables that were gone when the read of their list ended.
+#[derive(Clone, Copy)]
+pub enum ListedTable {
+    /// It doesn't read its lists in parts.
+    Never,
+    /// By the table that a row is about, named the way the engine's lists name it.
+    Of(for<'a> fn(SavedObject<'a>) -> Option<&'a str>),
+    /// Only its own facts say which table that is. So it finds the rows itself, in
+    /// [`SavedCatalog::changed_in_between`](crate::saved_catalog::SavedCatalog::changed_in_between).
+    InOwnFacts,
 }
 
 impl CatalogPolicy {
@@ -21,7 +31,7 @@ impl CatalogPolicy {
         requires_local_owner_without_incarnation: false,
         shares_cluster_catalog: false,
         numbers: None,
-        listed_table: None,
+        listed_table: ListedTable::Never,
     };
 }
 

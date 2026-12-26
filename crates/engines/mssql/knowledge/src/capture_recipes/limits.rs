@@ -156,12 +156,21 @@ pub(super) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(super) fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
-    // Each page is charged once for admission and once for the seek. The statement and whole-capture deadlines stay.
-    CollectionBudget {
-        max_queries: requested.max_queries.min(crate::catalog::reads::capture::cursor::MAX_QUERIES),
-        ..catalog(requested)
-    }
+/// What belongs to the tables of a database, in parts if there are many. A database with more than this keeps the first ones
+/// by number, and the capture says how many there are.
+///
+/// On an emulated SQL Server 2022, which is several times slower than an ordinary one, a part of 500 tables with 1,500
+/// indexes took 0.6 to 1.1 s of CPU for the indexes and 0.2 s for the tables.
+pub(super) fn catalog_list(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&CollectionBudget {
+        page_rows: 250,
+        page_bytes: 4 * 1024 * 1024,
+        total_bytes: 128 * 1024 * 1024,
+        max_queries: crate::catalog::reads::capture::object_list::MAX_QUERIES,
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 15_000,
+        ..CollectionBudget::upper_limits()
+    })
 }
 
 pub(super) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {

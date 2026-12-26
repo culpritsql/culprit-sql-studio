@@ -15,7 +15,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
-use std::convert::Infallible;
+use std::{convert::Infallible, time::Duration};
 pub mod cached_definitions;
 pub mod cached_runtime;
 pub mod grants;
@@ -215,10 +215,10 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
         Ok(kept)
     }
-    fn advance(&mut self, time: StreamTime) -> bool {
-        let Some(ObservedCache { layout: Some(layout), goes_on, .. }) = &mut self.observed else { return false };
+    fn advance(&mut self, time: StreamTime) -> Option<Duration> {
+        let ObservedCache { layout: Some(layout), goes_on, .. } = self.observed.as_mut()? else { return None };
         *goes_on = self.recipe.advance(layout, time, &self.budget);
-        *goes_on
+        goes_on.then_some(Duration::ZERO)
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let original = self.original()?;
