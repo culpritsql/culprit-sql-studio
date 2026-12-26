@@ -1,7 +1,7 @@
 //! Bind the admitted activity request to the original native reader.
 
 use super::*;
-use culprit_core::read_adapter::bind_postgres_activity;
+use crate::captures::bind_postgres_activity;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_read::FrozenSource;
 #[cfg(test)]

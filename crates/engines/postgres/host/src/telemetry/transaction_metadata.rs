@@ -1,9 +1,9 @@
 //! An explicit source question pays one held bounded acquisition; ordinary Activity never calls this reader.
 
 use super::*;
+use crate::captures::bind_postgres_transaction;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
-use culprit_core::read_adapter::bind_postgres_transaction;
 use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::capture::TransactionRequest;
@@ -101,7 +101,7 @@ async fn capture_with_grammar<R: NativeRead>(
     let endpoint =
         ReadEndpoint { host: host.into(), port, grammar, budget: request.budget.clone(), approved: Ok(None) };
     let read = Box::pin(inspection::transaction::capture(reader, selection, &endpoint)).await?;
-    culprit_core::read_adapter::bind_postgres_transaction(read, request)
+    crate::captures::bind_postgres_transaction(read, request)
 }
 #[cfg(test)]
 mod tests;

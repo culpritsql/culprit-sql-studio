@@ -4,7 +4,7 @@ use culprit_core::telemetry::SnapshotInput;
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 use super::recipes;
-use culprit_core::read_adapter::PostgresPageBinding;
+use crate::captures::PostgresPageBinding;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
@@ -98,7 +98,7 @@ impl ReadProfile {
 }
 
 pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-    use culprit_core::read_adapter::bind_postgres_jobs;
+    use crate::captures::bind_postgres_jobs;
     use culprit_read::FrozenSource;
     request.validate()?;
     request.subject.require_database()?;

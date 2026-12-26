@@ -4,7 +4,7 @@ use culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METAD
 
 use culprit_postgres_portable::capture::PostgresQuestion;
 
-use crate::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::transaction_metadata::TransactionRead;
@@ -12,8 +12,8 @@ pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequ
     let CollectionSelection::SourceRead { focus, .. } = &request.selection else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    let point = read.point.map(|point| Box::new(point.map_actors(family_activity::bind_locked_point)));
-    let description = crate::adapter_capture::read_description(
+    let point = read.point.map(|point| Box::new(point.map_actors(super::bind_locked_point)));
+    let description = culprit_core::adapter_capture::read_description(
         focus,
         SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
         read.context,
@@ -24,11 +24,11 @@ pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequ
             if !transaction_metadata_fits_source(&point, &description) {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            Ok(TelemetryRecord::Operational(crate::Observation::sample(
+            Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
                 POSTGRES_TRANSACTION_METADATA_SOURCE,
                 point.key()?,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                    crate::facts::PostgresFact::PostgresTransactionMetadata(point),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),
                 )),
             )))
         })

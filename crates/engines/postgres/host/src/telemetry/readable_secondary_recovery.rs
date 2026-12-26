@@ -1,7 +1,7 @@
 //! One selected readonly request uses the existing held connection, recovery decoder and native bounds.
 
 use super::*;
-use culprit_core::read_adapter::bind_postgres_recovery;
+use crate::captures::bind_postgres_recovery;
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::read::QueryRead;

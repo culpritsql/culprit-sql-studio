@@ -3,7 +3,7 @@
 use culprit_model::error::Result;
 
 use super::*;
-use culprit_core::read_adapter::{bind_postgres_focused_frame, postgres_progress_focus};
+use crate::captures::{bind_postgres_focused_frame, postgres_progress_focus};
 use culprit_read::{FrozenSource, bind_profiled_source};
 
 pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {

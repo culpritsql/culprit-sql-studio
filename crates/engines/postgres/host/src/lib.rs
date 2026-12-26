@@ -47,6 +47,7 @@ impl PostgresBinding {
 }
 
 mod builtin_safety;
+mod captures;
 mod recipes;
 mod telemetry;
 
@@ -95,8 +96,8 @@ impl ProviderReads for PostgresBinding {
     }
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         let (read, plan) = self.0.query_progress(session, with_plan).await?;
-        let bound = culprit_core::read_adapter::bind_postgres_progress(read, None)?;
-        let mut progress = culprit_core::facts::postgres::project_postgres_progress(session, bound);
+        let bound = crate::captures::bind_postgres_progress(read, None)?;
+        let mut progress = crate::captures::project_postgres_progress(session, bound);
         if let Some(plan) = plan {
             match plan.explain().await.and_then(bind_plan) {
                 Ok(mut plan) => {

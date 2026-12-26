@@ -152,7 +152,7 @@ async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<C
         read.caches
             .iter()
             .map(|cache| {
-                let bound = cache.clone().map_actor(culprit_core::telemetry::family_activity::bind_locked_point);
+                let bound = cache.clone().map_actor(crate::captures::bind_locked_point);
                 assert_eq!(bound.backend_id, cache.backend_id);
                 assert_eq!(bound.transaction_started_at, cache.transaction_started_at);
                 assert_eq!(bound.cached_subxids, cache.cached_subxids);

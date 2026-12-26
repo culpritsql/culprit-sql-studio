@@ -1,6 +1,7 @@
+use crate::captures::project_postgres_progress as project;
 use crate::fixtures as test_support;
 use culprit_core::telemetry::RequestFocusPolicy;
-use culprit_core::{facts::postgres::project_postgres_progress as project, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_pgwire_host::NativeRead;
@@ -14,7 +15,7 @@ mod copy;
 mod index;
 mod non_index_tests;
 mod retained_tests;
-use culprit_core::read_adapter::{
+use crate::captures::{
     BoundPostgresProgress as CapturedProgress, PostgresProgressRead as Acquired, bind_postgres_progress,
 };
 async fn capture<R: culprit_pgwire_host::QueryRead>(

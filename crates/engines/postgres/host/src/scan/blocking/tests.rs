@@ -8,11 +8,7 @@ use culprit_postgres_knowledge::{
 };
 
 fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::ActivityEvidence {
-    let rows = frame
-        .observations()
-        .into_iter()
-        .map(culprit_core::telemetry::family_activity::bind_locked_point)
-        .collect::<Vec<_>>();
+    let rows = frame.observations().into_iter().map(crate::captures::bind_locked_point).collect::<Vec<_>>();
     culprit_core::telemetry::ActivityEvidence::select_for_engine(
         &rows,
         &culprit_protocol::collector_fleet::ActivityPolicy::default(),

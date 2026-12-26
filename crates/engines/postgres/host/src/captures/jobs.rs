@@ -2,13 +2,13 @@
 
 use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE;
 
-use crate::read_adapter::FrozenObservation;
-use crate::telemetry::*;
+use culprit_core::read_adapter::FrozenObservation;
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead;
 pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let captured = crate::facts::postgres::bind_timescale_job_read(read, request.budget.total_bytes as usize)?;
+    let captured = culprit_core::facts::postgres::bind_timescale_job_read(read, request.budget.total_bytes as usize)?;
     let description = CollectionDescription {
         target: captured.context.target,
         partition: captured.context.partition,
@@ -22,7 +22,7 @@ pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<
                 records: captured.observations.len() as u32,
                 sources: captured.sources,
             },
-            crate::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
+            culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
         ),
     };
     let records = captured.observations.into_iter().map(TelemetryRecord::Operational).collect();

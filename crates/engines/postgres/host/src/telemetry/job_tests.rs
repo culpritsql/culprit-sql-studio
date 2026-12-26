@@ -1,4 +1,5 @@
-use culprit_core::{read_adapter::bind_postgres_jobs, telemetry::*};
+use crate::captures::bind_postgres_jobs;
+use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_provider::capture::JobReader;
 use culprit_postgres_provider::{

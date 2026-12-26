@@ -368,9 +368,6 @@ pub fn bind_plan(
     culprit_portable_roster::BuiltinPlan::new(portable)
 }
 
-mod progress;
-pub use progress::project_postgres_progress;
-
 pub fn bind_replication_point(
     point: culprit_postgres_knowledge::replication::ReplicationPoint,
 ) -> crate::telemetry::ReplicationObservation {

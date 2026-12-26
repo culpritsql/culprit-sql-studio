@@ -30,7 +30,6 @@ pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
 
 mod activity;
 mod activity_census;
-pub mod family_activity;
 pub use activity_census::ActivityCensusRead;
 pub(crate) mod activity_frame;
 mod blocking;

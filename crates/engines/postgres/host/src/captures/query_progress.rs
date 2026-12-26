@@ -1,6 +1,6 @@
 //! Project a checked PostgreSQL maintenance or COPY frame into interactive progress.
-use crate::QueryProgress;
-use crate::read_adapter::{BoundPostgresProgress, PostgresProgressRead};
+use super::{BoundPostgresProgress, PostgresProgressRead};
+use culprit_core::QueryProgress;
 use culprit_postgres_knowledge::request_work::progress::{CapturedPostgresPhase, build_query_progress};
 
 pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) -> QueryProgress {
@@ -23,10 +23,10 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
     match captured.progress {
         BoundPostgresProgress::Maintenance(ref snapshot) => {
             let point = match snapshot.observations.first() {
-                Some(crate::Observation {
+                Some(culprit_core::Observation {
                     body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                            crate::facts::PostgresFact::MaintenanceProgress(point),
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::MaintenanceProgress(point),
                         )),
                     ..
                 }) => Some(point.as_ref()),
@@ -42,10 +42,10 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
         }
         BoundPostgresProgress::CurrentWork(snapshot) => {
             let point = match snapshot.observations.first() {
-                Some(crate::Observation {
+                Some(culprit_core::Observation {
                     body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                            crate::facts::PostgresFact::CurrentRequestWork(point),
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::CurrentRequestWork(point),
                         )),
                     ..
                 }) => Some((point.observed_at.clone(), (*point.progress).clone())),

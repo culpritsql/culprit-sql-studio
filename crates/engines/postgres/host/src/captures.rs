@@ -1,7 +1,10 @@
 //! Bind admitted PostgreSQL stream headers and their original rows to the host's records.
 
-use super::{PageBinding, SettingsBinding, SnapshotRecord};
-use crate::{Observation, ObservationBody, telemetry::*};
+use culprit_core::{
+    Observation, ObservationBody,
+    read_adapter::{PageBinding, SettingsBinding, SnapshotRecord},
+    telemetry::*,
+};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_postgres_knowledge::{
@@ -72,22 +75,27 @@ fn bind_row(
         PageRow::Index(row) | PageRow::Sequence(row) => {
             TelemetryRecord::from_catalog(source, culprit_model::catalog::CatalogEvidence::Counters(row))?
         }
-        PageRow::Replication(row) => TelemetryRecord::Replication(crate::facts::postgres::bind_replication_point(*row)),
+        PageRow::Replication(row) => {
+            TelemetryRecord::Replication(culprit_core::facts::postgres::bind_replication_point(*row))
+        }
         PageRow::Table(set) | PageRow::Counters(_, set) => {
             TelemetryRecord::Operational(Observation::from_counters(source, set)?)
         }
         PageRow::Retention(holder) => TelemetryRecord::Operational(Observation::engine_sample(
             source,
             holder.key()?,
-            crate::facts::PostgresFact::Retention(holder).into(),
+            culprit_core::facts::PostgresFact::Retention(holder).into(),
         )),
         PageRow::RetentionCoverage(coverage) => TelemetryRecord::Operational(Observation::engine_sample(
             source,
             coverage.key()?,
-            crate::facts::PostgresFact::RetentionCoverage(coverage).into(),
+            culprit_core::facts::PostgresFact::RetentionCoverage(coverage).into(),
         )),
     })
 }
+
+mod activity;
+pub use activity::{bind_locked_point, bind_postgres_activity};
 
 mod jobs;
 pub use jobs::bind_postgres_jobs;
@@ -100,6 +108,9 @@ pub use transaction::bind_postgres_transaction;
 
 mod blocking;
 pub use blocking::bind_postgres_blocking;
+
+mod query_progress;
+pub use query_progress::project_postgres_progress;
 
 mod progress;
 pub use progress::{

@@ -1,9 +1,9 @@
 //! Selected lock closure reuses Live's native reader; healthy Activity capture never calls it.
 
 use super::*;
+use crate::captures::bind_postgres_blocking;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
-use culprit_core::read_adapter::bind_postgres_blocking;
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::NativeRead;
@@ -102,7 +102,7 @@ async fn capture_with_profile<R: NativeRead>(
         approved,
     )
     .await?;
-    culprit_core::read_adapter::bind_postgres_blocking(read, request)
+    crate::captures::bind_postgres_blocking(read, request)
 }
 #[cfg(test)]
 mod tests;

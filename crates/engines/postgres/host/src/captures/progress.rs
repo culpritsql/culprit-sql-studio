@@ -1,9 +1,9 @@
 //! Bind the selected PostgreSQL reading to the original investigation or independent Live request.
 
-use crate::Observation;
-use crate::adapter_capture::{current_work_frame, current_work_snapshot, request_frame};
-use crate::read_adapter::FrozenObservation;
-use crate::telemetry::*;
+use culprit_core::Observation;
+use culprit_core::adapter_capture::{current_work_frame, current_work_snapshot, request_frame};
+use culprit_core::read_adapter::FrozenObservation;
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::{

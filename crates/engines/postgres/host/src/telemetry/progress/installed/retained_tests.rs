@@ -1,11 +1,12 @@
 use super::{test_support::*, *};
+use crate::captures::bind_postgres_focused_frame;
 use culprit_model::Counter;
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceWork;
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 async fn capture(reader: &mut Reader, original: &ActivityRequestFocus) -> Result<MaintenanceProgressSnapshot> {
     capture_from(
@@ -58,6 +59,51 @@ async fn exact_qualified_original_and_current_owner_can_match_without_borrowing_
     let snapshot = capture(&mut next, &source_focus).await.unwrap();
     assert_eq!(snapshot.result.binding, FocusedRequestBinding::Matched);
     assert!(snapshot.is_valid());
+}
+
+#[tokio::test]
+async fn the_maintenance_route_preserves_its_distinct_native_command_source_and_original_receipt() {
+    let captured = capture(&mut scripted_reader(), &original_focus()).await.unwrap();
+    let mut source = original_source();
+    source.partition = captured.context.partition;
+    let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
+    frame.epoch = source.partition.native_epoch().map(str::to_owned);
+    let focus = focus_from(&source, original_focus().original);
+    let original = capture(&mut scripted_reader(), &focus).await.unwrap();
+    assert_eq!(original.result.binding, FocusedRequestBinding::Matched);
+
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::MaintenanceProgress,
+            Box::new(focus.clone()),
+        ),
+        budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+    };
+    let grammar = inspection::owner().grammar();
+    let (mut io, route) = (scripted_reader(), ("fixture.invalid", 9));
+    let asked = Some(focus.request_origin());
+    let read = reader::capture(&mut io, route, 42, asked, &request.budget, reader::Mode::Retained, grammar).await;
+    let frame = bind_postgres_focused_frame(read.unwrap(), &request).unwrap();
+    assert_ne!(frame.description.source, original.coverage.source);
+    let description = CollectionDescription {
+        target: original.context.target.clone(),
+        partition: original.context.partition.clone(),
+        source: "postgres-maintenance-progress".into(),
+        continuity: culprit_model::SourceContinuity::Unverified,
+        observation: SourceObservation::maintenance_progress(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::MaintenanceProgress,
+                observed_from: original.context.observed_from.clone(),
+                observed_until: original.context.observed_until.clone(),
+                records: original.coverage.records,
+                sources: vec![original.coverage.clone()],
+            },
+            Box::new(original.result.clone()),
+        ),
+    };
+    assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&description).unwrap());
+    assert_eq!(frame.records, [TelemetryRecord::Operational(original.observations[0].clone())]);
 }
 
 #[tokio::test]
