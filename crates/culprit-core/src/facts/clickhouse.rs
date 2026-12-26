@@ -5,9 +5,7 @@ use crate::redact::SourceLabels;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::publication::PreparedNative;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
-use culprit_model::MeasurementScope;
-use culprit_model::Result;
-use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
+use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, redact::HiddenValues};
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 use culprit_protocol::CollectionSubject;
@@ -164,16 +162,10 @@ pub fn capture_observation(source: &str, fact: ClickhouseFact) -> culprit_model:
 pub use validation::check_capture as check_operational_capture;
 
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
-    snapshot.clickhouse_observations()
-}
-
-impl Snapshot {
-    pub(crate) fn clickhouse_observations(&self) -> impl Iterator<Item = &ClickHouseObservation> {
-        self.observations.iter().filter_map(|row| match &row.body {
-            ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
-            _ => None,
-        })
-    }
+    snapshot.observations.iter().filter_map(|row| match &row.body {
+        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
+        _ => None,
+    })
 }
 
 pub fn scan_observation(point: ClickHouseObservation) -> Observation {

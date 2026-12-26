@@ -1,4 +1,5 @@
-//! How long files took, from a saved capture to the finding.
+//! How long files took and how full disks are, from a saved capture to the finding.
+use culprit_clickhouse_knowledge::evidence::{ClickHouseDiskSpace, ClickHouseObservation, ClickhouseFact};
 use culprit_core::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
@@ -14,9 +15,12 @@ use culprit_portable_roster::engine_ids;
 
 use super::{
     operational_tests::{RECORDED_AT, display, mssql_database_base, policy, seal_operational},
-    saved_source_tests::{Capture, postgres_server},
+    saved_source_tests::{Capture, after_a_month, postgres_server},
 };
-use crate::capture_fixtures::cleanup::{CleanupCase, cleanup_evidence};
+use crate::capture_fixtures::{
+    cleanup::{CleanupCase, cleanup_evidence},
+    clickhouse::clickhouse_failure,
+};
 
 const READS: u64 = 500_000;
 
@@ -124,4 +128,39 @@ async fn saved_file_times_are_reported_from_twenty_milliseconds_a_read_with_thei
         let names_the_server = row.finding.summary.contains("every database on the server");
         assert_eq!(names_the_server, whole_server, "case {case}: {}", row.finding.summary);
     }
+}
+
+/// A ClickHouse server with one local disk that is this full.
+fn clickhouse_disk(used_percent: i64) -> Capture {
+    let disk = ClickHouseObservation::DiskSpace(ClickHouseDiskSpace {
+        node: "node-a".into(),
+        database: "sales".into(),
+        observed_us: 1_577_880_000_500_000,
+        disk: "default".into(),
+        available_bytes: (100 - used_percent as u64) << 30,
+        total_bytes: 100 << 30,
+    });
+    let name = disk.source_name();
+    let (mut source, _) = clickhouse_failure();
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
+        dataset: SnapshotDataset::Operational,
+        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_until: "2020-01-01T12:00:01Z".into(),
+        records: 1,
+        sources: vec![StateSourceCoverage::observed(name.into(), 1, true)],
+    });
+    let key = disk.identity().key().unwrap();
+    let fact = EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(disk)));
+    (source, vec![TelemetryRecord::Operational(Observation::sample(name, key, ObservationBody::Engine(fact)))])
+}
+
+#[tokio::test]
+async fn a_saved_disk_is_reported_when_it_is_nearly_full_and_weeks_before() {
+    // As full as today for a month.
+    assert!(after_a_month(|_| clickhouse_disk(79)).await.is_empty());
+    let [tight] = after_a_month(|_| clickhouse_disk(80)).await.try_into().unwrap();
+    assert_eq!((tight.id.as_str(), tight.severity), ("disk-space:node-a:default", Severity::Low));
+
+    let [soon] = after_a_month(|day| clickhouse_disk(75 - day)).await.try_into().unwrap();
+    assert_eq!(soon.title, "The disk default is full in about 25 days");
 }

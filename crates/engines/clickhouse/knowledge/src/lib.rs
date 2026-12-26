@@ -8,6 +8,7 @@ pub use culprit_clickhouse_portable::ID;
 
 pub mod analysis_policy;
 mod check_list;
+pub mod disk_space;
 pub mod evidence;
 pub mod guidance;
 pub mod health;

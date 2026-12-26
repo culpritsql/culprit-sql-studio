@@ -167,7 +167,6 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
     // Rows that are saved and that could give findings. No name can be added: a new source comes with its check, or with
     // the reason why it needs none. A line without a check is a source that no check exists for.
     const AWAITS_CHECK: &[(&str, &str, &[&str])] = &[
-        ("clickhouse", "system.disks", &["clickhouse-health"]),
         ("mssql", "compilation queue", &["compile-queue"]),
         ("mssql", "hyperscale-replica-topology", &["replica-lag"]),
         ("mssql", "memory grants", &["memory-queue"]),
@@ -460,11 +459,16 @@ async fn a_saved_sequence_is_reported_near_its_end_without_the_tables_and_indexe
 
 /// What is said about the sequence today, if it gave out this many numbers on each of the last 30 days.
 async fn sequence_after_a_month(per_day: i64) -> Vec<culprit_core::Finding> {
+    after_a_month(|day| mssql_sequence(&(1_300_000_000 - day * per_day).to_string())).await
+}
+
+/// What is reported today, after one capture a day. The function gets how many days ago that was.
+pub(super) async fn after_a_month(capture: impl Fn(i64) -> Capture) -> Vec<culprit_core::Finding> {
     let policy = policy();
     let mut kept = EarlierPages::default();
     let mut found = Vec::new();
     for day in (0..=30).rev() {
-        let (source, rows) = mssql_sequence(&(1_300_000_000 - day * per_day).to_string());
+        let (source, rows) = capture(day);
         let capture = seal_operational(source, rows).await;
         let original = capture.verified_original().unwrap();
         let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept)).unwrap();

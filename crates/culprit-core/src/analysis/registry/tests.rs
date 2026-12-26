@@ -355,6 +355,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     parallel-worker-shortfall  postgres
     temp-spill                 mssql postgres yugabyte mysql sqlite clickhouse
     clickhouse-health          clickhouse
+    disk-space                 clickhouse
     stale-stats                mssql postgres
     heap-table                 mssql
     dead-rows                  postgres

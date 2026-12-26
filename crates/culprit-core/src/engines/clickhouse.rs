@@ -92,7 +92,7 @@ impl super::NativeSections for ClickHouse {
         let snapshot = input.source.wire();
         let finding = input.findings.headline(DashboardSignalSlot::ColumnarHealth);
         let (health, replication) = health::operational_dashboard(
-            snapshot.clickhouse_observations(),
+            crate::facts::clickhouse::observations(snapshot),
             &snapshot.sources,
             finding,
             family_in(&snapshot.server, input.source.engine().spec()),

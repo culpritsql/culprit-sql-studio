@@ -49,6 +49,8 @@ temp-spill        Temporary resource work
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Recorded temporary I/O, internal table creation and space use, without inferring elapsed cost or a memory shortage.
 clickhouse-health  ClickHouse operational failures
                   ClickHouse · Initial query exceptions, failed mutations, replica faults and rejected asynchronous inserts recorded by the observed node.
+disk-space        Free disk space
+                  ClickHouse · Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.
 stale-stats       Stale statistics
                   SQL Server, PostgreSQL · Tables whose optimizer statistics are far behind their data, which leads to bad row estimates and plans.
 heap-table        Large tables without a clustered index

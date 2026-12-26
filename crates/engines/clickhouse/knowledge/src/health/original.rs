@@ -207,6 +207,9 @@ pub fn explain_original<'a>(
 }
 
 pub fn supports_finding(point: &ClickHouseObservation, check: &CheckId, id: &FindingId) -> bool {
+    if check == &crate::disk_space::DECLARATION.id {
+        return crate::disk_space::supports_finding(point, id);
+    }
     check == &DECLARATION.id
         && point
             .incident_subject()

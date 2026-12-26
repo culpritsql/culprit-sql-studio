@@ -7,6 +7,7 @@ metadata = "crates/culprit-model/locales/metadata"
 [owners."engine.clickhouse.knowledge"]
 fragment = "crates/engines/clickhouse/locales/knowledge"
 prefixes = [
+  "provider.clickhouse.disk.",
   "provider.clickhouse.execution_pressure.",
   "provider.clickhouse.incident.",
   "provider.clickhouse.postpone.",

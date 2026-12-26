@@ -39,6 +39,7 @@ These are examples; `culprit checks` lists the current checks. [Engine parity](p
 | `temp-spill` | Sorts and hashes exceeding `work_mem` |
 | `query-spills` | SQL Server statements in the plan cache that ran at least five times and wrote 64 MB a run to tempdb, because their reserved memory didn't suffice |
 | `terminated-queries` | Queries that YugabyteDB ended itself: a crash or a kill counts at once, the limit for temporary files from five times |
+| `disk-space` | Local disks of a ClickHouse server that are 80% full, or that will be full within a month at the speed of the last days |
 | `unindexed-fk` | Foreign keys with no index on the referencing columns |
 | `unused-index` | Indexes maintained on every write but never read, or never read on the server that was scanned |
 | `duplicate-index` | Identical or left-prefix-redundant indexes |

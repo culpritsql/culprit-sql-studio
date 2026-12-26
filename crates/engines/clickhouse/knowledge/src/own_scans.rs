@@ -19,7 +19,7 @@ const HEALTH: RowUse = RowUse::Judged(&[ClickhouseCheck::ClickhouseHealth.name()
 const DECIDED: &[(&str, RowUse)] = &[
     (CLICKHOUSE_ACTIVITY_MINUTES, HEALTH),
     (CLICKHOUSE_ASYNC_INSERTS, HEALTH),
-    (CLICKHOUSE_DISK_SPACE, RowUse::AwaitsCheck(&[ClickhouseCheck::ClickhouseHealth.name()])),
+    (CLICKHOUSE_DISK_SPACE, RowUse::Judged(&[ClickhouseCheck::DiskSpace.name()])),
     (CLICKHOUSE_DISTRIBUTED_REGRESSIONS, HEALTH),
     (CLICKHOUSE_DISTRIBUTION_QUEUE, HEALTH),
     (CLICKHOUSE_EXECUTION_PRESSURE, HEALTH),

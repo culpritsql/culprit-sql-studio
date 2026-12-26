@@ -93,6 +93,7 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 | `system.mutations` | Unfinished `ALTER TABLE ... UPDATE / DELETE` mutations with a recorded failed part and failure timestamp |
 | `system.replicas` & `system.replication_queue` | Read-only replicas and replicas whose Keeper/ZooKeeper session expired, queues delayed `>= 5` minutes, and tasks failing with retry exceptions |
 | `system.distribution_queue` | Blocked `Distributed` table send queues with pending on-disk batch files (exported with an opaque queue identity) |
+| `system.disks` | Local disks that are 80% full. From 95% on somebody has to act. With saved days before it, also a disk that will be full within a month at the speed of these days. Inserts fail on a full disk, and large merges stop earlier |
 | `system.asynchronous_insert_log` | Parsing and flush errors (`FlushError`) for asynchronous inserts |
 | `system.query_views_log` | Failed materialized-view writes and successful writes taking at least one second, with the view, destination, and originating query ID |
 | `system.query_log` on each configured node | Secondary executions linked by database, coordinator query ID and exact start time. Distributed family regressions compare mean coordinator duration over two adjacent 15-minute windows with at least five successful executions in each, a doubling of duration, and at least one additional second |

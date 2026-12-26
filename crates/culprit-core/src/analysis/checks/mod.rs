@@ -175,6 +175,7 @@ check_table! {
     }
     MAINTENANCE {
         Clickhouse::ClickhouseHealth => clickhouse::ColumnarHealthCheck,
+        Clickhouse::DiskSpace => clickhouse::DiskSpaceCheck,
         Shared::StaleStatistics => maintenance::StaleStatsCheck,
         Mssql::HeapTable => maintenance::HeapTableCheck,
         Postgres::DeadRows => maintenance::DeadRowsCheck,
