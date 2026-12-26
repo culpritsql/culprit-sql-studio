@@ -35,7 +35,7 @@ fn reading(kind: Kind, case_id: &str, score: f64, seen: [u32; 2]) -> Reading {
 
 /// From minute 10 to minute 30.
 fn listed(readings: impl IntoIterator<Item = Reading>) -> RankedAnswers {
-    let window = PublishedResourceWindow { from: at(10).canonical().into(), until: at(30).canonical().into() };
+    let window = PublishedResourceWindow { from: at(10).canonical(), until: at(30).canonical() };
     worst_first(readings, &window).unwrap()
 }
 

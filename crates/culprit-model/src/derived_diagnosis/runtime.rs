@@ -216,16 +216,10 @@ impl PeriodAccumulator {
 ///
 /// Native read counts keep the engine's unit. A byte total is not a read count,
 /// and explicit pages must agree with the database owner's page size. By default only plain counts are read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct MeasurementRules {
     page_bytes: Option<u32>,
     run_end: Option<fn(&str, &str) -> Option<RunEnd>>,
-}
-
-impl Default for MeasurementRules {
-    fn default() -> Self {
-        Self { page_bytes: None, run_end: None }
-    }
 }
 
 impl MeasurementRules {

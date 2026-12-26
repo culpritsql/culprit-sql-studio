@@ -65,6 +65,7 @@ impl Captured {
             }
             Requirement::Statistics => companion(&[sources::STATISTICS, sources::TABLES]),
             Requirement::Settings | Requirement::ConfigurationApplicability => companion(&[sources::SETTINGS]),
+            Requirement::SettingsGroup(group) => companion(&[group, sources::SETTINGS]),
             Requirement::Source(name) if is_a_companion(name) => companion(&[name]),
             Requirement::Source(name) => own(named(&[name])),
             Requirement::Observed(_, names) | Requirement::Additional(names) if !names.is_empty() => own(named(names)),

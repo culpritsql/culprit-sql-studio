@@ -11,7 +11,7 @@ use crate::{
 };
 use culprit_model::{
     ActivityScopeBasis, NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
-    derived_diagnosis::{DerivedPartKind, DerivedPlanLink},
+    derived_diagnosis::{DerivedLockBasis, DerivedPartKind, DerivedPlanLink},
     error::{DeclaredRight, SourceRefusal},
     error_detail::CollectionStop,
     identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},

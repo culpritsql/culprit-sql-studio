@@ -25,7 +25,7 @@ fn a_lost_owner_a_broken_journal_and_unconfirmed_work_end_the_collector() {
     ] {
         assert_eq!(Ending::of(&error), Some(ending), "{error:?}");
         let ended = Ended::check(&Err::<(), _>(error.clone())).unwrap_err();
-        assert_eq!((ended.ending(), ended.error().detail.clone()), (Some(ending), error.detail.clone()));
+        assert_eq!((ended.ending(), ended.error().detail), (Some(ending), error.detail));
         assert_eq!(Error::from(ended.without_native_detail()).message, error.message);
     }
 }

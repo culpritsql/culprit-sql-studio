@@ -351,7 +351,7 @@ fn a_run_that_was_cancelled_isnt_how_long_the_statement_needs() {
     let (cancelled, broken) = (fragment("failed at the time limit", 3, 30_000.0), fragment("failed", 2, 5.0));
     let all = [normal.clone(), cancelled.clone(), broken];
     assert_eq!(ends(&all), (Some(30_002.0), Some(42.0), Some(5.0)));
-    assert_eq!(ends(&[normal.clone()]), (Some(42.0), Some(42.0), Some(0.0)));
+    assert_eq!(ends(std::slice::from_ref(&normal)), (Some(42.0), Some(42.0), Some(0.0)));
     assert_eq!(ends(&[cancelled]), (Some(30_002.0), Some(0.0), Some(3.0)), "no run ended normally");
     let unknown = [normal, fragment("somehow", 1, 7.0)];
     assert_eq!(ends(&unknown), (Some(42.0), None, None), "nobody knows how one of them ended");
