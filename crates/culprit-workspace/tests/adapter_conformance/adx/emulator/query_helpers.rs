@@ -241,6 +241,8 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
     eligibility::assert_checked_cohort(emulator, &first.range, &after).await;
     let new_call = format!("FriendlySmokeNewIncidents({label},datetime({from}),datetime({until}),datetime({after}))");
     assert_eq!(count(emulator, &new_call).await, 1);
+    let since = output.incidents[0].entry.first_seen_at.as_str();
+    assert_eq!(count(emulator, &format!("{new_call} | where SeenFrom == datetime({since})")).await, 1);
     for listed in ["Findings", "FindingHistory", "Warnings"] {
         let window = format!("{label},datetime(2019),datetime({after}),datetime({after})");
         assert_eq!(count(emulator, &format!("FriendlySmoke{listed}({window})")).await, 1, "{listed}");

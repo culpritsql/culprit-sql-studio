@@ -153,7 +153,7 @@ Heads AS (SELECT * FROM $NHeads(asof={asof:DateTime64(9, 'UTC')}) WHERE Resource
     AND {from:DateTime64(9, 'UTC')}>=$FROM AND {from:DateTime64(9, 'UTC')}<{until:DateTime64(9, 'UTC')} AND {until:DateTime64(9, 'UTC')}<={asof:DateTime64(9, 'UTC')}
     AND Lifecycle='active' AND InputReadComplete AND JSONExtractString(OutputCoverage,'incidents','state')='evaluated'
     AND FirstRecordedObservation>={from:DateTime64(9, 'UTC')} AND FirstRecordedObservation<{until:DateTime64(9, 'UTC')})
-SELECT H.ResourceId,H.EpisodeId,H.ControllerVersion,H.OriginalScopeId,H.OriginalSource,H.TargetId,H.FirstRecordedObservation,
+SELECT H.ResourceId,H.EpisodeId,H.ControllerVersion,H.OriginalScopeId,H.OriginalSource,H.TargetId,H.FirstRecordedObservation,parseDateTime64BestEffort(H.NativeFirstSeenAt,9,'UTC') AS SeenFrom,
     H.ConnectionAlias,H.DatabaseName,H.Title,H.Lifecycle,H.EnrichmentStatus,H.VictimSummary,H.AttributionStatus,H.Participants,H.WaitEdges,H.SharedWaits,H.ResponsibleParts,H.Headline,toBool(isNotNull(H.Headline)) AS HeadlineKnown,H.Sql,toBool(isNotNull(H.Sql)) AS SqlKnown,H.SqlKind,toBool(isNotNull(H.SqlKind)) AS SqlKindKnown,H.QueryIds,H.PlanIds,H.Claims,H.Score,H.Waiting,H.Confidence,H.ConfidenceReasons,H.DeveloperAction,H.Verification,
     H.OriginalRecordedAt,H.OriginalObservedFrom,H.OriginalObservedUntil,H.OriginalIntervalFrom,H.OriginalIntervalUntil,H.Revision,H.RevisionId,H.RecordedAt AS InterpretationRecordedAt,H.OutputLimitations,H.ContextIssues,H.ConfiguredRules,H.OtherAnalyses,H.OtherRulesVersions
 FROM Heads AS H;

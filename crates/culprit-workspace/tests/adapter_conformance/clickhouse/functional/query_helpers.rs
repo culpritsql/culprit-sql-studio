@@ -122,6 +122,9 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(unknown, vec![vec![json!("unknown-label"), json!(false)]]);
     let new_call = format!("FriendlySmokeNewIncidents({args})");
     assert_eq!(count(server, &new_call).await, 1);
+    let since = output.incidents[0].entry.first_seen_at.datetime().timestamp_nanos_opt().unwrap();
+    let goes_on_since = format!("{new_call} WHERE SeenFrom=fromUnixTimestamp64Nano({since})");
+    assert_eq!(count(server, &goes_on_since).await, 1);
     for family in ["Findings", "FindingHistory", "Warnings", "Changes"] {
         assert_eq!(count(server,&format!("FriendlySmoke{family}(resource='{label}',from=toDateTime64('2019-01-01',9,'UTC'),until=fromUnixTimestamp64Nano({after}),asof=fromUnixTimestamp64Nano({after}))")).await,1);
     }

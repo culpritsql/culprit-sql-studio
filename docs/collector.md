@@ -3870,7 +3870,8 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --sto
 ```
 
 Then generate the [query helpers](warehouse-queries.md) again and install them: `PilotAnswers` is new, and the others
-return the new columns.
+return the new columns. `PilotNewIncidents` and `PilotRecordedIncidentAlertsDuring` also return `SeenFrom`, so an alert
+can say since when an incident goes on.
 
 To see that everything is there, ask for the new columns. In ADX:
 
@@ -3888,6 +3889,20 @@ WHERE database=currentDatabase() AND table IN ('CulpritIncidentsV1','CulpritFind
 ```
 
 Each table has to return five names.
+
+To see that the new query helpers are installed, ask for the new column of an alert. The label can be any text. In ADX,
+this returns one row:
+
+```kusto
+PilotNewIncidents("any", ago(5m), now(), now()) | getschema | where ColumnName == "SeenFrom"
+```
+
+In ClickHouse, this returns a number. An older helper answers with an error that names `SeenFrom`:
+
+```sql
+SELECT count(SeenFrom) FROM PilotNewIncidents(resource='any', from=now64(9)-INTERVAL 5 MINUTE,
+                                             until=now64(9), asof=now64(9));
+```
 
 Some columns are no longer written: `AffectedQueries`, `CulpritQueries`, `CandidateQueries`, `Mechanism` and `Caller` in
 `CulpritIncidentsV1`, and `OriginalQuery` and `EstablishedCause` in `CulpritFindingsV1`. They may stay. The collector

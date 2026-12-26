@@ -115,7 +115,9 @@ fn episode_heads_precede_window_and_rules_selection_and_alerts_join_first_origin
             && alert.contains("PilotHeads")
     );
     assert!(alert.contains("active") && alert.contains("InputReadComplete"));
-    assert!(!alert.contains("NativeFirstSeenAt") && !alert.contains("NativeLastSeenAt"));
+    // An alert says since when it goes on. That is no reason to raise one, so nothing is selected by it.
+    assert_eq!((alert.matches("SeenFrom").count(), alert.matches("NativeFirstSeenAt").count()), (1, 1));
+    assert!(!alert.contains("NativeLastSeenAt"));
     assert!(
         text.contains("OutputRowsComplete")
             && text.contains("IncidentRowsComplete")

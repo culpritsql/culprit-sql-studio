@@ -323,8 +323,9 @@ SELECT * FROM PilotNewIncidents(resource='Orders production', from=now64(9)-INTE
 
 Configure the existing alert system to retain state/deduplicate by
 `TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Use `FirstRecordedObservation` as the
-original observation timestamp. Do not dimension by AnalysisId, synthesis RecordedAt, rule version or each new
-Revision. A stateless webhook over overlapping windows can repeat any query result; the query is not an alert
+original observation timestamp. It says when Culprit found the incident, and `SeenFrom` since when it goes on. They are
+far apart if the collector couldn't diagnose for a while, so print `SeenFrom` with the alert.
+Do not dimension by AnalysisId, synthesis RecordedAt, rule version or each new Revision. A stateless webhook over overlapping windows can repeat any query result; the query is not an alert
 acknowledgement store. First collector observation is not proven outage onset. Replay/backfill of an old original
 revision keeps its old timestamp and cannot become a fresh outage just because synthesis/ingestion happened now.
 Before applying time or interpretation filters, the same original-consistency helper checks each retained revision's

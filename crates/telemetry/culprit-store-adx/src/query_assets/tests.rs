@@ -163,6 +163,7 @@ fn normal_packs_bind_human_labels_and_windows_as_typed_values_and_keep_alert_sta
         "OriginalIntervalFrom",
         "OriginalIntervalUntil",
         "FirstRecordedObservation",
+        "SeenFrom",
         "InterpretationRecordedAt",
     ] {
         assert!(alert.contains(field), "{field}");
