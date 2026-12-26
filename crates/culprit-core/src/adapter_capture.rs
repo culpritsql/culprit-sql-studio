@@ -12,7 +12,7 @@ pub use request_work::{current_work_frame, current_work_snapshot, request_frame}
 pub use workload::split_workload;
 
 use crate::telemetry::{CollectionDescription, SourceReadFocus, SourceReadQuestion};
-use culprit_model::{Result, SourceId, StateSourceCoverage};
+use culprit_model::{Result, StateSourceCoverage};
 use culprit_protocol::NativeReadContext;
 
 /// The header of an answer to a question. `asked` is what the reader really read, so a focus can't relabel its result.

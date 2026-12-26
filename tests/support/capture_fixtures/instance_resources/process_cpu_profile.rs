@@ -56,11 +56,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     }
     let topology =
         culprit_mssql::resources::processor::Topology::new(capacity.parse().unwrap(), 1, 1, Some(totals)).unwrap();
-    let mut rows = culprit_core::facts::mssql::bind_processor_topology(&topology)
-        .unwrap()
-        .into_iter()
-        .map(TelemetryRecord::Operational)
-        .collect::<Vec<_>>();
+    let mut rows = super::topology_rows(&topology);
     let pool_count = if case == ProcessCpuIntervalCase::ManyPools { 12 } else { 2 };
     for pool in 1..=pool_count {
         let native_id = if later && case == ProcessCpuIntervalCase::Roster && pool == 2 { 3 } else { pool };

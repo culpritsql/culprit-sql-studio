@@ -184,7 +184,7 @@ pub fn metadata_lock_context_result(
         partition: context.partition.clone(),
         source: name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: culprit_core::facts::mysql::metadata_lock_context_observation(
+        observation: SourceObservation::activity_source_read(
             ActivitySnapshotDescription {
                 epoch: context.partition.native_epoch().map(str::to_owned),
                 database_writable: context.database_writable,
@@ -200,7 +200,7 @@ pub fn metadata_lock_context_result(
             },
             focus.key().unwrap(),
             Box::new(context),
-            Box::new(MetadataLockContextDescription {
+            culprit_core::facts::MysqlFact::MetadataLockContextScope(Box::new(MetadataLockContextDescription {
                 request: ActivityBlockingFocusResult {
                     chain: Default::default(),
                     focus: original.clone(),
@@ -231,7 +231,7 @@ pub fn metadata_lock_context_result(
                     },
                 },
                 cohort: rows.iter().map(|row| row.key.clone()).collect(),
-            }),
+            })),
         ),
     };
     assert!(source.partition_is_consistent(), "{case:?}");

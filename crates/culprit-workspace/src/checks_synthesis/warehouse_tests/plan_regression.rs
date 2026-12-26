@@ -30,10 +30,10 @@ fn published_after(
     saved: fn(HourPage) -> EarlierPages,
 ) -> (Vec<Finding>, bool) {
     let original = capture.verified_original().unwrap();
-    let (policy, display) = (policy(false), display());
+    let (policy, display, originals) = (policy(false), display(), [&original]);
     let replay = |hours| {
         let earlier = EarlierAnalyses { hours, ..EarlierAnalyses::default() };
-        policy.replay(&[&original], RECORDED_AT, &display, vec![], earlier).unwrap()
+        policy.replay(&originals, RECORDED_AT, &display, vec![], earlier).unwrap()
     };
     let mut before = replay(None).hours.remove(0).page;
     before.hour = before.hour.earlier(1);

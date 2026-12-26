@@ -71,7 +71,8 @@ async fn a_slow_request_behind_an_open_transaction_shows_its_work_and_who_blocks
         }
         is_the_profiled_request(incident, &basis, &profile);
         assert!(incident.claimed().contains("one observed serial scan"));
-        assert!(incident.entry.reasons.contains(&t!("view.execution_profile.input.causality")));
+        let causality = t!("view.execution_profile.input.causality");
+        assert!(incident.entry.reasons.iter().any(|reason| reason == &causality));
         assert!(incident.developer_action.contains(&t!("view.execution_profile.input.action")));
         assert!(incident.verification.contains(&t!("view.execution_profile.input.verify")));
     }

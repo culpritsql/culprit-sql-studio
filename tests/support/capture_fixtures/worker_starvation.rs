@@ -74,7 +74,8 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(queue.kind.source_id().into(), 1)];
-    let row = culprit_core::facts::mssql::bind_queue(queue);
+    let (name, key) = (queue.kind.source_id(), queue.kind.observation_key());
+    let row = culprit_core::Observation::engine_sample(name, key, culprit_core::facts::MssqlFact::Queue(queue).into());
     (source, vec![TelemetryRecord::Operational(row)])
 }
 fn actor(id: &str) -> MssqlWorkerRequest {

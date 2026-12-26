@@ -58,9 +58,9 @@ pub(crate) use cache::CacheBinding;
 #[cfg(all(test, debug_assertions))]
 pub(crate) use cache::cache_dataset;
 pub(crate) use capture_binding::CaptureBinding;
+pub(crate) use catalog::prepare_catalog_capture;
 #[cfg(all(test, debug_assertions))]
-pub(crate) use catalog::catalog_dataset;
-pub(crate) use catalog::{CatalogBinding, prepare_catalog_capture};
+pub(crate) use catalog::{CatalogBinding, catalog_dataset};
 pub(crate) use census::activity_read_approval;
 #[cfg(test)]
 pub(crate) use census::bind_census;

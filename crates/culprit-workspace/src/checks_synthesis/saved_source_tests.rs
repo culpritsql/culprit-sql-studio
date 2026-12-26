@@ -499,7 +499,8 @@ pub(super) async fn after_a_month(capture: impl Fn(i64) -> Capture) -> Vec<culpr
         let (source, rows) = capture(day);
         let capture = seal_operational(source, rows).await;
         let original = capture.verified_original().unwrap();
-        let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept));
+        let originals = [&original];
+        let replayed = policy.replay(&originals, RECORDED_AT, &display(), vec![], after(&kept));
         let (output, hours) = replayed.map(|replayed| (replayed.diagnosis, replayed.hours)).unwrap();
         let [AnalyzedHour { page, .. }] = <[AnalyzedHour; 1]>::try_from(hours).unwrap();
         kept.hours.push(HourPage { hour: page.hour.earlier(day * 24), ..page });

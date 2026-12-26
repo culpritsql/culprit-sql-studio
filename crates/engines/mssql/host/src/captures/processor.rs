@@ -5,7 +5,7 @@ use culprit_core::telemetry::NativeDataset;
 
 use culprit_core::{Observation, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
-use culprit_mssql::resources::processor::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
+use culprit_mssql::resources::processor_capture::{ProcessorFrame, ProcessorPopulation, ProcessorRead};
 
 impl CaptureBinding for ProcessorRead {
     type Frame = ProcessorFrame;

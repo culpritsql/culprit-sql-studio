@@ -55,6 +55,9 @@ impl QueryRead for ProfiledRead {
         result
     }
 }
+impl TimedQuery for ProfiledRead {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,

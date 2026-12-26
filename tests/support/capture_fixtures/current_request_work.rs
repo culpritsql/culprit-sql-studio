@@ -269,13 +269,10 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
         },
         interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
     };
-    let rows = vec![TelemetryRecord::Operational(
-        culprit_core::facts::clickhouse::capture_observation(
-            source.source.as_str(),
-            ClickhouseFact::CurrentRequestWork(Box::new(point)),
-        )
-        .unwrap(),
-    )];
+    let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
+    let key = fact.capture_key(&source.source).unwrap();
+    let row = culprit_core::Observation::engine_sample(source.source.as_str(), key, fact.into());
+    let rows = vec![TelemetryRecord::Operational(row)];
     source.observation = SourceObservation::current_request_work(
         CurrentRequestWorkProfile::ClickHouseProcess,
         StateSnapshotDescription {

@@ -16,6 +16,18 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub use culprit_core::telemetry::fixture::cases::ProcessCpuCase;
 
+fn topology_rows(topology: &Topology) -> Vec<TelemetryRecord> {
+    let bind = |key: String, body| {
+        let source = culprit_core::source_id::PROCESSOR_TOPOLOGY;
+        TelemetryRecord::Operational(culprit_core::Observation::sample(source, key, body))
+    };
+    let gauges = topology.gauges().into_iter();
+    let gauges = gauges.map(|sample| bind(sample.key.clone(), culprit_core::ObservationBody::CounterSample(sample)));
+    let cpu = topology.cpu_counters();
+    let cpu = cpu.map(|set| bind(set.key().unwrap(), culprit_core::ObservationBody::CounterSet(Box::new(set.clone()))));
+    gauges.chain(cpu).collect()
+}
+
 /// Manufactured canonical evidence. It proves original replay semantics, never native CPU or cost qualification.
 pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = instance_resource_evidence(InstanceResourceCase::Exact);
@@ -47,12 +59,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
         )
     } else {
         let topology = Topology::new(64, 8, 2, Some(sample)).unwrap();
-        rows.extend(
-            culprit_core::facts::mssql::bind_processor_topology(&topology)
-                .unwrap()
-                .into_iter()
-                .map(TelemetryRecord::Operational),
-        );
+        rows.extend(topology_rows(&topology));
         StateSourceCoverage::observed(
             culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
             u32::try_from(topology.record_count()).unwrap(),
