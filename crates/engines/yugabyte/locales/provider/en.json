@@ -68,8 +68,6 @@
   "provider.yugabyte.error.no_termination_bounds": "YSQL returned no termination time bounds",
   "provider.yugabyte.error.no_time_columns": "YSQL statement statistics lack execution-time columns",
   "provider.yugabyte.error.node_inventory": "YSQL could not establish a complete node inventory",
-  "provider.yugabyte.error.not_yugabyte": "This server does not identify as YugabyteDB",
-  "provider.yugabyte.error.not_yugabyte_hint": "Choose PostgreSQL for a PostgreSQL server.",
   "provider.yugabyte.error.other_engine": "This connection does not select YugabyteDB",
   "provider.yugabyte.error.plan_history_privilege": "Retained YSQL plan history requires pg_read_all_stats; the native cache cannot be read safely without it",
   "provider.yugabyte.error.plan_history_privilege_hint": "An administrator can grant pg_read_all_stats to the monitoring login. Culprit skips this source without that grant.",

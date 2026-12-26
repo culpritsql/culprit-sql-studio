@@ -74,12 +74,11 @@ one-engine-questions = 35
 one-engine-settings = 174
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
-# code decides what an engine's sentence means, so it belongs to the engine too. The goal is 0. A package that isn't listed
-# has none. The count began at 129. A search by hand had found 126: it left out the examples of the command line, and it
+# code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies
+# with the wrong one, and counts for the engine that says it. The goal is 0. A package that isn't listed has none. The count began at 129. A search by hand had found 126: it left out the examples of the command line, and it
 # counted a text once even if two packages say it.
 [limits.borrowed-texts]
-"crates/culprit-check-kit" = 28
-"crates/culprit-checks" = 18
+"crates/culprit-checks" = 17
 "crates/culprit-core" = 1
 "crates/culprit-model" = 1
 "crates/culprit-plans" = 13

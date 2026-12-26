@@ -345,7 +345,7 @@ mod tests {
             gate = "91721",
             mode = "805877",
             resource = culprit_model::message!(
-                "view.metadata_queue.resource.native_relation",
+                "core.engines.postgres.locked_relation",
                 database = "60587",
                 relation = "78616"
             ),

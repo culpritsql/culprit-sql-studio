@@ -1,8 +1,8 @@
 //! What PostgreSQL recorded about the relation lock that a request waits for.
 use super::PostgresLockPoint;
 use crate::secondary_recovery::PostgresRelationLockTag;
-use culprit_check_kit::lock_advice::{OwnLockResource, QueueSubject, QueueTarget};
-use culprit_model::{ActivityKey, blocking::OutputBlockingIssue, disclosure::SqlDisclosure, without_secrets};
+use culprit_check_kit::lock_advice::{OwnLockResource, QueueSubject};
+use culprit_model::{ActivityKey, blocking::OutputBlockingIssue, disclosure::SqlDisclosure, message, without_secrets};
 use culprit_protocol::{
     activity::{ActivityLock, ActivityWaitOwner, LockWait, NativeRelationLockEdge},
     blocking::{
@@ -106,7 +106,11 @@ impl OwnLock for PostgresLockPoint {
 
 impl OwnLockResource for PostgresRelationLockTag {
     fn subject(&self) -> QueueSubject<'_> {
-        QueueSubject::Target(QueueTarget::Relation { database: &self.database_oid, relation: &self.relation_oid })
+        QueueSubject::Proven(message!(
+            "core.engines.postgres.locked_relation",
+            database = &self.database_oid,
+            relation = &self.relation_oid
+        ))
     }
 
     fn redacted(&self, _: SqlDisclosure) -> Value {

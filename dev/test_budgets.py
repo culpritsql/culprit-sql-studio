@@ -230,6 +230,17 @@ class Compiled(unittest.TestCase):
             self.write(f"{package}/src/lib.rs", says)
         self.assertEqual(budgets.borrowed_texts(self.root), {"crates/shared": 1})
 
+    def test_a_text_counts_where_only_another_engine_says_it(self):
+        for engine in ("elm", "oak"):
+            self.write(f"crates/engines/{engine}/provider/Cargo.toml", '[package]\nname = "any"\n')
+        self.write("crates/engines/elm/locales/en.json", '{"elm.leaves": "Leaves", "elm.roots": "Roots"}')
+        self.write("crates/engines/families/trees/locales/en.json", '{"trees.bark": "Bark", "trees.wood": "Wood"}')
+        self.write("crates/engines/elm/provider/src/lib.rs", 'fn a() { t!("elm.roots"); t!("trees.wood"); }\n')
+        self.write("crates/engines/oak/provider/src/lib.rs",
+                   'fn a() { t!("elm.leaves"); t!("elm.roots"); t!("trees.bark"); t!("trees.wood"); }\n')
+        self.assertEqual(budgets.borrowed_texts(self.root), {"crates/engines/oak/provider": 2},
+                         "leaves belong to oak, and so does the bark that no other tree of the family has")
+
     def test_every_line_of_one_engine_counts_in_every_shared_package(self):
         engine = "crates/engines/elm"
         lines = "//! Leaves.\n\nfn leaves() {\n    // One.\n    1\n}\n#[cfg(test)]\nmod tests {\n    fn elm() {}\n}\n"

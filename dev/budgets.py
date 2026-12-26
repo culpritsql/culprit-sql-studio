@@ -279,12 +279,28 @@ def engine_texts(root):
 
 
 def borrowed_texts(root):
-    """Texts that belong to an engine but that shared code says, for each package. Where a text is stored doesn't matter."""
-    owned = {key for name in tracked(root, "crates/engines") if name.endswith("/en.json") and "/locales/" in name
-             for key in json.loads((root / name).read_text(encoding="utf-8"))} - {"_meta"}
-    said = {(re.split("/(?:src|examples)/", name)[0], text) for name, code in compiled(root).items()
-            if owned and not MAY_NAME_ENGINES.match(name) for _, text in rust.rust_string_literals(code) if text in owned}
-    return Counter(package for package, _ in said)
+    """Texts in an engine's package that shared code says, or that only another engine says, for each package saying them."""
+    names = engines(root)
+
+    def owner(name):
+        return next((engine for engine in names if name.startswith(f"crates/engines/{engine}/")), "a family")
+
+    owned = {key: owner(name) for name in tracked(root, "crates/engines") if name.endswith("/en.json") and "/locales/" in name
+             for key in json.loads((root / name).read_text(encoding="utf-8")) if key != "_meta"}
+    said = defaultdict(set)
+    for name, code in compiled(root).items() if owned else ():
+        own = owner(name) if name.startswith("crates/engines/") else None
+        if own or not MAY_NAME_ENGINES.match(name):
+            for _, text in rust.rust_string_literals(code):
+                if text in owned:
+                    said[text].add((re.split("/(?:src|examples)/", name)[0], own))
+    borrowed = Counter()
+    for text, places in said.items():
+        others = {own for _, own in places if own}
+        # What two engines of a family say belongs to the family, whether or not its own code says it too.
+        at_home = owned[text] in others or owned[text] == "a family" and len(others) > 1
+        borrowed.update(package for package, own in places if own is None or not at_home)
+    return borrowed
 
 
 def one_engine_questions(root):

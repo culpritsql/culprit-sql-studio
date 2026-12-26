@@ -1,7 +1,7 @@
 //! What SQL Server recorded about the lock that a request waits for: the session in front of it, or the locked object.
 use super::{MssqlActivityLock, MssqlObjectLockResource};
-use culprit_check_kit::lock_advice::{OwnLockResource, QueueSubject, QueueTarget};
-use culprit_model::{ActivityKey, blocking::OutputBlockingIssue, disclosure::SqlDisclosure, without_secrets};
+use culprit_check_kit::lock_advice::{OwnLockResource, QueueSubject};
+use culprit_model::{ActivityKey, blocking::OutputBlockingIssue, disclosure::SqlDisclosure, message, without_secrets};
 use culprit_protocol::{
     ActivityWaitOwner,
     activity::{ActivityLock, LockWait},
@@ -67,7 +67,11 @@ impl OwnLock for MssqlActivityLock {
 
 impl OwnLockResource for MssqlObjectLockResource {
     fn subject(&self) -> QueueSubject<'_> {
-        QueueSubject::Target(QueueTarget::Object { database: self.database_id, object: &self.associated_entity_id })
+        QueueSubject::Proven(message!(
+            "core.engines.mssql.locked_object",
+            database = &self.database_id.to_string(),
+            object = &self.associated_entity_id
+        ))
     }
 
     fn redacted(&self, policy: SqlDisclosure) -> Value {

@@ -136,3 +136,10 @@ fn a_lock_belongs_only_to_the_read_that_was_asked_who_blocks_whom() {
     assert!(!fits(&foreign, &point.observed_at, LockQuestion::WhoBlocksWhom));
     assert!(!fits(&own, "2020-01-01T12:00:01Z", LockQuestion::WhoBlocksWhom));
 }
+
+#[test]
+fn a_locked_relation_without_a_name_is_told_by_its_native_ids() {
+    use culprit_check_kit::lock_advice::{OwnLockResource, QueueSubject};
+    let QueueSubject::Proven(name) = point().resource.unwrap().subject() else { panic!("the server names it") };
+    assert_eq!(name.render(), "native relation 12345 in database OID 42");
+}
