@@ -341,10 +341,11 @@ fn a_saved_state_gets_every_hour_and_day_of_its_own_source() {
     let of = |name: &str, hour| HourPage { scope: scope.clone(), source: name.into(), ..whole(hour, 1.0) };
     let found = |journal: &Journal| journal.with_conn(|conn| to_compare(conn, &source, &[])).unwrap();
 
-    write(&mut journal, (470..500).map(|day| of("another", day * 24)).collect());
+    write(&mut journal, vec![of("another", 470 * 24)]);
     assert_eq!(found(&journal), EarlierPages::default(), "its own source read no limit yet");
+    // Both go on together, because the newest hour of either closes the old ones of both.
     for day in 470..500 {
-        write(&mut journal, vec![of(&own, day * 24)]);
+        write(&mut journal, vec![of("another", day * 24), of(&own, day * 24)]);
     }
     let EarlierPages { hours, days, older } = found(&journal);
     assert!(older.is_empty());
