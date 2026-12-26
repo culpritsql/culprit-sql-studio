@@ -10,7 +10,6 @@ pub(super) struct Mysql;
 impl NativeEngineSpec for Mysql {
     super::provide_policies! {
         checks: NativeChecks,
-        incidents: NativeIncidentReports,
         operational: NativeOperationalReports,
         scan: NativeScan,
     }
@@ -23,6 +22,7 @@ impl NativeEngineSpec for Mysql {
         digest: NativeDigest,
         evidence: NativeCheckEvidence,
         history: NativeHistory,
+        incidents: NativeIncidentReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
@@ -37,16 +37,6 @@ impl NativeEngineSpec for Mysql {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
-    }
-}
-
-impl super::NativeIncidentReports for Mysql {
-    fn missing_read_limitation(
-        &self,
-        answer: &crate::telemetry::SourceReadAnswer,
-    ) -> Option<culprit_model::i18n::Message> {
-        matches!(answer, crate::telemetry::SourceReadAnswer::Mysql(_))
-            .then(culprit_mysql_knowledge::incident_history::missing_metadata_lock_context)
     }
 }
 

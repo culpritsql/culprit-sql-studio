@@ -42,10 +42,7 @@ pub fn append(
     for stage in episode.source_reads.initial() {
         let Some((focus, answer)) = stage.answered() else { continue };
         let Some(selected) = select_originals(originals, focus, answer)? else {
-            if let Some(limitation) = crate::engines::native_spec_for_id(&episode.scope.target.engine())
-                .incidents()
-                .missing_read_limitation(answer)
-            {
+            if let Some(limitation) = answer.without_capture() {
                 case.add_limitation(limitation);
             }
             continue;

@@ -142,6 +142,9 @@ pub trait RecordedAnswer<Host: FollowupHost> {
 
     /// What a report says about it.
     fn history(&self) -> Vec<Message>;
+
+    /// What a report says when the capture that it was read from can't be read anymore.
+    fn without_capture(&self) -> Option<Message>;
 }
 
 impl<Host: FollowupHost, Answer: RecordedAnswer<Host>> RecordedAnswer<Host> for Box<Answer> {
@@ -171,6 +174,10 @@ impl<Host: FollowupHost, Answer: RecordedAnswer<Host>> RecordedAnswer<Host> for 
 
     fn history(&self) -> Vec<Message> {
         self.as_ref().history()
+    }
+
+    fn without_capture(&self) -> Option<Message> {
+        self.as_ref().without_capture()
     }
 }
 

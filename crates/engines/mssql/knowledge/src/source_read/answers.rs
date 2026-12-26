@@ -44,6 +44,10 @@ culprit_protocol::own_answers! {
                 Self::CurrentExecutionProfile(value) => value.incident_history_words().collect(),
             }
         }
+
+        fn without_capture(&self) -> Option<Message> {
+            None
+        }
     }
 }
 

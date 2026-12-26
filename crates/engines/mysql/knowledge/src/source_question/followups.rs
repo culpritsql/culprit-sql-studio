@@ -172,4 +172,10 @@ impl<Host: FollowupHost, Resource> RecordedAnswer<Host>
             Self::MetadataLockContext(_) => vec![crate::incident_history::metadata_lock_context()],
         }
     }
+
+    fn without_capture(&self) -> Option<Message> {
+        match self {
+            Self::MetadataLockContext(_) => Some(crate::incident_history::missing_metadata_lock_context()),
+        }
+    }
 }

@@ -118,6 +118,10 @@ impl<Host: FollowupHost> RecordedAnswer<Host> for Answer {
     fn history(&self) -> Vec<Message> {
         vec![]
     }
+
+    fn without_capture(&self) -> Option<Message> {
+        None
+    }
 }
 
 impl<Host, Row: PartialEq> OwnFollowups<Host> for OwnFact<Row>

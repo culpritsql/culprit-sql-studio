@@ -37,14 +37,6 @@ pub trait NativeIncidentReports: Send + Sync {
         None
     }
 
-    /// Limitation message to record when an answered `SourceReadAnswer`'s capture is absent from the incident bundle.
-    fn missing_read_limitation(
-        &self,
-        _answer: &crate::telemetry::SourceReadAnswer,
-    ) -> Option<culprit_model::i18n::Message> {
-        None
-    }
-
     /// Optional explanation and next step for one qualified, direct blocking edge.
     fn focused_lock_guidance(
         &self,

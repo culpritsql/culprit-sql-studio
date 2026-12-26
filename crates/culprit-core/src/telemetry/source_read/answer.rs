@@ -66,6 +66,10 @@ impl SourceReadAnswer {
     pub(crate) fn history(&self) -> Vec<Message> {
         self.own().history()
     }
+
+    pub(crate) fn without_capture(&self) -> Option<Message> {
+        self.own().without_capture()
+    }
 }
 
 impl DiagnosticEpisode {

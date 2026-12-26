@@ -197,6 +197,10 @@ impl RecordedAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
     fn history(&self) -> Vec<Message> {
         culprit_checks::views::secondary_recovery::answer_reasons(self.observation.is_some())
     }
+
+    fn without_capture(&self) -> Option<Message> {
+        None
+    }
 }
 
 impl SourceReadFocus {
