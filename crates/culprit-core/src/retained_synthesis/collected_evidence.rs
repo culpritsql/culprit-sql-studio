@@ -19,6 +19,7 @@ use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQue
 use culprit_model::{
     Environment, LocalizedText, SourceId, UtcInstant,
     analysis_provenance::AnalysisOrigin,
+    coverage::sources,
     ledger::EarlierPages,
     locate_error,
     workload::{
@@ -378,10 +379,12 @@ fn captured(source: &CollectionDescription, snapshot: &Snapshot, beside: &catalo
     described(source, read)
 }
 
-/// The kind of the capture and the sources that its own description names, with those that were `read`.
+/// The kind of the capture and the sources that its own description names, with those that were `read`. A query history is
+/// about the statements also if none of its rows could be used, so their checks say that they had nothing.
 fn described(source: &CollectionDescription, read: impl IntoIterator<Item = SourceId>) -> Captured {
     let header = source.observation.snapshot();
-    let kind = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
+    let of_statements = source.query_history().map_or(&[][..], |_| &[sources::WORKLOAD][..]);
+    let kind = header.map_or(of_statements, |header| canonical_sources(&header.dataset));
     let named = header.into_iter().flat_map(|header| &header.sources);
     let named = named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read);
     let rules = crate::engines::native_spec_for_id(&source.target.engine()).evidence().policy();

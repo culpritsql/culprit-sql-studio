@@ -1371,6 +1371,28 @@ async fn borrowed_query_analysis_distinguishes_unselected_runtime_from_an_empty_
     }));
 }
 
+/// A history that doesn't say to which of its groups the rows belong shows no statement. Its reader still learns that the
+/// checks of the statements had nothing to look at. A check that waits for another capture stays silent.
+#[tokio::test]
+async fn a_history_without_usable_rows_says_that_the_checks_of_the_statements_had_nothing() {
+    let (mut source, rows) = captures::orders_history();
+    let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("a query history") };
+    history.population_binding = culprit_protocol::QueryHistoryPopulationBinding::Unknown;
+    history.population_catalog = None;
+    let families = [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions, EvidenceFamily::QueryRuntime];
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 464, "2020-01-01T12:00:00Z", &families).await;
+    let original = capture.verified_original().unwrap();
+    let (pipeline, roster) = (culprit_core::analysis::Pipeline::builtin(), culprit_portable_roster::builtin_roster());
+    let catalogs = catalogs::CatalogContext::default();
+    let analyses =
+        analyze_original_with_catalogs_in(&original, capture.range_id(), &pipeline, &catalogs, &roster).unwrap();
+    let [history] = analyses.as_slice() else { panic!("one group that nobody knows") };
+    assert!(history.workload.is_none());
+    let state = |check: &str| history.assessments.iter().find(|one| one.check == check).map(|one| one.status);
+    assert_eq!(state("heavy-query"), Some(culprit_model::check_evidence::CheckStatus::Unavailable));
+    assert_eq!(state("unused-index"), None);
+}
+
 #[tokio::test]
 async fn counter_only_replay_still_requires_the_issued_scope_positions_and_digests() {
     use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
