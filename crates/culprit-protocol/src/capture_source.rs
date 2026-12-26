@@ -123,6 +123,18 @@ pub trait PageBinding<D: SnapshotDomain, Header, Row>: Send {
     fn record(&self, row: Row, header: &Header, description: &D::Description) -> Result<SnapshotRecord<D::Row>>;
 }
 
+/// Turn the settings a native read reports at its end into the installed ones.
+pub trait SettingsBinding<Native, Settings> {
+    fn settings(&self, native: Native) -> Settings;
+}
+
+/// A read that reports no settings needs no binding for them.
+impl<B, Settings> SettingsBinding<std::convert::Infallible, Settings> for B {
+    fn settings(&self, never: std::convert::Infallible) -> Settings {
+        match never {}
+    }
+}
+
 pub trait HistoryBinding<D: SourceDomain, Header, Row, Completion>: Send {
     fn source_streams(&self) -> &'static [TelemetryStream];
     fn describe(&self, header: Header) -> Result<D::Description>;

@@ -31,7 +31,7 @@ mod capture_files;
 mod capture_source;
 pub use capture_source::{
     BindFrozenFrame, CaptureSource, FrozenBinding, FrozenDomain, FrozenObservation, HistoryBinding, PageBinding,
-    ProfileDomain, ProfileSelection, SnapshotDomain, SourceDomain, invalid_source,
+    ProfileDomain, ProfileSelection, SettingsBinding, SnapshotDomain, SourceDomain, invalid_source,
 };
 mod capture_headers;
 pub mod capture_history;

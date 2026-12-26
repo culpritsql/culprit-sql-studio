@@ -140,7 +140,7 @@ impl super::PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<My
             Some(execution) => SourceObservation::paged_acquisition(
                 snapshot,
                 Box::new(execution.clone()),
-                header.settings().cloned().map(Into::into),
+                header.settings().map(|settings| self.settings(settings.clone())),
             ),
             None => SourceObservation::paged(snapshot),
         };
@@ -166,9 +166,9 @@ impl super::PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<My
     }
 }
 
-impl From<MysqlSettingsFrame> for crate::telemetry::NativeSettingsContext {
-    fn from(settings: MysqlSettingsFrame) -> Self {
-        Self { format: settings.flavor.into(), version: settings.version }
+impl super::SettingsBinding<MysqlSettingsFrame, crate::telemetry::NativeSettingsContext> for MysqlPageBinding {
+    fn settings(&self, settings: MysqlSettingsFrame) -> crate::telemetry::NativeSettingsContext {
+        crate::telemetry::NativeSettingsContext { format: settings.flavor.into(), version: settings.version }
     }
 }
 

@@ -224,7 +224,7 @@ mod snapshot_tests {
         TelemetryStream, invalid_source,
         settings::{SettingDefaultSource, SettingNature, SettingObservation},
     };
-    use culprit_read::{NativePagedCapture, PageBinding, ReadBatch, SnapshotBuffer, SnapshotSource};
+    use culprit_read::{NativePagedCapture, PageBinding, ReadBatch, SettingsBinding, SnapshotBuffer, SnapshotSource};
     use std::{
         collections::{BTreeMap, VecDeque},
         sync::{
@@ -309,6 +309,12 @@ mod snapshot_tests {
                     ObservationBody::CounterSet(Box::new(counters)),
                 )),
             })
+        }
+    }
+
+    impl SettingsBinding<NativeSettingsContext, NativeSettingsContext> for CounterBinding {
+        fn settings(&self, settings: NativeSettingsContext) -> NativeSettingsContext {
+            settings
         }
     }
 
@@ -702,6 +708,12 @@ mod snapshot_tests {
                     default_source: SettingDefaultSource::Unknown,
                 }),
             })
+        }
+    }
+
+    impl SettingsBinding<NativeSettingsContext, NativeSettingsContext> for SettingBinding {
+        fn settings(&self, settings: NativeSettingsContext) -> NativeSettingsContext {
+            settings
         }
     }
 

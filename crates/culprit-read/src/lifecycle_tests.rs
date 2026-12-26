@@ -3,8 +3,8 @@
 use crate::{
     FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, HistoryBinding, HistorySource, NativeFrozenCapture,
     NativeHistoryCapture, NativePagedCapture, NativeProfileApproval, NativeProfileGuard, PageBinding, ProfileDomain,
-    ReadBatch, SettledSession, SnapshotDomain, SnapshotSource, bind_profiled_source, confirm_shutdown, invalid_source,
-    with_declared_rights,
+    ReadBatch, SettingsBinding, SettledSession, SnapshotDomain, SnapshotSource, bind_profiled_source, confirm_shutdown,
+    invalid_source, with_declared_rights,
 };
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, OwnerVisitor, OwnerWalkResult,
@@ -590,6 +590,12 @@ impl PageBinding<TestDomain, TestDescription, TestRow> for TestPageBinding {
 
     fn record(&self, row: TestRow, _: &TestDescription, _: &TestDescription) -> Result<SnapshotRecord<TestRow>> {
         Ok(SnapshotRecord { source: row.source.clone(), record: row, complete_scope: true })
+    }
+}
+
+impl SettingsBinding<String, String> for TestPageBinding {
+    fn settings(&self, settings: String) -> String {
+        settings
     }
 }
 

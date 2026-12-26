@@ -7,12 +7,6 @@ use culprit_protocol::{NativeReadContext, SnapshotDomain};
 pub type SnapshotRecord = culprit_protocol::SnapshotRecord<TelemetryRecord>;
 pub type SnapshotRecheck = culprit_protocol::SnapshotRecheck<NativeSettingsContext>;
 
-impl From<std::convert::Infallible> for NativeSettingsContext {
-    fn from(never: std::convert::Infallible) -> Self {
-        match never {}
-    }
-}
-
 impl SnapshotDomain for BuiltinCaptureFiles {
     type Dataset = SnapshotDataset;
     type Question = SourceReadQuestion;

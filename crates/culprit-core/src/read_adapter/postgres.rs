@@ -1,6 +1,6 @@
 //! Bind admitted PostgreSQL stream headers and their original rows to the host's records.
 
-use super::{PageBinding, SnapshotRecord};
+use super::{PageBinding, SettingsBinding, SnapshotRecord};
 use crate::{Observation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
@@ -15,9 +15,11 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for PostgresPageBindi
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
         let snapshot = header.snapshot();
         let observation = match header.acquisition() {
-            Some((execution, settings)) => {
-                SourceObservation::paged_acquisition(snapshot, execution.clone(), settings.cloned().map(Into::into))
-            }
+            Some((execution, settings)) => SourceObservation::paged_acquisition(
+                snapshot,
+                execution.clone(),
+                settings.map(|settings| self.settings(settings.clone())),
+            ),
             None => SourceObservation::paged(snapshot),
         };
         Ok(CollectionDescription {
@@ -33,9 +35,10 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for PostgresPageBindi
         header.qualify(row)?.bind(|source, row| bind_row(row, source, header, description))
     }
 }
-impl From<PostgresSettingsContext> for NativeSettingsContext {
-    fn from(context: PostgresSettingsContext) -> Self {
-        Self { format: NativeSettingsFormat::PostgresSettings, version: context.version }
+
+impl SettingsBinding<PostgresSettingsContext, NativeSettingsContext> for PostgresPageBinding {
+    fn settings(&self, context: PostgresSettingsContext) -> NativeSettingsContext {
+        NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: context.version }
     }
 }
 

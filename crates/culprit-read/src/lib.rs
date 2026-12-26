@@ -34,7 +34,7 @@ mod session;
 mod settle;
 pub use settle::{DRAIN_GRACE, Ended, STREAMING_DRAIN_GRACE, until_ended};
 mod snapshot;
-pub use snapshot::{PageBinding, SnapshotDomain, SnapshotSource};
+pub use snapshot::{PageBinding, SettingsBinding, SnapshotDomain, SnapshotSource};
 mod snapshot_pages;
 pub use snapshot_pages::SnapshotPages;
 mod statement_accounting;

@@ -12,8 +12,8 @@ pub use yugabyte::{
     yugabyte_progress_origin,
 };
 
-pub use culprit_protocol::PageBinding;
 use culprit_protocol::invalid_source;
+pub use culprit_protocol::{PageBinding, SettingsBinding};
 pub use frozen::{FrozenBinding, FrozenObservation};
 pub use mysql::{
     MysqlPageBinding, admit_mysql_profile_declaration, bind_mysql_activity_point, bind_mysql_current_request,

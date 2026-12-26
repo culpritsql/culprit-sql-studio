@@ -4,7 +4,7 @@ use culprit_model::{Result, error::StoppedRead};
 use culprit_protocol::{
     CaptureSource, CollectionReadFields, RetainedRecord, SnapshotStreams, SourceShutdown, TelemetryStream,
 };
-pub use culprit_protocol::{PageBinding, SnapshotDomain};
+pub use culprit_protocol::{PageBinding, SettingsBinding, SnapshotDomain};
 
 struct ActiveSnapshot<D: SnapshotDomain, H> {
     header: H,
@@ -44,9 +44,8 @@ impl<D: SnapshotDomain, R: NativePagedCapture, B: PageBinding<D, R::Header, R::R
 impl<D: SnapshotDomain, R, B> CaptureSource<D> for SnapshotSource<D, R, B>
 where
     R: NativePagedCapture,
-    B: PageBinding<D, R::Header, R::Row>,
+    B: PageBinding<D, R::Header, R::Row> + SettingsBinding<R::Settings, D::Settings>,
     R::Work: Into<D::ReadMetrics>,
-    R::Settings: Into<D::Settings>,
 {
     async fn describe(&mut self) -> Result<D::Description> {
         let pending = self.progress.describing()?;
@@ -115,7 +114,8 @@ where
         }
         let declared = D::declaration(&description).ok_or_else(invalid_source)?;
         let snapshot = pages.completion(declared, recheck.observed_until, recheck.scopes)?;
-        D::finish_page(description, snapshot, recheck.execution, recheck.settings_context.map(Into::into))
+        let settings = recheck.settings_context.map(|settings| self.binding.settings(settings));
+        D::finish_page(description, snapshot, recheck.execution, settings)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.progress.close();
