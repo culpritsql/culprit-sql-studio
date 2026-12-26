@@ -20,12 +20,6 @@ pub fn bind_database_property(
     ))
 }
 
-impl From<culprit_mssql::query_store::compilation::capture::CompilationPoint> for Observation {
-    fn from(point: culprit_mssql::query_store::compilation::capture::CompilationPoint) -> Self {
-        super::bind_keyed_compilation(point)
-    }
-}
-
 pub fn database_resource_measurement(
     sample: &culprit_mssql::resources::database_history::Sample,
 ) -> crate::telemetry::ResourceMeasurement {
@@ -155,7 +149,10 @@ impl SnapshotNative {
             self.record_mssql(
                 source_id::QUERY_COMPILATION,
                 MeasurementScope::Database,
-                MssqlFact::QueryCompilation(Box::new(read.into())),
+                MssqlFact::QueryCompilation(Box::new(crate::telemetry::CompilationSnapshot::from_read(
+                    read,
+                    super::bind_compilation_point,
+                ))),
             );
         }
         if let Some(read) = originals.posture {

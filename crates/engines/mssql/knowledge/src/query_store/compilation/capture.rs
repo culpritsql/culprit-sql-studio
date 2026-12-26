@@ -53,14 +53,15 @@ impl<Row: CompilationSample> CompilationSnapshot<Row> {
             && original_rows(&self.source, &self.observations, |row| row.compilation().is_some())
     }
 }
-impl<Row: From<CompilationPoint>> From<CompilationRead> for CompilationSnapshot<Row> {
-    fn from(read: CompilationRead) -> Self {
+impl<Row> CompilationSnapshot<Row> {
+    /// The saved form of a finished read, with each query under the row that the caller makes of it.
+    pub fn from_read(read: CompilationRead, bind: impl FnMut(CompilationPoint) -> Row) -> Self {
         Self {
             source: crate::read_sources::query_store::QUERY_COMPILATION.id.into(),
             context: read.context,
             observed_from: read.observed_from,
             observed_until: read.observed_until,
-            observations: read.observations.into_iter().map(Row::from).collect(),
+            observations: read.observations.into_iter().map(bind).collect(),
         }
     }
 }

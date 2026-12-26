@@ -279,10 +279,10 @@ pub fn bind_progress(
 pub fn bind_query_compilation(
     point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
 ) -> culprit_model::error::Result<crate::Observation> {
-    Ok(bind_keyed_compilation(culprit_mssql::query_store::compilation::capture::CompilationPoint::new(point)?))
+    Ok(bind_compilation_point(culprit_mssql::query_store::compilation::capture::CompilationPoint::new(point)?))
 }
 
-fn bind_keyed_compilation(
+pub fn bind_compilation_point(
     point: culprit_mssql::query_store::compilation::capture::CompilationPoint,
 ) -> crate::Observation {
     let (key, point) = point.into_parts();
