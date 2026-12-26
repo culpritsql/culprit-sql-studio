@@ -1,5 +1,5 @@
-use super::snapshot_report;
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::pipeline::operational_reports;
 use culprit_model::StateSourceCoverage;
 use culprit_mssql::catalog::database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, MssqlDatabaseReplicaRole,
@@ -31,6 +31,13 @@ fn read() -> DatabasePropertiesRead {
         read_complete: true,
     }
 }
+
+fn properties(mut snapshot: Snapshot) -> serde_json::Value {
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let sections = operational_reports::explain(&mut snapshot, access).unwrap();
+    serde_json::to_value(sections.database_properties().unwrap()).unwrap()
+}
+
 #[test]
 fn saved_and_shared_properties_give_the_same_report() {
     let mut snapshot: Snapshot =
@@ -47,10 +54,9 @@ fn saved_and_shared_properties_give_the_same_report() {
         is_primary: Some(true),
     });
     culprit_mssql::facts::scan::set_database_properties(&mut snapshot, Some(Box::new(read))).unwrap();
-    let before = snapshot_report(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
+    let before = properties(snapshot.clone());
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     for copy in [restored, crate::test_support::shared(&snapshot)] {
-        let after = snapshot_report(&copy, crate::analysis::test_engine_access(&copy)).unwrap().unwrap();
-        assert_eq!(serde_json::to_value(&before).unwrap(), serde_json::to_value(after).unwrap());
+        assert_eq!(before, properties(copy));
     }
 }

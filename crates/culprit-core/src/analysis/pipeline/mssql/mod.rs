@@ -18,52 +18,30 @@ pub(super) fn admit_explanation<R>(
     super::admit_explanation(snapshot, source, message, result)
 }
 
-pub(crate) mod change_capture;
 pub(crate) mod cleanup;
-pub(crate) mod compilation;
-pub(crate) mod compiler_admission;
 pub(crate) mod completed_spills;
-pub(super) mod counter_ratios;
-pub(crate) mod database_properties;
-pub(crate) mod full_text_populations;
 pub(crate) mod index_configuration;
 pub(crate) mod indexed_views;
 pub(crate) mod instance_resources;
-pub(crate) mod managed_instance_resources;
 pub(crate) mod numa_nodes;
 pub(crate) mod page_server_reads;
 pub(crate) mod performance_counters;
 pub(crate) mod storage;
 pub(crate) mod table_full_text;
-pub(crate) mod table_memory;
 pub(crate) mod table_temporal;
 
-pub(super) fn explained_memory_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedFailureReport> {
-    let captured = culprit_mssql::facts::scan::memory_failures(snapshot)?;
-    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = culprit_mssql::memory_failures::explain(
-        captured,
-        source,
-        crate::telemetry::diagnostic_original_input_qualification(None),
-    );
-    let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, culprit_model::message!("view.memory_failures.invalid_capture"), result)
-}
-
-pub(super) fn explained_page_waits(
-    snapshot: &mut Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-) -> Option<culprit_mssql::request_work::page_waits::report::PageWaitReport> {
-    let captured = culprit_mssql::facts::scan::page_waits(snapshot)?;
-    let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = if captured.is_valid_for_database(&snapshot.server.database) {
-        let rows: Vec<_> = captured.observations.iter().collect();
-        crate::analysis::page_waits::explain(&rows, source, None, access)
-    } else {
-        Err(culprit_model::error::Error::invalid(culprit_model::t!("view.page_waits.invalid_capture")))
-    };
-    let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, culprit_model::message!("view.page_waits.invalid_capture"), result)
-}
-
 pub(super) mod operational_sections;
+
+// These go through Core's whole preparation. The rules themselves are tested where SQL Server keeps them.
+#[cfg(test)]
+mod change_capture {
+    mod tests;
+}
+#[cfg(test)]
+mod counter_ratios {
+    mod tests;
+}
+#[cfg(test)]
+mod database_properties {
+    mod tests;
+}

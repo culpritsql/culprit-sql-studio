@@ -240,8 +240,8 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 
 #[cfg(test)]
 mod tests {
-    use super::super::mssql::{database_properties, instance_resources, performance_counters};
-    use super::Snapshot;
+    use super::super::mssql::{instance_resources, performance_counters};
+    use super::{Snapshot, context};
     use crate::analysis::labelled::explain_scan;
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
@@ -333,7 +333,7 @@ mod tests {
             instance_resources::explain(&mut raw).unwrap(),
             performance_counters::explain(&mut raw, access),
             explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
-            database_properties::explain(&mut raw, access).unwrap(),
+            culprit_mssql::own_reports::database_properties::scanned(&context(&raw, access), &raw).unwrap().unwrap(),
             explain_scan(LabelledSection::SuspectPages, &raw).unwrap().unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);

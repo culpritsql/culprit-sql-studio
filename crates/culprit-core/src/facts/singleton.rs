@@ -4,8 +4,8 @@
 use super::{EngineFact, NativeFact, NativeSlot};
 use crate::ProviderAcquisitionSummary;
 use crate::observation::PROVIDER_ACQUISITION;
-use crate::telemetry::{CollectionDescription, MaintenanceProgressSnapshot};
 use crate::telemetry::StatementCounterSnapshot;
+use crate::telemetry::{CollectionDescription, MaintenanceProgressSnapshot};
 use crate::{Observation, ObservationBody, SnapshotDraft};
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::{EngineId, EngineOwners, MeasurementScope, posture::PostureSnapshot};
