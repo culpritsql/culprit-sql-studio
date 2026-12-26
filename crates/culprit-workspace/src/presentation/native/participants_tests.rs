@@ -4,9 +4,11 @@ use crate::capture_fixtures::request_memory::maintenance_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::request_memory_evidence_cases;
 use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use crate::capture_fixtures::session_memory::session_memory_evidence_cases;
+use culprit_check_kit::presentation::memory_participants::participants;
 use culprit_core::telemetry::*;
 use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     identity::{NativeIdentity, SharedResourceKind},

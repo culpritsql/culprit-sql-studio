@@ -3,7 +3,6 @@ use culprit_core::{
     CachedPlanEntry, CachedPlanReport, RetainedFailureReport, StatementWorkReport,
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
 };
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{derived_diagnosis::CollectedQueryPopulation, format, t};
 use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
@@ -540,25 +539,6 @@ pub fn retained(report: &RetainedFailureReport) -> String {
     );
     text.push('\n');
     text.push_str(&report.incident_input_explanation);
-    text
-}
-
-pub fn participants(report: &MemoryParticipantsReport) -> String {
-    let mut text = native_work_summary(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| {
-            (
-                entry.title.as_str(),
-                vec![entry.explanation.to_string(), entry.investigation.to_string(), entry.verify.to_string()],
-            )
-        }),
-    );
-    append_remaining_limitations(&mut text, &report.limitations);
     text
 }
 
@@ -1104,44 +1084,6 @@ mod tests {
             assert!(text.contains("native retained-buffer limitation"));
             assert!(text.contains(&report.incident_input_explanation));
         }
-    }
-
-    #[test]
-    fn participant_summaries_keep_partial_source_qualification_and_bound_native_entry_titles() {
-        let report = MemoryParticipantsReport {
-            source_state: Some(SourceState::Partial),
-            source_reason: Some(culprit_model::i18n::ReportText::display_only("native ownership remains unresolved")),
-            title: culprit_model::i18n::ReportText::display_only("observed request-memory participants"),
-            summary: "one waiter and one reservation".into(),
-            limitations: vec![ReportText::display_only("only the recorded observation is covered")],
-            admission_resources: vec![],
-            entries: (0..8)
-                .map(|index| culprit_model::reports::memory_participants::MemoryParticipantExplanation {
-                    observation_key: format!("native-{index}"),
-                    observation_identity: culprit_model::identity::NativeIdentity::new(format!("native-{index}")),
-                    mechanism: None,
-                    qualified_request: None,
-                    title: ReportText::display_only("界".repeat(OBSERVATION_DETAIL_CHARS + 1)),
-                    explanation: ReportText::display_only("canonical native memory explanation"),
-                    investigation: ReportText::display_only("resource-first investigation"),
-                    verify: ReportText::display_only("equivalent work"),
-                    grant_admission: None,
-                })
-                .collect(),
-        };
-        let text = participants(&report);
-        assert!(text.contains(&t!("evidence.cli.source_partial")));
-        assert!(text.contains(report.source_reason.as_deref().unwrap()));
-        assert!(text.contains(report.limitations[0].as_str()));
-        assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
-        assert_eq!(
-            text.chars().filter(|character| *character == '界').count(),
-            crate::presentation::text::BRIEF_FINDING_LIMIT * OBSERVATION_DETAIL_CHARS
-        );
-        assert!(!text.contains("native-"));
-        assert!(text.contains("canonical native memory explanation"));
-        assert!(text.contains("resource-first investigation"));
-        assert!(text.contains("equivalent work"));
     }
 
     #[test]

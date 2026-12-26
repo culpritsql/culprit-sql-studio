@@ -1,7 +1,10 @@
 use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
 use super::{DeliveryProblem, EvidenceCapture};
 use crate::evidence::{ArchivedReport, archived_report};
-use culprit_check_kit::own_reports::{OwnReport, SavedBody};
+use culprit_check_kit::{
+    own_reports::{OwnReport, SavedBody},
+    presentation::memory_participants::participants,
+};
 use culprit_core::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_protocol::saved_report::Archive;
 
@@ -13,12 +16,12 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
 
     pub(super) fn request_memory(&mut self) -> Result<()> {
         let analysis = resources::request_memory_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::participants(&analysis.report))
+        self.output.emit(&analysis, || participants(&analysis.report))
     }
 
     pub(super) fn session_memory(&mut self) -> Result<()> {
         let analysis = resources::session_memory_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::participants(&analysis.report))
+        self.output.emit(&analysis, || participants(&analysis.report))
     }
 
     pub(super) fn page_waits(&mut self, activity: Option<&EvidenceCapture>) -> Result<()> {
