@@ -208,8 +208,8 @@ fn code(measure: LedgerMeasure) -> u64 {
         LedgerMeasure::SecondsRead => 10,
         LedgerMeasure::SecondsNearLimit => 11,
         LedgerMeasure::SecondsAtLimit => 12,
-        LedgerMeasure::ActiveEstimate => 13,
-        LedgerMeasure::ActiveSamples => 14,
+        LedgerMeasure::ActiveEstimate => 17,
+        LedgerMeasure::ActiveSamples => 18,
     }
 }
 

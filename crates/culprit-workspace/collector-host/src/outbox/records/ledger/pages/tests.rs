@@ -163,7 +163,7 @@ fn a_day_comes_back_as_it_was_saved() {
 #[test]
 fn every_measure_keeps_its_saved_number() {
     let codes: Vec<_> = measures().map(code).collect();
-    let expected: Vec<_> = (0..6).chain(13..17).chain(32..47).chain(6..13).collect();
+    let expected: Vec<_> = (0..6).chain(13..17).chain(32..47).chain(6..13).chain(17..19).collect();
     assert_eq!(codes, expected);
 }
 
