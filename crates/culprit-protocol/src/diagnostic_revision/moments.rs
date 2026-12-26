@@ -55,6 +55,11 @@ pub struct Moments {
     pub times: u32,
     pub first: Moment,
     pub last: Moment,
+    /// Between two of these times the work may have gone well, and nobody knows. No read showed a good run, and the last one
+    /// didn't reach back far enough.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub has_gap: bool,
     /// It had happened before that, in an incident of its own. It is known when this one opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -133,7 +138,7 @@ impl Moment {
     }
 
     /// Whether so much time had certainly passed since then that the next one has an incident of its own.
-    fn is_long_over(&self, at: &UtcInstant) -> bool {
+    pub(super) fn is_long_over(&self, at: &UtcInstant) -> bool {
         let latest = match &self.at {
             Some(MomentTime::Utc(time) | MomentTime::Between { until: time, .. }) => time.datetime(),
             Some(MomentTime::OfServer(time)) => match parse_clock(time) {
@@ -144,6 +149,25 @@ impl Moment {
             None => return false,
         };
         at.datetime() - latest > TimeDelta::hours(HOURS_TO_COME_BACK)
+    }
+
+    /// Whether at least so many hours certainly lie between the two. Two times on the server's own clock can be compared
+    /// with each other.
+    pub(super) fn is_apart_from(&self, earlier: &Self, hours: i64) -> bool {
+        let apart = match (&earlier.at, &self.at) {
+            (Some(MomentTime::OfServer(one)), Some(MomentTime::OfServer(other))) => {
+                match (parse_clock(one), parse_clock(other)) {
+                    (Some(Clock::Utc(one)), Some(Clock::Utc(other))) => other - one,
+                    (Some(Clock::Local(one)), Some(Clock::Local(other))) => other - one,
+                    _ => return false,
+                }
+            }
+            _ => match (earlier.in_utc(), self.in_utc()) {
+                (Some([_, one]), Some([other, _])) => other.datetime() - one.datetime(),
+                _ => return false,
+            },
+        };
+        apart >= TimeDelta::hours(hours)
     }
 
     /// Whether an incident can begin with it. A person looks at a new incident to find out what is wrong now, so what was
@@ -196,6 +220,7 @@ impl Moments {
             times: u32::try_from(found.len()).unwrap_or(u32::MAX),
             first: found.first()?.clone(),
             last: found.last()?.clone(),
+            has_gap: false,
             before: None,
         })
     }
@@ -220,10 +245,10 @@ impl Moments {
 
     /// Whether the next revision can say this. Only a new sample shows that it happened again.
     pub(super) fn may_become(&self, next: &Self, seen_again: bool) -> bool {
-        let same_so_far = self.first == next.first && self.before == next.before && self.times <= next.times;
+        let same_so_far = self.first == next.first && self.before == next.before && (!self.has_gap || next.has_gap);
         let happened_again = self.times < next.times && self.last.mark < next.last.mark;
-        same_so_far
-            && (self.last == next.last && self.times == next.times && !seen_again || happened_again && seen_again)
+        let is_the_same = self.last == next.last && self.times == next.times && self.has_gap == next.has_gap;
+        same_so_far && (is_the_same && !seen_again || happened_again && seen_again)
     }
 }
 
@@ -308,10 +333,10 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 
     /// `later` are the times that a read shows and that weren't known. The server's clock can have gone back since, but
-    /// that it happened is known now.
+    /// that it happened is known now. `after_gap` says that nobody knows whether it went well in between.
     pub(super) fn happen_again(
         &mut self,
-        later: &[Moment],
+        (later, after_gap): (&[Moment], bool),
         at: &UtcInstant,
         reference: &DiagnosticEvidenceRef,
     ) -> culprit_model::Result<()> {
@@ -321,6 +346,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         };
         known.times = known.times.saturating_add(u32::try_from(later.len()).unwrap_or(u32::MAX));
         known.last.clone_from(last);
+        known.has_gap |= after_gap;
         self.latest.clone_from(reference);
         if self.last_seen_at < *at {
             self.last_seen_at.clone_from(at);

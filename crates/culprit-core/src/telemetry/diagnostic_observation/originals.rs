@@ -45,7 +45,7 @@ impl DiagnosticOriginalEvidence {
             &originals,
             kind.acquisition(&originals)?,
             |row| {
-                if let Some(condition) = classifier.condition(row.record) {
+                let state = if let Some(condition) = classifier.condition(row.record) {
                     let moment = condition.moment(source, row.record);
                     let native_key = row.reference.native_key.clone();
                     let signal = DiagnosticSignal::OriginalObservation { condition, native_key };
@@ -55,9 +55,12 @@ impl DiagnosticOriginalEvidence {
                     }
                 } else if kind.observes_healthy(source, row.record) {
                     OriginalState::Healthy
+                } else if let Some((work, says)) = kind.work(source, row.record) {
+                    OriginalState::Work(work?, says)
                 } else {
                     OriginalState::Unclassified
-                }
+                };
+                Ok(state)
             },
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
             |signal, records| {

@@ -9,6 +9,10 @@ use culprit_model::{NativeQueryIdentity, i18n::Message};
 pub enum IncidentRecovery {
     /// It was over before anybody read about it, as a job that failed.
     Moment(OldMoment),
+    /// One run of work that starts again and again didn't succeed, as a job that failed. It was over at once too, and the
+    /// server also records the runs that went well. A list of the runs shows the old ones. `listed_in` is the source that
+    /// has a row for all such work, whether it runs or not.
+    FailedRun { listed_in: &'static str },
     /// It lasts, and only two reads that follow each other show it, such as a statement that got slower. The next two show
     /// whether it's still so.
     Compared(AfterRestart),
@@ -44,6 +48,7 @@ impl IncidentRecovery {
     pub fn old_moment(self) -> Option<OldMoment> {
         match self {
             Self::Moment(old) => Some(old),
+            Self::FailedRun { .. } => Some(OldMoment::ShownElsewhere),
             Self::Compared(_) | Self::Listed(_) | Self::CompleteScope(_) | Self::HealthySubject(_) => None,
         }
     }
@@ -54,7 +59,7 @@ impl IncidentRecovery {
             Self::Compared(after) | Self::Listed(after) | Self::CompleteScope(after) | Self::HealthySubject(after) => {
                 Some(after)
             }
-            Self::Moment(_) => None,
+            Self::Moment(_) | Self::FailedRun { .. } => None,
         }
     }
 

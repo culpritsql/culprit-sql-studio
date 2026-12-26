@@ -31,23 +31,23 @@ fn out_of_memory(at: &[(u32, &str)], observed_until: &str) -> (CollectionDescrip
     (source, rows)
 }
 
-fn moments(episode: &DiagnosticEpisode) -> &Moments {
+pub(super) fn moments(episode: &DiagnosticEpisode) -> &Moments {
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Happened);
     assert!(episode.is_valid() && episode.recovery.is_none());
     episode.moments.as_ref().expect("an incident about a moment says when it was")
 }
 
-fn counted(episode: &DiagnosticEpisode) -> (u32, &str, &str) {
+pub(super) fn counted(episode: &DiagnosticEpisode) -> (u32, &str, &str) {
     let moments = moments(episode);
     (moments.times, &moments.first.mark, &moments.last.mark)
 }
 
 /// The incident of the times before, and the last of them.
-fn before(episode: &DiagnosticEpisode) -> Option<(&str, &str)> {
+pub(super) fn before(episode: &DiagnosticEpisode) -> Option<(&str, &str)> {
     moments(episode).before.as_ref().map(|before| (before.id.as_str(), before.last.mark.as_str()))
 }
 
-fn only(update: &DiagnosticObservationUpdate) -> &DiagnosticEpisode {
+pub(super) fn only(update: &DiagnosticObservationUpdate) -> &DiagnosticEpisode {
     assert!(update.refusals.is_empty(), "{:?}", update.refusals);
     let [revision] = &update.revisions[..] else { panic!("{} revisions", update.revisions.len()) };
     &revision.episode

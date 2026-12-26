@@ -19,9 +19,9 @@ pub struct RecordedCrowd {
 }
 
 impl RecordedCrowd {
-    pub(crate) fn are_valid(all: &[Self]) -> bool {
-        all.len() <= MAX_SHORT_WAITS
-            && all.iter().all(|one| valid_digest(&one.scope) && !one.source.is_empty() && one.crowd.is_named())
+    pub(crate) fn are_valid<'a>(mut all: impl Iterator<Item = &'a Self> + Clone) -> bool {
+        all.clone().count() <= MAX_SHORT_WAITS
+            && all.all(|one| valid_digest(&one.scope) && !one.source.is_empty() && one.crowd.is_named())
     }
 
     /// The crowds of the newest read of `scope` replace those of the one before, except where it lacks a part of their
@@ -79,8 +79,8 @@ mod tests {
         }
         assert_eq!(all.len(), MAX_SHORT_WAITS);
         assert_eq!((kept(&all)[0], *kept(&all).last().unwrap()), ("1", MAX_SHORT_WAITS.to_string().as_str()));
-        assert!(RecordedCrowd::are_valid(&all));
+        assert!(RecordedCrowd::are_valid(all.iter()));
         all[0].scope = "no digest".into();
-        assert!(!RecordedCrowd::are_valid(&all));
+        assert!(!RecordedCrowd::are_valid(all.iter()));
     }
 }

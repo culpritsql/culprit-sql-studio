@@ -15,7 +15,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{EngineId, MeasurementScope, i18n::Message};
 use culprit_protocol::{
-    diagnostic_revision::Moment,
+    diagnostic_revision::{Moment, WorkRow},
     own_incidents::{IncidentFamily, OwnIncident},
     own_rows::{FactOwner, Lends, RowView},
 };
@@ -52,6 +52,12 @@ pub(super) trait IncidentRules: Send + Sync {
         source: &CollectionDescription,
         record: &TelemetryRecord,
     ) -> Option<Moment>;
+    fn work(
+        &self,
+        family: ProviderIncidentSource,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<(Vec<String>, WorkRow)>;
     fn is_over(&self, family: ProviderIncidentSource, source: &CollectionDescription, record: &TelemetryRecord)
     -> bool;
     fn verdict(
@@ -209,6 +215,16 @@ where
     ) -> Option<Moment> {
         let incident = Option::<&Incident<Own>>::from(incident)?;
         Own::moment(incident, &read_of(source)?, &Self::row(record)?)
+    }
+
+    fn work(
+        &self,
+        family: ProviderIncidentSource,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<(Vec<String>, WorkRow)> {
+        let family = *Option::<&Family<Own>>::from(&family)?;
+        Own::work(family, &read_of(source)?, &Self::row(record)?)
     }
 
     fn is_over(

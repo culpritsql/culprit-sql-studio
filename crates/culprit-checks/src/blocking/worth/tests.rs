@@ -9,6 +9,7 @@ use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::UtcInstant;
 use culprit_protocol::{
     activity::ActivityCounters,
+    blocking::RecordedCrowd,
     recipes::{Asks, Trigger},
 };
 
@@ -248,7 +249,7 @@ fn what_no_longer_fits_is_counted() {
 fn a_recorded_read_confirms_only_the_same_crowd_of_the_same_source_for_an_hour() {
     let at = |hour: u32, minute: u32| UtcInstant::parse(&format!("2026-11-13T{hour}:{minute:02}:00Z")).unwrap();
     let crowd = WaitCrowd { trouble: "workers".into(), at: at(11, 10) };
-    let recorded = [RecordedCrowd { scope: "queues".into(), source: "tasks".into(), crowd }];
+    let recorded = [Recorded::Crowd(RecordedCrowd { scope: "queues".into(), source: "tasks".into(), crowd })];
     let seen = |scope, trouble, hour, minute| was_recorded_before(&recorded, scope, trouble, &at(hour, minute));
     assert!(seen("queues", "workers", 11, 15), "the usual time until the next read");
     assert!(seen("queues", "workers", 12, 9), "a collector with many databases reads less often");

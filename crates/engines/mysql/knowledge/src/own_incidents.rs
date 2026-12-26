@@ -21,7 +21,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields, NativeReadContext,
-    diagnostic_revision::Moment,
+    diagnostic_revision::{Moment, WorkRow},
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
 use std::num::NonZeroU16;
@@ -141,6 +141,14 @@ where
         _: &IncidentRead<'_, Self, Source>,
         _: &IncidentRow<'_, Self, Row>,
     ) -> Option<Moment> {
+        None
+    }
+
+    fn work(
+        _: Family,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<(Vec<String>, WorkRow)> {
         None
     }
 

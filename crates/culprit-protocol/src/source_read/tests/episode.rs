@@ -242,6 +242,9 @@ impl RevisionSignal for Signal {
             Self::Waits | Self::OneCapture | Self::Listed | Self::Compared => None,
         }
     }
+    fn failed_run(&self) -> Option<&'static str> {
+        matches!(self, Self::Moment).then_some("jobs")
+    }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
         matches!(self, Self::Listed | Self::Compared).then_some(&*TASK)
     }

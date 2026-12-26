@@ -8,9 +8,9 @@ use ts_rs::TS;
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeReadContext,
     SourcePartition,
-    blocking::{PollWatch, RecordedCrowd},
+    blocking::PollWatch,
     capture_digest, capture_id,
-    diagnostic_revision::{EndedStatement, RevisionEvidence, are_valid},
+    diagnostic_revision::{EndedStatement, Recorded, RevisionEvidence, are_valid},
     invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
@@ -605,15 +605,15 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
     pub ended: Vec<EndedStatement>,
-    /// What many waited for at once in the last recorded read of each scope.
+    /// What the reads that no poll makes leave to the next ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<RecordedCrowd>>", optional)]
-    pub recorded: Vec<RecordedCrowd>,
+    #[ts(as = "Option<Vec<Recorded>>", optional)]
+    pub recorded: Vec<Recorded>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     /// What the next checkpoint takes over, unless its own read says something newer.
-    pub fn remembered(&self) -> (Option<PollWatch>, Vec<EndedStatement>, Vec<RecordedCrowd>) {
+    pub fn remembered(&self) -> (Option<PollWatch>, Vec<EndedStatement>, Vec<Recorded>) {
         (self.watch.clone(), self.ended.clone(), self.recorded.clone())
     }
 
@@ -662,7 +662,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     pub fn is_valid(&self) -> bool {
         self.watch.as_ref().is_none_or(PollWatch::is_valid)
             && are_valid(&self.ended)
-            && RecordedCrowd::are_valid(&self.recorded)
+            && Recorded::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
@@ -695,8 +695,8 @@ pub struct DiagnosticCheckpointPart<Episode> {
     pub watch: Option<PollWatch>,
     pub ended: Vec<EndedStatement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<RecordedCrowd>>", optional)]
-    pub recorded: Vec<RecordedCrowd>,
+    #[ts(as = "Option<Vec<Recorded>>", optional)]
+    pub recorded: Vec<Recorded>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
@@ -708,7 +708,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             && (self.part == 0 || !self.episodes.is_empty() && !self.remembers_something())
             && self.watch.as_ref().is_none_or(PollWatch::is_valid)
             && are_valid(&self.ended)
-            && RecordedCrowd::are_valid(&self.recorded)
+            && Recorded::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     fn remembers_something(&self) -> bool {

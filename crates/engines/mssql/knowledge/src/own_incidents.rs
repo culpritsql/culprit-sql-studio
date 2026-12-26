@@ -18,7 +18,7 @@ use culprit_model::i18n::Message;
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    diagnostic_revision::Moment,
+    diagnostic_revision::{Moment, WorkRow},
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
@@ -62,7 +62,7 @@ where
                 MssqlDiagnosticIncident::from_movement(own.replication_sample()?, source)
             }
             (Family::AgentJobs, IncidentRow::Operational(row)) => {
-                agent_jobs(read)?.failed_run(row.row).map(MssqlDiagnosticIncident::from_run)
+                Some(MssqlDiagnosticIncident::from_run(&agent_jobs(read)?.failed_run(row.row)?))
             }
             (Family::AvailabilityGroups | Family::AgentJobs, _) => None,
         }
@@ -84,7 +84,6 @@ where
         None
     }
 
-    /// The Agent's clock is the server's own, and its number counts on with every record.
     fn moment(
         incident: &MssqlDiagnosticIncident,
         read: &IncidentRead<'_, Self, Source>,
@@ -93,8 +92,17 @@ where
         let (MssqlDiagnosticIncident::AgentJobFailed { .. }, IncidentRow::Operational(row)) = (incident, row) else {
             return None;
         };
-        let run = agent_jobs(read)?.failed_run(row.row)?;
-        Some(Moment::numbered(run.run.parse().ok()?, run.started))
+        agent_jobs(read)?.failed_run(row.row)?.moment()
+    }
+
+    fn work(
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<(Vec<String>, WorkRow)> {
+        let (Family::AgentJobs, IncidentRow::Operational(row)) = (family, row) else { return None };
+        let (job, says) = agent_jobs(read)?.work(row.row)?;
+        Some((vec![job.to_owned()], says))
     }
 
     fn is_over(family: Family, _: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
@@ -102,7 +110,7 @@ where
             (Family::AvailabilityGroups, IncidentRow::Replica { source, sample: ReplicaSample::Own(own) }) => {
                 own.replication_sample().is_some_and(|sample| sample.is_running_availability_movement(source))
             }
-            // A failed run stays failed, whatever the next one does.
+            // A failed run stays failed. The next good one only says that a failure after it is news.
             (Family::AvailabilityGroups | Family::AgentJobs, _) => false,
         }
     }

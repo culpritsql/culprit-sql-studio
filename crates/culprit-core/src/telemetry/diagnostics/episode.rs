@@ -55,7 +55,7 @@ impl RevisionSignal for DiagnosticSignal {
             OriginalSpan::Confirmed { confirmation: &trigger.confirmation.reference }
         } else {
             match condition.recovery_policy() {
-                IncidentRecovery::Moment(_) => OriginalSpan::Historical,
+                IncidentRecovery::Moment(_) | IncidentRecovery::FailedRun { .. } => OriginalSpan::Historical,
                 IncidentRecovery::Compared(_)
                 | IncidentRecovery::CompleteScope(_)
                 | IncidentRecovery::HealthySubject(_)
@@ -67,6 +67,14 @@ impl RevisionSignal for DiagnosticSignal {
     fn old_moment(&self) -> Option<OldMoment> {
         let Self::OriginalObservation { condition, .. } = self else { return None };
         condition.recovery_policy().old_moment()
+    }
+
+    fn failed_run(&self) -> Option<&'static str> {
+        let Self::OriginalObservation { condition, .. } = self else { return None };
+        match condition.recovery_policy() {
+            IncidentRecovery::FailedRun { listed_in } => Some(listed_in),
+            _ => None,
+        }
     }
 
     fn after_restart(&self) -> Option<AfterRestart> {

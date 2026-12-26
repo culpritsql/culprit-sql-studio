@@ -31,7 +31,7 @@ fn read_again(before: &History, runs: &[u64], hours: i64) -> Option<History> {
     let found = in_order(runs.iter().copied().map(run).collect());
     let later = before.moments.as_ref().unwrap().later(&found);
     let mut next = before.can_happen_again(&before.scope, &at(hours)).then(|| before.clone())?;
-    next.happen_again(later, &at(hours), &evidence("later")).ok()?;
+    next.happen_again((later, false), &at(hours), &evidence("later")).ok()?;
     Some(next)
 }
 

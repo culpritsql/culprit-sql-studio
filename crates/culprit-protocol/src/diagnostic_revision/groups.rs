@@ -1,7 +1,7 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
 use super::{
-    DiagnosticReport, EpisodeHistory, Miss, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
-    history::observed_lifecycle, moments,
+    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
+    WorkRow, history::observed_lifecycle, moments, runs::Work,
 };
 use crate::{
     DiagnosticCaptureRef, DiagnosticRecoveryProof,
@@ -93,6 +93,8 @@ pub enum OriginalState<Signal> {
     Signal(Signal),
     /// It was over by then, and this is when it happened.
     Happened(Signal, Moment),
+    /// The row is about the work whose failures have this key.
+    Work(String, WorkRow),
     Unclassified,
 }
 
@@ -108,6 +110,8 @@ pub struct OriginalGroups<Signal, Verdict> {
     input: DiagnosticCaptureRef,
     acquisition: OriginalAcquisition,
     groups: BTreeMap<String, Group<Signal, Verdict>>,
+    /// The work of this read, by the key that its failures have.
+    work: BTreeMap<String, Work>,
     /// What this read, together with the one before it, shows to be over.
     improved: BTreeMap<String, Comparison>,
     /// Whether anybody has compared its counters with those of the read before.
@@ -221,7 +225,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
     pub fn classify<Row: RetainedRecord>(
         originals: &DiagnosticOriginals<'_, Row>,
         mut acquisition: OriginalAcquisition,
-        mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> OriginalState<Signal>,
+        mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> Result<OriginalState<Signal>>,
         verdict: impl Fn(&Signal, &Row) -> Option<Verdict>,
         extent: impl Fn(&Signal, &[&Row]) -> GroupExtent,
         // How much of the trouble one row shows. It only decides which rows a long group lists.
@@ -230,8 +234,9 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         let mut rows: Vec<_> = originals.rows().iter().collect();
         rows.sort_unstable_by_key(|row| (row.reference.batch_id.as_str(), row.reference.row_ordinal));
         let mut found: BTreeMap<String, Found<'_, '_, Signal, Row>> = BTreeMap::new();
+        let mut work: BTreeMap<String, Work> = BTreeMap::new();
         for row in rows {
-            match classify(row) {
+            match classify(row)? {
                 OriginalState::Unclassified => acquisition.observe_undecided(row.reference),
                 OriginalState::Healthy => acquisition.observe_healthy(row.reference)?,
                 // A moment without its time could never be told from the next one.
@@ -243,7 +248,13 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                     group.rows.push((signal, row));
                     group.moments.push(moment);
                 }
-                OriginalState::Signal(_) | OriginalState::Happened(..) => return Err(invalid_page()),
+                OriginalState::Work(key, says) if says.went_well.as_ref().is_none_or(GoodRun::is_valid) => {
+                    acquisition.observe_undecided(row.reference);
+                    work.entry(key).or_default().add(says);
+                }
+                OriginalState::Signal(_) | OriginalState::Happened(..) | OriginalState::Work(..) => {
+                    return Err(invalid_page());
+                }
             }
         }
         let mut groups = BTreeMap::new();
@@ -286,7 +297,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             groups.insert(key, group);
         }
         let improved = BTreeMap::new();
-        Ok(Self { input: originals.input().clone(), acquisition, groups, improved, is_compared: false })
+        Ok(Self { input: originals.input().clone(), acquisition, groups, work, improved, is_compared: false })
     }
 
     pub fn input(&self) -> &DiagnosticCaptureRef {
@@ -450,6 +461,18 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         Ok(!unknown.is_empty())
     }
 
+    /// The work that failed in this read, with its last failure and the source that lists all such work.
+    pub(super) fn failed_work(&self) -> impl Iterator<Item = (&str, &'static str, &Moment)> {
+        self.groups
+            .iter()
+            .filter_map(|(key, group)| Some((key.as_str(), group.signal.failed_run()?, group.moments.last()?)))
+    }
+
+    /// What this read says about the work whose failures have this key.
+    pub(super) fn work(&self, key: &str) -> Option<&Work> {
+        self.work.get(key)
+    }
+
     pub fn historical_keys(&self, scope: &DiagnosticScope<impl DiagnosticSource>) -> Result<Vec<String>> {
         self.groups
             .iter()
@@ -508,6 +531,7 @@ mod tests {
             input: evidence("now").capture_ref(),
             acquisition: OriginalAcquisition::Point(Some(at(6))),
             groups: BTreeMap::new(),
+            work: BTreeMap::new(),
             improved: BTreeMap::new(),
             is_compared: false,
         };

@@ -92,7 +92,10 @@ The two examples are deliberately different:
   Something that was over in a moment, such as a deadlock or a failed job, is an incident too and has no alarm of its own.
   If it is older than 24 hours when it arrives, it raises no alarm. It is in the answers and in the view of the time in
   which it happened. Each deadlock is an incident of its own. If a job fails again within 48 hours, that belongs to the same
-  incident, and an incident that was told stays silent.
+  incident, and an incident that was told stays silent. If the job went well in between and its last failure was at least
+  12 hours ago, the next failure is a new incident with an alarm of its own. So a nightly job that somebody repaired in the
+  morning is told again when it fails the next night. If nobody knows whether it went well in between, it stays the same
+  incident, which says so.
 - **Evidence availability:** something that Culprit should have is missing. The label `Kind` says what:
 
   | `Kind` | What is missing |

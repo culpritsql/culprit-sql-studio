@@ -146,6 +146,9 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn is_moment(&self) -> bool {
         self.old_moment().is_some()
     }
+    /// The source that lists all work of its kind, if a run of such work failed. The server also records when the same work
+    /// goes well, so a failure after that is news.
+    fn failed_run(&self) -> Option<&'static str>;
     /// What becomes of it when its server is started again. `None` for a moment, which was over before, and for what is
     /// counted in hours: its history says whether they go on.
     fn after_restart(&self) -> Option<AfterRestart>;

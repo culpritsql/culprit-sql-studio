@@ -14,7 +14,7 @@ use culprit_check_kit::{
 use culprit_model::{ObservationBounds, UtcInstant, i18n::Message};
 use culprit_protocol::{
     DatasetFields,
-    diagnostic_revision::Moment,
+    diagnostic_revision::{Moment, WorkRow},
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
 use std::convert::Infallible;
@@ -122,6 +122,14 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
 
     /// A node that measured its memory below the limit. Samples and records of ended queries say only that something
     /// happened.
+    fn work(
+        _: Family,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRow<'_, Self, Row>,
+    ) -> Option<(Vec<String>, WorkRow)> {
+        None
+    }
+
     fn is_over(_: Family, read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {
         let (IncidentRow::Operational(row), Some(snapshot)) = (row, read.source.operational_header()) else {
             return false;

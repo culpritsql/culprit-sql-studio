@@ -1,10 +1,10 @@
 //! Incidents, their original evidence and operator guidance belong to the same native owner.
-use crate::agent_jobs::{MssqlAgentHistory, incidents::FailedAgentRun};
+use crate::agent_jobs::{JOBS, MssqlAgentHistory, incidents::AgentRun};
 use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment};
+use culprit_protocol::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
 use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
@@ -73,7 +73,7 @@ impl MssqlDiagnosticIncident {
         })
     }
 
-    pub fn from_run(run: FailedAgentRun<'_>) -> Self {
+    pub fn from_run(run: &AgentRun<'_>) -> Self {
         Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
     }
 }
@@ -125,8 +125,7 @@ impl NativeIncident for MssqlDiagnosticIncident {
         match self {
             // Only a person resumes it.
             Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
-            // The list of the jobs has its failed runs.
-            Self::AgentJobFailed { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
+            Self::AgentJobFailed { .. } => IncidentRecovery::FailedRun { listed_in: JOBS },
         }
     }
 
@@ -182,7 +181,7 @@ mod tests {
             |job: &str, run: &str| MssqlDiagnosticIncident::AgentJobFailed { job: job.into(), run: run.into() };
         assert_eq!(failed("backup", "7").happens_to(), failed("backup", "9").happens_to());
         assert_ne!(failed("backup", "7").happens_to(), failed("cleanup", "7").happens_to());
-        assert_eq!(failed("backup", "7").recovery_policy(), IncidentRecovery::Moment(OldMoment::ShownElsewhere));
+        assert_eq!(failed("backup", "7").recovery_policy(), IncidentRecovery::FailedRun { listed_in: JOBS });
         let suspended = MssqlDiagnosticIncident::MovementSuspended {
             group: "orders".into(),
             database: "shop".into(),

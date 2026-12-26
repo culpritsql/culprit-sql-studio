@@ -19,7 +19,7 @@ use culprit_model::{
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{
     AfterRestart, IncidentRecovery, Moment, OldMoment, OriginalAcquisition, RecoveryInventory, RevisionEpisode,
-    episode_id,
+    WorkRow, episode_id,
 };
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
@@ -296,7 +296,9 @@ impl DiagnosticOriginalCondition {
         if let Some(subject) = self.happens_to() {
             let trouble = (self.trigger().name(), subject);
             let policy = self.recovery_policy();
-            return Some(if policy.is_moment() {
+            return Some(if let (IncidentRecovery::FailedRun { .. }, Self::Provider { incident }) = (policy, self) {
+                incident.source().work_digest(&trouble.1)
+            } else if policy.is_moment() {
                 culprit_protocol::capture_digest(&("diagnostic-moment-v1", trouble.0, trouble.1))
             } else if policy.is_named_by_its_subject() {
                 culprit_protocol::capture_digest(&("diagnostic-change-v1", trouble.0, trouble.1))
@@ -561,6 +563,16 @@ impl DiagnosticSourceKind {
             Self::Engine(family) => record.operational().is_some_and(|row| family.is_over(source, row)),
             _ => false,
         }
+    }
+
+    /// What this row says about work that can fail, with the digest that a failure of the same work has.
+    pub(in crate::telemetry) fn work(
+        self,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<(Result<String>, WorkRow)> {
+        let Self::Provider(family) = self else { return None };
+        family.work(source, record)
     }
 
     pub(in crate::telemetry) fn acquisition(

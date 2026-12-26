@@ -1,5 +1,5 @@
 use super::*;
-use crate::blocking::WaitCrowd;
+use crate::blocking::{RecordedCrowd, WaitCrowd};
 use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, EngineId, UtcInstant, plan::digest};
 
 fn parent() -> DiagnosticCaptureRef {
@@ -160,11 +160,11 @@ fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
 
 #[test]
 fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uniqueness() {
-    let recorded = RecordedCrowd {
+    let recorded = Recorded::Crowd(RecordedCrowd {
         scope: digest(b"scope"),
         source: "statement-history".into(),
         crowd: WaitCrowd { trouble: "page-7".into(), at: UtcInstant::parse("2026-12-26T14:00:00Z").unwrap() },
-    };
+    });
     let mut first = part(0);
     first.recorded = vec![recorded.clone()];
     let second = part(1);

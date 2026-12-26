@@ -15,6 +15,7 @@ use culprit_protocol::{
     NativeRecordIdentity, OutboxLimits, SourceWorkState,
     blocking::{RecordedCrowd, WaitCrowd},
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    diagnostic_revision::Recorded,
 };
 mod beside;
 mod canonical_rows;
@@ -738,10 +739,12 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
     }
     // What the polls remember nearly fills the first part, so every incident is in another one.
     let at = checkpoint.episodes[0].last_seen_at.clone();
-    let crowds = (0..11).map(|number| RecordedCrowd {
-        scope: digest(b"scope"),
-        source: "statement-history".into(),
-        crowd: WaitCrowd { trouble: format!("{number:x<900}"), at: at.clone() },
+    let crowds = (0..11).map(|number| {
+        Recorded::Crowd(RecordedCrowd {
+            scope: digest(b"scope"),
+            source: "statement-history".into(),
+            crowd: WaitCrowd { trouble: format!("{number:x<900}"), at: at.clone() },
+        })
     });
     checkpoint.recorded = crowds.collect();
     let budget = CollectionBudget { page_bytes: 16 * 1024, ..Default::default() };

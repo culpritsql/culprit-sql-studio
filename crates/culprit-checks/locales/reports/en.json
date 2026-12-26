@@ -181,6 +181,7 @@
   "incident.moment.counted_before": "The same thing had happened before, the last time between {after} and {until}. It has an incident of its own.",
   "incident.moment.counted_listed": "{times, plural, =1 {Happened between {after} and {until}.} other {Above its limit in # periods, the last one between {after} and {until}.}}",
   "incident.moment.counted_once": "This happened between {after} and {until}, once or several times. The server only counts it, so nobody knows the exact time.",
+  "incident.moment.gap": "It may have gone well in between. The server's list of the runs doesn't tell, so this is still the same incident.",
   "incident.moment.listed": "{clock, select, server {{times, plural, =1 {Happened {at} on the server's clock.} other {Happened # times, the last one {at} on the server's clock.}}} other {{times, plural, =1 {Happened {at}.} other {Happened # times, the last one {at}.}}}}",
   "incident.moment.listed_undated": "{times, plural, =1 {Happened once. The server has no time for it.} other {Happened # times. The server has no time for the last one.}}",
   "incident.moment.once": "{clock, select, server {This happened at {at} on the server's clock. It was over at once.} other {This happened at {at}. It was over at once.}}",

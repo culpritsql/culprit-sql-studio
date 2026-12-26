@@ -39,7 +39,8 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
         Some(at) => message!("incident.moment.before", clock = clock(at), at = time(at)),
         None => message!("incident.moment.before_undated"),
     });
-    [sentence].into_iter().chain(earlier).collect()
+    let gap = moments.has_gap.then(|| message!("incident.moment.gap"));
+    [sentence].into_iter().chain(gap).chain(earlier).collect()
 }
 
 /// The same in one line, for a list. It shows the last time, as whoever reads it looks for what is new.
@@ -89,7 +90,7 @@ mod tests {
 
     fn said(times: u32, first: Moment, last: Moment, before: Option<Moment>) -> Vec<String> {
         let before = before.map(|last| EarlierMoments { id: "a".repeat(64), last });
-        happened(&Moments { times, first, last, before }).iter().map(Message::render).collect()
+        happened(&Moments { times, first, last, has_gap: false, before }).iter().map(Message::render).collect()
     }
 
     #[test]
@@ -116,7 +117,8 @@ mod tests {
     #[test]
     fn a_list_shows_when_it_happened_the_last_time() {
         let listed = |times: u32, last: Moment| {
-            super::listed(&Moments { times, first: at("2026-10-01T03:12:00Z"), last, before: None }).render()
+            let first = at("2026-10-01T03:12:00Z");
+            super::listed(&Moments { times, first, last, has_gap: false, before: None }).render()
         };
         assert_eq!(listed(1, at("2026-10-01T03:12:00Z")), "Happened 2026-10-01T03:12:00Z.");
         assert_eq!(listed(3, at("2026-10-01T05:40:00Z")), "Happened 3 times, the last one 2026-10-01T05:40:00Z.");
@@ -149,8 +151,10 @@ mod tests {
                 "The same thing had happened before, the last time between 2026-10-01T01:00:00Z and 2026-10-01T01:05:00Z. It has an incident of its own."
             ]
         );
-        let listed =
-            |times| super::listed(&Moments { times, first: first.clone(), last: last.clone(), before: None }).render();
+        let listed = |times| {
+            let (first, last) = (first.clone(), last.clone());
+            super::listed(&Moments { times, first, last, has_gap: false, before: None }).render()
+        };
         assert_eq!(listed(1), "Happened between 2026-10-01T05:40:00Z and 2026-10-01T05:45:00Z.");
         assert_eq!(
             listed(3),
@@ -172,6 +176,22 @@ mod tests {
         );
         let last = said(2, lost(), at("2026-10-01T05:40:00Z"), None);
         assert_eq!(last, ["This happened 2 times, the last at 2026-10-01T05:40:00Z. It was over at once each time."]);
+    }
+
+    #[test]
+    fn it_says_when_nobody_knows_whether_a_job_went_well_in_between() {
+        let (first, last) = (at("2026-10-01T02:00:00Z"), at("2026-10-02T02:00:00Z"));
+        let said = |has_gap| {
+            let moments = Moments { times: 2, first: first.clone(), last: last.clone(), has_gap, before: None };
+            happened(&moments).iter().skip(1).map(Message::render).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said(true),
+            [
+                "It may have gone well in between. The server's list of the runs doesn't tell, so this is still the same incident."
+            ]
+        );
+        assert!(said(false).is_empty());
     }
 
     #[test]

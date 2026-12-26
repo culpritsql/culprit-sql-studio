@@ -49,6 +49,16 @@ fn observe(
     previous: Option<&DiagnosticCheckpoint>,
     id: &str,
 ) -> DiagnosticObservationUpdate {
+    observe_knowing(source, rows, previous, &std::collections::BTreeMap::new(), id)
+}
+/// `known` has the last incident of each recorded trouble, as the collector's queue and the archive have it.
+fn observe_knowing(
+    source: &CollectionDescription,
+    rows: &[TelemetryRecord],
+    previous: Option<&DiagnosticCheckpoint>,
+    known: &std::collections::BTreeMap<String, DiagnosticEpisode>,
+    id: &str,
+) -> DiagnosticObservationUpdate {
     let capture = original_capture(id);
     let manifest = digest(id.as_bytes());
     let exports =
@@ -73,7 +83,9 @@ fn observe(
         manifest_sha256: manifest.into(),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
-    observe_diagnostic_original(source, &parent, &original, previous, &[], "2020-01-01T12:01:00Z").unwrap()
+    let read = DiagnosticOriginalEvidence::new(source, &parent, &original).unwrap();
+    let known: Vec<_> = read.group_keys().unwrap().iter().filter_map(|key| known.get(key)).cloned().collect();
+    observe_diagnostic_original(source, &parent, &original, previous, &known, "2020-01-01T12:01:00Z").unwrap()
 }
 fn source_at(source: &mut CollectionDescription, second: u32) {
     let from = format!("2020-01-01T12:00:{second:02}Z");
@@ -602,6 +614,7 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
 }
 
 mod busy_day;
+mod failed_jobs;
 mod history_reconciliation;
 mod moments;
 mod replication;

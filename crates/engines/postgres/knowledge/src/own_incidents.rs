@@ -23,7 +23,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields,
-    diagnostic_revision::Moment,
+    diagnostic_revision::{Moment, WorkRow},
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
@@ -161,6 +161,15 @@ where
         _: &IncidentRow<'_, Self, Row>,
     ) -> Option<Moment> {
         incident.moment()
+    }
+
+    fn work(
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<(Vec<String>, WorkRow)> {
+        let (Family::TimescaleJobs, IncidentRow::Operational(row)) = (family, row) else { return None };
+        jobs(read)?.work(row.row)
     }
 
     fn is_over(family: Family, read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> bool {

@@ -4,7 +4,7 @@ use crate::{
     incident_history::counter_events::CounterFailure,
     replication_errors::PostgresErrorInterval,
     retention::cleanup::PostgresCleanupPin,
-    timescale::jobs::evidence::{SchedulerIncident, TimescaleJobRun, TimescaleRelationLabel},
+    timescale::jobs::evidence::{SchedulerIncident, TIMESCALE_JOBS_SOURCE, TimescaleJobRun, TimescaleRelationLabel},
 };
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{
@@ -199,11 +199,9 @@ impl NativeIncident for PostgresDiagnosticIncident {
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::TimescaleMaterializationLate { .. } => IncidentRecovery::HealthySubject(AfterRestart::GoesOn),
-            // Each is an entry with a time of its own. The next good run or block says nothing about it. The list of the
-            // jobs has the runs, and damaged pages stay a finding for as long as the server counts them.
-            Self::TimescaleJobFailed { .. } | Self::ChecksumFailure { .. } => {
-                IncidentRecovery::Moment(OldMoment::ShownElsewhere)
-            }
+            Self::TimescaleJobFailed { .. } => IncidentRecovery::FailedRun { listed_in: TIMESCALE_JOBS_SOURCE },
+            // Damaged pages stay a finding for as long as the server counts them.
+            Self::ChecksumFailure { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
             Self::PostgresCleanupHorizon { pin } => IncidentRecovery::Listed(pin.after_restart()),
             Self::SlotLost(_) | Self::SequenceBoundary { .. } | Self::ArchiveFailure { .. } => {
                 IncidentRecovery::Listed(AfterRestart::GoesOn)

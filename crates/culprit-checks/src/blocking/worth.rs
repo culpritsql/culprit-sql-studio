@@ -13,7 +13,8 @@ use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitExtent};
 use culprit_model::{ActivityKey, Counter, UtcInstant, identity::NativeActivityIdentity};
 use culprit_protocol::{
     activity::{ActivityPoint, CountedWaiters},
-    blocking::{PollWatch, RecordedCrowd, WaitCrowd},
+    blocking::{PollWatch, WaitCrowd},
+    diagnostic_revision::Recorded,
 };
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -226,8 +227,8 @@ fn is_shortly_before(crowd: &WaitCrowd, at: &UtcInstant, within_ms: u64) -> bool
 
 /// Whether the last complete read of `scope` showed this crowd too. The polls see other waits, so they neither confirm nor
 /// clear it.
-pub fn was_recorded_before(recorded: &[RecordedCrowd], scope: &str, trouble: &str, at: &UtcInstant) -> bool {
-    recorded.iter().any(|one| {
+pub fn was_recorded_before(recorded: &[Recorded], scope: &str, trouble: &str, at: &UtcInstant) -> bool {
+    recorded.iter().filter_map(Recorded::crowd).any(|one| {
         one.scope == scope && one.crowd.trouble == trouble && is_shortly_before(&one.crowd, at, NEXT_READ_MS)
     })
 }

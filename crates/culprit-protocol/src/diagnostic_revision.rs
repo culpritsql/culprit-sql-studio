@@ -39,6 +39,10 @@ mod moments;
 pub use moments::{EarlierMoments, Moment, MomentTime, Moments};
 mod not_followed;
 pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
+mod recorded;
+pub use recorded::Recorded;
+mod runs;
+pub use runs::{FailedWork, GoodRun, WorkRow};
 mod unseen_end;
 pub use unseen_end::{Miss, ReadLacks, UnseenEnd};
 mod recurrence;
@@ -84,7 +88,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         input: &crate::DiagnosticCaptureRef,
         watch: Option<crate::blocking::PollWatch>,
         ended: Vec<EndedStatement>,
-        recorded: Vec<crate::blocking::RecordedCrowd>,
+        recorded: Vec<Recorded>,
         mut episodes: Vec<Episode>,
         revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     ) -> Result<Self>

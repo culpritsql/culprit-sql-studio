@@ -1,8 +1,8 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
-    GroupReport, HistoryOf, Miss, Moment, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
-    StatementRecurrence, history::episode_id, moments, recurrence,
+    FailedWork, GroupReport, HistoryOf, Miss, NativeAnswer, OriginalGroups, Recorded, Recurrence, RevisionEpisode,
+    RevisionSignal, StatementRecurrence, history::episode_id, moments, recurrence, runs::Runs,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
@@ -45,6 +45,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     ended: Vec<EndedStatement>,
     /// What many waited for at once in the last complete read of each scope.
     recorded: Vec<RecordedCrowd>,
+    /// The work that failed a short time ago.
+    failed: Vec<FailedWork>,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
     /// One for each incident that didn't take its step.
     refusals: Vec<DiagnosisRefusal>,
@@ -97,6 +99,8 @@ where
                 return Err(culprit_model::locate_error!(invalid_page()));
             }
         }
+        let recorded = previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default();
+        let (recorded, failed) = Recorded::parted(recorded);
         Ok(Self {
             input,
             scope,
@@ -110,7 +114,8 @@ where
             staying: previous.map_or(0, |checkpoint| checkpoint.episodes.iter().filter(|one| !may_go(*one)).count()),
             watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
-            recorded: previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default(),
+            recorded,
+            failed,
             revisions: Vec::new(),
             refusals: Vec::new(),
         })
@@ -329,9 +334,12 @@ where
             return Err(invalid_page());
         }
         groups.check_history(self.historical, self.scope)?;
-        for GroupReport { key, signal, opens_a_case, least_times, sampled, moments, report } in groups.reports() {
+        for group in groups.reports() {
+            let GroupReport { key, signal, opens_a_case, least_times, sampled, moments, report } = group;
             if signal.is_moment() {
-                self.happen(key, signal, (opens_a_case, least_times), moments, report)?;
+                let went_well = groups.work(key).map_or(&[][..], |work| &work.went_well);
+                let runs = Runs { failed: moments, went_well };
+                self.happen(key, signal, (opens_a_case, least_times), runs, report)?;
                 continue;
             }
             let before = self.active.get(key).copied();
@@ -357,6 +365,14 @@ where
             let miss = ended.or_else(|| history.is_known_in(scope).then(|| groups.miss(scope, history, &recovered)))?;
             Some(Absence { miss, issue: None })
         });
+        let records = scope.records_key()?;
+        for (work, listed_in, failed) in groups.failed_work() {
+            let (scope, work, listed_in) = (records.clone(), work.to_owned(), listed_in.to_owned());
+            let (failed, read_at) = (failed.clone(), self.at.clone());
+            FailedWork::fail(&mut self.failed, FailedWork { scope, work, listed_in, failed, went_well: None, read_at });
+        }
+        let has_all_of = |source: &str| groups.has_all_of(source);
+        FailedWork::follow(&mut self.failed, &records, self.at, has_all_of, |work| groups.work(work));
         let (scope, at) = (scope.key()?, self.at);
         let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {
             scope: scope.clone(),
@@ -373,7 +389,7 @@ where
         key: &str,
         signal: &Episode::Signal,
         (opens_a_case, least_times): (bool, usize),
-        found: &[Moment],
+        runs: Runs<'_>,
         report: DiagnosticReport<Verdict, Native>,
     ) -> Result<()>
     where
@@ -381,8 +397,16 @@ where
     {
         let before = self.happened.get(key).copied();
         let known = before.and_then(|episode| episode.history().moments.as_ref());
-        let later = known.map_or(found, |known| known.later(found));
-        let same = before.filter(|episode| episode.history().can_happen_again(self.scope, self.at));
+        let later = known.map_or(runs.failed, |known| known.later(runs.failed));
+        let after_success = match known {
+            Some(known) if signal.failed_run().is_some() => {
+                let repaired = FailedWork::repaired(&self.failed, &self.scope.records_key()?, key, &known.last);
+                runs.fail_after_a_success(&known.last, repaired, later)
+            }
+            _ => Some(false),
+        };
+        let same = before
+            .filter(|episode| after_success != Some(true) && episode.history().can_happen_again(self.scope, self.at));
         let later = if same.is_some() { later } else { moments::news(later, signal.old_moment(), self.at) };
         // What an earlier incident has already counted opens no second one.
         if later.is_empty() || same.is_none() && !(opens_a_case && later.len() >= least_times) {
@@ -392,7 +416,8 @@ where
         let next = match same {
             Some(same) => {
                 let mut next = same.clone();
-                next.history_mut().happen_again(later, self.at, report.evidence()).map(|()| next)
+                let further = (later, after_success.is_none());
+                next.history_mut().happen_again(further, self.at, report.evidence()).map(|()| next)
             }
             None => {
                 EpisodeHistory::start(self.scope.clone(), signal.clone(), self.at.clone(), report.evidence().clone())
@@ -494,7 +519,7 @@ where
             self.input,
             self.watch,
             self.ended,
-            self.recorded,
+            Recorded::joined(self.recorded, self.failed),
             episodes,
             self.revisions,
         )?;

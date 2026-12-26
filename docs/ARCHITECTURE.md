@@ -713,6 +713,14 @@ proof of a restart is a later start of the same server, which the capture carrie
 `StateSourceCoverage::server_started_at`. A connection that fails or a source that can't say when its server started
 proves nothing. If the same trouble is there again in the new process, it's another incident.
 
+A failed job (`IncidentRecovery::FailedRun`) is a moment whose server also records the good runs. The engine names the
+work and its good runs row by row (`OwnIncidents::work`), and Protocol alone decides when a failure is news: the work went
+well since the last failure, and that one was at least 12 hours ago. The list of a busy server reaches back an hour or
+two. So the checkpoint remembers the last failure and the first good run after it for up to 64 jobs (`FailedWork`). If
+there are more, the one with the oldest failure goes first. A job that a complete list no longer has leaves at once, and
+after 48 hours each one does. If nobody knows whether the work went well in between, the incident goes on and says so
+(`has_gap`).
+
 Some servers only have a running total, so nothing but two reads that follow each other shows a trouble. The engine
 declares which of the two kinds it is. Errors, refused connections and write conflicts are moments: they happened between
 the two reads (`MomentTime::Between`), and later growth that reaches the limit is the next time of the same incident. A

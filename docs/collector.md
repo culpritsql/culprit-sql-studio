@@ -3931,6 +3931,10 @@ Something that happened in a single moment, such as a failed job, a deadlock or 
 questions can still bring something. Each engine declares which of its conditions are moments. Reading the same moment
 again changes nothing.
 
+If a job of SQL Server Agent or TimescaleDB fails again within 48 hours, its incident counts that. If the job went well in
+between and its last failure was at least 12 hours ago, the next failure is a new incident. The collector remembers the
+first good run after a failure, because the server's own list often lacks it by then.
+
 The incidents of a database that no connection of the collector reads any more end as `no-longer-observed`. That happens
 after somebody restored the database under another ID, for example, or took it out of the collector's settings. It doesn't mean that the
 trouble is over: the incident says when the trouble was last seen, and nobody knows what became of it. Its open questions end

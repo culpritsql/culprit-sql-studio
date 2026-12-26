@@ -8,7 +8,7 @@ use culprit_model::{Result, i18n::Message, replication::NativeReplicationSample}
 use culprit_protocol::{
     DatasetFields, DiagnosticEvidenceRef,
     derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_revision::{Moment, NativeIncident},
+    diagnostic_revision::{Moment, NativeIncident, WorkRow},
     own_incidents::OwnIncident,
     own_rows::{FactOwner, OwnRows, RowView},
 };
@@ -99,6 +99,14 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
         read: &IncidentRead<'_, Self, Source>,
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<Moment>;
+
+    /// What the row says about work that starts again and again, such as a job, and the work itself as `happens_to` of its
+    /// failures names it. `None` for a run that failed, which is an incident, and for every other row.
+    fn work(
+        family: Family<Self, Source, Row>,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &IncidentRow<'_, Self, Row>,
+    ) -> Option<(Vec<String>, WorkRow)>;
 
     /// Whether the row shows that an incident of this family is over. A row that is missing or that can't tell shows
     /// nothing.

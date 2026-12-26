@@ -145,6 +145,9 @@ impl RevisionSignal for Waits {
     fn old_moment(&self) -> Option<OldMoment> {
         None
     }
+    fn failed_run(&self) -> Option<&'static str> {
+        None
+    }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
         None
     }
