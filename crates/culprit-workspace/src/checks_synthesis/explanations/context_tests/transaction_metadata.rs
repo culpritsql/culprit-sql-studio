@@ -193,6 +193,48 @@ async fn a_wait_without_an_answer_says_that_its_cause_is_unknown_and_where_to_lo
         }
     }
 }
+/// The words around the row of a poll are the same for every engine. What PostgreSQL knows better is only where to look.
+#[tokio::test]
+async fn an_unanswered_request_of_postgresql_says_who_it_was_what_it_did_and_where_to_look() {
+    let input = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
+    let basis = retained(input.source, vec![input.original.record], 910_120).await;
+    let original = basis.verified_original().unwrap();
+    let TelemetryRecord::Activity(actor) = &basis.records()[0].row().record else { panic!() };
+    let started = |signal| {
+        let opened = culprit_model::UtcInstant::parse(&basis.source().observation.activity().unwrap().at).unwrap();
+        let scope = basis.source().diagnostic_scope().unwrap();
+        DiagnosticEpisode::start(scope, signal, opened, original.reference(0).unwrap()).unwrap()
+    };
+    let long = started(DiagnosticSignal::Activity {
+        key: actor.key.clone(),
+        condition: culprit_protocol::ActivityCondition::LongRunning,
+        policy: ActivityPolicy::default(),
+    });
+    let own =
+        started(DiagnosticSignal::Engine(EngineSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
+            key: actor.key.clone(),
+            statement_identity: actor.statement_identity.clone(),
+            mechanism: TransactionMetadataWait::Subtransaction,
+        })));
+    for (episode, waited, look_for) in [
+        (long, "had been running the same request", "pg_stat_statements"),
+        (own, "to find out to which transaction a subtransaction belongs", "savepoints"),
+    ] {
+        let explanations = IncidentExplanations::new(&[&original]);
+        let judged = explanations.for_episode_in(&episode, crate::fixture_admission::fixture_roster()).unwrap();
+        let said = judged.explanation;
+        let victim = said.victim_summary.unwrap().render();
+        assert!(victim.starts_with(&format!("Session {} ", actor.key.session.id)), "{victim}");
+        assert!(victim.contains(waited), "{victim}");
+        assert!(
+            said.limitations
+                .iter()
+                .any(|limit| limit.render().contains("not known yet") || limit.render().contains("isn't known yet"))
+        );
+        let action = said.action.unwrap().render();
+        assert!(action.contains(look_for), "{action}");
+    }
+}
 /// Partial native coverage is distinct from a missing archived body. The
 /// authenticated backend point still proves the read returned one row.
 #[tokio::test]
