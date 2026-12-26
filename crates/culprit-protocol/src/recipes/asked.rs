@@ -29,6 +29,18 @@ impl SharedTrigger {
         Self::HeavyStatement,
         Self::FailingStatement,
     ];
+
+    /// The name of the variant, as for a trigger that only one engine has.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LockWait => "LockWait",
+            Self::LongRequest => "LongRequest",
+            Self::ClientWait => "ClientWait",
+            Self::Deadlock => "Deadlock",
+            Self::HeavyStatement => "HeavyStatement",
+            Self::FailingStatement => "FailingStatement",
+        }
+    }
 }
 
 /// What opened a case.
@@ -36,7 +48,17 @@ impl SharedTrigger {
 pub enum Trigger {
     Shared(SharedTrigger),
     /// Only one engine has it, and says at the trigger itself what it asks.
-    Own(Asks),
+    Own(OwnTrigger),
+}
+
+impl Trigger {
+    /// What kind of trouble opened the case. It never says anything about the database.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shared(shared) => shared.name(),
+            Self::Own((name, _)) => name,
+        }
+    }
 }
 
 /// What the collector asks the server about a case.
@@ -97,7 +119,7 @@ impl Questions {
     pub fn of(&self, trigger: Trigger) -> Asks {
         match trigger {
             Trigger::Shared(shared) => (self.shared)(shared),
-            Trigger::Own(asks) => asks,
+            Trigger::Own((_, asks)) => asks,
         }
     }
 
@@ -153,7 +175,12 @@ macro_rules! asks {
 
             /// What the collector asks about a case that this opened.
             pub fn asks(&self) -> $crate::recipes::Asks {
-                match self { $(Self::$variant { .. } => $asks),+ }
+                let (_, asks) = self.own_trigger();
+                asks
+            }
+
+            pub fn own_trigger(&self) -> $crate::recipes::OwnTrigger {
+                match self { $(Self::$variant { .. } => (stringify!($variant), $asks)),+ }
             }
         }
     };

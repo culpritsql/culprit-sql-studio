@@ -42,7 +42,7 @@ impl KnownCondition for MssqlOriginalCondition {
             Self::CleanupBoundary { .. } => (IncidentLimit::HOLDS_CLEANUP_BACK, who::VERSIONS),
             Self::TemporarySpace { .. } => (IncidentLimit::TEMPORARY_SPACE, who::TEMPORARY_SPACE),
         };
-        RecordedTrouble { limit, responsible, trigger: Trigger::Own(self.asks()) }
+        RecordedTrouble { limit, responsible, trigger: Trigger::Own(self.own_trigger()) }
     }
 
     fn title(&self) -> ConditionTitle {

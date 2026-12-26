@@ -194,7 +194,7 @@ impl OwnSignal for MssqlDiagnosticSignal {
 
 impl Trouble for MssqlDiagnosticSignal {
     fn trigger(&self) -> Trigger {
-        Trigger::Own(self.asks())
+        Trigger::Own(self.own_trigger())
     }
 
     fn responsible(&self) -> Responsibility {

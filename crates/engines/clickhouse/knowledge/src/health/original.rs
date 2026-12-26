@@ -85,7 +85,7 @@ impl ClickHouseOriginalCondition {
         RecordedTrouble {
             limit: self.incident.incident_limit(),
             responsible: self.incident.responsible(),
-            trigger: Trigger::Own(self.incident.asks()),
+            trigger: Trigger::Own(self.incident.own_trigger()),
         }
     }
 

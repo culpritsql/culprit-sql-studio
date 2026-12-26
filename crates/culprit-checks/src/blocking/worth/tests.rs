@@ -19,7 +19,7 @@ impl Trouble for Pool {
         culprit_check_kit::who::WORKERS
     }
     fn trigger(&self) -> Trigger {
-        Trigger::Own(Asks::OwnReport)
+        Trigger::Own(("MadeUp", Asks::OwnReport))
     }
     fn incident_limit(&self) -> Option<IncidentLimit> {
         Some(IncidentLimit::Wait(self.1))

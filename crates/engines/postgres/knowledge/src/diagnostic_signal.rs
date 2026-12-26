@@ -74,7 +74,7 @@ impl OwnSignal for PostgresDiagnosticSignal {
 
 impl Trouble for PostgresDiagnosticSignal {
     fn trigger(&self) -> Trigger {
-        Trigger::Own(self.asks())
+        Trigger::Own(self.own_trigger())
     }
 
     fn responsible(&self) -> Responsibility {

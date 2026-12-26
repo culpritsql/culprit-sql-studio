@@ -191,7 +191,7 @@ impl NativeIncident for PostgresDiagnosticIncident {
     }
 
     fn trigger(&self) -> Trigger {
-        Trigger::Own(self.asks())
+        Trigger::Own(self.own_trigger())
     }
 
     fn responsible(&self) -> Responsibility {

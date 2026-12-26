@@ -117,7 +117,7 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
 
     /// Its three readings are the whole evidence.
     fn trigger(&self) -> Trigger {
-        Trigger::Own(Asks::OwnReport)
+        Trigger::Own(("ReplicationPressure", Asks::OwnReport))
     }
 
     fn guidance(&self) -> culprit_model::i18n::Message {

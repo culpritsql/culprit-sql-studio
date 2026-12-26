@@ -211,7 +211,7 @@ impl RecordedTrouble {
     pub const LOGGED_FAILURE: Self = Self {
         limit: IncidentLimit::Once("only failures that count once become this condition"),
         responsible: crate::who::FAILED_STATEMENT,
-        trigger: Trigger::Own(Asks::OwnReport),
+        trigger: Trigger::Own(("LoggedFailure", Asks::OwnReport)),
     };
 }
 

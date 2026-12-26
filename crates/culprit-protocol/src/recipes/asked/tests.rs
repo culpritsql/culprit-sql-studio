@@ -42,7 +42,7 @@ fn a_trigger_says_what_it_asks() {
     assert!(MadeUp::Rust.asks().includes("ship.hull") && !MadeUp::Rust.asks().includes("ship.pumps"));
     assert_eq!(MadeUp::Flood { rooms: 2 }.asks().reads(), ["ship.pumps", "ship.hull"]);
     assert!(MadeUp::Night.asks().reads().is_empty());
-    assert_eq!(GOOD.of(Trigger::Own(MadeUp::Rust.asks())).reads(), ["ship.hull"]);
+    assert_eq!(GOOD.of(Trigger::Own(MadeUp::Rust.own_trigger())).reads(), ["ship.hull"]);
     assert_eq!(GOOD.of(Trigger::Shared(SharedTrigger::LockWait)).reads(), ["ship.doors"]);
     assert_eq!(GOOD.of(Trigger::Shared(SharedTrigger::Deadlock)), Asks::OwnReport);
     let MadeUp::Flood { rooms: 2 } = (MadeUp::Flood { rooms: 2 }) else { panic!() };
