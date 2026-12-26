@@ -36,7 +36,7 @@ name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. engine-lines counts them.
-one-engine-code = 307
+one-engine-code = 306
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,

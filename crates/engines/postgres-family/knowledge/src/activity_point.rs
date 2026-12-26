@@ -12,8 +12,8 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop,
     activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivityWait, ActivityWaitClass,
-        CountedSessions, CountedWaiters, RunKey, RunningRequest,
+        ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySession, ActivitySessionContext, ActivityWait,
+        ActivityWaitClass, CountedSessions, CountedWaiters, RunKey, RunningRequest,
     },
 };
 use std::collections::BTreeMap;
@@ -118,6 +118,29 @@ impl BackendSample {
     pub fn fits_session(&self, lifecycle: SessionLifecycle, key: &ActivityKey, idle: bool) -> bool {
         lifecycle == Self::lifecycle(idle) && self.is_valid(key, idle)
     }
+}
+
+/// Put a participant and its locks into the types of the host that keeps them. Neither engine reads the age of a login
+/// or the client's library.
+pub fn bind_backend<Native, Lock, HostLock>(
+    point: ActivityPoint<BackendSample, Lock>,
+    native: impl FnOnce(BackendSample) -> Native,
+    lock: impl FnMut(Lock) -> HostLock,
+) -> ActivityPoint<Option<Box<ActivitySessionContext<Native>>>, HostLock> {
+    let lifecycle = BackendSample::lifecycle(point.idle);
+    point.map_native(
+        |backend| {
+            Some(Box::new(ActivitySessionContext {
+                lifecycle,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: Some(Box::new(native(backend))),
+            }))
+        },
+        lock,
+    )
 }
 
 pub fn key_has_established_generation(key: &ActivityKey) -> bool {
