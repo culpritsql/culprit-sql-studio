@@ -38,7 +38,8 @@ pub enum InnodbLists {
 impl InnodbLists {
     /// A server whose version isn't known counts as one that everybody else has to wait for.
     pub fn of(flavor: Flavor, version: &str) -> Self {
-        RowLockList::of(flavor, version).lists(flavor)
+        let is_known = version.starts_with(|first: char| first.is_ascii_digit());
+        if is_known { RowLockList::of(flavor, version).lists(flavor) } else { Self::Dear(flavor) }
     }
 
     pub(super) fn flavor(self) -> Flavor {
@@ -121,7 +122,8 @@ pub(crate) mod tests {
         let place = |name: &'static str| upper.match_indices(name).map(move |(at, _)| (name, at + name.len()));
         let is_whole =
             |(_, end): &(_, usize)| !sql[*end..].starts_with(|next: char| next.is_alphanumeric() || next == '_');
-        let has_condition = |(name, end): (_, usize)| (name, sql[end..].starts_with(condition));
+        let has_condition =
+            |(name, end): (_, usize)| (name, !condition.is_empty() && sql[end..].starts_with(condition));
         NAMES.into_iter().flat_map(place).filter(is_whole).map(has_condition).collect()
     }
 
