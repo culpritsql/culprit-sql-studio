@@ -79,7 +79,7 @@ pub(super) async fn assert_found_in_their_hours(
         let asked = window(from, until);
         let (from_time, until_time) = (time(&asked.from), time(&asked.until));
         let query = format!(
-            "SELECT count() AS Hours,(SELECT toUInt64(sum(Readings)) FROM FriendlySmokeAnswersAt(resource='{label}',window_from={from_time},window_until={until_time},asof={as_of}) WHERE Kind='finding') AS Readings,(SELECT count() FROM FriendlySmokeIncidents(resource='{label}',from={from_time},until={until_time},asof={as_of})) AS Incidents FROM FriendlySmokeFindingHistory(resource='{label}',from={from_time},until={until_time},asof={as_of})"
+            "SELECT count() AS Hours,assumeNotNull((SELECT sum(Readings) FROM FriendlySmokeAnswersAt(resource='{label}',window_from={from_time},window_until={until_time},asof={as_of}) WHERE Kind='finding')) AS Readings,assumeNotNull((SELECT count() FROM FriendlySmokeIncidents(resource='{label}',from={from_time},until={until_time},asof={as_of}))) AS Incidents FROM FriendlySmokeFindingHistory(resource='{label}',from={from_time},until={until_time},asof={as_of})"
         );
         let columns = [("Hours", "UInt64"), ("Readings", "UInt64"), ("Incidents", "UInt64")];
         let found = server.values(query, BTreeMap::new(), &columns).await;
