@@ -198,7 +198,7 @@ fn a_statement_that_others_called_is_never_nothing_only_because_the_list_left_it
 
 #[test]
 fn a_readable_secondary_has_pages_of_its_own() {
-    let identity = NativeIdentity { id: "2".into(), qualifiers: BTreeMap::new() };
+    let identity = NativeIdentity::new("2");
     let secondary = CollectedQueryPopulation::Population { identity: identity.clone() };
     let of = |population| scope("database-1", &population).unwrap();
     assert_eq!(of(CollectedQueryPopulation::Unpartitioned).as_deref(), Some("database-1"));

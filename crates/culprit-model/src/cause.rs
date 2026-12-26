@@ -82,8 +82,10 @@ pub struct SubjectId(Digest);
 
 impl SubjectId {
     /// `scope` is the telemetry ID of the database or the shared resource that the subject belongs to.
+    /// Everybody may read the ID, so two batches that only their withheld names tell apart have the same one. No finding is
+    /// about code of which nothing else is known.
     pub fn of(scope: &str, subject: &CauseSubject) -> Result<Self> {
-        Digest::json(&("cause-subject-1", scope, subject))
+        Digest::id(&("cause-subject-1", scope, subject))
             .map(Self)
             .map_err(|_| crate::Error::internal(crate::t!("collection.invalid_source")))
     }
@@ -103,7 +105,7 @@ pub struct CauseId(Digest);
 impl CauseId {
     /// `trouble` says what is wrong with the subject, without anything that changes from one reading to the next.
     pub fn of(subject: &SubjectId, trouble: &str) -> Result<Self> {
-        Digest::json(&("cause-1", subject, trouble))
+        Digest::id(&("cause-1", subject, trouble))
             .map(Self)
             .map_err(|_| crate::Error::internal(crate::t!("collection.invalid_source")))
     }

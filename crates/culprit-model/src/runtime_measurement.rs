@@ -239,8 +239,10 @@ pub struct NativeMeasurementKey {
     pub cohort: Option<NativeIdentity>,
 }
 impl NativeMeasurementKey {
+    /// An archive has columns only for what everybody may read of the name, so no part of it may be withheld.
     pub fn is_valid(&self) -> bool {
         self.native.is_valid()
+            && self.native.original.is_none()
             && self.references.is_valid()
             && self.cohort.as_ref().is_none_or(NativeIdentity::is_valid)
     }

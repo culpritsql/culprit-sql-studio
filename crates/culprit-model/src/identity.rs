@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    EngineId,
+    EngineId, OriginalName,
     ids::valid_evidence_key as valid_key,
     time::{Comparison, ComparisonReason, MeasurementContext},
     wire_leaves::Counter,
@@ -241,26 +241,41 @@ pub const MAX_NATIVE_QUALIFIERS: usize = 32;
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct NativeIdentity {
+    /// Everybody may read it, and any text can have it. If the server's own name covers values, this only says what it is.
     pub id: String,
+    /// The server's own name, if it covers values that a reader may not see. The package of the engine knows which do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub original: Option<OriginalName>,
     pub qualifiers: BTreeMap<String, String>,
 }
 impl NativeIdentity {
-    /// Content key for the recorded native identifier and its qualifiers.
+    /// The ID of this name, from what everybody may read of it. Two names that differ only in the withheld part have one.
     pub fn key(&self) -> crate::Result<String> {
-        crate::Digest::json(self)
+        crate::Digest::id(self)
             .map(crate::Digest::into_string)
             .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))
     }
 
     pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), qualifiers: BTreeMap::new() }
+        Self { id: id.into(), original: None, qualifiers: BTreeMap::new() }
+    }
+    /// For a name that covers values. `kind` is all that a reader without the originals learns of it.
+    pub fn withheld(kind: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { original: Some(OriginalName::new(name)), ..Self::new(kind) }
+    }
+    /// How the server knows it. Only for the server itself, and to compare two of them.
+    pub fn for_the_server(&self) -> &str {
+        self.original.as_ref().map_or(&self.id, OriginalName::for_the_server)
     }
     pub fn qualified(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.qualifiers.insert(name.into(), value.into());
         self
     }
     pub fn is_valid(&self) -> bool {
-        valid_key(&self.id) && native_properties_valid(&self.qualifiers)
+        valid_key(&self.id)
+            && self.original.as_ref().is_none_or(OriginalName::is_valid)
+            && native_properties_valid(&self.qualifiers)
     }
 }
 pub fn native_properties_valid(properties: &BTreeMap<String, String>) -> bool {
@@ -287,7 +302,7 @@ impl NativeQueryIdentity {
     }
 
     pub fn native(&self) -> NativeIdentity {
-        NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
+        NativeIdentity { qualifiers: self.qualifiers.clone(), ..NativeIdentity::new(self.query_id.clone()) }
     }
     pub fn is_valid(&self) -> bool {
         valid_key(&self.query_id) && native_properties_valid(&self.qualifiers)
@@ -303,7 +318,7 @@ pub struct NativePlanIdentity {
 }
 impl NativePlanIdentity {
     pub fn native(&self) -> NativeIdentity {
-        NativeIdentity { id: self.plan_id.clone(), qualifiers: self.qualifiers.clone() }
+        NativeIdentity { qualifiers: self.qualifiers.clone(), ..NativeIdentity::new(self.plan_id.clone()) }
     }
     pub fn is_valid(&self) -> bool {
         valid_key(&self.plan_id) && native_properties_valid(&self.qualifiers) && self.query.is_valid()

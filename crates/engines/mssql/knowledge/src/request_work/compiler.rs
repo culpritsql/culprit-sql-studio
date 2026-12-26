@@ -279,14 +279,9 @@ impl Gateway {
         NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
-            identity: NativeIdentity {
-                id: self.name.clone(),
-                qualifiers: [
-                    ("native_object".into(), GATEWAY_OBJECT.into()),
-                    ("resource_pool_id".into(), self.pool_id.to_string()),
-                ]
-                .into(),
-            },
+            identity: NativeIdentity::new(self.name.clone())
+                .qualified("native_object", GATEWAY_OBJECT)
+                .qualified("resource_pool_id", self.pool_id.to_string()),
             scope: MeasurementScope::Server,
             counters,
             // -1 bypasses admission. The factor is bytes for the small gate and a divisor for larger gates;

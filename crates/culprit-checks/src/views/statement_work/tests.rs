@@ -17,7 +17,7 @@ const FROM: &str = "2026-10-11T12:00:00Z";
 const UNTIL: &str = "2026-10-11T12:00:01Z";
 
 fn node() -> SharedResourceIdentity {
-    let native = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+    let native = |id: &str| NativeIdentity::new(id);
     SharedResourceIdentity {
         engine: profile::ID,
         kind: SharedResourceKind::Node,

@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
@@ -734,6 +735,8 @@ struct PresentationFrame {
     is_stated: bool,
     current: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
+    /// What this answer withheld and has to tell apart. A part of the answer goes on with the numbers of the whole.
+    withheld: Rc<RefCell<Vec<String>>>,
 }
 
 thread_local! {
@@ -799,7 +802,9 @@ fn with_optional_presentation_map<R>(
     f: impl FnOnce() -> R,
 ) -> R {
     PRESENTATION_STACK.with(|stack| {
-        stack.borrow_mut().push(PresentationFrame { disclosure, is_stated: true, current: default, by_engine });
+        let mut stack = stack.borrow_mut();
+        let withheld = stack.last().map(|frame| frame.withheld.clone()).unwrap_or_default();
+        stack.push(PresentationFrame { disclosure, is_stated: true, current: default, by_engine, withheld });
     });
     let _guard = PresentationGuard;
     f()
@@ -823,10 +828,26 @@ pub fn for_any_reader<R>(f: impl FnOnce() -> R) -> R {
             is_stated: false,
             current: None,
             by_engine: Vec::new(),
+            withheld: Rc::default(),
         });
     });
     let _guard = PresentationGuard;
     f()
+}
+
+/// Which of the different originals this one is that the answer withholds, beginning with 1. `None` if nobody reads, or if
+/// the reader may see it. The number says that two are the same or not, and nothing about either of them.
+pub(crate) fn withheld_number(original: &str) -> Option<usize> {
+    PRESENTATION_STACK.with(|stack| {
+        let stack = stack.borrow();
+        let frame = stack.last().filter(|frame| frame.disclosure == AdviceDisclosure::Redacted)?;
+        let mut withheld = frame.withheld.borrow_mut();
+        let known = withheld.iter().position(|other| other == original).unwrap_or_else(|| {
+            withheld.push(original.to_owned());
+            withheld.len() - 1
+        });
+        Some(known + 1)
+    })
 }
 
 /// Runs `f`, which writes a record for a store or takes its digest. The record gets whole, even while an answer is being

@@ -294,7 +294,7 @@ pub(super) fn waiting(mut point: Point, owners: Vec<ActivityWaitOwner>) -> Point
 
 /// A complete read of this many rows from one server process.
 pub(super) fn source(rows: usize) -> Source {
-    let native = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+    let native = |id: &str| NativeIdentity::new(id);
     let member = SharedResourceIdentity {
         engine: ID,
         kind: SharedResourceKind::Instance,

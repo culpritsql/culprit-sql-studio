@@ -104,7 +104,7 @@ fn a_record_names_its_first_statement_and_refuses_one_of_another_read() {
     assert_eq!(accepted(&own, second.clone()), Some(vec![own.clone(), second.key().unwrap()]));
     assert_eq!(accepted(&second.key().unwrap(), second.clone()), None, "another statement's key");
     let later = UtcInstant::parse("2026-10-11T12:05:00Z").unwrap();
-    let native = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+    let native = |id: &str| NativeIdentity::new(id);
     let member = SharedResourceIdentity {
         engine: EngineId::from_static("fixture-first"),
         kind: SharedResourceKind::Node,

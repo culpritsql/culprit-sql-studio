@@ -27,6 +27,15 @@ fn absent_cohort_does_not_invent_comparison_authority_and_full_native_identity_r
     assert_eq!(restored.native, original, "comparison authority never removes raw native qualifiers");
 }
 
+/// The archive would store it without its withheld part, and nobody would notice.
+#[test]
+fn a_measurement_is_never_named_by_something_that_a_reader_may_not_see() {
+    let mut native = key();
+    native.native =
+        NativeIdentity { qualifiers: native.native.qualifiers, ..NativeIdentity::withheld("batch", "02AB") };
+    assert!(native.native.is_valid() && !native.is_valid());
+}
+
 #[test]
 fn malformed_cohort_invalidates_both_runtime_and_wait_measurements() {
     let mut native = key();

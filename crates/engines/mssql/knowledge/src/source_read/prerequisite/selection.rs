@@ -122,7 +122,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlPrerequisite<RequestPoint<N, L>> {
     /// with a different UTC offset, so reopening a row uses native incarnation equality.
     pub fn matches_failure(&self, failure: &QueryHistoryFailure<'_>) -> bool {
         let Self::ObservedQueryHistoryFailure { query, .. } = self else { return false };
-        let NativeIdentity { id, qualifiers } = failure.query.clone();
+        let NativeIdentity { id, qualifiers, original: _ } = failure.query.clone();
         same_query_incarnation(query, &NativeQueryIdentity { query_id: id, qualifiers })
     }
 

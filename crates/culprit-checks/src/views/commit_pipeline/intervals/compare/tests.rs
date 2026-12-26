@@ -128,7 +128,7 @@ fn only_two_captures_with_time_between_them_are_compared() {
 }
 
 fn member() -> SharedResourceIdentity {
-    let native = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+    let native = |id: &str| NativeIdentity::new(id);
     SharedResourceIdentity {
         engine: profile::ID,
         kind: SharedResourceKind::Instance,
@@ -185,7 +185,7 @@ fn compared(
     let captures = ["a", "b"].map(capture);
     let reference = report.original.clone();
     let sets = [&before, &after].map(|read| NativeCounterSet {
-        identity: NativeIdentity { id: "log".into(), qualifiers: Default::default() },
+        identity: NativeIdentity::new("log"),
         scope: read.scope,
         counters: Vec::new(),
         ratios: Vec::new(),

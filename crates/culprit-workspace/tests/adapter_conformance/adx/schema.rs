@@ -177,7 +177,7 @@ fn runtime_projection_covers_the_native_contract_and_preserves_counts_units_and_
     let schema = Schema::from_logical(logical).unwrap();
     let wire = wire(&schema, &TelemetryRecord::QueryRuntime(native.clone()));
     let RuntimeMeasurement {
-        key: NativeMeasurementKey { native: NativeIdentity { id, qualifiers }, cohort, references },
+        key: NativeMeasurementKey { native: NativeIdentity { id, qualifiers, original: None }, cohort, references },
         executions,
         metrics: native_metrics,
         page_server_reads,

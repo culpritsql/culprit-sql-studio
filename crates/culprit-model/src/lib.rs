@@ -20,6 +20,7 @@ pub mod cloud;
 pub mod cloud_provider;
 pub mod connection_security;
 mod original_digest;
+mod original_name;
 // The standalone plan package omits native capture and report presentation.
 pub mod counter_rates;
 #[cfg(not(culprit_browser_catalog))]
@@ -193,6 +194,7 @@ pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::{LimitedResource, MeasuredLoad, MeasurementScope};
 pub use original_digest::OriginalDigest;
+pub use original_name::{NativeValue, OriginalName};
 pub use plan::Deadlock;
 #[cfg(culprit_browser_catalog)]
 pub use plan::deadlock;

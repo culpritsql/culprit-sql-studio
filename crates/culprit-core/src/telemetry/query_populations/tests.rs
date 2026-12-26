@@ -106,7 +106,7 @@ fn admissible_individual_values_do_not_authorize_an_undeclared_native_tuple() {
     };
     let mut row = RuntimeMeasurement {
         key: NativeMeasurementKey {
-            native: NativeIdentity { id: "native-row".into(), qualifiers: qualifiers("east", "blue") },
+            native: NativeIdentity { qualifiers: qualifiers("east", "blue"), ..NativeIdentity::new("native-row") },
             references: StatementReferences::default(),
             cohort: None,
         },

@@ -43,7 +43,9 @@ pub fn redact_resource_identity(identity: &mut SharedResourceIdentity) {
 }
 
 pub fn redact_native_identity(identity: &mut NativeIdentity) {
-    let NativeIdentity { id, qualifiers } = identity;
+    let NativeIdentity { id, original, qualifiers } = identity;
+    // It withholds itself wherever somebody reads it.
+    public(original);
     hide_secrets([id]);
     hide_secrets(qualifiers.values_mut());
 }

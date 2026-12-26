@@ -335,7 +335,9 @@ function statementName({ statements }: DerivedParticipant, identity: DerivedStat
     : identity?.kind === "query-history" || identity?.kind === "statement-counters" ? identity.data : undefined;
   if (query) return t("view.case.statement.name.query", { id: name(query.query_id) });
   if (found?.query_hash != null) return t("view.case.statement.name.hash", { hash: name(found.query_hash) });
-  return found && identity?.kind === "native" ? t("view.case.statement.name.native", { id: name(identity.data.id) }) : t("view.case.statement.name.unknown");
+  // A name that covers the values of the SQL means nothing to a reader.
+  const isShown = found && identity?.kind === "native" && identity.data.original === undefined;
+  return isShown ? t("view.case.statement.name.native", { id: name(identity.data.id) }) : t("view.case.statement.name.unknown");
 }
 
 export const statementOf = (known: DerivedParticipantStatement): DerivedStatement =>

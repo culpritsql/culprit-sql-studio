@@ -53,7 +53,7 @@ fn counters(values: Values<'_>) -> NativeCounterSet {
         sample
     };
     NativeCounterSet {
-        identity: NativeIdentity { id: "log".into(), qualifiers: Default::default() },
+        identity: NativeIdentity::new("log"),
         scope: MeasurementScope::Database,
         counters: values.iter().map(sample).collect(),
         ratios: Vec::new(),

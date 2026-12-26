@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn an_incident_needs_to_know_which_history_its_hours_are_from() {
-        let identity = |id: &str| NativeIdentity { id: id.into(), qualifiers: Default::default() };
+        let identity = |id: &str| NativeIdentity::new(id);
         let is_valid = |history| DiagnosticPopulation::<Kind>::QueryHistory { history }.is_valid();
         assert!(is_valid(CollectedQueryPopulation::Unpartitioned));
         assert!(is_valid(CollectedQueryPopulation::Population { identity: identity("primary") }));
@@ -277,7 +277,7 @@ mod tests {
     #[test]
     fn the_hours_of_a_history_share_a_scope_but_two_histories_do_not() {
         let history = |id: &str| {
-            let identity = NativeIdentity { id: id.into(), qualifiers: Default::default() };
+            let identity = NativeIdentity::new(id);
             let history = CollectedQueryPopulation::Population { identity };
             DiagnosticScope { population: DiagnosticPopulation::QueryHistory { history }, ..database_scope() }
         };

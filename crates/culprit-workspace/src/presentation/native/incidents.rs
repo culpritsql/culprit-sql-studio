@@ -195,7 +195,7 @@ mod tests {
                 wait_type: Some("PAGELATCH_EX".into()),
                 resources: vec![ObservedWaitResource {
                     kind: WaitResourceKind::MemoryPage,
-                    native: NativeIdentity { id: "2:1:128".into(), qualifiers: Default::default() },
+                    native: NativeIdentity::new("2:1:128"),
                 }],
                 elapsed_ms: Some(culprit_model::Counter::new(4_200)),
             }),

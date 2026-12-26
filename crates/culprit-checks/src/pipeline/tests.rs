@@ -44,7 +44,7 @@ fn populations(membership: RuntimePopulationMembership) -> RuntimePopulationCata
         partitioned: true,
         requires_selection: false,
         populations: vec![RuntimePopulation {
-            identity: NativeIdentity { id: "one".into(), qualifiers: Default::default() },
+            identity: NativeIdentity::new("one"),
             label: message!("health.label.signal_wait"),
         }],
     }
