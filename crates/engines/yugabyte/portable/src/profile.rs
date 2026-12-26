@@ -3,13 +3,12 @@
 use crate::dialect::{RESERVED_IDENTIFIERS, Yugabyte};
 use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
-    ConstraintValidation, CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix,
-    GrammarProfile, IndexWriteAccounting, LockCapture, LockHistory, PartitionTail, PlanCostInput, PlanCoverageWording,
-    PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, ReadSafetyProfile, ReadUnit,
-    ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction,
-    SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
-    catalog_key,
+    ConstraintValidation, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile,
+    IndexWriteAccounting, LockCapture, LockHistory, PartitionTail, PlanCostInput, PlanCoverageWording, PlanPolicy,
+    PlanProfile, PlanningStep, ProductDescriptor, Profile, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind,
+    RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange,
+    StatementMetricValues, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
+    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -488,7 +487,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: true,
-    counter_reset_basis: CounterResetBasis::AlwaysResetTimestamp,
     counter_start_override,
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,

@@ -6,28 +6,24 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 
-/// All usage counters of the scan have run for these hours. Some readers date the whole server, the others each counter.
+/// All usage counters of the scan have run for these hours.
 pub fn counted_for(s: &mut Snapshot, hours: f64) {
     let start = iso_from_epoch(epoch_seconds(&s.taken_at).expect("taken_at") - hours * 3600.0);
     let engine = &s.server.engine;
-    let proof = if [engine_ids::MYSQL, engine_ids::YUGABYTE].contains(engine) {
-        None
-    } else if *engine == engine_ids::POSTGRES {
-        Some(CounterStart::StatisticsReset)
-    } else {
-        Some(CounterStart::ServerStart)
-    };
-    let from = proof.map(|proof| CountedFrom { at: UtcInstant::parse(&start).expect("the start"), proof });
-    let dates_signals = *engine == engine_ids::MSSQL;
-    let pressure = s.pressure.get_or_insert_with(Default::default);
-    pressure.uptime_hours = from.is_none().then_some(hours);
-    if dates_signals {
-        let counted = pressure.signals.iter_mut().filter(|signal| signal.scope != SignalScope::Now);
-        counted.for_each(|signal| signal.counted_from.clone_from(&from));
-    }
+    let outlive_a_restart = [engine_ids::POSTGRES, engine_ids::YUGABYTE].contains(engine);
+    let proof = if outlive_a_restart { CounterStart::StatisticsReset } else { CounterStart::ServerStart };
+    let from = Some(CountedFrom { at: UtcInstant::parse(&start).expect("the start"), proof });
+    // The totals of a database bring their start only on SQL Server.
+    let database_totals = *engine == engine_ids::MSSQL;
+    let totals = s.pressure.iter_mut().flat_map(|pressure| &mut pressure.signals).filter(|signal| match signal.scope {
+        SignalScope::SinceStartup => true,
+        SignalScope::Now => false,
+        _ => database_totals,
+    });
+    totals.for_each(|signal| signal.counted_from.clone_from(&from));
     s.tables.iter_mut().for_each(|table| table.counted_from.clone_from(&from));
     for index in s.indexes.iter_mut().filter(|index| index.reads.is_some()) {
-        index.counters_since = from.as_ref().map(|_| start.clone());
+        index.counters_since = Some(start.clone());
     }
 }
 
@@ -43,7 +39,6 @@ pub fn counted_since_the_start(s: &Snapshot) -> Snapshot {
 /// Nobody knows since when the counters of the scan count.
 pub fn undated(s: &mut Snapshot) {
     if let Some(pressure) = &mut s.pressure {
-        pressure.uptime_hours = None;
         pressure.signals.iter_mut().for_each(|signal| signal.counted_from = None);
     }
     s.tables.iter_mut().for_each(|table| table.counted_from = None);

@@ -1,8 +1,9 @@
 use super::*;
 use crate::indexes::catalog::KeyLayout;
 use crate::views::comparison::CatalogRows;
-use culprit_check_kit::test_support::{ScanFixture, profile::PROFILE};
+use culprit_check_kit::test_support::{ScanFixture, counted_for, profile::PROFILE};
 use culprit_model::{
+    CounterStart,
     catalog::{ConstraintKind, TableStorage},
     coverage::{SourceState, sources},
     profile::ReportingProfile,
@@ -185,7 +186,7 @@ fn snapshot(base: &culprit_model::SnapshotBase) -> HistorySnapshot<'_> {
         version: &fields.server.version,
         started_at: fields.server.started_at.as_deref(),
         has_index_usage: fields.server.capabilities.contains(&culprit_model::Capability::IndexUsage),
-        uptime_hours: fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        counted_from: CountedFrom::shared(fields.tables.iter().map(|table| table.counted_from.as_ref())),
         catalog: Catalog::new(
             fields.tables.iter(),
             fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)),
@@ -659,8 +660,13 @@ fn a_restart_or_a_dated_reset_explains_counters_that_started_over() {
     assert!(told(|_| {}));
     assert!(told(|fields| fields.server.started_at = Some("2026-10-01T12:02:00Z".into())));
     assert!(!told(|fields| fields.server.started_at = Some("2026-10-01T12:02:01Z".into())));
-    assert!(told(|fields| fields.pressure.as_mut().unwrap().uptime_hours = Some(24.0 - 120.0 / 3600.0)));
-    assert!(!told(|fields| fields.pressure.as_mut().unwrap().uptime_hours = Some(24.0 - 121.0 / 3600.0)));
+    fn reset(fields: &mut culprit_model::SnapshotBaseFields, seconds_after_the_first_scan: f64) {
+        let hours = 24.0 - seconds_after_the_first_scan / 3600.0;
+        let from = counted_for(hours, fields.taken_at.as_str(), CounterStart::StatisticsReset);
+        fields.tables.iter_mut().for_each(|table| table.counted_from.clone_from(&from));
+    }
+    assert!(told(|fields| reset(fields, 120.0)));
+    assert!(!told(|fields| reset(fields, 121.0)));
     let unread = NEXT_DAY.events(Some(shop()), shop(), vec![]);
     assert!(unread.is_empty());
 }

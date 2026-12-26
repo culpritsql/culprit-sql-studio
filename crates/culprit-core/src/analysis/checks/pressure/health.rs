@@ -32,7 +32,12 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
         selected,
     );
     if let Some(p) = snapshot.pressure.as_mut() {
-        culprit_checks::health::normalize_pressure_signals(&mut p.base, &snapshot.server, access.resolved());
+        culprit_checks::health::normalize_pressure_signals(
+            &mut p.base,
+            &snapshot.server,
+            &snapshot.taken_at,
+            access.resolved(),
+        );
     }
     pressure.refresh_resource_signals(&snapshot.resources, &snapshot.taken_at, selected, &mut snapshot.pressure);
 }
@@ -40,7 +45,7 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
 #[cfg(test)]
 mod tests {
     use super::grade_on_evidence;
-    use crate::{Pressure, ResourceSample, SnapshotDraft as Snapshot};
+    use crate::{Pressure, ResourceSample, SnapshotDraft as Snapshot, dated_counters::counted_for};
     use culprit_check_kit::settings::parse_epoch_seconds;
     use culprit_model::resources::{Signal, SignalStatus, SignalThresholds, SignalUnit};
     use culprit_model::{Severity, SignalScope, format, t};
@@ -136,7 +141,6 @@ mod tests {
         };
         snapshot.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure {
-                uptime_hours: Some(240.0),
                 signals: vec![
                     signal("native-recorded-total", SignalScope::Cumulative),
                     signal("memory-grants-pending", SignalScope::Cumulative),
@@ -147,6 +151,7 @@ mod tests {
             },
             ..Default::default()
         });
+        counted_for(&mut snapshot, 240.0);
         grade_on_evidence(&mut snapshot);
         let signals = &snapshot.pressure.as_ref().unwrap().signals;
         assert_eq!(signals[0].status, SignalStatus::Info);
@@ -206,7 +211,6 @@ mod tests {
             serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure {
-                uptime_hours: Some(48.0),
                 signals: vec![
                     Signal::new(
                         "compiles-per-batch",
@@ -230,6 +234,7 @@ mod tests {
             },
             ..Default::default()
         });
+        counted_for(&mut snapshot, 48.0);
         for language in ["fr", "en", "de", "en"] {
             culprit_model::i18n::scope(language, || {
                 grade_on_evidence(&mut snapshot);
@@ -265,10 +270,7 @@ mod tests {
         };
         s.taken_at = "2026-10-11T11:00:00Z".into();
         s.options = Some(SnapshotOptions::default().with_window_minutes(60).unwrap());
-        s.pressure = Some(Pressure {
-            base: culprit_model::resources::Pressure { uptime_hours: Some(256.0), ..Default::default() },
-            ..Default::default()
-        });
+        s.pressure = Some(Pressure::default());
         let start = parse_epoch_seconds("2026-10-11T10:00:15Z").unwrap();
         s.resources = (0..240)
             .map(|i| ResourceSample {
@@ -487,7 +489,6 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let mut suppliers = std::collections::HashMap::new();
         let pressure = snapshot.pressure.as_mut().unwrap();
-        let uptime = pressure.uptime_hours;
         for signal in &mut pressure.signals {
             if source.signal_rule(&signal.key).is_some()
                 || signal.key == culprit_model::resources::signal_id::CONNECTIONS
@@ -505,7 +506,6 @@ mod tests {
             });
             assert!(signal.measurement_scope.is_some());
             let readings = registered.pressure.get_or_insert_with(Pressure::default);
-            readings.uptime_hours = uptime;
             let mut example = signal.clone();
             if owner.spec().signal_rule(&example.key).is_some_and(|rule| rule.watch_nonzero_now) {
                 // Keep the fixture's display label but grade only the supplier's own database queue.
@@ -551,7 +551,6 @@ mod tests {
             ];
             s.pressure = Some(Pressure {
                 base: culprit_model::resources::Pressure {
-                    uptime_hours: Some(256.0),
                     signals: keys
                         .iter()
                         .map(|key| {
@@ -563,6 +562,7 @@ mod tests {
                 },
                 ..Default::default()
             });
+            counted_for(&mut s, 256.0);
             evaluate_scope_examples(&mut s, grade_on_evidence);
             assert!(s.pressure.unwrap().signals.iter().all(|s| s.status == SignalStatus::Info), "{engine}");
         }
@@ -622,7 +622,6 @@ mod tests {
             s.resources.clear();
             s.pressure = Some(Pressure {
                 base: culprit_model::resources::Pressure {
-                    uptime_hours: Some(256.0),
                     signals: KEYS
                         .iter()
                         .map(|key| {
@@ -648,6 +647,7 @@ mod tests {
                 },
                 ..Default::default()
             });
+            counted_for(&mut s, 256.0);
             evaluate_scope_examples(&mut s, grade_on_evidence);
             out.push(format!("{label}:\n{}", told(&s)));
             // A queue empty when the scan ran, and a cleanup holder no finding is about.

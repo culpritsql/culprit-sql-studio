@@ -3,6 +3,7 @@ use super::{
     counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, log_next_waits, runs_of, runs_of_all,
     runs_phrase, scans_sentence, setting_change, statement_runs, watched_days,
 };
+use crate::dated_counters::counted_for;
 use culprit_check_kit::settings::days_between;
 use culprit_check_kit::workload_finding::{amount_severity_of, query_cost, severity_for_time_of};
 use culprit_check_kit::{
@@ -49,30 +50,26 @@ fn metadata_startup_never_supplies_a_missing_counter_age_on_any_engine() {
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
     for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
         snapshot.server.engine = engine.clone();
-        snapshot.pressure = None;
-        assert_eq!(counter_days(&snapshot), None, "{engine:?}: no counter source");
-        snapshot.pressure = Some(crate::Pressure::default());
+        crate::dated_counters::undated(&mut snapshot);
         assert_eq!(counter_days(&snapshot), None, "{engine:?}: no source-owned age");
         assert_eq!(counter_rate_per_day(&snapshot, 340.0), None, "{engine:?}");
     }
 }
 
 #[test]
-fn only_explicit_finite_nonnegative_counter_ages_can_supply_a_lifetime() {
+fn only_a_start_before_the_scan_can_supply_a_lifetime() {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
     for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
         snapshot.server.engine = engine.clone();
         for hours in [0.0, 0.5, 1.0, 24.0, 240.0] {
-            snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
+            counted_for(&mut snapshot, hours);
             assert_eq!(counter_days(&snapshot), Some(hours / 24.0), "{engine:?}: {hours}");
             assert_eq!(counter_days_for_rate(&snapshot).is_some(), hours >= 1.0, "{engine:?}: {hours}");
         }
-        for hours in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
-            snapshot.pressure.as_mut().unwrap().uptime_hours = Some(hours);
-            assert_eq!(counter_days(&snapshot), None, "{engine:?}: {hours}");
-            assert_eq!(counter_rate_per_day(&snapshot, 340.0), None, "{engine:?}: {hours}");
-        }
+        counted_for(&mut snapshot, -1.0);
+        assert_eq!(counter_days(&snapshot), None, "{engine:?}");
+        assert_eq!(counter_rate_per_day(&snapshot, 340.0), None, "{engine:?}");
     }
 }
 
@@ -83,7 +80,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
     snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     snapshot.server.started_at = Some("2026-01-01T00:00:00Z".into());
     snapshot.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
-    snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    counted_for(&mut snapshot, 240.0);
     assert_eq!(counter_rate_per_day(&snapshot, 340.0), Some(34.0));
     assert!(crate::analysis::indexes::watched_long_enough(&snapshot));
     assert!(matches!(
@@ -101,7 +98,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
         culprit_model::check_evidence::CheckEvidence::Available
     ));
 
-    snapshot.pressure.as_mut().unwrap().uptime_hours = None;
+    crate::dated_counters::undated(&mut snapshot);
     assert_eq!(counter_rate_per_day(&snapshot, 340.0), None);
     assert_eq!(watched_days(&snapshot), None);
     assert_eq!(
@@ -302,7 +299,7 @@ fn no_writes_on_counters_that_may_be_reset_waits_a_week_of_their_own() {
     let mut s: Snapshot = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("snapshot");
     let taken = parse_epoch_seconds(&s.taken_at).expect("taken_at");
     s.server.started_at = Some(culprit_model::format::iso_from_epoch(taken - 10.0 * 86_400.0));
-    s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+    counted_for(&mut s, 240.0);
     let digests = |s: &mut Snapshot, days: f64| {
         let w = s.workload.as_mut().expect("workload");
         w.window_start = Some(culprit_model::format::iso_from_epoch(taken - days * 86_400.0));
@@ -328,8 +325,8 @@ fn usage_windows_say_how_long_the_server_has_been_up() {
     s.taken_at = "2026-10-11T17:05:00Z".into();
     let mut at = |started: &str| {
         s.server.started_at = Some(started.into());
-        s.pressure.get_or_insert_with(Default::default).uptime_hours =
-            Some(days_between(started, &s.taken_at).expect("controlled counter lifetime") * 24.0);
+        let days = days_between(started, &s.taken_at).expect("controlled counter lifetime");
+        counted_for(&mut s, days * 24.0);
         {
             let snapshot: &crate::SnapshotDraft = &s;
             let roster =
@@ -357,10 +354,7 @@ fn counts_are_per_day_only_over_a_day_of_counters() {
     let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     s.workload = None;
     s.taken_at = "2026-10-11T17:05:00Z".into();
-    s.pressure = Some(crate::Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(5.0), ..Default::default() },
-        ..Default::default()
-    });
+    counted_for(&mut s, 5.0);
     s.server.started_at = Some("2026-10-11T12:05:00Z".into());
     let days = counter_days(&s).unwrap();
     // 5 hours: what was counted, not "~1.6K times a day".
@@ -381,7 +375,7 @@ fn counts_are_per_day_only_over_a_day_of_counters() {
         "340 times in the 5 hours since the server last restarted"
     );
     s.server.started_at = Some("2026-10-09T17:05:00Z".into());
-    s.pressure.as_mut().unwrap().uptime_hours = Some(48.0);
+    counted_for(&mut s, 48.0);
     let days = counter_days(&s).unwrap();
     assert_eq!(
         {

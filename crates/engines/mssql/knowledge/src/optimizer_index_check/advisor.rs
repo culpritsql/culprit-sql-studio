@@ -29,7 +29,6 @@ pub(crate) fn candidates(
     let base = inputs.catalog.base();
     let fields = base.fields();
     let workload = fields.workload.as_ref();
-    let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
     let asking = inputs.asking();
     let advisor = Advisor {
         inputs,
@@ -39,7 +38,7 @@ pub(crate) fn candidates(
         fields,
         tuning,
         columns: &fields.columns,
-        requests: CounterWindow::observed(&fields.server, workload, uptime_hours, server.engine().spec()),
+        requests: CounterWindow::on_fields(fields, server.engine().spec()),
         findings,
     };
     let advise = |candidate: &Candidate| {

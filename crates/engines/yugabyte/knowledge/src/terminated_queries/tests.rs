@@ -1,6 +1,6 @@
 use super::*;
 use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings};
-use culprit_model::finding::Finding;
+use culprit_model::{CounterStart, finding::Finding};
 use culprit_yugabyte_portable::reports::{
     NodeResource,
     TerminationReason::{Other, Sigkill, Sigsegv, TempFileLimit},
@@ -30,7 +30,7 @@ fn found(events: Vec<QueryTermination>) -> Vec<Finding> {
 
 fn found_beside(events: Vec<QueryTermination>, resources: Option<&NodeResources>) -> Vec<Finding> {
     let fixture = ScanFixture::shipped(&culprit_yugabyte_portable::PROFILE)
-        .with_uptime()
+        .dating_counters(CounterStart::StatisticsReset)
         .query("42", "SELECT total FROM app.orders ORDER BY total", |_| {})
         .admit();
     findings(&fixture, &TerminatedQueriesDiagnosis(fixture.contributed(ended_queries(&events, resources))))

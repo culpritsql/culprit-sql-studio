@@ -166,7 +166,7 @@ fn active_queues_require_one_current_database_count() {
 }
 
 #[test]
-fn resettable_worker_and_grant_wait_totals_do_not_borrow_server_uptime() {
+fn resettable_worker_and_grant_wait_totals_do_not_borrow_the_start_of_other_counters() {
     use culprit_model::resources::signal_id::{GRANT_WAIT_MS, THREADPOOL_WAIT_MS};
     let waits = [THREADPOOL_WAIT_MS, GRANT_WAIT_MS].map(|key| Signal {
         measurement_scope: Some(culprit_model::MeasurementScope::Database),
@@ -177,7 +177,6 @@ fn resettable_worker_and_grant_wait_totals_do_not_borrow_server_uptime() {
     snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap();
     snapshot.waits.clear();
     let pressure = snapshot.pressure.as_mut().unwrap();
-    pressure.uptime_hours = Some(72.0);
     pressure.signals.iter_mut().for_each(|signal| signal.counted_from = None);
     assert!(worker_pressure(&snapshot).is_empty());
     assert!(memory_queue(&snapshot).is_empty());
@@ -622,7 +621,7 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
     assert_eq!(f[0].severity, Severity::Low);
     assert!(f[0].caveats[0].contains("whole server"));
     // Under an hour of counters there is no rate.
-    s.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
+    crate::dated_counters::counted_for(&mut s, 0.5);
     assert!(row_lock_waits(&s).is_empty());
 }
 

@@ -31,10 +31,7 @@ fn of<'a>(report: &'a Report, check: &str) -> Vec<&'a Finding> {
 }
 
 fn pressure(s: &mut Snapshot) -> &mut Pressure {
-    if s.pressure.is_none() {
-        culprit_core::dated_counters::counted_for(s, 72.0);
-    }
-    s.pressure.as_mut().unwrap()
+    s.pressure.get_or_insert_default()
 }
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
@@ -360,6 +357,7 @@ fn churn(engine: &str, rate: f64, setup: impl FnOnce(&mut Snapshot)) -> Report {
     let mut s = fixture(engine);
     pressure(&mut s).signals =
         vec![Signal::new("new-connections", "New connections", rate, SignalUnit::PerSecond, SignalScope::SinceStartup)];
+    culprit_core::dated_counters::counted_for(&mut s, 72.0);
     setup(&mut s);
     {
         let snapshot = s;

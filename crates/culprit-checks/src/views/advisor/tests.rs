@@ -217,7 +217,7 @@ fn each_list_says_when_the_scan_had_too_little_to_judge_it() {
     let nobody_knows = read().admit();
     let unjudged = Case { scope: None, ..Case::of(&nobody_knows) }.advice().unjudged;
     assert_eq!(unjudged.iter().map(|it| (it.list, it.gap)).collect::<Vec<_>>(), [(Cleanups, AdviceGap::OtherServers)]);
-    let started = read().with(|fields| fields.pressure.as_mut().unwrap().uptime_hours = Some(0.5));
+    let started = read().counted_for(0.5);
     let half_an_hour = [(Cleanups, YoungUsageCounters), (Tables, YoungUsageCounters)];
     assert_eq!(gaps(started, 0.02), half_an_hour, "no rate comes from less than an hour");
     let no_plan = || busy(orders(), "one", None);

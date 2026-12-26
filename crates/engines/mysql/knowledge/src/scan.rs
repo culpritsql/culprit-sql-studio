@@ -9,6 +9,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionBudget, CollectionTarget, ObservationReadContext};
 use std::collections::BTreeSet;
 
+pub(crate) mod counted;
 pub mod pressure;
 mod replica;
 pub mod signals;

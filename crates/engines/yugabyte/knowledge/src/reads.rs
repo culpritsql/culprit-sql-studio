@@ -32,7 +32,7 @@ use crate::{
 };
 use culprit_model::{
     Capability, Coverage, Engine, Environment, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
-    catalog::StatisticsInfo, resources::Pressure, snapshot_options::SnapshotOptions,
+    catalog::StatisticsInfo, snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::text_query::NoticeRead;
 use std::{future::Future, time::Instant};
@@ -99,8 +99,9 @@ pub async fn observe(
     let constraints = coverage.read_bounded(&sources::CONSTRAINTS, constraints).unwrap_or_default();
     let mut workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
     let storage = catalog::details(session, &mut tables, &mut indexes, &mut coverage).await;
-    let (index_population, uptime_hours) =
+    let (index_population, counted_from) =
         index_usage::read(session, &probe, &tables, &mut indexes, &mut coverage).await;
+    tables.iter_mut().for_each(|table| table.counted_from.clone_from(&counted_from));
     session.before_deadline().await;
     let node_resources = resources::collect(driver, session, &mut coverage).await;
     session.before_deadline().await;
@@ -155,7 +156,7 @@ pub async fn observe(
             settings,
             waits: Vec::new(),
             resources: Vec::new(),
-            pressure: uptime_hours.map(|hours| Pressure { uptime_hours: Some(hours), ..Default::default() }),
+            pressure: None,
             deadlocks: None,
             evictions_before: None,
             sizes_before: None,

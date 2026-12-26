@@ -21,13 +21,12 @@ use culprit_model::profile::{
     storage_file_name, wait_per_unit,
 };
 use culprit_model::{
-    Ability, Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, CoverageInput, DateCastIndexUse,
-    EngineAbilities, Fix, HistogramStrategy, IndexState, IndexStep, IndexVisibility, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy,
-    PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
-    SequenceAllocationAdvice, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
-    catalog_key, key, t,
+    Ability, Capability, CleanupEvidence, ConstraintValidation, CoverageInput, DateCastIndexUse, EngineAbilities, Fix,
+    HistogramStrategy, IndexState, IndexStep, IndexVisibility, IndexWriteAccounting, LockCapture, LockHistory,
+    MeasurementScope, PartitionTail, PlanCostInput, PlanCoverageWording, PlanFlavorLabel, PlanPolicy, PlanningStep,
+    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice,
+    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{Result, SignalScope, WaitScope};
@@ -539,7 +538,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: true,
     per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mysql"), args: &[] },

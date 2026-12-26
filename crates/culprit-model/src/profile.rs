@@ -10,9 +10,9 @@ use crate::{Ability, Capability, Dialect, EngineAbilities, Fix, ServerInfo, Sess
 use crate::{EngineId, Platform};
 
 use crate::{
-    CleanupEvidence, Connect, ConstraintValidation, CounterResetBasis, EvidencePresentation, IndexWriteAccounting,
-    LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor, QueryFamilyGrouping, ReadUnit,
-    Refusal, ReplicaLagKind, RunEnd, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
+    CleanupEvidence, Connect, ConstraintValidation, EvidencePresentation, IndexWriteAccounting, LockHistory,
+    OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor, QueryFamilyGrouping, ReadUnit, Refusal,
+    ReplicaLagKind, RunEnd, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatementMetrics,
     StatisticsFreshness, StorageFileGrouping, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
     WriteRows,
 };
@@ -649,7 +649,6 @@ pub struct ReportingProfile {
     pub rounds_windowed_workload_to_intervals: bool,
     pub statement_digests_reset_with_table_counters: bool,
     pub per_node_index_usage_resets: bool,
-    pub counter_reset_basis: CounterResetBasis,
     pub counter_start_override: fn(ServerPolicyInput<'_>) -> Option<CounterStartOverride>,
     pub many_keys_phrase: fn(&str) -> String,
     pub bulk_insert_phrase: TextSpec,
@@ -1573,10 +1572,6 @@ impl Profile {
 
     pub fn per_node_index_usage_resets(&self) -> bool {
         self.reporting.per_node_index_usage_resets
-    }
-
-    pub fn counter_reset_basis(&self) -> CounterResetBasis {
-        self.reporting.counter_reset_basis
     }
 
     pub fn counter_start_override(&self, server: ServerPolicyInput<'_>) -> Option<CounterStartOverride> {

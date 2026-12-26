@@ -499,7 +499,6 @@ fn buffer_pool_snapshot(hit: f64, reads: f64) -> Snapshot {
     set(&mut s, "innodb_buffer_pool_size", &(8u64 * 1024 * 1024 * 1024).to_string());
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure {
-            uptime_hours: Some(72.0),
             signals: vec![
                 Signal::new("buffer-pool-hit", "hit", hit, SignalUnit::Percent, SignalScope::SinceStartup),
                 Signal::new("buffer-pool-reads", "reads", reads, SignalUnit::PerSecond, SignalScope::SinceStartup),
@@ -508,6 +507,7 @@ fn buffer_pool_snapshot(hit: f64, reads: f64) -> Snapshot {
         },
         ..Default::default()
     });
+    crate::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 
@@ -737,14 +737,14 @@ fn postgres_wal_buffers_full_and_mysql_buffer_pool_wait_free() {
     assert!(found(&check_config(&pg), "config:wal_buffers").is_none());
 
     let mut my = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
-    my.pressure.get_or_insert_with(Default::default).uptime_hours = Some(24.0);
-    my.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
+    my.pressure.get_or_insert_with(Default::default).signals.push(culprit_model::resources::Signal::new(
         "buffer-pool-wait-free",
         "Buffer pool free-page waits",
         500.0,
         culprit_model::resources::SignalUnit::Count,
         culprit_model::waits::SignalScope::SinceStartup,
     ));
+    crate::dated_counters::counted_for(&mut my, 24.0);
     let out = check_config(&my);
     let f = found(&out, "config:innodb_buffer_pool_wait_free").expect("innodb_buffer_pool_wait_free finding");
     assert!(f.title.contains("Queries waited 500 times for a clean buffer-pool page"), "{}", f.title);

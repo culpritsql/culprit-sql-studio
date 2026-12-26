@@ -17,12 +17,11 @@ use culprit_model::profile::{
     no_storage_latency_samples, wait_per_unit,
 };
 use culprit_model::{
-    Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState,
-    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep,
-    Platform, ProductDescriptor, Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
-    SequenceAllocationAdvice, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
-    catalog_key, key, t,
+    Capability, CleanupEvidence, ConstraintValidation, EngineAbilities, Fix, IndexState, IndexWriteAccounting,
+    LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, Platform, ProductDescriptor,
+    Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice,
+    SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
+    TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{FileKind, SignalScope, WaitScope};
@@ -561,7 +560,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     rounds_windowed_workload_to_intervals: true,
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override: |_| None,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mssql"), args: &[] },

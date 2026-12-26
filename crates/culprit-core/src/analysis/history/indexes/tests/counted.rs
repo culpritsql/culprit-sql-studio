@@ -14,13 +14,12 @@ use std::cell::RefCell;
 
 const DAY: i64 = 24;
 
-/// The demo of an engine with nothing but these indexes, as a scan takes it: neither engine says since when all
-/// counters count.
+/// The demo of an engine with nothing but these indexes. No table says since when it counts.
 fn scan(demo: &str, hours: i64, indexes: Vec<culprit_model::catalog::IndexStat>) -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(demo).unwrap();
     (snapshot.id, snapshot.taken_at) = (hours.to_string(), hours_ago(hours));
     snapshot.server.started_at = Some(hours_ago(400 * DAY));
-    snapshot.pressure.get_or_insert_default().uptime_hours = None;
+    snapshot.tables.iter_mut().for_each(|table| table.counted_from = None);
     snapshot.foreign_keys.clear();
     snapshot.set_index_usage_scope(Some(IndexUsageScope::ConnectedMember));
     snapshot.indexes = indexes.into_iter().map(|base| IndexStat { base, native: None }).collect();
@@ -374,7 +373,7 @@ fn a_finding_on_a_table_whose_counters_started_over_is_not_gone() {
         let mut snapshot = scan(DEMO, hours, indexes);
         snapshot.tables.clear();
         snapshot.workload = None;
-        snapshot.pressure.get_or_insert_default().uptime_hours = Some((400 * DAY - hours) as f64);
+        crate::dated_counters::counted_for(&mut snapshot, (400 * DAY - hours) as f64);
         snapshot
     };
     let before = report(scan(2 * DAY, 70_000.0), Vec::new());

@@ -14,6 +14,7 @@ use crate::{
     reads::sources::{CLUSTER_HEALTH, FILE_LATENCY, TABLE_WRITES, TABLES},
     saved_cluster::{self, Lasting},
     scan::{
+        counted::{date_signals, since_start},
         pressure::{PICOS_PER_MS, oldest_saved_transaction, readings::PressureReadings},
         project_channel,
         signals::file_io,
@@ -21,7 +22,7 @@ use crate::{
 };
 use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
-    Capability, Result, Source as DeclaredSource, SourceState, StateSourceCoverage,
+    Capability, Result, Source as DeclaredSource, SourceState, StateSourceCoverage, UtcInstant,
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
     error_detail::DeliveryProblem,
@@ -235,8 +236,9 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     let locks = capture.counters_of(WAITS).find(|waits| waits.identity.id == METADATA_LOCKS);
     readings.metadata_lock_ms = locks.and_then(|locks| Some(rounded(locks, "wait-time")? / PICOS_PER_MS));
     let invalid = || locate_error!(DeliveryProblem::Integrity.error());
-    let sources = &capture.source.operational_header().ok_or_else(invalid)?.sources;
-    let outcomes = sources.iter().map(|read| {
+    let header = capture.source.operational_header().ok_or_else(invalid)?;
+    let from = readings.started_at(&UtcInstant::parse(&header.observed_until)?).map(since_start);
+    let outcomes = header.sources.iter().map(|read| {
         let rows = capture.rows().filter(|row| row.sample().source.as_str() == read.source).count();
         // What a live scan calls these reads.
         let name = match read.source.as_str() {
@@ -249,6 +251,9 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes.collect::<Result<_>>()?));
     // A read that gave no signal leaves the pressure unknown. An empty one would pass for a quiet server.
     parts.pressure = Some(readings.into_pressure()).filter(|pressure| !pressure.signals.is_empty());
+    if let Some((pressure, from)) = parts.pressure.as_mut().zip(from.as_ref()) {
+        date_signals(pressure, from);
+    }
     let files = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == FILES);
     let files: Vec<_> = files.filter_map(|&(row, saved)| Some((row, saved_file(saved.counters()?)))).collect();
     if !files.is_empty() {
@@ -267,6 +272,7 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     if !written.is_empty() {
         parts.catalog = Some(Box::new(move |catalog| {
             catalog.each_table(&mut |table| {
+                table.counted_from.clone_from(&from);
                 if let Some(rows) = written.get(&table.name) {
                     (table.inserts, table.updates, table.deletes) = *rows;
                 }

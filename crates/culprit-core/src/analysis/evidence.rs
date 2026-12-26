@@ -137,8 +137,7 @@ impl ScanEvidenceSource for Snapshot {
     }
 
     fn all_tables_dated(&self) -> bool {
-        let uptime_hours = self.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
-        let days = |table| culprit_check_kit::settings::table_counter_days(Some(table), uptime_hours, &self.taken_at);
+        let days = |table| culprit_check_kit::settings::table_counter_days(table, &self.taken_at);
         self.tables.iter().all(|table| days(&table.base).is_some())
     }
 

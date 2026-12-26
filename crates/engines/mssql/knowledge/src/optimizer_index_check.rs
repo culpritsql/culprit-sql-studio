@@ -100,11 +100,10 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         let fields = self.inputs.catalog.base().fields();
         let (workload, taken_at) = (fields.workload.as_ref(), fields.taken_at.as_str());
-        let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
         // The requests have counters of their own. They can be younger than those of the table, but never older than the
         // server.
         let profile = self.server.engine().spec();
-        let window = CounterWindow::observed(&fields.server, workload, uptime_hours, profile);
+        let window = CounterWindow::on_fields(fields, profile);
         let context = |c: &Candidate| {
             let table = self.inputs.catalog.base().table(&c.schema, &c.table);
             RequestWords { workload, taken_at, window: window.of_table(table, taken_at) }
@@ -303,8 +302,7 @@ enum Shape<'s> {
 
 /// The most hours for which the optimizer can have counted the requests for an index on this table.
 fn counter_hours(fields: &SnapshotBaseFields, table: &TableStat) -> Option<f64> {
-    let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
-    table_counter_hours(Some(table), uptime_hours, fields.taken_at.as_str())
+    table_counter_hours(table, fields.taken_at.as_str())
 }
 
 fn decide<'s>(
@@ -371,13 +369,8 @@ fn decide<'s>(
         last_seen = UtcInstant::parse(&a.last).ok();
     }
     let writes = || {
-        measured_table_writes(
-            Some(table),
-            base.indexes_on(&c.schema, &c.table),
-            base.fields().pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-            base.fields().taken_at.as_str(),
-        )
-        .filter(|(writes, _)| *writes > 0.0)
+        measured_table_writes(table, base.indexes_on(&c.schema, &c.table), base.fields().taken_at.as_str())
+            .filter(|(writes, _)| *writes > 0.0)
     };
     let shape = if small {
         actionability = Some(Actionability::Information);

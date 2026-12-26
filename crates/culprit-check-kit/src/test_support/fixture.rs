@@ -36,7 +36,7 @@ pub struct ScanFixture {
     fields: SnapshotBaseFields,
     outcomes: BTreeMap<&'static str, SourceState>,
     unread: Vec<&'static str>,
-    /// How the reader of this engine proves since when the usage of a table is counted.
+    /// How the reader of this engine proves since when the usage of its tables and indexes is counted.
     dates_by: Option<CounterStart>,
 }
 
@@ -89,7 +89,6 @@ impl ScanFixture {
             waits: Vec::new(),
             resources: Vec::new(),
             pressure: Some(Pressure {
-                uptime_hours: Some(Self::WINDOW_HOURS),
                 signals: Vec::new(),
                 oldest_transaction: None,
                 files: Vec::new(),
@@ -107,24 +106,25 @@ impl ScanFixture {
             sources: Vec::new(),
             closed: Vec::new(),
         };
-        Self { engine, fields, outcomes: BTreeMap::new(), unread: Vec::new(), dates_by: None }
+        let dates_by = Some(CounterStart::ServerStart);
+        Self { engine, fields, outcomes: BTreeMap::new(), unread: Vec::new(), dates_by }
     }
 
-    /// An empty scan of a shipped engine. It doesn't say how long the server has been up, because most readers don't
-    /// ask: their counters bring their own start.
+    /// An empty scan of a shipped engine. Whether its reader dates the counters, and how, is for its test to say.
     pub fn shipped(profile: &'static Profile) -> Self {
-        Self::of(profile).pressure(|pressure| pressure.uptime_hours = None)
+        Self { dates_by: None, ..Self::of(profile) }
     }
 
-    /// The reader of this engine says how long the server has been up: since the fixture's window began.
-    pub fn with_uptime(self) -> Self {
-        self.pressure(|pressure| pressure.uptime_hours = Some(Self::WINDOW_HOURS))
-    }
-
-    /// The reader of this engine dates the usage of each table: it is counted since the fixture's window began.
-    pub fn dating_tables(mut self, by: CounterStart) -> Self {
+    /// The reader of this engine dates the usage of each table and index: it is counted since the fixture's window began.
+    pub fn dating_counters(mut self, by: CounterStart) -> Self {
         self.dates_by = Some(by);
         self
+    }
+
+    /// The usage of every table so far was counted for these hours.
+    pub fn counted_for(self, hours: f64) -> Self {
+        let from = self.dates_by.and_then(|by| counted_for(hours, Self::TAKEN_AT, by));
+        self.with(|fields| fields.tables.iter_mut().for_each(|table| table.counted_from.clone_from(&from)))
     }
 
     /// Change anything the shorter methods don't cover.
@@ -148,6 +148,7 @@ impl ScanFixture {
     /// A small index that the workload uses.
     pub fn index(self, table: &str, name: &str, columns: &[&str], change: impl FnOnce(&mut IndexStat)) -> Self {
         let mut row = index(table, name, columns);
+        row.counters_since = self.dates_by.map(|_| Self::WINDOW_START.into());
         change(&mut row);
         self.with(|fields| fields.indexes.push(row))
     }
@@ -315,6 +316,15 @@ impl ScanFixture {
 
     pub fn signal(self, key: &str, value: f64, unit: SignalUnit) -> Self {
         self.pressure(|pressure| pressure.signals.push(Signal::new(key, "", value, unit, SignalScope::Now)))
+    }
+
+    /// A total that the server has counted since the fixture's window began.
+    pub fn total(self, key: &str, value: f64, unit: SignalUnit) -> Self {
+        let from = self.dates_by.and_then(|by| counted_for(Self::WINDOW_HOURS, Self::TAKEN_AT, by));
+        self.pressure(|pressure| {
+            let total = Signal::new(key, "", value, unit, SignalScope::SinceStartup);
+            pressure.signals.push(Signal { counted_from: from, ..total });
+        })
     }
 
     /// What reading a source gave, instead of a complete read. The rows a test already added stay: a failed read

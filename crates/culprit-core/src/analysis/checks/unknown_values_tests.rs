@@ -40,8 +40,9 @@ fn forget_scan_sizes(node: &mut culprit_model::plan::PlanNode) {
 #[test]
 fn less_than_an_hour_of_counters_does_not_clear_a_full_scan() {
     let mut mysql = demo(MYSQL);
+    crate::dated_counters::counted_for(&mut mysql, 1.0);
     assert_eq!(status(&analyze(mysql.clone()), "scan-heavy"), CheckStatus::Findings);
-    mysql.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
+    crate::dated_counters::counted_for(&mut mysql, 0.5);
     assert_eq!(status(&analyze(mysql), "scan-heavy"), CheckStatus::InsufficientEvidence);
 }
 

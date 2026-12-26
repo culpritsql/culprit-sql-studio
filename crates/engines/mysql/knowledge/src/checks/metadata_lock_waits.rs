@@ -38,7 +38,8 @@ impl Diagnosis for MetadataLockWaitsDiagnosis {
         let fields = scan.base().fields();
         let measured = fields.pressure.as_ref().and_then(|pressure| {
             let signal = pressure.signal(&MetricKey::from_static(signal_id::METADATA_LOCK_TIME))?;
-            Some((signal.value, counter_hours(signal.counted_hours.or(pressure.uptime_hours))?))
+            let since_start = signal.hours_at_most(fields.taken_at.as_str());
+            Some((signal.value, counter_hours(signal.counted_hours.or(since_start))?))
         });
         let Some((an_hour_ms, hours)) = measured.filter(|(ms, _)| ms.is_finite() && *ms >= MINUTE_MS) else {
             return Ok(Vec::new());

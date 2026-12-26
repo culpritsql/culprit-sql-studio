@@ -389,7 +389,7 @@ mod tests {
         let label = "shop.eu.orders";
         r.findings[0].id = culprit_model::FindingId::parse(&format!("scan-heavy:{label}")).unwrap();
         r.findings[0].subject.name = label.into();
-        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        crate::dated_counters::counted_for(&mut r.snapshot, 24.0);
         let mut observed = r.snapshot.tables.iter().find(|row| row.name == "orders").unwrap().clone();
         observed.schema = "shop.eu".into();
         observed.rows = Some(100_000.0);
@@ -437,7 +437,7 @@ mod tests {
             (20.0, &digests_started, None, None),
         ] {
             r.snapshot.workload.as_mut().unwrap().window_start = counted_since.clone();
-            r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(hours);
+            crate::dated_counters::counted_for(&mut r.snapshot, hours);
             let advice = advice_for(&r);
             let row = advice.tables.iter().find(|row| row.kind == TableAdviceKind::ScanHeavy).unwrap();
             assert_eq!(row.finding_id.as_deref(), Some("scan-heavy:shop.orders"));
@@ -445,9 +445,9 @@ mod tests {
             assert_eq!(row.writes_per_day, writes);
             assert_eq!(row.rows_scanned_per_day, scans.map(|n| n * 100_000.0));
         }
-        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
+        crate::dated_counters::counted_for(&mut r.snapshot, 0.5);
         assert!(advice_for(&r).tables.is_empty());
-        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        crate::dated_counters::counted_for(&mut r.snapshot, 24.0);
         let finding = r.findings.iter_mut().find(|f| f.id == "scan-heavy:shop.orders").unwrap();
         finding.subject.name = "another_schema.orders".into();
         assert!(advice_for(&r).tables.is_empty());

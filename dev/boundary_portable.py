@@ -12,7 +12,7 @@ from boundary_rust import (
 # Direct record, callback and accessor types on the Profile. Concrete aliases are followed below.
 PROFILE_SURFACE_TYPES = {
     "Ability", "AdviceFragment", "AdviceFragmentSet", "AdviceRelation", "AdviceSql", "AdviceSyntax", "CatalogKey", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
-    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CounterStartOverride", "CoverageInput", "DateCastIndexUse",
+    "ConnectionSecuritySpec", "ConstraintValidation", "CounterStartOverride", "CoverageInput", "DateCastIndexUse",
     "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexStep", "IndexWriteAccounting", "LockHistory",
     "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdviceInput", "OnlineIndexDdlKind",

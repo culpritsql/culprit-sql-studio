@@ -630,8 +630,6 @@ impl OpenTransaction {
 #[ts(rename = "PortablePressure")]
 #[engine_owners(api = crate)]
 pub struct Pressure {
-    /// How long the "since startup" signals cover.
-    pub uptime_hours: Option<f64>,
     pub signals: Vec<Signal>,
     pub oldest_transaction: Option<OpenTransaction>,
     /// Read and write latency per database file (or kind of I/O), since startup. Of many files, those that took longest.
@@ -668,6 +666,12 @@ pub struct TimeAtLimit {
 }
 
 impl Pressure {
+    /// The start that all totals since the server's start share. `None` if they differ or bring none.
+    pub fn counted_from(&self) -> Option<&crate::CountedFrom> {
+        let totals = self.signals.iter().filter(|signal| signal.scope == SignalScope::SinceStartup);
+        crate::CountedFrom::shared(totals.map(|signal| signal.counted_from.as_ref()))
+    }
+
     /// The order of duplicate observations cannot determine which value is authoritative.
     fn signal_index(&self, key: &crate::MetricKey) -> Option<usize> {
         let mut positions = self.signals.iter().enumerate().filter(|(_, s)| s.key == key.as_str());

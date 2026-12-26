@@ -40,7 +40,8 @@ pub(crate) fn index_usage_reading(
     let window = culprit_check_kit::counter_period::CounterWindow::observed(
         &snapshot.server,
         snapshot.workload.as_ref(),
-        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
+        crate::analysis::support::tables_counted_from(snapshot),
+        &snapshot.taken_at,
         access.profile(),
     );
     window.of_index_usage(usage(snapshot, access.profile()).watched_days)

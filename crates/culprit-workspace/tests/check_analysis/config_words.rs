@@ -1375,14 +1375,14 @@ fn mysql_digests_say_what_they_lose() {
     for q in s.workload.as_mut().unwrap().queries.iter_mut().take(3) {
         q.text = format!("{} ...", q.text);
     }
-    culprit_core::dated_counters::counted_for(&mut s, 24.0);
-    s.pressure.as_mut().unwrap().signals.push(Signal::new(
+    s.pressure.get_or_insert_with(Default::default).signals.push(Signal::new(
         "buffer-pool-wait-free",
         "Buffer pool free-page waits",
         500.0,
         SignalUnit::Count,
         SignalScope::SinceStartup,
     ));
+    culprit_core::dated_counters::counted_for(&mut s, 24.0);
     let mut all = config(&s);
     // A server-wide time remains an absolute measurement, including on managed servers.
     set(&mut s, "performance_schema.untracked_ms", "25000");

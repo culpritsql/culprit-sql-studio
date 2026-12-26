@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
+import type { CountedFrom } from "../gen/CountedFrom";
 import type { Report } from "../gen/Report";
 import type { Signal } from "../gen/Signal";
 import type { WaitsReport } from "../gen/WaitsReport";
@@ -68,6 +69,12 @@ export const SIGNAL_SCOPE: Record<Signal["scope"], string> = {
     return t("ui.waits.scope.window");
   },
 };
+
+/** The start that all totals since the server's start share. */
+export function sharedStart(signals: Signal[]): CountedFrom | undefined {
+  const [first, ...others] = signals.filter((s) => s.scope === "since-startup").map((s) => s.counted_from);
+  return others.every((from) => from?.at === first?.at && from?.proof === first?.proof) ? first : undefined;
+}
 
 /** Historical facts stay separate from observations of the scan's current state. */
 export function isHistoricalSignalScope(scope: Signal["scope"]): boolean {

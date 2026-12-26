@@ -49,7 +49,7 @@ static OWNER: EngineAnalysisPolicy =
 /// New connections a second, each session lasting `seconds`.
 fn connections(rate: f64, seconds: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
-        .signal(signal_id::NEW_CONNECTIONS, rate, SignalUnit::PerSecond)
+        .total(signal_id::NEW_CONNECTIONS, rate, SignalUnit::PerSecond)
         .signal(signal_id::SESSION_LENGTH, seconds, SignalUnit::Seconds)
         .admit()
         .with_policies(AnalysisPolicies::new([&OWNER]).unwrap());
@@ -137,7 +137,7 @@ fn reads_of(count: f64, average_ms: f64, change: impl FnOnce(&mut FileIo)) -> Ve
 fn connection_limit(used: f64, peak: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .signal(signal_id::CONNECTIONS, used, SignalUnit::Percent)
-        .signal(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent)
+        .total(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent)
         .admit();
     findings(&fixture, &WorkerPressureDiagnosis::bind(None, WorkerPressureWords::default()))
 }

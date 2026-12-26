@@ -95,6 +95,7 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
         ReportTarget::Saved(name) => name,
         ReportTarget::File(_) => &original.wire().connection,
     };
+    let taken_at = original.wire().taken_at.as_str();
     let policy = SqlDisclosure::redacted(original.engine());
     wire::with_retained(admitted, policy, |view| {
         let waits = view.rows(TEXT_WIDTH);
@@ -104,7 +105,7 @@ fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedRep
         match out.format() {
             Format::Json => out.value(&view.record(false)?),
             format => out.document(|writer| {
-                write_body(writer, format, &report_text(name, target, pressure, waits.as_ref(), overview))?;
+                write_body(writer, format, &report_text(name, taken_at, target, pressure, waits.as_ref(), overview))?;
                 for section in sections.iter() {
                     if format == Format::Md {
                         writeln!(writer, "\n{}", section.markdown())?;
@@ -134,6 +135,7 @@ fn bar(share: f64) -> String {
 
 fn report_text(
     name: &str,
+    taken_at: &str,
     target: ReportTarget<'_>,
     pressure: Option<&Pressure>,
     waits: Option<&WaitsReport>,
@@ -231,7 +233,9 @@ fn report_text(
     }
     body.push_str(overview.endings_text());
     if let Some(p) = pressure {
-        write_signals(&mut body, &t!("cli.waits.health"), p, &p.signals);
+        let one_period = !p.signals.iter().any(|signal| signal.scope == SignalScope::Cumulative);
+        let hours = p.counted_from().filter(|_| one_period).and_then(|from| from.hours_until(taken_at));
+        write_signals(&mut body, &t!("cli.waits.health"), hours, &p.signals);
         write_storage(&mut body, p);
         write_replicas(&mut body, &p.replicas);
     }
@@ -263,7 +267,7 @@ fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
         let _ = writeln!(body, "{}", t!("cli.waits.busy_sessions", count = format::count(a)));
     }
     if !s.signals.is_empty() {
-        write_signals(&mut body, &t!("cli.waits.during_sample"), &Pressure::default(), &s.signals);
+        write_signals(&mut body, &t!("cli.waits.during_sample"), None, &s.signals);
     }
     for note in &s.notes {
         let _ = writeln!(body, "{}", t!("cli.note", note = note));
@@ -271,12 +275,13 @@ fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
     body
 }
 
-fn write_signals(body: &mut String, title: &str, p: &Pressure, signals: &[Signal]) {
+/// `hours_up` is how long the totals since the server's start count.
+fn write_signals(body: &mut String, title: &str, hours_up: Option<f64>, signals: &[Signal]) {
     if signals.is_empty() {
         return;
     }
     body.push('\n');
-    let _ = match p.uptime_hours.filter(|_| !signals.iter().any(|signal| signal.scope == SignalScope::Cumulative)) {
+    let _ = match hours_up {
         Some(h) => {
             writeln!(body, "{}", t!("cli.waits.signals_since", title = title, span = format::duration(h * 3_600_000.0)))
         }

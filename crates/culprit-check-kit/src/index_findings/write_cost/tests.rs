@@ -4,7 +4,8 @@ use super::*;
 /// The write cost on one table after ten days of server uptime.
 fn measured(writes: f64, say_per_day: bool) -> IndexWriteCost {
     let period = CounterPeriod { start: key!("support.since.restart"), days: Some(10.0) };
-    let window = CounterWindow { period, days: Some(10.0), say_per_day, may_have_reset: !say_per_day };
+    let (days, may_have_reset) = (Some(10.0), !say_per_day);
+    let window = CounterWindow { period, days, say_per_day, may_have_reset, named_by_engine: false };
     let mut primary = crate::index_remedy::test_index("pk_invoice", &["id"], None);
     (primary.is_primary_key, primary.writes) = (true, Some(writes));
     IndexWriteCost::measure(

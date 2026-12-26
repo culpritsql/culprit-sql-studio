@@ -133,12 +133,11 @@ pub fn label_within_server(signal: &Signal) -> Option<String> {
 }
 
 /// Apply the admitted source's vocabulary and scope rules to live and restored measurements.
-pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, owner: Engine) {
+pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, taken_at: &str, owner: Engine) {
     let profile = owner.spec();
     pressure.signals.retain(|s| {
         !profile.signal_rule(&s.key).and_then(|rule| rule.unavailable_on).is_some_and(|platform| server.on(platform))
     });
-    let counted = pressure.uptime_hours.is_some_and(|h| h >= RATE_MIN_HOURS);
     for s in &mut pressure.signals {
         s.render_messages();
         let rule = profile.signal_rule(&s.key);
@@ -171,6 +170,7 @@ pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, 
         }
         s.measurement_scope = Some(measured_in);
         s.label = s.label_message.render();
+        let counted = s.hours_at_most(taken_at).is_some_and(|hours| hours >= RATE_MIN_HOURS);
         if s.scope == SignalScope::Cumulative || (s.scope == SignalScope::SinceStartup && !counted) {
             s.status = SignalStatus::Info;
         }

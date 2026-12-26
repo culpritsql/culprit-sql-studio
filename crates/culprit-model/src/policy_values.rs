@@ -142,7 +142,7 @@ impl WaitClass {
 pub enum SignalScope {
     /// Measured when the scan ran.
     Now,
-    /// Averaged since the server started or its statistics were reset (see `Pressure::uptime_hours`).
+    /// Averaged since the server started or its statistics were reset (see `Signal::counted_from`).
     SinceStartup,
     /// Recorded cumulative counters or their ratios, without an established observation lifetime.
     Cumulative,
@@ -234,12 +234,6 @@ pub struct UuidStorage {
     pub data_type: &'static str,
     /// What the text form costs compared with this type.
     pub cost: crate::i18n::CatalogKey<'static>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CounterResetBasis {
-    ServerRestart,
-    AlwaysResetTimestamp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

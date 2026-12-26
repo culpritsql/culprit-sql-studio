@@ -185,8 +185,7 @@ fn statements_that_the_scan_could_not_read_are_not_ruled_out() {
 #[test]
 fn full_reads_are_said_as_counted_until_a_day_was_watched() {
     let hours = |hours: f64| {
-        let scan = read_in_full(&PROFILE).pressure(|pressure| pressure.uptime_hours = Some(hours));
-        let finding = finding(scan);
+        let finding = finding(read_in_full(&PROFILE).counted_for(hours));
         let has =
             |key: &str| finding.metrics.iter().any(|metric| metric.key == format!("check.scan_heavy.metric.{key}"));
         ["full_reads_per_day", "rows_read_per_day", "full_reads", "rows_read"].map(has)

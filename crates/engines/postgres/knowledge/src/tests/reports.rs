@@ -52,7 +52,7 @@ fn healthy() -> ScanFixture {
 /// A reader dates the counters of each table, and no scan has a clock for all of them.
 fn ten_days() -> CounterWindow {
     let period = CounterPeriod { start: key!("support.since.reset"), days: Some(10.0) };
-    CounterWindow { period, days: Some(10.0), say_per_day: true, may_have_reset: false }
+    CounterWindow { period, days: Some(10.0), say_per_day: true, may_have_reset: false, named_by_engine: false }
 }
 
 fn storage(table: &mut TableStat) -> &mut TableStorage {

@@ -5,7 +5,7 @@ use culprit_check_kit::{
     test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity},
 };
 use culprit_model::{
-    Severity,
+    CounterStart, Severity,
     finding::Finding,
     resources::{SignalUnit, signal_id},
     waits::{WaitClass, WaitStat},
@@ -20,7 +20,7 @@ use crate::{
 };
 
 fn healthy() -> ScanFixture {
-    ScanFixture::shipped(&culprit_mysql_portable::PROFILE).with_uptime()
+    ScanFixture::shipped(&culprit_mysql_portable::PROFILE).dating_counters(CounterStart::ServerStart)
 }
 
 #[test]
@@ -70,9 +70,9 @@ fn settings_that_hide_what_statements_cost_report() {
 fn row_locks(ms_an_hour: f64, other_work: f64, lock_share: f64) -> Vec<Finding> {
     let total = ms_an_hour * ScanFixture::WINDOW_HOURS;
     let fixture = healthy()
-        .signal(signal_id::ROW_LOCK_WAITS, 1_000.0, SignalUnit::Count)
-        .signal(signal_id::ROW_LOCK_TIME, total, SignalUnit::Milliseconds)
-        .signal(signal_id::ROW_LOCK_AVG, total / 1_000.0, SignalUnit::Milliseconds)
+        .total(signal_id::ROW_LOCK_WAITS, 1_000.0, SignalUnit::Count)
+        .total(signal_id::ROW_LOCK_TIME, total, SignalUnit::Milliseconds)
+        .total(signal_id::ROW_LOCK_AVG, total / 1_000.0, SignalUnit::Milliseconds)
         .query("q1", "UPDATE orders SET total = ? WHERE id = ?", |query| {
             query.total_time_ms = total;
             query.waits = vec![WaitStat {
@@ -106,7 +106,7 @@ fn rows_that_statements_wait_for_report() {
 #[test]
 fn definitions_that_sessions_wait_for_report() {
     let waited = |ms_an_hour: f64| {
-        let fixture = healthy().signal(signal_id::METADATA_LOCK_TIME, ms_an_hour, SignalUnit::Milliseconds).admit();
+        let fixture = healthy().total(signal_id::METADATA_LOCK_TIME, ms_an_hour, SignalUnit::Milliseconds).admit();
         findings(&fixture, &MetadataLockWaitsDiagnosis)
     };
     assert_reports("metadata-lock-waits:server", Severity::Low, waited(60_000.0));

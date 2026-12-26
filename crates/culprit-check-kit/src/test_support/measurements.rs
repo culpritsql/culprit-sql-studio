@@ -11,12 +11,11 @@ use serde_json::Value;
 use super::FixtureScan;
 use crate::evidence::requirements::{EvidencePolicy, Observation, QueryMeasure, Requirement, RoomForRequests};
 
-/// What keeps a check quiet when it is known. Without it the check may show the problem, but only as Low: how long the
-/// counters have been counting, that an index is too new to have been read, that only a foreign table lacks its part of
+/// What keeps a check quiet when it is known. Without it the check may show the problem, but only as Low: since when the
+/// counters count, that an index is too new to have been read, that only a foreign table lacks its part of
 /// one, and that sessions are long although many of them start. So may a check that lost a setting, because a setting says
 /// how much this server tolerates.
-pub(super) const MAY_SHOW_AS_LOW: [&str; 8] = [
-    "pressure.uptime_hours",
+pub(super) const MAY_SHOW_AS_LOW: [&str; 7] = [
     "pressure.signals[].counted_from",
     // It dates the wait totals of its server.
     "the signal threadpool-wait-ms",

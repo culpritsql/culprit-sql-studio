@@ -1,6 +1,6 @@
 use crate::reads::{global, probe::Probe};
 use culprit_model::{
-    Capability, Coverage, Result, SourceState,
+    Capability, CountedFrom, CounterStart, Coverage, Result, SourceState, UtcInstant,
     catalog::{IndexStat, TableStat},
 };
 use culprit_protocol::text_query::NoticeRead;
@@ -34,13 +34,14 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<Coun
 
 const MAX_NODES: usize = 1000;
 
+/// Also returns the start of the counters, if all nodes count from the same reset.
 pub async fn read(
     session: &mut impl NoticeRead,
     probe: &Probe,
     tables: &[TableStat],
     indexes: &mut [IndexStat],
     coverage: &mut Coverage,
-) -> (IndexPopulation, Option<f64>) {
+) -> (IndexPopulation, Option<CountedFrom>) {
     // A previous successful global read cannot authorize absence after a later incomplete observation.
     if !probe.global {
         coverage.recorded(
@@ -137,15 +138,14 @@ pub async fn read(
             epochs.iter().all(|epoch| epoch.reset.as_ref().is_some_and(|reset| reset.as_str() == *at))
         })
     });
-    let uptime_hours = common_reset
-        .and_then(culprit_model::format::epoch_seconds)
-        .zip(culprit_model::format::epoch_seconds(&probe.now))
-        .map(|(a, b)| (b - a) / 3600.0)
-        .filter(|h| *h >= 0.0);
-    if uptime_hours.is_none() {
+    let from = common_reset
+        .and_then(|at| UtcInstant::parse(at).ok())
+        .map(|at| CountedFrom { at, proof: CounterStart::StatisticsReset })
+        .filter(|from| from.hours_until(&probe.now).is_some());
+    if from.is_none() {
         coverage.note("YSQL index history", culprit_model::message!("provider.yugabyte.coverage.index_usage_epochs"));
     }
-    (population, uptime_hours)
+    (population, from)
 }
 
 /// Only a complete set of distinct native contributors can qualify this index. A repeated aggregate

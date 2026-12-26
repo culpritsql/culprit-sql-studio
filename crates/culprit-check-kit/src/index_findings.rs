@@ -386,13 +386,12 @@ pub fn table_row_writes(table: &TableStat) -> Option<f64> {
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).
 /// Prefer the first primary or clustered counter over the table's row totals.
 pub fn measured_table_writes<'a>(
-    table: Option<&TableStat>,
+    table: &TableStat,
     indexes: impl Iterator<Item = &'a IndexStat>,
-    uptime_hours: Option<f64>,
     taken_at: &str,
 ) -> Option<(f64, f64)> {
-    let days = crate::settings::table_counter_days(table, uptime_hours, taken_at)?;
-    Some((table_write_total(table, indexes)?, days))
+    let days = crate::settings::table_counter_days(table, taken_at)?;
+    Some((table_write_total(Some(table), indexes)?, days))
 }
 
 pub fn table_write_total<'a>(

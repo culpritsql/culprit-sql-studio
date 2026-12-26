@@ -423,12 +423,10 @@ fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_ag
 
 fn with_pressure(engine: culprit_model::EngineId, f: impl FnOnce(&mut Pressure)) -> Snapshot {
     let mut s = snapshot_with(engine);
-    let mut p = Pressure {
-        base: culprit_model::resources::Pressure { uptime_hours: Some(72.0), ..Default::default() },
-        ..Default::default()
-    };
+    let mut p = Pressure::default();
     f(&mut p);
     s.pressure = Some(p);
+    crate::dated_counters::counted_for(&mut s, 72.0);
     s
 }
 

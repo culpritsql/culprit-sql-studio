@@ -1,11 +1,11 @@
-use culprit_model::{Counter, NativeQueryIdentity};
+use culprit_model::{Counter, CounterStart, NativeQueryIdentity};
 use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
 use super::{draft, fixture};
 use crate::SnapshotDraft;
 
 pub(super) fn retrying() -> SnapshotDraft {
-    let fixture = fixture(&culprit_yugabyte_portable::PROFILE).with_uptime().query(
+    let fixture = fixture(&culprit_yugabyte_portable::PROFILE).dating_counters(CounterStart::StatisticsReset).query(
         "-42",
         "UPDATE app.orders SET amount = amount + 1 WHERE id = 1",
         |query| {

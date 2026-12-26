@@ -118,7 +118,7 @@ fn cold_updates_from<'s>(
             // The counts run from the database's last statistics reset, which PostgreSQL 15+ leaves empty until the first
             // one: then their age is unknown (the counters outlive restarts), and so is any rate. A one-time backfill
             // keeps the share low long after it ran, so only a measured rate raises it.
-            let hours = settings::own_counter_hours(t, taken_at);
+            let hours = settings::table_counter_hours(t, taken_at);
             let per_day = settings::counter_rate_per_day(hours, cold);
             let medium_threshold =
                 if !referencing.is_empty() { COLD_UPDATES_MEDIUM_PER_DAY / 10.0 } else { COLD_UPDATES_MEDIUM_PER_DAY };

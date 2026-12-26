@@ -58,8 +58,7 @@ pub struct TableStat {
     /// restored or failed over. What they count covers the time since then at least. `None`: as old as the server's.
     pub counters_since: Option<String>,
     /// The earliest that its usage counters can have started, as the server proves it. They may be younger, so a daily
-    /// number over this time is never too high. `None`: as old as the server's (`Pressure::uptime_hours`), and unknown
-    /// where the scan has none.
+    /// number over this time is never too high. `None`: nobody knows since when.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub counted_from: Option<crate::CountedFrom>,

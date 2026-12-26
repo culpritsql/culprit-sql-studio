@@ -628,7 +628,7 @@ fn numbers_of_a_whole_server_answer_after_an_hour_and_only_if_all_were_measured(
     let requirement = [Requirement::WholeServer(&["open-now", "waited", "peak"])];
     let assess = |signals: &[&Signal]| {
         let signals = signals.iter().map(|signal| (*signal).clone()).collect();
-        let pressure = Pressure { uptime_hours: Some(240.0), signals, ..Pressure::default() };
+        let pressure = Pressure { signals, ..Pressure::default() };
         assess_in(&requirement, &assemble(SnapshotBaseFields { pressure: Some(pressure), ..fields() }), owner)
     };
     let number = |key, scope| Signal {
@@ -736,7 +736,6 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     let mut f = fields();
     f.tables = vec![table("orders")];
     f.pressure = Some(Pressure {
-        uptime_hours: Some(240.0),
         signals: vec![Signal {
             key: "fixture-signal".into(),
             label: "Fixture signal".into(),
@@ -981,40 +980,33 @@ fn a_failed_storage_read_leaves_the_counted_dead_rows_to_judge() {
     assert!(matches!(assess(TableMeasure::Bloat), CheckEvidence::Unavailable(_)));
 }
 
-/// Rows read and written are judged by the day, so a count with no usable period measures nothing. The table's own start
-/// comes before the server's.
+/// Rows read and written are judged by the day, so a count with no usable period measures nothing.
 #[test]
 fn a_daily_number_of_a_table_needs_the_time_that_its_counters_ran() {
     let access = EngineAccess::admitted(profile::engine());
-    let assess = |measure, uptime_hours: Option<f64>, counted_hours: &[Option<i64>]| {
+    let assess = |measure, counted_minutes: &[Option<i64>]| {
         let mut f = fields();
         let taken = f.taken_at.millis();
-        let from = |hours: i64| culprit_model::CountedFrom {
-            at: culprit_model::UtcInstant::from_millis(taken - hours * 3_600_000).unwrap(),
+        let from = |minutes: i64| culprit_model::CountedFrom {
+            at: culprit_model::UtcInstant::from_millis(taken - minutes * 60_000).unwrap(),
             proof: culprit_model::CounterStart::StatisticsReset,
         };
-        f.tables =
-            counted_hours.iter().map(|hours| TableStat { counted_from: hours.map(from), ..table("orders") }).collect();
-        f.pressure = Some(Pressure { uptime_hours, ..Default::default() });
+        let dated = |minutes: &Option<i64>| TableStat { counted_from: minutes.map(from), ..table("orders") };
+        f.tables = counted_minutes.iter().map(dated).collect();
         assess_in(&[Requirement::Tables(measure)], &assemble(f), access)
     };
+    let enough: [&[Option<i64>]; 2] = [&[Some(60)], &[Some(48 * 60), Some(60)]];
+    let unknown: [&[Option<i64>]; 5] = [&[None], &[Some(30)], &[Some(0)], &[Some(-180)], &[Some(48 * 60), None]];
     for measure in [TableMeasure::Scans, TableMeasure::Writes] {
-        for (uptime_hours, counted_hours) in [(Some(1.0), None), (None, Some(1)), (Some(0.5), Some(48))] {
-            let assessed = assess(measure, uptime_hours, &[counted_hours]);
-            assert!(matches!(assessed, CheckEvidence::Available), "{measure:?} {uptime_hours:?} {counted_hours:?}");
+        for counted in enough {
+            let assessed = assess(measure, counted);
+            assert!(matches!(assessed, CheckEvidence::Available), "{measure:?} {counted:?}");
         }
-        for (uptime_hours, counted_hours) in [
-            (None, &[None] as &[_]),
-            (Some(0.5), &[None]),
-            (Some(f64::NAN), &[None]),
-            (Some(48.0), &[Some(0)]),
-            (Some(48.0), &[Some(-3)]),
-            (None, &[Some(48), None]),
-        ] {
-            let assessed = assess(measure, uptime_hours, counted_hours);
+        for counted in unknown {
+            let assessed = assess(measure, counted);
             assert!(
                 matches!(&assessed, CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.tables_undated")),
-                "{measure:?} {uptime_hours:?} {counted_hours:?}"
+                "{measure:?} {counted:?}"
             );
         }
     }

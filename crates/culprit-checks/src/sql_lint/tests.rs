@@ -7,7 +7,7 @@ use culprit_model::profile::{
     PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues,
 };
 use culprit_model::{
-    CheckId, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, EngineAbilities, EngineId, IndexState,
+    CheckId, CleanupEvidence, ConstraintValidation, Dialect, EngineAbilities, EngineId, IndexState,
     IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, Profile, ReadUnit, ReferencedKeyLockKind,
     ReplicaLagKind, ServerInfo, SessionIdFormat, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
     TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
@@ -258,7 +258,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override: |_| None,
     many_keys_phrase: |_| unreachable!(),
     bulk_insert_phrase: TextSpec { key: FIXTURE_KEY, args: &[] },

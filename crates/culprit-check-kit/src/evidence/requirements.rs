@@ -730,7 +730,6 @@ fn watched_long_enough<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile,
     crate::settings::watched_long_enough(
         s.server(),
         s.workload(),
-        s.pressure().and_then(|p| p.uptime_hours),
         s.taken_at(),
         s.sources(),
         own.policy.per_node_index_usage_source,
@@ -1420,8 +1419,7 @@ impl ScanEvidenceSource for SnapshotBase {
 
     fn all_tables_dated(&self) -> bool {
         let fields = self.fields();
-        let uptime_hours = fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours);
-        let days = |table| crate::settings::table_counter_days(Some(table), uptime_hours, fields.taken_at.as_str());
+        let days = |table| crate::settings::table_counter_days(table, fields.taken_at.as_str());
         fields.tables.iter().all(|table| days(table).is_some())
     }
 }

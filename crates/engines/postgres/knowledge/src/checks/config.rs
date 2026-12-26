@@ -5,8 +5,9 @@ use culprit_check_kit::first_few;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
+    counter_period::CounterPeriod,
     evidence::severity_for_workload_time,
-    settings::{CounterClock, counter_rate_per_day, setting_change, setting_decision, setting_words},
+    settings::{counter_rate_per_day, setting_change, setting_decision, setting_words},
     workload_finding::number as numeric,
 };
 use culprit_model::{
@@ -14,7 +15,7 @@ use culprit_model::{
     catalog::TableStat,
     catalog_key,
     finding::{Category, Confidence, FindingCause},
-    format,
+    format, key,
     resources::signal_id,
     span::span_words,
     t,
@@ -384,7 +385,8 @@ fn words<P, C, V, W>(
             };
             let change =
                 setting_change(server, "wal_buffers", &SettingValue::size(64, AdviceSizeUnit::Megabytes), profile);
-            let since = CounterClock::Known { days: hours / 24.0, reset: true }.words();
+            let period = CounterPeriod { start: key!("support.since.reset"), days: Some(hours / 24.0) };
+            let since = period.say();
             let count = format::count(full);
             let mut words = setting_words(
                 t!("check.config.wal_buffers.title", n = full, count = &count, since = &since),

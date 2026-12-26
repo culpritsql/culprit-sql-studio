@@ -13,7 +13,7 @@ mod storage;
 
 /// An empty SQL Server scan with nothing wrong.
 pub(crate) fn healthy() -> ScanFixture {
-    ScanFixture::shipped(&culprit_mssql_portable::PROFILE).dating_tables(CounterStart::ServerStart)
+    ScanFixture::shipped(&culprit_mssql_portable::PROFILE).dating_counters(CounterStart::ServerStart)
 }
 
 #[test]

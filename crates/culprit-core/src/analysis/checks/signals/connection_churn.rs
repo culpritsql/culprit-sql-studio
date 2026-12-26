@@ -50,7 +50,6 @@ mod native_period_tests {
         snapshot.bind_identity(read.target.database().unwrap().clone());
         snapshot.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure {
-                uptime_hours: Some(10000.0),
                 signals: vec![Signal::new(
                     culprit_model::resources::signal_id::NEW_CONNECTIONS,
                     "controlled-legacy-rate",

@@ -55,7 +55,6 @@ async fn an_earlier_pooled_probe_cannot_supply_the_lifetime_of_the_current_nativ
             assert!(!observations.is_empty());
             assert!(observations.iter().all(|wait| wait.scope == MeasurementScope::Server));
             assert!(observations.iter().all(|wait| wait.reset == ResetMarker::Unknown));
-            assert_eq!(captured.pressure.base.uptime_hours, None);
             assert!(captured.pressure.base.signals.iter().all(|signal| !matches!(
                 signal.key.as_str(),
                 signal_id::NEW_CONNECTIONS | signal_id::THREADPOOL_WAITS
@@ -136,7 +135,6 @@ async fn unknown_wait_reset_never_becomes_a_startup_lifetime_even_with_a_matchin
     let mut same_label = probe(Some("2000-01-01T00:00:00Z"));
     same_label.edition = "SQLServer".into();
     let captured = project_history(&same_label, history);
-    assert_eq!(captured.pressure.base.uptime_hours, None);
     let worker =
         captured.pressure.base.signal(&culprit_model::MetricKey::from_static(signal_id::THREADPOOL_WAIT_MS)).unwrap();
     assert_eq!(worker.value, 10_000.0);
@@ -172,7 +170,6 @@ async fn unconfirmed_close_invalidates_both_histories_and_a_missing_counter_sour
     ]);
     let history = history_from(&mut partial, false, false).await;
     let captured = project_history(&probe(Some("2000-01-01T00:00:00Z")), history);
-    assert_eq!(captured.pressure.base.uptime_hours, None);
     assert_eq!(
         captured
             .pressure

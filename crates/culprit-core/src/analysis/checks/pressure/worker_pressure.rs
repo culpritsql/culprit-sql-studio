@@ -82,7 +82,6 @@ mod tests {
         snapshot.identity = None;
         let pressure = snapshot.pressure.get_or_insert_default();
         pressure.native = Default::default();
-        pressure.uptime_hours = Some(48.0);
         pressure.signals = vec![Signal {
             measurement_scope: Some(culprit_model::MeasurementScope::Server),
             ..Signal::new(signal_id::CONNECTIONS, "Connections", 92.0, SignalUnit::Percent, SignalScope::Now)

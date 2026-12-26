@@ -1,10 +1,11 @@
 use crate::evidence::requirements::Requirement;
 use std::sync::LazyLock;
 
+use crate::counter_period::CounterPeriod;
 use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, SharedCheck, Tense, Words, severity_score};
 use culprit_model::{
-    AdviceSql, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
-    SourceState, WorkloadKind,
+    AdviceSql, CountedFrom, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity,
+    SourceOutcome, SourceState, WorkloadKind,
     catalog::TableStat,
     counter_rates::{AdmittedCounterRate, counter_span_seconds},
     coverage::source_outcome,
@@ -82,8 +83,8 @@ pub fn settings_change(server: &ServerInfo, changes: &[(&str, SettingValue<'_>)]
 }
 
 /// Days established by the source's counter clock.
-pub fn counter_days(uptime_hours: Option<f64>) -> Option<f64> {
-    uptime_hours.filter(|hours| hours.is_finite() && *hours >= 0.0).map(|hours| hours / 24.0)
+pub fn counter_days(hours: Option<f64>) -> Option<f64> {
+    hours.filter(|hours| hours.is_finite() && *hours >= 0.0).map(|hours| hours / 24.0)
 }
 
 /// Statement digests and table counters may have restarted together after server startup.
@@ -113,47 +114,41 @@ pub fn digests_begin_with_the_server<Plan, Cost, Variant, Wait>(
 pub enum CounterClock {
     Owner(culprit_model::i18n::CatalogKey<'static>),
     PerformanceSchema,
-    Known { days: f64, reset: bool },
+    Known(CounterPeriod),
     Unknown,
 }
 
 impl CounterClock {
+    /// `from` is the start that the counters bring.
     pub fn observed<Plan, Cost, Variant, Wait>(
         server: &ServerInfo,
         workload: Option<&Workload<Plan, Cost, Variant, Wait>>,
-        uptime_hours: Option<f64>,
+        from: Option<&CountedFrom>,
+        taken_at: &str,
         profile: &Profile,
     ) -> Self {
-        use culprit_model::{CounterResetBasis, CounterStartOverride};
-        let days = counter_days(uptime_hours);
+        use culprit_model::CounterStartOverride;
+        let known = from.and_then(|from| CounterPeriod::since(from, taken_at));
         match profile.server_policy(server).ok().and_then(|policy| profile.counter_start_override(policy)) {
             Some(CounterStartOverride::ObservedOnly(key)) => return Self::Owner(key),
-            Some(CounterStartOverride::WhenDurationUnknown(key)) if days.is_none() => return Self::Owner(key),
+            Some(CounterStartOverride::WhenDurationUnknown(key)) if known.is_none() => return Self::Owner(key),
             Some(CounterStartOverride::WhenDurationUnknown(_)) | None => {}
         }
         if statement_counters_may_have_reset(server, workload, profile) {
             return Self::PerformanceSchema;
         }
-        let Some(days) = days else { return Self::Unknown };
-        let reset = match profile.counter_reset_basis() {
-            CounterResetBasis::AlwaysResetTimestamp => true,
-            CounterResetBasis::ServerRestart => false,
-        };
-        Self::Known { days, reset }
+        known.map_or(Self::Unknown, Self::Known)
     }
 
-    pub fn period(self) -> crate::counter_period::CounterPeriod {
+    pub fn period(self) -> CounterPeriod {
         use culprit_model::key;
-        let (start, days) = match self {
-            Self::Owner(key) => (key, None),
-            Self::PerformanceSchema => (key!("support.since.performance_schema"), None),
-            Self::Unknown => (key!("support.since.unknown"), None),
-            Self::Known { days, reset } => {
-                let key = if reset { key!("support.since.reset") } else { key!("support.since.restart") };
-                (key, Some(days))
-            }
+        let start = match self {
+            Self::Known(period) => return period,
+            Self::Owner(key) => key,
+            Self::PerformanceSchema => key!("support.since.performance_schema"),
+            Self::Unknown => key!("support.since.unknown"),
         };
-        crate::counter_period::CounterPeriod { start, days }
+        CounterPeriod { start, days: None }
     }
 
     pub fn words(self) -> String {
@@ -257,25 +252,18 @@ pub fn parse_epoch_seconds(text: &str) -> Option<f64> {
 
 /// Days of cumulative counters when they cover at least an hour (`RATE_MIN_HOURS`): enough to compare a rate with a
 /// threshold.
-pub fn counter_days_for_rate(uptime_hours: Option<f64>) -> Option<f64> {
-    counter_days(uptime_hours).filter(|d| d * 24.0 >= RATE_MIN_HOURS)
+pub fn counter_days_for_rate(hours: Option<f64>) -> Option<f64> {
+    counter_days(hours).filter(|d| d * 24.0 >= RATE_MIN_HOURS)
 }
 
-/// The hours that a table's usage counters can have run at the most, by its own record. `None` if the row brings none.
-pub fn own_counter_hours(table: &TableStat, taken_at: &str) -> Option<f64> {
+/// The hours that a table's usage counters can have run at the most, so that no rate over them is too high.
+pub fn table_counter_hours(table: &TableStat, taken_at: &str) -> Option<f64> {
     table.counted_from.as_ref()?.hours_until(taken_at)
 }
 
-/// The hours that a table's usage counters can have run at the most, so that no rate over them is too high. The time
-/// that the table brings itself comes before the server's.
-pub fn table_counter_hours(table: Option<&TableStat>, uptime_hours: Option<f64>, taken_at: &str) -> Option<f64> {
-    let own = table.filter(|table| table.counted_from.is_some());
-    own.map_or(uptime_hours, |table| own_counter_hours(table, taken_at))
-}
-
 /// The days for a daily number of a table's usage counters ([`table_counter_hours`]).
-pub fn table_counter_days(table: Option<&TableStat>, uptime_hours: Option<f64>, taken_at: &str) -> Option<f64> {
-    counter_days_for_rate(table_counter_hours(table, uptime_hours, taken_at))
+pub fn table_counter_days(table: &TableStat, taken_at: &str) -> Option<f64> {
+    counter_days_for_rate(table_counter_hours(table, taken_at))
 }
 
 /// A cumulative counter's `total` as a daily rate for comparing with a threshold. A total below zero is no count, so it
@@ -295,11 +283,9 @@ pub fn counter_rate_per_day_since(total: f64, reset: &ResetMarker, taken_at: &st
 
 /// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted
 /// from).
-#[allow(clippy::too_many_arguments)]
 pub fn watched_days<'a, P, C, V, W>(
     server: &ServerInfo,
     workload: Option<&Workload<P, C, V, W>>,
-    uptime_hours: Option<f64>,
     taken_at: &str,
     sources: &[SourceOutcome],
     per_node_index_usage_source: Option<&str>,
@@ -320,9 +306,9 @@ pub fn watched_days<'a, P, C, V, W>(
     if statement_counters_may_have_reset(server, workload, profile) {
         return workload.and_then(|w| w.measurement_hours()).map(|hours| hours / 24.0);
     }
-    // Without a start for all counters, the read of each index says since when it counts. The longest period is the
-    // scan's: an index whose own counters started later is judged by its own (`index_findings::too_new`).
-    counter_days(uptime_hours).or_else(|| days_since_each(index_read_counters_since, taken_at)?.reduce(f64::max))
+    // The read of each index says since when it counts. The longest period is the scan's: an index whose own counters
+    // started later is judged by its own (`index_findings::too_new`).
+    days_since_each(index_read_counters_since, taken_at)?.reduce(f64::max)
 }
 
 /// The days each index has been counted. `None` when one of them doesn't say.
@@ -335,11 +321,9 @@ fn days_since_each<'a>(
 }
 
 /// Whether the usage counters have counted long enough to say that nothing read or changed something.
-#[allow(clippy::too_many_arguments)]
 pub fn watched_long_enough<'a, P, C, V, W>(
     server: &ServerInfo,
     workload: Option<&Workload<P, C, V, W>>,
-    uptime_hours: Option<f64>,
     taken_at: &str,
     sources: &[SourceOutcome],
     per_node_index_usage_source: Option<&str>,
@@ -349,7 +333,6 @@ pub fn watched_long_enough<'a, P, C, V, W>(
     crate::evidence::absence_is_supported(watched_days(
         server,
         workload,
-        uptime_hours,
         taken_at,
         sources,
         per_node_index_usage_source,
@@ -364,14 +347,22 @@ mod tests {
 
     #[test]
     fn counter_period_only_includes_a_duration_for_a_measured_start() {
-        use culprit_model::key;
+        use culprit_model::{
+            CounterStart::{ServerStart, StatisticsReset},
+            key,
+        };
         let owner = key!("support.since.userstat");
+        let taken_at = crate::test_support::ScanFixture::TAKEN_AT;
+        let since = |hours: u32, proof| {
+            let from = crate::test_support::counted_for(hours.into(), taken_at, proof).unwrap();
+            CounterClock::Known(CounterPeriod::since(&from, taken_at).unwrap())
+        };
         for (clock, expected_start, expected_days) in [
             (CounterClock::Unknown, key!("support.since.unknown"), None),
             (CounterClock::PerformanceSchema, key!("support.since.performance_schema"), None),
             (CounterClock::Owner(owner), owner, None),
-            (CounterClock::Known { days: 0.25, reset: true }, key!("support.since.reset"), Some(0.25)),
-            (CounterClock::Known { days: 2.0, reset: false }, key!("support.since.restart"), Some(2.0)),
+            (since(6, StatisticsReset), key!("support.since.reset"), Some(0.25)),
+            (since(48, ServerStart), key!("support.since.restart"), Some(2.0)),
         ] {
             let period = clock.period();
             assert_eq!(period.start, expected_start);

@@ -2070,7 +2070,6 @@ pub(crate) mod tests {
             rounds_windowed_workload_to_intervals: false,
             statement_digests_reset_with_table_counters: false,
             per_node_index_usage_resets: false,
-            counter_reset_basis: CounterResetBasis::ServerRestart,
             counter_start_override: |_| None,
             many_keys_phrase: |_| unreachable!(),
             bulk_insert_phrase: TextSpec { key: KEY, args: &[] },

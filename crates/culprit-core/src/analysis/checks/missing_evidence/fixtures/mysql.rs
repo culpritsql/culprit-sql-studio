@@ -1,4 +1,5 @@
 use culprit_model::{
+    CounterStart,
     catalog::TableStorage,
     coverage::sources,
     resources::{SignalUnit, signal_id},
@@ -10,14 +11,15 @@ use crate::SnapshotDraft;
 
 /// One node of a Galera cluster, with a table whose last partition ends in two days.
 pub(super) fn galera_node(in_cluster: bool, flow_control_paused: f64) -> SnapshotDraft {
-    let fixture = fixture(&culprit_mysql_portable::PROFILE).with_uptime().table("events", |table| {
-        (table.seq_scans, table.index_scans, table.modifications_since_analyze) = (None, None, None);
-        (table.dead_rows, table.lob_bytes, table.is_heap) = (None, None, None);
-        table.storage = Some(TableStorage {
-            options: vec!["partition_bound=VALUES LESS THAN ('2026-10-13'):p202610".into()],
-            ..Default::default()
+    let fixture =
+        fixture(&culprit_mysql_portable::PROFILE).dating_counters(CounterStart::ServerStart).table("events", |table| {
+            (table.seq_scans, table.index_scans, table.modifications_since_analyze) = (None, None, None);
+            (table.dead_rows, table.lob_bytes, table.is_heap) = (None, None, None);
+            table.storage = Some(TableStorage {
+                options: vec!["partition_bound=VALUES LESS THAN ('2026-10-13'):p202610".into()],
+                ..Default::default()
+            });
         });
-    });
     let read =
         [culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name, sources::PARTITIONS, sources::SEQUENCE_CAPACITY];
     let mut scan = draft(fixture, &read);
@@ -49,7 +51,7 @@ pub(super) fn waiting(is_busy: bool) -> SnapshotDraft {
         of_the_server(signal_id::MAX_USED_CONNECTIONS, amount(95.0), SignalUnit::Percent),
     ];
     let fixture = fixture(&culprit_mysql_portable::PROFILE)
-        .with_uptime()
+        .dating_counters(CounterStart::ServerStart)
         .with(|fields| fields.pressure.get_or_insert_default().signals = signals);
     draft(fixture, &[culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name])
 }

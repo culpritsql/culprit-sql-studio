@@ -184,6 +184,12 @@ impl CountedFrom {
         let hours = (until.epoch_seconds() - self.at.epoch_seconds()) / 3_600.0;
         (hours >= 0.0).then_some(hours)
     }
+
+    /// The start that all these counters have. `None` if they differ, or if nobody knows one of them.
+    pub fn shared<'a>(mut starts: impl Iterator<Item = Option<&'a Self>>) -> Option<&'a Self> {
+        let first = starts.next()??;
+        starts.all(|start| start == Some(first)).then_some(first)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]

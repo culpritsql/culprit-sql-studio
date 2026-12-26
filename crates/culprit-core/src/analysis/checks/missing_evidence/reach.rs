@@ -11,11 +11,7 @@ use super::{Demo, analyze, given::Given};
 use crate::Report;
 
 /// What a scan of these tests holds although no code of its engine puts it there, and why that is right.
-const ONLY_IN_SCANS: [(&str, &str, &str); 1] = [(
-    "postgres",
-    "Pressure.uptime_hours",
-    "two saved reports are older than the time that each table's counters bring themselves",
-)];
+const ONLY_IN_SCANS: [(&str, &str, &str); 0] = [];
 
 /// What the tests of an engine's packages put into a scan and none of its readers, and why that is right.
 const ONLY_IN_TESTS: [(&str, &str, &str); 2] = [

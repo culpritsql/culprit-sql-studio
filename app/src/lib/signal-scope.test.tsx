@@ -9,14 +9,17 @@ import { duration } from "./format";
 import { t } from "./i18n";
 import { healthReportFixture } from "../test/health-report";
 
-function signal(scope: Signal["scope"]): Signal {
-  return partial<Signal>({ key: scope, label: `native-${scope}`, value: 123, unit: "count", scope, healthy: null, status: "info" });
+const TAKEN_AT = "2026-10-11T12:00:00Z";
+
+function signal(scope: Signal["scope"], startedAt = "2026-10-09T12:00:00Z"): Signal {
+  const counted_from = scope === "now" ? undefined : { at: startedAt, proof: "server-start" as const };
+  return partial<Signal>({ key: scope + startedAt, label: `native-${scope}`, value: 123, unit: "count", scope, healthy: null, status: "info", counted_from });
 }
 
 function health(signals: Signal[]): string {
-  const pressure = partial<Pressure>({ signals, uptime_hours: 48, files: [], replicas: [], oldest_transaction: null });
+  const pressure = partial<Pressure>({ signals, files: [], replicas: [], oldest_transaction: null });
   const report = healthReportFixture({ findings: [], snapshot: {
-    server: { engine: "mssql" }, sources: [], scan_request: null,
+    taken_at: TAKEN_AT, server: { engine: "mssql" }, sources: [], scan_request: null,
   } });
   return renderToStaticMarkup(<HealthTab report={report} pressure={pressure} resources={[]} engineLabel="SQL Server" />);
 }
@@ -54,4 +57,6 @@ test("explicit startup counters keep their own lifetime while current observatio
   expect(html.indexOf("native-since-startup")).toBeGreaterThan(historical);
   expect(html).toContain(t("ui.waits.scope.since_startup"));
   expect(html).toContain(startupLifetime());
+  const younger = signal("since-startup", "2026-10-10T12:00:00Z");
+  expect(health([signal("since-startup"), younger])).not.toContain(startupLifetime());
 });

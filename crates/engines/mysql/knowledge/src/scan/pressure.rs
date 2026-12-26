@@ -32,9 +32,14 @@ pub const PICOS_PER_MS: f64 = 1e9;
 
 /// performance_schema doesn't say since when it counts the waits for definitions. Whoever empties it empties the
 /// statements with it, so they show whether it counts since the server started.
-pub(crate) fn date_metadata_locks(pressure: &mut Pressure, server: &ServerInfo, workload: Option<&Workload>) {
+pub(crate) fn date_metadata_locks(
+    pressure: &mut Pressure,
+    server: &ServerInfo,
+    taken_at: &str,
+    workload: Option<&Workload>,
+) {
     let since_start = digests_begin_with_the_server(server, workload).unwrap_or(false);
-    let hours = pressure.uptime_hours.filter(|_| since_start);
+    let hours = server.hours_up(taken_at).filter(|_| since_start);
     if let Some(waited) = pressure.signal_mut(&MetricKey::from_static(signal_id::METADATA_LOCK_TIME)) {
         *waited = waited.clone().counted_for(hours);
     }
@@ -524,7 +529,6 @@ mod tests {
             assert_eq!(running.value, observed);
             assert_eq!(running.scope, SignalScope::Now);
             assert_eq!(running.unit, SignalUnit::Count);
-            assert_eq!(pressure.uptime_hours, None);
         }
     }
 
@@ -615,7 +619,7 @@ mod tests {
     #[test]
     fn metadata_locks_count_since_the_start_only_if_the_statements_do() {
         let hours = |digests: Option<&str>| {
-            let scan = ScanFixture::shipped(&culprit_mysql_portable::PROFILE).with_uptime().workload(|workload| {
+            let scan = ScanFixture::shipped(&culprit_mysql_portable::PROFILE).workload(|workload| {
                 workload.kind = Some(WorkloadKind::PerformanceSchema);
                 workload.window_start = digests.map(Into::into);
             });
@@ -624,7 +628,7 @@ mod tests {
             let status = Some(map(&[("Uptime", 864_000.0)]));
             let readings = PressureReadings { status, metadata_lock_ms: Some(0.0), ..Default::default() };
             let mut pressure = readings.into_pressure();
-            date_metadata_locks(&mut pressure, &fields.server, fields.workload.as_ref());
+            date_metadata_locks(&mut pressure, &fields.server, fields.taken_at.as_str(), fields.workload.as_ref());
             let [waited] = pressure.signals.as_slice() else { panic!("only the metadata locks were measured") };
             waited.counted_hours
         };

@@ -13,7 +13,7 @@ import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import { sectionBody } from "../lib/report-sections";
 import { svgSeries } from "../lib/svg";
-import { isHistoricalSignalScope } from "../lib/waits";
+import { isHistoricalSignalScope, sharedStart } from "../lib/waits";
 import { Replication, StorageLatency } from "./BeyondTime";
 import { HealthEvidence, type HealthPresentation, hasSharedEvidence, hasSharedReadIssue, readSharedHealth } from "./HealthEvidence";
 import { IncidentHistoryImport } from "./IncidentHistory";
@@ -93,7 +93,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
   }
   return (
     <div className="health-tab">
-      {signals.length > 0 && <HealthSignals signals={signals} uptimeHours={pressure?.uptime_hours ?? null} engineLabel={engineLabel} />}
+      {signals.length > 0 && <HealthSignals signals={signals} takenAt={report.snapshot.taken_at} engineLabel={engineLabel} />}
       {report.snapshot.server?.platform === "azure-sql-database" && !signals.some((s) => s.key === "cpu-use") && (
         <p className="muted health-note">{t("ui.health.cpu_unmeasured")}</p>
       )}
@@ -110,13 +110,13 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
 }
 
 /** The signal grid, worst first, under one short line; how they were measured is in the ⓘ, past totals in a fold. */
-function HealthSignals({ signals, uptimeHours, engineLabel }: { signals: Signal[]; uptimeHours: number | null; engineLabel: string }) {
+function HealthSignals({ signals, takenAt, engineLabel }: { signals: Signal[]; takenAt: string; engineLabel: string }) {
   const current = signals.filter((s) => !isHistoricalSignalScope(s.scope));
   const historical = signals.filter((s) => isHistoricalSignalScope(s.scope));
-  const showUptime = uptimeHours != null && signals.some((s) => s.scope === "since-startup") && !signals.some((s) => s.scope === "cumulative");
+  const start = signals.some((s) => s.scope === "cumulative") ? undefined : sharedStart(signals);
   const method = [
     t("ui.health.intro"),
-    showUptime ? t("ui.health.since_start", { duration: duration(uptimeHours * 3_600_000), engine: engineLabel }) : null,
+    start ? t("ui.health.since_start", { duration: duration(Date.parse(takenAt) - Date.parse(start.at)), engine: engineLabel }) : null,
     t("ui.health.coverage"),
   ].filter(Boolean).join(" ");
   return (

@@ -389,6 +389,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
         let fields = scan.base().fields();
         let Some(pressure) = &fields.pressure else { return Ok(Vec::new()) };
         let waits = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_WAITS));
+        let since_start = waits.and_then(|signal| signal.hours_at_most(fields.taken_at.as_str()));
         let workload = fields.workload.as_ref();
         let serializable = ["transaction_isolation", "tx_isolation"].into_iter().any(|name| {
             scan.base().setting(name).is_some_and(|setting| setting.value.to_ascii_uppercase().contains("SERIALIZABLE"))
@@ -418,7 +419,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             }
         }
         let Some(waits) = decide_row_lock_waits(&LockInput {
-            counter_hours: waits.and_then(|s| s.counted_hours).or(pressure.uptime_hours),
+            counter_hours: waits.and_then(|s| s.counted_hours).or(since_start),
             waits: waits.map(|s| s.value),
             waits_are_per_hour: waits.is_some_and(|s| s.unit == culprit_model::resources::SignalUnit::PerHour),
             total_ms: pressure
@@ -456,7 +457,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             facts: Default::default(),
             rate_basis: Default::default(),
             tense: Tense::Current,
-            case: RowLockFinding { waits, product, uptime_hours: pressure.uptime_hours },
+            case: RowLockFinding { waits, product, since_start },
         }])
     }
 
@@ -470,7 +471,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
     }
 
     fn word(&self, _: &Wording<'_>, case: &RowLockFinding) -> Words {
-        row_lock_words(&case.waits, case.product, case.uptime_hours)
+        row_lock_words(&case.waits, case.product, case.since_start)
     }
 }
 
@@ -479,19 +480,20 @@ culprit_check_kit::diagnose!(RowLockWaitsDiagnosis);
 pub struct RowLockFinding {
     waits: RowLockWaits,
     product: &'static str,
-    uptime_hours: Option<f64>,
+    /// The hours since the server started.
+    since_start: Option<f64>,
 }
 
-fn row_lock_words(r: &RowLockWaits, engine: &str, uptime_hours: Option<f64>) -> Words {
+fn row_lock_words(r: &RowLockWaits, engine: &str, since_start: Option<f64>) -> Words {
     let total = total_wait(r.total_ms);
     let average = format::duration(r.avg_ms);
     let title = t!(
         "check.row_lock_waits.title",
         total = &total,
-        since = uptime_words(uptime_hours, engine, false),
+        since = uptime_words(since_start, engine, false),
         average = &average
     );
-    let since = uptime_words(uptime_hours, engine, true);
+    let since = uptime_words(since_start, engine, true);
     let (count, per_hour) = (format::count(r.count), format::duration(r.per_hour_ms));
     let mut summary = vec![match r.share {
         Some(s) => t!(

@@ -429,18 +429,18 @@ disabled ix_off_3: Invalid: unavailable to the optimizer; still maintained by wr
 disabled ix_off_4: Invalid: unavailable to the optimizer; not ready for write maintenance
 disabled ix_off_5: Disabled: unavailable to the optimizer and not maintained
 disabled ix_off_6: Disabled: unavailable to the optimizer and not maintained
-unused ix_orders_customer: Never read in the 10 days since the counters are known to have started, yet every write to orders maintains it; it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it
-unused ix_orders_status: Never read in the 10 days since the counters are known to have started, yet every write to orders maintains it
-fk ix_orders_customer_small: Never read in the 10 days since the counters are known to have started, but it backs foreign key fk_orders_customer: without it, deleting or updating a customers row scans orders
+unused ix_orders_customer: Never read in the 10 days since the server last restarted, yet every write to orders maintains it; it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it
+unused ix_orders_status: Never read in the 10 days since the server last restarted, yet every write to orders maintains it
+fk ix_orders_customer_small: Never read in the 10 days since the server last restarted, but it backs foreign key fk_orders_customer: without it, deleting or updating a customers row scans orders
 fk mysql ix_orders_customer_small: Never read since userstat was turned on or its statistics last flushed, but it backs foreign key fk_orders_customer: the server requires it
 kept ix_new: Not read yet, but it may be new (it existed by Oct 9): too soon to call it unused
-kept ux_orders_number: Never read in the 10 days since the counters are known to have started; it still enforces uniqueness
-kept cx_orders: Never read in the 10 days since the counters are known to have started; it holds the table's rows
-kept ix_small: Never read in the 10 days since the counters are known to have started; at 16.0 KB it costs too little to be worth dropping
-kept ix_unsized: Never read in the 10 days since the counters are known to have started; its size isn't known, so its upkeep can't be weighed
+kept ux_orders_number: Never read in the 10 days since the server last restarted; it still enforces uniqueness
+kept cx_orders: Never read in the 10 days since the server last restarted; it holds the table's rows
+kept ix_small: Never read in the 10 days since the server last restarted; at 16.0 KB it costs too little to be worth dropping
+kept ix_unsized: Never read in the 10 days since the server last restarted; its size isn't known, so its upkeep can't be weighed
 kept ix_status: Covered by ix_status_created: it leads with the same keys
 kept ix_status_created_twin: Same keys as ix_status_created: one of them is enough
-short ix_orders_status: No reads in the 2 days since the counters are known to have started; a week of counting is needed before calling it unused
+short ix_orders_status: No reads in the 2 days since the server last restarted; a week of counting is needed before calling it unused
 unknown ix_orders_status: No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused"#;
 
     #[test]

@@ -160,8 +160,8 @@ mod tests {
         let read = crate::reads::native::sessions::tests::snapshot(values);
         let mut pressure = Pressure::default();
         knowledge::database_signals(&read, &mut pressure);
-        assert!(pressure.base.uptime_hours.is_none());
         assert!(pressure.base.signals.iter().all(|signal| signal.scope == SignalScope::Cumulative));
+        assert!(pressure.base.signals.iter().all(|signal| signal.counted_from.is_none()));
         assert!(pressure.base.signal(&culprit_model::MetricKey::from_static("commits")).is_none());
         assert_eq!(
             pressure
@@ -187,7 +187,7 @@ mod tests {
         let read = crate::reads::native::sessions::tests::snapshot(crate::reads::native::sessions::tests::values());
         let mut pressure = Pressure::default();
         knowledge::database_signals(&read, &mut pressure);
-        assert!(pressure.base.uptime_hours.is_none(), "the source period is not an index/shared counter lifetime");
+        assert_eq!(pressure.base.counted_from(), None, "the source period is not the server's");
         assert_eq!(
             pressure.base.signal(&culprit_model::MetricKey::from_static("commits")).unwrap().value,
             10.0 / 86400.0
@@ -204,7 +204,6 @@ mod tests {
         let mut pressure = Pressure::default();
         knowledge::database_signals(&read, &mut pressure);
         assert!(pressure.base.signals.is_empty());
-        assert!(pressure.base.uptime_hours.is_none());
         assert!(
             !read.observation.unwrap().counters.counters.is_empty(),
             "independent native session measurements survive"

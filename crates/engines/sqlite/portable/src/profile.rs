@@ -18,11 +18,11 @@ use culprit_model::profile::{
     no_storage_latency_samples, storage_file_name,
 };
 use culprit_model::{
-    Ability, CleanupEvidence, ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState,
-    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep,
-    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice,
-    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
-    UnstableQueryGuidance, WriteLog, WriteRows, catalog_key, key, t,
+    Ability, CleanupEvidence, ConstraintValidation, EngineAbilities, Fix, IndexState, IndexWriteAccounting,
+    LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, ProductDescriptor, Profile,
+    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange,
+    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
+    WriteRows, catalog_key, key, t,
 };
 use culprit_model::{i18n::Message, message};
 
@@ -371,7 +371,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override: |_| None,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.sqlite"), args: &[] },

@@ -109,9 +109,7 @@ fn only_this_tables_maintained_indexes_count() {
 #[test]
 fn writes_are_said_as_counted_until_a_day_was_watched() {
     let hours = |hours: f64, profile| {
-        let scan = busy(profile)
-            .with(|fields| fields.tables[0].inserts = Some(100_000.0))
-            .pressure(|pressure| pressure.uptime_hours = Some(hours));
+        let scan = busy(profile).with(|fields| fields.tables[0].inserts = Some(100_000.0)).counted_for(hours);
         let finding = found(scan).remove(0);
         let keys = ["rows_per_day", "rows", "statements_per_day", "statements"];
         keys.map(|key| metric(&finding, key).is_some())

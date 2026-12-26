@@ -10,7 +10,7 @@ use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
-    Profile, UtcInstant,
+    CountedFrom, Profile, UtcInstant,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
@@ -38,7 +38,8 @@ pub struct HistorySnapshot<'a> {
     pub version: &'a str,
     pub started_at: Option<&'a str>,
     pub has_index_usage: bool,
-    pub uptime_hours: Option<f64>,
+    /// The start that the usage counters of all tables share.
+    pub counted_from: Option<&'a CountedFrom>,
     pub catalog: Catalog<'a>,
     pub statistics: &'a [StatisticsInfo],
     pub workload_start: Option<&'a str>,
@@ -851,8 +852,8 @@ fn usage_reset<Identity>(
         return;
     }
     // Counters the server says started after the scan before (a database-wide statistics reset): already the window.
-    if let (Some(hours), Some(now), Some(then)) = (c.uptime_hours, epoch(c.taken_at), epoch(p.taken_at))
-        && now - hours * 3600.0 > then + SAME_TIME
+    if let (Some(from), Some(then)) = (c.counted_from, epoch(p.taken_at))
+        && from.at.epoch_seconds() > then + SAME_TIME
     {
         return;
     }

@@ -6,7 +6,7 @@ use crate::{
     operations::{FLUSH_AGE, INNODB_HISTORY_LENGTH},
 };
 use culprit_model::{
-    SignalScope, message,
+    SignalScope, UtcInstant, message,
     native_counters::{NativeCounterSet, counter_number},
     resources::{OpenTransaction, Pressure, Signal, SignalThresholds, SignalUnit, signal_id},
 };
@@ -57,6 +57,12 @@ impl PressureReadings {
         }
     }
 
+    /// When the server started, by its uptime at the time of the read.
+    pub(crate) fn started_at(&self, read_at: &UtcInstant) -> Option<UtcInstant> {
+        let up_ms = self.positive("Uptime")? * 1_000.0;
+        UtcInstant::from_millis(read_at.millis() - up_ms as i64).ok()
+    }
+
     pub(crate) fn into_pressure(self) -> Pressure {
         let uptime_seconds = self.positive("Uptime");
         let uptime_hours = self.hours("Uptime");
@@ -80,7 +86,7 @@ impl PressureReadings {
         .into_iter()
         .flatten()
         .collect();
-        Pressure { signals, uptime_hours, oldest_transaction: self.oldest_transaction, ..Pressure::default() }
+        Pressure { signals, oldest_transaction: self.oldest_transaction, ..Pressure::default() }
     }
 
     fn counter(&self, name: &str) -> Option<f64> {

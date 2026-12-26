@@ -19,8 +19,9 @@ use super::*;
 use culprit_core::analysis::history_diff::diff_in;
 use culprit_core::{Report, SnapshotDraft as Snapshot};
 use culprit_model::{
-    Capability,
+    Capability, CountedFrom, CounterStart,
     events::{EventAction, EventKind, EventSource, EventTable},
+    key,
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
@@ -297,7 +298,7 @@ fn mariadb_userstat_demo() -> Snapshot {
 
 #[test]
 fn index_age_and_counter_wording_agree_on_the_observed_mariadb_source() {
-    use culprit_check_kit::settings::CounterClock;
+    use culprit_check_kit::{settings::CounterClock, test_support::counted_for};
 
     let dir = tempfile::tempdir().unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
@@ -324,7 +325,10 @@ fn index_age_and_counter_wording_agree_on_the_observed_mariadb_source() {
         let since = observed_only.then_some(snapshot.taken_at.as_str());
         assert!(snapshot.indexes.iter().all(|index| index.counters_since.as_deref() == since), "{product}");
 
-        let clock = CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, Some(240.0), owner.spec());
+        let taken_at = snapshot.taken_at.as_str();
+        let from = counted_for(240.0, taken_at, CounterStart::ServerStart);
+        let profile = owner.spec();
+        let clock = CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, from.as_ref(), taken_at, profile);
         assert_eq!(matches!(clock, CounterClock::Owner(_)), observed_only, "{product}");
         assert_eq!(clock.period().days, (!observed_only).then_some(10.0), "{product}");
     }
@@ -332,14 +336,21 @@ fn index_age_and_counter_wording_agree_on_the_observed_mariadb_source() {
 
 #[test]
 fn cluster_counter_wording_only_overrides_a_missing_duration() {
-    use culprit_check_kit::settings::CounterClock;
+    use culprit_check_kit::{settings::CounterClock, test_support::counted_for};
 
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    let clock = |hours| CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, hours, owner.spec());
+    let taken_at = snapshot.taken_at.as_str();
+    let clock = |from: Option<&CountedFrom>| {
+        CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, from, taken_at, owner.spec())
+    };
     assert!(matches!(clock(None), CounterClock::Owner(_)));
-    assert!(matches!(clock(Some(48.0)), CounterClock::Known { days: 2.0, reset: true }));
+    let from = counted_for(48.0, taken_at, CounterStart::StatisticsReset);
+    let known = clock(from.as_ref());
+    assert!(matches!(known, CounterClock::Known(_)));
+    let period = known.period();
+    assert_eq!((period.start, period.days), (key!("support.since.reset"), Some(2.0)));
 }
 
 // The false flag: someone follows Culprit's own advice (SET GLOBAL userstat = ON) and scans again; the server has

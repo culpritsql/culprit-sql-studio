@@ -10,7 +10,7 @@ use culprit_check_kit::{
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::{ConnectionOutcomeRate, signal_id};
-use culprit_model::{Engine, MeasurementScope, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{MeasurementScope, MetricKey, Result, Severity, Unit, format, key, t};
 
 const RATE: &str = key!("check.connection_churn.metric.rate");
 
@@ -57,7 +57,7 @@ impl Diagnosis for ConnectionChurnDiagnosis {
         };
         let evidence =
             ConnectionEvidence { pressure, settings: &fields.settings, native_period: matches!(period, Some(Some(_))) };
-        Ok(churn_case(scan.server(), scan.engine(), rule, evidence, period).into_iter().map(decision).collect())
+        Ok(churn_case(scan, rule, evidence, period).into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -78,7 +78,8 @@ pub struct ConnectionChurn<'s> {
     rule: &'static ConnectionChurnRule,
     evidence: ConnectionEvidence<'s>,
     rate: f64,
-    uptime_hours: f64,
+    /// How long these connections were counted.
+    hours: f64,
     native_period: Option<ConnectionOutcomeRate>,
     /// A count of the whole server's connections: said, but not graded on this database.
     shared: bool,
@@ -86,18 +87,19 @@ pub struct ConnectionChurn<'s> {
 }
 
 fn churn_case<'s>(
-    server: &ServerInfo,
-    engine: Engine,
+    scan: &Scan<'s>,
     rule: &'static ConnectionChurnRule,
     evidence: ConnectionEvidence<'s>,
     period: Option<Option<ConnectionOutcomeRate>>,
 ) -> Option<ConnectionChurn<'s>> {
-    let (rate, uptime_hours, native_period) = if let Some(native) = period {
+    let (server, engine) = (scan.server(), scan.engine());
+    let (rate, hours, native_period) = if let Some(native) = period {
         let rate = native?;
         (rate.per_second, rate.seconds / 3600.0, Some(rate))
     } else {
-        let hours = evidence.pressure.uptime_hours.filter(|hours| *hours >= 1.0)?;
-        (evidence.signal(signal_id::NEW_CONNECTIONS)?, hours, None)
+        let opened = evidence.pressure.signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS))?;
+        let hours = opened.hours_at_most(scan.base().fields().taken_at.as_str()).filter(|hours| *hours >= 1.0)?;
+        (opened.value, hours, None)
     };
     let profile = engine.spec();
     let policy = profile.server_policy(server).ok()?;
@@ -121,7 +123,7 @@ fn churn_case<'s>(
         rule,
         evidence,
         rate,
-        uptime_hours,
+        hours,
         native_period,
         shared,
         severity,
@@ -174,7 +176,7 @@ fn words(churn: &ConnectionChurn<'_>, wording: &Wording<'_>) -> Words {
     } else {
         (churn.rule.accepted)(&AcceptedConnections {
             product: churn.product_label,
-            ago: &format::duration(churn.uptime_hours * 3_600_000.0),
+            ago: &format::duration(churn.hours * 3_600_000.0),
             rate: &rate,
         })
     }];

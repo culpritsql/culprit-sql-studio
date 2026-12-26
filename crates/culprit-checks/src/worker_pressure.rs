@@ -59,8 +59,10 @@ impl Diagnosis for WorkerPressureDiagnosis {
             Some(queue) => Some(WorkerPressure::Threadpool(*scan.contribution(queue)?)),
             None => connection_case(engine, pressure),
         };
-        let uptime_hours = pressure.and_then(|pressure| pressure.uptime_hours);
-        Ok(case.into_iter().map(|case| decision(WorkerCase { case, uptime_hours, engine })).collect())
+        let peak =
+            pressure.and_then(|pressure| pressure.signal(&MetricKey::from_static(signal_id::MAX_USED_CONNECTIONS)));
+        let since_start = peak.and_then(|peak| peak.hours_at_most(scan.base().fields().taken_at.as_str()));
+        Ok(case.into_iter().map(|case| decision(WorkerCase { case, since_start, engine })).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -106,7 +108,8 @@ pub enum Peak {
 
 pub struct WorkerCase {
     case: WorkerPressure,
-    uptime_hours: Option<f64>,
+    /// The hours since the server started. The busiest moment is from this time.
+    since_start: Option<f64>,
     engine: Engine,
 }
 
@@ -229,7 +232,7 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WorkerPressureWords) 
             None => t!(
                 "check.worker_pressure.title.limit_since",
                 engine = engine,
-                since = uptime_words(input.uptime_hours, engine, false)
+                since = uptime_words(input.since_start, engine, false)
             ),
         };
         let mut summary = vec![t!("check.worker_pressure.summary.connections")];

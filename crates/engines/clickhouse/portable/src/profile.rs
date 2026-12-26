@@ -18,9 +18,9 @@ use culprit_model::profile::{
     no_storage_latency_samples, storage_file_name,
 };
 use culprit_model::{
-    Capability, CleanupEvidence, ConstraintValidation, CounterResetBasis, DateCastIndexUse, EngineAbilities, Fix,
-    IndexState, IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanCoverageWording,
-    PlanPolicy, PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
+    Capability, CleanupEvidence, ConstraintValidation, DateCastIndexUse, EngineAbilities, Fix, IndexState,
+    IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanCoverageWording, PlanPolicy,
+    PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
     SequenceAllocationAdvice, ServerPolicyInput, SessionIdFormat, SettingChange, StatisticsFreshness,
     StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key, key, t,
 };
@@ -498,7 +498,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
-    counter_reset_basis: CounterResetBasis::ServerRestart,
     counter_start_override: |_| None,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("provider.clickhouse.batch"), args: &[] },
