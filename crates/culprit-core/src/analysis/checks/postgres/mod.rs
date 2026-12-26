@@ -32,7 +32,7 @@ pub(crate) fn invalid_index_check<'a>(
     let catalog = scans.catalog();
     let ready = catalog.available();
     let watched_a_week = catalog.usage().covers_week();
-    let covered_or_rebuilt = if ready && watched_a_week { scans.covered_or_rebuilt()? } else { Vec::new() };
+    let covered_or_rebuilt = if ready { scans.covered_or_rebuilt()? } else { Vec::new() };
     let base = catalog.base();
     let origin = super::indexes::diagnosis::catalog_origin(source)?;
     let invalid = InvalidIndexFacts {

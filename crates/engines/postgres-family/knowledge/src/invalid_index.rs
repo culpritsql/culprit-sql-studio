@@ -6,6 +6,9 @@
 //! The index of a partitioned table is invalid, too, until every partition has its part. Then nothing has failed, and a
 //! drop would take the parts that exist with it. If only a foreign table lacks one, nobody can change that, and queries
 //! use the others: no finding. If nobody read what it lacks, that is all that can be said, and still nothing drops it.
+//!
+//! What a build leaves behind is told only after a week, because it shows best in what the writes cost. An index that
+//! some partitions lack is told by the first scan: the server itself says so, and queries miss it there already.
 use culprit_check_kit::index_findings::{
     IndexCase, IndexDecision, IndexMetric, IndexRemoval,
     links::{index_subject_key, invalid_subject_key},
@@ -65,7 +68,7 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
         if profile.inactive_index_state(policy) != IndexState::Invalid {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        if !facts.catalog_available || !facts.watched_a_week {
+        if !facts.catalog_available {
             return Ok(Vec::new());
         }
         Ok(fields
@@ -75,6 +78,7 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
             .filter(|(pos, i)| {
                 let incomplete = i.state == Some(IndexState::Incomplete);
                 i.is_disabled
+                    && (facts.watched_a_week || lacks_parts(i))
                     // Only the server itself takes a finished key out of use. One that isn't complete checks nothing yet.
                     && (incomplete || !i.is_primary_key)
                     && !i.missing_parts.as_ref().is_some_and(MissingIndexParts::has_all_it_can)
@@ -90,9 +94,8 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                 let writes_a_day = writes.zip(facts.rate_days).map(|(writes, days)| writes / days);
                 let maintained = i.maintained != Some(false);
                 let kind = table.and_then(|table| table.kind.as_deref());
-                let is_told = |missing: &MissingIndexParts| missing.count > 0 || missing.attach_again.is_some();
                 let way = match i.state {
-                    Some(IndexState::Incomplete) if i.missing_parts.as_ref().is_some_and(is_told) => Way::Finish,
+                    Some(IndexState::Incomplete) if lacks_parts(i) => Way::Finish,
                     Some(IndexState::Incomplete) => Way::Untold,
                     _ if i.is_unfinished() => Way::Look,
                     _ => Way::Drop(IndexRemoval::drop_in(kind, &i.schema, &i.table, &i.name, profile)),
@@ -139,6 +142,12 @@ fn subject(kind: SubjectKind, name: &str) -> Subject {
 fn set_label(words: &mut Words, label: String) {
     words.impact_label = label;
     words.impact_label_key.clear();
+}
+
+/// The server says which partitions of its table have no part of it.
+fn lacks_parts(index: &IndexStat) -> bool {
+    let is_told = |missing: &MissingIndexParts| missing.count > 0 || missing.attach_again.is_some();
+    index.state == Some(IndexState::Incomplete) && index.missing_parts.as_ref().is_some_and(is_told)
 }
 
 /// What is to be done with an invalid index.

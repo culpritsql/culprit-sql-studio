@@ -359,8 +359,21 @@ fn fix_of(finding: &Finding) -> (&str, String) {
     (&fix.summary, sql.unwrap())
 }
 
-/// An index that is large enough to matter.
+/// The server says so itself, so nobody has to watch it for a week first. Without its answer, it's any invalid index.
+#[test]
+fn an_index_that_some_partitions_lack_is_told_by_the_first_scan() {
+    let one = || MissingIndexParts { count: 1, listed: vec![no_part_on("events_1")], ..MissingIndexParts::default() };
+    let told = |missing, watched_a_week| watched_index(missing, false, watched_a_week).len();
+    assert_eq!((told(Some(one()), false), told(Some(one()), true)), (1, 1));
+    assert_eq!((told(None, false), told(None, true)), (0, 1));
+}
+
 fn incomplete_index(missing: impl Into<Option<MissingIndexParts>>, key: bool) -> Vec<Finding> {
+    watched_index(missing.into(), key, true)
+}
+
+/// An index that is large enough to matter.
+fn watched_index(missing: Option<MissingIndexParts>, key: bool, watched_a_week: bool) -> Vec<Finding> {
     let fixture = healthy()
         .table("events", |_| {})
         .index("events", "by_day", &["day"], |index| {
@@ -368,13 +381,13 @@ fn incomplete_index(missing: impl Into<Option<MissingIndexParts>>, key: bool) ->
             index.size_bytes = Some(2_048.0 * MB);
             (index.is_unique, index.is_primary_key) = (key, key);
             index.definition = Some("CREATE INDEX by_day ON ONLY app.events USING btree (day)".into());
-            index.missing_parts = missing.into();
+            index.missing_parts = missing;
         })
         .admit()
         .with_policies(AnalysisPolicies::new([&crate::analysis_policy::ANALYSIS_POLICY]).unwrap());
     let facts = || InvalidIndexFacts {
         catalog_available: true,
-        watched_a_week: true,
+        watched_a_week,
         rate_days: Some(10.0),
         covered_or_rebuilt: Vec::new(),
     };
