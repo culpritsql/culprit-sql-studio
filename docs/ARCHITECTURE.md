@@ -880,6 +880,11 @@ names the gap as `DamagedRows`: how many rows, and from when until when. Each ki
 app and the tools for agents word it with one sentence. A read that asks for one saved thing by its ID still fails if
 that thing is damaged.
 
+A read of one capture names each damaged row with its batch and its place, and it shows the other rows. If it may open the
+recovery store, it takes the original from there. The row that says that a capture has arrived only repeats the manifest,
+so if that one is damaged, the read names the whole capture as damaged, takes those facts from the manifest and still
+shows every row that has its proof. A damaged manifest ends the read, because nothing else says what was written.
+
 `culprit_workspace::evidence::EvidenceRuntime::evidence` composes a query-only `EvidenceService` from independent warehouse and recovery
 credentials. Its configuration has no source connection, fleet inventory, staging target or writer policy. Reading
 a committed range neither acquires collector ownership nor changes remote history. Cancellation and the read

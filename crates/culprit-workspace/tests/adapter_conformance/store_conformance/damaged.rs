@@ -1,8 +1,8 @@
 //! What a read makes of an archive that no longer holds what was written there. A test changes something and serves it.
 //! These assertions know what was written, so they find out by themselves what is missing, and say what may become of it.
 use super::*;
-use culprit_core::evidence::{EvidenceCapture, EvidenceCaptureMetadata};
-use culprit_evidence::delivery::evidence::RowReceipt;
+use culprit_core::evidence::{EvidenceCapture, EvidenceCaptureMetadata, NativeRange};
+use culprit_evidence::delivery::{evidence::RowReceipt, recovery::RecoveryRead};
 use culprit_protocol::{EvidenceGap, EvidenceGapReason};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,7 +36,7 @@ async fn read(
     budget: EvidenceReadBudget,
 ) -> culprit_model::Result<EvidenceCapture> {
     let written = archive.written();
-    let recovery = budget.recovery_payloads.map(|_| written.recovery as _);
+    let recovery = budget.recovery_payloads.map(|_| written.recovery as &dyn RecoveryRead<NativeRange>);
     archive.reader().read_capture(written.range, families, budget, recovery).await
 }
 
@@ -273,7 +273,7 @@ pub async fn assert_one_good_copy_is_enough(archive: &impl Archive, families: &[
     let written = archive.written();
     let batches = batches(&written, families, written.rows);
     assert!(batches.iter().all(|batch| !batch.written.contains(&copy)), "the copy is a good one too");
-    let is_of = |batch: &&Batch| copy[column(batch.schema, "BatchId")].as_str() == Some(batch.id);
+    let is_of = |batch: &&Batch| copy.get(column(batch.schema, "BatchId")).and_then(Value::as_str) == Some(batch.id);
     let batch = batches.iter().find(is_of).unwrap();
     let place = batch.claimed(copy).unwrap();
     let mut answers = Vec::new();
