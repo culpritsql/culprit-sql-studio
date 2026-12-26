@@ -206,8 +206,12 @@ impl<'a> IncidentExplanations<'a> {
         Ok((case, earlier))
     }
 
-    /// The interval of a query history that showed the incident last. A search by time also finds it by that.
+    /// The interval of a query history that showed the incident last. A search by time also finds it by that. The capture of
+    /// somebody else says nothing about when this incident was seen.
     pub(super) fn recorded_interval(&self, episode: &DiagnosticEpisode) -> Result<Option<TelemetryInterval>> {
+        if !self.is_its_own(episode, &episode.latest) {
+            return Ok(None);
+        }
         let Some(capture) = self.originals.capture(&episode.latest.capture_ref())? else { return Ok(None) };
         let original = capture.projection();
         if original.source().query_history().is_none() {

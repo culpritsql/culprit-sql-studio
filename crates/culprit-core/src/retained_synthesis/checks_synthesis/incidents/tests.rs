@@ -270,6 +270,20 @@ async fn an_answer_that_was_not_kept_is_missed_in_the_next_ones() {
     assert!(next.explanation.limitations.contains(&limit));
 }
 
+/// The capture that an incident names last can belong to something else. That leaves out only what it would say.
+#[tokio::test]
+async fn an_incident_stays_without_the_hour_of_a_capture_that_is_not_its_own() {
+    let first = hour(1, text()).await;
+    let first = first.verified_original().unwrap();
+    let local = [&first];
+    let explanations = IncidentExplanations::new(&local);
+    let mut episode = versions(&local).remove(0);
+    assert_eq!(explanations.recorded_interval(&episode).unwrap().map(|hour| hour.native_id), Some("8".into()));
+    episode.latest.manifest_sha256 = "0".repeat(64).into();
+    assert!(explanations.originals.capture(&episode.latest.capture_ref()).is_err());
+    assert_eq!(explanations.recorded_interval(&episode).unwrap(), None);
+}
+
 /// Query Store can give the same query ID to another query. The key of the runtime row looks the same then.
 #[tokio::test]
 async fn the_same_query_id_with_another_compilation_never_supplies_the_statement() {
