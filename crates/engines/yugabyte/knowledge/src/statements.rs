@@ -251,17 +251,23 @@ pub(crate) fn known_columns() -> BTreeSet<String> {
 
 pub struct StatementLayout {
     pub columns: BTreeSet<String>,
+    /// How to ask since when the node counts. An older one doesn't say it.
+    pub epoch: Option<[String; 2]>,
     pub function: QuotedRelation,
     pub total: &'static str,
 }
 
 impl StatementLayout {
-    pub fn from_columns(function: QuotedRelation, columns: BTreeSet<String>) -> Result<Self> {
+    pub fn from_columns(
+        function: QuotedRelation,
+        columns: BTreeSet<String>,
+        epoch: Option<[String; 2]>,
+    ) -> Result<Self> {
         let total = if columns.contains("total_exec_time") { "total_exec_time" } else { "total_time" };
         if !["userid", "dbid", "queryid", "query", "calls", "rows", total].iter().all(|name| columns.contains(*name)) {
             return Err(invalid());
         }
-        Ok(Self { columns, function, total })
+        Ok(Self { columns, epoch, function, total })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -294,6 +300,7 @@ impl StatementLayout {
                 point_metrics(self, instruments).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)),
             );
             fields.push(projection(&self.columns, Projection::Point));
+            fields.extend(self.epoch.iter().flatten().cloned());
             (self.function.clone(), None, limit)
         };
         // This capture retains cumulative native counters from one node.

@@ -64,6 +64,7 @@ pub struct YugabyteProvider {
     connector: Connector,
     execution: SqlExecutor,
     environment: Environment,
+    last_statements: paged::LastStatements,
 }
 
 impl YugabyteProvider {
@@ -85,6 +86,7 @@ impl YugabyteProvider {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,
             environment: spec.environment,
+            last_statements: Default::default(),
         })
     }
 
@@ -248,7 +250,7 @@ pub use telemetry::activity::ActivityReader;
 pub use telemetry::operational::OperationalReader;
 impl YugabyteProvider {
     pub fn read_page_stream(&self, read: PageRead, budget: &culprit_protocol::CollectionBudget) -> PageReader {
-        PageReader::new(self.connector.clone(), read, budget)
+        PageReader::new(self.connector.clone(), read, budget, self.last_statements.clone())
     }
     pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget) -> ActivityReader {
         ActivityReader::new(self.connector.clone(), budget)

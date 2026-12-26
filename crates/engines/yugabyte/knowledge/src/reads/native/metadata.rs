@@ -24,9 +24,16 @@ impl Metadata {
             && self.probe.compatibility == other.probe.compatibility
     }
     pub fn same_source(&self, other: &Self) -> bool {
+        self.same_statement_counters(other)
+            && self.backend == other.backend
+            && self.probe.ash_request_ids == other.probe.ash_request_ids
+            && self.probe.global == other.probe.global
+    }
+    /// Whether the counters of the later read continue those of the earlier one. Each node counts for itself, also behind an
+    /// address that leads to another node each time.
+    pub fn same_statement_counters(&self, other: &Self) -> bool {
         self.database == other.database
             && self.node == other.node
-            && self.backend == other.backend
             && self.probe.oid == other.probe.oid
             && self.probe.started == other.probe.started
             && self.probe.version == other.probe.version
@@ -36,8 +43,6 @@ impl Metadata {
             && self.probe.statement_info == other.probe.statement_info
             && self.probe.metrics == other.probe.metrics
             && self.probe.rpc_metrics == other.probe.rpc_metrics
-            && self.probe.ash_request_ids == other.probe.ash_request_ids
-            && self.probe.global == other.probe.global
     }
 }
 pub async fn read(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata> {

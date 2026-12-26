@@ -386,6 +386,7 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
                 )
                 .unwrap(),
                 total: "total_exec_time",
+                epoch: None,
             });
             let meta = crate::reads::native::metadata::Metadata {
                 node: NODE.into(),

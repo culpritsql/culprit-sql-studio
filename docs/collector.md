@@ -837,6 +837,9 @@ when it has counted one, which is so before version 1.11 of the extension. Then 
 least this much. After a reset of all counters or a restart of the server there is no earlier read to compare with, so
 the next read lists all statements again. It also does if a full list didn't get to its end. The collector remembers
 only IDs and numbers between two reads, never texts, in at most 8 MB for each database.
+YugabyteDB does the same from the releases on that are based on PostgreSQL 15. Each node counts only what ran on itself,
+so a read is compared only with an earlier one of the same node. If the address of the connection leads to another node,
+that read lists all statements again. So does every read of an older node, which doesn't say since when it counts.
 
 Yugabyte points retain the observed node and native user/top-level statement context. Readback requires the same
 qualified member, process generation and observation bounds. Scan summaries attach temporary work only when one

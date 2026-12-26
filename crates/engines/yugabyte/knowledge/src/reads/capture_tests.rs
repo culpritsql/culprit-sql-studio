@@ -5,21 +5,27 @@ use super::{
     fixture_owner,
     history::StoredPlan,
     operational::OperationalCapture,
-    paged::PageCapture,
+    paged::{EarlierStatements, PageCapture},
     probe,
     progress::Request,
     trust,
     waits::WaitWindow,
 };
-use crate::paged_capture::{PageRead, SchemaRead};
-use culprit_model::{Result, waits::WaitClass};
+use crate::{
+    paged_capture::{PageRead, PageRow, SchemaRead},
+    statements::known_columns,
+};
+use culprit_model::{Result, time::canonical_time, waits::WaitClass};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SnapshotScope,
     text_query::{ArrayParameter, Row},
 };
 use std::{
     cell::Cell,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -67,17 +73,14 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     assert!(reader.replies.is_empty());
 }
 
-#[tokio::test]
-async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_ones_and_the_sums_of_all() {
-    use crate::{paged_capture::PageRow, statements::known_columns};
-    use culprit_model::{MeasurementScope, runtime_measurement::MeasurementValue};
-    let statement = row(&[
-        ("queryid", Some("7")),
+fn statement(id: &str, at: &str, calls: &str, more: &[(&str, Option<&str>)]) -> Row {
+    let mut fields = vec![
+        ("queryid", Some(id)),
         ("dbid", Some("42")),
         ("userid", Some("10")),
         ("toplevel", Some("true")),
-        ("observed_at", Some(super::fixture::NOW)),
-        ("calls", Some("41")),
+        ("observed_at", Some(at)),
+        ("calls", Some(calls)),
         ("rows", Some("3")),
         ("total_exec_time", Some("0.5")),
         ("docdb_rows_scanned", Some("9")),
@@ -90,7 +93,137 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
         ("temp_blk_read_time", Some("0")),
         ("temp_blk_write_time", Some("0")),
         ("temp_block_bytes", Some("8192")),
-    ]);
+    ];
+    fields.extend(more);
+    row(&fields)
+}
+
+/// What a node says to a read of its two statements. Only the second one runs.
+#[derive(Clone, Copy)]
+struct Told<'a> {
+    node: &'a str,
+    started: &'a str,
+    /// The process that answers the first question, and the one that answers the last.
+    backends: [&'a str; 2],
+    /// When it last set its counters to zero. An older node doesn't say it.
+    reset: Option<&'a str>,
+    without: &'a str,
+    at: &'a str,
+    calls: &'a str,
+    notices: u64,
+    /// The read has room for one statement, and the second one came after the node was asked how many it has.
+    full: bool,
+}
+
+const TOLD: Told<'static> = Told {
+    node: NODE,
+    started: STARTED,
+    backends: ["777"; 2],
+    reset: Some("2020-01-01T05:10:00Z"),
+    without: "",
+    at: "2020-01-01T06:00:00Z",
+    calls: "7",
+    notices: 0,
+    full: false,
+};
+
+/// How many statements the read lists, the earlier read that it names, and what it leaves for the next one.
+async fn counted(
+    told: Told<'_>,
+    earlier: Option<&Arc<EarlierStatements>>,
+) -> (usize, Option<String>, Option<Arc<EarlierStatements>>) {
+    let context = |backend| {
+        let info = Some(if told.reset.is_some() { "t" } else { "f" });
+        let started = Some(told.started);
+        let mut replies = context(told.node, told.started);
+        replies[0] = Ok(vec![super::fixture::probe(&[
+            ("started", started),
+            ("statement_schema", Some("public")),
+            ("statement_info", info),
+        ])]);
+        replies[2] = Ok(vec![row(&[("backend", Some(backend))])]);
+        replies
+    };
+    let mut replies = context(told.backends[0]);
+    replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+    let columns = known_columns();
+    let columns = columns.iter().filter(|name| *name != told.without);
+    replies.push(Ok(columns.map(|name| row(&[("attname", Some(name))])).collect()));
+    replies.push(Ok(vec![survey(if told.full { "1" } else { "2" })]));
+    replies.extend(context(told.backends[1]));
+    let mut reader = scripted(replies);
+    let budget = match told.full {
+        true => CollectionBudget { page_rows: 1, max_snapshot_rows: 2, ..Default::default() },
+        false => CollectionBudget::default(),
+    };
+    let mut capture =
+        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget).after(earlier.cloned());
+    capture.describe(&mut reader).await.unwrap();
+    assert_eq!(capture.request().unwrap().sql.contains("pg_stat_statements_info"), told.reset.is_some());
+    let epoch = [("all_reset", told.reset), ("removals", Some("3"))];
+    let epoch = if told.reset.is_some() { &epoch[..] } else { &[] };
+    let rows = [statement("7", told.at, "41", epoch), statement("8", told.at, told.calls, epoch)];
+    let (mut listed, mut since) = (0, None);
+    for record in capture.decode(&rows, true).unwrap() {
+        match record {
+            PageRow::StatementCounters(block) => listed += block.samples.len(),
+            PageRow::StatementPopulation(all) => {
+                since = all.since.map(|since| canonical_time(since.observed_at.as_str()).unwrap())
+            }
+            _ => panic!("only counters"),
+        }
+    }
+    assert!(capture.remembered().is_none(), "the read hasn't checked its node again");
+    reader.notices = told.notices;
+    capture.recheck(&mut reader).await.unwrap();
+    assert!(reader.replies.is_empty());
+    (listed, since, capture.remembered())
+}
+
+#[tokio::test]
+async fn a_read_of_a_node_lists_what_has_run_since_the_last_complete_one_of_the_same_node() {
+    let (listed, since, first) = counted(TOLD, None).await;
+    assert_eq!((listed, since), (2, None));
+    let first = first.unwrap();
+    let later = Told { at: "2020-01-01T06:05:00Z", calls: "9", ..TOLD };
+    let next = async |told| {
+        let (listed, since, left) = counted(told, Some(&first)).await;
+        (listed, since.is_some(), left.is_some())
+    };
+    let (listed, since, _) = counted(later, Some(&first)).await;
+    assert_eq!((listed, since), (1, Some(canonical_time(TOLD.at).unwrap())));
+    let pooled = Told { backends: ["778"; 2], ..later };
+    assert_eq!(next(pooled).await, (1, true, true), "another session of the same node");
+
+    for (other, why) in [
+        (Told { node: OTHER_NODE, ..later }, "the address led to another node, which counts for itself"),
+        (Told { started: "2020-01-01T06:03:00Z", ..later }, "the node has restarted"),
+        (Told { reset: Some("2020-01-01T06:03:00Z"), ..later }, "somebody set the counters to zero"),
+        (Told { without: "docdb_rows_scanned", ..later }, "the extension counts something else now"),
+        (Told { reset: None, ..later }, "nobody knows whether they were set to zero"),
+    ] {
+        assert_eq!(next(other).await, (2, false, true), "{why}");
+    }
+
+    let moved = Told { backends: ["777", "778"], ..later };
+    assert_eq!(next(moved).await, (1, true, false), "another session at the end isn't one read");
+    assert_eq!(next(Told { notices: 1, ..later }).await, (1, true, false), "the node warned that something is missing");
+    assert_eq!(next(Told { full: true, ..later }).await, (1, true, false), "a statement was left out");
+}
+
+#[tokio::test]
+async fn a_node_that_doesnt_say_since_when_it_counts_is_never_compared() {
+    let old = Told { reset: None, ..TOLD };
+    let (_, _, first) = counted(old, None).await;
+    let later = Told { at: "2020-01-01T06:05:00Z", calls: "9", ..old };
+    let (listed, since, _) = counted(later, first.as_ref()).await;
+    assert_eq!((listed, since), (2, None));
+}
+
+#[tokio::test]
+async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_ones_and_the_sums_of_all() {
+    use culprit_model::{MeasurementScope, runtime_measurement::MeasurementValue};
+    let statement = statement("7", super::fixture::NOW, "41", &[]);
     for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
         let budget = CollectionBudget::default();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget);

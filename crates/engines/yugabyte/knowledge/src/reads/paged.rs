@@ -7,7 +7,7 @@ use super::native::{
 use super::recipes::{Registration, Route};
 use crate::{
     family::{
-        statement_history::StatementRead,
+        statement_history::{StatementMemory, StatementRead},
         statement_selection::{MAX_LISTED, listed_within},
     },
     paged_capture::{PageHeader, PageRead as Recipe, PageRow},
@@ -20,7 +20,14 @@ use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
     text_query::{ArrayParameter, NoticeRead, Row, left_out_rows},
 };
-use std::convert::Infallible;
+use std::{collections::BTreeSet, convert::Infallible, sync::Arc};
+
+/// What the last complete read of the statement counters leaves for the next one.
+pub struct EarlierStatements {
+    metadata: Metadata,
+    columns: BTreeSet<String>,
+    statements: Arc<StatementMemory>,
+}
 
 /// Every node keeps its own statements, and only the most expensive ones of a full node fit into a capture.
 pub(super) const STATEMENTS_LIMIT: CollectionBudget =
@@ -132,12 +139,32 @@ pub struct PageCapture {
     budget: CollectionBudget,
     baseline: Option<Baseline>,
     rows_read: usize,
+    /// Only a read of the statement counters looks at it.
+    earlier: Option<Arc<EarlierStatements>>,
     /// Only for the statement counters.
     statements: Option<StatementRead>,
+    /// The read got to its end without leaving out a row, and it was one node with one start all the time.
+    complete: bool,
 }
 impl PageCapture {
     pub fn new(host: String, port: u16, owner: Engine, recipe: Recipe, budget: CollectionBudget) -> Self {
-        Self { host, port, owner, recipe, budget, baseline: None, rows_read: 0, statements: None }
+        Self {
+            host,
+            port,
+            owner,
+            recipe,
+            budget,
+            baseline: None,
+            rows_read: 0,
+            earlier: None,
+            statements: None,
+            complete: false,
+        }
+    }
+
+    /// Compares the read with an earlier one, if the same node still counts the same way.
+    pub fn after(self, earlier: Option<Arc<EarlierStatements>>) -> Self {
+        Self { earlier, ..self }
     }
 
     async fn visible(&self, reader: &mut impl NoticeRead) -> Result<bool> {
@@ -184,10 +211,13 @@ impl PageCapture {
         };
 
         let (listed, surveyed) = selection.map(|chosen| (chosen.condition, chosen.all)).unzip();
-        self.statements = layout
-            .as_ref()
-            .filter(|_| self.recipe == Recipe::Statements)
-            .map(|layout| StatementRead::new(layout.0.selected_work(), MeasurementScope::Node, None, surveyed));
+        self.statements = layout.as_ref().filter(|_| self.recipe == Recipe::Statements).map(|layout| {
+            let earlier = self.earlier.as_ref().filter(|earlier| {
+                earlier.metadata.same_statement_counters(&meta) && earlier.columns == layout.0.columns
+            });
+            let earlier = earlier.map(|earlier| Arc::clone(&earlier.statements));
+            StatementRead::new(layout.0.selected_work(), MeasurementScope::Node, earlier, surveyed)
+        });
         self.baseline = Some(Baseline { metadata: meta, layout, listed, notices });
         Ok(description)
     }
@@ -217,8 +247,9 @@ impl PageCapture {
             let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
             let samples =
                 rows.iter().map(|row| counters::counters(row, layout, &before.metadata)).collect::<Result<_>>()?;
-            // The collector doesn't compare two reads of a node yet, so each one lists all statements.
-            let records = read.records(CounterEpoch::UNKNOWN, samples, last)?;
+            // An older node says nothing about them, so its reads are never compared.
+            let epoch = rows.first().map(crate::family::statements::counter_epoch).transpose()?;
+            let records = read.records(epoch.unwrap_or(CounterEpoch::UNKNOWN), samples, last)?;
             let rows = records.into_iter().map(|record| match record {
                 StatementRecord::Listed(block) => PageRow::StatementCounters(Box::new(block)),
                 StatementRecord::All(all) => PageRow::StatementPopulation(all),
@@ -232,18 +263,31 @@ impl PageCapture {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         let after = metadata::read(reader, &self.host, self.port).await?;
         let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
+        let unchanged = before.metadata.same_source(&after) && self.visible(reader).await?;
+        let complete = reader.notices() == before.notices;
+        self.complete = unchanged && complete && !cut;
         Ok(SnapshotRecheck {
-            unchanged: before.metadata.same_source(&after) && self.visible(reader).await?,
+            unchanged,
             observed_until: after.probe.now,
             settings_context: None,
             execution: None,
             scopes: vec![SnapshotScope::Available {
                 source: self.recipe.source().into(),
-                complete: reader.notices() == before.notices,
+                complete,
                 failure: None,
                 unread_counts: Vec::new(),
                 part: cut.then_some(SourcePart::FirstRows),
             }],
         })
+    }
+
+    /// What the next read of the statement counters compares itself with. None if this one isn't complete.
+    pub fn remembered(&mut self) -> Option<Arc<EarlierStatements>> {
+        if !self.complete {
+            return None;
+        }
+        let statements = Arc::new(self.statements.take()?.remembered()?);
+        let Baseline { metadata, layout, .. } = self.baseline.take()?;
+        Some(Arc::new(EarlierStatements { metadata, columns: layout?.0.columns, statements }))
     }
 }

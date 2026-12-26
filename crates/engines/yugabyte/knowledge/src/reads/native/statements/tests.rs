@@ -52,6 +52,7 @@ fn layout(optional: &[&str]) -> Layout {
         )
         .unwrap(),
         total: "total_exec_time",
+        epoch: None,
     })
 }
 
@@ -210,6 +211,38 @@ fn same_query_on_different_nodes_users_or_top_level_contexts_keeps_distinct_nati
         let other = counters(&native, &layout, &meta).unwrap();
         assert_eq!(original.identity.query_id, other.identity.query_id);
         assert_ne!(original.key().unwrap(), other.key().unwrap(), "{change}");
+    }
+}
+
+#[test]
+fn a_later_read_continues_the_counters_of_the_same_node_and_a_recheck_also_needs_the_same_session() {
+    type Change = fn(&mut Metadata);
+    let after = |change: Change| {
+        let (before, mut later) = (metadata(), metadata());
+        change(&mut later);
+        (before.same_statement_counters(&later), before.same_source(&later))
+    };
+    assert_eq!(after(|_| {}), (true, true));
+    let of_the_session: [Change; 3] =
+        [|later| later.backend = 43, |later| later.probe.ash_request_ids = false, |later| later.probe.global = true];
+    let of_the_counters: [Change; 11] = [
+        |later| later.database.database = "other".into(),
+        |later| later.node = "11111111111111111111111111111111".into(),
+        |later| later.probe.oid = 16385,
+        |later| later.probe.started = Some("2026-11-16T09:00:00Z".into()),
+        |later| later.probe.version = "2025.2.1.0".into(),
+        |later| later.probe.compatibility = 150003,
+        |later| later.probe.statement_role = Some(10),
+        |later| later.probe.statement_schema = Some("stats".into()),
+        |later| later.probe.statement_info = false,
+        |later| later.probe.metrics = true,
+        |later| later.probe.rpc_metrics = true,
+    ];
+    for (at, change) in of_the_session.into_iter().enumerate() {
+        assert_eq!(after(change), (true, false), "{at}");
+    }
+    for (at, change) in of_the_counters.into_iter().enumerate() {
+        assert_eq!(after(change), (false, false), "{at}");
     }
 }
 

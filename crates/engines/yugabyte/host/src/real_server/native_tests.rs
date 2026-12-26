@@ -154,6 +154,37 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
     }
 }
 
+/// Both reads need the provider, because it remembers the last one.
+#[tokio::test]
+#[ignore = "requires the owned YugabyteDB fixture"]
+async fn a_second_read_of_a_node_says_what_ran_since_the_first_one() {
+    let provider = binding(&spec()).unwrap();
+    let read = async || {
+        let selection = CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters);
+        let (capture, rows, _) = capture_source(&provider, selection).await;
+        assert!(capture.observation.covers_request(), "{:?}", capture.observation);
+        let (mut listed, mut all) = (0, None);
+        for row in rows {
+            let TelemetryRecord::Operational(row) = row else { panic!("{row:?}") };
+            match row.body {
+                culprit_core::ObservationBody::StatementCounterBlock(block) => listed += block.samples.len(),
+                culprit_core::ObservationBody::StatementPopulation(population) => all = Some(*population),
+                other => panic!("{other:?}"),
+            }
+        }
+        (listed, all.unwrap())
+    };
+    let (listed, first) = read().await;
+    assert_eq!((listed, &first.since), (first.statements as usize, &None));
+    assert!(matches!(first.reset, culprit_model::time::ResetMarker::At(_)), "{:?}", first.reset);
+    assert!(first.removals.is_some());
+    let (listed, second) = read().await;
+    let since = second.since.as_ref().expect("the same node, with no restart in between");
+    assert_eq!((&since.observed_at, &since.totals), (&first.observed_at, &first.totals));
+    let others = since.unchanged + since.unlisted.statements + since.nested.statements;
+    assert_eq!(listed as u32 + others, second.statements, "each statement is listed, a part of a sum or did nothing");
+}
+
 async fn capture_source(
     provider: &YugabyteBinding,
     selection: CollectionSelection,

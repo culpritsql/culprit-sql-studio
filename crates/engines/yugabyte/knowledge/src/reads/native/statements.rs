@@ -32,6 +32,10 @@ pub async fn columns(
         .collect()
 }
 
+fn epoch(profile: &culprit_model::Profile, probe: &Probe, schema: &str) -> Result<Option<[String; 2]>> {
+    probe.statement_info.then(|| family::epoch_columns(profile, schema)).transpose()
+}
+
 pub struct Layout(pub(crate) StatementLayout);
 
 impl Layout {
@@ -55,7 +59,7 @@ impl Layout {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let columns = columns(reader, &function).await?;
-        Ok(Self(StatementLayout::from_columns(function, columns)?))
+        Ok(Self(StatementLayout::from_columns(function, columns, epoch(profile, &meta.probe, schema)?)?))
     }
 
     /// The layout of a server that has every column a capture can use.
@@ -63,7 +67,8 @@ impl Layout {
         let schema = probe.statement_schema.as_deref().ok_or_else(invalid)?;
         let profile = &culprit_yugabyte_portable::PROFILE;
         let function = crate::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements")?;
-        Ok(Self(StatementLayout::from_columns(function, crate::statements::known_columns())?))
+        let columns = crate::statements::known_columns();
+        Ok(Self(StatementLayout::from_columns(function, columns, epoch(profile, probe, schema)?)?))
     }
 
     /// Asks for the statements that get a place in the read. None if every one of them does.
