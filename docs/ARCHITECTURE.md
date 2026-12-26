@@ -874,7 +874,9 @@ Read metrics retain native recovery objects and bytes in both raw captures and d
 Object definitions use that same reader, payload inventory and native-version verification as operational facts.
 The `collected_resources::cached_plans` consumer reuses point-capture validation and existing source-owned parsers;
 it has no source factory or authentication dependency. Native format availability and authenticated-source parser
-selection live in the plan dispatcher, including plain PostgreSQL-shaped Yugabyte plans. SQL Server scans and
+selection live in the plan dispatcher, including plain PostgreSQL-shaped Yugabyte plans. An engine whose server keeps
+statements together with their plans answers [`OwnCachedStatements`](../crates/culprit-protocol/src/own_cached_statements.rs):
+which statement it is, its text, its plan and the plan's format. SQL Server scans and
 archive analysis share strict native statement selection and original module binding. Derived plans retain insights
 without duplicate SQL/XML or executable changes that require current schema, indexes and settings.
 

@@ -1,11 +1,20 @@
 use culprit_model::plan::PortablePlan;
 use culprit_model::plan::{
     CodecRegistration, ContributionInput, NativeOperand, NativePlanFacts, NativeRuntimeInputRelation, ParsedPlan,
-    PlanCodec, PlanContributions, PlanInsight, PlanView, Probe, RuntimeInputs, SameInputFinding,
+    PlanCodec, PlanContributions, PlanInsight, PlanView, PlanWire, Probe, RuntimeInputs, SameInputFinding,
 };
 use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult, PlanPolicy, Result};
 
-use super::AnyNativePlan;
+use super::{AnyNativePlan, BuiltinPlan};
+
+/// A plan that its own engine finished, as one of the plans of all engines.
+pub fn lift_plan<Own: NativePlanFacts>(plan: PlanWire<Own>) -> Result<BuiltinPlan>
+where
+    AnyNativePlan: From<Own>,
+{
+    let (portable, native) = plan.into_parts();
+    BuiltinPlan::from_parts(portable, native.map(AnyNativePlan::from))
+}
 
 pub(super) trait Lift: 'static {
     type Facts: NativePlanFacts;

@@ -29,11 +29,7 @@ pub fn bind_plan(
     if plan.engine_id() != &culprit_mssql_portable::ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
-    let (portable, native) = plan.into_parts();
-    culprit_portable_roster::BuiltinPlan::from_parts(
-        portable,
-        native.map(|facts| culprit_portable_roster::AnyNativePlan::Mssql(Box::new(facts))),
-    )
+    culprit_portable_roster::lift_plan(plan)
 }
 
 use super::EngineFact;

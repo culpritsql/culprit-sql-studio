@@ -329,6 +329,16 @@ class EngineRosterTests(unittest.TestCase):
             row["knowledge"]["histories"] = False
         self.assertNotIn("engine_histories", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
+    def test_every_engine_with_cached_statements_names_them(self):
+        text = roster.render_knowledge_union(self.manifest)
+        named = text.split("macro_rules! engine_cached_statements")[1].split("macro_rules!")[0]
+        asked = text.split("(cached_statements, ")[1].split("};")[0]
+        for owner in self.manifest.owners:
+            path, has = f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.cached_statement}", owner.knowledge.cached_statement is not None
+            self.assertEqual(f"{owner.variant}({path})," in named, has, owner.tag)
+            self.assertEqual(f"impl From<{path}> for $union" in named, has, owner.tag)
+            self.assertEqual(f"::{owner.variant}($fact) => $answer" in asked, has, owner.tag)
+
     def test_every_engine_with_a_gauge_answers_for_it(self):
         text = roster.render_knowledge_union(self.manifest)
         gauges = text.split("macro_rules! engine_gauges")[1].split("macro_rules!")[0]
@@ -550,6 +560,7 @@ class EngineRosterTests(unittest.TestCase):
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),
             ({"interval": "history()"}, "must be the path of a Rust type"),
+            ({"cached_statement": "cached<Row>"}, "must be the path of a Rust type"),
             ({"recipe": 7}, "must be the path of a Rust type"),
             ({"focus": "Question<Row>"}, "focus must be the path of a Rust type"),
             ({"diagnosis": "found()"}, "diagnosis must be the path of a Rust type"),

@@ -10,8 +10,15 @@ use crate::{
         runtime::CachedStatementContext,
     },
 };
-use culprit_model::{Result, error_detail::DeliveryProblem, plan::DefinitionPayload};
-use culprit_protocol::reports::cached_plans::CachedPlanPayload;
+use culprit_model::{Result, error::ErrorDetail, error_detail::DeliveryProblem, plan::DefinitionPayload};
+use culprit_mssql_portable::{
+    plan::{CODEC_SHOWPLAN_XML, MssqlPlan, MssqlPlanFacts},
+    reports::statements::CachedStatementIdentity,
+};
+use culprit_protocol::{
+    own_cached_statements::{CachedStatement, OwnCachedStatements},
+    reports::cached_plans::CachedPlanPayload,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Definition<'a> {
@@ -21,8 +28,13 @@ pub(super) enum Definition<'a> {
 
 pub struct StoredStatement<'a>(Definition<'a>);
 
-impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
-    pub fn stored_statement(&self, source: &impl OriginalDefinitions) -> Result<Option<StoredStatement<'_>>> {
+impl<Request, Source: OriginalDefinitions, Row> OwnCachedStatements<Source> for MssqlFact<Request, Source, Row> {
+    type Statement<'a>
+        = StoredStatement<'a>
+    where
+        Self: 'a;
+
+    fn cached_statement(&self, source: &Source) -> Result<Option<StoredStatement<'_>>> {
         let definition = match self {
             Self::MssqlCachedDefinition(row) => Definition::Cached(row),
             Self::MssqlRetainedPlan(row) => Definition::Retained(row),
@@ -53,6 +65,37 @@ impl<'a> Definition<'a> {
     }
 }
 
+impl CachedStatement for StoredStatement<'_> {
+    type Identity = CachedStatementIdentity;
+    type PlanFacts = MssqlPlanFacts;
+
+    const CODEC: &'static str = CODEC_SHOWPLAN_XML.tag;
+
+    fn identity(&self) -> CachedStatementIdentity {
+        self.statement().0.identity.clone()
+    }
+
+    fn text(&self) -> &DefinitionPayload {
+        &self.statement().1.payload
+    }
+
+    fn plan(&self) -> (CachedPlanPayload, &DefinitionPayload) {
+        match self.0 {
+            Definition::Cached(row) => (CachedPlanPayload::EstimatedPlan, &row.estimated_plan.payload),
+            Definition::Retained(row) => (CachedPlanPayload::RetainedPlan, &row.batch_plan.payload),
+        }
+    }
+
+    /// Contradictory original proofs invalidate the read, even if the XML was parsed.
+    fn parsed_plan(&self) -> Result<Option<MssqlPlan>> {
+        match self.parse() {
+            Ok(plan) => Ok(Some(plan)),
+            Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
 impl<'a> StoredStatement<'a> {
     pub(super) fn definition(&self) -> Definition<'a> {
         self.0
@@ -72,11 +115,35 @@ impl<'a> StoredStatement<'a> {
             Definition::Retained(row) => (&row.context, &row.statement),
         }
     }
+}
 
-    pub fn plan(&self) -> (CachedPlanPayload, &'a DefinitionPayload) {
-        match self.0 {
-            Definition::Cached(row) => (CachedPlanPayload::EstimatedPlan, &row.estimated_plan.payload),
-            Definition::Retained(row) => (CachedPlanPayload::RetainedPlan, &row.batch_plan.payload),
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        plan_cache::definitions::MssqlRelationalInputProof,
+        plan_capture::tests::cached_definitions::{HASH, cached, document, statement},
+    };
+
+    #[test]
+    fn a_plan_that_nobody_can_read_is_missing_and_a_read_that_contradicts_itself_is_refused() {
+        let readable = cached(&document(&statement(HASH, 1, false)));
+        let kept = StoredStatement(Definition::Cached(&readable));
+        assert!(kept.parsed_plan().unwrap().is_some());
+        assert_eq!(kept.identity(), readable.context.identity);
+        assert_eq!(kept.text(), &readable.statement.payload);
+        assert_eq!(kept.plan(), (CachedPlanPayload::EstimatedPlan, &readable.estimated_plan.payload));
+
+        let another = cached(&document(&statement("0xFEDCBA9876543210", 1, false)));
+        assert!(StoredStatement(Definition::Cached(&another)).parsed_plan().unwrap().is_none());
+
+        let proof = MssqlRelationalInputProof {
+            source_scope: String::new(),
+            input_sha256: Default::default(),
+            bindings: vec![],
+        };
+        let contradicted = MssqlCachedDefinition { relational_input_proof: Some(proof), ..readable.clone() };
+        let refused = StoredStatement(Definition::Cached(&contradicted)).parsed_plan().unwrap_err();
+        assert_eq!(refused.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

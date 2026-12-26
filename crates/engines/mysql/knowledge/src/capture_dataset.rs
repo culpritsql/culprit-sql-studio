@@ -72,6 +72,10 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         false
     }
 
+    fn holds_cached_statements(_: MysqlCaptureDataset) -> bool {
+        false
+    }
+
     /// Reads of a group or a cluster record which member answered, and the answer about the log records its question. One
     /// that recorded nothing has no place.
     fn place_fits<Host: From<MysqlCaptureDataset> + PartialEq>(

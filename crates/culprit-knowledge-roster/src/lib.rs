@@ -336,6 +336,13 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // Statements that the server still had together with their plans.
+    (cached_statements, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            _ => $none,
+        }
+    };
     // Reads that follow one finding, session or request.
     (investigations, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {
@@ -827,6 +834,10 @@ macro_rules! engine_datasets {
 
             $vis fn names_spilled_statements(self) -> bool {
                 match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::names_spilled_statements(own), }
+            }
+
+            $vis fn holds_cached_statements(self) -> bool {
+                match self { Self::Mssql(own) => <$crate::mssql::facts::MssqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), Self::Postgres(own) => <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), Self::Mysql(own) => <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_datasets::OwnDatasets>::holds_cached_statements(own), }
             }
 
             $vis fn place_fits(self, source: &impl ::culprit_protocol::source_observation::CollectionSource, read: ::culprit_protocol::own_datasets::ReadHeader<'_, Self>) -> Option<bool> {
@@ -2526,6 +2537,25 @@ macro_rules! engine_locks {
         impl ::culprit_protocol::blocking::own_lock::HostLock<$crate::mysql::metadata_locks::MysqlMetadataLockPoint> for $union {
             fn resource(own: <$crate::mysql::metadata_locks::MysqlMetadataLockPoint as ::culprit_protocol::blocking::queue::QueueLock>::Resource) -> $resource {
                 $resource::Mysql(own)
+            }
+        }
+    };
+}
+
+/// Declare the closed union of the names of cached statements: one form for each engine that has its own, and those
+/// that every engine can have.
+#[macro_export]
+macro_rules! engine_cached_statements {
+    ($(#[$meta:meta])* $vis:vis enum $union:ident { $($shared:tt)* }) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Mssql($crate::mssql::plan_cache::runtime::CachedStatementIdentity),
+            $($shared)*
+        }
+
+        impl From<$crate::mssql::plan_cache::runtime::CachedStatementIdentity> for $union {
+            fn from(own: $crate::mssql::plan_cache::runtime::CachedStatementIdentity) -> Self {
+                Self::Mssql(own)
             }
         }
     };

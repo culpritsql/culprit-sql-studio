@@ -5,6 +5,7 @@ use crate::telemetry::{
 };
 use culprit_mssql::plan_cache::definitions::scope::{DefinitionCapture, OriginalDefinitions};
 use culprit_mssql::plan_capture::StoredStatement;
+use culprit_protocol::own_cached_statements::OwnCachedStatements as _;
 
 impl OriginalDefinitions for CollectionDescription {
     fn definition_capture(&self) -> Option<DefinitionCapture<'_>> {
@@ -53,7 +54,7 @@ impl ObjectDefinitionFact {
         source: &CollectionDescription,
     ) -> culprit_model::Result<Option<StoredStatement<'_>>> {
         match self {
-            Self::Engine(crate::facts::EngineFact::Mssql(row)) => row.stored_statement(source),
+            Self::Engine(crate::facts::EngineFact::Mssql(row)) => row.cached_statement(source),
             _ => Ok(None),
         }
     }

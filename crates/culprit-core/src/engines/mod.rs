@@ -13,6 +13,7 @@ macro_rules! provide_policies {
 }
 use provide_policies;
 
+pub(crate) mod cached_statement;
 pub(crate) mod cleanup;
 pub(crate) mod counter_sets;
 pub(crate) mod evidence;
@@ -40,10 +41,10 @@ pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub(crate) use native::native_spec_for_id;
 pub use native::{
-    CommitLogIncreases, NativeCachedPlans, NativeChecks, NativeCommitPipeline, NativeDiagnosticInputs,
-    NativeEngineSpec, NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure,
-    NativeQueryHistory, NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, SharingGap, native_spec,
+    CommitLogIncreases, NativeChecks, NativeCommitPipeline, NativeDiagnosticInputs, NativeEngineSpec,
+    NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
+    NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, SharingGap,
+    native_spec,
 };
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};

@@ -102,6 +102,10 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
         dataset == MssqlDataset::CachedDefinitions
     }
 
+    fn holds_cached_statements(dataset: MssqlDataset) -> bool {
+        dataset == MssqlDataset::CachedDefinitions
+    }
+
     fn place_fits<Host: From<MssqlDataset> + PartialEq>(
         dataset: MssqlDataset,
         source: &impl CollectionSource,
@@ -277,6 +281,13 @@ mod tests {
         }
         assert!(Facts::names_spilled_statements(MssqlDataset::CachedDefinitions));
         assert!(!Facts::names_spilled_statements(MssqlDataset::CachedRuntime));
+    }
+
+    #[test]
+    fn only_the_definitions_from_the_cache_hold_statements_with_their_plans() {
+        assert!(Facts::holds_cached_statements(MssqlDataset::CachedDefinitions));
+        assert!(!Facts::holds_cached_statements(MssqlDataset::CachedRuntime));
+        assert!(!Facts::holds_cached_statements(MssqlDataset::PlanCacheSummary));
     }
 
     #[test]

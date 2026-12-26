@@ -6,7 +6,9 @@ use super::{
     row_of, while_readable,
 };
 use crate::facts::{MssqlFact, native_fact};
-use crate::retained_synthesis::{RetainedAccess, operational_reports::task_space};
+use crate::retained_synthesis::{
+    RetainedAccess, collected_resources::retained_plan_incident, operational_reports::task_space,
+};
 use crate::telemetry::MssqlPrerequisite;
 use culprit_mssql::source_read::MssqlAnswer;
 use culprit_mssql::source_read::relational_input::RelationalInputSelection;
@@ -50,12 +52,7 @@ impl ExplainsAnswers<IncidentJournal> for MssqlFact {
                 };
                 match result.record(observation)? {
                     Some(TelemetryRecord::ObjectDefinition(row)) => {
-                        crate::telemetry::catalog::BoundPlan::retained_plan_incident(
-                            row,
-                            result.projection().source(),
-                            answer,
-                            roster,
-                        )
+                        retained_plan_incident(row, result.projection().source(), answer, roster)
                     }
                     None => Ok(Explanation::default()),
                     _ => Err(locate_error!(invalid())),

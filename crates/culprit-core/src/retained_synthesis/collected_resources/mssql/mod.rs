@@ -8,19 +8,16 @@ pub(super) mod page_waits;
 pub(super) mod statement_grants;
 pub(super) mod wait_counters;
 
-impl crate::telemetry::catalog::BoundPlan<'_> {
-    pub(in crate::retained_synthesis) fn retained_plan_incident(
-        definition: &crate::telemetry::ObjectDefinitionRecord,
-        source: &crate::telemetry::CollectionDescription,
-        answer: &culprit_mssql::source_read::relational_input::RelationalInputAnswer,
-        roster: &culprit_model::Roster,
-    ) -> culprit_model::Result<culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
-        let (crate::telemetry::catalog::BoundPlan::Statement(statement), entry) =
-            super::cached_plans::captured_plan(source, definition, roster)?
-        else {
-            return Err(culprit_model::locate_error!(super::invalid()));
-        };
-        let view = entry.plan.as_ref().map(|plan| crate::engines::PlanView::resolve(plan, roster)).transpose()?;
-        answer.retained_explanation(&statement, view, entry.limitations)
-    }
+pub(in crate::retained_synthesis) fn retained_plan_incident(
+    definition: &crate::telemetry::ObjectDefinitionRecord,
+    source: &crate::telemetry::CollectionDescription,
+    answer: &culprit_mssql::source_read::relational_input::RelationalInputAnswer,
+    roster: &culprit_model::Roster,
+) -> culprit_model::Result<culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
+    let entry = super::cached_plans::captured_plan(source, definition, roster)?;
+    let Some(statement) = definition.fact.stored_mssql_statement(source)? else {
+        return Err(culprit_model::locate_error!(super::invalid()));
+    };
+    let view = entry.plan.as_ref().map(|plan| crate::engines::PlanView::resolve(plan, roster)).transpose()?;
+    answer.retained_explanation(&statement, view, entry.limitations)
 }

@@ -49,6 +49,10 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnDatasets
         false
     }
 
+    fn holds_cached_statements(_: PostgresDataset) -> bool {
+        false
+    }
+
     fn place_fits<Host: From<PostgresDataset> + PartialEq>(
         _: PostgresDataset,
         _: &impl CollectionSource,

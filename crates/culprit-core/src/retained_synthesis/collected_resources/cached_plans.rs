@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, DeliveryProblem, EvidenceCapture, ObjectDefinitionRecord, Result, SnapshotDataset,
     SourceObservation, invalid,
 };
+use crate::engines::cached_statement::Presentation;
 use crate::retained_synthesis::RetainedAccess;
 use crate::telemetry::catalog::BoundPlan;
 use crate::{CachedPlanEntry, CachedPlanIdentity, CollectedCachedPlanAnalysis};
@@ -15,13 +16,13 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
     else {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
-    let plans = plans_for(capture.source(), native.dataset)?;
+    require_cached_plans(native.dataset)?;
     let (sources, selected) =
         CapturedRows::<ObjectDefinitionRecord>::bind_definitions(capture, native.dataset, |definition, source| {
             Ok((definition, BoundPlan::bind(definition, source)?))
         })?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
-    let explain = presenter(engine, plans);
+    let explain = presenter(engine);
     let entries =
         selected.into_iter().map(|(definition, input)| explain(definition, &input)).collect::<Result<Vec<_>>>()?;
     let report = cached::report(sources, entries);
@@ -39,47 +40,39 @@ pub fn explain_cached_plan_original_in(
     definition: &ObjectDefinitionRecord,
     roster: &Roster,
 ) -> Result<CachedPlanEntry> {
-    captured_plan(source, definition, roster).map(|(_, entry)| entry)
+    captured_plan(source, definition, roster)
 }
 
-/// Keep the source-bound input with its own recomputed presentation. The
-/// incident path must not use a different definition or infer its proof anew.
-pub(super) fn captured_plan<'a>(
+/// The presentation is computed anew from the definition, whose proofs are compared with its read first.
+pub(super) fn captured_plan(
     source: &CollectionDescription,
-    definition: &'a ObjectDefinitionRecord,
+    definition: &ObjectDefinitionRecord,
     roster: &Roster,
-) -> Result<(BoundPlan<'a>, CachedPlanEntry)> {
+) -> Result<CachedPlanEntry> {
     let observation = &source.observation;
     let dataset = observation.snapshot_dataset().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let plans = plans_for(source, dataset)?;
+    require_cached_plans(dataset)?;
     if !definition.is_valid() {
         return Err(locate_error!(invalid()));
     }
     let input = BoundPlan::bind(definition, source).map_err(|_| locate_error!(invalid()))?;
     let engine = RetainedAccess::resolve(roster, source.target.engine())?;
-    let explain = presenter(engine, plans);
-    let entry = explain(definition, &input)?;
-    Ok((input, entry))
+    presenter(engine)(definition, &input)
 }
 
-fn plans_for(
-    source: &CollectionDescription,
-    dataset: SnapshotDataset,
-) -> Result<&'static dyn crate::NativeCachedPlans> {
-    let plans = crate::engines::native_spec_for_id(&source.target.engine()).cached_plans();
-    if dataset.is_portable_retained_plans() || plans.accepts_dataset(dataset) {
-        Ok(plans)
-    } else {
-        Err(DeliveryProblem::UnsupportedSchema.error())
-    }
+fn require_cached_plans(dataset: SnapshotDataset) -> Result<()> {
+    let holds_some = match dataset {
+        SnapshotDataset::Native(own) => own.holds_cached_statements(),
+        shared => shared.is_portable_retained_plans(),
+    };
+    if holds_some { Ok(()) } else { Err(DeliveryProblem::UnsupportedSchema.error()) }
 }
 
 fn presenter<'a>(
     engine: RetainedAccess<'a>,
-    plans: &'a dyn crate::NativeCachedPlans,
 ) -> impl Fn(&ObjectDefinitionRecord, &BoundPlan<'_>) -> Result<CachedPlanEntry> + 'a {
     let owner = engine.id();
-    let view = cached::Presentation {
+    let view = Presentation {
         policy: engine.owner().plan_policy(),
         scope: crate::analysis::plan_presentation::scope(engine.roster()),
     };
@@ -87,7 +80,7 @@ fn presenter<'a>(
         BoundPlan::Retained(native) => {
             view.retained(definition, native, CachedPlanIdentity::Native(native.definition.identity.clone()))
         }
-        BoundPlan::Statement(statement) => plans.explain_statement(definition, statement, &view, &owner),
+        BoundPlan::Statement(statement) => statement.explain(definition, &view, &owner),
         BoundPlan::Unsupported => view.unsupported(definition),
     }
 }

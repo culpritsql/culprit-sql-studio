@@ -14,7 +14,6 @@ pub(super) struct Mssql;
 
 impl NativeEngineSpec for Mssql {
     super::provide_policies! {
-        cached_plans: NativeCachedPlans,
         checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,

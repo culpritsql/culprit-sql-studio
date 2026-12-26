@@ -38,6 +38,9 @@ pub trait OwnDatasets: FactOwner {
     /// Whether one of its captures names statements that another capture, of the ones that spilled, has only by ID.
     fn names_spilled_statements(dataset: Self::Dataset) -> bool;
 
+    /// Whether one of its captures holds statements together with their plans.
+    fn holds_cached_statements(dataset: Self::Dataset) -> bool;
+
     /// Whether the place that a read without a scope recorded fits the dataset. `None` leaves it to the shared rules.
     fn place_fits<Host: From<Self::Dataset> + PartialEq>(
         dataset: Self::Dataset,

@@ -90,6 +90,8 @@ class Knowledge:
     settings: str | None
     # The type of what it records about the lock that a request waits for.
     lock: str | None
+    # The type that names a statement which the server still had together with its plan.
+    cached_statement: str | None
     kept: dict[str, str]
 
 
@@ -171,14 +173,14 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "interval", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted", "session", "session_of", "settings", "lock", "cached_statement"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
     interval = row.get("interval")
     focus, diagnosis, counted = row.get("focus"), row.get("diagnosis"), row.get("counted")
     session, session_of, settings = row.get("session"), row.get("session_of"), row.get("settings")
-    lock = row.get("lock")
+    lock, cached_statement = row.get("lock"), row.get("cached_statement")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
@@ -186,6 +188,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("interval", interval), ("recipe", recipe), ("focus", focus),
                         ("diagnosis", diagnosis), ("counted", counted), ("session", session), ("settings", settings), ("lock", lock),
+                        ("cached_statement", cached_statement),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -223,7 +226,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, interval, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
-                     Runs(**runs) if runs else None, counted, session, session_of, settings, lock, kept)
+                     Runs(**runs) if runs else None, counted, session, session_of, settings, lock, cached_statement, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -478,7 +481,12 @@ def render_plan_union(manifest: Manifest) -> list[str]:
         "    fn claim_portable_owners(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {",
         "        super::plan_lift::claim_portable_owners(plan, visitor)", "    }",
     ])
-    return [*lines, "}", ""]
+    lines.append("}")
+    for owner in arms:
+        facts = f"{owner.alias}::plan::{owner.native_plan_facts}"
+        lines.extend(["", f"impl From<{facts}> for AnyNativePlan {{", f"    fn from(facts: {facts}) -> Self {{",
+                      f"        Self::{owner.native_variant}(Box::new(facts))", "    }", "}"])
+    return [*lines, ""]
 
 
 def render_plan_owner(owner: Owner) -> list[str]:
@@ -489,7 +497,7 @@ def render_plan_owner(owner: Owner) -> list[str]:
              f"    const HOOKS: Option<&'static PlanContributions<Self::Facts>> = {owner.alias}::plan::PLAN_HOOKS;", ""]
     lines.extend([
         "    fn wrap(facts: Self::Facts) -> AnyNativePlan {",
-        f"        AnyNativePlan::{variant}(Box::new(facts))" if variant else "        match facts {}",
+        "        facts.into()" if variant else "        match facts {}",
         "    }", "", "    fn project(facts: &AnyNativePlan) -> Option<&Self::Facts> {" if variant else
         "    fn project(_: &AnyNativePlan) -> Option<&Self::Facts> {",
     ])
@@ -1011,6 +1019,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *dataset("$vis fn window_read(self) -> Option<::culprit_protocol::OperationalWindowRead>", "window_read(own)"),
             "",
             *dataset("$vis fn names_spilled_statements(self) -> bool", "names_spilled_statements(own)"),
+            "",
+            *dataset("$vis fn holds_cached_statements(self) -> bool", "holds_cached_statements(own)"),
             "",
             *dataset(f"$vis fn place_fits(self, source: &impl ::culprit_protocol::source_observation::CollectionSource, read: {asked}::ReadHeader<'_, Self>) -> Option<bool>",
                      "place_fits(own, source, read)"),
@@ -1728,6 +1738,34 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "}",
         ]
 
+    def cached_statements() -> list[str]:
+        """How each engine names a statement of its cache, beside the names that the host has for every engine."""
+        having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.cached_statement}")
+                  for owner in owners if owner.knowledge.cached_statement]
+        return [
+            "",
+            "/// Declare the closed union of the names of cached statements: one form for each engine that has its own, and those",
+            "/// that every engine can have.",
+            "#[macro_export]",
+            "macro_rules! engine_cached_statements {",
+            "    ($(#[$meta:meta])* $vis:vis enum $union:ident { $($shared:tt)* }) => {",
+            "        $(#[$meta])*",
+            "        $vis enum $union {",
+            *(f"            {variant}({path})," for variant, path in having),
+            "            $($shared)*",
+            "        }",
+            *(line for variant, path in having for line in (
+                "",
+                f"        impl From<{path}> for $union {{",
+                f"            fn from(own: {path}) -> Self {{",
+                f"                Self::{variant}(own)",
+                "            }",
+                "        }",
+            )),
+            "    };",
+            "}",
+        ]
+
     def gauges() -> list[str]:
         """The numbers of each engine's replication that grow while a replica falls behind. What they mean is its owner's."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.gauge}")
@@ -2401,6 +2439,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(settings())
     if any(owner.knowledge.lock for owner in owners):
         lines.extend(locks())
+    if any(owner.knowledge.cached_statement for owner in owners):
+        lines.extend(cached_statements())
     if any(owner.knowledge.gauge for owner in owners):
         lines.extend(gauges())
     if any(owner.knowledge.interval for owner in owners):

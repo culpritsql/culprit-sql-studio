@@ -1,7 +1,7 @@
 //! Bind YugabyteDB's plans, sessions and progress to what an open connection shows.
 use culprit_core::{LiveState, QueryProgress, blocking::analyze_in};
 use culprit_model::{Engine, EngineRefusal, Result};
-use culprit_portable_roster::{AnyNativePlan, BuiltinPlan};
+use culprit_portable_roster::{BuiltinPlan, lift_plan};
 use culprit_yugabyte_knowledge::{
     ID,
     interactive::{YsqlProgress, YsqlSessions},
@@ -13,8 +13,7 @@ pub(crate) fn bind_plan(plan: YugabytePlan) -> Result<BuiltinPlan> {
     if plan.engine_id() != &ID {
         return Err(EngineRefusal::InvalidSource.into());
     }
-    let (portable, native) = plan.into_parts();
-    BuiltinPlan::from_parts(portable, native.map(|facts| AnyNativePlan::Yugabyte(Box::new(facts))))
+    lift_plan(plan)
 }
 
 pub(crate) fn bind_sessions(owner: Engine, read: YsqlSessions) -> LiveState {

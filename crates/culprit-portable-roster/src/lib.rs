@@ -24,6 +24,7 @@ mod plan_entries;
 mod plan_lift;
 pub use culprit_model::plan::PlanRegistration;
 pub use plan_entries::{AnyNativePlan, BuiltinPlan, BuiltinPlanExt, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+pub use plan_lift::lift_plan;
 
 pub type PlanSample = culprit_model::plan::PlanSample<AnyNativePlan>;
 #[cfg(any(not(target_arch = "wasm32"), feature = "native-profile"))]

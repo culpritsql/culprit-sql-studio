@@ -49,6 +49,7 @@ pub use maintenance::maintenance;
 pub use mssql::page_server_reads;
 pub use mssql::page_server_reads::{page_server_reads, page_server_reads_in};
 pub use mssql::page_waits::page_waits_in;
+pub(in crate::retained_synthesis) use mssql::retained_plan_incident;
 pub mod query_wait_fragments;
 pub use query_wait_fragments::{query_wait_fragments, query_wait_fragments_in};
 mod query_runtime_fragments;

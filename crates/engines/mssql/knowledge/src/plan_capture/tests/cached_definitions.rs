@@ -8,7 +8,7 @@ use culprit_model::workload::StatementOrigin;
 use culprit_model::{Counter, EngineId, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
-const HASH: &str = "0x0123456789ABCDEF";
+pub(in crate::plan_capture) const HASH: &str = "0x0123456789ABCDEF";
 const SQL: &str = "SELECT * FROM @Rows";
 
 fn context() -> CachedStatementContext {
@@ -31,7 +31,7 @@ fn context() -> CachedStatementContext {
     }
 }
 
-fn statement(hash: &str, cost: u32, actual: bool) -> String {
+pub(in crate::plan_capture) fn statement(hash: &str, cost: u32, actual: bool) -> String {
     let runtime = if actual {
         r#"<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10000" ActualExecutions="1" /></RunTimeInformation>"#
     } else {
@@ -45,7 +45,7 @@ fn statement(hash: &str, cost: u32, actual: bool) -> String {
     )
 }
 
-fn document(statements: &str) -> String {
+pub(in crate::plan_capture) fn document(statements: &str) -> String {
     format!(
         "<ShowPlanXML><BatchSequence><Batch><Statements>{statements}</Statements></Batch></BatchSequence></ShowPlanXML>"
     )
@@ -69,7 +69,7 @@ fn payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     value
 }
 
-fn cached(xml: &str) -> MssqlCachedDefinition {
+pub(in crate::plan_capture) fn cached(xml: &str) -> MssqlCachedDefinition {
     let context = context();
     MssqlCachedDefinition {
         current_type_schema: None,
