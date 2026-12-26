@@ -33,6 +33,7 @@ pub const NAMES: &[&str] = &[
     "connection",
     "data_type",
     "destination",
+    "disk",
     "engine",
     "equality",
     "event",

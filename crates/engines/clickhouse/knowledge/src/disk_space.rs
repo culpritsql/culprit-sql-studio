@@ -151,7 +151,7 @@ fn decision(full: FullDisk) -> Decision<FullDisk> {
 
 fn words(full: &FullDisk) -> Words {
     let disk = &full.disk;
-    let share = format::percent(full.share);
+    let share = format::percent_value(full.share);
     let mut summary = vec![
         t!(
             "provider.clickhouse.disk.summary.measured",
