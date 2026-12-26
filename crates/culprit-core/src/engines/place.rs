@@ -9,7 +9,7 @@ use crate::{
     facts::EngineFact,
 };
 use culprit_check_kit::{
-    Check,
+    Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CheckPlace, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
@@ -46,6 +46,13 @@ pub(crate) trait EnginePlace: Send + Sync {
         findings: &CatalogLinks<'_>,
     ) -> Result<Vec<IndexCandidate>>;
     fn settings_check<'s>(&self, context: &CheckContext<'s>) -> Result<Option<Box<dyn Check + 's>>>;
+    /// What only this engine finds beside a check that every engine shares.
+    fn beside<'s>(
+        &self,
+        check: SharedCheck,
+        shared: &'static CheckDecl,
+        context: &CheckContext<'s>,
+    ) -> Result<Option<Box<dyn Check + 's>>>;
     /// Whether an earlier scan can give one of the engine's own facts its start.
     fn compares(&self, snapshot: &SnapshotDraft) -> bool;
     fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference);
@@ -111,6 +118,15 @@ where
 
     fn settings_check<'s>(&self, context: &CheckContext<'s>) -> Result<Option<Box<dyn Check + 's>>> {
         own::engine_settings_check(self, context)
+    }
+
+    fn beside<'s>(
+        &self,
+        check: SharedCheck,
+        shared: &'static CheckDecl,
+        context: &CheckContext<'s>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
+        own::engine_beside(self, check, shared, context)
     }
 
     fn compares(&self, snapshot: &SnapshotDraft) -> bool {

@@ -6,7 +6,6 @@ pub(super) struct Postgres;
 
 impl NativeEngineSpec for Postgres {
     super::provide_policies! {
-        checks: NativeChecks,
         incidents: NativeIncidentReports,
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
@@ -15,6 +14,7 @@ impl NativeEngineSpec for Postgres {
 
     super::decline_policies! {
         cached_plans: NativeCachedPlans,
+        checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
@@ -54,16 +54,6 @@ impl super::NativeIncidentReports for Postgres {
             .enumerate()
             .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
         Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))))
-    }
-}
-
-impl super::NativeChecks for Postgres {
-    fn invalid_index<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
-        crate::analysis::checks::postgres::invalid_index_check(source, scans)
     }
 }
 

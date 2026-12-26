@@ -13,37 +13,40 @@ use culprit_check_kit::index_findings::{
     IndexCase, IndexDecision, IndexMetric, IndexRemoval,
     links::{index_subject_key, invalid_subject_key},
 };
+use culprit_check_kit::own_checks::{IndexUse, OwnChecks, OwnEvidence};
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, first_few, severity_score,
+    Check, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, first_few,
+    severity_score,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{CatalogObjectRef, Confidence, FixActionKind, Subject, SubjectKind};
 use culprit_model::{
-    EngineOwners, EngineRefusal, Fix, IndexState, MissingIndexParts, Result, Severity, SnapshotBase, Unit, format, key,
-    t,
+    EngineRefusal, Fix, IndexState, MissingIndexParts, Result, Severity, SnapshotBase, Unit, format, key, t,
 };
 
-#[derive(EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct InvalidIndexFacts {
-    pub catalog_available: bool,
-    pub watched_a_week: bool,
-    pub rate_days: Option<f64>,
-    pub covered_or_rebuilt: Vec<usize>,
+/// The family's part of the check for unused indexes. `None` on a server that has no invalid indexes.
+pub fn beside_unused<'s, Own: OwnChecks>(
+    shared: &'static CheckDecl,
+    evidence: &dyn OwnEvidence<'s, Own>,
+) -> Result<Option<Box<dyn Check + 's>>> {
+    let scan = evidence.scan();
+    let profile = scan.engine().spec();
+    let policy = profile.server_policy(&scan.base().fields().server);
+    if !policy.is_ok_and(|policy| profile.inactive_index_state(policy) == IndexState::Invalid) {
+        return Ok(None);
+    }
+    let known = Contributed::new(evidence.origin(), evidence.index_use()?);
+    Ok(Some(Box::new(InvalidIndexCheck::bind(scan.base(), known, shared))))
 }
 
 pub struct InvalidIndexCheck<'a> {
     base: &'a SnapshotBase,
-    facts: Contributed<InvalidIndexFacts>,
+    facts: Contributed<IndexUse>,
     declaration: &'static CheckDecl,
 }
 
 impl<'a> InvalidIndexCheck<'a> {
-    pub fn bind(
-        base: &'a SnapshotBase,
-        facts: Contributed<InvalidIndexFacts>,
-        declaration: &'static CheckDecl,
-    ) -> Self {
+    pub fn bind(base: &'a SnapshotBase, facts: Contributed<IndexUse>, declaration: &'static CheckDecl) -> Self {
         Self { base, facts, declaration }
     }
 }

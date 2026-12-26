@@ -6,7 +6,7 @@ use crate::{
     file::SqliteFileHealth,
 };
 use culprit_check_kit::{
-    Check, SharedCheck,
+    Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
@@ -40,6 +40,14 @@ impl OwnChecks for SqliteFact {
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         let broken = evidence.facts().only(SqliteFact::broken_foreign_keys);
         Ok(Some(Box::new(bind_config(evidence.origin(), broken))))
+    }
+
+    fn beside<'s>(
+        _: SharedCheck,
+        _: &'static CheckDecl,
+        _: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(None)
     }
 }
 

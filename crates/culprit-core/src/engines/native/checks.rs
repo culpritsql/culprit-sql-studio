@@ -9,15 +9,6 @@ pub trait NativeChecks: Send + Sync {
         Ok(None)
     }
 
-    /// Optional owner-specific invalid-index check sharing the `unused-index` slot.
-    fn invalid_index<'a>(
-        &self,
-        _source: crate::ResolvedSnapshot<'a>,
-        _scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(None)
-    }
-
     /// Optional owner-specific plan-cache check sharing the `query-family` slot.
     fn query_family_companion<'a>(
         &self,

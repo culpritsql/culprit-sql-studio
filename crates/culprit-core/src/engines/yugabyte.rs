@@ -5,12 +5,12 @@ pub(super) struct Yugabyte;
 
 impl NativeEngineSpec for Yugabyte {
     super::provide_policies! {
-        checks: NativeChecks,
         statements: NativeStatementCounters,
     }
 
     super::decline_policies! {
         cached_plans: NativeCachedPlans,
+        checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
@@ -40,16 +40,6 @@ impl super::NativeStatementCounters for Yugabyte {
     ) -> Option<(crate::StatementRetryCounts, Vec<culprit_model::Metric>)> {
         let counts = culprit_yugabyte_knowledge::statement_metrics::statement_retries(point)?;
         Some((counts, culprit_yugabyte_knowledge::retries::outcome_metrics(&counts)))
-    }
-}
-
-impl super::NativeChecks for Yugabyte {
-    fn invalid_index<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
-        crate::analysis::checks::postgres::invalid_index_check(source, scans)
     }
 }
 

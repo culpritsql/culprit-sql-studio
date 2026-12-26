@@ -26,6 +26,8 @@ pub trait OwnEvidence<'s, Own: OwnChecks> {
     /// The admitted plan of each statement, in the order of the scan's statements.
     fn plans(&self) -> Result<Vec<Option<&'s PortablePlan>>>;
     fn catalog(&self) -> Result<Box<dyn IndexCatalog<'s> + 's>>;
+    /// What the shared checks found out about the use of the scan's indexes.
+    fn index_use(&self) -> Result<IndexUse>;
     /// What this engine's checks of one scan share.
     fn prepared(&self) -> &Own::Prepared<'s>;
 }
@@ -45,6 +47,19 @@ impl<'s, Own: OwnChecks> OwnFacts<'s, Own> {
         let first = found.next()?;
         found.next().is_none().then_some(first)
     }
+}
+
+/// How well a scan knows what its indexes are used for.
+#[derive(Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct IndexUse {
+    pub catalog_available: bool,
+    pub watched_a_week: bool,
+    /// The days that the counters of reads and writes cover.
+    pub rate_days: Option<f64>,
+    /// The indexes, by their position in the scan, that another one covers or that a rebuild brings back. Empty without
+    /// the catalog.
+    pub covered_or_rebuilt: Vec<usize>,
 }
 
 /// For an engine whose checks share nothing.
@@ -96,6 +111,14 @@ pub trait OwnChecks: Sized + 'static {
     /// Judges the settings of this scan, for the check about settings that every engine shares. `None` is an engine
     /// that has nothing to say about its settings.
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>>;
+    /// What only this engine finds beside a check that every engine shares. Its findings follow those of the shared
+    /// check and belong to it, so it runs under `shared`, that check's declaration. `None` if the engine has nothing to
+    /// add to this check.
+    fn beside<'s>(
+        check: SharedCheck,
+        shared: &'static CheckDecl,
+        evidence: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>>;
 }
 
 /// What an engine's own catalog and optimizer say about new indexes.

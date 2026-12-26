@@ -6,7 +6,7 @@ use crate::{
     health::{check, operational_dashboard},
 };
 use culprit_check_kit::{
-    Check, SharedCheck,
+    Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
@@ -38,6 +38,14 @@ impl OwnChecks for ClickhouseFact {
     ];
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(None)
+    }
+
+    fn beside<'s>(
+        _: SharedCheck,
+        _: &'static CheckDecl,
+        _: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)
     }
 }

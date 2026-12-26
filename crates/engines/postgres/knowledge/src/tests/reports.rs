@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     CheckDecl, CheckText, SharedCheck,
     engine_policy::AnalysisPolicies,
+    own_checks::IndexUse,
     test_support::{
         FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity,
     },
@@ -24,7 +25,7 @@ use crate::{
     checkpoint_pressure::CheckpointPressureDiagnosis,
     checks::config::PostgresConfigDiagnosis,
     dead_rows::DeadRowsDiagnosis,
-    family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts},
+    family::invalid_index::InvalidIndexCheck,
     hot_updates::HotUpdatesDiagnosis,
     jit_overhead::JitOverheadDiagnosis,
     multixact::{AgeReading, MultixactAgeDiagnosis},
@@ -250,7 +251,7 @@ fn an_index_that_is_unfinished_gets_no_statement_that_drops_it() {
                 (index.is_disabled, index.state, index.size_bytes) = (true, state, Some(8.0 * MB));
             })
             .admit();
-        let facts = || InvalidIndexFacts {
+        let facts = || IndexUse {
             catalog_available: true,
             watched_a_week,
             rate_days: Some(10.0),
@@ -385,12 +386,8 @@ fn watched_index(missing: Option<MissingIndexParts>, key: bool, watched_a_week: 
         })
         .admit()
         .with_policies(AnalysisPolicies::new([&crate::analysis_policy::ANALYSIS_POLICY]).unwrap());
-    let facts = || InvalidIndexFacts {
-        catalog_available: true,
-        watched_a_week,
-        rate_days: Some(10.0),
-        covered_or_rebuilt: Vec::new(),
-    };
+    let facts =
+        || IndexUse { catalog_available: true, watched_a_week, rate_days: Some(10.0), covered_or_rebuilt: Vec::new() };
     findings_prepared(&fixture, |fixture| {
         run(fixture, &InvalidIndexCheck::bind(fixture.base(), fixture.contributed(facts()), &UNUSED_INDEX))
     })

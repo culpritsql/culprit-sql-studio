@@ -1,7 +1,7 @@
 use super::Place;
 use crate::{NativeQueryCosts, QueryCosts, analysis::waits::snapshot_with};
 use culprit_check_kit::{
-    Check,
+    Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
 };
@@ -27,6 +27,14 @@ impl OwnChecks for Shop {
     const CHECKS: &'static [OwnCheck<Self>] = &[];
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(None)
+    }
+
+    fn beside<'s>(
+        _: SharedCheck,
+        _: &'static CheckDecl,
+        _: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)
     }
 }

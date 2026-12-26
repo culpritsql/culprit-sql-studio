@@ -4,6 +4,7 @@ use crate::{
     checks::config::PostgresConfigDiagnosis,
     dead_rows::{self, DeadRowsDiagnosis},
     facts::PostgresFact,
+    family::invalid_index::beside_unused,
     hot_updates::{self, HotUpdatesDiagnosis},
     jit_overhead::{self, JitOverheadDiagnosis},
     maintenance::FreezeAge,
@@ -14,7 +15,7 @@ use crate::{
     xid_age::{self, XidAgeDiagnosis},
 };
 use culprit_check_kit::{
-    Check, Contributed, SharedCheck,
+    Check, CheckDecl, Contributed, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
@@ -82,6 +83,17 @@ where
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         let advice = settings_advice(evidence);
         Ok(Some(Box::new(PostgresConfigDiagnosis::bind(Contributed::new(evidence.origin(), Some(advice))))))
+    }
+
+    fn beside<'s>(
+        check: SharedCheck,
+        shared: &'static CheckDecl,
+        evidence: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
+        match check {
+            SharedCheck::UnusedIndex => beside_unused(shared, evidence),
+            _ => Ok(None),
+        }
     }
 }
 

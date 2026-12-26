@@ -11,7 +11,7 @@ use crate::{
     workload_advice::tuning::{self, TuningCheck},
 };
 use culprit_check_kit::{
-    Check, SharedCheck,
+    Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
@@ -68,6 +68,15 @@ where
 
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(Some(Box::new(crate::config_check::MssqlConfigDiagnosis)))
+    }
+
+    /// The plan cache still stands beside `query-family` in the host's own list.
+    fn beside<'s>(
+        _: SharedCheck,
+        _: &'static CheckDecl,
+        _: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(None)
     }
 }
 

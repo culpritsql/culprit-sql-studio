@@ -47,7 +47,7 @@ pub(crate) fn index_usage_reading(
     window.of_index_usage(usage(snapshot, access.profile()).watched_days)
 }
 
-pub(crate) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
+fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
     let snapshot = source.wire();
     Ok(culprit_model::SectionProvenance {
         engine: source.engine().id(),
@@ -288,7 +288,7 @@ mod tests {
         let overlap = CatalogCheck::bind(admitted.clone(), CatalogRule::Overlapping);
         let over_indexed = CatalogCheck::bind(admitted.clone(), CatalogRule::OverIndexed);
         let filtered = indexes::filtered_scan::bind_filtered(resolved, scans);
-        let unused = indexes::unused_index::bind_unused(resolved, scans).unwrap();
+        let unused = indexes::unused_index::bind_unused(&context).unwrap();
         let foreign_key = indexes::unindexed_fk::bind_foreign_keys(resolved, admitted.clone());
         let full_scans = culprit_checks::indexes::scan_heavy::ScanHeavyCheck::bind(scans);
         let context = crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap();

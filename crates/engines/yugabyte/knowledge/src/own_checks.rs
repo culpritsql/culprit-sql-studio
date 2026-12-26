@@ -3,12 +3,13 @@
 use crate::{
     dashboard::{nodes, terminations},
     evidence::YugabyteFact,
+    family::invalid_index::beside_unused,
     retry_check::{self, InternalRetriesDiagnosis},
     statement_metrics::DocdbStatementMetrics,
     terminated_queries::{self, TerminatedQueriesDiagnosis},
 };
 use culprit_check_kit::{
-    Check, SharedCheck,
+    Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
@@ -49,6 +50,17 @@ impl<Read: 'static> OwnChecks for YugabyteFact<Read> {
     /// No check judges YugabyteDB's settings yet.
     fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
         Ok(None)
+    }
+
+    fn beside<'s>(
+        check: SharedCheck,
+        shared: &'static CheckDecl,
+        evidence: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
+        match check {
+            SharedCheck::UnusedIndex => beside_unused(shared, evidence),
+            _ => Ok(None),
+        }
     }
 }
 

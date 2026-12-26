@@ -10,7 +10,7 @@ use culprit_check_kit::{
     engine_policy::AnalysisPolicies,
     index_findings::links::CatalogLinks,
     index_remedy::IndexCatalog,
-    own_checks::{CatalogRead, CheckPlace, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice, in_order},
+    own_checks::{CatalogRead, CheckPlace, IndexUse, OwnCheck, OwnEvidence, OwnFacts, OwnIndexAdvice, in_order},
     statement_handle::admitted_plans,
 };
 use culprit_model::{
@@ -87,6 +87,26 @@ pub(crate) fn engine_settings_check<'s, Own: OwnIndexAdvice>(
     context: &CheckContext<'s>,
 ) -> Result<Option<Box<dyn Check + 's>>> {
     Own::settings_check(&Evidence { place, context, plans: context.source.plans() })
+}
+
+/// What the engine of this scan finds beside a check that every engine shares. `None` for an engine that has nothing of
+/// its own.
+pub(crate) fn beside<'s>(
+    check: SharedCheck,
+    shared: &'static CheckDecl,
+    context: &CheckContext<'s>,
+) -> Result<Option<Box<dyn Check + 's>>> {
+    let Some(engine) = engine_of(&context.source.wire().server.engine) else { return Ok(None) };
+    engine.beside(check, shared, context)
+}
+
+pub(crate) fn engine_beside<'s, Own: OwnIndexAdvice>(
+    place: &Place<Own>,
+    check: SharedCheck,
+    shared: &'static CheckDecl,
+    context: &CheckContext<'s>,
+) -> Result<Option<Box<dyn Check + 's>>> {
+    Own::beside(check, shared, &Evidence { place, context, plans: context.source.plans() })
 }
 
 /// The engine's own checks, bound to one scan but not run.
@@ -166,6 +186,18 @@ impl<'s, Own: OwnIndexAdvice> OwnEvidence<'s, Own> for Evidence<'_, 's, Own> {
 
     fn catalog(&self) -> Result<Box<dyn IndexCatalog<'s> + 's>> {
         Ok(Box::new(self.context.catalog()?))
+    }
+
+    fn index_use(&self) -> Result<IndexUse> {
+        let scans = self.context.scans()?;
+        let catalog = scans.catalog();
+        let catalog_available = catalog.available();
+        Ok(IndexUse {
+            catalog_available,
+            watched_a_week: catalog.usage().covers_week(),
+            rate_days: catalog.reading().days,
+            covered_or_rebuilt: if catalog_available { scans.covered_or_rebuilt()? } else { Vec::new() },
+        })
     }
 
     fn prepared(&self) -> &Own::Prepared<'s> {

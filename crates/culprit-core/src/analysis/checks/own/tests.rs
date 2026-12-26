@@ -1,6 +1,7 @@
-use super::{admitted_plans, engines, permits_index_on, requested_indexes};
+use super::{admitted_plans, beside, engines, permits_index_on, requested_indexes};
 use crate::{ResolvedSnapshot, SnapshotDraft, analysis::indexes::diagnosis::admitted_catalog};
-use culprit_check_kit::{Contributions, Scan, index_findings::links::CatalogLinks};
+use culprit_check_kit::{Contributions, Scan, SharedCheck, index_findings::links::CatalogLinks};
+use culprit_model::IndexState;
 use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 use std::collections::BTreeSet;
 
@@ -69,4 +70,25 @@ fn an_engine_without_requests_of_its_own_neither_objects_nor_asks() {
     assert!(permits_index_on(&snapshot, "missing", "missing"));
     let links = CatalogLinks::new([]);
     scanned(&snapshot, |source, _| assert!(requested_indexes(source, source.plans(), &links).unwrap().is_empty()));
+}
+
+/// Only a server that keeps an index after its build failed has something to add to the check for unused indexes. The
+/// other shared checks stand alone on every engine.
+#[test]
+fn an_engine_adds_its_own_findings_to_a_shared_check_and_leaves_the_others_alone() {
+    let unused = &*culprit_checks::indexes::unused::DECLARATION;
+    for engine in engines() {
+        let snapshot = crate::analysis::waits::snapshot_with(engine.id().clone());
+        scanned(&snapshot, |source, base| {
+            let supplied = Contributions::default();
+            let scan = Scan::open(base, source.engine(), &supplied, source.policies()).unwrap();
+            let context = crate::analysis::checks::context::CheckContext::new(source, &scan).unwrap();
+            let adds = |check| beside(check, unused, &context).unwrap().is_some();
+            let profile = source.engine().spec();
+            let policy = profile.server_policy(&snapshot.server).unwrap();
+            let keeps_failed_builds = profile.inactive_index_state(policy) == IndexState::Invalid;
+            assert_eq!(adds(SharedCheck::UnusedIndex), keeps_failed_builds, "{}", engine.id());
+            assert!(!adds(SharedCheck::DuplicateIndex), "{}", engine.id());
+        });
+    }
 }
