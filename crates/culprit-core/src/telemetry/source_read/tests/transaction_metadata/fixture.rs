@@ -357,6 +357,7 @@ pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode
         input: episode.latest.capture_ref(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![episode.clone()],
     };
     let input = DiagnosticCaptureRef {

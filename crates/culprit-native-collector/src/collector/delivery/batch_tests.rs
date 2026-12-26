@@ -277,6 +277,7 @@ pub(super) fn empty_diagnostics_for_version(
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     part.id = part.expected_id().unwrap();

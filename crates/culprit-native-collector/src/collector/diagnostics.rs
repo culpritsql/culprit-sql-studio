@@ -586,6 +586,7 @@ fn finish_input(
         input: input.parent.clone(),
         watch: input.checkpoint.as_ref().and_then(|checkpoint| checkpoint.watch.clone()),
         ended: input.checkpoint.as_ref().map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
+        recorded: input.checkpoint.as_ref().map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default(),
         episodes: input.checkpoint.as_ref().map(|checkpoint| checkpoint.episodes.clone()).unwrap_or_default(),
     };
     if let Some(revision) = &ended {

@@ -89,6 +89,7 @@ impl ArchivedFocus {
                 input: input.parent.clone(),
                 watch: None,
                 ended: vec![],
+                recorded: vec![],
                 episodes: vec![],
             },
         };

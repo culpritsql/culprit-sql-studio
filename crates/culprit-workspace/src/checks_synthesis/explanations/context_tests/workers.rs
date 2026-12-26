@@ -551,6 +551,7 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
         input: active_rev.episode.latest.capture_ref(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![active_rev.episode.clone()],
     };
     let resolved_rev = observe_diagnostic_activity(

@@ -83,9 +83,9 @@ impl DiagnosticOriginalEvidence {
         previous: Option<&DiagnosticCheckpoint>,
         predecessors: &[ReplicationHistoryFrame],
     ) -> Result<Self> {
-        if let Some(watch) = previous.and_then(|checkpoint| checkpoint.watch.as_ref()) {
+        if let Some(before) = previous {
             let (scope, at) = (self.scope.key()?, self.groups.observed_at()?.clone());
-            self.groups.confirm_crowds(|trouble| was_recorded_before(watch, &scope, trouble, &at));
+            self.groups.confirm_crowds(|trouble| was_recorded_before(&before.recorded, &scope, trouble, &at));
         }
         self.with_replication_history(previous, predecessors)
     }

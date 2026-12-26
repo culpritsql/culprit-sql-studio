@@ -47,6 +47,7 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     let check = culprit_model::CheckId::parse("fixture").unwrap();

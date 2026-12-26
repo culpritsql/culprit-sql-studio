@@ -719,6 +719,7 @@ pub(super) fn checkpoint_parts(
         parts: MAX_DIAGNOSTIC_EPISODES as u32,
         watch: checkpoint.watch.clone(),
         ended: checkpoint.ended.clone(),
+        recorded: checkpoint.recorded.clone(),
         episodes: vec![],
     };
     let limit =
@@ -740,6 +741,7 @@ pub(super) fn checkpoint_parts(
                 parts: MAX_DIAGNOSTIC_EPISODES as u32,
                 watch: checkpoint.watch.clone(),
                 ended: checkpoint.ended.clone(),
+                recorded: checkpoint.recorded.clone(),
                 episodes: vec![last],
             };
             if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {

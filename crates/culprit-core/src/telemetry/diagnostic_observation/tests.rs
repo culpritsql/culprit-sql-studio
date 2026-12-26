@@ -1162,6 +1162,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: checkpoint.episodes,
     };
     part.id = part.expected_id().unwrap();

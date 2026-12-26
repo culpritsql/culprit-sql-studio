@@ -323,6 +323,7 @@ fn recovered_lifecycle_and_first_native_recovery_proof_survive_owner_events() {
         input: scenario.episode.first.capture_ref(),
         watch: observe(&frame(1, vec![actor()], true), None).checkpoint.watch,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![collecting],
     };
     let empty = frame(2, vec![], true);

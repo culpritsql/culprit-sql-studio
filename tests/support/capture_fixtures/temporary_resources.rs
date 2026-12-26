@@ -183,6 +183,7 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

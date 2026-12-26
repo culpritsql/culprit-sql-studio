@@ -327,6 +327,7 @@ fn resolve_episode(
         input: episode.latest.capture_ref(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![episode.clone()],
     };
     let update = observe_diagnostic_activity(

@@ -325,6 +325,7 @@ fn only_the_first_receipt_can_authorize_the_population_even_when_a_later_point_h
             input: case.rows[0].0.capture_ref(),
             watch: None,
             ended: vec![],
+            recorded: vec![],
             episodes: case.episodes.clone(),
         };
         let later = case.later(!first_token);

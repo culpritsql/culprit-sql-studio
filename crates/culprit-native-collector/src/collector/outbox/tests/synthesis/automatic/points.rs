@@ -935,6 +935,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
@@ -965,6 +966,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
             input: checkpoint.input.clone(),
             watch: None,
             ended: vec![],
+            recorded: vec![],
             episodes: checkpoint.episodes.clone(),
         },
     };

@@ -97,7 +97,6 @@ mod tests {
             assert!(!wrong.is_valid(), "{wrong:?}");
         }
         let watch = |spoken_for| PollWatch {
-            recorded: vec![],
             scope_id: "a".repeat(64),
             at: at(1),
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },

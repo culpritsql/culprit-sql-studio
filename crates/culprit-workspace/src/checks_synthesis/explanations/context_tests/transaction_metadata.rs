@@ -715,6 +715,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 input: answered.latest.capture_ref(),
                 watch: None,
                 ended: vec![],
+                recorded: vec![],
                 episodes: vec![answered],
             };
             let rec_update = observe_diagnostic_activity(

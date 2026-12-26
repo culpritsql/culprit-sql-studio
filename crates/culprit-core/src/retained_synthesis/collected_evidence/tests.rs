@@ -976,6 +976,7 @@ async fn revision_capture() -> EvidenceCapture {
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

@@ -94,6 +94,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
         input: prior.latest.capture_ref(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![prior],
     };
     assert!(!row.episode.retained_in_checkpoint());
@@ -106,6 +107,7 @@ fn terminal_transition_protects_the_empty_inventory_after_removing_the_last_epis
             input: reference("qualified-empty-original").capture_ref(),
             watch: None,
             ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -135,6 +137,7 @@ fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_en
         input: hour,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     };
     let mut update = DiagnosticUpdate {
@@ -174,6 +177,7 @@ fn transition_requires_a_matching_checkpoint_history_membership_and_analysis_clo
             input: row.episode.latest.capture_ref(),
             watch: None,
             ended: vec![],
+            recorded: vec![],
             episodes: vec![],
         },
         revisions: vec![row],
@@ -213,6 +217,7 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
             input: reference("baseline").capture_ref(),
             watch: None,
             ended: vec![],
+            recorded: vec![],
             episodes: kept.iter().map(|index| incidents[*index].clone()).collect(),
         },
         revisions: vec![],
@@ -254,7 +259,7 @@ fn a_new_incident_finds_room_among_as_many_uncertain_ones_as_a_checkpoint_holds(
         .collect::<Vec<_>>();
     let (target, input) = (incidents[0].scope.target.clone(), reference("baseline").capture_ref());
     let publish = |incidents: &[DiagnosticEpisode]| {
-        DiagnosticFocusUpdate::publish(&target, &input, None, vec![], incidents.to_vec(), vec![])
+        DiagnosticFocusUpdate::publish(&target, &input, None, vec![], vec![], incidents.to_vec(), vec![])
             .map(|commit| commit.checkpoint)
     };
     let kept = publish(&incidents).unwrap().episodes;

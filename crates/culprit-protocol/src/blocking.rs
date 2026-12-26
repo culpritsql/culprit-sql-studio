@@ -16,6 +16,7 @@ mod earlier_texts;
 mod long_runs;
 pub mod output;
 pub mod queue;
+mod recorded;
 mod recurring;
 mod seen;
 mod spoken_for;
@@ -24,9 +25,10 @@ pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
 pub use long_runs::{
     LongRequest, LongRun, LongRuns, MAX_LISTED_RUNS, MAX_LONG_REQUESTS, MAX_RUN_KEYS, UsualRun, UsualRunOf,
 };
+pub use recorded::RecordedCrowd;
 pub use recurring::{
     Contended, EndedCase, MAX_ENDED_CASES, MAX_PAUSING_REQUESTS, MAX_SHORT_WAITS, PausingRequest, PollWatch,
-    RecordedCrowd, ShortWaits, UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
+    ShortWaits, UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
 };
 pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits, ShortWait};
 pub use spoken_for::{CaseLink, MAX_SPOKEN_FOR, SampledWait, SpokenFor};

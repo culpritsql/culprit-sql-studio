@@ -154,6 +154,7 @@ fn answered_lock_wait(
         input: basis.original().clone(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![episode],
     };
     analyze_diagnostic_blocking(output.source(), output.original(), &rows, &checkpoint, at, None)
@@ -212,6 +213,7 @@ fn active_checkpoint(revisions: &[DiagnosticRevision]) -> DiagnosticCheckpointPa
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: episodes.filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

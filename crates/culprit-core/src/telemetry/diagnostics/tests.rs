@@ -265,6 +265,7 @@ fn a_checkpoint_preserves_distinct_pending_episodes_and_rejects_other_targets_or
         input: first.first.capture_ref(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![first.clone(), second],
     };
     assert!(checkpoint.is_valid());
@@ -309,6 +310,7 @@ fn segmented_checkpoint_requires_every_part_exactly_once_and_never_drops_an_epis
         parts: 2,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![first],
     };
     first.id = first.expected_id().unwrap();

@@ -75,6 +75,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         input: &crate::DiagnosticCaptureRef,
         watch: Option<crate::blocking::PollWatch>,
         ended: Vec<EndedStatement>,
+        recorded: Vec<crate::blocking::RecordedCrowd>,
         mut episodes: Vec<Episode>,
         revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     ) -> Result<Self>
@@ -93,6 +94,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
             input: input.clone(),
             watch,
             ended,
+            recorded,
             episodes,
         };
         if !checkpoint.is_valid() {

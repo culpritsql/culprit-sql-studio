@@ -326,6 +326,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
         input: mx_answered_ep.latest.capture_ref(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![mx_answered_ep.clone()],
     };
     let resolved_update = observe_diagnostic_activity(

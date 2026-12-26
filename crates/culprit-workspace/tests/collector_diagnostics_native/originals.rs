@@ -905,7 +905,6 @@ fn polls_saw(process: u32, at: &str, is_named: bool) -> PollWatch {
     };
     let case = CaseLink { id: "c".repeat(64), first_seen_at: at.clone(), is_named };
     PollWatch {
-        recorded: vec![],
         scope_id: "5".repeat(64),
         at: at.clone(),
         reached: WatchMark { polls: 1, covered_ms: culprit_model::Counter::new(0) },

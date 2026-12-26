@@ -442,9 +442,18 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
     pub ended: Vec<EndedStatement>,
+    /// What many waited for at once in the last recorded read of each scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<RecordedCrowd>>", optional)]
+    pub recorded: Vec<RecordedCrowd>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
+    /// What the next checkpoint takes over, unless its own read says something newer.
+    pub fn remembered(&self) -> (Option<PollWatch>, Vec<EndedStatement>, Vec<RecordedCrowd>) {
+        (self.watch.clone(), self.ended.clone(), self.recorded.clone())
+    }
+
     /// Pin or retain exactly the evidence behind the current episodes and what the polls remember. The checkpoint input
     /// and the controller output have their own lifetimes and are tracked by the caller.
     pub fn visit_episode_captures(&self, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
@@ -490,6 +499,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     pub fn is_valid(&self) -> bool {
         self.watch.as_ref().is_none_or(PollWatch::is_valid)
             && are_valid(&self.ended)
+            && RecordedCrowd::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
@@ -517,9 +527,12 @@ pub struct DiagnosticCheckpointPart<Episode> {
     pub input: DiagnosticCaptureRef,
     pub part: u32,
     pub parts: u32,
-    /// This and `ended` are the same in every part.
+    /// This, `ended` and `recorded` are the same in every part.
     pub watch: Option<PollWatch>,
     pub ended: Vec<EndedStatement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<RecordedCrowd>>", optional)]
+    pub recorded: Vec<RecordedCrowd>,
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
@@ -531,6 +544,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             && (self.parts == 1 || !self.episodes.is_empty())
             && self.watch.as_ref().is_none_or(PollWatch::is_valid)
             && are_valid(&self.ended)
+            && RecordedCrowd::are_valid(&self.recorded)
             && valid_checkpoint(self.controller_version, &self.target, &self.input, &self.episodes)
     }
     pub fn key(&self) -> Result<String> {
@@ -559,6 +573,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
             input: first.input.clone(),
             watch: first.watch.clone(),
             ended: first.ended.clone(),
+            recorded: first.recorded.clone(),
             episodes: Vec::new(),
         };
         let count = parts.len() as u32;
@@ -571,6 +586,7 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpointPart<Episode> {
                 || part.input != checkpoint.input
                 || part.watch != checkpoint.watch
                 || part.ended != checkpoint.ended
+                || part.recorded != checkpoint.recorded
             {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }

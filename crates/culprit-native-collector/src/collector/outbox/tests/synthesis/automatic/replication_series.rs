@@ -23,6 +23,7 @@ fn without_an_incident(input: &DiagnosticInput) -> DiagnosticUpdate {
             watch: None,
             episodes: vec![],
             ended: vec![],
+            recorded: vec![],
         },
     }
 }

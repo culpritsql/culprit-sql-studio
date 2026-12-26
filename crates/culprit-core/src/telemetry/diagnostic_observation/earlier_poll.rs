@@ -15,6 +15,7 @@ pub fn a_second_earlier(source: &CollectionDescription, input: &DiagnosticCaptur
         input: input.clone(),
         watch: Some(watched(None, &input.source_scope_id, &earlier, true)),
         ended: vec![],
+        recorded: vec![],
         episodes: vec![],
     }
 }

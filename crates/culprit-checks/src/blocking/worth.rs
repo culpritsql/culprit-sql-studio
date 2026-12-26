@@ -11,11 +11,15 @@ use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitExtent};
 use culprit_model::{ActivityKey, Counter, UtcInstant, identity::NativeActivityIdentity};
 use culprit_protocol::{
     activity::{ActivityPoint, CountedWaiters},
-    blocking::{PollWatch, UnmeasuredWait, WaitCrowd},
+    blocking::{PollWatch, RecordedCrowd, UnmeasuredWait, WaitCrowd},
 };
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// A recorded read comes every five minutes, and less often if the collector has many databases to read. Whatever two
+/// reads in a row show within an hour goes on. The hour is chosen, not measured.
+const NEXT_READ_MS: u64 = 60 * 60 * 1_000;
 
 /// Those who wait together, as far as a limit asks for them.
 #[derive(Clone, Debug, Default)]
@@ -153,7 +157,7 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
 ) -> Sorted<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
     let before = before.filter(|last| last.scope_id == watch.scope_id && last.at < watch.at);
     let crowds = before.filter(|_| sees_every_waiter).map(|last| last.short.crowds.iter()).into_iter().flatten();
-    let crowds = crowds.filter(|crowd| is_recent(crowd, &watch.at)).map(|crowd| crowd.trouble.as_str()).collect();
+    let crowds = crowds.filter(|crowd| is_shortly_before(crowd, &watch.at, QUIET_MS)).map(|crowd| crowd.trouble.as_str()).collect();
     let candidates = seen.iter().map(|one| Candidate {
         wait: &one.wait,
         waiting: Waiting::all(&one.waiting, one.counted, before),
@@ -175,15 +179,17 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     sorted
 }
 
-fn is_recent(crowd: &WaitCrowd, at: &UtcInstant) -> bool {
-    u64::try_from((at.datetime() - crowd.at.datetime()).num_milliseconds()).is_ok_and(|age| age < QUIET_MS)
+/// Whether `crowd` was seen before `at`, and less than `within_ms` before it.
+fn is_shortly_before(crowd: &WaitCrowd, at: &UtcInstant, within_ms: u64) -> bool {
+    u64::try_from((at.datetime() - crowd.at.datetime()).num_milliseconds()).is_ok_and(|age| (1..within_ms).contains(&age))
 }
 
-/// Whether the last recorded read of `scope` showed this crowd too, a short time before `at`. The polls see other waits, so
-/// they neither confirm nor clear it.
-pub fn was_recorded_before(watch: &PollWatch, scope: &str, trouble: &str, at: &UtcInstant) -> bool {
-    let is_it = |crowd: &WaitCrowd| crowd.trouble == trouble && crowd.at < *at && is_recent(crowd, at);
-    watch.recorded.iter().any(|one| one.scope == scope && is_it(&one.crowd))
+/// Whether the last recorded read of `scope` showed this crowd too. The polls see other waits, so they neither confirm nor
+/// clear it.
+pub fn was_recorded_before(recorded: &[RecordedCrowd], scope: &str, trouble: &str, at: &UtcInstant) -> bool {
+    recorded.iter().any(|one| {
+        one.scope == scope && one.crowd.trouble == trouble && is_shortly_before(&one.crowd, at, NEXT_READ_MS)
+    })
 }
 
 /// What the next poll needs to recognize this wait. `None` if its time was measured, because then only that counts.

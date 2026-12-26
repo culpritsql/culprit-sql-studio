@@ -36,6 +36,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
     ended: Vec<EndedStatement>,
+    /// What many waited for at once in the last recorded read of each scope.
+    recorded: Vec<RecordedCrowd>,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
 }
 
@@ -87,6 +89,7 @@ where
             observed: BTreeSet::new(),
             watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
+            recorded: previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default(),
             revisions: Vec::new(),
         })
     }
@@ -268,12 +271,9 @@ where
             (history.signal.original_span().is_some() && history.scope.same_scope(scope))
                 .then(|| Absence { recovery: groups.recovery_proof(scope, history, &recovered), issue: None })
         })?;
-        // Before the first poll nothing can keep them. The read after the next one then finds them.
-        if let Some(watch) = &mut self.watch {
-            let at = self.at;
-            let crowds = groups.crowds().map(|key| WaitCrowd { trouble: key.into(), at: at.clone() });
-            watch.remember_recorded(&scope.key()?, crowds);
-        }
+        let at = self.at;
+        let crowds = groups.crowds().map(|key| WaitCrowd { trouble: key.into(), at: at.clone() });
+        RecordedCrowd::remember(&mut self.recorded, &scope.key()?, crowds);
         self.finish()
     }
 
@@ -356,6 +356,7 @@ where
             self.input,
             self.watch,
             self.ended,
+            self.recorded,
             episodes,
             self.revisions,
         )?;

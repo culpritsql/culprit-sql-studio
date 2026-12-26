@@ -200,6 +200,7 @@ pub fn transaction_metadata_continuation_history(
         input: episode.latest.capture_ref(),
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![episode],
     };
     let update = observe_diagnostic_activity(
@@ -260,6 +261,7 @@ pub fn transaction_metadata_continuation_history(
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: vec![revision.episode.clone()],
     };
     checkpoint.id = checkpoint.expected_id().unwrap();

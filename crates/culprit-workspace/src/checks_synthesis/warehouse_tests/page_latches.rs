@@ -115,6 +115,7 @@ pub(in crate::checks_synthesis) async fn seal_diagnostics(episode: DiagnosticEpi
         parts: 1,
         watch: None,
         ended: vec![],
+        recorded: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
