@@ -104,6 +104,7 @@ impl Provider for YugabyteBinding {
     }
 }
 
+mod captures;
 mod recipes;
 
 #[async_trait::async_trait]

@@ -4,12 +4,7 @@ mod frozen;
 mod pgwire_activity;
 mod profile;
 mod snapshot;
-pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
-mod yugabyte;
-pub use yugabyte::{
-    YugabyteOperationalBinding, YugabytePageBinding, bind_yugabyte_progress, bind_yugabyte_progress_snapshot,
-    yugabyte_progress_origin,
-};
+pub use pgwire_activity::bind_postgres_activity;
 
 use culprit_protocol::invalid_source;
 pub use culprit_protocol::{PageBinding, SettingsBinding};

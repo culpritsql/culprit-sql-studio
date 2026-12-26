@@ -167,7 +167,7 @@ pub(crate) fn original_source() -> CollectionDescription {
     }
 }
 pub(crate) fn original_focus() -> ActivityRequestFocus {
-    let mut original = culprit_core::telemetry::family_activity::bind_point(
+    let mut original = crate::captures::bind_point(
         culprit_yugabyte_knowledge::family::activity::ActivityRow::decode(
             &actor(BACKEND, REQUEST),
             "16384",

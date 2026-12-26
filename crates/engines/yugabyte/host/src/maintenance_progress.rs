@@ -20,7 +20,7 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Mainte
         &CollectionBudget::default().intersection(&Route::MaintenanceProgress.declared().limit),
     )
     .await?;
-    culprit_core::read_adapter::bind_yugabyte_progress_snapshot(read, focus)
+    crate::captures::bind_yugabyte_progress_snapshot(read, focus)
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! Native YSQL declarations and dispatch use the same routes; PostgreSQL wire sharing grants no extra sources.
 
-use culprit_core::{read_adapter::YugabytePageBinding, telemetry::*};
+use crate::captures::{self, YugabytePageBinding};
+use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_read::{FrozenSource, SnapshotSource};
@@ -28,20 +29,20 @@ fn open_route(route: Route, driver: &YugabyteProvider, request: &CollectionReque
     match route {
         Route::Activity => Ok(Box::new(FrozenSource::bind(
             Box::new(driver.read_activity(&request.budget)),
-            culprit_core::read_adapter::bind_yugabyte_activity,
+            captures::bind_yugabyte_activity,
             request,
         )?)),
         Route::MaintenanceProgress => {
-            let origin = culprit_core::read_adapter::yugabyte_progress_origin(request)?;
+            let origin = captures::yugabyte_progress_origin(request)?;
             Ok(Box::new(FrozenSource::bind(
                 Box::new(driver.read_progress(origin.into_owned(), &request.budget)),
-                culprit_core::read_adapter::bind_yugabyte_progress,
+                captures::bind_yugabyte_progress,
                 request,
             )?))
         }
         Route::Operational => {
             let native = driver.read_operational(&request.budget);
-            Ok(Box::new(SnapshotSource::new(native, culprit_core::read_adapter::YugabyteOperationalBinding, request)?))
+            Ok(Box::new(SnapshotSource::new(native, captures::YugabyteOperationalBinding, request)?))
         }
         Route::Snapshot(recipe) => {
             let native = driver.read_page_stream(recipe, &request.budget);

@@ -2,13 +2,17 @@
 
 use culprit_yugabyte_knowledge::{
     evidence::{YugabyteFact, ysql_operational_source},
+    family::activity_point::{BackendPoint, bind_backend},
     maintenance_progress::YsqlMaintenanceProgressObservation,
 };
 
-use super::{PageBinding, SnapshotRecord};
-use crate::{Observation, ObservationBody, telemetry::*};
+use culprit_core::{
+    Observation, ObservationBody,
+    read_adapter::{FrozenObservation, PageBinding, SnapshotRecord},
+    telemetry::*,
+};
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
-use culprit_protocol::{ObservedSourceId, SourcePartition, StatementPopulation};
+use culprit_protocol::{ObservedSourceId, SourcePartition, StatementPopulation, activity::ActivityFrame};
 use culprit_yugabyte_knowledge::paged_capture::{PageHeader, PageRow};
 
 pub struct YugabytePageBinding;
@@ -90,10 +94,13 @@ fn bind_maintenance(point: YsqlMaintenanceProgressObservation, source: ObservedS
 pub fn bind_yugabyte_progress(
     read: culprit_protocol::request_work::FocusedRequestRead<YsqlMaintenanceProgressObservation>,
     request: &CollectionRequest,
-) -> Result<super::FrozenObservation> {
+) -> Result<FrozenObservation> {
     let captured = bind_yugabyte_progress_snapshot(read, progress_focus(request)?)?;
-    crate::adapter_capture::request_frame(culprit_yugabyte_knowledge::reads::progress::SOURCE, captured.into_read())
-        .for_request(request)
+    culprit_core::adapter_capture::request_frame(
+        culprit_yugabyte_knowledge::reads::progress::SOURCE,
+        captured.into_read(),
+    )
+    .for_request(request)
 }
 
 use culprit_yugabyte_knowledge::operational::{OperationalHeader, OperationalRead, OperationalRow};
@@ -128,12 +135,24 @@ impl PageBinding<BuiltinCaptureFiles, OperationalHeader, culprit_protocol::Snaps
                 OperationalRow::Termination(event) => Observation::sample(
                     source,
                     event.key()?,
-                    ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(
-                        event,
-                    )))),
+                    ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(YugabyteFact::Termination(
+                        Box::new(event),
+                    ))),
                 ),
             };
             Ok(TelemetryRecord::Operational(point))
         })
     }
+}
+
+pub fn bind_yugabyte_activity(
+    frame: ActivityFrame<BackendPoint>,
+    request: &CollectionRequest,
+) -> Result<FrozenObservation> {
+    let source = frame.snapshot.coverage.source.clone();
+    culprit_core::adapter_capture::activity_frame(frame, culprit_yugabyte_knowledge::ID, source, bind_point)?
+        .for_request(request)
+}
+pub fn bind_point(point: BackendPoint) -> ActivityObservation {
+    bind_backend(point, SessionNativeContext::Postgres, |never| match never {})
 }

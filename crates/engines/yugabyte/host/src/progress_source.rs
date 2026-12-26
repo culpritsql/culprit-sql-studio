@@ -1,5 +1,6 @@
 use super::focus_fixture::{self as test_support, Reader as NativeReader};
-use culprit_core::{read_adapter::bind_yugabyte_progress, telemetry::*};
+use crate::captures::bind_yugabyte_progress;
+use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::FrozenSource;
