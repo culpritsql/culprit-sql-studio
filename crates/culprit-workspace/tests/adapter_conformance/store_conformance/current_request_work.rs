@@ -323,7 +323,7 @@ pub async fn current_execution_profile_uses_same_canonical_eof_reader_and_preser
         assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::MissingRows);
     }
 }
-pub async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and_never_repairs_originals<
+pub async fn public_profile_counter_plan_or_focus_tamper_never_passes_and_never_replaces_the_originals<
     H: StoreEvidenceHarness,
 >() {
     let (source, records) =

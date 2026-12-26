@@ -156,7 +156,7 @@ pub async fn explicit_recovery_hydrates_large_native_plans_from_one_exact_batch_
     }
 }
 
-pub async fn recovery_hydration_cannot_repair_a_changed_native_definition_receipt<H: StoreEvidenceHarness>() {
+pub async fn a_changed_native_definition_never_passes_and_recovery_brings_the_original<H: StoreEvidenceHarness>() {
     for (source, records) in [
         crate::capture_fixtures::object_definitions::object_definition_hydration_evidence(),
         crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence(),

@@ -520,8 +520,8 @@ macro_rules! analytical_store_conformance_tests {
                 $crate::adapter_conformance::store_conformance::current_request_work::current_execution_profile_uses_same_canonical_eof_reader_and_preserves_unknowns_without_public_authority::<$harness>().await;
             }
             #[tokio::test]
-            async fn public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and_never_repairs_originals() {
-                $crate::adapter_conformance::store_conformance::current_request_work::public_profile_counter_plan_or_focus_tamper_refuses_before_recovery_and_never_repairs_originals::<$harness>().await;
+            async fn public_profile_counter_plan_or_focus_tamper_never_passes_and_never_replaces_the_originals() {
+                $crate::adapter_conformance::store_conformance::current_request_work::public_profile_counter_plan_or_focus_tamper_never_passes_and_never_replaces_the_originals::<$harness>().await;
             }
             #[tokio::test]
             async fn clickhouse_process_work_keeps_its_original_request_and_exact_counters() {
@@ -733,8 +733,8 @@ macro_rules! analytical_store_conformance_tests {
         mod object_definitions {
             mod tvp_loops {
                 #[tokio::test]
-                async fn changed_tvp_proof_or_module_metadata_cannot_be_repaired_by_a_native_payload() {
-                    $crate::adapter_conformance::store_conformance::object_definitions::tvp_loops::changed_tvp_proof_or_module_metadata_cannot_be_repaired_by_a_native_payload::<$harness>().await;
+                async fn changed_tvp_proof_or_module_metadata_never_passes_and_a_native_payload_brings_the_original() {
+                    $crate::adapter_conformance::store_conformance::object_definitions::tvp_loops::changed_tvp_proof_or_module_metadata_never_passes_and_a_native_payload_brings_the_original::<$harness>().await;
                 }
                 #[tokio::test]
                 async fn a_missing_tvp_definition_stays_an_explicit_gap_without_native_fallback_or_coverage_rewrite() {
@@ -758,8 +758,8 @@ macro_rules! analytical_store_conformance_tests {
                 $crate::adapter_conformance::store_conformance::object_definitions::explicit_recovery_hydrates_large_native_plans_from_one_exact_batch_without_changing_source_coverage::<$harness>().await;
             }
             #[tokio::test]
-            async fn recovery_hydration_cannot_repair_a_changed_native_definition_receipt() {
-                $crate::adapter_conformance::store_conformance::object_definitions::recovery_hydration_cannot_repair_a_changed_native_definition_receipt::<$harness>().await;
+            async fn a_changed_native_definition_never_passes_and_recovery_brings_the_original() {
+                $crate::adapter_conformance::store_conformance::object_definitions::a_changed_native_definition_never_passes_and_recovery_brings_the_original::<$harness>().await;
             }
             #[tokio::test]
             async fn missing_warehouse_definition_rows_do_not_become_native_empty_or_complete_read() {

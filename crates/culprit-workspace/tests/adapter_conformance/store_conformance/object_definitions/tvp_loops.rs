@@ -3,7 +3,9 @@ use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_lo
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_protocol::TelemetryStream;
 
-pub async fn changed_tvp_proof_or_module_metadata_cannot_be_repaired_by_a_native_payload<H: StoreEvidenceHarness>() {
+pub async fn changed_tvp_proof_or_module_metadata_never_passes_and_a_native_payload_brings_the_original<
+    H: StoreEvidenceHarness,
+>() {
     let (source, records) = tvp_loop_evidence(TvpLoopCase::CountedJoin);
     let fixture = Fixture::new::<H>(source, records).await;
     let schema = fixture.catalog.get(TelemetryStream::ObjectDefinitions).unwrap();
