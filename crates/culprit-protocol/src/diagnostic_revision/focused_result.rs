@@ -33,6 +33,11 @@ impl<Report> FocusResult<Report> {
         Self::new(DiagnosticAnalysisStatus::Analyzed, None, Some(report))
     }
 
+    /// The answer is all that was asked for. It says more about those whom the poll saw, and has no report of its own.
+    pub fn answered(answer: NewAnswer) -> Self {
+        Self::new(DiagnosticAnalysisStatus::Recorded, None, None).with_answer(answer)
+    }
+
     pub fn partial(report: Option<Report>, issue: DiagnosticAnalysisIssue) -> Self {
         Self::new(DiagnosticAnalysisStatus::Partial, Some(issue), report)
     }

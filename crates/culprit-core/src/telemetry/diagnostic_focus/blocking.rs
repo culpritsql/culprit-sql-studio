@@ -38,6 +38,16 @@ pub fn analyze_diagnostic_blocking(
             let known = result.chain.answers.iter().any(|answer| answer.is_known());
             let found = |found: FocusResult<DiagnosticReport>| found.with_answer(NewAnswer::of(&answered));
             let late = result.chain.ran_out_of_time().then(DiagnosticAnalysisIssue::not_in_time);
+            // Without a lock there is no chain to follow, so nobody looked who waits now. The texts are all that was asked for.
+            if !result.focus.is_blocking_focus() {
+                let refused = |code| DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
+                return Ok(match (late, result.chain.refused_statements()) {
+                    (Some(late), _) => FocusResult::partial(None, late),
+                    (None, Some(code)) => FocusResult::unresolved(None, refused(code)),
+                    (None, None) if known => FocusResult::answered(NewAnswer::of(&answered)),
+                    (None, None) => FocusResult::partial(None, DiagnosticAnalysisIssue::NativeContextGone),
+                });
+            }
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
                 && let Some(waiter) = frame.row(&result.focus.original.key).and_then(|row| row.reference)

@@ -803,6 +803,24 @@ fn a_question_asks_only_once_about_waiters_that_run_the_same() {
     assert_eq!(ids(&rows), ["51", "62", "61", "95"], "the request that the question is about runs it too");
 }
 
+/// Whoever used up the log rate has to show its SQL, however many wait. So does a large transaction that waits for nothing.
+#[test]
+fn a_question_about_the_log_rate_has_room_for_who_wrote_the_most() {
+    let own_statement = |mut row: Point| {
+        row.statement_identity = Some(NativeIdentity::new(format!("statement of {}", row.key.session.id)));
+        row
+    };
+    let mut rows: Vec<_> = (200..260).map(|id: u32| waits_for_log(&id.to_string(), 2_000, true)).collect();
+    rows.push(waits_for_log("300", 90 * MUCH_LOG, true));
+    let mut runs = waits_for_log("301", 50 * MUCH_LOG, true);
+    runs.wait = None;
+    rows.push(runs);
+    let rows: Vec<_> = rows.into_iter().map(own_statement).collect();
+    let chain = seen(&rows, true, |seen| rest_of_the_chain(&seen, &rows[0].key, Some(&LOG_RATE)));
+    let ids: Vec<_> = chain.members.iter().map(|member| member.key.session.id.as_str()).collect();
+    assert_eq!((ids.len(), &ids[..2]), (MAX_CHAIN_MEMBERS - 1, &["300", "301"][..]));
+}
+
 #[test]
 fn a_question_about_a_page_names_everybody_who_waits_for_it() {
     let waits = |id: &str, on: &str, statement: &str| {

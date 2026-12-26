@@ -128,7 +128,12 @@ fn without_a_measured_time_the_same_request_has_to_wait_in_two_polls() {
 }
 
 /// Requests of SQL Server that wait for something of the whole server or the database, and for no page.
-fn resource_waiters(class: ActivityWaitClass, first: u32, count: u32, waited_ms: u64) -> Vec<ActivityObservation> {
+pub(super) fn resource_waiters(
+    class: ActivityWaitClass,
+    first: u32,
+    count: u32,
+    waited_ms: u64,
+) -> Vec<ActivityObservation> {
     let mut rows = page_waiters(first, count, waited_ms);
     for wait in rows.iter_mut().filter_map(|row| row.wait.as_mut()) {
         (wait.class, wait.native_type) = (Some(class), Some("native-wait".into()));

@@ -125,19 +125,13 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     classifier: &(impl BlockingClassifier + ?Sized),
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
-    let (groups, mut candidates) = candidates(seen, &waits, key, contended);
-    let mut having = having_most(seen, key, &candidates);
-    // However many wait, the case has room for those who had what they wait for.
-    let first = candidates.partition_point(|one| one.rank(key) < ONLY_WAITS);
-    let largest = having.drain(..having.len().min(LARGEST)).collect::<Vec<_>>();
-    candidates.splice(first..first, largest);
-    candidates.append(&mut having);
+    let (groups, candidates) = candidates(seen, &waits, key, contended);
     let case = Case { seen, groups, candidates, start_times_round_to_ms: classifier.start_times_round_to_ms() };
     largest_that_fits(|most| case.listing(most))
 }
 
-/// The others that a follow-up asks about: those of the chain, and those who wait for the same. Those who blocked come
-/// first, because one question has room for few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
+/// The others that a follow-up asks about: those of the chain, those who wait for the same, and those who had much of what
+/// ran short. Those who blocked or used it up come first, because one question has room for few of them. Of those who only wait and all run the same, one is enough: its text is the text of all.
 ///
 /// A server that forgets what has ended can't answer, so nobody is asked about there.
 pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
@@ -198,6 +192,12 @@ fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
         }
     }
     candidates.sort_by_key(|one| (one.rank(key), Reverse(one.waiters), Reverse(one.waited()), one.label()));
+    let mut having = having_most(seen, key, &candidates);
+    // However many wait, there is room for those who had what they wait for.
+    let first = candidates.partition_point(|one| one.rank(key) < ONLY_WAITS);
+    let largest = having.drain(..having.len().min(LARGEST)).collect::<Vec<_>>();
+    candidates.splice(first..first, largest);
+    candidates.append(&mut having);
     (groups, candidates)
 }
 

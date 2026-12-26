@@ -9,6 +9,8 @@ pub struct BlockingLookup {
     pub origin: NativeRequestOrigin,
     pub epoch: String,
     pub query_hash: Option<String>,
+    /// Without a lock there is no chain to follow. The question is then only about what the poll had recorded.
+    pub waits_for_lock: bool,
     pub owner_sessions: Vec<NativeActivityIdentity>,
     /// What the poll had recorded of everybody in the question.
     pub recorded: Vec<RecordedWork>,
@@ -30,7 +32,7 @@ impl BlockingLookup {
         Lock: culprit_protocol::activity::ActivityLock,
     {
         validate_blocking_focus(
-            focus.is_blocking_focus(),
+            focus.has_others_to_ask_about(),
             &focus.source,
             &focus.target,
             focus.original.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
@@ -53,6 +55,7 @@ impl BlockingLookup {
             epoch: focus.epoch.clone(),
             query_hash: focus.original.query_hash.clone(),
             owner_sessions: owners.collect(),
+            waits_for_lock: focus.is_blocking_focus(),
         })
     }
 }

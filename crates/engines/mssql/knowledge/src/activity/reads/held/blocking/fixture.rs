@@ -164,5 +164,6 @@ pub async fn lookup_from(server: Server<'_>, waiter: NativeRow) -> BlockingLooku
         epoch: frame.snapshot.epoch.clone().unwrap(),
         query_hash: current.query_hash.clone(),
         owner_sessions: owners,
+        waits_for_lock: true,
     }
 }

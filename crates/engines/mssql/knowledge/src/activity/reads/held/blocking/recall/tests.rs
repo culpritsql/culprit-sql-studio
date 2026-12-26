@@ -1,4 +1,4 @@
-use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
+use super::super::fixture::{asked, bound, lookup_of, owner, reader, replies, waiter};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::fixture::without_statement;
@@ -6,7 +6,7 @@ use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, ReadResult};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::identity::FocusedRequestBinding;
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 async fn asking_about(sessions: Vec<NativeRow>) -> BlockingLookup {
@@ -71,6 +71,28 @@ async fn a_chain_that_is_gone_still_brings_the_texts_of_what_the_poll_saw() {
     let last = text_of(last.code.as_ref().and_then(RequestCode::batch).unwrap());
     assert!(last.contains("dbo.orders") && !last.contains("private"), "{last}");
     assert_eq!(current.query_count(), 8, "one query more, whatever the number of sessions");
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+/// Whoever waits for the log rate blocks nobody. A look at all sessions would find nothing more, and it costs the most.
+#[tokio::test]
+async fn a_question_without_a_lock_reads_the_texts_and_no_session() {
+    let lookup = BlockingLookup { waits_for_lock: false, ..asking_about(vec![waiter(), owner()]).await };
+    let batch = "02".repeat(20);
+    let texts = vec![
+        text(0, Some("INSERT dbo.orders VALUES(42)"), None, None),
+        text(1, Some("UPDATE dbo.orders SET note='private'"), None, Some(&batch)),
+    ];
+    // The same server before and after, and nothing in between.
+    let mut current =
+        reader(with_answers([bound(), bound()].into_iter().flatten().collect(), texts), CollectionBudget::default());
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
+    assert_eq!(read.outcome.membership, FocusedRequestMembership::NotObserved);
+    assert!(read.frame.rows.is_empty() && read.missing.is_empty());
+    assert!(text_of(&about(&read.answers, "42").statement).contains("dbo.orders"));
+    assert!(about(&read.answers, "55").code.as_ref().and_then(RequestCode::batch).is_some());
+    assert_eq!(current.query_count(), 7, "three that name the server, twice, and one for all the texts");
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 

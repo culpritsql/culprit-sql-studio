@@ -34,6 +34,7 @@ mod compiler_admission;
 mod current_request_work;
 mod investigations;
 mod limits;
+mod log_rate;
 mod long_runs;
 mod page_read_once;
 mod page_waiters;

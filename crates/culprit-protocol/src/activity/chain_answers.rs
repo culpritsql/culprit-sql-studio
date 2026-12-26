@@ -5,6 +5,7 @@ use super::{
     chain::{are_valid, is_zero},
     missing_parts,
 };
+use culprit_model::ErrorCode;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -35,6 +36,14 @@ impl ChainAnswers {
     /// Another try can still bring a part that ran out of time. One that the server refuses stays missing.
     pub fn ran_out_of_time(&self) -> bool {
         self.missing.iter().any(|part| part.reason == MissingReason::NotInTime)
+    }
+
+    /// The error with which the server refused to say what they ran.
+    pub fn refused_statements(&self) -> Option<ErrorCode> {
+        self.missing.iter().find_map(|one| match (one.part, one.reason) {
+            (AnswerPart::Statements, MissingReason::Refused { code }) => Some(code),
+            _ => None,
+        })
     }
 
     /// Who waits for whom is always there. This is about what stands with each of them.

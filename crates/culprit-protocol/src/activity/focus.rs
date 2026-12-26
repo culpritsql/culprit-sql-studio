@@ -1,6 +1,7 @@
 //! An admitted lookup binds one original participant and native identity to its source receipt.
 use super::{
-    ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, AskedChain, NativeSessionDetails,
+    ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, ActivityWaitClass, AskedChain,
+    NativeSessionDetails,
 };
 use crate::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
@@ -302,6 +303,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
 
     pub fn is_blocking_focus(&self) -> bool {
         self.is_valid() && self.original.waiting_on_lock == Some(true)
+    }
+
+    /// Whether others have a part in its wait: those who have the lock, or those who use up what it needs.
+    pub fn has_others_to_ask_about(&self) -> bool {
+        let class = self.original.request_wait().and_then(|wait| wait.class);
+        self.is_blocking_focus() || self.is_valid() && class.is_some_and(ActivityWaitClass::is_shortage)
     }
 
     pub fn is_valid(&self) -> bool {

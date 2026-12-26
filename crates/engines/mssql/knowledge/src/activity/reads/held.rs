@@ -171,6 +171,17 @@ pub struct ActivityBaseline {
     restriction: Option<Error>,
 }
 impl ActivityBaseline {
+    /// For a question that needs no session, only the proof that it reached the same server.
+    fn of_nobody(owner: &crate::local_source::Context) -> Self {
+        Self {
+            frame: ActivityFrame { context: owner.activity.clone(), records: Vec::new() },
+            native_rows: 0,
+            counted: CountedSessions::default(),
+            coverage: StateSourceCoverage::observed(blocking::SOURCE.into(), 0, false),
+            restriction: None,
+        }
+    }
+
     pub fn into_complete(self) -> Result<ActivityFrame> {
         if let Some(error) = self.restriction {
             return Err(error);
@@ -321,7 +332,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         focus: &crate::activity::blocking::BlockingLookup,
         owner: &crate::local_source::Context,
     ) -> Result<ActivityBaseline> {
-        if let blocking::BlockingScope::AzureDatabase = blocking::BlockingScope::resolve(owner, focus)? {
+        let scope = blocking::BlockingScope::resolve(owner, focus)?;
+        if !focus.waits_for_lock {
+            return Ok(ActivityBaseline::of_nobody(owner));
+        }
+        if let blocking::BlockingScope::AzureDatabase = scope {
             crate::resources::reads::admission::admit_resources(&mut self.io)
                 .await
                 .map_err(crate::session::ReadError::into_error)?;

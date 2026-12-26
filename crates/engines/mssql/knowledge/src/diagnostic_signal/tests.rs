@@ -83,8 +83,12 @@ fn only_a_worker_wait_is_asked_about_without_an_enrolled_request() {
         let expected = (class == Class::WorkerQueue).then_some(MssqlQuestion::WorkerStarvation);
         assert_eq!(signal.unenrolled_wait_question(), expected, "{class:?}");
         // Memory and compilation have a report of their own. The case follows it, and not each of its other reads.
-        let general = matches!(class, Class::ExecutionGrant | Class::CompilationAdmission);
-        let general = if general { GeneralQuestion::AboutTheRequest } else { GeneralQuestion::Nothing };
+        let general = match class {
+            Class::ExecutionGrant | Class::CompilationAdmission => GeneralQuestion::AboutTheRequest,
+            // No poll shows a text, and the question about the log's components names nobody.
+            Class::LogRateGovernance => GeneralQuestion::AboutThoseInvolved,
+            _ => GeneralQuestion::Nothing,
+        };
         assert_eq!(signal.general_question(), general, "{class:?}");
         assert_eq!(signal.contended(), Some(Contended::Shortage(class)), "what all who wait like this have in common");
     }

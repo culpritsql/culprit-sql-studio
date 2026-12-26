@@ -50,7 +50,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let connection_generation = authority.connection_generation();
         let shows_schema_locks = BlockingScope::shows_schema_locks(&authority.activity);
         self.require_blocking_connection(connection_generation)?;
-        let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
+        let selected = if focus.waits_for_lock {
+            BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?
+        } else {
+            BlockingSelection::of_nobody(&self.options.budget)
+        };
         selected.restrict(&mut pending);
         let origin = focus.origin.as_origin();
         let mut missing = Vec::new();
@@ -174,6 +178,12 @@ struct BlockingSelection {
     context: BlockingContextSelection,
 }
 impl BlockingSelection {
+    /// The same server answers, and no session was read there.
+    fn of_nobody(budget: &CollectionBudget) -> Self {
+        let context = not_read(BTreeSet::new(), budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS));
+        Self { binding: FocusedRequestBinding::Matched, context }
+    }
+
     fn from_frame(frame: &ActivityFrame, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
         let actor = focus.origin.as_origin().actor;
         let binding = binding(focus, &frame.records)?;
@@ -196,7 +206,7 @@ impl BlockingSelection {
         Ok(Self { binding, context })
     }
     fn observed(&self) -> bool {
-        self.binding == FocusedRequestBinding::Matched
+        self.binding == FocusedRequestBinding::Matched && !self.context.keys.is_empty()
     }
     fn restrict(&self, pending: &mut PendingActivityFrame) {
         pending.baseline.frame.records.retain(|row| self.context.keys.contains(&row.facts.key));

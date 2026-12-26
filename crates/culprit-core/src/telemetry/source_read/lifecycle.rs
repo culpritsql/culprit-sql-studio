@@ -221,14 +221,18 @@ impl DiagnosticSignal {
 
     /// Whether the row in which a poll saw the request is enough to plan the general question of its case.
     pub fn asks_about_its_request(&self) -> bool {
-        self.general_question() == GeneralQuestion::AboutTheRequest
+        matches!(self.general_question(), GeneralQuestion::AboutTheRequest | GeneralQuestion::AboutThoseInvolved)
+    }
+
+    /// Whether its general question is the one about those who take part, which all engines share.
+    pub fn asks_about_those_involved(&self) -> bool {
+        self.general_question() == GeneralQuestion::AboutThoseInvolved
     }
 
     fn general_question(&self) -> GeneralQuestion {
         match self {
-            Self::LockWait { .. } | Self::Activity { condition: ActivityCondition::LongRunning, .. } => {
-                GeneralQuestion::AboutTheRequest
-            }
+            Self::LockWait { .. } => GeneralQuestion::AboutThoseInvolved,
+            Self::Activity { condition: ActivityCondition::LongRunning, .. } => GeneralQuestion::AboutTheRequest,
             Self::Engine(signal) => signal.general_question(),
             Self::OriginalObservation { .. } | Self::Activity { .. } | Self::ClientResultOutput { .. } => {
                 GeneralQuestion::Nothing

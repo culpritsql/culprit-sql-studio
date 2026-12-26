@@ -16,7 +16,7 @@ asks!(MssqlDiagnosticSignal {
     ]),
     PageTaskWait => Asks::Reads(&["mssql.focused-page-task-holders"]),
     RequestMemory => Asks::Reads(&["mssql.focused-request-memory"]),
-    LogRateGovernance => Asks::Reads(&["mssql.hyperscale-log-components"]),
+    LogRateGovernance => Asks::Reads(&["mssql.blocking", "mssql.hyperscale-log-components"]),
     CompilationAdmission => Asks::Reads(&[
         "mssql.focused-compiler-admission",
         "mssql.focused-shared-compiler-admission",

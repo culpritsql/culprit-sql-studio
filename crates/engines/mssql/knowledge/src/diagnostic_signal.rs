@@ -174,6 +174,7 @@ impl OwnSignal for MssqlDiagnosticSignal {
         match self {
             // The poll saw the request. Which task waited for which page comes from the page of tasks.
             Self::PageTaskWait { .. } => GeneralQuestion::AboutItsEvidence,
+            Self::LogRateGovernance { .. } => GeneralQuestion::AboutThoseInvolved,
             _ if self.primary_questions(None).iter().any(Option::is_some) => GeneralQuestion::AboutTheRequest,
             _ => GeneralQuestion::Nothing,
         }

@@ -57,6 +57,7 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
         epoch: frame.snapshot.epoch.clone().unwrap(),
         query_hash: current.query_hash.clone(),
         owner_sessions: owners,
+        waits_for_lock: true,
     };
     (lookup, frame.context)
 }
@@ -149,6 +150,7 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
                     epoch: lookup.epoch.clone(),
                     query_hash: lookup.query_hash.clone(),
                     owner_sessions: lookup.owner_sessions.clone(),
+                    waits_for_lock: true,
                 },
                 profile: Some(guard.binding()),
             },

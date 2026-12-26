@@ -2265,6 +2265,12 @@ statement, all of that log is from it. Otherwise an earlier statement can have w
 are listed too, the ones with the most first, and nothing is said against them. Sessions that commit after each small
 change have no open transaction that shows what they wrote. Query Store has it for each query and hour.
 
+The polls read no SQL, so this incident asks once for the text of what they run: first of those who used the rate up,
+then of the others with the most log, and then of the ones who only wait, for up to twelve different statements. SQL
+Server finds each text by the name that the poll recorded, so the statement may have ended by then, as long as the text
+is still in the server's memory. This question doesn't look at the sessions again. On Azure SQL Database it isn't held
+back while the log is at its limit either, because that is what the incident is about.
+
 ## Session and request census
 
 SQL Server Activity retains selected-database user sessions, including idle and dormant rows, together with their

@@ -12,14 +12,14 @@ pub const SOURCE: &str = "mssql-blocking";
 
 /// Blocking lookups require a qualified writable SQL Server sessions focus with session-generation authority.
 pub fn validate_blocking_focus(
-    is_blocking_focus: bool,
+    has_others_to_ask_about: bool,
     source: &str,
     target: &CollectionTarget,
     has_session_generation_authority: bool,
     database_writable: Option<bool>,
     partition: &SourcePartition,
 ) -> Result<()> {
-    if !is_blocking_focus
+    if !has_others_to_ask_about
         || source != ACTIVITY_SESSIONS_SOURCE
         || target.engine() != crate::ID
         || !has_session_generation_authority

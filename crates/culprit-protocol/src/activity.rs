@@ -159,6 +159,14 @@ impl ActivityWaitClass {
     pub const fn is_transaction_metadata(self) -> bool {
         matches!(self, Self::SubtransactionMetadata | Self::MultiTransactionMetadata)
     }
+
+    /// Whether requests wait for it because there isn't enough for all of them. Those who have it are then worth a question.
+    pub const fn is_shortage(self) -> bool {
+        match self {
+            Self::LogRateGovernance | Self::ExecutionGrant | Self::CompilationAdmission | Self::WorkerQueue => true,
+            Self::SubtransactionMetadata | Self::MultiTransactionMetadata | Self::OwnPause => false,
+        }
+    }
 }
 
 /// Unknown blocking evidence cannot clear an incident previously established for the same request.

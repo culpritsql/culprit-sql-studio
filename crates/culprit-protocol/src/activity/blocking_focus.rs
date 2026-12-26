@@ -93,7 +93,7 @@ impl<Row> ActivityBlockingFocusResult<Row> {
 
 impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>> {
     pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
-        self.focus.is_blocking_focus()
+        self.focus.has_others_to_ask_about()
             && self.chain.is_valid()
             && snapshot.is_valid()
             && !snapshot.coverage.complete_scope

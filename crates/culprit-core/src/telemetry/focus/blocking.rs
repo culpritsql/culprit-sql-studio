@@ -14,9 +14,15 @@ use culprit_protocol::{
 
 impl DiagnosticEpisode {
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        self.matches_request_origin(focus)
-            && focus.is_blocking_focus()
-            && matches!(self.signal, DiagnosticSignal::LockWait { .. })
+        self.matches_request_origin(focus) && self.signal.asks_about_those_involved() && self.waits_like(focus)
+    }
+
+    /// Whether this request waits for what the incident is about.
+    fn waits_like(&self, focus: &ActivityRequestFocus) -> bool {
+        match self.signal.contended() {
+            Some(contended) => focus.has_others_to_ask_about() && focus.original.waits_for(&contended),
+            None => focus.is_blocking_focus(),
+        }
     }
 
     /// What a question needs besides the row that it is about.
@@ -64,7 +70,7 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.owes_primary_analysis() || !matches!(self.signal, DiagnosticSignal::LockWait { .. }) {
+        if !self.owes_primary_analysis() || !self.signal.asks_about_those_involved() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         // The server only counted those who wait, so there is nobody to ask about.
@@ -75,7 +81,7 @@ impl DiagnosticEpisode {
             Ok(focus) => focus,
             Err(part) => return Ok(part.into()),
         };
-        if !focus.is_blocking_focus() {
+        if !self.waits_like(&focus) {
             return Ok(MissingIdentity::Wait.into());
         }
         if !self.matches_blocking_focus(&focus) {

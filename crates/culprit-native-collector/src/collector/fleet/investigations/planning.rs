@@ -668,10 +668,10 @@ fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MA
     if let Some(selector) = episode.signal.recorded_execution_selector() {
         return [Some(selector), None];
     }
-    match &episode.signal {
-        DiagnosticSignal::LockWait { .. } => [Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)), None],
-        _ => episode.native_primary_questions(),
+    if episode.signal.asks_about_those_involved() {
+        return [Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)), None];
     }
+    episode.native_primary_questions()
 }
 
 fn route_key(target: &FleetTarget, selector: &RecipeSelector) -> Result<(String, Vec<u8>)> {

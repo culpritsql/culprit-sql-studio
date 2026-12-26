@@ -27,7 +27,7 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        if matches!(self.signal, DiagnosticSignal::LockWait { .. }) {
+        if self.signal.asks_about_those_involved() {
             return self.plan_blocking_focus(source, original, reference);
         }
         if matches!(self.signal, DiagnosticSignal::Activity { .. }) {
