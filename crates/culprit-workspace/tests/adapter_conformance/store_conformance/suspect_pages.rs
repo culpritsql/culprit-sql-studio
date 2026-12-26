@@ -38,9 +38,9 @@ pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
 }
 pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_original_receipt<H: StoreEvidenceHarness>() {
     for (pointer, value) in [
-        ("/sample/row/retained_rows", json!("5")),
-        ("/sample/row/native_database_id", json!(8)),
-        ("/sample/observed_at", json!("2020-01-01T12:00:00.600000000Z")),
+        ("/row/retained_rows", json!("5")),
+        ("/row/native_database_id", json!(8)),
+        ("/observed_at", json!("2020-01-01T12:00:00.600000000Z")),
     ] {
         let (source, rows) =
             crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(SuspectPageHistoryCase::Active);

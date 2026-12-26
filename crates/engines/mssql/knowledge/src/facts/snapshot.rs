@@ -1,7 +1,7 @@
 //! The host lends the original observation identity and validates its envelope.
 //! Each native snapshot separately checks which samples it may contain.
 use super::MssqlFact;
-use crate::{dataset::MssqlDataset, suspect_pages::SuspectPageSample};
+use crate::dataset::MssqlDataset;
 use culprit_protocol::{
     ObservedSample,
     own_rows::{HostRow, HostSource, Lends, LendsMut, StoredRow},
@@ -13,10 +13,10 @@ pub use culprit_protocol::own_rows::RequestIn;
 /// SQL Server's facts with the types of the host that keeps them in this row.
 pub type FactIn<Row> = MssqlFact<RequestIn<Row>, <Row as HostRow>::Source, Row>;
 
-/// The host's row, as SQL Server sees it. One kind of its rows is saved beside the facts: damaged pages.
-pub trait OwnRow: HostRow + LendsMut<FactIn<Self>> + Lends<SuspectPageSample> + Sized {}
+/// The host's row, as SQL Server sees it.
+pub trait OwnRow: HostRow + LendsMut<FactIn<Self>> + Sized {}
 
-impl<Row> OwnRow for Row where Row: HostRow + LendsMut<FactIn<Row>> + Lends<SuspectPageSample> {}
+impl<Row> OwnRow for Row where Row: HostRow + LendsMut<FactIn<Row>> {}
 
 /// The host's capture, as SQL Server sees it.
 pub trait OwnSource:

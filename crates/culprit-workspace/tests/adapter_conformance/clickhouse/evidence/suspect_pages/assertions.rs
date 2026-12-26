@@ -1,4 +1,7 @@
-use culprit_core::{observation::DeclaredSample, telemetry::*};
+use culprit_core::{
+    facts::{EngineFact, MssqlFact},
+    telemetry::*,
+};
 use culprit_evidence::analytical::{
     RowProjection,
     evidence::{EvidenceFamily, EvidenceReadBudget},
@@ -29,7 +32,7 @@ pub(in crate::adapter_conformance::clickhouse) fn evidence(
         let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else {
             panic!("expected one retained history point");
         };
-        let ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(point)) = &mut row.body else {
+        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPages(point))) = &mut row.body else {
             panic!("expected a retained history point");
         };
         point.row.retained_rows = culprit_model::Counter::parse(ACTIVE_RETAINED_ROWS).unwrap();

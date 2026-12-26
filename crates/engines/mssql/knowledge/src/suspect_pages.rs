@@ -224,7 +224,9 @@ pub trait PageHistorySample {
 
 impl<Row: OwnRow> PageHistorySample for Row {
     fn page_history(&self) -> Option<&SuspectPageSample> {
-        self.lend().filter(|_| StoredRow::is_valid(self))
+        let fact: &FactIn<Row> = self.lend()?;
+        let MssqlFact::SuspectPages(sample) = fact else { return None };
+        (StoredRow::is_valid(self) && self.sample().is_plain()).then_some(sample)
     }
 }
 
@@ -283,6 +285,18 @@ pub fn selected_description<D: From<crate::dataset::MssqlDataset> + PartialEq, R
     let mut read = describe(source, |_, _| Ok(scope))?;
     read.source = READ.source_id();
     Ok(read)
+}
+
+/// Whether a capture with this scope holds the row: the database, its ID and its role are the ones that were read.
+pub(crate) fn scope_holds<Dataset: From<crate::dataset::MssqlDataset> + PartialEq, Row: PageHistorySample>(
+    source: &impl RowSource<Row, NativeDataset = Dataset>,
+    native_database: &culprit_model::NativeIdentity,
+    database_writable: bool,
+    row: &Row,
+) -> Result<bool> {
+    let (Some(snapshot), Some(sample)) = (source.operational_header(), row.page_history()) else { return Ok(false) };
+    let description = selected_description(source, snapshot, native_database, database_writable)?;
+    READ.retain(description, [Ok(sample)].into_iter(), true).map(|_| true)
 }
 
 fn selected_context(description: &CollectionDescription<SuspectPages>) -> Result<NativeReadContext> {

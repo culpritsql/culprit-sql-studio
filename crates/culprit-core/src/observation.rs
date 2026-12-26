@@ -4,10 +4,9 @@
 //! Portable observations use engine-free [`ObservationBody`] variants (`Space`, `Counter`, `Sequence`, `Posture`, …)
 //! so shared checks, views, synthesis, and UI never name an engine. Engine-specific records sit inside
 //! [`ObservationBody::Engine`] ([`crate::facts::EngineFact`]), which only `<engine>` modules may open.
-//! Samples produced by an owner-declared read retain their typed witness in [`ObservationBody::DeclaredSample`].
 
 #[cfg(test)]
-export_bindings!(Observation, ObservationBody, DeclaredSample,);
+export_bindings!(Observation, ObservationBody,);
 
 use culprit_protocol::StatementObservation;
 use serde::{Deserialize, Serialize};
@@ -125,11 +124,6 @@ impl Observation {
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
-    pub fn declared_sample(sample: DeclaredSample) -> Self {
-        let (source, key) = sample.coordinates();
-        Self::sample(source.to_owned(), key.to_owned(), ObservationBody::DeclaredSample(sample))
-    }
-
     pub fn from_counters(source: impl Into<SourceId>, counters: NativeCounterSet) -> Result<Self> {
         let key = counters.key()?;
         let scope = counters.scope;
@@ -216,11 +210,6 @@ impl Observation {
             | ObservationBody::StatementPopulation(_)
             | ObservationBody::ShownStatements(_) => self.counted_statements().is_some(),
             ObservationBody::Engine(fact) => fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner)),
-            ObservationBody::DeclaredSample(point) => {
-                sample.is_plain_at(MeasurementScope::Database)
-                    && point.is_valid()
-                    && point.coordinates() == (self.source.as_str(), self.key.as_str())
-            }
             body => sample.is_valid() && self.scope == body.sample_scope() && body.accepts_portable_sample(&sample),
         }
     }
@@ -268,31 +257,9 @@ pub enum ObservationBody {
     ShownStatements(Box<culprit_protocol::ShownStatements>),
     RuntimeDistribution(Box<StatementRuntimeDistribution>),
     DiagnosticRevision(Box<DiagnosticRevision>),
-    DeclaredSample(DeclaredSample),
 
     // Engine-owned fact catalog
     Engine(EngineFact),
-}
-
-/// Native samples already typed by their owner declaration before entering the custody envelope.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[serde(tag = "read", content = "sample", rename_all = "kebab-case")]
-pub enum DeclaredSample {
-    SuspectPages(Box<culprit_mssql::suspect_pages::SuspectPageSample>),
-}
-
-impl DeclaredSample {
-    fn coordinates(&self) -> (&str, &str) {
-        match self {
-            Self::SuspectPages(sample) => (sample.source.as_str(), &sample.key),
-        }
-    }
-
-    fn is_valid(&self) -> bool {
-        match self {
-            Self::SuspectPages(sample) => culprit_mssql::suspect_pages::valid_sample(sample),
-        }
-    }
 }
 
 impl ObservationBody {
@@ -351,7 +318,6 @@ impl ObservationBody {
             Self::Engine(fact) => fact.sample_payload().map_or(MeasurementScope::Unknown, |owner| owner.sample_scope()),
             Self::Sequence(_)
             | Self::DiagnosticRevision(_)
-            | Self::DeclaredSample(_)
             | Self::Space(_)
             | Self::Counter(_)
             | Self::LogFailure(_)
@@ -378,7 +344,6 @@ impl ObservationBody {
             | Self::StatementPopulation(_)
             | Self::ShownStatements(_)
             | Self::Engine(_)
-            | Self::DeclaredSample(_)
             | Self::Space(_)
             | Self::Counter(_)
             | Self::LogFailure(_)
@@ -420,8 +385,7 @@ impl ObservationBody {
             | Self::StatementCounterBlock(_)
             | Self::StatementPopulation(_)
             | Self::RuntimeDistribution(_)
-            | Self::DiagnosticRevision(_)
-            | Self::DeclaredSample(DeclaredSample::SuspectPages(_)) => {}
+            | Self::DiagnosticRevision(_) => {}
         }
     }
 
@@ -467,8 +431,7 @@ impl ObservationBody {
             | Self::StatementCounterBlock(_)
             | Self::StatementPopulation(_)
             | Self::RuntimeDistribution(_)
-            | Self::DiagnosticRevision(_)
-            | Self::DeclaredSample(_) => Vec::new(),
+            | Self::DiagnosticRevision(_) => Vec::new(),
         }
     }
 }

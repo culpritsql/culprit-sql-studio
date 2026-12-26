@@ -1,8 +1,6 @@
 //! SQL Server native facts (`MssqlFact`).
 
-use culprit_protocol::own_rows::Lends;
-
-use culprit_mssql::{native_failures::extended_events::MssqlExtendedEventsSnapshot, suspect_pages::SuspectPageSample};
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 
 /// What Workspace still asks SQL Server through Core, until its own files of SQL Server move too.
 pub use culprit_mssql::{attach_options, catalog, facts::scan, operations, own_reports, query_store, resources};
@@ -37,25 +35,9 @@ pub fn bind_plan(
 }
 
 use super::EngineFact;
-use crate::{observation::DeclaredSample, telemetry::*};
+use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, crate::Observation>;
-
-impl From<SuspectPageSample> for crate::Observation {
-    fn from(sample: SuspectPageSample) -> Self {
-        Self::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))
-    }
-}
-
-/// The one kind of row that is saved beside the facts.
-impl Lends<SuspectPageSample> for crate::Observation {
-    fn lend(&self) -> Option<&SuspectPageSample> {
-        let crate::ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) = &self.body else {
-            return None;
-        };
-        Some(sample)
-    }
-}
 
 impl From<culprit_mssql::focused_recipe::MssqlFocusedRecipeKind> for FocusedRecipeKind {
     fn from(kind: culprit_mssql::focused_recipe::MssqlFocusedRecipeKind) -> Self {

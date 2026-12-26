@@ -150,7 +150,7 @@ fn assert_physical_contract(fixture: &Fixture, capture: &EvidenceCapture) {
         assert_eq!(row["Engine"], "mssql");
         assert_eq!(row["Dataset"], "mssql.suspect-pages");
         assert_eq!(row["NativeSource"], "suspect_pages");
-        assert_eq!(row["FactKind"], "declared-sample");
+        assert_eq!(row["FactKind"], "mssql:suspect-pages");
         assert_eq!(row["FormatVersion"], json!(culprit_protocol::EXPORT_FORMAT_VERSION));
         assert_eq!(row["RepresentationVersion"], json!(culprit_protocol::REPRESENTATION_VERSION));
         assert_eq!(row["RowOrdinal"], json!(1));
@@ -279,7 +279,7 @@ async fn a_foreign_suspect_page_tag_is_left_out_and_one_good_copy_of_a_row_is_en
     let details = column(schema, "Details");
     let mut changed = original.clone();
     let mut body: Value = serde_json::from_str(changed[details].as_str().unwrap()).unwrap();
-    body["sample"]["row"]["retained_rows"] = json!("5");
+    body["row"]["retained_rows"] = json!("5");
     changed[details] = json!(serde_json::to_string(&body).unwrap());
     assert_one_good_copy_is_enough(&fixture, FAMILY, &changed).await;
 }

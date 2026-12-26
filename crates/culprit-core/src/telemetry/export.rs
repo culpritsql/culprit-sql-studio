@@ -206,79 +206,74 @@ pub(super) fn validate_operational(
     require_rule(source.observation.accepts_snapshot_record(row.stream(), &row.source), || {
         locate_error!(invalid_page(), "telemetry.export.operational_stream_and_source_match")
     })?;
-    // Export and replay both require the selected registration to have admitted this exact typed row.
-    if !matches!(row.body, ObservationBody::DeclaredSample(_)) {
-        require_rule(source.accepts_cache_point(row), || {
-            locate_error!(invalid_page(), "telemetry.export.cached_sample_matches")
-        })?;
-        if let ObservationBody::Engine(fact) = &row.body {
-            require_own_dataset(fact, source.observation.snapshot_dataset())?;
+    require_rule(source.accepts_cache_point(row), || {
+        locate_error!(invalid_page(), "telemetry.export.cached_sample_matches")
+    })?;
+    if let ObservationBody::Engine(fact) = &row.body {
+        require_own_dataset(fact, source.observation.snapshot_dataset())?;
+    }
+    match (&source.observation, &row.body) {
+        (SourceObservation::Diagnostics(description), ObservationBody::DiagnosticRevision(revision)) => {
+            description.validate_revision(&source.target, revision)?;
         }
-        match (&source.observation, &row.body) {
-            (SourceObservation::Diagnostics(description), ObservationBody::DiagnosticRevision(revision)) => {
-                description.validate_revision(&source.target, revision)?;
+        (SourceObservation::Diagnostics(_), _) | (_, ObservationBody::DiagnosticRevision(_)) => {
+            return Err(locate_error!(invalid_page(), "telemetry.export.diagnostic_revision_matches_source_kind"));
+        }
+        (
+            SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest { .. }), scope: None, ..
+            },
+            ObservationBody::Engine(_),
+        ) => {
+            require_rule(row.fits_request_read(source), || {
+                locate_error!(invalid_page(), "telemetry.export.followed_request_matches_source")
+            })?;
+        }
+        (SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { .. }), .. }, _) => {
+            return Err(locate_error!(invalid_page(), "telemetry.export.followed_request_row_shape"));
+        }
+        (
+            SourceObservation::Snapshot {
+                snapshot: StateSnapshotDescription { dataset, .. },
+                header: Some(SnapshotCaptureHeader::SourceRead(_)),
+                ..
             }
-            (SourceObservation::Diagnostics(_), _) | (_, ObservationBody::DiagnosticRevision(_)) => {
-                return Err(locate_error!(invalid_page(), "telemetry.export.diagnostic_revision_matches_source_kind"));
-            }
-            (
-                SourceObservation::Snapshot {
-                    header: Some(SnapshotCaptureHeader::FocusedRequest { .. }),
-                    scope: None,
-                    ..
-                },
-                ObservationBody::Engine(_),
-            ) => {
-                require_rule(row.fits_request_read(source), || {
-                    locate_error!(invalid_page(), "telemetry.export.followed_request_matches_source")
-                })?;
-            }
-            (SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FocusedRequest { .. }), .. }, _) => {
-                return Err(locate_error!(invalid_page(), "telemetry.export.followed_request_row_shape"));
-            }
-            (
-                SourceObservation::Snapshot {
-                    snapshot: StateSnapshotDescription { dataset, .. },
-                    header: Some(SnapshotCaptureHeader::SourceRead(_)),
-                    ..
-                }
-                | SourceObservation::PagedSnapshot {
-                    snapshot: PagedSnapshotDescription { dataset, .. },
-                    header: Some(PagedCaptureHeader::SourceRead(_)),
-                    ..
-                },
-                _,
-            ) => {
-                let question = source.observation.source_read_question().ok_or_else(|| {
-                    locate_error!(invalid_page(), "telemetry.export.operational_source_read_question_present")
-                })?;
-                require_rule(question.accepts_dataset(*dataset), || {
-                    locate_error!(invalid_page(), "telemetry.export.operational_source_read_dataset_matches")
-                })?;
-                require_rule(question.accepts_operational(source, row, rules)?, || {
-                    locate_error!(invalid_page(), "telemetry.export.operational_source_read_row_matches")
-                })?;
-            }
-            // Population counts and native row keys do not establish which payload was measured. The engine compares the
-            // row with the scope that its read recorded.
-            (SourceObservation::Snapshot { header: None, scope: Some(scope), .. }, _) => {
-                require_rule(rules.scope_holds(scope, source, row)?, || {
-                    locate_error!(invalid_page(), "telemetry.export.scoped_operational_row_matches")
-                })?;
-            }
-            (SourceObservation::Snapshot { header: Some(_), scope: Some(_), .. }, _)
-            | (SourceObservation::PagedSnapshot { scope: Some(_), .. }, _) => {
-                return Err(locate_error!(invalid_page(), "telemetry.export.operational_scope_supported"));
-            }
-            _ => {
-                require_rule(!source.requires_operational_scope(), || {
-                    locate_error!(invalid_page(), "telemetry.export.unscoped_operational_excludes_pool")
-                })?;
-                let accepted = unscoped_operational_row_fits(row, source, rules)?;
-                require_rule(accepted, || {
-                    locate_error!(invalid_page(), "telemetry.export.unscoped_operational_row_matches")
-                })?;
-            }
+            | SourceObservation::PagedSnapshot {
+                snapshot: PagedSnapshotDescription { dataset, .. },
+                header: Some(PagedCaptureHeader::SourceRead(_)),
+                ..
+            },
+            _,
+        ) => {
+            let question = source.observation.source_read_question().ok_or_else(|| {
+                locate_error!(invalid_page(), "telemetry.export.operational_source_read_question_present")
+            })?;
+            require_rule(question.accepts_dataset(*dataset), || {
+                locate_error!(invalid_page(), "telemetry.export.operational_source_read_dataset_matches")
+            })?;
+            require_rule(question.accepts_operational(source, row, rules)?, || {
+                locate_error!(invalid_page(), "telemetry.export.operational_source_read_row_matches")
+            })?;
+        }
+        // Population counts and native row keys do not establish which payload was measured. The engine compares the
+        // row with the scope that its read recorded.
+        (SourceObservation::Snapshot { header: None, scope: Some(scope), .. }, _) => {
+            require_rule(rules.scope_holds(scope, source, row)?, || {
+                locate_error!(invalid_page(), "telemetry.export.scoped_operational_row_matches")
+            })?;
+        }
+        (SourceObservation::Snapshot { header: Some(_), scope: Some(_), .. }, _)
+        | (SourceObservation::PagedSnapshot { scope: Some(_), .. }, _) => {
+            return Err(locate_error!(invalid_page(), "telemetry.export.operational_scope_supported"));
+        }
+        _ => {
+            require_rule(!source.requires_operational_scope(), || {
+                locate_error!(invalid_page(), "telemetry.export.unscoped_operational_excludes_pool")
+            })?;
+            let accepted = unscoped_operational_row_fits(row, source, rules)?;
+            require_rule(accepted, || {
+                locate_error!(invalid_page(), "telemetry.export.unscoped_operational_row_matches")
+            })?;
         }
     }
     Ok(())

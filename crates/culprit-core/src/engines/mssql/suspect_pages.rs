@@ -9,20 +9,15 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::suspect_pages::{self, READ};
 use culprit_mssql_portable::capture::LabelledSection;
 
-fn check_sample(source: &CollectionDescription, row: &crate::Observation) -> culprit_model::Result<()> {
-    suspect_pages::read_rows(source, &[row], true).map(drop)
-}
-
 pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     claims: |key| READ.owns_retained_read(key),
     check_description: |source| suspect_pages::recorded_context(source).map(drop),
     check_record: |source, record| {
         let TelemetryRecord::Operational(row) = record else { return Err(CollectionStop::InvalidPage.error()) };
-        check_sample(source, row)
+        suspect_pages::read_rows(source, &[row], true).map(drop)
     },
     meaning: SelectedReport {
         source: READ.selected.source,
-        check_sample,
         kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(LabelledSection::SuspectPages)),
         publish: |source| {
             let description = suspect_pages::recorded_description(source)?;

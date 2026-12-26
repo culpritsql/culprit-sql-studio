@@ -13,7 +13,6 @@ pub(crate) type CaptureRegistration =
 #[derive(Clone, Copy)]
 pub(crate) struct SelectedReport {
     pub source: &'static str,
-    pub check_sample: fn(&CollectionDescription, &crate::Observation) -> Result<()>,
     pub kind: LocalCaptureAnalysisKind,
     pub publish: fn(&CollectionDescription) -> Result<SelectedContext<'_>>,
     pub project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport>,
@@ -67,24 +66,9 @@ impl<'a> DeclaredCapture<'a> {
     }
 }
 
-/// A retained population lends an observation directly, without copying its payload into a record.
-pub(crate) fn check_declared_sample(source: &CollectionDescription, row: &crate::Observation) -> Result<()> {
-    let Some(read) = DeclaredCapture::from_description(source)? else {
-        return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
-    };
-    (read.registration.meaning.check_sample)(source, row)
-}
-
 pub(crate) fn check_declared_row(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
     if let Some(read) = DeclaredCapture::from_description(source)? {
         return read.check_record(record);
-    }
-    if matches!(record, TelemetryRecord::Operational(row) if matches!(row.body, crate::ObservationBody::DeclaredSample(_)))
-    {
-        return Err(culprit_model::locate_error!(
-            culprit_protocol::CollectionStop::InvalidPage.error(),
-            "telemetry.export.declared_sample_matches_source"
-        ));
     }
     Ok(())
 }

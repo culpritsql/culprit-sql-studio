@@ -77,7 +77,8 @@ fn point() -> SuspectPageSample {
 }
 fn row(point: SuspectPageSample) -> crate::Observation {
     let point = sample(point.row, point.observed_at).unwrap();
-    crate::Observation::from(point)
+    let (source, key) = (point.source.as_str().to_owned(), point.key.clone());
+    crate::Observation::engine_sample(source, key, crate::facts::MssqlFact::SuspectPages(Box::new(point)).into())
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {
@@ -154,6 +155,21 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
     }
 }
 #[test]
+fn a_saved_row_has_nothing_but_its_own_key_and_belongs_to_this_read() {
+    let source = fixture_source();
+    let plain = row(point());
+    source.validate_population([&plain], true).unwrap();
+    let mut named = plain.clone();
+    named.identity = Some(culprit_model::NativeIdentity::new("another server"));
+    assert!(source.validate_population([&named], true).is_err());
+    let mut ordinary = source;
+    ordinary.source = "operational-state".into();
+    let SourceObservation::Snapshot { snapshot, scope, .. } = &mut ordinary.observation else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Operational;
+    *scope = None;
+    assert!(ordinary.validate_population([&plain], true).is_err(), "no scope says which database it was");
+}
+#[test]
 fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_rejected() {
     let mut source = fixture_source();
     let SourceObservation::Snapshot {
@@ -192,11 +208,11 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     let source = fixture_source();
     let original = row(point());
     let json = serde_json::to_value(&original).unwrap();
-    let declared = &json["body"]["data"];
-    let sample = &declared["sample"];
+    let fact = &json["body"]["data"]["fact"];
+    let sample = &fact["data"];
     assert_eq!(original.key, digest(br#"["shop","7","2020-01-01T00:00:00.5000000Z"]"#));
-    assert_eq!(json["body"]["kind"], "declared-sample");
-    assert_eq!(declared["read"], "suspect-pages");
+    assert_eq!(json["body"]["kind"], "engine");
+    assert_eq!(fact["kind"], "suspect-pages");
     assert_eq!(sample["source"], culprit_mssql::suspect_pages::SOURCE);
     assert_eq!(sample["row"]["native_database_id"], 7);
     assert_eq!(sample["row"]["active_rows"], "0");
@@ -219,7 +235,7 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     wrong_key.key = digest(b"another-original");
     assert!(suspect_pages::read_rows(&source, &[&wrong_key], true).is_err());
     let mut wrong_sample_key = json;
-    wrong_sample_key["body"]["data"]["sample"]["key"] = serde_json::json!(digest(b"another-original"));
+    wrong_sample_key["body"]["data"]["fact"]["data"]["key"] = serde_json::json!(digest(b"another-original"));
     let wrong_sample_key = serde_json::from_value(wrong_sample_key).unwrap();
     assert!(suspect_pages::read_rows(&source, &[&wrong_sample_key], true).is_err());
     let mut wrong_source = source;

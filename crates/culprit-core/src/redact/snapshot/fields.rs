@@ -173,8 +173,7 @@ impl SnapshotShare<'_> {
             | ObservationBody::StatementPopulation(_)
             | ObservationBody::ShownStatements(_)
             | ObservationBody::RuntimeDistribution(_)
-            | ObservationBody::DiagnosticRevision(_)
-            | ObservationBody::DeclaredSample(_) => {}
+            | ObservationBody::DiagnosticRevision(_) => {}
         }
     }
 

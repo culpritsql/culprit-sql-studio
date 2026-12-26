@@ -53,7 +53,10 @@ async fn selected_suspect_pages_compose_retained_view_and_refuse_changed_generat
     description.validate_population([row], true).unwrap();
     let mut foreign = point.row.clone();
     foreign.database = "foreign".into();
-    let other = culprit_core::Observation::from(suspect_pages::sample(foreign, point.observed_at.clone()).unwrap());
+    let foreign = suspect_pages::sample(foreign, point.observed_at.clone()).unwrap();
+    let (name, key) = (foreign.source.as_str().to_owned(), foreign.key.clone());
+    let foreign = culprit_core::facts::MssqlFact::SuspectPages(Box::new(foreign));
+    let other = culprit_core::Observation::engine_sample(name, key, foreign.into());
     assert!(other.is_valid());
     assert!(description.validate_population([&other], true).is_err());
     assert_eq!(

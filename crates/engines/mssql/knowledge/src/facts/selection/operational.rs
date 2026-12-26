@@ -7,12 +7,14 @@ use crate::{
     facts::{MssqlFact, snapshot::SnapshotSample},
     request_work::compiler::focus::CompilerEvidence,
     resources::{performance::DatabaseCounterRead, sample::ResourceSample},
+    suspect_pages::PageHistorySample,
 };
 use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::{
     DatasetFields, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
+    own_rows::RowSource,
     source_observation::CollectionSource,
 };
 use serde::Serialize;
@@ -149,9 +151,10 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
 impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     RequestPoint<N, L>: Serialize,
-    Source: ActivityFocusSource + OperationalSource<Row>,
+    Source: ActivityFocusSource + RowSource<Row>,
     Source::NativeDataset: From<MssqlDataset> + PartialEq,
     Row: SnapshotSample<NativeFact = Self>
+        + PageHistorySample
         + ResourceSample
         + AgentObservation
         + CompilerEvidence<Request = RequestPoint<N, L>>,
@@ -202,10 +205,12 @@ where
             Self::DatabasePerformanceCountersScope { .. } => row.counter_set().is_some_and(|sample| {
                 self.database_counter_read(snapshot, source).is_ok_and(|read| read.accepts(sample))
             }),
-            // Their rows never stand among the operational samples: suspect pages are events, settings and replication
-            // have streams of their own, a history of resources has points, and a question judges its own answer.
-            Self::SuspectPagesScope { .. }
-            | Self::MssqlPoolSettingsScope { .. }
+            Self::SuspectPagesScope { native_database, database_writable } => {
+                crate::suspect_pages::scope_holds(source, native_database, *database_writable, row)?
+            }
+            // Their rows never stand among the operational samples: settings and replication have streams of their own, a
+            // history of resources has points, and a question judges its own answer.
+            Self::MssqlPoolSettingsScope { .. }
             | Self::MssqlReplicationScope { .. }
             | Self::MssqlReadableResources(_)
             | Self::MssqlManagedInstanceResourcesScope(_)

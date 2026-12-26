@@ -5988,15 +5988,12 @@ class SemanticBoundaryTests(unittest.TestCase):
             # Adding a single-engine variant to ObservationBody or SourceObservation is rejected.
             obs_rs = root / "crates/culprit-core/src/observation.rs"
             obs_rs.parent.mkdir(parents=True, exist_ok=True)
-            declared = "pub enum ObservationBody {\n    Space,\n    DeclaredSample(DeclaredSample),\n}\n"
-            obs_rs.write_text(declared + "pub enum DeclaredSample {\n    SuspectPages(SuspectPageSample),\n}\n")
+            obs_rs.write_text("pub enum ObservationBody {\n    Space,\n    Engine(EngineFact),\n}\n")
             BOUNDARIES.verify_semantic_boundaries(root)
-            obs_rs.write_text(declared + "pub enum DeclaredSample {\n    ConfiguredLogRateLimits,\n}\n")
-            with self.assertRaisesRegex(RuntimeError, "adds non-portable variant.*DeclaredSample"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            obs_rs.write_text("pub enum ObservationBody {\n    Space,\n    ConfiguredLogRateLimits,\n}\n")
-            with self.assertRaisesRegex(RuntimeError, "adds non-portable variant"):
-                BOUNDARIES.verify_semantic_boundaries(root)
+            for own in ("ConfiguredLogRateLimits", "DeclaredSample", "OperationalSpace"):
+                obs_rs.write_text(f"pub enum ObservationBody {{\n    Space,\n    {own},\n}}\n")
+                with self.assertRaisesRegex(RuntimeError, f"adds non-portable variant.*{own}"):
+                    BOUNDARIES.verify_semantic_boundaries(root)
             obs_rs.unlink()
 
             src_obs = root / "crates/culprit-core/src/telemetry/observation.rs"

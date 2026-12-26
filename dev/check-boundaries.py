@@ -1149,7 +1149,6 @@ PORTABLE_OBSERVATION_BODIES = {
     "Counter",
     "CounterSample",
     "CounterSet",
-    "DeclaredSample",
     "DiagnosticRevision",
     "Engine",
     "IndexUsageScope",
@@ -4877,8 +4876,6 @@ def verify_typed_capture_envelopes(root, rust):
 
     for enum_rel, enum_name, allowed_variants in (
         ("crates/culprit-core/src/observation.rs", "ObservationBody", PORTABLE_OBSERVATION_BODIES),
-        # A declared sample is a typed owner read, not a second catalog for generic engine facts.
-        ("crates/culprit-core/src/observation.rs", "DeclaredSample", {"SuspectPages"}),
         ("crates/culprit-core/src/telemetry/observation.rs", "SourceObservation", STRUCTURAL_SOURCE_OBSERVATIONS),
         (
             "crates/culprit-core/src/telemetry/observation.rs",

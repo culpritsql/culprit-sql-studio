@@ -48,11 +48,7 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             if !row.is_valid_sample_for(&engine) {
                 return Err(culprit_model::locate_error!(invalid()));
             }
-            if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
-                crate::retained_synthesis::collected_evidence::native_operations::check_declared_sample(self, row)?;
-            } else {
-                super::export::validate_operational(row, self, rules)?;
-            }
+            super::export::validate_operational(row, self, rules)?;
             Ok((row.source.as_str(), row.key.as_str()))
         });
         culprit_protocol::captured_snapshot::population::validate(&header.sources, complete, rows, None)
