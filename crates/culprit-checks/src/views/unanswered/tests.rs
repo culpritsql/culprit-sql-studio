@@ -1,41 +1,55 @@
 use super::*;
-use crate::diagnostic_signal::MssqlDiagnosticSignal;
-use crate::{
-    activity::MssqlActivityPoint,
-    test_support::{
-        activity::{ActivitySource, frame, idle, receipts},
-        page_waits::{holder, identified_request, request, waiting},
-        request_memory::context,
-        told,
-    },
-};
-use culprit_check_kit::own_signals::{OwnSignal, SeenInPoll};
+use crate::views::activity_fixture::{self, Point, Source, focus, frame, in_transaction, owner, quiet, running};
 use culprit_model::{
     Counter, NativeIdentity,
     derived_diagnosis::{DerivedLockBasis, DerivedTransactionStart},
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle},
-    wait_resources::{ObservedWaitResource, WaitResourceKind},
+    wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
     DiagnosticLifecycle, UnknownWaitOwner,
     activity::{
-        ActivityBlockingFocusResult, ActivitySessionContext, ActivityWait, BlockingClosureDescription,
-        BlockingClosureStatus, ChainAnswer, ChainAnswers, ChainMember, CodeContent, CodeIdentity, CodePhase, HeldLock,
-        LockTaker, LockedObject, RequestCode,
+        ActivitySessionContext, ActivityWait, ChainAnswer, ChainAnswers, ChainMember, ChainRead, CodeContent,
+        CodeIdentity, HeldLock, LockTaker, LockedObject, RequestCode,
     },
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::DerivedUnproven,
+    identity::SessionLifecycle,
 };
-use std::convert::Infallible;
 
 /// Its question is still open.
 const NOT_YET: Unexplained<'_> = Unexplained { issue: None, lifecycle: DiagnosticLifecycle::Active };
 
-fn waits(session: &str, native: &str, elapsed: Option<u64>, owners: Vec<ActivityWaitOwner>) -> MssqlActivityPoint {
-    let mut point = request(session);
-    point.waiting_on_lock = native.starts_with("LCK_").then_some(true);
+/// What only the engine knows. The sentences only have to be told apart.
+const OWN: RequestPolicy = RequestPolicy {
+    waits_between_statements: false,
+    long_request: |request| {
+        if request.is_compiling {
+            message!("view.request_code.compiling")
+        } else {
+            message!("view.maintenance_progress.limit.cause")
+        }
+    },
+    names_every_wait: true,
+    locks: Some(LockWords {
+        holders: |_| message!("view.blocking.investigation"),
+        all_sessions: || message!("view.blocking.limit.session"),
+        end_session: || message!("view.case.role.holder"),
+    }),
+};
+
+fn holders() -> String {
+    message!("view.blocking.investigation").render()
+}
+
+fn long_request() -> String {
+    message!("view.maintenance_progress.limit.cause").render()
+}
+
+fn waits(session: &str, native: &str, elapsed: Option<u64>, owners: Vec<ActivityWaitOwner>) -> Point {
+    let mut point = running(session);
+    point.waiting_on_lock = native.starts_with("LOCK_").then_some(true);
     point.wait = Some(ActivityWait {
-        class: crate::activity::waits::activity_wait_class(native),
+        class: None,
         identified_resources: Vec::new(),
         native_type: Some(native.into()),
         elapsed_ms: elapsed.map(Counter::new),
@@ -50,25 +64,31 @@ fn waits(session: &str, native: &str, elapsed: Option<u64>, owners: Vec<Activity
     point
 }
 
-fn blocked_by(owner: &MssqlActivityPoint) -> ActivityWaitOwner {
-    let session = owner.key.session.clone();
-    ActivityWaitOwner::Session { id: session.id, generation: Some(session.generation) }
+/// A session that runs nothing and has left its transaction open.
+fn idle(session: &str) -> Point {
+    let mut point = in_transaction(quiet(session), "7001");
+    point.open_transactions = Some(1);
+    point
+}
+
+fn blocked_by(blocker: &Point) -> ActivityWaitOwner {
+    owner(&blocker.key.session.id)
 }
 
 /// The shared rule finds the place of a request. These tests only say which words follow from it.
-type Found<'a> = WaitPlace<'a, MssqlActivityPoint>;
+type Found<'a> = WaitPlace<'a, Point>;
 
-fn node(row: &MssqlActivityPoint, position: WaitPosition) -> WaitNode<'_, MssqlActivityPoint> {
+fn node(row: &Point, position: WaitPosition) -> WaitNode<'_, Point> {
     WaitNode { party: blocked_by(row), rows: vec![row], position, waiters: 1, identity: None }
 }
 
 /// Somebody whom others named and the poll didn't show.
-fn unseen<'a>(party: ActivityWaitOwner) -> WaitNode<'a, MssqlActivityPoint> {
+fn unseen<'a>(party: ActivityWaitOwner) -> WaitNode<'a, Point> {
     WaitNode { party, rows: vec![], position: WaitPosition::LastKnown, waiters: 1, identity: None }
 }
 
 /// The request waits for this one, and this one for nobody.
-fn behind<'a>(blocker: WaitNode<'a, MssqlActivityPoint>) -> Found<'a> {
+fn behind<'a>(blocker: WaitNode<'a, Point>) -> Found<'a> {
     Found { root: Some(blocker.clone()), blocker: Some(blocker), waiters: 1, ..Found::default() }
 }
 
@@ -76,15 +96,10 @@ const BLOCKED: Trouble = Trouble::Condition(Some(ActivityCondition::Blocked));
 const LONG_RUNNING: Trouble = Trouble::Condition(Some(ActivityCondition::LongRunning));
 const IDLE_BLOCKER: Trouble = Trouble::Condition(Some(ActivityCondition::IdleBlocker));
 
-/// The words of a signal that only SQL Server has, around the row of the poll.
-fn words_of(signal: &MssqlDiagnosticSignal, request: &MssqlActivityPoint) -> Words {
-    let rows = std::slice::from_ref(request);
-    let context = context();
-    let source = ActivitySource::read(&context, &context.observed_from, rows.len());
-    let receipts = receipts(&source, rows);
-    let frame = frame(&source, rows, &receipts, true);
-    let own = signal.unanswered(NOT_YET, Some(SeenInPoll { frame: &frame, request })).unwrap();
-    words_alone(Trouble::Own(own), request)
+/// Everything that is said about the cause: what is known, and after it what isn't.
+fn told(explanation: &IncidentExplanation) -> String {
+    let known = explanation.claims.iter().map(|(_, said)| said);
+    known.chain(&explanation.limitations).map(Message::render).collect::<Vec<_>>().join(" ")
 }
 
 struct Words {
@@ -95,44 +110,49 @@ struct Words {
     action: Option<String>,
 }
 
-fn words(trouble: Trouble, request: &MssqlActivityPoint, place: &Found<'_>) -> Words {
+fn words(trouble: Trouble, request: &Point, place: &Found<'_>) -> Words {
     explained(trouble, request, (DiagnosticLifecycle::Active, None), place, true)
 }
 
 /// Of a request that nobody blocked.
-fn words_alone(trouble: Trouble, request: &MssqlActivityPoint) -> Words {
+fn words_alone(trouble: Trouble, request: &Point) -> Words {
     words(trouble, request, &Found::default())
 }
 
 fn explained(
     trouble: Trouble,
-    request: &MssqlActivityPoint,
+    request: &Point,
     (lifecycle, issue): (DiagnosticLifecycle, Option<&DiagnosticAnalysisIssue>),
     place: &Found<'_>,
     complete: bool,
 ) -> Words {
-    explained_with(trouble, request, (lifecycle, issue), place, complete, None)
+    explained_with(trouble, request, (lifecycle, issue), place, complete, &ChainAnswers::default())
 }
 
 fn explained_with(
     trouble: Trouble,
-    request: &MssqlActivityPoint,
+    request: &Point,
     (lifecycle, issue): (DiagnosticLifecycle, Option<&DiagnosticAnalysisIssue>),
     place: &Found<'_>,
     complete: bool,
-    result: Option<&ActivityBlockingFocusResult<MssqlActivityPoint>>,
+    answered: &ChainAnswers,
 ) -> Words {
     let rows = std::slice::from_ref(request);
-    let context = context();
-    let source = ActivitySource::read(&context, &context.observed_from, rows.len());
-    let receipts = receipts(&source, rows);
-    let frame = frame(&source, rows, &receipts, complete);
-    let capture = receipts[0].capture_ref();
-    let reads = result.map(|result| result.read(Vec::new(), "2026-11-13T10:00:00Z", &capture));
-    let reads = reads.into_iter().collect::<Vec<_>>();
-    let answers = ChainReads::from(reads.as_slice());
+    let source: Source = activity_fixture::source(rows.len());
+    let frame = frame(&source, rows, complete);
+    let (focus, capture) = (focus(&source, rows), activity_fixture::receipts(&source, rows)[0].capture_ref());
+    let read = ChainRead {
+        said: answered,
+        focus: &focus,
+        saw_the_chain: false,
+        rows: Vec::new(),
+        read_at: "2026-11-13T10:00:00Z",
+        capture: &capture,
+    };
+    let reads = [read];
+    let case = Unexplained { issue, lifecycle };
     let explanation: IncidentExplanation =
-        explain(trouble, Unexplained { issue, lifecycle }, &frame, place, request, answers).unwrap();
+        explain(trouble, case, &frame, place, request, ChainReads::from(&reads[..]), Some(&OWN)).unwrap();
     let text = |message: Option<Message>| message.map(|message| message.render());
     let mechanism = Some(told(&explanation)).filter(|said| !said.is_empty());
     let unknown = explanation.limitations.iter().map(Message::render).collect::<Vec<_>>().join(" ");
@@ -142,13 +162,13 @@ fn explained_with(
 
 #[test]
 fn a_lock_wait_names_both_sessions_and_what_the_blocker_left_open() {
-    let mut blocker = idle("52", "7001");
+    let mut blocker = idle("52");
     blocker.client = Some(ActivityClient { application: Some("Reports".into()), user: None, host: None });
-    let waiter = waits("61", "LCK_M_X", Some(12_000), vec![blocked_by(&blocker)]);
+    let waiter = waits("61", "LOCK_X", Some(12_000), vec![blocked_by(&blocker)]);
     let said = words(BLOCKED, &waiter, &behind(node(&blocker, WaitPosition::End)));
     assert_eq!(
         said.victim,
-        "Session 61 waited 12.0 s for a lock (LCK_M_X). Session 61 came from application Orders, login shop_app and \
+        "Session 61 waited 12.0 s for a lock (LOCK_X). Session 61 came from application Orders, login shop_app and \
          host web-1."
     );
     let mechanism = said.mechanism.unwrap();
@@ -166,7 +186,7 @@ fn a_lock_wait_names_both_sessions_and_what_the_blocker_left_open() {
         assert!(mechanism.contains(state) && !mechanism.contains("open transaction"), "{mechanism}");
         assert!(said.action.unwrap().contains("what session 52 does in its transaction"));
     }
-    let mut busy = request("52");
+    let mut busy = running("52");
     busy.open_transactions = Some(1);
     let said = words(BLOCKED, &waiter, &behind(node(&busy, WaitPosition::End)));
     assert!(said.mechanism.unwrap().contains("Session 52 was running a request at that moment."));
@@ -175,8 +195,8 @@ fn a_lock_wait_names_both_sessions_and_what_the_blocker_left_open() {
 
 #[test]
 fn a_blocker_that_the_poll_did_not_see_is_only_named() {
-    let owner = blocked_by(&request("52"));
-    let waiter = waits("61", "LCK_M_S", Some(3_000), vec![owner.clone()]);
+    let owner = blocked_by(&running("52"));
+    let waiter = waits("61", "LOCK_S", Some(3_000), vec![owner.clone()]);
     let mechanism = words(BLOCKED, &waiter, &behind(unseen(owner))).mechanism.unwrap();
     assert!(mechanism.starts_with(
         "SQL Server named session 52 as the one that blocked it. The poll didn't show session 52, so it isn't known \
@@ -188,22 +208,23 @@ fn a_blocker_that_the_poll_did_not_see_is_only_named() {
 #[test]
 fn a_blocker_that_the_login_can_not_see_names_both_reasons_and_the_right_that_shows_it() {
     let hidden = ActivityWaitOwner::Session { id: "52".into(), generation: None };
-    let waiter = waits("61", "PAGELATCH_EX", Some(27), vec![hidden.clone()]);
+    let waiter = waits("61", "PAGE", Some(27), vec![hidden.clone()]);
     let mechanism = words(BLOCKED, &waiter, &behind(unseen(hidden))).mechanism.unwrap();
     assert!(mechanism.contains("The collector's login found no session 52"), "{mechanism}");
-    assert!(mechanism.contains("may belong to another database, or it may have ended"), "{mechanism}");
-    assert!(mechanism.contains("##MS_ServerStateReader##"), "{mechanism}");
+    assert!(mechanism.contains("may have ended before the poll read it, or this login isn't allowed"), "{mechanism}");
+    let right = message!("view.blocking.limit.session").render();
+    assert!(mechanism.contains(&right), "{mechanism}");
     assert!(!mechanism.contains("The poll didn't show session"), "{mechanism}");
 }
 
 #[test]
 fn a_wait_without_a_blocking_session_says_what_sql_server_reported() {
     let unknown = ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch };
-    let own = blocked_by(&request("61"));
+    let own = blocked_by(&running("61"));
     for owners in [vec![], vec![unknown], vec![own]] {
-        let said = words_alone(BLOCKED, &waits("61", "LCK_M_S", Some(3_000), owners));
+        let said = words_alone(BLOCKED, &waits("61", "LOCK_S", Some(3_000), owners));
         assert!(said.mechanism.unwrap().starts_with("SQL Server didn't name the session that blocked it."));
-        assert!(said.action.unwrap().contains("sys.dm_tran_locks"));
+        assert!(said.action.unwrap().contains(&holders()));
     }
     for (owner, reported) in [
         (TransactionWaitOwner::Orphaned, "An orphaned distributed transaction blocked it."),
@@ -211,68 +232,46 @@ fn a_wait_without_a_blocking_session_says_what_sql_server_reported() {
         (TransactionWaitOwner::Active, "A transaction without a session blocked it."),
     ] {
         let owner = ActivityWaitOwner::Transaction { native_id: "-2".into(), owner };
-        let waiter = waits("61", "LCK_M_S", Some(3_000), vec![owner.clone()]);
+        let waiter = waits("61", "LOCK_S", Some(3_000), vec![owner.clone()]);
         let said = words(BLOCKED, &waiter, &behind(unseen(owner)));
         assert!(said.mechanism.unwrap().contains(reported), "{reported}");
-        assert!(said.action.unwrap().contains("sys.dm_tran_locks"));
-    }
-}
-
-#[test]
-fn every_other_wait_says_what_the_request_waited_for() {
-    for (native, waited, action) in [
-        ("RESOURCE_SEMAPHORE", "the memory to run its query", "sys.dm_exec_query_memory_grants"),
-        ("RESOURCE_SEMAPHORE_QUERY_COMPILE", "the memory to compile its query", "parameters"),
-        ("THREADPOOL", "a free worker thread (THREADPOOL)", "many threads"),
-        ("LOG_RATE_GOVERNOR", "how fast the database may write its log", "smaller batches"),
-    ] {
-        let mut waiter = waits("61", native, Some(2_000), vec![]);
-        let signal = MssqlDiagnosticSignal::request(&waiter).unwrap();
-        let said = words_of(&signal, &waiter);
-        assert!(said.victim.contains(waited) && said.victim.contains("waited 2.0 s"), "{}", said.victim);
-        assert_eq!(said.mechanism.unwrap(), "The cause of this wait is not known yet.");
-        assert!(said.action.unwrap().contains(action), "{native}");
-
-        waiter.wait.as_mut().unwrap().elapsed_ms = None;
-        waiter.client = None;
-        let untimed = words_of(&signal, &waiter).victim;
-        assert!(untimed.contains(waited) && !untimed.contains(" s ") && !untimed.contains("from"), "{untimed}");
+        assert!(said.action.unwrap().contains(&holders()));
     }
 }
 
 #[test]
 fn a_request_that_another_session_blocked_without_a_lock_waited_for_no_lock() {
-    let blocker = request("52");
-    let waiter = waits("61", "PAGELATCH_EX", Some(2_000), vec![blocked_by(&blocker)]);
+    let blocker = running("52");
+    let waiter = waits("61", "PAGE", Some(2_000), vec![blocked_by(&blocker)]);
     let said = words(BLOCKED, &waiter, &behind(node(&blocker, WaitPosition::End)));
-    assert!(said.victim.starts_with("Session 61 was blocked for 2.0 s (PAGELATCH_EX)."), "{}", said.victim);
+    assert!(said.victim.starts_with("Session 61 was blocked for 2.0 s (PAGE)."), "{}", said.victim);
     let mechanism = said.mechanism.unwrap();
     assert!(mechanism.contains("SQL Server named session 52") && !mechanism.contains("table or row"), "{mechanism}");
 
-    let own = waits("61", "CXPACKET", Some(2_000), vec![blocked_by(&request("61"))]);
+    let own = waits("61", "THREADS", Some(2_000), vec![blocked_by(&running("61"))]);
     let said = words_alone(BLOCKED, &own);
     assert_eq!(said.mechanism.unwrap(), "The cause of this wait is not known yet.");
-    assert!(said.action.unwrap().contains("Query Store"));
+    assert!(said.action.unwrap().contains(&long_request()));
 }
 
 #[test]
 fn a_long_request_says_how_long_it_ran_and_whether_it_waited() {
-    let mut running = request("61");
-    running.elapsed_ms = Some(Counter::new(120_000));
-    let said = words_alone(LONG_RUNNING, &running);
+    let mut long = running("61");
+    long.elapsed_ms = Some(Counter::new(120_000));
+    let said = words_alone(LONG_RUNNING, &long);
     assert_eq!(said.victim, "Session 61 had been running the same request for 2 min.");
     let mechanism = said.mechanism.unwrap();
     assert_eq!(mechanism, "At that moment it wasn't waiting for anything. It isn't known yet what takes the time.");
-    assert!(said.action.unwrap().contains("Query Store"));
+    assert!(said.action.unwrap().contains(&long_request()));
 
-    let mut waiting = waits("61", "CXPACKET", Some(4_000), vec![]);
+    let mut waiting = waits("61", "THREADS", Some(4_000), vec![]);
     waiting.elapsed_ms = None;
     let said = words_alone(LONG_RUNNING, &waiting);
     assert!(said.victim.starts_with("Session 61 had been running the same request. "), "{}", said.victim);
-    assert!(said.mechanism.unwrap().starts_with("At that moment it was waiting (CXPACKET, 4.0 s so far)."));
+    assert!(said.mechanism.unwrap().starts_with("At that moment it was waiting (THREADS, 4.0 s so far)."));
 
-    let blocker = request("52");
-    let blocked = waits("61", "LCK_M_S", Some(4_000), vec![blocked_by(&blocker)]);
+    let blocker = running("52");
+    let blocked = waits("61", "LOCK_S", Some(4_000), vec![blocked_by(&blocker)]);
     let said = words(LONG_RUNNING, &blocked, &behind(node(&blocker, WaitPosition::End)));
     assert!(said.mechanism.unwrap().contains("SQL Server named session 52"));
     assert!(said.action.unwrap().contains("session 52"));
@@ -280,24 +279,27 @@ fn a_long_request_says_how_long_it_ran_and_whether_it_waited() {
 
 #[test]
 fn a_long_request_that_is_still_compiling_gets_advice_about_compiling() {
-    let mut waiting = waits("61", "RESOURCE_SEMAPHORE_QUERY_COMPILE", Some(4_000), vec![]);
-    for (phase, words) in [(CodePhase::Compiling, "compiled again and again"), (CodePhase::Ended, "Query Store")] {
+    let mut waiting = waits("61", "COMPILE", Some(4_000), vec![]);
+    let compiling = message!("view.request_code.compiling").render();
+    for (phase, words) in [(CodePhase::Compiling, compiling), (CodePhase::Ended, long_request())] {
         let identity = CodeIdentity::new(NativeIdentity::new("02AB"));
         waiting.code = Some(RequestCode { identity, content: CodeContent::Unknown, phase });
         let action = words_alone(LONG_RUNNING, &waiting).action.unwrap();
-        assert!(action.contains(words), "{phase:?}: {action}");
+        assert_eq!(action, words, "{phase:?}");
     }
 }
 
 #[test]
 fn the_end_of_the_incident_decides_what_can_still_become_known() {
     let (gone, late) = (DiagnosticAnalysisIssue::NativeContextGone, DiagnosticAnalysisIssue::not_in_time());
-    let mut long = request("61");
+    let mut long = running("61");
     long.elapsed_ms = Some(Counter::new(120_000));
-    let lock = waits("61", "LCK_M_S", Some(3_000), vec![]);
-    for (trouble, row) in [(LONG_RUNNING, long), (BLOCKED, lock)] {
-        let cause =
-            |lifecycle, issue| explained(trouble, &row, (lifecycle, issue), &Found::default(), true).mechanism.unwrap();
+    let lock = waits("61", "LOCK_S", Some(3_000), vec![]);
+    for (condition, row) in [(ActivityCondition::LongRunning, long), (ActivityCondition::Blocked, lock)] {
+        let cause = |lifecycle, issue| {
+            let trouble = Trouble::Condition(Some(condition));
+            explained(trouble, &row, (lifecycle, issue), &Found::default(), true).mechanism.unwrap()
+        };
         assert!(cause(DiagnosticLifecycle::Resolved, Some(&gone)).contains("had ended before a follow-up"));
         let resolved = cause(DiagnosticLifecycle::Resolved, None);
         assert!(resolved.contains("has ended. It isn't known w"), "{resolved}");
@@ -309,61 +311,16 @@ fn the_end_of_the_incident_decides_what_can_still_become_known() {
     }
 }
 
-/// Nobody may see an incident without a word about what happened, also if the poll that showed the wait is gone.
-#[test]
-fn every_signal_says_that_its_cause_is_unknown_and_what_helps() {
-    let mut waiter: MssqlActivityPoint = waiting("61", WaitResourceKind::MemoryPage).request;
-    let page = MssqlDiagnosticSignal::pages(&waiter).next().unwrap();
-    let mut signals = vec![page, MssqlDiagnosticSignal::from_task(&holder().0).unwrap()];
-    let mut waits_for = |native: &str| {
-        waiter.wait = waits("61", native, Some(2_000), vec![]).wait;
-        MssqlDiagnosticSignal::request(&waiter).unwrap()
-    };
-    signals.extend(
-        ["RESOURCE_SEMAPHORE", "RESOURCE_SEMAPHORE_QUERY_COMPILE", "THREADPOOL", "LOG_RATE_GOVERNOR"]
-            .map(&mut waits_for),
-    );
-    let mut seen = [false; 6];
-    for signal in &signals {
-        // A new signal gets the next number, one more place above, and a request in this list.
-        let number = match signal {
-            MssqlDiagnosticSignal::PageWait { .. } => 0,
-            MssqlDiagnosticSignal::PageTaskWait { .. } => 1,
-            MssqlDiagnosticSignal::RequestMemory { .. } => 2,
-            MssqlDiagnosticSignal::CompilationAdmission { .. } => 3,
-            MssqlDiagnosticSignal::WorkerStarvation { .. } => 4,
-            MssqlDiagnosticSignal::LogRateGovernance { .. } => 5,
-        };
-        seen[number] = true;
-        let of_row = words_of(signal, &waiter);
-        assert!(!of_row.victim.is_empty() && !of_row.unknown.is_empty() && of_row.action.is_some(), "{signal:?}");
-        let gone = None::<SeenInPoll<'_, Infallible, Infallible, ()>>;
-        let alone: IncidentExplanation = signal.unanswered(NOT_YET, gone).unwrap().alone(NOT_YET);
-        assert_eq!(alone.limitations, [NOT_YET.cause()], "{signal:?}");
-        assert_eq!(alone.action.map(|action| action.render()), of_row.action, "{signal:?}");
-    }
-    assert_eq!(seen, [true; 6]);
-}
-
-#[test]
-fn the_wait_for_a_page_keeps_the_words_that_name_the_page() {
-    let waiter: MssqlActivityPoint = waiting("61", WaitResourceKind::MemoryPage).request;
-    let signal = MssqlDiagnosticSignal::pages(&waiter).next().unwrap();
-    assert!(words_of(&signal, &waiter).victim.contains("page 7:1:4144"));
-}
-
 #[test]
 fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
-    let blocker = idle("52", "7001");
-    let rows = [waits("61", "LCK_M_S", Some(3_000), vec![blocked_by(&blocker)]), blocker.clone()];
-    let context = context();
-    let mut source = ActivitySource::read(&context, &context.observed_from, rows.len());
-    let said = |source: &ActivitySource, trouble, row: usize| {
-        let receipts = receipts(source, &rows);
-        let frame = frame(source, &rows, &receipts, true);
+    let blocker = idle("52");
+    let rows = [waits("61", "LOCK_S", Some(3_000), vec![blocked_by(&blocker)]), blocker.clone()];
+    let mut source = activity_fixture::source(rows.len());
+    let said = |source: &Source, trouble, row: usize| {
+        let frame = frame(source, &rows, true);
         let place = behind(node(&blocker, WaitPosition::LastKnown));
         let explanation: IncidentExplanation =
-            explain(trouble, NOT_YET, &frame, &place, &rows[row], ChainReads::default()).unwrap();
+            explain(trouble, NOT_YET, &frame, &place, &rows[row], ChainReads::default(), Some(&OWN)).unwrap();
         told(&explanation)
     };
     assert!(!said(&source, BLOCKED, 0).contains("sessions"));
@@ -378,10 +335,10 @@ fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
 
 #[test]
 fn an_idle_blocker_says_how_long_it_was_idle_and_who_waited_for_it() {
-    let mut blocker = idle("52", "7001");
+    let mut blocker = idle("52");
     blocker.client = Some(ActivityClient { application: Some("Reports".into()), user: None, host: None });
-    let first = waits("61", "LCK_M_X", Some(4_000), vec![blocked_by(&blocker)]);
-    let mut second = waits("62", "LCK_M_S", Some(12_000), vec![blocked_by(&first)]);
+    let first = waits("61", "LOCK_X", Some(4_000), vec![blocked_by(&blocker)]);
+    let mut second = waits("62", "LOCK_S", Some(12_000), vec![blocked_by(&first)]);
     second.client = None;
     let ahead = |waiters, longest| Found {
         root: Some(node(&blocker, WaitPosition::End)),
@@ -441,7 +398,7 @@ fn an_idle_blocker_says_how_long_it_was_idle_and_who_waited_for_it() {
 
 #[test]
 fn a_lock_wait_says_whether_the_last_request_of_an_idle_blocker_took_the_lock() {
-    let mut blocker = idle("52", "7001");
+    let mut blocker = idle("52");
     blocker.previous = Some(PreviousRequest::Code {
         code: RequestCode {
             identity: CodeIdentity::new(NativeIdentity::new("02AB")),
@@ -449,8 +406,8 @@ fn a_lock_wait_says_whether_the_last_request_of_an_idle_blocker_took_the_lock() 
             phase: CodePhase::Ended,
         },
     });
-    let waiter = waits("61", "LCK_M_X", Some(12_000), vec![blocked_by(&blocker)]);
-    let said = |trouble, head: &MssqlActivityPoint, lock_start| {
+    let waiter = waits("61", "LOCK_X", Some(12_000), vec![blocked_by(&blocker)]);
+    let said = |trouble, head: &Point, lock_start| {
         let place = Found { lock_start, ..behind(node(head, WaitPosition::End)) };
         words(trouble, &waiter, &place).mechanism.unwrap()
     };
@@ -461,25 +418,21 @@ fn a_lock_wait_says_whether_the_last_request_of_an_idle_blocker_took_the_lock() 
     assert!(said(BLOCKED, &blocker, start).ends_with(&format!("{sentence}{unknown}")));
     assert!(!said(BLOCKED, &blocker, None).contains("It last ran"));
     assert!(!said(LONG_RUNNING, &blocker, start).contains("took the lock"), "nobody says that it waits for a lock");
-    let mut busy = request("52");
+    let mut busy = running("52");
     busy.open_transactions = Some(1);
     assert!(!said(BLOCKED, &busy, start).contains("ran last"), "its request is still running");
 }
 
 /// Session 61 waits for session 60, and session 60 waits for session 71, which has left its transaction open.
-fn queue() -> [MssqlActivityPoint; 3] {
-    let head = idle("71", "7001");
-    let mut middle = waits("60", "LCK_M_X", Some(20_000), vec![blocked_by(&head)]);
+fn queue() -> [Point; 3] {
+    let head = idle("71");
+    let mut middle = waits("60", "LOCK_X", Some(20_000), vec![blocked_by(&head)]);
     middle.client = Some(ActivityClient { application: Some("Reports".into()), user: None, host: None });
-    [waits("61", "LCK_M_S", Some(5_000), vec![blocked_by(&middle)]), middle, head]
+    [waits("61", "LOCK_S", Some(5_000), vec![blocked_by(&middle)]), middle, head]
 }
 
 /// Session 60 of `queue` blocks the request and waits itself.
-fn in_line<'a>(
-    middle: &'a MssqlActivityPoint,
-    behind: Option<ActivityWaitOwner>,
-    root: Option<WaitNode<'a, MssqlActivityPoint>>,
-) -> Found<'a> {
+fn in_line<'a>(middle: &'a Point, behind: Option<ActivityWaitOwner>, root: Option<WaitNode<'a, Point>>) -> Found<'a> {
     let waiters = if root.is_some() { 2 } else { 0 };
     let longest = root.is_some().then_some(middle);
     Found { blocker: Some(node(middle, WaitPosition::Waits)), behind, root, waiters, longest, lock_start: None }
@@ -508,9 +461,9 @@ fn a_blocker_that_waits_itself_leads_to_the_head_of_the_chain() {
         said.victim
     );
 
-    let mut first = request("71");
+    let mut first = running("71");
     first.client.clone_from(&victim.client);
-    let between = blocked_by(&request("65"));
+    let between = blocked_by(&running("65"));
     let place = in_line(&middle, Some(between), Some(node(&first, WaitPosition::End)));
     let said = words(BLOCKED, &victim, &place);
     let mechanism = said.mechanism.unwrap();
@@ -543,7 +496,7 @@ fn a_chain_without_a_proven_head_says_what_is_missing() {
     assert!(mechanism.contains("Session 71 ran nothing at that moment, but it still had an open transaction."));
     assert!(action.contains("session 71") && action.contains("why it left its transaction open"), "{action}");
     let (mechanism, action) = told(None);
-    assert!(!mechanism.contains("Session 71") && action.contains("sys.dm_tran_locks"), "{mechanism} {action}");
+    assert!(!mechanism.contains("Session 71") && action.contains(&holders()), "{mechanism} {action}");
 }
 
 #[test]
@@ -555,22 +508,22 @@ fn a_blocker_that_waits_for_no_single_session_says_only_that_it_waited() {
     let said = words(BLOCKED, &victim, &in_line(&middle, Some(orphaned), Some(root)));
     let mechanism = said.mechanism.unwrap();
     let named = "Session 60 was itself waiting. An orphaned distributed transaction blocked it.";
-    assert!(mechanism.contains(named) && said.action.unwrap().contains("sys.dm_tran_locks"), "{mechanism}");
+    assert!(mechanism.contains(named) && said.action.unwrap().contains(&holders()), "{mechanism}");
     let mechanism = words(BLOCKED, &victim, &in_line(&middle, None, None)).mechanism.unwrap();
     assert!(mechanism.contains("Session 60 was itself waiting. Session 60 came from"), "{mechanism}");
 }
 
 #[test]
 fn an_incident_without_a_condition_says_nothing() {
-    let said = words_alone(Trouble::Condition(None), &idle("52", "7001"));
+    let said = words_alone(Trouble::Condition(None), &idle("52"));
     assert!(said.victim.is_empty() && said.mechanism.is_none() && said.action.is_none());
 }
 
-/// The wait was over before anybody could ask. SQL Server still knew what the lock was on, and who had taken it.
+/// The wait was over before anybody could ask. The server still knew what the lock was on, and who had taken it.
 #[test]
 fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
-    let blocker = idle("52", "7001");
-    let mut waiter = waits("61", "LCK_M_S", Some(3_000), vec![blocked_by(&blocker)]);
+    let blocker = idle("52");
+    let mut waiter = waits("61", "LOCK_S", Some(3_000), vec![blocked_by(&blocker)]);
     let resource =
         |native: &str| ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new(native) };
     waiter.wait.as_mut().unwrap().identified_resources = vec![resource("KEY: 5:42 (8194443284a0)")];
@@ -591,23 +544,11 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
             resource: resource(of),
             mode: None,
         });
-        let answers = ActivityBlockingFocusResult {
-            focus: identified_request(),
-            chain: ChainAnswers { answers: vec![waited, held], ..Default::default() },
-            binding: FocusedRequestBinding::ParticipantMissing,
-            membership: FocusedRequestMembership::NotObserved,
-            request_end: BlockingRequestState::Missing,
-            closure: BlockingClosureDescription {
-                status: BlockingClosureStatus::Observed,
-                max_lookups: 1,
-                max_depth: 1,
-                max_participants: 2,
-            },
-        };
+        let answers = ChainAnswers { answers: vec![waited, held], ..Default::default() };
         let state = (DiagnosticLifecycle::Resolved, None);
         let lock_start = Some(DerivedTransactionStart::DuringRequest);
         let place = Found { lock_start, ..behind(node(&blocker, WaitPosition::End)) };
-        let said = explained_with(BLOCKED, &waiter, state, &place, true, Some(&answers));
+        let said = explained_with(BLOCKED, &waiter, state, &place, true, &answers);
         (said.mechanism.unwrap().strip_suffix(&said.unknown).unwrap().trim_end().to_owned(), said.unknown)
     };
     let said = |on, lock| said_of("KEY: 5:42 (8194443284a0)", on, lock);
@@ -621,7 +562,7 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
     let open = said(key, unclear());
     assert!(open.0.contains(whole) && open.1 == "It isn't known which statement took that lock.", "{open:?}");
     assert_eq!(said_of("OBJECT: 5:42:0", key, taken()), open, "the session at the end took another lock");
-    // The two start times are only a hint, so nobody needs them once SQL Server has named the statement.
+    // The two start times are only a hint, so nobody needs them once the server has named the statement.
     let hint = "Going by the two start times";
     assert!(open.0.contains(hint) && !known.contains(hint), "{open:?}");
     let (known, unknown) = said(None, taken());
@@ -632,4 +573,28 @@ fn a_lock_wait_that_is_over_says_what_the_follow_up_still_found() {
         let (known, unknown) = said(on, unclear());
         assert!(!known.contains("waited for a lock on") && unknown.ends_with(nothing), "{known} / {unknown}");
     }
+}
+
+/// The engine says what the request waited for and what helps. The rest is said as for every other request.
+#[test]
+fn the_signal_of_an_engine_gets_the_same_words_around_it() {
+    let blocker = running("52");
+    let waiter = waits("61", "MEMORY", Some(2_000), vec![blocked_by(&blocker)]);
+    let own =
+        |waited| Trouble::Own(OwnWords::AroundTheWait { waited, action: message!("view.request_code.compiling") });
+    let sentence = Some(message!("view.unanswered.chain_head", session = "61"));
+    let said = words_alone(own(sentence.clone()), &waiter);
+    assert_eq!(
+        said.victim,
+        "The chain begins with session 61. Session 61 came from application Orders, login shop_app and host web-1."
+    );
+    assert_eq!(said.mechanism.unwrap(), "The cause of this wait is not known yet.");
+    assert_eq!(said.action.unwrap(), message!("view.request_code.compiling").render());
+    let said = words(own(sentence), &waiter, &behind(node(&blocker, WaitPosition::End)));
+    assert!(said.action.unwrap().contains("what session 52 does in its transaction"), "the blocker counts more");
+
+    let whole = IncidentExplanation { verify: Some(message!("view.unanswered.no_wait")), ..Default::default() };
+    let said =
+        words(Trouble::Own(OwnWords::Whole(Box::new(whole))), &waiter, &behind(node(&blocker, WaitPosition::End)));
+    assert!(said.victim.is_empty() && said.mechanism.is_none() && said.action.is_none(), "nobody adds to it");
 }

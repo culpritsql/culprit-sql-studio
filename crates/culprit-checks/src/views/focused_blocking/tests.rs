@@ -1,7 +1,7 @@
 //! What a look at one waiting request says, and which gaps it admits.
 use super::*;
 use crate::blocking::{from_activity, made_up_engine::ENGINE};
-use crate::views::activity_fixture::{Point, Source, frame, owner, quiet, receipts, running, source, waiting};
+use crate::views::activity_fixture::{Point, Source, focus, frame, owner, quiet, running, source, waiting};
 use culprit_model::{
     NativeIdentity,
     coverage::StateSourceCoverage,
@@ -11,8 +11,7 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::activity::{
-    ActivityBlockingStatus, ActivityRequestFocus, BlockingClosureDescription, ChainAnswer, ChainMember, HeldLock,
-    LockTaker,
+    ActivityBlockingStatus, BlockingClosureDescription, ChainAnswer, ChainMember, HeldLock, LockTaker,
 };
 
 type Change = fn(&mut Look);
@@ -86,20 +85,9 @@ impl Look {
     }
 
     pub(super) fn read(&self, source: &Source, rows: &[Point]) -> ActivityBlockingFocusResult<Point> {
-        let original = rows[0].clone();
         ActivityBlockingFocusResult {
             chain: Default::default(),
-            focus: ActivityRequestFocus {
-                parent: receipts(source, rows).remove(0),
-                target: source.target.clone(),
-                partition: source.partition.clone(),
-                database_writable: Some(true),
-                source: "fixture-activity".into(),
-                epoch: "started".into(),
-                original_observed_at: source.snapshot.at.clone(),
-                statement_identity: original.statement_identity.clone(),
-                original,
-            },
+            focus: focus(source, rows),
             binding: self.binding,
             membership: self.membership,
             request_end: self.request_end,

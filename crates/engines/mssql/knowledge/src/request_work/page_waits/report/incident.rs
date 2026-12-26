@@ -135,7 +135,7 @@ fn request_waited(session: &str, wait: PageWaitObservedWait<'_>) -> Option<Messa
 }
 
 /// One sentence after the other, all of them read from the server.
-pub(in crate::request_work) fn observed(details: Vec<Message>) -> Vec<(DerivedClaimKind, Message)> {
+fn observed(details: Vec<Message>) -> Vec<(DerivedClaimKind, Message)> {
     (!details.is_empty()).then(|| (DerivedClaimKind::Observed, Message::paragraph(details))).into_iter().collect()
 }
 

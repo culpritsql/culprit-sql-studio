@@ -14,8 +14,8 @@ use culprit_protocol::{
     REPRESENTATION_VERSION, RetainedRecord, SourcePartition, TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityCounters, ActivityFocusSource, ActivityFrameEvidence, ActivityFrameRow,
-        ActivityFrameSource, ActivityLock, ActivitySessionContext, ActivityWait, LockWait, NativeSessionDetails,
-        OriginalActivity, RequestPoint, RequestSession, RunKey, RunningRequest,
+        ActivityFrameSource, ActivityLock, ActivityRequestFocus, ActivitySessionContext, ActivityWait, LockWait,
+        NativeSessionDetails, OriginalActivity, RequestPoint, RequestSession, RunKey, RunningRequest,
     },
     batch_id,
     captured_snapshot::{CapturedSource, CapturedStreamRows},
@@ -344,6 +344,22 @@ pub(super) fn receipts(source: &Source, rows: &[Point]) -> Vec<DiagnosticEvidenc
         DiagnosticEvidenceRef::from_export(source, &digest(b"manifest"), &record, ordinal).unwrap()
     };
     rows.iter().zip(0..).map(receipt).collect()
+}
+
+/// A later question about the first request of the read.
+pub(super) fn focus(source: &Source, rows: &[Point]) -> ActivityRequestFocus<Point> {
+    let original = rows[0].clone();
+    ActivityRequestFocus {
+        parent: receipts(source, rows).remove(0),
+        target: source.target.clone(),
+        partition: source.partition.clone(),
+        database_writable: Some(true),
+        source: SOURCE.into(),
+        epoch: "started".into(),
+        original_observed_at: source.snapshot.at.clone(),
+        statement_identity: original.statement_identity.clone(),
+        original,
+    }
 }
 
 /// The recorded read, with its rows bound to these receipts.

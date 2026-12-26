@@ -5,7 +5,7 @@ use crate::{
     telemetry::{ActivityObservation, CollectionDescription, SessionNativeContext},
 };
 use culprit_check_kit::own_signals::{OwnSignal, SeenInPoll, Unexplained};
-use culprit_mssql::request_work::unanswered::{Trouble, explain};
+use culprit_checks::views::unanswered::{Trouble, explain};
 use culprit_protocol::activity::ChainReads;
 
 type SeenRequest<'a> = SeenInPoll<'a, SessionNativeContext, crate::blocking::NativeLockEvidence, CollectionDescription>;
@@ -40,6 +40,14 @@ impl IncidentExplanations<'_> {
         }
         let place = crate::blocking::place_in(&frame, &request.key, owner);
         let answers = self.answers(episode)?;
-        explain(trouble, case, &frame, &place, request, ChainReads::from(answers.as_slice()))
+        explain(
+            trouble,
+            case,
+            &frame,
+            &place,
+            request,
+            ChainReads::from(answers.as_slice()),
+            crate::own_policies(&owner.id()).requests.as_ref(),
+        )
     }
 }

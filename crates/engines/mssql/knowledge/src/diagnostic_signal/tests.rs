@@ -12,6 +12,8 @@ use culprit_model::{
 };
 use culprit_protocol::{ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream, blocking::Contended};
 
+mod unanswered;
+
 /// A request of the database, or of the whole instance, in a wait of this class.
 fn waiting(class: Option<Class>, scope: ActivityScopeBasis) -> MssqlActivityPoint {
     let mut request = page_waits::observation().request;

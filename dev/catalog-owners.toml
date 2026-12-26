@@ -218,7 +218,6 @@ prefixes = [
   "view.tempdb_metadata_memory.",
   "view.tempdb_question.",
   "view.tuning.",
-  "view.unanswered.",
   "view.waits.query_store.",
   "view.worker_starvation.",
   "who.mssql.",
@@ -2465,6 +2464,7 @@ prefixes = [
   "view.statement_work.",
   "view.synthesis.limit.",
   "view.temporary_work.",
+  "view.unanswered.",
   "view.wait_counters.",
   "view.waits.detail.",
 ]

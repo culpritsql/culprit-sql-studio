@@ -30,6 +30,7 @@ pub mod sections;
 pub mod session_census;
 pub mod source_overhead;
 pub mod statement_work;
+pub mod unanswered;
 pub mod verification;
 pub mod wait_counters;
 pub mod waits;

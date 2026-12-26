@@ -1,9 +1,9 @@
 //! What the activity poll saw of a request, for an incident that no follow-up has explained. It names who waited, for
-//! how long and for what, and the session that SQL Server named as the blocker. It never guesses a cause.
-use super::page_waits::report::incident::observed;
+//! how long and for what, and the session that the server named as the blocker. It never guesses a cause.
 use culprit_check_kit::{
     lock_advice::say_last_request_of_holder,
     own_signals::{OwnWords, Unexplained, measured, waited},
+    request_policy::{LockWords, LongRequest, RequestPolicy},
 };
 use culprit_model::{
     Result,
@@ -31,7 +31,8 @@ pub enum Trouble {
 }
 
 /// `case` says whether the cause can still become known. `place` is where the request, or the session that blocked
-/// others, stood in this poll. `answers` are what SQL Server still said about them when the wait was over.
+/// others, stood in this poll. `answers` are what the server still said about them when the wait was over. `own` are the
+/// words that only its engine has.
 pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     trouble: Trouble,
     case: Unexplained<'_>,
@@ -39,6 +40,7 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     place: &Place<'_, N, L>,
     request: &RequestPoint<N, L>,
     answers: ChainReads<'_, RequestPoint<N, L>>,
+    own: Option<&RequestPolicy>,
 ) -> Result<IncidentExplanation> {
     let sought = match trouble {
         Trouble::Own(OwnWords::Whole(words)) => return Ok(*words),
@@ -55,7 +57,7 @@ pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
     // Somebody further down the chain can have taken another lock.
     let taken = on_lock && wanted(request).any(|resource| answers.names_taker_of(resource));
     let lock = on_lock.then(|| about_lock(request, answers, taken)).flatten();
-    let mut words = sought.words(case, place, request, others, lock);
+    let mut words = sought.words(case, place, request, others, lock, own);
     if on_lock && !taken {
         say_last_of_head(place, &mut words);
     }
@@ -193,6 +195,7 @@ impl Sought {
         request: &RequestPoint<N, L>,
         others: Option<Message>,
         lock: Option<AboutLock>,
+        own: Option<&RequestPolicy>,
     ) -> IncidentExplanation {
         let who = client(&request.key.session.id, request.client.as_ref());
         let affected: Vec<_> = self.wanted(request).into_iter().chain(who).chain(others).collect();
@@ -202,7 +205,7 @@ impl Sought {
             details.extend(current_wait(request));
         }
         match &place.blocker {
-            Some(blocker) => details.extend(blocked_by(blocker, place)),
+            Some(blocker) => details.extend(blocked_by(blocker, place, own)),
             None if matches!(self, Self::Lock) => details.push(message!("view.unanswered.no_blocker")),
             None => {}
         }
@@ -221,9 +224,12 @@ impl Sought {
         details.extend(locked);
         IncidentExplanation {
             victim_summary,
-            claims: observed(details),
+            claims: (!details.is_empty())
+                .then(|| (DerivedClaimKind::Observed, Message::paragraph(details)))
+                .into_iter()
+                .collect(),
             limitations: unknown.into_iter().collect(),
-            action: Some(self.next_step(place, request)),
+            action: self.next_step(place, request, own),
             ..IncidentExplanation::default()
         }
     }
@@ -241,20 +247,27 @@ impl Sought {
         }
     }
 
-    fn next_step<N, L>(self, place: &Place<'_, N, L>, request: &RequestPoint<N, L>) -> Message {
+    fn next_step<N, L>(
+        self,
+        place: &Place<'_, N, L>,
+        request: &RequestPoint<N, L>,
+        own: Option<&RequestPolicy>,
+    ) -> Option<Message> {
         if let Some((session, seen)) = where_to_look(place) {
-            return if seen.is_some_and(left_open) {
+            return Some(if seen.is_some_and(left_open) {
                 message!("view.unanswered.action.idle_blocker", session = session)
             } else {
                 message!("view.unanswered.action.blocker", session = session)
-            };
+            });
         }
+        let session = request.key.session.id.as_str();
         match self {
-            Self::Lock => message!("incident.unanswered.mssql.holders"),
-            Self::Own { action, .. } => action,
-            // It has no plan yet, so there is nothing to compare.
-            Self::End if is_compiling(request) => message!("incident.unanswered.mssql.action.compilation"),
-            Self::Turn | Self::End => message!("incident.unanswered.mssql.long_request"),
+            Self::Lock => own?.locks.map(|locks| (locks.holders)(session)),
+            Self::Own { action, .. } => Some(action),
+            Self::Turn | Self::End => {
+                let is_compiling = matches!(self, Self::End) && is_compiling(request);
+                own.map(|own| (own.long_request)(LongRequest { session, is_compiling }))
+            }
         }
     }
 }
@@ -263,9 +276,13 @@ fn is_compiling<N, L>(request: &RequestPoint<N, L>) -> bool {
     request.code.as_ref().is_some_and(|code| code.phase == CodePhase::Compiling)
 }
 
-/// What SQL Server named as the blocker, and what the poll shows of that session. If it waited itself, the trouble
+/// What the server named as the blocker, and what the poll shows of that session. If it waited itself, the trouble
 /// doesn't begin with it.
-fn blocked_by<N, L>(blocker: &WaitNode<'_, RequestPoint<N, L>>, place: &Place<'_, N, L>) -> Vec<Message> {
+fn blocked_by<N, L>(
+    blocker: &WaitNode<'_, RequestPoint<N, L>>,
+    place: &Place<'_, N, L>,
+    own: Option<&RequestPolicy>,
+) -> Vec<Message> {
     let id = match &blocker.party {
         ActivityWaitOwner::Session { id, .. } => id.as_str(),
         ActivityWaitOwner::Transaction { owner, .. } => return vec![transaction(*owner)],
@@ -273,7 +290,7 @@ fn blocked_by<N, L>(blocker: &WaitNode<'_, RequestPoint<N, L>>, place: &Place<'_
     };
     let mut words = vec![message!("view.unanswered.blocker", session = id)];
     if blocker.position != WaitPosition::Waits {
-        words.extend(session(id, blocker));
+        words.extend(session(id, blocker, own));
         return words;
     }
     words.extend(queued(id, place.behind.as_ref()));
@@ -284,22 +301,22 @@ fn blocked_by<N, L>(blocker: &WaitNode<'_, RequestPoint<N, L>>, place: &Place<'_
         if root.position == WaitPosition::End {
             words.push(message!("view.unanswered.chain_head", session = id.as_str()));
         }
-        words.extend(session(id, root));
+        words.extend(session(id, root, own));
     }
     words
 }
 
 /// What a session did at the moment of the poll, and to whom it belongs.
-fn session<N, L>(id: &str, node: &WaitNode<'_, RequestPoint<N, L>>) -> Vec<Message> {
+fn session<N, L>(id: &str, node: &WaitNode<'_, RequestPoint<N, L>>, own: Option<&RequestPolicy>) -> Vec<Message> {
     let Some(row) = node.row() else {
-        // SQL Server names a blocker by its number, also if this login can't see the session. Only the login time is
-        // missing then.
-        let visible = node.party.has_causal_identity();
-        return vec![if visible {
-            message!("view.unanswered.blocker_unseen", session = id)
-        } else {
-            message!("view.unanswered.blocker_not_visible", session = id)
-        }];
+        // A server names a blocker by its number, also if this login can't see the session. Only the login time is missing
+        // then.
+        if node.party.has_causal_identity() {
+            return vec![message!("view.unanswered.blocker_unseen", session = id)];
+        }
+        let locks: Option<LockWords> = own.and_then(|own| own.locks);
+        let right = locks.map(|locks| (locks.all_sessions)());
+        return [message!("view.unanswered.blocker_not_visible", session = id)].into_iter().chain(right).collect();
     };
     std::iter::once(state(row)).chain(client(id, row.client.as_ref())).collect()
 }
