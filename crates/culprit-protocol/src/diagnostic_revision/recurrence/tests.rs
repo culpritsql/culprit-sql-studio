@@ -3,7 +3,7 @@ use crate::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     blocking::CaseLink,
-    diagnostic_revision::{EarlierIncident, EpisodeRevision, NotFollowed, ReadLacks, TransitionViolation, UnseenEnd},
+    diagnostic_revision::{EarlierIncident, EpisodeRevision, NotFollowed, ReadLacks, Told, TransitionViolation, UnseenEnd},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use culprit_model::{
@@ -63,6 +63,7 @@ fn open() -> History {
         },
         signal: (),
         revision: EpisodeRevision::FIRST,
+        told: Told::first(),
         lifecycle: DiagnosticLifecycle::Active,
         analysis: DiagnosticAnalysisStatus::Recorded,
         report: None,

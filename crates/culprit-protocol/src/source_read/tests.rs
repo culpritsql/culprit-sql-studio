@@ -10,7 +10,7 @@ use crate::{
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use DiagnosticLifecycle::{Active, Happened, NoLongerObserved, Resolved, Uncertain};
-use culprit_model::{ErrorCode, MeasurementScope, UtcInstant};
+use culprit_model::{ErrorCode, MeasurementScope, UtcInstant, error::PressureReading};
 
 pub(crate) mod episode;
 use episode::{Asked, Episode, Never, Question, Report, Signal, database, evidence};
