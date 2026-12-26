@@ -3,6 +3,7 @@ mod incident;
 pub mod metadata_queue;
 pub mod output_retention;
 
+use crate::blocking::{came_to_every_end, doubt_heads};
 use culprit_model::{
     Result,
     i18n::{MessageValue, ReportText},
@@ -30,7 +31,7 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
     pub fn report<Lock, Progress, Queue, Output>(
         self,
         relationships: Vec<BlockingObservation>,
-        blocking: Option<Box<Blocking<Lock>>>,
+        mut blocking: Option<Box<Blocking<Lock>>>,
         maintenance: MaintenanceReport,
         maintenance_progress: Option<Box<Progress>>,
         metadata_queue: Queue,
@@ -41,6 +42,11 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
         let limitations = self.limitations(&relationships, maintenance_progress.is_some());
         let observed = self.frame.index().by_key().len();
         let source_state = self.frame.outcome()?.state;
+        if let Some(graph) = &mut blocking
+            && !came_to_every_end(&result.closure, self.frame.read_complete())
+        {
+            doubt_heads(graph);
+        }
         Ok(BlockingReport {
             source: self.frame.source_name().to_owned(),
             context: self.frame.context().clone(),

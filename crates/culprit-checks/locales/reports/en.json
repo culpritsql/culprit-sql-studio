@@ -106,6 +106,7 @@
   },
   "core.blocking.advice.idle": "Session {head} isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.",
   "core.blocking.advice.idle_in_transaction": "The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session {head} rolls its transaction back and frees everyone behind it.",
+  "core.blocking.advice.may_go_on": "Find out whether session {head} waits for another one before you end it.",
   "core.blocking.advice.native_session": "Inspect transaction boundaries and the captured lock resource. The displayed SQL is what this session was running during the read; it does not identify the statement that acquired the lock. Confirm the session generation and current state before intervening.",
   "core.blocking.advice.running": "A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.",
   "core.blocking.advice.transaction": "Inspect the database’s transaction inventory and confirm the owner before taking action. This relationship does not identify a session that can be interrupted; a prepared-owner placeholder does not identify a particular prepared transaction.",

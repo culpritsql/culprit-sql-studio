@@ -3,6 +3,7 @@
     "source_hashes": {
       "core.blocking.advice.idle": "9dc9720987f55cdb0f62e3c2fd29d77a6d45bd525ccf80d9b0539c87a8fefafc",
       "core.blocking.advice.idle_in_transaction": "6007ea44bfebebed431b67dd1d72644fcc25f1e26c66fa49376a22da7d84b04a",
+      "core.blocking.advice.may_go_on": "f0894e0b7ab621eca304277c6196cd02ac0b5ef7e1fef636a1db01bc8017dbba",
       "core.blocking.advice.native_session": "a2cc680bb7c21cdad6811ad854dceb9d22e6bdb8f6c0a4f760c3507d3fe9467d",
       "core.blocking.advice.running": "700609405510171adbee47fe8dcd17fc124d505021c585ea8ebb81d1a695e87e",
       "core.blocking.advice.transaction": "e8d452f61e294840d6c4701a340ebfc8c05525044d75b07200752d7a9dcca252",
@@ -1404,6 +1405,7 @@
   },
   "core.blocking.advice.idle": "La session {head} n’exécute rien mais détient encore des verrous, généralement à cause d’une transaction que le client n’a jamais terminée. Y mettre fin les libère.",
   "core.blocking.advice.idle_in_transaction": "L’application a ouvert une transaction puis cessé d’envoyer des instructions : en général un COMMIT manquant, un chemin d’erreur qui saute le ROLLBACK, ou un travail lent (un appel HTTP, une saisie utilisateur) effectué pendant que la transaction est ouverte. Mettre fin à la session {head} annule sa transaction et libère toutes les sessions qui l’attendent.",
+  "core.blocking.advice.may_go_on": "Vérifiez si la session {head} en attend une autre avant d’y mettre fin.",
   "core.blocking.advice.native_session": "Examinez les limites de la transaction et la ressource de verrou capturée. Le SQL affiché était exécuté par cette session pendant la lecture ; il n’identifie pas l’instruction ayant acquis le verrou. Confirmez la génération de la session et son état actuel avant d’intervenir.",
   "core.blocking.advice.running": "Une longue instruction détient des verrous dont les autres ont besoin. Examinez son plan dans Requêtes, et gardez courte la transaction qui l’entoure : faites les lectures et les appels externes avant qu’elle ne commence.",
   "core.blocking.advice.transaction": "Consultez l’inventaire des transactions de la base et confirmez le propriétaire avant d’agir. Cette relation n’identifie pas de session à interrompre ; un marqueur de propriétaire préparé n’identifie pas une transaction préparée précise.",

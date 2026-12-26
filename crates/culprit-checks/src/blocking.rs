@@ -32,6 +32,7 @@ pub use crowds::{Crowd, crowds};
 pub use earlier_texts::{Earlier, about_earlier_texts, earlier_texts, remember_texts};
 pub(crate) use focus::focused_root;
 pub use graph::analyze_graph_in;
+pub(crate) use graph::doubt_heads;
 pub(crate) use last_request::lock_start;
 pub use lasting::TwoPolls;
 pub use long_runs::{
@@ -41,7 +42,7 @@ pub use long_runs::{
 pub use missing_texts::{about_gaps, about_transactions, with_missing_parts};
 pub use most_often::hit_most_often;
 pub use output::output_blocking;
-pub(crate) use participants::around_the_waiter;
+pub(crate) use participants::{around_the_waiter, came_to_every_end};
 pub use queue::metadata_queue;
 pub use recurring::{
     SharedWait, asks_again, how_often, is_over, is_same_trouble, may_ask_again, names_the_first, nobody_waits_for,

@@ -1,7 +1,11 @@
 //! Who holds the locks everyone else waits for: a tree for each session at the head of a queue.
 use super::status::blocking_status;
 use super::wording::{advice, lock_phrase, session_headline, transaction_name};
-use culprit_model::{format, i18n::ReportText, t};
+use culprit_model::{
+    format,
+    i18n::{Message, ReportText},
+    message, t,
+};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, Session, TransactionWaitOwner,
     activity::LockWait,
@@ -186,6 +190,20 @@ fn head_kind<C: BlockingClassifier + ?Sized>(classifier: &C, session: Option<&Se
     }
 }
 
+/// For a read that can lack somebody who waits, or whom they wait for: nobody knows then whether a chain goes on behind its
+/// head. The row of the head doesn't settle that, because some engines never say there whom a session waits for.
+pub(crate) fn doubt_heads<Native>(blocking: &mut Blocking<Native>) {
+    let add = |text: &mut ReportText, sentence| *text = Message::append_paragraph(text.message(), sentence).into();
+    for chain in &mut blocking.chains {
+        // The words for a head without a row, and for one that is seen waiting, leave it open already. A transaction that has
+        // no session waits for nobody.
+        if chain.tree.context.as_ref().is_some_and(|head| head.waiting_on_lock != Some(true)) {
+            add(&mut chain.headline, message!("view.case.headline.may_go_on"));
+            add(&mut chain.advice, message!("core.blocking.advice.may_go_on", head = chain.head.as_str()));
+        }
+    }
+}
+
 /// Link the most common resource to its recorded waiter. The most common wait
 /// is an independent aggregate and may describe another child entirely.
 fn lock_witness<Native>(direct: &[BlockNode<Native>]) -> Option<&BlockNode<Native>> {
@@ -273,7 +291,7 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
 
 #[cfg(test)]
 mod tests {
-    use super::analyze_graph_in;
+    use super::{analyze_graph_in, doubt_heads};
     use crate::blocking::made_up_engine::{ENGINE, MadeUpEngine};
     use culprit_model::{dialect::MaintenanceKind, reports::dashboard::TileStatus};
     use culprit_protocol::{
@@ -323,6 +341,38 @@ mod tests {
 
     fn analyze(sessions: &[Session], locks: &[LockWait<()>], unresolved: &[ActivityWaitOwner]) -> Option<Blocking<()>> {
         analyze_graph_in(&ENGINE, sessions, locks, unresolved)
+    }
+
+    /// Only a head that seems to wait for nobody needs the doubt. The words for the others leave it open already.
+    #[test]
+    fn a_read_that_can_lack_a_wait_says_so_about_a_head_that_seems_to_wait_for_nobody() {
+        let mut ahead = running("1");
+        ahead.waiting_on_lock = Some(true);
+        let mut unknown = running("1");
+        unknown.waiting_on_lock = None;
+        let prepared = ActivityWaitOwner::Transaction { native_id: "1".into(), owner: TransactionWaitOwner::Prepared };
+        for (case, head, owners, is_doubted) in [
+            ("it runs", Some(running("1")), vec![], true),
+            ("nobody says whether it waits", Some(unknown), vec![], true),
+            ("it waits", Some(ahead), vec![], false),
+            ("it has no row", None, vec![], false),
+            ("it is a transaction", None, vec![prepared], false),
+        ] {
+            let sessions: Vec<_> = head.into_iter().chain([waiter("2", "1")]).collect();
+            let certain = analyze(&sessions, &[], &owners).unwrap().chains.remove(0);
+            let mut graph = analyze(&sessions, &[], &owners).unwrap();
+            doubt_heads(&mut graph);
+            let doubted = graph.chains.remove(0);
+            let and = |said: &str, doubt: &str| if is_doubted { format!("{said} {doubt}") } else { said.to_owned() };
+            assert_eq!(
+                *doubted.headline,
+                and(&certain.headline, "Whether it was waiting itself isn't known."),
+                "{case}"
+            );
+            let advice = "Find out whether session 1 waits for another one before you end it.";
+            assert_eq!(*doubted.advice, and(&certain.advice, advice), "{case}");
+            assert_eq!(doubted.head_kind, certain.head_kind, "{case}");
+        }
     }
 
     /// A session the engine named as the owner, and whose row can't be proven to be the same session.

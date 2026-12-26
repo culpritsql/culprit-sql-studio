@@ -2444,6 +2444,7 @@ prefixes = [
 keys = [
   "core.blocking.advice.idle",
   "core.blocking.advice.idle_in_transaction",
+  "core.blocking.advice.may_go_on",
   "core.blocking.advice.native_session",
   "core.blocking.advice.running",
   "core.blocking.advice.transaction",

@@ -127,7 +127,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Missing values.** Estimates, sizes, progress and chart samples that weren't read are shown as missing instead of 0. An unknown time window never raises a severity.
 - **PostgreSQL.** Settings and statement counters are collected again.
 - **Cancel.** SQL Server, MySQL, MariaDB, PostgreSQL and YugabyteDB stop a canceled statement on the server and roll back a change. When the server doesn't confirm it, Culprit says so.
-- **Blocking.** Every view counts blocked sessions the same way and lists the most urgent chain first. SQL Server's parallel workers no longer count as blocked.
+- **Blocking.** Every view counts blocked sessions the same way and lists the most urgent chain first. SQL Server's parallel workers no longer count as blocked. If a read can lack somebody who waits, the view says that the session in front may be waiting itself.
 - **Unused and overlapping indexes.** 0.7.1 never showed them on a real server. They are back with low severity, once the server has counted reads for at least a week. Each says how long that is and reminds you to check your other servers, and there is no ready-made `DROP` as long as their reads are unknown.
 - **Duplicate indexes.** On PostgreSQL and YugabyteDB, an index that sorts NULLs to the other end is no longer called a duplicate.
 

@@ -3,6 +3,7 @@
     "source_hashes": {
       "core.blocking.advice.idle": "9dc9720987f55cdb0f62e3c2fd29d77a6d45bd525ccf80d9b0539c87a8fefafc",
       "core.blocking.advice.idle_in_transaction": "6007ea44bfebebed431b67dd1d72644fcc25f1e26c66fa49376a22da7d84b04a",
+      "core.blocking.advice.may_go_on": "f0894e0b7ab621eca304277c6196cd02ac0b5ef7e1fef636a1db01bc8017dbba",
       "core.blocking.advice.native_session": "a2cc680bb7c21cdad6811ad854dceb9d22e6bdb8f6c0a4f760c3507d3fe9467d",
       "core.blocking.advice.running": "700609405510171adbee47fe8dcd17fc124d505021c585ea8ebb81d1a695e87e",
       "core.blocking.advice.transaction": "e8d452f61e294840d6c4701a340ebfc8c05525044d75b07200752d7a9dcca252",
@@ -595,6 +596,7 @@
   },
   "core.blocking.advice.idle": "会话 {head} 当前未执行任何语句但仍持有锁，通常源于客户端未结束的事务。终止该会话即可释放这些锁。",
   "core.blocking.advice.idle_in_transaction": "应用程序开启了事务后停止发送语句：通常是因为漏掉了 COMMIT、错误处理分支跳过了 ROLLBACK，或在事务开启期间执行了耗时操作（如 HTTP 调用或等待用户输入）。终止会话 {head} 会回滚其事务，并解除后续所有等待会话的阻塞。",
+  "core.blocking.advice.may_go_on": "在终止会话 {head} 之前，请先查明它是否在等待其他会话。",
   "core.blocking.advice.native_session": "请检查事务边界和捕获到的锁资源。此处显示的 SQL 是采集时该会话正在运行的语句，并非获取该锁的语句。人工干预前请先确认会话代数（generation）与当前状态。",
   "core.blocking.advice.running": "一条长耗时语句正持有其他会话所需的锁。请在“查询”中查看其执行计划，并尽量缩短外层事务：将读取操作和外部调用移到事务开始之前。",
   "core.blocking.advice.transaction": "采取行动前请检查数据库的事务清单并确认持有者。该阻塞关系并未指向可中断的具体会话；预备事务持有者占位符也不代表某一个具体的预备事务（Prepared Transaction）。",

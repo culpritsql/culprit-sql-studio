@@ -49,7 +49,9 @@ mod telemetry_model {
         Deserialize, QueryStat, Serialize, SnapshotOptions, TS, Workload, native_facts::validate_native_facts,
     };
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
-    use culprit_protocol::{Session, SessionActionRequest, SessionActionRoute, SessionActionTarget};
+    use culprit_protocol::{
+        ActivityBlockingStatus, Session, SessionActionRequest, SessionActionRoute, SessionActionTarget,
+    };
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -394,11 +396,14 @@ mod telemetry_model {
         }
 
         /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits
-        /// for a lock and the read names no other session that holds it.
+        /// and the read names no other session that it waits for.
         pub fn blocking_incomplete(&self) -> bool {
             let unnamed = |s: &Session| s.blocked_by.as_ref().is_none_or(|blocker| *blocker == s.id);
             let limited = !self.notes.is_empty() && !self.finished.notes_beside_blocking;
-            limited || self.sessions.iter().any(|s| s.waiting_on_lock == Some(true) && unnamed(s))
+            let waits = |s: &Session| {
+                s.waiting_on_lock == Some(true) || s.blocking_status == Some(ActivityBlockingStatus::Unknown)
+            };
+            limited || self.sessions.iter().any(|s| waits(s) && unnamed(s))
         }
 
         pub fn action_request_in(

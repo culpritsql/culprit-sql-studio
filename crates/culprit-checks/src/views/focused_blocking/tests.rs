@@ -1,5 +1,6 @@
 //! What a look at one waiting request says, and which gaps it admits.
 use super::*;
+use crate::blocking::{from_activity, made_up_engine::ENGINE};
 use crate::views::activity_fixture::{Point, Source, frame, owner, quiet, receipts, running, source, waiting};
 use culprit_model::{
     NativeIdentity,
@@ -10,7 +11,8 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::activity::{
-    ActivityRequestFocus, BlockingClosureDescription, ChainAnswer, ChainMember, HeldLock, LockTaker,
+    ActivityBlockingStatus, ActivityRequestFocus, BlockingClosureDescription, ChainAnswer, ChainMember, HeldLock,
+    LockTaker,
 };
 
 type Change = fn(&mut Look);
@@ -198,6 +200,34 @@ fn the_summary_says_how_far_the_look_got() {
         (Look { edges: Vec::new(), ..Look::default() }, message!("view.blocking.summary.no_relationships")),
     ] {
         assert_eq!(look.report().summary, ReportText::from(summary));
+    }
+}
+
+/// The rows of some engines never say whom a session waits for. So only the way the read ended decides it.
+#[test]
+fn the_head_is_certain_if_the_read_came_to_every_end_whatever_its_row_says() {
+    let words = |closure, status| {
+        let mut rows = two();
+        rows[1].blocking_status = status;
+        let source = source(rows.len());
+        let frame = frame(&source, &rows, true);
+        let look = Look { closure, ..Look::default() };
+        let result = look.read(&source, &rows);
+        let graph = from_activity(frame.index(), frame.context(), &ENGINE).unwrap().map(Box::new);
+        let maintenance = crate::views::maintenance::explain(&frame, &rows).unwrap();
+        let closure = FocusedClosure { frame: &frame, result: &result };
+        let report = closure.report(look.edges, graph, maintenance, None::<Box<()>>, (), ()).unwrap();
+        let chain = report.blocking.unwrap().chains.remove(0);
+        assert_eq!(chain.head, "8");
+        chain.headline
+    };
+    use ActivityBlockingStatus::{Known, Unknown};
+    let certain = words(BlockingClosureStatus::Observed, Known);
+    assert!(!certain.contains("isn't known"), "{certain}");
+    assert_eq!(words(BlockingClosureStatus::Observed, Unknown), certain);
+    for status in [Known, Unknown] {
+        let open = words(BlockingClosureStatus::DepthLimit, status);
+        assert_eq!(*open, format!("{} Whether it was waiting itself isn't known.", certain.as_str()));
     }
 }
 

@@ -10,8 +10,8 @@ use culprit_model::{
 use culprit_protocol::{
     NativeReadContext, Session, SessionActionTarget, SessionStatementContext,
     activity::{
-        ActivityCounters, ActivityFrame, ActivityFrameParticipant, ActivityIndex, ActivityWait, ActivityWaitOwner,
-        MissingPart, RequestCode,
+        ActivityBlockingStatus, ActivityCounters, ActivityFrame, ActivityFrameParticipant, ActivityIndex, ActivityWait,
+        ActivityWaitOwner, MissingPart, RequestCode,
     },
 };
 
@@ -69,6 +69,7 @@ impl<'a, Lock> LiveSessionInput<'a, Lock> {
             state: &row.state,
             command: row.command.as_deref(),
             waiting_on_lock: row.waiting_on_lock,
+            blocking_status: row.blocking_status,
             elapsed_ms: row.elapsed_ms,
             transaction_age_ms: row.transaction_age_ms,
             statement_identity: row.statement_identity.as_ref(),
@@ -96,6 +97,7 @@ pub struct LiveSessionInput<'a, Lock> {
     pub state: &'a str,
     pub command: Option<&'a str>,
     pub waiting_on_lock: Option<bool>,
+    pub blocking_status: ActivityBlockingStatus,
     pub elapsed_ms: Option<Counter>,
     pub transaction_age_ms: Option<Counter>,
     pub statement_identity: Option<&'a NativeIdentity>,
@@ -146,6 +148,7 @@ impl LiveReading {
                     state: &point.state,
                     command: point.command.as_deref(),
                     waiting_on_lock: point.waiting_on_lock,
+                    blocking_status: point.blocking_status,
                     elapsed_ms: point.elapsed_ms,
                     transaction_age_ms: point.transaction_age_ms,
                     statement_identity: point.statement_identity.as_ref(),
@@ -209,7 +212,7 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
     Session {
         resource_usage: None,
         progress_eligible: None,
-        blocking_status: None,
+        blocking_status: (facts.blocking_status == ActivityBlockingStatus::Unknown).then_some(facts.blocking_status),
         sql_context: sql.as_ref().map(|_| {
             if facts.key.request.is_some() {
                 SessionStatementContext::CurrentRequest
@@ -249,10 +252,7 @@ mod tests {
         ActivityKey, ActivityScopeBasis, DatabaseIdentity, NativeActivityIdentity, NativeIdentity,
         plan::{ActivityClient, DefinitionPayload},
     };
-    use culprit_protocol::{
-        ActivitySnapshotDescription, SourcePartition,
-        activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint},
-    };
+    use culprit_protocol::{ActivitySnapshotDescription, SourcePartition, activity::ActivityPoint};
 
     fn point(
         id: &str,
@@ -312,6 +312,19 @@ mod tests {
             database_writable: Some(true),
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:02Z".into(),
+        }
+    }
+
+    #[test]
+    fn a_session_that_waits_for_somebody_who_was_not_read_says_so() {
+        for (status, shown) in [
+            (ActivityBlockingStatus::Known, None),
+            (ActivityBlockingStatus::Unknown, Some(ActivityBlockingStatus::Unknown)),
+        ] {
+            let mut row = point("51", "shop", "app", None, None);
+            row.blocking_status = status;
+            let input = LiveSessionInput::from_activity_point(&row, Err(PayloadUnavailable::Missing), true);
+            assert_eq!(project_session(&input, None).blocking_status, shown);
         }
     }
 

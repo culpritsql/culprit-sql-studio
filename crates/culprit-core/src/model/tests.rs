@@ -21,6 +21,12 @@ fn blocking_completeness_uses_the_native_wait_fact() {
     assert!(!live.blocking_incomplete());
     live.sessions[0].blocked_by = Some("7".into());
     assert!(live.blocking_incomplete(), "a session that waits for itself has no chain");
+    live.sessions[0].blocked_by = None;
+    live.sessions[0].waiting_on_lock = Some(false);
+    live.sessions[0].blocking_status = Some(culprit_protocol::ActivityBlockingStatus::OnlyCandidate);
+    assert!(!live.blocking_incomplete());
+    live.sessions[0].blocking_status = Some(culprit_protocol::ActivityBlockingStatus::Unknown);
+    assert!(live.blocking_incomplete(), "it waits for somebody whom the read doesn't name");
 }
 
 #[test]

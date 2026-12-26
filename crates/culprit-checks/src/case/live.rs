@@ -1,7 +1,7 @@
 //! The answer about each chain that is on the screen. The same rules put it together as an incident's: only the rows come
 //! from the live view, where one look is all there is and nobody keeps it.
 use super::{Case, JudgedCase, who};
-use crate::blocking::{SeenAt, taking_part};
+use crate::blocking::{SeenAt, doubt_heads, taking_part};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, EngineId, GrammarProfile, NativeActivityIdentity, Result,
     i18n::ReportText,
@@ -39,12 +39,16 @@ pub struct LiveRead<'a> {
 }
 
 /// Says for each chain who is responsible, how sure that is, and what one look can't say. The chains are worth showing
-/// without it, so a failure comes back as a sentence that stands beside them.
+/// without it, so a failure comes back as a sentence that stands beside them. Whether a chain can go on behind its head is
+/// said in any case.
 pub fn answer<Native, C: BlockingClassifier + ?Sized>(
     blocking: &mut Blocking<Native>,
     classifier: &C,
     read: &LiveRead<'_>,
 ) -> Option<ReportText> {
+    if !read.is_complete {
+        doubt_heads(blocking);
+    }
     let failed = answers(blocking, classifier, read).err()?;
     Some(ReportText::worded(|| t!("view.case.live.no_answer", reason = failed.message.as_str())))
 }

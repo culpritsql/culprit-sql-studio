@@ -3,6 +3,7 @@
     "source_hashes": {
       "core.blocking.advice.idle": "9dc9720987f55cdb0f62e3c2fd29d77a6d45bd525ccf80d9b0539c87a8fefafc",
       "core.blocking.advice.idle_in_transaction": "6007ea44bfebebed431b67dd1d72644fcc25f1e26c66fa49376a22da7d84b04a",
+      "core.blocking.advice.may_go_on": "f0894e0b7ab621eca304277c6196cd02ac0b5ef7e1fef636a1db01bc8017dbba",
       "core.blocking.advice.native_session": "a2cc680bb7c21cdad6811ad854dceb9d22e6bdb8f6c0a4f760c3507d3fe9467d",
       "core.blocking.advice.running": "700609405510171adbee47fe8dcd17fc124d505021c585ea8ebb81d1a695e87e",
       "core.blocking.advice.transaction": "e8d452f61e294840d6c4701a340ebfc8c05525044d75b07200752d7a9dcca252",
@@ -1404,6 +1405,7 @@
   },
   "core.blocking.advice.idle": "Sitzung {head} führt nichts aus, hält aber weiterhin Sperren, meist aus einer Transaktion, die der Client nie abgeschlossen hat. Wird die Sitzung beendet, werden die Sperren freigegeben.",
   "core.blocking.advice.idle_in_transaction": "Die Anwendung hat eine Transaktion geöffnet und dann keine Anweisungen mehr gesendet: meist ein fehlendes COMMIT, ein Fehlerpfad, der das ROLLBACK überspringt, oder langsame Arbeit (ein HTTP-Aufruf, eine Benutzereingabe) bei offener Transaktion. Wird Sitzung {head} beendet, wird ihre Transaktion zurückgesetzt, und alle Sitzungen dahinter kommen frei.",
+  "core.blocking.advice.may_go_on": "Finden Sie heraus, ob Sitzung {head} selbst auf eine andere wartet, bevor Sie sie beenden.",
   "core.blocking.advice.native_session": "Prüfe die Transaktionsgrenzen und die erfasste Sperrressource. Das angezeigte SQL lief während der Erfassung in dieser Sitzung; es identifiziert nicht die Anweisung, die die Sperre erworben hat. Bestätige die Sitzungsgeneration und den aktuellen Zustand, bevor du eingreifst.",
   "core.blocking.advice.running": "Eine lange Anweisung hält Sperren, die die anderen brauchen. Sehen Sie sich ihren Plan unter Abfragen an und halten Sie die umgebende Transaktion kurz: Erledigen Sie Lesevorgänge und externe Aufrufe, bevor sie beginnt.",
   "core.blocking.advice.transaction": "Prüfe die Transaktionsübersicht der Datenbank und bestätige den Eigentümer, bevor du eingreifst. Diese Beziehung identifiziert keine unterbrechbare Sitzung; ein Platzhalter für einen vorbereiteten Eigentümer identifiziert keine bestimmte vorbereitete Transaktion.",

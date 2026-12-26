@@ -2,15 +2,16 @@
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
 use super::participants::RequestState;
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
-use crate::activity::reads::ActivityContext;
+use crate::activity::{MssqlActivityPoint, reads::ActivityContext};
 use crate::platform::BLOCKING_RELEASES;
 use crate::session::missing_reason;
 use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::activity::{
-    ActivityWaitOwner, AnswerPart, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
-    ChainAnswer, ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, MissingPart, MissingReason, RequestWork,
+    ActivityBlockingStatus, ActivityWaitOwner, AnswerPart, BlockingClosureDescription, BlockingClosureStatus,
+    BlockingContextSelection, ChainAnswer, ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, MissingPart,
+    MissingReason, RequestWork,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
@@ -192,11 +193,16 @@ impl BlockingSelection {
             let current = frame.records.iter().find(|row| row.facts.key == *actor).ok_or_else(invalid)?;
             let roots = BTreeSet::from([actor.clone()]);
             if current.facts.waiting_on_lock == Some(true) {
-                culprit_protocol::activity::bounded_context_for(
-                    frame.records.iter().map(|record| &record.facts),
-                    &roots,
-                    max_participants,
-                )?
+                let facts = || frame.records.iter().map(|record| &record.facts);
+                let mut context = culprit_protocol::activity::bounded_context_for(facts(), &roots, max_participants)?;
+                // One of them began to wait while the poll read its details, and this read doesn't have whom it waits for.
+                let goes_on = |row: &MssqlActivityPoint| {
+                    row.blocking_status == ActivityBlockingStatus::Unknown && context.keys.contains(&row.key)
+                };
+                if context.closure.status == BlockingClosureStatus::Observed && facts().any(goes_on) {
+                    context.closure.status = BlockingClosureStatus::DepthLimit;
+                }
+                context
             } else {
                 not_read(roots, max_participants)
             }

@@ -44,7 +44,7 @@ where
 
 /// This read follows the waits from one request on and never lists the other sessions. Once it came to every end, it has
 /// seen what each blocker of this request waited for.
-fn came_to_every_end(closure: &BlockingClosureDescription, read_complete: bool) -> bool {
+pub(crate) fn came_to_every_end(closure: &BlockingClosureDescription, read_complete: bool) -> bool {
     read_complete && closure.status == BlockingClosureStatus::Observed
 }
 

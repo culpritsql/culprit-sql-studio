@@ -16,7 +16,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, EvidenceOrigin, Session,
-    blocking::Blocking,
+    blocking::{Blocking, BlockingChain},
     derived_diagnosis::{
         DerivedCase,
         participants::{DerivedActor, DerivedParticipants},
@@ -95,6 +95,10 @@ fn chains(sessions: &[Session]) -> Blocking<()> {
 }
 
 fn judged(sessions: &[Session], is_complete: bool) -> DerivedCase {
+    *answered(sessions, is_complete).case.unwrap()
+}
+
+fn answered(sessions: &[Session], is_complete: bool) -> BlockingChain<()> {
     let mut blocking = chains(sessions);
     let read = LiveRead {
         engine: &EngineId::from_static("made-up"),
@@ -104,7 +108,7 @@ fn judged(sessions: &[Session], is_complete: bool) -> DerivedCase {
         is_complete,
     };
     assert_eq!(answer(&mut blocking, &ENGINE, &read), None);
-    *blocking.chains.remove(0).case.unwrap()
+    blocking.chains.remove(0)
 }
 
 type Part = (String, Vec<Role>, Vec<Result<String, PayloadUnavailable>>);
@@ -206,6 +210,23 @@ fn who_leads_a_chain_is_known_only_if_the_view_is_complete() {
     let unseen = judged(&sessions, false);
     assert!(!head(&unseen, Role::HeadBlocker) && head(&unseen, Role::LastKnownBlocker));
     assert_eq!(unseen.status, Status::Unestablished);
+}
+
+/// The words above the chain say the same as the answer below it.
+#[test]
+fn the_words_about_a_chain_leave_its_head_open_only_if_the_view_can_lack_a_wait() {
+    let sessions: Vec<_> = rows().iter().map(on_screen).collect();
+    assert!(sessions.iter().all(|session| session.blocking_status.is_none()), "no row says anything about it");
+    for (is_complete, is_open) in [(true, false), (false, true)] {
+        let chain = answered(&sessions, is_complete);
+        assert_eq!(
+            chain.headline.ends_with("Whether it was waiting itself isn't known."),
+            is_open,
+            "{}",
+            chain.headline
+        );
+        assert_eq!(chain.advice.ends_with("waits for another one before you end it."), is_open, "{}", chain.advice);
+    }
 }
 
 #[test]

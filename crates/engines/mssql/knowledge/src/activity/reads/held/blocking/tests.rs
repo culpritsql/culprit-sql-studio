@@ -3,7 +3,7 @@ use super::*;
 use crate::activity::reads::held::database_context::fixture::row as authority;
 use crate::activity::reads::held::fixture::{awaiting_command, details, metadata, without_statement};
 use crate::activity::reads::held::page_targets::fixture::participant;
-use crate::activity::reads::roster::fixture::position;
+use crate::activity::reads::roster::{self, fixture::position};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::{ReadError, ReadResult};
 use culprit_model::DatabaseIdentity;
@@ -46,6 +46,26 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
     );
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     assert_eq!(current.session().closed, 1);
+}
+
+/// The owner ran nothing when the sessions were listed. By the time of the details, it has begun a request. If that one
+/// waits for somebody, the chain goes on, and this read doesn't have where.
+#[tokio::test]
+async fn a_chain_whose_owner_waits_by_now_did_not_come_to_its_end() {
+    let lookup = native_lookup().await;
+    let listed = [waiter(), owner()];
+    for (waits_for, status) in [(77, BlockingClosureStatus::DepthLimit), (0, BlockingClosureStatus::Observed)] {
+        let begun = ["request_id", "request_generation", "request_database_id", "state"];
+        let begun = begun.map(|name| (name, waiter().get(name).unwrap().clone()));
+        let by_now = replace(&replace(&owner(), &begun), &[("blocking_session_id", Val::Int(waits_for))]);
+        let mut values = replies(vec![waiter(), by_now], true, true);
+        values[4] = Ok(vec![participant(position(&listed, "42"), &waiter())]);
+        values.insert(3, Ok(vec![roster::fixture::of(&listed)]));
+        let mut current = reader(values, CollectionBudget::default());
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!((read.closure.status, read.frame.rows.len()), (status, 2));
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]

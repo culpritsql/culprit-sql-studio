@@ -148,7 +148,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub waiting_on_lock: Option<bool>,
-    /// How it is known whom it waits for, if the server didn't say so itself.
+    /// How it is known whom it waits for, if the server didn't say so itself. `Unknown` if it waits for somebody whom this
+    /// read doesn't name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub blocking_status: Option<ActivityBlockingStatus>,

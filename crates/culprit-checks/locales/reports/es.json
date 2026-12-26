@@ -3,6 +3,7 @@
     "source_hashes": {
       "core.blocking.advice.idle": "9dc9720987f55cdb0f62e3c2fd29d77a6d45bd525ccf80d9b0539c87a8fefafc",
       "core.blocking.advice.idle_in_transaction": "6007ea44bfebebed431b67dd1d72644fcc25f1e26c66fa49376a22da7d84b04a",
+      "core.blocking.advice.may_go_on": "f0894e0b7ab621eca304277c6196cd02ac0b5ef7e1fef636a1db01bc8017dbba",
       "core.blocking.advice.native_session": "a2cc680bb7c21cdad6811ad854dceb9d22e6bdb8f6c0a4f760c3507d3fe9467d",
       "core.blocking.advice.running": "700609405510171adbee47fe8dcd17fc124d505021c585ea8ebb81d1a695e87e",
       "core.blocking.advice.transaction": "e8d452f61e294840d6c4701a340ebfc8c05525044d75b07200752d7a9dcca252",
@@ -1404,6 +1405,7 @@
   },
   "core.blocking.advice.idle": "La sesión {head} no está ejecutando nada, pero sigue manteniendo bloqueos, normalmente de una transacción que el cliente nunca terminó. Finalizarla los libera.",
   "core.blocking.advice.idle_in_transaction": "La aplicación abrió una transacción y dejó de enviar instrucciones: suele ser un COMMIT que falta, una ruta de error que se salta el ROLLBACK o un trabajo lento (una llamada HTTP, una pregunta al usuario) hecho con la transacción abierta. Finalizar la sesión {head} revierte su transacción y libera a todas las que esperan detrás.",
+  "core.blocking.advice.may_go_on": "Averigua si la sesión {head} espera a otra antes de finalizarla.",
   "core.blocking.advice.native_session": "Revisa los límites de la transacción y el recurso de bloqueo capturado. El SQL mostrado era lo que ejecutaba esta sesión durante la lectura; no identifica la instrucción que adquirió el bloqueo. Confirma la generación de la sesión y su estado actual antes de intervenir.",
   "core.blocking.advice.running": "Una instrucción larga mantiene bloqueos que las demás necesitan. Mira su plan en Consultas y mantén corta la transacción que la rodea: haz las lecturas y las llamadas externas antes de que empiece.",
   "core.blocking.advice.transaction": "Revisa el inventario de transacciones de la base de datos y confirma el propietario antes de actuar. Esta relación no identifica una sesión que se pueda interrumpir; un marcador de propietario preparado no identifica una transacción preparada concreta.",

@@ -3,6 +3,7 @@
     "source_hashes": {
       "core.blocking.advice.idle": "9dc9720987f55cdb0f62e3c2fd29d77a6d45bd525ccf80d9b0539c87a8fefafc",
       "core.blocking.advice.idle_in_transaction": "6007ea44bfebebed431b67dd1d72644fcc25f1e26c66fa49376a22da7d84b04a",
+      "core.blocking.advice.may_go_on": "f0894e0b7ab621eca304277c6196cd02ac0b5ef7e1fef636a1db01bc8017dbba",
       "core.blocking.advice.native_session": "a2cc680bb7c21cdad6811ad854dceb9d22e6bdb8f6c0a4f760c3507d3fe9467d",
       "core.blocking.advice.running": "700609405510171adbee47fe8dcd17fc124d505021c585ea8ebb81d1a695e87e",
       "core.blocking.advice.transaction": "e8d452f61e294840d6c4701a340ebfc8c05525044d75b07200752d7a9dcca252",
@@ -595,6 +596,7 @@
   },
   "core.blocking.advice.idle": "セッション {head} は何も実行していませんが、クライアントが完了させなかったトランザクションなどによりロックを保持したままになっています。セッションを終了するとロックが解放されます。",
   "core.blocking.advice.idle_in_transaction": "アプリケーションがトランザクションを開始したままステートメントの送信を停止しています。COMMIT の漏れ、エラー処理での ROLLBACK のスキップ、またはトランザクションを開いたままでの低速な処理（HTTP 呼び出しやユーザー入力待ちなど）が主な原因です。セッション {head} を終了するとトランザクションがロールバックされ、後続の待機セッションがすべて解放されます。",
+  "core.blocking.advice.may_go_on": "セッション {head} を終了する前に、このセッション自身がほかのセッションを待っていないか確認してください。",
   "core.blocking.advice.native_session": "トランザクション境界と取得されたロックリソースを確認してください。表示されている SQL は読み取り時点でこのセッションが実行していたものであり、ロックを取得したステートメントを特定するものではありません。介入する前にセッションの世代と現在の状態を確認してください。",
   "core.blocking.advice.running": "長時間実行されているステートメントが、他のセッションが必要とするロックを保持しています。「クエリ」で実行プランを確認し、周囲のトランザクションを短く保ってください（読み取りや外部呼び出しはトランザクション開始前に行ってください）。",
   "core.blocking.advice.transaction": "対処する前にデータベースのトランザクション一覧を確認し、所有者を特定してください。この関係情報からは中断可能なセッションを特定できず、プリペアドトランザクションのプレースホルダーも特定のプリペアドトランザクションを示すものではありません。",
