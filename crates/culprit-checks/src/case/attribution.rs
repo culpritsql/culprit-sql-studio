@@ -3,9 +3,7 @@
 use super::{Case, DerivedParticipant, Role, Statement, Status, holds, proves};
 use culprit_model::derived_diagnosis::DerivedWaitBasis;
 use culprit_protocol::derived_diagnosis::{
-    participants::{
-        DerivedNarrowing, DerivedRelation, DerivedRolesAt, DerivedSighting, DerivedWaitEdge, DerivedWhen, ShownFor,
-    },
+    participants::{DerivedNarrowing, DerivedRelation, DerivedSighting, DerivedWaitEdge, DerivedWhen, ShownFor},
     responsibility::StatementEvidence,
 };
 
