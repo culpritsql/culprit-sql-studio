@@ -491,11 +491,10 @@ fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_witho
             }
         );
         let original = observe(&source, &rows, None, "shared-original");
-        assert_eq!(original.checkpoint.episodes.len(), 2);
-        for episode in &original.checkpoint.episodes {
-            assert_eq!(episode.scope.target, source.target);
-            assert_eq!(episode.scope.measurement_scope, scope);
-        }
+        assert_eq!(rows.len(), 2);
+        let [episode] = &original.checkpoint.episodes[..] else { panic!("both rows are about the same moment") };
+        assert_eq!(episode.scope.target, source.target);
+        assert_eq!(episode.scope.measurement_scope, scope);
     }
     let (source, rows) = diagnostic_original_evidence(Case::Memory);
     for case in ["target-only", "missing-epoch", "foreign-member", "foreign-target"] {
