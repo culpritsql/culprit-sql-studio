@@ -13,17 +13,12 @@ const MILLION: f64 = 1_000_000.0;
 
 #[derive(Clone, Copy)]
 pub struct FreezeRisk {
-    pub age: f64,
     pub observed_threshold: Option<f64>,
     pub severity: Severity,
 }
 
-pub fn xid_age(
-    database_age: Option<f64>,
-    oldest_table_age: Option<f64>,
-    configured_age: Option<f64>,
-) -> Option<FreezeRisk> {
-    freeze_risk(database_age.or(oldest_table_age)?, configured_age, 500.0 * MILLION)
+pub fn xid_age(age: f64, configured_age: Option<f64>) -> Option<FreezeRisk> {
+    freeze_risk(age, configured_age, 500.0 * MILLION)
 }
 
 pub fn multixact_age(age: f64, configured_age: Option<f64>) -> Option<FreezeRisk> {
@@ -35,7 +30,6 @@ fn freeze_risk(age: f64, configured_age: Option<f64>, default_trigger: f64) -> O
     let threshold =
         configured_age.map(|v| (v * 2.0).max(500.0 * MILLION)).unwrap_or(default_trigger).min(1_200.0 * MILLION);
     (age.is_finite() && age >= threshold).then_some(FreezeRisk {
-        age,
         observed_threshold: configured_age.filter(|limit| age >= *limit),
         // The age is dangerous whatever the limit is. Before that a limit nobody read may be one it hasn't reached.
         severity: if age >= 1_200.0 * MILLION {
@@ -112,7 +106,7 @@ mod tests {
     fn freeze_verdicts_use_their_own_thresholds() {
         assert!(multixact_age(700.0 * MILLION, None).is_none());
         assert_eq!(multixact_age(800.0 * MILLION, None).unwrap().severity, Severity::Low);
-        assert!(xid_age(Some(0.0), Some(1_300.0 * MILLION), None).is_none());
-        assert_eq!(xid_age(None, Some(1_300.0 * MILLION), None).unwrap().severity, Severity::High);
+        assert!(xid_age(0.0, None).is_none());
+        assert_eq!(xid_age(1_300.0 * MILLION, None).unwrap().severity, Severity::High);
     }
 }

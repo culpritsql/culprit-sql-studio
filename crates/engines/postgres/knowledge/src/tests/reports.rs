@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     CheckDecl, CheckText, SharedCheck,
     engine_policy::AnalysisPolicies,
+    outlook::{EarlierLevel, EarlierLevels},
     own_checks::IndexUse,
     test_support::{
         FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity,
@@ -14,7 +15,10 @@ use culprit_model::{
     AdviceDisclosure, AttachedIndexPart, Counter, IndexState, MissingIndexPart, MissingIndexParts, PartOwner,
     PartitionKind, RelationName, Severity,
     catalog::{TableStat, TableStorage},
+    cause::CauseSubject,
     finding::{Category, Confidence, Finding},
+    ledger::UtcHour,
+    outlook::Outlook,
     resources::{SignalUnit, signal_id},
     workload::{ParallelWorkerCounts, QueryCosts},
 };
@@ -109,10 +113,61 @@ fn transaction_ids_that_vacuum_leaves_to_age_report() {
     assert_eq!(severity(judged(unread_limit(1_200.0 * MILLION))), Some(Severity::High));
 
     // Nobody read the database's own age, so its oldest table's counts.
-    let oldest_table = healthy()
-        .table("orders", |table| table.xid_age = Some(500.0 * MILLION))
-        .setting("autovacuum_freeze_max_age", "200000000");
-    assert_eq!(severity(judged(oldest_table)), Some(Severity::Medium));
+    let oldest_table = || {
+        healthy()
+            .table("orders", |table| table.xid_age = Some(500.0 * MILLION))
+            .setting("autovacuum_freeze_max_age", "200000000")
+    };
+    assert_eq!(severity(judged(oldest_table())), Some(Severity::Medium));
+    let both = oldest_table().setting(DATABASE_FROZEN_XID_AGE, "0");
+    assert_eq!(severity(judged(both)), None, "the database's own age counts first");
+}
+
+/// The age of a healthy database goes up until VACUUM has gone through its oldest table, and then it falls.
+#[test]
+fn an_age_that_no_vacuum_stops_says_when_the_ids_run_out() {
+    let now = UtcHour::containing(&healthy().admit().base().fields().taken_at);
+    let after_two_weeks = |limit: &str, age_of: fn(i64) -> f64| {
+        let level = |days: i64| EarlierLevel {
+            at: now.earlier(days * 24),
+            last: age_of(days) * MILLION,
+            highest: age_of(days) * MILLION,
+        };
+        let limit = CauseSubject::Limit { limit: limit.into(), of: None };
+        let levels = [(limit, (1..=14).map(level).collect())];
+        EarlierLevels::new(now, levels.into())
+    };
+    let transactions = |age_of: fn(i64) -> f64| {
+        let fixture = healthy()
+            .setting(DATABASE_FROZEN_XID_AGE, &(age_of(0) * MILLION).to_string())
+            .setting("autovacuum_freeze_max_age", "200000000")
+            .admit()
+            .with_earlier_levels(after_two_weeks("transaction-ids", age_of));
+        findings(&fixture, &XidAgeDiagnosis::bind(fixture.contributed(Vec::new())))
+    };
+    let multixacts = |age_of: fn(i64) -> f64| {
+        let fixture = healthy().admit().with_earlier_levels(after_two_weeks("multixact-ids", age_of));
+        let age = |subject, age| AgeReading { subject, age, freeze_max_age: Some(400.0 * MILLION) };
+        let ages = vec![age("shop", age_of(0) * MILLION), age("app.customers", 1.0)];
+        findings(&fixture, &MultixactAgeDiagnosis::bind(fixture.contributed(ages)))
+    };
+    // 60 million a day, from 160 to one billion.
+    let without_vacuum = |days_ago: i64| 1_000.0 - 60.0 * days_ago as f64;
+    for (check, title) in [
+        (transactions(without_vacuum), "Transaction IDs run out in about 17 days"),
+        (multixacts(without_vacuum), "MultiXact IDs run out in about 17 days"),
+    ] {
+        let [found] = check.try_into().unwrap();
+        assert_eq!(found.title, title);
+        assert!(matches!(found.facts.outlook, Some(Outlook::ReachesLimit { .. })), "{:?}", found.facts.outlook);
+        assert!(found.summary.contains("nothing is left in about 17 days"), "{}", found.summary);
+    }
+    // The same number of transactions, and VACUUM comes to the oldest table every third day.
+    let with_vacuum = |days_ago: i64| 200.0 + 60.0 * ((14 - days_ago) % 3) as f64;
+    assert!(transactions(with_vacuum).is_empty());
+    assert!(multixacts(with_vacuum).is_empty());
+    let slow = |days_ago: i64| 300.0 - 10.0 * days_ago as f64;
+    assert!(transactions(slow).is_empty(), "that takes half a year");
 }
 
 #[test]
