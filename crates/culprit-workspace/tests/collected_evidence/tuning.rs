@@ -44,8 +44,8 @@ async fn forced_plans_and_recommendations_cannot_trade_declared_views_with_ident
     let [TelemetryRecord::Tuning(forced), TelemetryRecord::Tuning(recommendation), ..] = records.as_mut_slice() else {
         panic!("both native tuning views")
     };
-    assert_eq!(forced.source, culprit_core::source_id::FORCED_PLANS);
-    assert_eq!(recommendation.source, culprit_core::source_id::TUNING_RECOMMENDATIONS);
+    assert_eq!(forced.source, culprit_mssql::read_sources::query_store::FORCED_PLANS.id);
+    assert_eq!(recommendation.source, culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id);
     std::mem::swap(&mut forced.source, &mut recommendation.source);
     let admitted = records[..2]
         .iter()

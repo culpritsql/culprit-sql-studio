@@ -888,7 +888,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     global.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
     let probe = native::read_probe(global.fixture_client()).await.unwrap();
     let mut context = snapshot.clone();
-    context.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_INDEX_USAGE);
+    context.sources.retain(|source| source.source != culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name);
     let mut coverage = culprit_model::coverage::Coverage::default();
     let mut indexes = context.checked_pair().unwrap().base().fields().indexes.clone();
     native::read_index_usage(&mut BorrowedRead::new(&global), &probe, &mut indexes, &mut coverage).await;
@@ -1011,8 +1011,13 @@ async fn live_limited_login_aggregates_its_own_visible_role_without_hidden_query
         admin.batch_execute(&tagged(&sql)).await.unwrap();
     }
     let snapshot = observed.unwrap();
-    assert!(snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::DOCDB_PLAN_HISTORY
-        && source.state == culprit_model::coverage::SourceState::Unavailable));
+    assert!(
+        snapshot
+            .sources
+            .iter()
+            .any(|source| source.source == culprit_yugabyte_knowledge::scan_sources::PLAN_HISTORY.name
+                && source.state == culprit_model::coverage::SourceState::Unavailable)
+    );
     let workload = snapshot.workload.unwrap();
     assert!(workload.source.contains("role ") && workload.source.ends_with(" only"));
     assert!(!workload.queries.is_empty());

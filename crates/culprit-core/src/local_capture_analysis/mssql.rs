@@ -47,7 +47,7 @@ fn database_properties(input: OperationalRows<'_>, access: EngineAccess) -> Resu
 }
 
 fn performance_counters(input: OperationalRows<'_>, access: EngineAccess) -> Result<PerformanceCounterReport> {
-    let selected = input.selected(crate::source_id::PERFORMANCE_COUNTERS)?;
+    let selected = input.selected(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)?;
     crate::analysis::performance_counters::explain_source_in(
         input.source,
         selected.coverage,

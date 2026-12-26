@@ -195,14 +195,15 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         case,
         PageWriterCase::PartialSource | PageWriterCase::PayloadUnavailable | PageWriterCase::PermissionUnavailable
     );
-    let mut coverage = StateSourceCoverage::observed(culprit_core::source_id::PAGE_WAIT_TARGETS.into(), 1, complete);
+    let mut coverage =
+        StateSourceCoverage::observed(culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(), 1, complete);
     if case == PageWriterCase::PermissionUnavailable {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
     let source = CollectionDescription {
         target: page_source.target.clone(),
         partition: page_source.partition.clone(),
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {

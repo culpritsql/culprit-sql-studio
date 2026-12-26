@@ -290,7 +290,8 @@ fn yugabyte_absence_needs_every_nodes_counters_and_native_reset_dates() {
     s.indexes[0].size_bytes = Some(1024.0 * 1024.0);
     s.server.started_at = Some("2026-01-01T00:00:00Z".into());
     assert!(unused_index(&s).is_empty(), "an old coordinator does not date index usage");
-    let usage = s.sources.iter_mut().find(|o| o.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
+    let usage =
+        s.sources.iter_mut().find(|o| o.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name).unwrap();
     usage.state = culprit_model::coverage::SourceState::Collected;
     usage.reason = None;
     s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ObservedMembers));
@@ -304,8 +305,11 @@ fn yugabyte_absence_needs_every_nodes_counters_and_native_reset_dates() {
         None,
         "independent epochs do not supply a common rate denominator"
     );
-    s.sources.iter_mut().find(|o| o.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap().state =
-        culprit_model::coverage::SourceState::Partial;
+    s.sources
+        .iter_mut()
+        .find(|o| o.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Partial;
     assert!(unused_index(&s).is_empty(), "a skipped node can contain the missing reads");
 }
 

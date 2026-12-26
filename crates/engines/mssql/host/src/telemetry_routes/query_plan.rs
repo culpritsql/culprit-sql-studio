@@ -5,10 +5,7 @@ use culprit_model::Counter;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
-use culprit_core::{
-    facts::{EngineFact, MssqlFact},
-    source_id,
-};
+use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{
     coverage::SourceState,
     error::ErrorCode,
@@ -213,7 +210,7 @@ async fn completed_permission_failures_and_unknown_replica_attribution_preserve_
         .unwrap()
         .sources
         .iter()
-        .find(|source| source.source == source_id::FORCED_PLANS)
+        .find(|source| source.source == culprit_mssql::read_sources::query_store::FORCED_PLANS.id)
         .unwrap();
     assert_eq!(forced.state, SourceState::Partial);
     assert!(!forced.complete_scope);

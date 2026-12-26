@@ -4,7 +4,6 @@ use crate::capture_fixtures::compilation_definitions::compilation_definition_evi
 use culprit_core::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
-    source_id,
 };
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::{ResetMarker, check_evidence::CheckStatus};
@@ -198,10 +197,17 @@ async fn query_store(anchor: &NativeProjection<'_>) -> EvidenceCapture {
     let at = "2020-01-01T10:02:00Z";
     let (_, mut rows) = settings_rows(anchor, at, Some("READ_WRITE"), false);
     let TelemetryRecord::Setting(setting) = &mut rows[0] else { panic!("setting") };
-    setting.source = source_id::QUERY_STORE_SETTINGS.into();
+    setting.source = culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.into();
     setting.namespace = "sys.database_query_store_options".into();
     setting.name = "actual_state_desc".into();
-    let source = source(anchor, SnapshotDataset::Settings, source_id::QUERY_STORE_SETTINGS, at, rows.len(), false);
+    let source = source(
+        anchor,
+        SnapshotDataset::Settings,
+        culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id,
+        at,
+        rows.len(),
+        false,
+    );
     capture(source, rows, 32, at, EvidenceFamily::SettingObservations).await
 }
 
@@ -220,15 +226,16 @@ async fn saved_tuning_advice_is_judged_and_a_forced_plan_only_while_query_store_
         policy().synthesize_captures(&tuning, context, RECORDED_AT, &display()).unwrap()
     };
 
-    let failing = saved(forced.clone(), source_id::FORCED_PLANS, &[&settings]).await;
+    let failing = saved(forced.clone(), culprit_mssql::read_sources::query_store::FORCED_PLANS.id, &[&settings]).await;
     failing.validate().unwrap();
     assert_eq!(found(&failing, "tuning-advice"), 1, "forcing the plan fails");
 
-    let unknown = saved(forced, source_id::FORCED_PLANS, &[]).await;
+    let unknown = saved(forced, culprit_mssql::read_sources::query_store::FORCED_PLANS.id, &[]).await;
     assert_eq!(found(&unknown, "tuning-advice"), 0, "a plan forced in a Query Store that is off changes nothing");
     assert!(status(&unknown, "tuning-advice").1, "the check says what it didn't see");
 
-    let waiting = saved(recommended.clone(), source_id::TUNING_RECOMMENDATIONS, &[]).await;
+    let waiting =
+        saved(recommended.clone(), culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id, &[]).await;
     assert_eq!(found(&waiting, "tuning-advice"), 1, "the recommendation still waits");
 
     let mut applied = recommended;
@@ -240,7 +247,7 @@ async fn saved_tuning_advice_is_judged_and_a_forced_plan_only_while_query_store_
         panic!("recommendation")
     };
     advice.state = Some("Success".into());
-    let quiet = saved(applied, source_id::TUNING_RECOMMENDATIONS, &[]).await;
+    let quiet = saved(applied, culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id, &[]).await;
     assert_eq!(quiet.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
     assert_eq!(found(&quiet, "tuning-advice"), 0, "SQL Server already applied it");
 }

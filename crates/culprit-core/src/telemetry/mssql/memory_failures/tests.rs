@@ -24,7 +24,7 @@ fn resource(kind: SharedResourceKind) -> SharedResourceIdentity {
 
 fn snapshot(observations: Vec<MssqlOutOfMemoryObservation>) -> MemoryFailureSnapshot {
     MemoryFailureSnapshot {
-        source: crate::source_id::MEMORY_FAILURES.into(),
+        source: culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
         observed_from: "2026-11-13T08:00:00Z".into(),
         observed_until: "2026-11-13T08:00:01Z".into(),
         scope: MeasurementScope::Server,
@@ -37,14 +37,17 @@ fn source(records: u32) -> CollectionDescription {
     CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target: CollectionTarget::Shared(resource(SharedResourceKind::Instance)),
-        source: crate::source_id::MEMORY_FAILURES.into(),
+        source: culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)),
             observed_from: "2026-11-13T08:00:00Z".into(),
             observed_until: "2026-11-13T08:00:01Z".into(),
             records,
-            sources: vec![StateSourceCoverage::collected(crate::source_id::MEMORY_FAILURES.into(), records)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
+                records,
+            )],
         }),
     }
 }
@@ -109,7 +112,7 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     let roster = culprit_portable_roster::builtin_roster();
     let native = observation();
     let record = TelemetryRecord::Operational(crate::Observation::sample(
-        crate::source_id::MEMORY_FAILURES,
+        culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
         native.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native.clone()),
@@ -146,7 +149,7 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     let roster = culprit_portable_roster::builtin_roster();
     let native = observation();
     let mut row = crate::Observation::sample(
-        crate::source_id::MEMORY_FAILURES,
+        culprit_mssql::read_sources::resources::MEMORY_FAILURES.id,
         native.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native),

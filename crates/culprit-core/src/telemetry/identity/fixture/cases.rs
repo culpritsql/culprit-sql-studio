@@ -1137,10 +1137,10 @@ impl SuspectPageHistoryCase {
             let field = |name| cell.and_then(|value| value["cell"].get(name));
             field("value").or_else(|| field("at")).cloned().unwrap_or(Value::Null)
         };
-        assert_eq!(header["id"], culprit_core::source_id::SUSPECT_PAGES);
+        assert_eq!(header["id"], culprit_mssql::suspect_pages::SOURCE);
         assert_eq!(header["status"], json!(source_state));
         assert_eq!(header["observed_rows"], json!(counts.map(|_| 1)));
-        assert_eq!(header["sources"], json!([{"source":culprit_core::source_id::SUSPECT_PAGES,"state":source_state}]));
+        assert_eq!(header["sources"], json!([{"source":culprit_mssql::suspect_pages::SOURCE,"state":source_state}]));
         self.assert_section(
             &json!({
                 "title": header["title"],

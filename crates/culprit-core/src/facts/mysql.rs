@@ -19,7 +19,7 @@ use crate::facts::{
     recorded::{RecordedReads, recorded_reads},
 };
 use crate::telemetry::*;
-use crate::{Observation, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, SnapshotDraft as Snapshot};
 use culprit_model::error::Result;
 use culprit_mysql_knowledge::galera::ClusterHealth;
 
@@ -114,7 +114,8 @@ snapshot_field!(Mysql, MysqlFact::ClusterHealth(ClusterHealth) => cluster_health
 pub const GROUP_REPLICATION: RecordedReads =
     recorded_reads!(Mysql, MysqlFact::GroupReplication, MYSQL_GROUP_REPLICATION_SOURCE, Server);
 
-pub const GALERA: RecordedReads = recorded_reads!(Mysql, MysqlFact::Galera, source_id::CLUSTER_HEALTH, Server);
+pub const GALERA: RecordedReads =
+    recorded_reads!(Mysql, MysqlFact::Galera, culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name, Server);
 
 pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot, bool)> {
     match snapshot.jobs_fact().ok()?? {

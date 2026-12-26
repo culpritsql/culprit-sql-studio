@@ -233,7 +233,7 @@ pub fn worker_starvation_result(
     };
     assert!(point.is_valid());
     let row = culprit_core::Observation::sample(
-        culprit_core::source_id::WORKER_QUEUE,
+        culprit_mssql::read_sources::activity::WORKER_QUEUE.id,
         point.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlWorkerStarvation(Box::new(point)),

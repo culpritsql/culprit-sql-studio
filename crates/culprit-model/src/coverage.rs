@@ -36,6 +36,14 @@ pub mod sources {
     pub const HISTOGRAMS: &str = "histograms";
     pub const SETTINGS: &str = "settings";
     pub const FILE_LATENCY: &str = "file latency";
+    /// Where a scan's record of a file's space goes, by the kind of the file.
+    pub const FILE_CAPACITY: &str = "file_capacity";
+    pub const LOG_CAPACITY: &str = "log_capacity";
+    pub const TEMP_CAPACITY: &str = "temp_capacity";
+    /// The server's processor, memory and I/O over time.
+    pub const RESOURCES: &str = "resources";
+    /// Single counters that a scan reads beside its reports.
+    pub const SIGNALS: &str = "signals";
     pub const DEADLOCKS: &str = "deadlocks";
     pub const SIZES: &str = "sizes";
     pub const CONSTRAINTS: &str = "constraints";

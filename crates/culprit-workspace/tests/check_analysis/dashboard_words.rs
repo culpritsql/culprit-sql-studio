@@ -527,7 +527,7 @@ fn health_says_what_it_said() {
     let mut s = edited(&yb, |v| remove_body(v, "node-resources"));
     crate::check_analysis::record(
         &mut s,
-        culprit_core::source_id::DOCDB_NODE_RESOURCES,
+        culprit_yugabyte_knowledge::scan_sources::NODE_RESOURCES.name,
         culprit_model::coverage::SourceState::Unavailable,
         Some("The login can't read yb_servers_metrics."),
     );
@@ -1198,7 +1198,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     let mut s = edited(&yb, |v| remove_body(v, "termination-history"));
     crate::check_analysis::record(
         &mut s,
-        culprit_core::source_id::DOCDB_TERMINATIONS,
+        culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name,
         culprit_model::coverage::SourceState::Unavailable,
         Some("The login can't read yb_terminated_queries."),
     );

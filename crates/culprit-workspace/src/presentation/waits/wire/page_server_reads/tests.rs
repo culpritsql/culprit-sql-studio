@@ -65,7 +65,7 @@ fn data(count: usize) -> Box<Report> {
         })
         .collect();
     data.snapshot.sources = vec![SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::QUERY_STORE)
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_STORE.id)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::engine("private-native-error-canary")),

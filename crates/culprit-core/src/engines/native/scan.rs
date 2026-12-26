@@ -32,6 +32,7 @@ impl NativeScan for super::Portable {
             retained_plans: None,
             query_history: None,
             optional: OptionalSources::NONE,
+            in_app: &[],
         }
     }
 }

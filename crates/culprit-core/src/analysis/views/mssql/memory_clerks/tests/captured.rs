@@ -40,7 +40,7 @@ fn captured() -> CapturedOperationalRead {
             observed_until: context().observed_until,
             records: 3,
             sources: vec![
-                StateSourceCoverage::collected(crate::source_id::MEMORY_CLERKS.into(), 2),
+                StateSourceCoverage::collected(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2),
                 StateSourceCoverage::collected("unrelated original native source".into(), 1),
             ],
         }),
@@ -137,7 +137,8 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
             .snapshot
             .sources
             .iter()
-            .any(|source| source.source == crate::source_id::MEMORY_CLERKS && source.state == SourceState::Unavailable)
+            .any(|source| source.source == culprit_mssql::read_sources::resources::MEMORY_CLERKS.id
+                && source.state == SourceState::Unavailable)
     );
     assert_eq!(
         crate::facts::mssql::saved_section(&report.snapshot, LabelledSection::MemoryClerks).unwrap().observations.len(),

@@ -132,7 +132,7 @@ fn task(execution: u32) -> TaskSpaceObservation {
     );
     request.statement_identity = Some(NativeIdentity::new("original-statement-handle"));
     TaskSpaceObservation {
-        source: crate::source_id::TASK_SPACE.into(),
+        source: culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
         observed_at: "2020-01-01T12:00:02.2Z".into(),
         task: TaskSpaceIdentity {
             session_id: "42".into(),
@@ -172,13 +172,13 @@ fn result(
         observed_until: "2020-01-01T12:00:03Z".into(),
     };
     let mut coverage = StateSourceCoverage::observed(
-        crate::source_id::TASK_SPACE.into(),
+        culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
         tasks.len() as u32,
         state != culprit_model::coverage::SourceState::Partial,
     );
     if state == culprit_model::coverage::SourceState::Unavailable {
         coverage = StateSourceCoverage::unavailable(
-            crate::source_id::TASK_SPACE.into(),
+            culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
             culprit_model::error::ErrorCode::PermissionDenied,
             None,
         );
@@ -186,7 +186,7 @@ fn result(
     let source = CollectionDescription {
         target: fixture.source.target.clone(),
         partition: SourcePartition::Target,
-        source: crate::source_id::TASK_SPACE.into(),
+        source: culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
@@ -237,7 +237,7 @@ fn an_empty_native_result_cannot_be_relabelled_by_an_unrelated_focus_or_owner() 
     let fixture = fixture(false);
     let (source, _, _) = result(&fixture, Vec::new(), culprit_model::SourceState::Partial);
     let context = source.observation.execution_context().unwrap().clone();
-    let coverage = StateSourceCoverage::observed(crate::source_id::TASK_SPACE.into(), 0, false);
+    let coverage = StateSourceCoverage::observed(culprit_mssql::read_sources::activity::TASK_SPACE.id.into(), 0, false);
     let question = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
     let bind = |native, context| fixture.focus.snapshot_description(native, context, coverage.clone());
     assert_eq!(bind(question, context.clone()).unwrap(), source);

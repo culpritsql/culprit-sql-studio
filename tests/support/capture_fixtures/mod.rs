@@ -328,7 +328,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
 
 pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
-    let source = culprit_core::source_id::QUERY_COMPILATION;
+    let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
     manifest.source.source = "query-compilation-fixture".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),

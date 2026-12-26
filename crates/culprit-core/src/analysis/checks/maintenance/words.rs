@@ -172,9 +172,10 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
     assert_eq!(observed.len(), 2);
     assert_eq!(observed, findings(&replay(snapshot.clone())));
 
-    snapshot.sources.retain(|source| source.source != crate::source_id::MULTIXACTS);
+    snapshot.sources.retain(|source| source.source != culprit_postgres_knowledge::scan_sources::MULTIXACTS.name);
     snapshot.sources.push(culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::MULTIXACTS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_postgres_knowledge::scan_sources::MULTIXACTS.name)
+            .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
         reason: None,
     });

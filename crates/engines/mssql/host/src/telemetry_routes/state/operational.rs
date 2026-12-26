@@ -202,7 +202,8 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
             culprit_core::analysis::storage::explain(&StorageRead::from_source(&description, &obs, true).unwrap())
                 .unwrap();
         assert_eq!(report.source_state, SourceState::Collected);
-        let versions = obs.iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
+        let versions =
+            obs.iter().find(|row| row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id).unwrap();
         let ObservationBody::CounterSample(version) = &versions.body else { panic!() };
         assert_eq!(version.value.integer(), Some(9_007_199_254_740_993));
         assert_eq!(
@@ -242,21 +243,33 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
         let coverage =
             |name: &str| description.observation.snapshot().unwrap().sources.iter().find(|s| s.source == name).unwrap();
         if matches!(case, "permission" | "null") {
-            assert_eq!(coverage(culprit_core::source_id::VERSION_STORE).state, SourceState::Unavailable);
-            assert!(obs.iter().all(|row| row.source != culprit_core::source_id::VERSION_STORE));
+            assert_eq!(
+                coverage(culprit_mssql::read_sources::resources::VERSION_STORE.id).state,
+                SourceState::Unavailable
+            );
+            assert!(obs.iter().all(|row| row.source != culprit_mssql::read_sources::resources::VERSION_STORE.id));
         }
         if case == "disabled" {
-            assert_eq!(coverage(culprit_core::source_id::PERSISTENT_VERSION_STORE).state, SourceState::NotApplicable);
+            assert_eq!(
+                coverage(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id).state,
+                SourceState::NotApplicable
+            );
         }
         if case == "missing-layout" {
-            assert_eq!(coverage(culprit_core::source_id::PERSISTENT_VERSION_STORE).state, SourceState::Unavailable);
             assert_eq!(
-                coverage(culprit_core::source_id::PERSISTENT_VERSION_STORE).stopped,
+                coverage(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id).state,
+                SourceState::Unavailable
+            );
+            assert_eq!(
+                coverage(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id).stopped,
                 Some(CollectionStop::SourceUnavailable)
             );
         }
         if case == "pvs-null" {
-            let row = obs.iter().find(|row| row.source == culprit_core::source_id::PERSISTENT_VERSION_STORE).unwrap();
+            let row = obs
+                .iter()
+                .find(|row| row.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
+                .unwrap();
             let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(sample),
             )) = &row.body
@@ -279,7 +292,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     let (mut source, _) = super::super::source(empty_zero, &full_req, Some(1));
     source.describe().await.unwrap();
     let obs = operational_rows(&drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await);
-    let sample = obs.iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
+    let sample = obs.iter().find(|row| row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id).unwrap();
     let ObservationBody::CounterSample(counter) = &sample.body else { panic!() };
     assert_eq!(counter.value.integer(), Some(0));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -388,8 +401,11 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     let observations = operational_rows(&rows);
     let native = original.observation.snapshot().unwrap();
     assert!(authority.operational_population(native).unwrap().accepts_read(&observations, true));
-    let perf =
-        native.sources.iter().find(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
+    let perf = native
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
+        .unwrap();
     let perfs = observations.iter().filter(|row| row.source == perf.source).collect::<Vec<_>>();
     let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::performance_counters::explain_source_in(

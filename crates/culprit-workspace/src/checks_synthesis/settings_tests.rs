@@ -364,7 +364,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
     };
     let records = vec![
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::DATABASE_SETTINGS.into(),
+            source: culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
             namespace: "sys.databases".into(),
             name: "compatibility_level".into(),
             scope: MeasurementScope::Database,
@@ -381,7 +381,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::Unknown,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::DATABASE_SETTINGS.into(),
+            source: culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
             namespace: "sys.databases".into(),
             name: "is_read_committed_snapshot_on".into(),
             scope: MeasurementScope::Database,
@@ -398,7 +398,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::Unknown,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::SERVER_SETTINGS.into(),
+            source: culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into(),
             namespace: "sys.configurations".into(),
             name: "cost threshold for parallelism".into(),
             scope: MeasurementScope::Server,
@@ -415,7 +415,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::EngineSpec,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::QUERY_STORE_SETTINGS.into(),
+            source: culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.into(),
             namespace: "sys.database_query_store_options".into(),
             name: "actual_state_desc".into(),
             scope: MeasurementScope::Database,
@@ -432,7 +432,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::Unknown,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: culprit_core::source_id::SCOPED_SETTINGS.into(),
+            source: culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
             namespace: "sys.database_scoped_configurations".into(),
             name: "MAXDOP".into(),
             scope: MeasurementScope::Database,
@@ -461,10 +461,16 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 5,
                 sources: vec![
-                    StateSourceCoverage::collected(culprit_core::source_id::DATABASE_SETTINGS.into(), 2),
-                    StateSourceCoverage::collected(culprit_core::source_id::SERVER_SETTINGS.into(), 1),
-                    StateSourceCoverage::collected(culprit_core::source_id::QUERY_STORE_SETTINGS.into(), 1),
-                    StateSourceCoverage::collected(culprit_core::source_id::SCOPED_SETTINGS.into(), 1),
+                    StateSourceCoverage::collected(
+                        culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
+                        2,
+                    ),
+                    StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into(), 1),
+                    StateSourceCoverage::collected(
+                        culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.into(),
+                        1,
+                    ),
+                    StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(), 1),
                 ],
             },
             header: Some(SnapshotCaptureHeader::Acquisition {
@@ -507,7 +513,8 @@ async fn a_query_store_that_stopped_recording_is_a_finding_of_the_collector() {
         records.push(TelemetryRecord::Setting(why));
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
         snapshot.records = 6;
-        snapshot.sources[2] = StateSourceCoverage::collected(culprit_core::source_id::QUERY_STORE_SETTINGS.into(), 2);
+        snapshot.sources[2] =
+            StateSourceCoverage::collected(culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id.into(), 2);
         let capture = read(source, records, EvidenceFamily::SettingObservations).await;
         let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
         output.validate().unwrap();
@@ -647,7 +654,7 @@ async fn the_saved_settings_of_an_azure_sql_database_are_judged_as_its_own() {
     execution.partition = SourcePartition::Target;
     execution.target = source.target.clone();
     snapshot.records = records.len() as u32;
-    snapshot.sources.retain(|read| read.source != culprit_core::source_id::SERVER_SETTINGS);
+    snapshot.sources.retain(|read| read.source != culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id);
     let judged = async |records: Vec<TelemetryRecord>| {
         let capture = read(source.clone(), records, EvidenceFamily::SettingObservations).await;
         let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();

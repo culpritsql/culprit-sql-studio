@@ -84,11 +84,11 @@ impl super::NativeSections for Mysql {
     ) -> culprit_checks::views::dashboard::health::OperationalTiles {
         let mut tiles = input.readings.replica_lag(
             &input.findings,
-            Some(crate::source_id::GLOBAL_STATUS),
+            Some(culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name),
             culprit_model::reports::dashboard::TileStatus::Good,
             key!("view.dashboard.replication.none_mysql"),
         );
-        tiles.connection_source = Some(crate::source_id::CONNECTIONS);
+        tiles.connection_source = Some(culprit_mysql_knowledge::reads::sources::CONNECTIONS.name);
         tiles
     }
 

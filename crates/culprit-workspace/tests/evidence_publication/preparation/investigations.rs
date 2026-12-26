@@ -104,7 +104,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fix
     let source = CollectionDescription {
         partition: intent.qualification.scope().partition().clone(),
         target: intent.qualification.scope().target(),
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -113,7 +113,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fix
                 observed_until: result.observed_until.clone(),
                 records: 0,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+                    culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
                     0,
                     false,
                 )],

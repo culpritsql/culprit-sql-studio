@@ -111,7 +111,7 @@ pub fn query_compilation_followup_result(
     if matches!(case, QueryCompilationFollowupCase::Missing | QueryCompilationFollowupCase::Unavailable) {
         rows.clear()
     }
-    let source = culprit_core::source_id::QUERY_COMPILATION;
+    let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
     let coverage = if case == QueryCompilationFollowupCase::Unavailable {
         StateSourceCoverage::unavailable(source.into(), culprit_model::ErrorCode::PermissionDenied, None)
     } else {

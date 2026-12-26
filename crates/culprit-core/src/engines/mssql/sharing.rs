@@ -26,12 +26,12 @@ impl NativeSnapshotRedaction for Mssql {
         };
         cleaned.map_err(|_| {
             let mut gaps = vec![SharingGap {
-                source: crate::source_id::PERFORMANCE_COUNTERS,
+                source: culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
                 reason: culprit_model::message!("view.counter_ratios.invalid"),
             }];
             if clerks {
                 gaps.push(SharingGap {
-                    source: crate::source_id::MEMORY_CLERKS,
+                    source: culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
                     reason: culprit_model::message!("collected.memory_clerks.invalid"),
                 });
             }

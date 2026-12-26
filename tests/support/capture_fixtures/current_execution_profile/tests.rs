@@ -113,7 +113,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
                     }
                     _ => {
                         snapshot.sources[0] = StateSourceCoverage::observed(
-                            culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+                            culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
                             1,
                             false,
                         );

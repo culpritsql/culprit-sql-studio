@@ -194,7 +194,8 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
     let canonical = SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::MEMORY_FAILURES).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::MEMORY_FAILURES.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };

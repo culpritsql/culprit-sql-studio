@@ -8,7 +8,7 @@ mod own_screens;
 
 fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
     let source = SourceOutcome {
-        source: SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS).unwrap(),
+        source: SourceId::parse(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).unwrap(),
         state,
         reason: Some(reason),
     };

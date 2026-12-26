@@ -79,14 +79,18 @@ fn read() -> StatementGrantSnapshot {
                 }),
                 epoch: Some("native-process-1".into()),
             },
-            source: crate::source_id::GRANTS.into(),
+            source: culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: "2020-01-01T06:02:00Z".into(),
                 observed_until: "2020-01-01T06:02:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::observed(crate::source_id::GRANTS.into(), 1, false)],
+                sources: vec![StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+                    1,
+                    false,
+                )],
             }),
         },
         observations: vec![row("1")],
@@ -267,7 +271,10 @@ fn target_member_contradictions_and_unqualified_complete_scope_cannot_authorize_
             "target-partition" => invalid.description.partition = SourcePartition::Target,
             _ => {
                 invalid.description.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-                header(&mut invalid).sources[0] = StateSourceCoverage::collected(crate::source_id::GRANTS.into(), 1);
+                header(&mut invalid).sources[0] = StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+                    1,
+                );
             }
         }
         assert!(!invalid.is_valid(), "{problem}");
@@ -328,7 +335,11 @@ fn empty_statement_grants_still_require_the_native_reader_after_header_relabelli
     empty.observations.clear();
     let snapshot = header(&mut empty);
     snapshot.records = 0;
-    snapshot.sources = vec![StateSourceCoverage::observed(crate::source_id::GRANTS.into(), 0, false)];
+    snapshot.sources = vec![StateSourceCoverage::observed(
+        culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+        0,
+        false,
+    )];
     assert!(OwnerVisitor::walk(&empty, &mut |id| id == &MSSQL).is_ok());
 
     header(&mut empty).dataset = SnapshotDataset::Operational;
@@ -388,7 +399,7 @@ fn statement_grant_points_require_the_same_dataset_and_native_source_as_their_sn
             crate::facts::MssqlFact::MssqlStatementGrants(Box::new(grant.clone())).into(),
         ))
     };
-    let record = point(crate::source_id::GRANTS);
+    let record = point(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id);
     record
         .clone()
         .into_export(&read.description, engine.spec())

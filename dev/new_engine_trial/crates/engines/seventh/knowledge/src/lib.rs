@@ -24,6 +24,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     retained_plans: None,
     query_history: None,
     optional: OptionalSources::NONE,
+    in_app: &[],
 };
 pub static ANALYSIS_POLICY: EngineAnalysisPolicy =
     EngineAnalysisPolicy::default_for(culprit_seventh_portable::PROFILE.id);

@@ -14,7 +14,7 @@ fn snapshot() -> Snapshot {
     // This synthetic native source explicitly reports an unpartitioned runtime layout.
     snapshot.workload.as_mut().unwrap().population_catalog = Some(RuntimePopulationCatalog {
         membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         partitioned: false,
         requires_selection: false,
         populations: Vec::new(),
@@ -29,7 +29,7 @@ fn select(snapshot: &mut Snapshot, group: &str) {
     workload.population = Some(NativeIdentity::new(group));
     workload.population_catalog = Some(RuntimePopulationCatalog {
         membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         partitioned: true,
         requires_selection: true,
         populations: ["7", "8"]

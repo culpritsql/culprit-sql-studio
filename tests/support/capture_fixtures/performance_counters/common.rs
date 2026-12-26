@@ -90,7 +90,7 @@ pub fn common_performance_counter_evidence(
     };
     if case == CommonPerformanceCounterCase::NativePartial {
         header.sources[0] = StateSourceCoverage::observed(
-            culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
             header.sources[0].records,
             false,
         );
@@ -180,7 +180,9 @@ pub fn assert_common_performance_counter_capture(
             source,
             body: culprit_core::ObservationBody::CounterSet(sample),
             ..
-        }) if source == culprit_core::source_id::PERFORMANCE_COUNTERS && !resource_governor_counter_set(sample) => {
+        }) if source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id
+            && !resource_governor_counter_set(sample) =>
+        {
             Some(sample.as_ref())
         }
         _ => None,

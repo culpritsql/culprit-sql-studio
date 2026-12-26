@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(projected_coverage.source.as_str(), read.source);
         let admission = compiler_admission(&public).unwrap();
         assert!(admission.is_valid());
-        assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
+        assert_eq!(admission.source, culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id);
         assert_eq!(admission.observations[0].source.as_str(), admission.source);
         assert_eq!(read.source, NATIVE);
         let projected = share(&public);
@@ -291,8 +291,14 @@ mod tests {
         assert!(compiler_admission(&shared).is_none());
         assert!(!serde_json::to_string(&shared).unwrap().contains("private-compilation-foreign-source"));
         for (source, reason) in [
-            (crate::source_id::QUERY_COMPILATION, culprit_model::t!("view.compilation.invalid")),
-            (crate::source_id::COMPILATION_GATEWAYS, culprit_model::t!("view.compiler_admission.invalid")),
+            (
+                culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
+                culprit_model::t!("view.compilation.invalid"),
+            ),
+            (
+                culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
+                culprit_model::t!("view.compiler_admission.invalid"),
+            ),
         ] {
             let gap = shared.sources.iter().find(|outcome| outcome.source == source).unwrap();
             assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);

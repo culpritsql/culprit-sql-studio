@@ -42,7 +42,7 @@ fn local_readonly_and_shared_resource_scopes_are_distinct_and_shared_role_is_not
 }
 fn worker_queue() -> crate::Observation {
     crate::Observation::engine_sample(
-        crate::source_id::WORKER_QUEUE,
+        culprit_mssql::read_sources::activity::WORKER_QUEUE.id,
         "worker-tasks",
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(QueueSample {
             kind: QueueKind::WorkerTasks,
@@ -65,12 +65,12 @@ fn a_worker_queue_cannot_be_exported_as_grants_or_as_the_answer_to_an_unasked_qu
     let engine = crate::test_support::engine(&roster, &owner.target.engine());
     let capture = CaptureIdentity { observation_id: "worker-queue".into(), revision: None };
     for (dataset, label, key, expected) in [
-        (SnapshotDataset::Operational, crate::source_id::WORKER_QUEUE, "worker-tasks", true),
-        (SnapshotDataset::Operational, crate::source_id::PENDING_GRANTS, "worker-tasks", false),
-        (SnapshotDataset::Operational, crate::source_id::WORKER_QUEUE, "memory-grants", false),
+        (SnapshotDataset::Operational, culprit_mssql::read_sources::activity::WORKER_QUEUE.id, "worker-tasks", true),
+        (SnapshotDataset::Operational, culprit_mssql::read_sources::activity::PENDING_GRANTS.id, "worker-tasks", false),
+        (SnapshotDataset::Operational, culprit_mssql::read_sources::activity::WORKER_QUEUE.id, "memory-grants", false),
         (
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation)),
-            crate::source_id::WORKER_QUEUE,
+            culprit_mssql::read_sources::activity::WORKER_QUEUE.id,
             "worker-tasks",
             false,
         ),
@@ -107,7 +107,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     let row = worker_queue();
     assert!(row.mssql_waiting_for_a_worker().is_some());
     let mut wrong = row.clone();
-    wrong.source = crate::source_id::PENDING_GRANTS.into();
+    wrong.source = culprit_mssql::read_sources::activity::PENDING_GRANTS.id.into();
     assert!(wrong.mssql_waiting_for_a_worker().is_none());
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut wrong.body
@@ -134,7 +134,7 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
     let source = CollectionDescription {
         target: point.context.target.clone(),
         partition: SourcePartition::Target,
-        source: crate::source_id::WORKER_QUEUE.into(),
+        source: culprit_mssql::read_sources::activity::WORKER_QUEUE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
@@ -142,7 +142,10 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
                 observed_from: point.context.observed_from.clone(),
                 observed_until: point.context.observed_until.clone(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::WORKER_QUEUE.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::activity::WORKER_QUEUE.id.into(),
+                    1,
+                )],
             },
             SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
             digest(b"controlled-worker-focus"),

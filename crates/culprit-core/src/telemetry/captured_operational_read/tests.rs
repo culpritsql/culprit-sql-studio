@@ -43,14 +43,18 @@ fn read() -> CapturedOperationalRead {
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
             records: 3,
             sources: vec![
-                StateSourceCoverage::collected(crate::source_id::MEMORY_CLERKS.into(), 2),
+                StateSourceCoverage::collected(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2),
                 StateSourceCoverage::collected("unrelated-private-native-source".into(), 1),
             ],
         }),
     };
     let observations = (0..3)
         .map(|index| {
-            let source = if index < 2 { crate::source_id::MEMORY_CLERKS } else { "unrelated-private-native-source" };
+            let source = if index < 2 {
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id
+            } else {
+                "unrelated-private-native-source"
+            };
             let sample = if index < 2 { memory_clerk(index) } else { unrelated_group() };
             crate::Observation::sample(
                 source,
@@ -171,7 +175,7 @@ fn all_original_sources_positions_and_exact_values_survive_roundtrip_without_nat
     assert_eq!(context.target, original.description.target);
     assert_eq!(context.partition, original.description.partition);
     assert_eq!(context.observed_from, "2026-11-18T12:00:00.000000001Z");
-    assert_eq!(restored.source_coverage(crate::source_id::MEMORY_CLERKS).unwrap().records, 2);
+    assert_eq!(restored.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
     assert!(captured_coverage(LabelledSection::MemoryClerks, &restored).is_ok());
     assert!(!String::from_utf8(bytes).unwrap().contains("native-read"));
     let crate::ObservationBody::CounterSet(sample) = &restored.observations[0].body else { panic!() };
@@ -210,7 +214,7 @@ fn a_filtered_body_cannot_claim_complete_and_a_partial_body_preserves_original_o
     partial.read_complete = false;
     assert!(partial.is_valid());
     assert_eq!(partial.description.observation.snapshot().unwrap().records, 3);
-    assert_eq!(partial.source_coverage(crate::source_id::MEMORY_CLERKS).unwrap().records, 2);
+    assert_eq!(partial.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
     assert_eq!(
         partial.captured_references().unwrap().iter().map(|row| row.row_ordinal).collect::<Vec<_>>(),
         vec![0, 2]
@@ -264,7 +268,11 @@ fn changed_descriptor_or_proof_cannot_rebind_original_rows() {
                 else {
                     panic!()
                 };
-                header.sources[0] = StateSourceCoverage::observed(crate::source_id::MEMORY_CLERKS.into(), 2, false);
+                header.sources[0] = StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+                    2,
+                    false,
+                );
             }
             "source" => changed.description.source = "replacement-reader".into(),
             "manifest" => changed.origin.capture.manifest_sha256 = "invalid-manifest-digest".into(),
@@ -333,7 +341,8 @@ fn native_partial_unavailable_and_unknown_member_are_independent_from_body_compl
     else {
         panic!()
     };
-    header.sources[0] = StateSourceCoverage::observed(crate::source_id::MEMORY_CLERKS.into(), 2, false);
+    header.sources[0] =
+        StateSourceCoverage::observed(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2, false);
     let partial = bind(original.description, original.observations, true);
     assert_eq!(captured_coverage(LabelledSection::MemoryClerks, &partial).unwrap().state, SourceState::Partial);
     assert!(partial.read_complete);
@@ -342,8 +351,11 @@ fn native_partial_unavailable_and_unknown_member_are_independent_from_body_compl
     else {
         panic!()
     };
-    header.sources[0] =
-        StateSourceCoverage::unavailable(crate::source_id::MEMORY_CLERKS.into(), ErrorCode::PermissionDenied, None);
+    header.sources[0] = StateSourceCoverage::unavailable(
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+        ErrorCode::PermissionDenied,
+        None,
+    );
     header.records = 1;
     description.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
     assert!(
@@ -513,11 +525,11 @@ fn an_unrelated_sample_cannot_borrow_a_native_snapshot_source_or_dataset() {
     let original = &database.observations[0];
     for (dataset, source, owner) in [
         (MssqlDataset::HyperscaleLogComponents, HYPERSCALE_LOG_COMPONENTS_SOURCE, &database),
-        (MssqlDataset::QueryCompilation, crate::source_id::QUERY_COMPILATION, &database),
-        (MssqlDataset::PlanCacheSummary, crate::source_id::PLAN_CACHE_USE, &database),
-        (MssqlDataset::MissingIndexes, crate::source_id::MISSING_INDEXES, &database),
+        (MssqlDataset::QueryCompilation, culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id, &database),
+        (MssqlDataset::PlanCacheSummary, culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id, &database),
+        (MssqlDataset::MissingIndexes, culprit_mssql::read_sources::catalog::MISSING_INDEXES.id, &database),
         (MssqlDataset::IndexOperations, INDEX_OPERATIONS_SOURCE, &database),
-        (MssqlDataset::MemoryFailures, crate::source_id::MEMORY_FAILURES, &shared),
+        (MssqlDataset::MemoryFailures, culprit_mssql::read_sources::resources::MEMORY_FAILURES.id, &shared),
     ] {
         let mut description = owner.description.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut description.observation else { panic!() };

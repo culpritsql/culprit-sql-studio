@@ -317,7 +317,7 @@ pub fn current_execution_profile_result(
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: SourcePartition::Target,
-        source: culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
+        source: culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
@@ -326,7 +326,7 @@ pub fn current_execution_profile_result(
                 observed_until: context.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::CURRENT_EXECUTION_PROFILE.into(),
+                    culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE.into(),
                     1,
                     false,
                 )],

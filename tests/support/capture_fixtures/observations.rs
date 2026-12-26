@@ -56,7 +56,7 @@ pub fn memory_failure_observation(position: u32) -> MssqlOutOfMemoryObservation 
 /// A complete read of one retained shared pool buffer does not establish a complete native event history.
 pub fn memory_failure_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
-    let source = culprit_core::source_id::MEMORY_FAILURES;
+    let source = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
     manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Pool,

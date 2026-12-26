@@ -37,7 +37,7 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
     let admitted = acquire().compose(roster.require(&engine_ids::POSTGRES).unwrap(), &roster).unwrap();
     assert_eq!(
         admitted.observations.iter().map(|observation| observation.source.as_str()).collect::<Vec<_>>(),
-        [culprit_model::coverage::sources::INDEXES, culprit_core::source_id::MULTIXACTS]
+        [culprit_model::coverage::sources::INDEXES, culprit_postgres_knowledge::scan_sources::MULTIXACTS.name]
     );
     assert_eq!(culprit_core::facts::postgres::multixacts(&admitted).next().unwrap().subject, "synthetic");
     let other = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();

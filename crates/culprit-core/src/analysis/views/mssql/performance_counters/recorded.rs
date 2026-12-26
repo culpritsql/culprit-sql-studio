@@ -17,8 +17,9 @@ pub fn explain_database_captured(
     {
         return Err(locate_error!(invalid()));
     }
-    let coverage =
-        read.source_coverage(crate::source_id::PERFORMANCE_COUNTERS).ok_or_else(|| locate_error!(invalid()))?;
+    let coverage = read
+        .source_coverage(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
+        .ok_or_else(|| locate_error!(invalid()))?;
     let mut report = explain_read(&read.description, coverage, read.observations.iter(), read.read_complete, engine)?;
     append_historical_limitation(&mut report.limitations);
     Ok(report)

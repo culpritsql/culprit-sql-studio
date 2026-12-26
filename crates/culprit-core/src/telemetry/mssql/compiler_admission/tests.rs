@@ -29,7 +29,8 @@ pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> crate::Observat
         ]
         .into(),
     };
-    crate::Observation::from_counters(crate::source_id::COMPILATION_GATEWAYS, counters).unwrap()
+    crate::Observation::from_counters(culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id, counters)
+        .unwrap()
 }
 
 #[test]

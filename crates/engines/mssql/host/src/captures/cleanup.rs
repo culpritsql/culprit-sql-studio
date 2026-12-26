@@ -16,13 +16,17 @@ pub(crate) fn bind_cleanup_horizon(sample: MssqlCleanupHorizon) -> Observation {
 }
 pub(crate) fn bind_persistent_versions(sample: MssqlPersistentVersionStore) -> Observation {
     Observation::sample(
-        source_id::PERSISTENT_VERSION_STORE,
+        culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id,
         PERSISTENT_VERSION_STORE_OBSERVATION_KEY,
         ObservationBody::Engine(super::MssqlFact::MssqlPersistentVersionStore(Box::new(sample)).into()),
     )
 }
 fn bind_version_store(sample: culprit_model::native_counters::NativeCounterSample) -> Observation {
-    Observation::sample(source_id::VERSION_STORE, sample.key.clone(), ObservationBody::CounterSample(sample))
+    Observation::sample(
+        culprit_mssql::read_sources::resources::VERSION_STORE.id,
+        sample.key.clone(),
+        ObservationBody::CounterSample(sample),
+    )
 }
 
 pub(super) fn bind_cleanup_row(row: culprit_mssql::cleanup::capture::CleanupRow) -> Observation {

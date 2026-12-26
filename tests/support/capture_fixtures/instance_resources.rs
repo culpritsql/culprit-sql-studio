@@ -18,7 +18,7 @@ pub use culprit_core::telemetry::fixture::cases::ProcessCpuCase;
 
 fn topology_rows(topology: &Topology) -> Vec<TelemetryRecord> {
     let bind = |key: String, body| {
-        let source = culprit_core::source_id::PROCESSOR_TOPOLOGY;
+        let source = culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE;
         TelemetryRecord::Operational(culprit_core::Observation::sample(source, key, body))
     };
     let gauges = topology.gauges().into_iter();
@@ -53,7 +53,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
     }
     let coverage = if case == ProcessCpuCase::Denied {
         StateSourceCoverage::unavailable(
-            culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
+            culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE.into(),
             culprit_model::ErrorCode::PermissionDenied,
             None,
         )
@@ -61,7 +61,7 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
         let topology = Topology::new(64, 8, 2, Some(sample)).unwrap();
         rows.extend(topology_rows(&topology));
         StateSourceCoverage::observed(
-            culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
+            culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE.into(),
             u32::try_from(topology.record_count()).unwrap(),
             case != ProcessCpuCase::Partial,
         )

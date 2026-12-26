@@ -46,7 +46,7 @@ async fn capture(sequence: u64, sql: DefinitionPayload, query_compiled_at: &str)
     let source = CollectionDescription {
         target: owner.target.clone(),
         partition: SourcePartition::Target,
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             interval: TelemetryInterval {

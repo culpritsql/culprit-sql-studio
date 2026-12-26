@@ -136,7 +136,7 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::Operational(row) = record else { panic!() };
-                (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
+                (row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
             })
             .collect::<Vec<_>>();
         let owner =

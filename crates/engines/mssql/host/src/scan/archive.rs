@@ -22,7 +22,7 @@ fn archive_sources_match_provider_coverage() {
     let dedicated = [AVAILABILITY_GROUP_STATE.name, GEO_REPLICATION_LINKS.name];
     expected.retain(|source| !dedicated.contains(source));
     expected.extend([
-        culprit_core::source_id::CURRENT_EXECUTION_PROFILE,
+        culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE,
         culprit_model::coverage::sources::DEADLOCKS,
         culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
         culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,

@@ -272,7 +272,9 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         crate::Observation::from_counters("forged-portable-source", perf_set.clone()).is_err(),
         "instance sys.dm_os_performance_counters sample must not fall through as Portable"
     );
-    let valid_perf = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, perf_set).unwrap();
+    let valid_perf =
+        crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, perf_set)
+            .unwrap();
 
     let clerks_set = NativeCounterSet {
         identity: NativeIdentity::new("MEMORYCLERK_SQLBUFFERPOOL")
@@ -291,10 +293,16 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         properties: Default::default(),
     };
     assert!(
-        crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, clerks_set.clone()).is_err(),
+        crate::Observation::from_counters(
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+            clerks_set.clone()
+        )
+        .is_err(),
         "non-performance-counter identity must not claim performance-counters source"
     );
-    let valid_clerks = crate::Observation::from_counters(crate::source_id::MEMORY_CLERKS, clerks_set).unwrap();
+    let valid_clerks =
+        crate::Observation::from_counters(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id, clerks_set)
+            .unwrap();
 
     let space_obs = crate::Observation::sample(
         crate::source_id::LOG_CAPACITY,

@@ -36,7 +36,7 @@ fn page(focus: &ActivityWaitFocus) -> PageWaitObservation {
     let numbers = focus.resource.native.id.split(':').map(|part| part.parse().unwrap()).collect::<Vec<u32>>();
     let address = PageWaitAddress { database_id: numbers[0], file_id: numbers[1], page_id: numbers[2] };
     PageWaitObservation {
-        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         observed_from: at.clone(),
         observed_until: at.clone(),
         request: focus.participant.original.clone(),

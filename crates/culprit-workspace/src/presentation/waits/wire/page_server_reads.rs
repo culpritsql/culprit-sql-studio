@@ -6,7 +6,7 @@ use culprit_core::{
 };
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{coverage::SourceState, error::Result, error_detail::DeliveryProblem, i18n::Message};
-use culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
+use culprit_mssql_portable::reports::page_reads::{PAGE_SERVER_READS_SOURCE, PageServerReadExplanation};
 use culprit_protocol::captured_snapshot::CapturedReadRef;
 use serde_json::{Value, json};
 
@@ -147,7 +147,7 @@ fn unavailable(response: &mut Value, report: &Report) {
         workload.queries.iter().flat_map(|query| &query.plans).any(|plan| plan.page_server_reads.is_some())
     });
     let marker = report.snapshot.sources.iter().any(|source| {
-        source.source == culprit_core::source_id::QUERY_STORE
+        source.source == PAGE_SERVER_READS_SOURCE
             && matches!(source.reason.as_ref().and_then(culprit_model::LocalizedText::source), Some(Message::Catalog { key, arguments })
                 if key == "view.page_server_reads.invalid" && arguments.is_empty())
     });

@@ -36,7 +36,7 @@ pub(super) mod workers;
 
 pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope) -> Frame {
     let (_, records) = query_compilation_evidence();
-    let source = culprit_core::source_id::QUERY_COMPILATION;
+    let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
     Frame {
         source: CollectionDescription {
             target: focus.target.clone(),

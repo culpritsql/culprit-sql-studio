@@ -222,4 +222,9 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[JOBS.name, JOB_RUNS.name, CONTINUOUS_AGGREGATES.name],
         shared_resources: &[SHARED_MEMORY_ALLOCATIONS.name],
     },
+    in_app: &[
+        ("TIMESCALE_CONTINUOUS_AGGREGATES", CONTINUOUS_AGGREGATES.name),
+        ("TIMESCALE_JOBS", JOBS.name),
+        ("TIMESCALE_JOB_RUNS", JOB_RUNS.name),
+    ],
 };

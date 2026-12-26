@@ -180,7 +180,10 @@ async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on
         );
         let schedulers = report.schedulers.as_deref().unwrap();
         assert_eq!(schedulers.read_complete, Some(true));
-        assert_eq!(schedulers.native_source.as_ref().unwrap().source, culprit_core::source_id::SCHEDULERS);
+        assert_eq!(
+            schedulers.native_source.as_ref().unwrap().source,
+            culprit_mssql::read_sources::resources::SCHEDULERS.id
+        );
         assert_eq!(
             schedulers.native_rows,
             Some(if case == SchedulerCase::Denied {

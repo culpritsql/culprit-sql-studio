@@ -138,7 +138,7 @@ fn rebind(baseline: &mut Baseline) {
 fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
     let statement_identity = original.participant().statement_identity.clone();
     PageWaitObservation {
-        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
         observed_until: "2020-01-01T00:02:01Z".into(),
         request: original.participant().original.clone(),

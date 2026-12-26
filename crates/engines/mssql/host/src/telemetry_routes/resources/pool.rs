@@ -64,7 +64,7 @@ async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_dat
     let (mut source, trace) = source(replies(), &request(), None);
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(_)));
-    assert_eq!(description.source, culprit_core::source_id::POOL_RESOURCES);
+    assert_eq!(description.source, culprit_mssql::read_sources::resources::POOL_RESOURCES.id);
     let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
         &description.observation
     else {

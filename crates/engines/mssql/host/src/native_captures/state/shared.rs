@@ -95,22 +95,30 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
     let expected_sources = BTreeSet::from([
         source_id::TEMP_CAPACITY,
         source_id::LOG_CAPACITY,
-        source_id::MEMORY_CLERKS,
-        source_id::TEMPDB_METADATA_MEMORY,
-        source_id::INSTANCE_RESOURCES,
-        source_id::SCHEDULERS,
-        source_id::PERFORMANCE_COUNTERS,
-        source_id::PROCESSOR_TOPOLOGY,
-        source_id::COMPILATION_GATEWAYS,
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
+        culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id,
+        culprit_mssql::read_sources::resources::INSTANCE_RESOURCES.id,
+        culprit_mssql::read_sources::resources::SCHEDULERS.id,
+        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+        culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
+        culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
     ]);
     assert_eq!(snapshot.sources.len(), expected_sources.len(), "each registered family appears once");
     assert_eq!(snapshot.sources.iter().map(|source| source.source.as_str()).collect::<BTreeSet<_>>(), expected_sources);
-    for name in [source_id::MEMORY_CLERKS, source_id::SCHEDULERS, source_id::LOG_CAPACITY] {
+    for name in [
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
+        culprit_mssql::read_sources::resources::SCHEDULERS.id,
+        source_id::LOG_CAPACITY,
+    ] {
         let coverage = snapshot.sources.iter().find(|source| source.source == name).unwrap();
         assert_eq!(coverage.state, SourceState::Collected, "{coverage:?}");
         assert!(coverage.complete_scope && coverage.records > 0);
     }
-    let metadata = snapshot.sources.iter().find(|source| source.source == source_id::TEMPDB_METADATA_MEMORY).unwrap();
+    let metadata = snapshot
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id)
+        .unwrap();
     let metadata_limit = (MAX_MSSQL_TEMPDB_METADATA_CONSUMERS + 1) as u32;
     assert!(matches!(metadata.state, SourceState::Collected | SourceState::Partial), "{metadata:?}");
     assert!((1..=metadata_limit).contains(&metadata.records));
@@ -153,7 +161,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                     culprit_core::ObservationBody::CounterSet(set) => {
                         assert_eq!(set.scope, MeasurementScope::Server);
                         assert!(set.is_valid());
-                        if source == source_id::PERFORMANCE_COUNTERS && resource_governor_counter_set(&set) {
+                        if source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id
+                            && resource_governor_counter_set(&set)
+                        {
                             let metadata = MssqlResourceGovernorCounterSet::from_sample(&set).unwrap().context();
                             assert!(
                                 metadata.native_pool_id.is_some(),
@@ -172,7 +182,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                             );
                             native_governor_kinds.insert(metadata.kind);
                         }
-                        if source == source_id::PERFORMANCE_COUNTERS && !resource_governor_counter_set(&set) {
+                        if source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id
+                            && !resource_governor_counter_set(&set)
+                        {
                             let profile = &culprit_mssql::resources::performance::PROFILE;
                             profile.validate(&set).unwrap();
                             assert!(profile.common_requested(&set), "the real investigation reader must select Common");
@@ -203,7 +215,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                             }
                             common_counter_points += 1;
                         }
-                        if source == source_id::PROCESSOR_TOPOLOGY {
+                        if source == culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE {
                             let cpu = MssqlProcessCpuPoint::from_original(&set, &context).unwrap();
                             assert!(
                                 cpu.user_ms().is_some() && cpu.kernel_ms().is_some(),
@@ -215,7 +227,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                             );
                             process_cpu_points += 1;
                         }
-                        if source == source_id::TEMPDB_METADATA_MEMORY {
+                        if source == culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id {
                             if set.identity.qualifiers.get("kind").map(String::as_str)
                                 == Some(MSSQL_TEMPDB_METADATA_FEATURE_KIND)
                             {
@@ -305,7 +317,11 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         .filter(|set| memory_clerk_candidate(set) || scheduler_candidate(set))
         .count();
     assert_eq!(not_requested_shared_counters, 0);
-    for name in [source_id::MEMORY_CLERKS, source_id::SCHEDULERS, source_id::INSTANCE_RESOURCES] {
+    for name in [
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
+        culprit_mssql::read_sources::resources::SCHEDULERS.id,
+        culprit_mssql::read_sources::resources::INSTANCE_RESOURCES.id,
+    ] {
         assert_eq!(
             not_requested.sources.iter().find(|source| source.source == name).unwrap().state,
             SourceState::NotApplicable,
@@ -326,7 +342,10 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
     assert!(scan_counters.iter().all(|set| set.is_valid() && set.scope == MeasurementScope::Server));
     assert!(scan_counters.iter().any(memory_clerk_candidate));
     assert!(scan_counters.iter().any(scheduler_candidate));
-    for name in [source_id::MEMORY_CLERKS, source_id::SCHEDULERS] {
+    for name in [
+        culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
+        culprit_mssql::read_sources::resources::SCHEDULERS.id,
+    ] {
         assert!(counter_sources.contains(name), "native collector source {name}");
         assert_eq!(
             shared.sources.iter().find(|source| source.source == name).unwrap().state,

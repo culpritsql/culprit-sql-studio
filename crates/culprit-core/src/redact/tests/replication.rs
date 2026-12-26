@@ -211,13 +211,13 @@ fn a_shared_replica_keeps_its_names_and_facts_and_hides_an_address_with_a_passwo
     let roster = culprit_portable_roster::builtin_roster();
     let rows = vec![
         ReplicationObservation {
-            source: crate::source_id::MSSQL_AVAILABILITY_GROUP_STATE.into(),
+            source: culprit_mssql::read_sources::replication::AVAILABILITY_GROUP_STATE.id.into(),
             fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
                 Box::new(availability()),
             ))),
         },
         ReplicationObservation {
-            source: crate::source_id::MSSQL_GEO_REPLICATION_LINKS.into(),
+            source: culprit_mssql::read_sources::replication::GEO_REPLICATION_LINKS.id.into(),
             fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(Box::new(
                 geo(),
             )))),
@@ -529,7 +529,7 @@ fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_poin
     let read = ReplicationSnapshot {
         context: context.into(),
         sources: vec![StateSourceCoverage::unavailable(
-            crate::source_id::MSSQL_AVAILABILITY_GROUP_STATE.into(),
+            culprit_mssql::read_sources::replication::AVAILABILITY_GROUP_STATE.id.into(),
             ErrorCode::PermissionDenied,
             None,
         )],
@@ -596,7 +596,7 @@ fn a_shared_scan_keeps_the_hyperscale_replicas_and_the_read_they_come_from() {
                 )),
             },
             ReplicationObservation {
-                source: crate::source_id::MSSQL_GEO_REPLICATION_LINKS.into(),
+                source: culprit_mssql::read_sources::replication::GEO_REPLICATION_LINKS.id.into(),
                 fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(
                     Box::new(geo()),
                 ))),

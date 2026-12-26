@@ -320,7 +320,7 @@ fn worker_queue_count(op_cap: &Captured) -> Result<u64> {
             body: culprit_core::ObservationBody::CounterSet(sample),
             ..
         }) = &r.record
-            && source == culprit_core::source_id::SCHEDULERS
+            && source == culprit_mssql::read_sources::resources::SCHEDULERS.id
             && let Ok(point) = MssqlSchedulerPoint::from_sample(sample)
         {
             let value = |name| {

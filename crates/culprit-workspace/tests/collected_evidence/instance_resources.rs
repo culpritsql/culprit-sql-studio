@@ -68,7 +68,10 @@ async fn original_processor_cpu_source_replays_separately_from_the_instance_reso
         let report = culprit_workspace::collected_resources::instance_resources(&capture).unwrap().report;
         let cpu = report.process_cpu.as_ref().unwrap();
         assert_eq!(report.native_source.as_ref().unwrap().source, INSTANCE_RESOURCES_SOURCE);
-        assert_eq!(cpu.native_source.as_ref().unwrap().source, culprit_core::source_id::PROCESSOR_TOPOLOGY);
+        assert_eq!(
+            cpu.native_source.as_ref().unwrap().source,
+            culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE
+        );
         if case == ProcessCpuCase::Denied {
             assert_eq!(cpu.source_state, SourceState::Unavailable);
             assert!(cpu.fields.is_empty() && cpu.observed_at.is_none());
@@ -172,7 +175,10 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
         let report = culprit_workspace::collected_resources::instance_resources(&capture).unwrap().report;
         let schedulers = report.schedulers.as_ref().unwrap();
         assert_eq!(report.native_source.as_ref().unwrap().source, INSTANCE_RESOURCES_SOURCE);
-        assert_eq!(schedulers.native_source.as_ref().unwrap().source, culprit_core::source_id::SCHEDULERS);
+        assert_eq!(
+            schedulers.native_source.as_ref().unwrap().source,
+            culprit_mssql::read_sources::resources::SCHEDULERS.id
+        );
         assert_eq!(schedulers.context.as_ref().unwrap().native().unwrap().partition, source.partition);
         assert_eq!(schedulers.read_complete, Some(true));
         assert_eq!(schedulers.observed_rows, schedulers.native_rows.unwrap());

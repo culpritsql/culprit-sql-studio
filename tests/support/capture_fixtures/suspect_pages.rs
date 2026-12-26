@@ -119,7 +119,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     snapshot.records = rows.len() as u32;
     snapshot.sources = vec![if unavailable {
         StateSourceCoverage::unavailable(
-            culprit_core::source_id::SUSPECT_PAGES.into(),
+            culprit_mssql::suspect_pages::SOURCE.into(),
             if case == SuspectPageHistoryCase::Denied {
                 culprit_model::error::ErrorCode::PermissionDenied
             } else {
@@ -129,7 +129,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         )
     } else {
         StateSourceCoverage::observed(
-            culprit_core::source_id::SUSPECT_PAGES.into(),
+            culprit_mssql::suspect_pages::SOURCE.into(),
             1,
             case != SuspectPageHistoryCase::Partial,
         )
@@ -165,7 +165,7 @@ pub fn assert_suspect_page_history_capture(
         let point = suspect_page_sample(row).unwrap();
         assert_eq!(retained_suspect_pages(source, &[row], true).unwrap().rows.as_slice(), std::slice::from_ref(point));
         assert_eq!(point.observed_at.as_str(), ACQUISITION_TIME);
-        assert_eq!(row.source, culprit_core::source_id::SUSPECT_PAGES);
+        assert_eq!(row.source, culprit_mssql::suspect_pages::SOURCE);
         assert_eq!(row.key, point.key);
     }
 }

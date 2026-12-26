@@ -235,7 +235,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     // Agent monitors an instance. An unknown scan namespace keeps the captured rows but withholds placement.
     snapshot.identity = None;
     snapshot.record_unavailable_evidence(
-        culprit_core::source_id::SUSPECT_PAGES,
+        culprit_mssql::suspect_pages::SOURCE,
         culprit_model::message!("view.suspect_pages.invalid"),
     );
     if let Some(pressure) = &mut snapshot.pressure {
@@ -411,10 +411,10 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             }),
         )
         .unwrap();
-        snapshot.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_TERMINATIONS);
+        snapshot.sources.retain(|source| source.source != "docdb-terminations");
         if !available {
             snapshot.record_unavailable_evidence(
-                culprit_core::source_id::DOCDB_TERMINATIONS,
+                "docdb-terminations",
                 culprit_model::i18n::Message::Text { text: "Native termination history unavailable.".into() },
             );
         }
@@ -480,7 +480,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
             assert_eq!(history.source.text(), "Native termination buffer");
         } else {
             assert_eq!(
-                saved.snapshot.source_problem(&[culprit_core::source_id::DOCDB_TERMINATIONS]).as_deref(),
+                saved.snapshot.source_problem(&["docdb-terminations"]).as_deref(),
                 Some("Native termination history unavailable.")
             );
         }

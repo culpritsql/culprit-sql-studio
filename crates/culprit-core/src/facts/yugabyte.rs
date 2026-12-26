@@ -110,12 +110,12 @@ pub fn cluster_waits<'a>(snapshot: &crate::ResolvedSnapshot<'a>) -> ClusterWaits
     ClusterWaitsData {
         nodes: ClusterWaitsSource::select(
             node_resources(wire),
-            wire.source_problem(&[crate::source_id::DOCDB_NODE_RESOURCES]),
+            wire.source_problem(&[culprit_yugabyte_knowledge::scan_sources::NODE_RESOURCES.name]),
         ),
         terminations: ClusterWaitsSource::select(
             termination_history(wire),
-            wire.source_problem(&[crate::source_id::DOCDB_TERMINATIONS]),
+            wire.source_problem(&[culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name]),
         ),
-        activity_unavailable: wire.source_problem(&[crate::source_id::DOCDB_ACTIVITY_HISTORY]),
+        activity_unavailable: wire.source_problem(&[culprit_yugabyte_knowledge::scan_sources::ACTIVITY_HISTORY.name]),
     }
 }

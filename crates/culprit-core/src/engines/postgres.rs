@@ -94,7 +94,7 @@ impl super::NativeSections for Postgres {
     ) -> culprit_checks::views::dashboard::health::OperationalTiles {
         input.readings.replica_lag(
             &input.findings,
-            Some(crate::source_id::DATABASE_STATS),
+            Some(culprit_postgres_knowledge::scan_sources::DATABASE_STATS.name),
             culprit_model::reports::dashboard::TileStatus::Good,
             key!("view.dashboard.replication.none_postgres"),
         )

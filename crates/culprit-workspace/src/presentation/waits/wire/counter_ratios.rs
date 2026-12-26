@@ -1,6 +1,6 @@
 //! A compact public view keeps native counts but never exposes the raw source body or physical cache labels.
 use culprit_core::Report;
-use culprit_mssql_portable::reports::performance::CounterRatioReport;
+use culprit_mssql_portable::reports::performance::{CounterRatioReport, PERFORMANCE_COUNTERS_SOURCE};
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 16;
 
@@ -13,7 +13,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
         .as_ref()
         .and_then(|pressure| pressure.native.resource_counters.as_ref())
         .is_some_and(|samples| samples.iter().any(|sample| !sample.ratios.is_empty()))
-        || report.snapshot.source_problem(&[culprit_core::source_id::PERFORMANCE_COUNTERS]).is_some()
+        || report.snapshot.source_problem(&[PERFORMANCE_COUNTERS_SOURCE]).is_some()
     {
         response["counter_ratios_unavailable"] = json!(culprit_model::t!("view.counter_ratios.invalid"));
     }

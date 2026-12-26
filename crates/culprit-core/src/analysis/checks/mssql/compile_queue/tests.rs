@@ -27,7 +27,7 @@ fn observed_queue() -> Snapshot {
     database.incarnation = Some("native-compilation-database".into());
     snapshot.identity = Some(database.clone());
     let mut row = observation(5);
-    row.source = crate::source_id::QUERY_COMPILATION.into();
+    row.source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into();
     let native = retained_native(&mut row);
     native.last_compile_at = "2026-11-13T09:59:00Z".into();
     native.memory =
@@ -52,7 +52,8 @@ fn observed_queue() -> Snapshot {
     )
     .unwrap();
     snapshot.sources.push(SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::QUERY_COMPILATION).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });
@@ -222,7 +223,9 @@ fn projected_history_missing_native_clocks_and_unqualified_namespaces_cannot_len
         let mut snapshot = observed_queue();
         match missing {
             "context" => captured(&mut snapshot).context = None,
-            "source" => snapshot.sources.retain(|source| source.source != crate::source_id::QUERY_COMPILATION),
+            "source" => snapshot
+                .sources
+                .retain(|source| source.source != culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id),
             "native-incarnation" => {
                 let CollectionTarget::Database(database) =
                     &mut captured(&mut snapshot).context.as_mut().unwrap().target
@@ -316,8 +319,12 @@ fn query_id_text_or_hash_cannot_substitute_for_the_complete_unique_native_query_
 #[test]
 fn partial_native_reads_keep_exact_present_candidates_and_source_loss_does_not_zero_fill_the_population() {
     let mut snapshot = observed_queue();
-    snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::QUERY_COMPILATION).unwrap().state =
-        SourceState::Partial;
+    snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id)
+        .unwrap()
+        .state = SourceState::Partial;
     assert_eq!(crate::analysis::checks::test_kit_run(&CompileQueueCheck, &snapshot)[0].queries.len(), 1);
     captured(&mut snapshot).observations.clear();
     queue_without_candidates(&snapshot);
@@ -326,7 +333,7 @@ fn partial_native_reads_keep_exact_present_candidates_and_source_loss_does_not_z
         snapshot
             .sources
             .iter_mut()
-            .find(|source| source.source == crate::source_id::QUERY_COMPILATION)
+            .find(|source| source.source == culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id)
             .unwrap()
             .state = state;
         queue_without_candidates(&snapshot);

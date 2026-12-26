@@ -488,8 +488,9 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.records = 0;
-                header.sources[0] =
-                    StateSourceCoverage::not_applicable(culprit_core::source_id::SCOPED_SETTINGS.into());
+                header.sources[0] = StateSourceCoverage::not_applicable(
+                    culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+                );
             }
             "denied" => {
                 rows.clear();
@@ -500,7 +501,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 };
                 header.records = 0;
                 header.sources[0] = StateSourceCoverage::unavailable(
-                    culprit_core::source_id::SCOPED_SETTINGS.into(),
+                    culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
                     ErrorCode::PermissionDenied,
                     None,
                 );
@@ -511,8 +512,11 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 else {
                     panic!()
                 };
-                header.sources[0] =
-                    StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, false);
+                header.sources[0] = StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+                    1,
+                    false,
+                );
             }
             "cut" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
@@ -525,7 +529,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
             "ambiguous" => {
                 let TelemetryRecord::Setting(setting) = &rows[0] else { panic!() };
                 let mut peer = setting.clone();
-                peer.source = culprit_core::source_id::DATABASE_SETTINGS.into();
+                peer.source = culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into();
                 peer.namespace = "sys.databases".into();
                 rows.push(TelemetryRecord::Setting(peer));
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
@@ -534,9 +538,10 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.records = 2;
-                header
-                    .sources
-                    .push(StateSourceCoverage::collected(culprit_core::source_id::DATABASE_SETTINGS.into(), 1));
+                header.sources.push(StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::catalog::DATABASE_SETTINGS.id.into(),
+                    1,
+                ));
             }
             "scope" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
@@ -567,7 +572,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
 /// SQL Server's settings come from several views, and each of them can fail alone.
 #[tokio::test]
 async fn a_group_of_settings_that_was_not_read_does_not_hide_a_change_in_another() {
-    use culprit_core::source_id::DATABASE_SETTINGS;
+    use culprit_mssql::read_sources::catalog::DATABASE_SETTINGS;
 
     let query = query().await;
     let primary = query.verified_original().unwrap();
@@ -576,7 +581,7 @@ async fn a_group_of_settings_that_was_not_read_does_not_hide_a_change_in_another
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
         if group.records > 0 {
             let TelemetryRecord::Setting(mut setting) = rows[0].clone() else { panic!() };
-            setting.source = DATABASE_SETTINGS.into();
+            setting.source = DATABASE_SETTINGS.id.into();
             setting.namespace = "sys.databases".into();
             setting.name = "compatibility_level".into();
             setting.value = Some(level.into());
@@ -586,8 +591,8 @@ async fn a_group_of_settings_that_was_not_read_does_not_hide_a_change_in_another
         snapshot.sources.push(group);
         capture(source, rows, sequence, at, EvidenceFamily::SettingObservations).await
     };
-    let level = || StateSourceCoverage::collected(DATABASE_SETTINGS.into(), 1);
-    let denied = StateSourceCoverage::unavailable(DATABASE_SETTINGS.into(), ErrorCode::PermissionDenied, None);
+    let level = || StateSourceCoverage::collected(DATABASE_SETTINGS.id.into(), 1);
+    let denied = StateSourceCoverage::unavailable(DATABASE_SETTINGS.id.into(), ErrorCode::PermissionDenied, None);
     let before = read("2020-01-01T10:00:00Z", 7060, "0", level(), "160").await;
     let before = before.verified_original().unwrap();
     for (case, group, left_out) in [
@@ -616,9 +621,10 @@ async fn retained_mssql_catalog_identity_cannot_bypass_server_partition_qualific
     let primary = query.verified_original().unwrap();
     let (mut source, mut rows) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("5"), false);
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
-    snapshot.sources[0] = StateSourceCoverage::collected(culprit_core::source_id::SERVER_SETTINGS.into(), 1);
+    snapshot.sources[0] =
+        StateSourceCoverage::collected(culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into(), 1);
     let TelemetryRecord::Setting(setting) = &mut rows[0] else { panic!() };
-    setting.source = culprit_core::source_id::SERVER_SETTINGS.into();
+    setting.source = culprit_mssql::read_sources::catalog::SERVER_SETTINGS.id.into();
     setting.namespace = "sys.configurations".into();
     setting.name = "cost threshold for parallelism".into();
     setting.value_in_use = Some("5".into());

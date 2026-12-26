@@ -224,11 +224,11 @@ impl NativeSections for Mssql {
     ) -> culprit_checks::views::dashboard::health::OperationalTiles {
         let mut tiles = input.readings.replica_lag(
             &input.findings,
-            Some(crate::source_id::PERFORMANCE_COUNTERS),
+            Some(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id),
             culprit_model::reports::dashboard::TileStatus::Good,
             key!("view.dashboard.replication.none_mssql"),
         );
-        tiles.connection_source = Some(crate::source_id::LOGINS);
+        tiles.connection_source = Some(culprit_mssql::read_sources::resources::LOGINS.id);
         tiles.statistics_warning = culprit_mssql::query_store::settings::storage_warning(input.readings.settings);
         tiles
     }

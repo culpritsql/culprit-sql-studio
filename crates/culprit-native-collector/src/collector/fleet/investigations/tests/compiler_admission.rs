@@ -65,7 +65,7 @@ pub(super) fn focused_frame(
         source: CollectionDescription {
             target: focus.target.clone(),
             partition: focus.partition.clone(),
-            source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
+            source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
@@ -74,7 +74,7 @@ pub(super) fn focused_frame(
                     observed_until: at.clone(),
                     records: records.len() as u32,
                     sources: vec![StateSourceCoverage::collected(
-                        culprit_core::source_id::COMPILATION_GATEWAYS.into(),
+                        culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
                         records.len() as u32,
                     )],
                 },

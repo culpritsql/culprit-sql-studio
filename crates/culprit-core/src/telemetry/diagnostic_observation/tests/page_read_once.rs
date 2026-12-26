@@ -27,7 +27,7 @@ fn alone(
     let seen_at = focus.participant().original_observed_at.clone();
     let read = resolution == PageWaitResolution::ReadOnce;
     PageWaitObservation {
-        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
         observed_until: "2020-01-01T00:02:02Z".into(),
         request: focus.participant().original.clone(),

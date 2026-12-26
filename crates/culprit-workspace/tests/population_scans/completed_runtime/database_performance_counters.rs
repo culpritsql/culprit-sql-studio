@@ -29,14 +29,17 @@ fn with_shared_counters() -> PopulationSnapshots {
                 source,
                 body: culprit_core::ObservationBody::CounterSet(set),
                 ..
-            }) if source == culprit_core::source_id::PERFORMANCE_COUNTERS => Some(*set),
+            }) if source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id => Some(*set),
             _ => None,
         })
         .collect();
     batch.requested.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(sets);
-    batch.requested.sources.retain(|source| source.source != culprit_core::source_id::PERFORMANCE_COUNTERS);
+    batch
+        .requested
+        .sources
+        .retain(|source| source.source != culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id);
     batch.requested.sources.push(culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::PERFORMANCE_COUNTERS)
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
             .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
@@ -333,7 +336,7 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
                 source,
                 body: culprit_core::ObservationBody::CounterSet(set),
                 ..
-            }) if source == culprit_core::source_id::PERFORMANCE_COUNTERS => Some(*set),
+            }) if source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id => Some(*set),
             _ => None,
         })
         .collect();
@@ -342,7 +345,7 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
         .requested
         .sources
         .iter_mut()
-        .find(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS)
+        .find(|source| source.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
         .unwrap()
         .state = SourceState::Partial;
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);

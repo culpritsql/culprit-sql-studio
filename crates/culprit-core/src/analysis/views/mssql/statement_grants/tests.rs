@@ -1,6 +1,5 @@
 use super::{SourceOutcome, StatementGrantSnapshot, explain, explain_read};
 use crate::analysis::statement_grant_fixture;
-use crate::source_id;
 use crate::telemetry::SourceObservation;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
@@ -52,7 +51,8 @@ fn independent_failed_reads_and_partial_positive_rows_keep_their_own_coverage() 
     description.records = 0;
     description.sources = vec![StateSourceCoverage::unavailable(source, ErrorCode::PermissionDenied, None)];
     let outcome = SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+            .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::engine("One native selection failed")),
     };

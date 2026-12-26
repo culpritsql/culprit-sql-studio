@@ -12,7 +12,7 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 use crate::capture_fixtures::observations::memory_failure_evidence;
-use culprit_core::{SnapshotDraft as Snapshot, source_id, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_mssql::memory_failures::MemoryFailureSnapshot;
@@ -180,12 +180,12 @@ async fn empty_unavailable_and_partial_native_reads_preserve_their_qualified_sta
         snapshot.records = retained.len() as u32;
         snapshot.sources = vec![match state {
             SourceState::Unavailable => StateSourceCoverage::unavailable(
-                source_id::MEMORY_FAILURES.into(),
+                culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
                 culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             ),
             _ => StateSourceCoverage::observed(
-                source_id::MEMORY_FAILURES.into(),
+                culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
                 retained.len() as u32,
                 state != SourceState::Partial,
             ),
@@ -210,7 +210,10 @@ async fn empty_unavailable_and_partial_native_reads_preserve_their_qualified_sta
 async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_engine_name_guess() {
     let (mut source, records) = memory_failure_evidence();
     source.source = "embedding-memory-observations".into();
-    assert_eq!(native(&mut source).sources[0].source.as_str(), source_id::MEMORY_FAILURES);
+    assert_eq!(
+        native(&mut source).sources[0].source.as_str(),
+        culprit_mssql::read_sources::resources::MEMORY_FAILURES.id
+    );
     let mut expected = {
         let snapshot = scan(&source, &records);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

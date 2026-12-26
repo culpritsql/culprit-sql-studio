@@ -169,6 +169,7 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     retained_plans: None,
     query_history: None,
     optional: OptionalSources::NONE,
+    in_app: &[],
 };
 
 /// What a host registers for ClickHouse.

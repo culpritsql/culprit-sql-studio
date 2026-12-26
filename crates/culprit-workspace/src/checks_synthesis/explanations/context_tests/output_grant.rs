@@ -675,7 +675,7 @@ async fn detached_output_grants_preserve_the_native_roster_and_peer_order() {
     let culprit_protocol::NativeRecordIdentity::Operational { source, .. } = &mut foreign.peers[0].native_key else {
         panic!()
     };
-    *source = culprit_core::source_id::TASK_SPACE.into();
+    *source = culprit_mssql::read_sources::activity::TASK_SPACE.id.into();
     assert!(foreign.peers[0].is_valid());
     assert!(!foreign.is_valid());
 

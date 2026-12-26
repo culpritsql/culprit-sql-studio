@@ -26,7 +26,8 @@ async fn capture(partial: bool) -> Captured {
         else {
             panic!()
         };
-        header.sources[0] = StateSourceCoverage::observed(culprit_core::source_id::MEMORY_CLERKS.into(), 2, false);
+        header.sources[0] =
+            StateSourceCoverage::observed(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(), 2, false);
     }
     Captured::from_source("shop", source, rows).await
 }

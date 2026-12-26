@@ -107,9 +107,9 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         for id in [
             DATABASE_PROPERTIES_SOURCE,
             INSTANCE_RESOURCES_SOURCE,
-            source_id::MEMORY_CLERKS,
-            source_id::PERFORMANCE_COUNTERS,
-            source_id::SUSPECT_PAGES,
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+            culprit_mssql::suspect_pages::SOURCE,
         ] {
             let expected = owns_sections.then_some(SourceState::Unavailable);
             assert_eq!(snapshot.source_outcome(id).map(|row| row.state), expected, "{id}");
@@ -126,7 +126,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         assert_eq!(sections.section("memory_clerks").is_some(), owns_sections);
         assert_eq!(sections.instance_resources().is_some(), owns_sections);
         assert_eq!(sections.performance_counters().is_some_and(|reports| !reports.is_empty()), owns_sections);
-        assert_eq!(sections.section(source_id::SUSPECT_PAGES).is_some(), owns_sections);
+        assert_eq!(sections.section(culprit_mssql::suspect_pages::SOURCE).is_some(), owns_sections);
     }
 }
 
@@ -171,7 +171,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
     assert!(snapshot.mssql_suspect_pages().is_none());
     let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
     culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-    let section = report.section(source_id::SUSPECT_PAGES).unwrap();
+    let section = report.section(culprit_mssql::suspect_pages::SOURCE).unwrap();
     assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
     assert_eq!(section.header.status, culprit_model::SectionStatus::Unavailable);
     assert!(section.body.values.is_empty());
@@ -181,7 +181,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
 #[test]
 fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
     let (mut source, _) = captures::suspect_denied();
-    let id = source_id::SUSPECT_PAGES;
+    let id = culprit_mssql::suspect_pages::SOURCE;
     for coverage in [
         StateSourceCoverage::observed(id.into(), 1, true),
         StateSourceCoverage::observed(id.into(), 1, false),

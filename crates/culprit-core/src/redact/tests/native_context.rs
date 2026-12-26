@@ -111,14 +111,18 @@ fn grant_read(context: &NativeReadContext) -> StatementGrantSnapshot {
         description: CollectionDescription {
             target: context.target.clone(),
             partition: context.partition.clone(),
-            source: source_id::GRANTS.into(),
+            source: culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 2,
-                sources: vec![StateSourceCoverage::observed(source_id::GRANTS.into(), 2, false)],
+                sources: vec![StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id.into(),
+                    2,
+                    false,
+                )],
             }),
         },
         observations: vec![first, unavailable],

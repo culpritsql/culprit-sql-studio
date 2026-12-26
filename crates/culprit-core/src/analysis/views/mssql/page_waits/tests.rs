@@ -30,7 +30,8 @@ use culprit_protocol::{
 
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::PAGE_WAIT_TARGETS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id)
+            .expect("a valid source identifier"),
         state,
         reason: None,
     }

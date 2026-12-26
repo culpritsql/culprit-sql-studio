@@ -26,7 +26,7 @@ impl SnapshotShare<'_> {
         }
         if rejected_summary {
             shared.record_unavailable_evidence(
-                crate::source_id::QUERY_STORE,
+                culprit_mssql::read_sources::query_store::QUERY_STORE.id,
                 culprit_model::message!("view.page_server_reads.invalid"),
             );
         }

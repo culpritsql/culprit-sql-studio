@@ -26,7 +26,12 @@ fn bind_performance_counters(
     read: culprit_mssql::resources::performance::PerformanceRead,
 ) -> Result<Vec<culprit_core::Observation>> {
     read.into_counter_sets()
-        .map(|sample| culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample))
+        .map(|sample| {
+            culprit_core::Observation::from_counters(
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                sample,
+            )
+        })
         .collect()
 }
 

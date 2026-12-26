@@ -286,4 +286,5 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[],
         shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
     },
+    in_app: &[],
 };

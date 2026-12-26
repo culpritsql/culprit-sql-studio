@@ -135,7 +135,7 @@ fn log_counter_names_cannot_override_actual_windows_type_or_claim_a_rate_or_data
     counter.native_type = Some("272696576".into());
     assert_eq!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL).wait_rules().commit_counter(
-            crate::source_id::PERFORMANCE_COUNTERS,
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
             &source,
             &source.counters[0]
         ),
@@ -149,7 +149,11 @@ fn log_counter_names_cannot_override_actual_windows_type_or_claim_a_rate_or_data
         assert!(
             crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
                 .wait_rules()
-                .commit_counter(crate::source_id::PERFORMANCE_COUNTERS, &wrong, &wrong.counters[0])
+                .commit_counter(
+                    culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                    &wrong,
+                    &wrong.counters[0]
+                )
                 .is_none()
         );
     }

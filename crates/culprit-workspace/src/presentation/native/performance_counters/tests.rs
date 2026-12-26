@@ -19,7 +19,7 @@ fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_val
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::Operational(row) = record else { panic!() };
-                (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
+                (row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
             })
             .collect::<Vec<_>>();
         let report = culprit_core::analysis::performance_counters::explain_source_in(
@@ -75,7 +75,7 @@ fn report(case: PerformanceCounterCase, missing: bool) -> PerformanceCounterRepo
         .iter()
         .filter_map(|record| {
             let TelemetryRecord::Operational(row) = record else { panic!() };
-            (!missing && row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
+            (!missing && row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
         })
         .collect::<Vec<_>>();
     culprit_core::analysis::performance_counters::explain_source_in(
@@ -284,7 +284,7 @@ fn common_report(
         .iter()
         .filter_map(|record| {
             let TelemetryRecord::Operational(row) = record else { panic!() };
-            (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
+            (row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
         })
         .collect::<Vec<_>>();
     culprit_core::analysis::performance_counters::explain_source_in(

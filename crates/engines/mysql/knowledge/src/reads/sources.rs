@@ -152,8 +152,11 @@ pub const OPEN_TRANSACTIONS: Source = Source {
 };
 
 /// The connection the signals below are read on.
-pub const SIGNALS: Source =
-    Source { name: "signals", reads: culprit_model::catalog_key!("provider.mysql.source.signals"), delivers: &[] };
+pub const SIGNALS: Source = Source {
+    name: culprit_model::coverage::sources::SIGNALS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.signals"),
+    delivers: &[],
+};
 /// Errors and warnings per statement digest.
 pub const QUERY_ERRORS: Source = Source {
     name: culprit_model::coverage::sources::QUERY_ERRORS,
@@ -317,4 +320,5 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
         native_failures: &[NATIVE_FAILURES.name, SCHEDULED_EVENTS.name],
         shared_resources: &[Source::SHARED_RESOURCE_DETAILS.name],
     },
+    in_app: &[("MYSQL_SCHEDULED_EVENTS", SCHEDULED_EVENTS.name), ("SESSION_MEMORY", SESSION_MEMORY.name)],
 };

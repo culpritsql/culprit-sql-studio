@@ -320,7 +320,8 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
             set.identity.qualifiers.insert("memory_node_id".into(), node.to_string());
             set.properties.insert("memory_node_id".into(), node.to_string());
             TelemetryRecord::Operational(
-                culprit_core::Observation::from_counters(culprit_core::source_id::MEMORY_CLERKS, set).unwrap(),
+                culprit_core::Observation::from_counters(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id, set)
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -334,13 +335,13 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
     header.records = rows.len() as u32;
     header.sources[0] = if state == SourceState::Unavailable {
         StateSourceCoverage::unavailable(
-            culprit_core::source_id::MEMORY_CLERKS.into(),
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
             culprit_model::error::ErrorCode::PermissionDenied,
             None,
         )
     } else {
         StateSourceCoverage::observed(
-            culprit_core::source_id::MEMORY_CLERKS.into(),
+            culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
             groups as u32,
             state != SourceState::Partial,
         )

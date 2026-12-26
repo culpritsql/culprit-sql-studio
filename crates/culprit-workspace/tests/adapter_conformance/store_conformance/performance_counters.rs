@@ -89,7 +89,7 @@ pub async fn missing_counter_set_body_retains_original_native_coverage_and_an_un
     let rows = fixture
         .rows
         .iter()
-        .filter(|row| row[column] != culprit_core::source_id::PERFORMANCE_COUNTERS)
+        .filter(|row| row[column] != culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
         .cloned()
         .collect();
     fixture.replies(vec![rows]);

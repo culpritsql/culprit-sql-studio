@@ -253,7 +253,7 @@ fn multixact_age_is_independent_of_ordinary_xid_age() {
     let age = FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) };
     let fact = culprit_core::facts::PostgresFact::MultixactFreezeAge(age);
     s.observations.push(culprit_core::Observation::database(
-        culprit_core::source_id::MULTIXACTS,
+        culprit_postgres_knowledge::scan_sources::MULTIXACTS.name,
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(fact)),
     ));
     let r = {
@@ -571,9 +571,9 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
     culprit_core::facts::yugabyte::set_termination_history(&mut s, None).unwrap();
-    s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
+    s.sources.retain(|s| s.source != culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name);
     s.sources.push(culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::DOCDB_TERMINATIONS)
+        source: culprit_model::SourceId::parse(culprit_yugabyte_knowledge::scan_sources::TERMINATIONS.name)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Unavailable,
         reason: Some(culprit_model::LocalizedText::engine("The native view was denied")),

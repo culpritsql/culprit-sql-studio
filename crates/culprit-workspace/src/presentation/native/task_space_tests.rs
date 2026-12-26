@@ -37,7 +37,8 @@ fn observation() -> TaskSpaceObservation {
 
 fn report(rows: &[TaskSpaceObservation], state: SourceState) -> TaskSpaceReport {
     let source = SourceOutcome {
-        source: culprit_model::SourceId::parse(culprit_core::source_id::TASK_SPACE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::TASK_SPACE.id)
+            .expect("a valid source identifier"),
         state,
         reason: None,
     };

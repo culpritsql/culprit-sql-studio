@@ -229,7 +229,7 @@ async fn empty_task_and_grant_snapshots_cannot_exchange_native_coverage_sources(
         (
             Kind::Mssql(MssqlCaptureAnalysis::RequestMemory),
             crate::capture_fixtures::request_memory::request_memory_evidence_cases(),
-            source_id::TASK_SPACE,
+            culprit_mssql::read_sources::activity::TASK_SPACE.id,
         ),
     ] {
         for (mut source, rows) in cases.into_iter().filter(|(_, rows)| rows.is_empty()) {

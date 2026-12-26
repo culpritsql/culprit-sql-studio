@@ -47,29 +47,34 @@ fn connection() -> ConnectionSpec {
 }
 
 fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static [&'static str] {
-    use culprit_core::source_id::*;
+    use culprit_core::source_id::{CURRENT_REQUEST_MEMORY, NATIVE_FAILURES, SHARED_RESOURCE_DETAILS};
     use culprit_mssql::{
         agent_jobs::{
             CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE,
             JOBS as MSSQL_AGENT_JOBS_SOURCE, STEPS as MSSQL_AGENT_STEPS_SOURCE,
         },
+        read_sources::{
+            activity::{PAGE_WAIT_TARGETS, TASK_SPACE},
+            resources::{MEMORY_CLERKS, MEMORY_FAILURES, SCHEDULERS},
+        },
         resources::instance::INSTANCE_RESOURCES_SOURCE,
     };
-    use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+    use culprit_mysql_knowledge::{jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE, reads::sources::SESSION_MEMORY};
+    use culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
     use culprit_postgres_knowledge::timescale::jobs::evidence::{
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
     };
     match (engine.as_str(), opt_in) {
-        ("mssql", SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS, SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
+        ("mssql", SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS.id, SCHEDULERS.id, INSTANCE_RESOURCES_SOURCE],
         ("postgres", SnapshotOptIn::SharedResources) => &[SHARED_MEMORY_ALLOCATIONS],
         ("mysql" | "yugabyte" | "sqlite", SnapshotOptIn::SharedResources) => &[SHARED_RESOURCE_DETAILS],
         ("mssql" | "postgres" | "mysql" | "yugabyte" | "sqlite", SnapshotOptIn::RequestMemory) => {
             &[CURRENT_REQUEST_MEMORY]
         }
-        ("mysql", SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY],
-        ("mssql", SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS],
-        ("mssql", SnapshotOptIn::TaskSpace) => &[TASK_SPACE],
-        ("mssql", SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES],
+        ("mysql", SnapshotOptIn::SessionMemory) => &[SESSION_MEMORY.name],
+        ("mssql", SnapshotOptIn::PageWaitTargets) => &[PAGE_WAIT_TARGETS.id],
+        ("mssql", SnapshotOptIn::TaskSpace) => &[TASK_SPACE.id],
+        ("mssql", SnapshotOptIn::MemoryFailures) => &[MEMORY_FAILURES.id],
         ("mssql", SnapshotOptIn::NativeFailures) => &[
             NATIVE_FAILURES,
             MSSQL_AGENT_JOBS_SOURCE,

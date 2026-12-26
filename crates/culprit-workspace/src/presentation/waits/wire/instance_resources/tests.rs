@@ -44,7 +44,11 @@ fn report() -> InstanceResourceReport {
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
             }),
-            native_source: Some(StateSourceCoverage::observed(culprit_core::source_id::SCHEDULERS.into(), 9, false)),
+            native_source: Some(StateSourceCoverage::observed(
+                culprit_mssql::read_sources::resources::SCHEDULERS.id.into(),
+                9,
+                false,
+            )),
             source_state: SourceState::Partial,
             source_reason: None,
             read_complete: Some(false),

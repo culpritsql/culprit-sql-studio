@@ -958,7 +958,7 @@ fn focus_frame(
     let (mut source, mut input, _) = frame(2, vec![], true);
     source.target = focus.participant().target.clone();
     source.partition = focus.participant().partition.clone();
-    source.source = crate::source_id::PAGE_WAIT_TARGETS.into();
+    source.source = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
@@ -966,7 +966,7 @@ fn focus_frame(
             observed_until: "2020-01-01T00:02:02Z".into(),
             records: pages.len() as u32,
             sources: vec![StateSourceCoverage::observed(
-                crate::source_id::PAGE_WAIT_TARGETS.into(),
+                culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
                 pages.len() as u32,
                 false,
             )],
@@ -1089,7 +1089,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     request.session_counters.logical_reads = Some(culprit_model::Counter::new(99));
     let page = PageWaitObservation {
         task_wait: None,
-        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
+        source: culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
         observed_until: "2020-01-01T00:02:01Z".into(),
         request,

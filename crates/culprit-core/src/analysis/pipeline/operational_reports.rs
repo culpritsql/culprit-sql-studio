@@ -208,7 +208,7 @@ mod tests {
     use super::super::mssql::{database_properties, instance_resources, performance_counters};
     use super::Snapshot;
     use crate::analysis::labelled::explain_scan;
-    use crate::{source_id, telemetry};
+    use crate::telemetry;
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
     use culprit_mssql_portable::capture::LabelledSection;
@@ -218,10 +218,10 @@ mod tests {
         snapshot.sources.extend(
             [
                 culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
-                source_id::PERFORMANCE_COUNTERS,
-                source_id::MEMORY_CLERKS,
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id,
                 culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-                source_id::SUSPECT_PAGES,
+                culprit_mssql::suspect_pages::SOURCE,
             ]
             .into_iter()
             .map(|source| SourceOutcome {

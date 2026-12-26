@@ -11,7 +11,7 @@ fn query_store_hour() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut rows) = captures::orders_history();
     let CollectionTarget::Database(database) = &mut source.target else { panic!("a database") };
     database.engine = culprit_portable_roster::engine_ids::MSSQL;
-    source.source = crate::source_id::QUERY_STORE.into();
+    source.source = culprit_mssql::read_sources::query_store::QUERY_STORE.id.into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!("a query history") };
     history.population_catalog.as_mut().unwrap().source = source.source.clone();
     history.acquisition_owner = Some(Box::new(NativeReadContext { target: source.target.clone(), ..read_context() }));

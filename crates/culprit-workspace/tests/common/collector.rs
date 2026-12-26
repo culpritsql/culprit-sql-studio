@@ -40,7 +40,7 @@ pub(crate) fn pool_history() -> (CollectionDescription, TelemetryRecord) {
     let (mut source, mut record) = shared_resource(SharedResourceKind::Pool, "fixture-server");
     let CollectionTarget::Shared(resource) = &mut source.target else { unreachable!() };
     resource.engine = culprit_portable_roster::engine_ids::MSSQL;
-    source.source = culprit_core::source_id::POOL_RESOURCES.into();
+    source.source = culprit_mssql::read_sources::resources::POOL_RESOURCES.id.into();
     let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
         &mut source.observation
     else {

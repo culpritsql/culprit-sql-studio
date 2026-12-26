@@ -542,7 +542,10 @@ fn memory_clerk_read() -> culprit_core::telemetry::CapturedOperationalRead {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 0,
-            sources: vec![StateSourceCoverage::collected(culprit_core::source_id::MEMORY_CLERKS.into(), 0)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::read_sources::resources::MEMORY_CLERKS.id.into(),
+                0,
+            )],
         }),
     };
     let capture = DiagnosticCaptureRef {
@@ -643,7 +646,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_
         .unwrap()
         .is_some()
     );
-    assert!(snapshot.source_outcome(culprit_core::source_id::MEMORY_CLERKS).is_none());
+    assert!(snapshot.source_outcome(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).is_none());
     assert_shared_resource_fallbacks(snapshot, 0);
     let no_read = scan_shared_resource_replay(engine_ids::MSSQL, SharedResourceEvidence::None).await.unwrap();
     assert_shared_resource_fallbacks(&no_read.snapshot, 1);

@@ -119,7 +119,10 @@ mod tests {
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::QUERY_HINTS.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::query_store::QUERY_HINTS.id.into(),
+                    1,
+                )],
             }),
         }
     }
@@ -128,8 +131,10 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let mut source = source();
         let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
-        let row =
-            TelemetryRecord::Tuning(TuningObservation { source: crate::source_id::QUERY_HINTS.into(), fact: hint() });
+        let row = TelemetryRecord::Tuning(TuningObservation {
+            source: culprit_mssql::read_sources::query_store::QUERY_HINTS.id.into(),
+            fact: hint(),
+        });
         let exported = ExportedRecord::new_in(
             &source,
             &capture,

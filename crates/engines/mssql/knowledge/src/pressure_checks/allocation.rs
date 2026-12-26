@@ -4,9 +4,9 @@ use culprit_model::file_kind::FileKind;
 use culprit_model::resources::FileScope;
 use culprit_model::{Counter, EngineOwners};
 
-pub const LOG_CAPACITY_SOURCE: &str = "log_capacity";
-pub const FILE_CAPACITY_SOURCE: &str = "file_capacity";
-pub const TEMP_CAPACITY_SOURCE: &str = "temp_capacity";
+pub use culprit_model::coverage::sources::{
+    FILE_CAPACITY as FILE_CAPACITY_SOURCE, LOG_CAPACITY as LOG_CAPACITY_SOURCE, TEMP_CAPACITY as TEMP_CAPACITY_SOURCE,
+};
 pub const CAPACITY_SOURCES: [&str; 3] = [LOG_CAPACITY_SOURCE, FILE_CAPACITY_SOURCE, TEMP_CAPACITY_SOURCE];
 
 #[derive(Clone, EngineOwners)]

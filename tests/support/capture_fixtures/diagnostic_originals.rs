@@ -237,8 +237,11 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = rows.len() as u32;
     if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool) {
-        snapshot.sources[0] =
-            StateSourceCoverage::observed(culprit_core::source_id::MEMORY_FAILURES.into(), rows.len() as u32, true);
+        snapshot.sources[0] = StateSourceCoverage::observed(
+            culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
+            rows.len() as u32,
+            true,
+        );
     }
     if case == CleanupPartial {
         let coverage = snapshot
@@ -263,7 +266,7 @@ fn history(
         .find(|case| case.name == "single_fragment_with_definitions")
         .unwrap();
     let mut source = fixture.source;
-    source.source = culprit_core::source_id::QUERY_STORE.into();
+    source.source = culprit_mssql::read_sources::query_store::QUERY_STORE.id.into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
     if let Some(catalog) = &mut history.population_catalog {
         catalog.source = source.source.clone();

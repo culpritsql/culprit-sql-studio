@@ -80,7 +80,7 @@ fn compact_output_keeps_counts_and_exact_display_text_without_native_labels_or_r
     assert!(!text.contains("native_type"));
     report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(Vec::new()));
     report.snapshot.record_unavailable_evidence(
-        culprit_core::source_id::PERFORMANCE_COUNTERS,
+        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
         culprit_model::message!("view.performance_counters.invalid"),
     );
     let mut response = json!({});
@@ -163,7 +163,7 @@ fn compact_common_counters_include_the_canonical_fraction_without_raw_native_lab
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::Operational(row) = record else { panic!() };
-                (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
+                (row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(row)
             })
             .collect::<Vec<_>>();
         let report = culprit_core::analysis::performance_counters::explain_source_in(

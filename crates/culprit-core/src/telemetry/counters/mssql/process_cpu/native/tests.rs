@@ -1,5 +1,4 @@
 use super::cpu_profile_header_is_valid;
-use crate::source_id;
 use crate::telemetry::{
     CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription, archive_admits,
 };
@@ -23,7 +22,7 @@ fn description() -> CollectionDescription {
             records: 2,
             sources: vec![
                 StateSourceCoverage::unavailable(
-                    source_id::PROCESSOR_TOPOLOGY.into(),
+                    culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE.into(),
                     culprit_model::error::ErrorCode::PermissionDenied,
                     None,
                 ),

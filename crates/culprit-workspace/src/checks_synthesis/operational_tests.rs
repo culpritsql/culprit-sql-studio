@@ -276,14 +276,17 @@ fn cache_summary() -> culprit_mssql::plan_cache::summary::PlanCacheSummary {
 fn cache_records(entries: &[NativeCounterSample]) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let source = mssql_database_base(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)),
-        vec![StateSourceCoverage::collected(source_id::PLAN_CACHE_USE.into(), entries.len() as u32)],
+        vec![StateSourceCoverage::collected(
+            culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id.into(),
+            entries.len() as u32,
+        )],
         entries.len() as u32,
     );
     let records = entries
         .iter()
         .map(|sample| {
             TelemetryRecord::Operational(culprit_core::Observation::sample(
-                source_id::PLAN_CACHE_USE,
+                culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id,
                 &sample.key,
                 culprit_core::ObservationBody::CounterSample(sample.clone()),
             ))

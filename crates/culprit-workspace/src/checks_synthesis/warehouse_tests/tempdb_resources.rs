@@ -192,7 +192,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
         };
         snapshot.records = 1;
         snapshot.sources = vec![StateSourceCoverage::observed(
-            source_id::TASK_SPACE.into(),
+            culprit_mssql::read_sources::activity::TASK_SPACE.id.into(),
             1,
             matches!(
                 case,
@@ -546,8 +546,12 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     )
     .await;
     let pvs = crate::collected_resources::cleanup(&pvs_cap).unwrap();
-    let pvs_entry =
-        pvs.report.entries.iter().find(|e| e.reference.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
+    let pvs_entry = pvs
+        .report
+        .entries
+        .iter()
+        .find(|e| e.reference.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
+        .unwrap();
     assert!(pvs_entry.explanation.contains(&t!("view.cleanup.pvs.off_row")));
     assert!(pvs.report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.ownership")));
 
@@ -624,7 +628,8 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     assert!(bad_rules.contains("spill") && bad_rules.contains("misestimate"));
     assert!(legit_rules.contains("spill") && !legit_rules.contains("misestimate"));
     let _ = SourceOutcome {
-        source: culprit_model::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::activity::TASK_SPACE.id)
+            .expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };

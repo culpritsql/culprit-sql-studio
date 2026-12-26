@@ -58,7 +58,11 @@ async fn capture_tuning(owner: &mut OwnedCaptures) -> Captured {
 
 fn forcing<'a>(capture: &'a Captured, plan: &NativePlanIdentity) -> &'a NativeForcedPlan {
     let scope = capture.source().unwrap().observation.snapshot().unwrap();
-    let coverage = scope.sources.iter().find(|source| source.source == culprit_core::source_id::FORCED_PLANS).unwrap();
+    let coverage = scope
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_mssql::read_sources::query_store::FORCED_PLANS.id)
+        .unwrap();
     assert_eq!(coverage.records, 1);
     let values = capture
         .records
@@ -96,8 +100,11 @@ fn forcing<'a>(capture: &'a Captured, plan: &NativePlanIdentity) -> &'a NativeFo
 
 fn require_unforced(capture: &Captured, original_scope: &QueryStoreScope) {
     let snapshot = capture.source().unwrap().observation.snapshot().unwrap();
-    let coverage =
-        snapshot.sources.iter().find(|source| source.source == culprit_core::source_id::FORCED_PLANS).unwrap();
+    let coverage = snapshot
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_mssql::read_sources::query_store::FORCED_PLANS.id)
+        .unwrap();
     match original_scope {
         QueryStoreScope::Local => {
             assert!(coverage.complete_scope);

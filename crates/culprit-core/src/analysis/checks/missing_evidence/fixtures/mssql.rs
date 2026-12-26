@@ -85,7 +85,7 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
                 query_ids: vec!["51".into(), "52".into()],
             });
         });
-    let mut scan = draft(fixture, &[tuning::SOURCE, source_id::PLAN_CACHE_USE]);
+    let mut scan = draft(fixture, &[tuning::SOURCE, culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id]);
     let advice = TuningRecommendation {
         name: "PR_9".into(),
         kind: "FORCE_LAST_GOOD_PLAN".into(),

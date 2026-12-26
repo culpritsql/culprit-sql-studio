@@ -92,7 +92,7 @@ async fn operational_conversion_keeps_all_original_rows_shared_scope_clocks_and_
         serde_json::to_value(expected_rows).unwrap()
     );
     assert_eq!(retained.captured_references().unwrap(), references);
-    assert_eq!(retained.source_coverage(culprit_core::source_id::MEMORY_CLERKS).unwrap().records, 2);
+    assert_eq!(retained.source_coverage(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id).unwrap().records, 2);
     let unrelated = retained.source_coverage("independent-native-counters").unwrap();
     assert_eq!(unrelated.records, 1);
     assert_eq!(unrelated.state, SourceState::Collected);

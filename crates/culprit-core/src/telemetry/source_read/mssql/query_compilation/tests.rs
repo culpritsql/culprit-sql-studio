@@ -59,7 +59,7 @@ impl Originals {
         let SourceObservation::Snapshot { snapshot, .. } = &mut self.source.observation else { panic!() };
         snapshot.records = points.len() as u32;
         snapshot.sources = vec![StateSourceCoverage::observed(
-            crate::source_id::QUERY_COMPILATION.into(),
+            culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
             points.len() as u32,
             complete,
         )];
@@ -71,7 +71,7 @@ impl Originals {
                     &self.source,
                     &self.capture.capture,
                     TelemetryRecord::Operational(crate::Observation::sample(
-                        crate::source_id::QUERY_COMPILATION,
+                        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
                         point.key().unwrap(),
                         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(point)),
@@ -149,7 +149,7 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
     let original_source = CollectionDescription {
         target: context.target.clone(),
         partition: SourcePartition::Target,
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             interval,
@@ -231,7 +231,10 @@ fn originals_for(nomination: NativeQueryIdentity) -> Originals {
                 records: 0,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
-                sources: vec![StateSourceCoverage::collected(crate::source_id::QUERY_COMPILATION.into(), 0)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
+                    0,
+                )],
             },
             SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
             focus.key().unwrap(),
@@ -382,8 +385,10 @@ fn selected_row_keeps_original_position_and_ambiguous_native_query_candidates_re
     let mut values = originals();
     let SourceObservation::Snapshot { snapshot, .. } = &mut values.source.observation else { panic!() };
     snapshot.records = MAX_QUERY_COMPILATION_OBSERVATIONS as u32 + 1;
-    snapshot.sources =
-        vec![StateSourceCoverage::collected(crate::source_id::QUERY_COMPILATION.into(), snapshot.records)];
+    snapshot.sources = vec![StateSourceCoverage::collected(
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
+        snapshot.records,
+    )];
     assert!(values.answer().is_err(), "filtering cannot widen the complete native roster ceiling");
 }
 #[test]
@@ -399,7 +404,7 @@ fn partial_empty_and_unavailable_sources_retain_unknowns_instead_of_false_recove
     assert_eq!(answer.selection, QueryCompilationSelection::NotObserved);
     let SourceObservation::Snapshot { snapshot, .. } = &mut values.source.observation else { panic!() };
     snapshot.sources = vec![StateSourceCoverage::unavailable(
-        crate::source_id::QUERY_COMPILATION.into(),
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     )];
@@ -529,7 +534,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let mut changed = point();
     changed.identity.qualifiers.insert("context_settings_id".into(), "6".into());
     let candidate = TelemetryRecord::Operational(crate::Observation::sample(
-        crate::source_id::QUERY_COMPILATION,
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
         changed.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(changed)),
@@ -539,7 +544,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let mut other = point();
     other.identity.query_id = "99".into();
     let unrelated = TelemetryRecord::Operational(crate::Observation::sample(
-        crate::source_id::QUERY_COMPILATION,
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
         other.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(other)),

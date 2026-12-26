@@ -16,6 +16,8 @@ pub struct ScanSources {
     /// The server's own history of statements, if hours of it are saved as captures.
     pub query_history: Option<Source>,
     pub optional: OptionalSources,
+    /// The sources that the app's own code asks for, each under the name that it uses there.
+    pub in_app: &'static [(&'static str, &'static str)],
 }
 
 impl ScanSources {

@@ -45,7 +45,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: SourcePartition::Target,
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             interval: TelemetryInterval {

@@ -91,9 +91,10 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
             .map(|value| Observation::database(source_id::SEQUENCE_CAPACITY, ObservationBody::Sequence(value))),
     );
     if let Some(cluster) = cluster {
-        native
-            .observations
-            .push(Observation::server(source_id::CLUSTER_HEALTH, native_fact(MysqlFact::ClusterHealth(cluster))));
+        native.observations.push(Observation::server(
+            culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name,
+            native_fact(MysqlFact::ClusterHealth(cluster)),
+        ));
     }
     if let Some(count) = unencrypted_sessions {
         native.observations.push(Observation::database(
@@ -119,7 +120,7 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
     }
     if let Some(memory) = session_memory {
         native.observations.push(Observation::server(
-            source_id::SESSION_MEMORY,
+            culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name,
             native_fact(MysqlFact::SessionMemorySnapshot(Box::new(memory))),
         ));
     }

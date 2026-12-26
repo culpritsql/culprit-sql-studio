@@ -16,7 +16,7 @@ pub(super) fn explain(
     let result_original = result.projection();
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(
         result_original,
-        crate::source_id::QUERY_COMPILATION,
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
     )?;
     let context = result_original.source().snapshot_read_context()?;
     let engine = EngineAccess::admitted(roster.require(&context.target.engine())?);

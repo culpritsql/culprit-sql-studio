@@ -77,7 +77,7 @@ fn observed(before: &CollectionDescription) -> QueryHistoryDescription {
         native_properties: [("replica_group_id".into(), "7".into())].into(),
     };
     after.population_catalog = Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         membership: RuntimePopulationMembership::ObservedWindow {
             from: culprit_model::UtcInstant::parse(&after.interval.from.clone()).unwrap(),
             until: culprit_model::UtcInstant::parse(&after.interval.until).unwrap(),

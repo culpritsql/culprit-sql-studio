@@ -58,18 +58,21 @@ pub fn resource_governor_counter_evidence(
             {
                 let sample = sample(kind, case, &instance, &epoch);
                 rows.push(TelemetryRecord::Operational(
-                    culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, sample)
-                        .unwrap(),
+                    culprit_core::Observation::from_counters(
+                        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+                        sample,
+                    )
+                    .unwrap(),
                 ));
             }
         }
         let count = rows.iter().filter(|record| {
-            matches!(record, TelemetryRecord::Operational(row) if row.source == culprit_core::source_id::PERFORMANCE_COUNTERS)
+            matches!(record, TelemetryRecord::Operational(row) if row.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
         }).count() as u32;
         let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
         header.records = rows.len() as u32;
         header.sources[0] = StateSourceCoverage::observed(
-            culprit_core::source_id::PERFORMANCE_COUNTERS.into(),
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
             count,
             !matches!(
                 case,

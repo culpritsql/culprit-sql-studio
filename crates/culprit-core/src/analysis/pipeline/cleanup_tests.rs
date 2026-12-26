@@ -59,7 +59,7 @@ fn persistent() -> CleanupSnapshot {
     }))
     .unwrap();
     native_read(
-        source_id::PERSISTENT_VERSION_STORE,
+        culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id,
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlPersistentVersionStore(Box::new(store)),
         )),
@@ -188,7 +188,7 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     );
     crate::facts::mssql::set_cleanups(&mut sql, reads);
     sql.sources = vec![
-        outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected),
+        outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Collected),
         outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
     ];
     let mysql_only = culprit_portable_roster::builtin_subset(&[MYSQL]).unwrap();
@@ -225,7 +225,8 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
     for state in [SourceState::Empty, SourceState::Collected] {
         let mut snapshot = snapshot(MSSQL);
         crate::facts::mssql::set_cleanups(&mut snapshot, vec![horizon(true)]);
-        let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
+        let mut unavailable =
+            outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Unavailable);
         unavailable.reason = Some(culprit_model::LocalizedText::engine("original native permission failure"));
         snapshot.sources = vec![outcome(source_id::OPEN_TRANSACTIONS, state), unavailable.clone()];
         let original = snapshot.sources.clone();
@@ -246,12 +247,17 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
 fn native_cleanup_replay_binds_each_declared_source_to_its_own_type() {
     for mut read in [persistent(), horizon(false)] {
         let declared = read.source.clone();
-        let other = if declared == source_id::PERSISTENT_VERSION_STORE {
+        let other = if declared == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id {
             source_id::OPEN_TRANSACTIONS
         } else {
-            source_id::PERSISTENT_VERSION_STORE
+            culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id
         };
-        for name in [declared.as_str(), other, source_id::VERSION_STORE, "embedded.cleanup-source"] {
+        for name in [
+            declared.as_str(),
+            other,
+            culprit_mssql::read_sources::resources::VERSION_STORE.id,
+            "embedded.cleanup-source",
+        ] {
             read.source = name.into();
             read.observations[0].source = name.into();
             let point = &read.observations[0];
@@ -289,7 +295,7 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
         }
         crate::facts::mssql::set_cleanups(&mut snapshot, vec![invalid, horizon(false)]);
         snapshot.sources = vec![
-            outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected),
+            outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Collected),
             outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
         ];
         let raw: Vec<_> = crate::facts::mssql::cleanups(&snapshot).cloned().collect();
@@ -302,11 +308,20 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
             crate::facts::mssql::cleanups(&report.evidence.as_ref().unwrap().input).cloned().collect::<Vec<_>>(),
             raw
         );
-        assert!(report.snapshot.notes.iter().any(|note| note.collector == source_id::PERSISTENT_VERSION_STORE
-            && note.message.source() == Some(&culprit_model::message!("view.cleanup.invalid"))));
         assert!(
-            explained.sources.iter().any(|source| source.source == source_id::PERSISTENT_VERSION_STORE
-                && source.state == SourceState::Unavailable)
+            report
+                .snapshot
+                .notes
+                .iter()
+                .any(|note| note.collector == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id
+                    && note.message.source() == Some(&culprit_model::message!("view.cleanup.invalid")))
+        );
+        assert!(
+            explained
+                .sources
+                .iter()
+                .any(|source| source.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id
+                    && source.state == SourceState::Unavailable)
         );
     }
 }
@@ -332,7 +347,8 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
 fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs_facts() {
     let mut sql = snapshot(MSSQL);
     crate::facts::mssql::set_cleanups(&mut sql, vec![persistent()]);
-    sql.sources.push(outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected));
+    sql.sources
+        .push(outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Collected));
     let independent = assert_matches_pure_view(sql);
     assert_eq!(independent.entries.len(), 1);
     assert!(independent.entries[0].mechanisms.contains(&CleanupMechanism::PersistentVersionStore));
@@ -394,7 +410,8 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
 fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_positive_sources() {
     let mut snapshot = snapshot(MSSQL);
     crate::facts::mssql::set_cleanups(&mut snapshot, vec![persistent(), horizon(false)]);
-    let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
+    let mut unavailable =
+        outcome(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id, SourceState::Unavailable);
     unavailable.reason = Some(culprit_model::LocalizedText::engine("original inaccessible source"));
     snapshot.sources = vec![unavailable.clone(), outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected)];
     let report = analyze(snapshot);
@@ -431,7 +448,10 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
 fn source_outcomes_and_legacy_display_values_alone_never_become_a_typed_empty_cleanup_population() {
     for state in [SourceState::Collected, SourceState::Empty, SourceState::Partial, SourceState::Unavailable] {
         let mut snapshot = snapshot(MYSQL);
-        snapshot.sources = vec![outcome(source_id::OPEN_TRANSACTIONS, state), outcome(source_id::CLEANUP_SLOTS, state)];
+        snapshot.sources = vec![
+            outcome(source_id::OPEN_TRANSACTIONS, state),
+            outcome(culprit_postgres_knowledge::scan_sources::CLEANUP_SLOTS.name, state),
+        ];
         snapshot.pressure.get_or_insert_default().oldest_transaction =
             Some(culprit_model::resources::OpenTransaction {
                 session: "legacy-display-only".into(),

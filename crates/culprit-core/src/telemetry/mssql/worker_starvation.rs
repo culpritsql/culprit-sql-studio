@@ -17,7 +17,9 @@ impl crate::Observation {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
                 queue.waiting_for_a_worker(self.source.as_str())
             }
-            crate::ObservationBody::CounterSet(sample) if self.source == crate::source_id::SCHEDULERS => {
+            crate::ObservationBody::CounterSet(sample)
+                if self.source == culprit_mssql::read_sources::resources::SCHEDULERS.id =>
+            {
                 culprit_mssql::resources::schedulers::waiting_for_a_worker(sample)
             }
             _ => None,

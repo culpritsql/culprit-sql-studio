@@ -1,4 +1,4 @@
-use super::{MemoryGrantCheck, Snapshot, memory_grant, source_id};
+use super::{MemoryGrantCheck, Snapshot, memory_grant};
 use crate::analysis::{checks::KitCheck, statement_grant_fixture, statement_grants};
 use crate::telemetry::SourceObservation;
 use culprit_model::Counter;
@@ -34,7 +34,7 @@ fn scoped(snapshot: &mut Snapshot, group: Option<(&str, bool)>) {
     workload.population = group.map(|(id, _)| NativeIdentity::new(id));
     workload.population_catalog = Some(RuntimePopulationCatalog {
         membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-        source: source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         partitioned: group.is_some(),
         requires_selection: group.is_some_and(|(_, automatic)| !automatic),
         populations: group
@@ -156,7 +156,7 @@ fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_findi
     assert!(shifted.is_valid());
     assert_ne!(shifted.key().unwrap(), first.key().unwrap());
     let mut invalid = first.clone();
-    invalid.description.source = source_id::CURRENT_REQUEST_MEMORY.into();
+    invalid.description.source = crate::source_id::CURRENT_REQUEST_MEMORY.into();
     assert!(!invalid.is_valid());
 
     for duplicate in [&conflicting, &shifted, &invalid] {
@@ -279,7 +279,11 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     let mut snapshot = snapshot();
     snapshot.workload = None;
     assert_eq!(memory_grant(&snapshot).len(), 1);
-    let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
+    let source = snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+        .unwrap();
     source.state = culprit_model::coverage::SourceState::Collected;
     source.reason = None;
     assert!(matches!(
@@ -313,7 +317,11 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
         },
         culprit_model::check_evidence::CheckEvidence::Insufficient(_)
     ));
-    let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
+    let source = snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id)
+        .unwrap();
     source.state = culprit_model::coverage::SourceState::Unavailable;
     source.reason = Some(culprit_model::LocalizedText::engine("Original cache source was denied"));
     assert!(

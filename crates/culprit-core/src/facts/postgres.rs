@@ -263,7 +263,7 @@ pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
 #[cfg(test)]
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     snapshot.observations.push(Observation::database(
-        crate::source_id::MULTIXACTS,
+        culprit_postgres_knowledge::scan_sources::MULTIXACTS.name,
         ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))),
     ));
 }

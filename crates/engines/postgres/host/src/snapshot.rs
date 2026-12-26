@@ -75,8 +75,9 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
         ObservationBody::IndexUsageScope(PostgresAcquisition::INDEX_USAGE_SCOPE),
     ));
     let ScanOperations { freeze_ages, counters, sequences, timescale_filtered } = operations;
-    let freeze =
-        freeze_ages.into_iter().map(|age| scan_fact(source_id::MULTIXACTS, PostgresFact::MultixactFreezeAge(age)));
+    let freeze = freeze_ages.into_iter().map(|age| {
+        scan_fact(culprit_postgres_knowledge::scan_sources::MULTIXACTS.name, PostgresFact::MultixactFreezeAge(age))
+    });
     let observations =
         counters
             .into_iter()

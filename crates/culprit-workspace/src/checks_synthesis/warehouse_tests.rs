@@ -493,10 +493,14 @@ fn settings_source(
         observed_from: at.into(),
         observed_until: at.into(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, true)],
+        sources: vec![StateSourceCoverage::observed(
+            culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+            1,
+            true,
+        )],
     });
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: culprit_core::source_id::SCOPED_SETTINGS.into(),
+        source: culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,

@@ -428,7 +428,7 @@ fn a_family_that_is_gone_is_fixed_although_the_plan_cache_was_too_large_to_add_u
     let location = json!({ "kind": "server", "host": "db.example.test", "port": 1433, "instance": null });
     scan["identity"] = json!({ "engine": engine, "database": database, "location": location, "incarnation": null });
     let demo = Demo::of("mssql-query-store", scan);
-    let mut scan = demo.without(&Loss::Source(crate::source_id::PLAN_CACHE_USE.into()));
+    let mut scan = demo.without(&Loss::Source(culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id.into()));
     scan["id"] = json!("20301224T120000.000Z");
     scan["taken_at"] = json!("2030-12-24T12:00:00Z");
     scan["query_families"] = json!([]);

@@ -21,7 +21,7 @@ impl TelemetryRecord {
     pub(in crate::telemetry::source_read) fn is_compilation_candidate(&self, query: &NativeQueryIdentity) -> bool {
         let TelemetryRecord::Operational(row) = self else { return true };
         match native_fact!(&row.body, Mssql(MssqlFact::MssqlQueryCompilation)) {
-            Some(point) if row.source == crate::source_id::QUERY_COMPILATION => {
+            Some(point) if row.source == culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id => {
                 point.identity.query_id == query.query_id
             }
             // Omit only known unrelated queries. A foreign family/source survives selection for refusal.

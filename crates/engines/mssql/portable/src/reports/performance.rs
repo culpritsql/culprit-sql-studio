@@ -9,6 +9,9 @@ use culprit_model::{MeasurementScope, ResetMarker, StateSourceCoverage};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// The source of every counter in these reports.
+pub const PERFORMANCE_COUNTERS_SOURCE: &str = "performance counters";
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

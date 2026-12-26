@@ -59,7 +59,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let scan_report =
         culprit_core::analysis::labelled::explain_scan(LabelledSection::MemoryClerks, &scan).unwrap().unwrap();
     assert_eq!(scan_report.body.entries.len(), clerks.body.entries.len());
-    let coverage = original.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
+    let coverage = original.source_coverage(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id).unwrap();
     let rows = original.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
     let counters = culprit_core::analysis::performance_counters::explain_source_in(
         &original.description,

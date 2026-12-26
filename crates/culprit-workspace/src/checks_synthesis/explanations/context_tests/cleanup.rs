@@ -180,8 +180,12 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
         panic!()
     };
     snapshot.records = records.len() as u32;
-    *snapshot.sources.iter_mut().find(|coverage| coverage.source == source_id::PERSISTENT_VERSION_STORE).unwrap() =
-        StateSourceCoverage::collected(source_id::PERSISTENT_VERSION_STORE.into(), 1);
+    *snapshot
+        .sources
+        .iter_mut()
+        .find(|coverage| coverage.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
+        .unwrap() =
+        StateSourceCoverage::collected(culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id.into(), 1);
 
     let basis = retained(source, records, 921_001).await;
     let basis_original = basis.verified_original().unwrap();
@@ -309,7 +313,7 @@ async fn cleanup_original_observation_refuses_non_horizon_record_positions_and_u
         .records()
         .iter()
         .position(|row| {
-            matches!(&row.row().record, TelemetryRecord::Operational(point) if point.source == source_id::VERSION_STORE)
+            matches!(&row.row().record, TelemetryRecord::Operational(point) if point.source == culprit_mssql::read_sources::resources::VERSION_STORE.id)
         })
         .unwrap();
     assert!(

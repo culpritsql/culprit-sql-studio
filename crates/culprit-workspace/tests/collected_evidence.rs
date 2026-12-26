@@ -94,7 +94,7 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target: scan.database_identity().into(),
-        source: culprit_core::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
             recording: culprit_protocol::IntervalRecording::Throughout,
@@ -103,7 +103,7 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
             population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             population_catalog: Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
                 membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-                source: culprit_core::source_id::QUERY_STORE.into(),
+                source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
                 partitioned: false,
                 requires_selection: false,
                 populations: vec![],

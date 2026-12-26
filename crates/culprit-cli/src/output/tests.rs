@@ -462,7 +462,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         .unwrap()
         .sources
         .iter()
-        .find(|coverage| coverage.source == culprit_core::source_id::PERFORMANCE_COUNTERS)
+        .find(|coverage| coverage.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
         .unwrap();
     let observations = records
         .iter()

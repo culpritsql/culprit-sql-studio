@@ -20,7 +20,7 @@ pub(crate) fn bind_compiler_gateway(
 ) -> culprit_core::Observation {
     let (key, counters) = sample.into_parts();
     culprit_core::Observation::sample(
-        culprit_core::source_id::COMPILATION_GATEWAYS,
+        culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
         key,
         culprit_core::ObservationBody::CounterSet(Box::new(counters)),
     )
@@ -43,7 +43,7 @@ impl CaptureBinding for CompilerLookup {
     }
 
     fn bind(mut read: CompilerRead, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let source = culprit_core::source_id::COMPILATION_GATEWAYS;
+        let source = culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id;
         let CollectionSelection::Snapshot { input: Some(SnapshotInput::Focused { focus, .. }), .. } =
             &request.selection
         else {

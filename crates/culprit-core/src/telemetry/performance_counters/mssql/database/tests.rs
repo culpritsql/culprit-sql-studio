@@ -56,7 +56,10 @@ fn source() -> CollectionDescription {
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
                 observed_until: "2020-01-01T12:00:01.000000000Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
+                    1,
+                )],
             },
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
                 native_database: Box::new(native),
@@ -106,7 +109,7 @@ fn export(source: &CollectionDescription, sample: NativeCounterSet) -> Result<Ex
         source,
         &CaptureIdentity { observation_id: "original-db-counters".into(), revision: None },
         TelemetryRecord::Operational(crate::Observation::from_counters(
-            crate::source_id::PERFORMANCE_COUNTERS,
+            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
             sample,
         )?),
         crate::test_support::engine(&roster, &source.target.engine()),
@@ -226,8 +229,10 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
                     "role" => *database_writable = false,
                     _ => {
                         snapshot.records = 0;
-                        snapshot.sources =
-                            vec![StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 0)];
+                        snapshot.sources = vec![StateSourceCoverage::collected(
+                            culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
+                            0,
+                        )];
                     }
                 }
             }
@@ -249,7 +254,7 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
     };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::unavailable(
-        crate::source_id::PERFORMANCE_COUNTERS.into(),
+        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
         culprit_model::error::ErrorCode::PermissionDenied,
         None,
     )];

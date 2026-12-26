@@ -478,10 +478,10 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     for coverage in &snapshot.sources {
-        if coverage.source == culprit_core::source_id::CONFIGURED_LOG_RATES {
+        if coverage.source == culprit_mssql::read_sources::resources::CONFIGURED_LOG_RATES.id {
             assert_eq!(coverage.state, SourceState::Unavailable);
             assert_eq!(coverage.error_code, Some(culprit_model::error::ErrorCode::Unsupported));
-        } else if coverage.source == culprit_core::source_id::SUSPECT_PAGES {
+        } else if coverage.source == culprit_mssql::suspect_pages::SOURCE {
             assert_eq!(coverage.state, SourceState::NotApplicable);
         } else {
             assert_eq!(coverage.state, SourceState::Collected, "unexpected state for {}", coverage.source);
@@ -523,7 +523,9 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
                 assert_eq!(queue.scope, MeasurementScope::Database);
                 observed_queues.push((queue.kind, queue.count));
             }
-            ObservationBody::CounterSample(sample) if observation.source == culprit_core::source_id::VERSION_STORE => {
+            ObservationBody::CounterSample(sample)
+                if observation.source == culprit_mssql::read_sources::resources::VERSION_STORE.id =>
+            {
                 assert_eq!(sample.value, MeasurementValue::count(9_007_199_254_740_993));
                 assert_eq!(sample.unit, CounterUnit::Kibibytes);
                 assert_eq!(sample.nature, CounterNature::Gauge);
@@ -693,7 +695,7 @@ async fn operational_instance_capture_binds_processor_topology_gauges_and_cpu_co
     for record in records {
         let exported = ExportedRecord::new_in(&description, &capture, record, owner).unwrap();
         let TelemetryRecord::Operational(observation) = exported.record else { panic!("operational observation") };
-        if observation.source == culprit_core::source_id::PROCESSOR_TOPOLOGY {
+        if observation.source == culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE {
             assert!(observation.is_valid());
             match observation.body {
                 ObservationBody::CounterSample(sample) => {
@@ -726,7 +728,9 @@ async fn operational_instance_capture_binds_processor_topology_gauges_and_cpu_co
     let zero_gauges: Vec<MeasurementValue> = records
         .into_iter()
         .filter_map(|record| match ExportedRecord::new_in(&description, &capture, record, owner).unwrap().record {
-            TelemetryRecord::Operational(obs) if obs.source == culprit_core::source_id::PROCESSOR_TOPOLOGY => {
+            TelemetryRecord::Operational(obs)
+                if obs.source == culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE =>
+            {
                 match obs.body {
                     ObservationBody::CounterSample(sample) => Some(sample.value),
                     _ => None,

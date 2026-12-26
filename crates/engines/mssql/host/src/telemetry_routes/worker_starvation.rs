@@ -251,7 +251,7 @@ async fn shared_instance_worker_request() -> CollectionRequest {
     let scheduler = records
         .into_iter()
         .find(|record| {
-            matches!(record, TelemetryRecord::Operational(obs) if obs.source == culprit_core::source_id::SCHEDULERS)
+            matches!(record, TelemetryRecord::Operational(obs) if obs.source == culprit_mssql::read_sources::resources::SCHEDULERS.id)
         })
         .unwrap();
     build_question_request(description, scheduler)

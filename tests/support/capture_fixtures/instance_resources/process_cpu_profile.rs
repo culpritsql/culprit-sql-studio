@@ -126,7 +126,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
     header.records = rows.len() as u32;
     header.sources = vec![
         StateSourceCoverage::collected(
-            culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
+            culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE.into(),
             u32::try_from(topology.record_count()).unwrap(),
         ),
         StateSourceCoverage::observed(

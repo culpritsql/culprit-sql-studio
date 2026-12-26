@@ -118,7 +118,7 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.mssql_mut().unwrap().suspect_pages = Some(read("0", "3"));
     assert!(explain_scan(LabelledSection::SuspectPages, &scan).unwrap().is_some());
     scan.record_unavailable_evidence(
-        crate::source_id::SUSPECT_PAGES,
+        culprit_mssql::suspect_pages::SOURCE,
         culprit_model::message!("view.suspect_pages.invalid"),
     );
     assert!(explain_scan(LabelledSection::SuspectPages, &scan).is_err());
@@ -141,7 +141,7 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
             .unwrap();
     for snapshot in [&mut sql_server, &mut postgres] {
         snapshot.record_unavailable_evidence(
-            crate::source_id::SUSPECT_PAGES,
+            culprit_mssql::suspect_pages::SOURCE,
             culprit_model::message!("engine.collected_analysis.not_captured"),
         );
     }
@@ -154,7 +154,7 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
     let roster = culprit_portable_roster::builtin_roster();
     let postgres_owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let report = crate::analysis::Pipeline::builtin().run_admitted(postgres, &roster, postgres_owner).unwrap();
-    assert!(report.snapshot.sources.iter().any(|source| source.source == crate::source_id::SUSPECT_PAGES));
+    assert!(report.snapshot.sources.iter().any(|source| source.source == culprit_mssql::suspect_pages::SOURCE));
     assert!(
         report.section(suspect_pages::SOURCE).is_none(),
         "foreign suspect-page section: {}",

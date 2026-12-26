@@ -36,7 +36,10 @@ fn original() -> (CollectionDescription, NativeCounterSet) {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 1,
-            sources: vec![StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 1)],
+            sources: vec![StateSourceCoverage::collected(
+                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
+                1,
+            )],
         }),
     };
     let sample = NativeCounterSet {
@@ -76,7 +79,11 @@ fn original() -> (CollectionDescription, NativeCounterSet) {
 }
 
 fn fits(sample: &NativeCounterSet, source: &CollectionDescription) -> bool {
-    let row = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, sample.clone()).unwrap();
+    let row = crate::Observation::from_counters(
+        culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
+        sample.clone(),
+    )
+    .unwrap();
     archive_admits(&row, source)
 }
 
@@ -118,7 +125,7 @@ fn a_shared_governor_counter_keeps_its_name_and_properties() {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.sources = vec![culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
             .expect("a valid source identifier"),
         state: culprit_model::coverage::SourceState::Collected,
         reason: None,

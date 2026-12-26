@@ -33,7 +33,9 @@ pub fn assert_tempdb_metadata_memory_capture(
         .records()
         .iter()
         .filter_map(|record| match &record.row().record {
-            TelemetryRecord::Operational(row) if row.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY => {
+            TelemetryRecord::Operational(row)
+                if row.source == culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id =>
+            {
                 let culprit_core::ObservationBody::CounterSet(set) = &row.body else { panic!("native counter set") };
                 Some(set)
             }
@@ -139,8 +141,11 @@ pub fn tempdb_metadata_memory_evidence(
         .into_iter()
         .map(|sample| {
             TelemetryRecord::Operational(
-                culprit_core::Observation::from_counters(culprit_core::source_id::TEMPDB_METADATA_MEMORY, sample)
-                    .unwrap(),
+                culprit_core::Observation::from_counters(
+                    culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id,
+                    sample,
+                )
+                .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -155,7 +160,7 @@ pub fn tempdb_metadata_memory_evidence(
     snapshot.records = records.len() as u32;
     snapshot.sources = vec![
         StateSourceCoverage::observed(
-            culprit_core::source_id::TEMPDB_METADATA_MEMORY.into(),
+            culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id.into(),
             native_rows,
             !matches!(case, TempdbMetadataMemoryCase::Unknown | TempdbMetadataMemoryCase::NativePartial),
         ),

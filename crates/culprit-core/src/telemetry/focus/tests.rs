@@ -587,7 +587,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     let mut source = CollectionDescription {
         target: original.target.clone(),
         partition: original.partition.clone(),
-        source: crate::source_id::COMPILATION_GATEWAYS.into(),
+        source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -595,7 +595,10 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
                 observed_from: "2020-01-01T00:00:01Z".into(),
                 observed_until: "2020-01-01T00:00:02Z".into(),
                 records: 0,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::COMPILATION_GATEWAYS.into(), 0)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
+                    0,
+                )],
             },
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result: Box::new(ActivityCompilationAdmissionFocusResult {

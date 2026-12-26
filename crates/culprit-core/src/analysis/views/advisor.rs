@@ -605,8 +605,12 @@ mod tests {
     fn advisor_resolves_qualified_engine_built_tables_structured_filters_and_yugabyte_invalid_indexes() {
         let mut r = report("yugabyte-demo.report.json");
         r.snapshot.taken_at = "2026-10-25T12:00:00Z".into();
-        let source =
-            r.snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
+        let source = r
+            .snapshot
+            .sources
+            .iter_mut()
+            .find(|source| source.source == culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name)
+            .unwrap();
         source.state = culprit_model::coverage::SourceState::Collected;
         source.reason = None;
         let mut invalid =

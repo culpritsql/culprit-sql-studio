@@ -86,9 +86,12 @@ fn original_governor_rows_and_request_marker_refuse_another_member_process_or_cl
         ("group_id".into(), "3".into()),
         ("pool_id".into(), "2".into()),
     ]);
-    let coverage = StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 1);
+    let coverage =
+        StateSourceCoverage::collected(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(), 1);
     for set in [marked, governed] {
-        let row = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, set).unwrap();
+        let row =
+            crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, set)
+                .unwrap();
         let interpret = |owner: &NativeReadContext| captured(owner, &coverage, &[&row], true);
         let report = interpret(&context).unwrap();
         assert!(report.database.is_none() && report.native_database_id.is_none());
@@ -156,7 +159,7 @@ fn sample() -> NativeCounterSet {
 }
 fn outcome(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+        source: culprit_model::SourceId::parse(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id)
             .expect("a valid source identifier"),
         state,
         reason: None,
@@ -243,14 +246,17 @@ fn native_partial_source_and_missing_warehouse_body_keep_original_counts_and_no_
         database_writable: None,
     };
     let set = sample();
-    let row = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, set).unwrap();
-    let partial = StateSourceCoverage::observed(crate::source_id::PERFORMANCE_COUNTERS.into(), 1, false);
+    let row = crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, set)
+        .unwrap();
+    let partial =
+        StateSourceCoverage::observed(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(), 1, false);
     let report = captured(&context, &partial, &[&row], true).unwrap();
     assert_eq!(report.native_observations, Some(1));
     assert_eq!(report.observed_counter_rows, 2);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.read_complete, Some(true));
-    let coverage = StateSourceCoverage::collected(crate::source_id::PERFORMANCE_COUNTERS.into(), 1);
+    let coverage =
+        StateSourceCoverage::collected(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(), 1);
     let missing = captured(&context, &coverage, &[], false).unwrap();
     assert_eq!(missing.native_observations, Some(1));
     assert_eq!(missing.native_counter_rows, None);
@@ -326,8 +332,11 @@ fn a_shared_scan_explains_the_same_counters() {
     set.counters[0].unit = CounterUnit::Bytes;
     let refused = crate::test_support::shared(&snapshot);
     assert!(
-        refused.sources.iter().any(|source| source.source == crate::source_id::PERFORMANCE_COUNTERS
-            && source.state == SourceState::Unavailable)
+        refused
+            .sources
+            .iter()
+            .any(|source| source.source == culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id
+                && source.state == SourceState::Unavailable)
     );
     assert!(explained(&refused).entries.is_empty());
 }
@@ -438,7 +447,11 @@ fn database_evidence() -> (CollectionDescription, crate::Observation) {
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::observed(crate::source_id::PERFORMANCE_COUNTERS.into(), 1, false)],
+                sources: vec![StateSourceCoverage::observed(
+                    culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id.into(),
+                    1,
+                    false,
+                )],
             },
             header: None,
             scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
@@ -447,7 +460,8 @@ fn database_evidence() -> (CollectionDescription, crate::Observation) {
             })),
         },
     };
-    let row = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, set).unwrap();
+    let row = crate::Observation::from_counters(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id, set)
+        .unwrap();
     (source, row)
 }
 #[test]

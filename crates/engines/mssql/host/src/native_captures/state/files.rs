@@ -38,12 +38,18 @@ async fn capture_native_file_census() {
     let files = header.sources.iter().find(|source| source.source == source_id::FILE_CAPACITY).unwrap();
     assert_eq!(files.state, SourceState::Collected);
     assert!(files.complete_scope && files.records > 0);
-    for name in [source_id::LOG_CAPACITY, source_id::FILE_LATENCY, source_id::VERSION_STORE] {
+    for name in
+        [source_id::LOG_CAPACITY, source_id::FILE_LATENCY, culprit_mssql::read_sources::resources::VERSION_STORE.id]
+    {
         let coverage = header.sources.iter().find(|source| source.source == name).unwrap();
         assert_eq!(coverage.state, SourceState::Collected, "{name}: {coverage:?}");
         assert!(coverage.complete_scope && coverage.records > 0);
     }
-    let persistent = header.sources.iter().find(|source| source.source == source_id::PERSISTENT_VERSION_STORE).unwrap();
+    let persistent = header
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id)
+        .unwrap();
     assert!(
         matches!(persistent.state, SourceState::Collected | SourceState::NotApplicable),
         "ADR native state: {persistent:?}"
@@ -53,8 +59,8 @@ async fn capture_native_file_census() {
         source_id::FILE_CAPACITY,
         source_id::LOG_CAPACITY,
         source_id::FILE_LATENCY,
-        source_id::VERSION_STORE,
-        source_id::PERSISTENT_VERSION_STORE,
+        culprit_mssql::read_sources::resources::VERSION_STORE.id,
+        culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id,
     ];
     assert!(
         header

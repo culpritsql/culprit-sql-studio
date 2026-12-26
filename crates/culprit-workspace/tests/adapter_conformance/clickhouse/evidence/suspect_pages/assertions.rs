@@ -123,7 +123,7 @@ pub(in crate::adapter_conformance::clickhouse) fn assert_readback(
     assert_eq!(point.observed_at.as_str(), ACQUIRED_AT);
     assert_eq!(point.row.last_reported_time_without_offset.as_deref(), native_at);
     assert_eq!(observations[0].key, point.key);
-    assert_eq!(observations[0].source, culprit_core::source_id::SUSPECT_PAGES);
+    assert_eq!(observations[0].source, culprit_mssql::suspect_pages::SOURCE);
     assert_eq!(suspect_page_sample(observations[0]).unwrap(), point);
 
     let row = &capture.records()[0];

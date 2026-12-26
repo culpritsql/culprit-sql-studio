@@ -53,7 +53,7 @@ fn captured(
     if observed {
         let waiter = CompilerWaiterObservation { observed_at: at.into(), request: focus.original.clone() };
         rows.push(crate::Observation::sample(
-            crate::source_id::COMPILATION_GATEWAYS,
+            culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
             waiter.key().unwrap(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
                 Box::new(waiter),
@@ -64,7 +64,7 @@ fn captured(
     let source = CollectionDescription {
         target: focus.target.clone(),
         partition: focus.partition.clone(),
-        source: crate::source_id::COMPILATION_GATEWAYS.into(),
+        source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
@@ -73,7 +73,7 @@ fn captured(
                 observed_until: at.into(),
                 records: rows.len() as u32,
                 sources: vec![StateSourceCoverage::observed(
-                    crate::source_id::COMPILATION_GATEWAYS.into(),
+                    culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
                     rows.len() as u32,
                     true,
                 )],
@@ -162,12 +162,12 @@ fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and
     assert!(!matches(&later));
     let mut relabeled = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut relabeled.observation else { panic!() };
-    snapshot.sources[0].source = crate::source_id::TASK_SPACE.into();
+    snapshot.sources[0].source = culprit_mssql::read_sources::activity::TASK_SPACE.id.into();
     assert!(snapshot.is_valid());
     assert!(!relabeled.observation.covers_request());
     assert!(!matches(&relabeled));
     let mut unrelated = source;
-    unrelated.source = crate::source_id::TASK_SPACE.into();
+    unrelated.source = culprit_mssql::read_sources::activity::TASK_SPACE.id.into();
     assert!(!matches(&unrelated));
 }
 
@@ -203,7 +203,7 @@ fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways(
     let culprit_protocol::NativeRecordIdentity::Operational { source, .. } = &mut foreign.gateways[0].native_key else {
         panic!()
     };
-    *source = crate::source_id::TASK_SPACE.into();
+    *source = culprit_mssql::read_sources::activity::TASK_SPACE.id.into();
     assert!(foreign.gateways[0].is_valid());
     assert!(!foreign.is_valid());
 

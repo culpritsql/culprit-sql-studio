@@ -843,10 +843,14 @@ fn setting_source(primary: &CollectionDescription, complete: bool) -> (Collectio
         observed_from: "2020-01-01T03:00:00Z".into(),
         observed_until: "2020-01-01T03:00:01Z".into(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, complete)],
+        sources: vec![StateSourceCoverage::observed(
+            culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
+            1,
+            complete,
+        )],
     });
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: culprit_core::source_id::SCOPED_SETTINGS.into(),
+        source: culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,

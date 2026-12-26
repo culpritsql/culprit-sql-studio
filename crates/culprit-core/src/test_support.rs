@@ -120,7 +120,7 @@ pub(crate) fn plan_fixture(engine: culprit_model::EngineId) -> culprit_model::pl
 /// Of a source whose statistics have no population dimension.
 pub(crate) fn unpartitioned() -> NativeRuntimePopulationCatalog {
     NativeRuntimePopulationCatalog {
-        source: crate::source_id::QUERY_STORE.into(),
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
         membership: RuntimePopulationMembership::NativeCatalog,
         partitioned: false,
         requires_selection: false,

@@ -171,7 +171,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     let work_source = CollectionDescription {
         target: basis_source.target.clone(),
         partition: basis_source.partition.clone(),
-        source: crate::source_id::MSSQL_CURRENT_REQUEST_WORK.into(),
+        source: culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::current_request_work(
             CurrentRequestWorkProfile::MssqlRequest,
@@ -180,7 +180,10 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
                 observed_from: "2020-01-01T12:00:01Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected(crate::source_id::MSSQL_CURRENT_REQUEST_WORK.into(), 1)],
+                sources: vec![StateSourceCoverage::collected(
+                    culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.into(),
+                    1,
+                )],
             },
             Box::new(FocusedRequestResult {
                 focus: Some(Box::new(request)),

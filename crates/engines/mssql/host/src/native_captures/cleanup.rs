@@ -4,7 +4,7 @@ use culprit_model::Counter;
 use culprit_mssql::{operations::transactions::MssqlCleanupHorizon, resources::session_read::NativeReadSettlement};
 
 use super::{Captured, OwnedCaptures};
-use culprit_core::{source_id, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::{NativeActivityIdentity, error_detail::CollectionStop, time::ObservationBounds};
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
 use culprit_mssql::row::invalid_data;
@@ -124,8 +124,13 @@ async fn capture(captures: &mut OwnedCaptures, cancel: &CancellationToken) -> Re
         source.state,
         culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::NotApplicable
     )));
-    assert!(native.sources.iter().any(|source| source.source == source_id::PERSISTENT_VERSION_STORE
-        && source.state == culprit_model::coverage::SourceState::NotApplicable));
+    assert!(
+        native
+            .sources
+            .iter()
+            .any(|source| source.source == culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id
+                && source.state == culprit_model::coverage::SourceState::NotApplicable)
+    );
     Ok(captured)
 }
 fn horizon(captured: &Captured) -> &MssqlCleanupHorizon {
@@ -148,10 +153,14 @@ fn version_kibibytes(captured: &Captured) -> u64 {
         .records
         .iter()
         .find_map(|row| match &row.record {
-            TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE => match &row.body {
-                culprit_core::ObservationBody::CounterSample(counter) => counter.value.integer(),
-                _ => None,
-            },
+            TelemetryRecord::Operational(row)
+                if row.source == culprit_mssql::read_sources::resources::VERSION_STORE.id =>
+            {
+                match &row.body {
+                    culprit_core::ObservationBody::CounterSample(counter) => counter.value.integer(),
+                    _ => None,
+                }
+            }
             _ => None,
         })
         .expect("measured native version-store gauge")
@@ -211,7 +220,7 @@ fn report(captured: &Captured) -> Result<CleanupReport> {
         .ok_or_else(invalid_data)?
         .sources
         .iter()
-        .filter(|source| source.source != source_id::VERSION_STORE)
+        .filter(|source| source.source != culprit_mssql::read_sources::resources::VERSION_STORE.id)
         .map(|source| SourceOutcome {
             source: culprit_model::SourceId::parse(&source.source).expect("a valid source identifier"),
             state: source.state,

@@ -6,7 +6,6 @@ use crate::captures::{
 use culprit_core::{
     IndexNative, Observation, ObservationBody, ResourceSample, SnapshotNative, TableNative,
     facts::MssqlFact,
-    source_id,
     telemetry::{CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot},
 };
 use culprit_model::{
@@ -45,13 +44,13 @@ pub(super) fn attach(
     }
     if let Some(samples) = originals.compiler_gateways {
         let read = CompilerAdmissionSnapshot {
-            source: source_id::COMPILATION_GATEWAYS.into(),
+            source: culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.into(),
             context: None,
             observations: samples.into_iter().map(bind_compiler_gateway).collect(),
         };
         record(
             native,
-            source_id::COMPILATION_GATEWAYS,
+            culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id,
             MeasurementScope::Server,
             MssqlFact::CompilerAdmission(Box::new(read)),
         );
@@ -62,7 +61,7 @@ pub(super) fn attach(
     if let Some(read) = originals.compilation {
         record(
             native,
-            source_id::QUERY_COMPILATION,
+            culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
             MeasurementScope::Database,
             MssqlFact::QueryCompilation(Box::new(CompilationSnapshot::from_read(read, bind_compilation_point))),
         );
@@ -101,11 +100,21 @@ pub(super) fn attach(
     }
     if let Some(read) = originals.page_waits {
         let read = bind_page_wait_snapshot(read);
-        record(native, source_id::PAGE_WAIT_TARGETS, MeasurementScope::Database, MssqlFact::PageWaits(Box::new(read)));
+        record(
+            native,
+            culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id,
+            MeasurementScope::Database,
+            MssqlFact::PageWaits(Box::new(read)),
+        );
     }
     if let Some(read) = originals.task_space {
         let read = bind_task_space_snapshot(read);
-        record(native, source_id::TASK_SPACE, MeasurementScope::Server, MssqlFact::TaskSpaceRead(Box::new(read)));
+        record(
+            native,
+            culprit_mssql::read_sources::activity::TASK_SPACE.id,
+            MeasurementScope::Server,
+            MssqlFact::TaskSpaceRead(Box::new(read)),
+        );
     }
     if let Some(read) = originals.jobs {
         let snapshot = bind_agent_inventory(read);

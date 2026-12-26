@@ -2,7 +2,7 @@ use culprit_core::telemetry::TelemetryRecord;
 use culprit_model::{NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 
-const SOURCE: &str = culprit_core::source_id::SESSION_MEMORY;
+const SOURCE: &str = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
 const INSTANCE_UUID: &str = "b4571c74-3001-4000-8000-000000000001";
 
 fn observation() -> SessionMemoryObservation {
