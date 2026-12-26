@@ -199,7 +199,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
             &[
                 "FROM sys.query_store_query qsq",
                 "FROM sys.dm_db_missing_index_group_stats_query",
-                "WHERE mid.database_id=DB_ID()",
+                "FROM sys.dm_db_missing_index_details WHERE database_id=DB_ID()",
                 "ORDER BY qsq.last_execution_time DESC, qsq.query_id ASC",
             ][..],
             vec![],

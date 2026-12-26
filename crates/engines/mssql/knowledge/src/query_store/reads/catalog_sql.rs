@@ -150,9 +150,10 @@ pub mod definitions;
 /// Query Store's queries behind the database's missing-index requests: the optimizer's request groups name the
 /// query_hash of each query that asked (SQL Server 2019+, Azure SQL). DMVs and Query Store's catalog only.
 pub const MISSING_INDEX_ASKERS_SQL: &str = concat!(
-    "SELECT /* culprit */ TOP (@P1) qsq.query_id FROM sys.query_store_query qsq JOIN (SELECT DISTINCT q.query_hash",
-    crate::catalog::sql::database_missing_index_requests!(),
-    ") requests ON requests.query_hash = qsq.query_hash
+    crate::catalog::sql::database_missing_index_groups!(),
+    "SELECT /* culprit */ TOP (@P1) qsq.query_id FROM sys.query_store_query qsq JOIN (SELECT DISTINCT q.query_hash
+    FROM sys.dm_db_missing_index_group_stats_query q JOIN @groups mig ON mig.group_handle=q.group_handle
+    ) requests ON requests.query_hash = qsq.query_hash
     ORDER BY qsq.last_execution_time DESC, qsq.query_id ASC OPTION(MAXDOP 1)"
 );
 

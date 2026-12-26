@@ -13,10 +13,11 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
 
+/// The server's own view of the statistics sorts them, so this statement always asks for a little query memory. `sys.tables`
+/// would look up much more of each table than its name.
 pub(crate) fn missing_indexes_sql() -> String {
     format!(
-        r#"
-SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
+        r#"{suggestions}SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
  mid.index_handle,s.name AS schema_name, t.name AS table_name,
   mid.equality_columns, mid.inequality_columns, mid.included_columns,
@@ -25,19 +26,20 @@ SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),migs.last_user_seek,126) AS last_seek,
  CONVERT(varchar(40),migs.last_user_scan,126) AS last_scan,
   migs.group_handle
-FROM sys.dm_db_missing_index_details mid
-JOIN sys.dm_db_missing_index_groups mig ON mig.index_handle = mid.index_handle
-JOIN sys.dm_db_missing_index_group_stats migs ON migs.group_handle = mig.index_group_handle
-JOIN sys.tables t ON t.object_id = mid.object_id
+FROM sys.dm_db_missing_index_group_stats migs
+JOIN @groups mig ON mig.group_handle = migs.group_handle
+JOIN @suggested mid ON mid.index_handle = mig.index_handle
+JOIN sys.objects t ON t.object_id = mid.object_id AND t.type = 'U'
 JOIN sys.schemas s ON s.schema_id = t.schema_id
-WHERE mid.database_id = DB_ID() AND (migs.user_seeks > 0 OR migs.user_scans > 0)
-OPTION(MAXDOP 1)
+WHERE migs.user_seeks > 0 OR migs.user_scans > 0
+OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)
 "#,
+        suggestions = database_missing_index_groups!(),
         last_used = utc_local_iso("(SELECT MAX(v) FROM (VALUES (migs.last_user_seek), (migs.last_user_scan)) AS x(v))")
     )
 }
 
-use crate::catalog::sql::{MISSING_INDEX_QUERIES_SQL, bracket_list};
+use crate::catalog::sql::{MISSING_INDEX_QUERIES_SQL, bracket_list, database_missing_index_groups};
 
 pub(crate) fn templates() -> Vec<String> {
     vec![missing_indexes_sql(), MISSING_INDEX_QUERIES_SQL.to_owned()]

@@ -464,23 +464,29 @@ ORDER BY i.object_id,i.index_id OPTION(MAXDOP 1)
     )
 }
 
-/// Both the catalog links and Query Store enrichment must use the connected database's requests.
-macro_rules! database_missing_index_requests {
+/// The suggestions of the connected database, and the groups through which the server counts them. A statement that starts
+/// with this joins `@groups` and `@suggested` by their keys. The views have none, so with them the server hashes and waits for
+/// query memory, or it reads a whole view again for each row: 480 suggestions once took 7.8 seconds of processor time.
+macro_rules! database_missing_index_groups {
     () => {
-        r#"
-FROM sys.dm_db_missing_index_group_stats_query q
-JOIN sys.dm_db_missing_index_groups mig ON mig.index_group_handle=q.group_handle
-JOIN sys.dm_db_missing_index_details mid ON mid.index_handle=mig.index_handle
-WHERE mid.database_id=DB_ID()
+        r#"DECLARE /* culprit */ @every bigint=9223372036854775807;
+DECLARE @suggested TABLE(index_handle int NOT NULL PRIMARY KEY,object_id int NOT NULL,equality_columns nvarchar(4000) NULL,
+ inequality_columns nvarchar(4000) NULL,included_columns nvarchar(4000) NULL);
+DECLARE @groups TABLE(group_handle int NOT NULL,index_handle int NOT NULL,PRIMARY KEY(group_handle,index_handle));
+INSERT @suggested SELECT TOP (@every) index_handle,object_id,equality_columns,inequality_columns,included_columns
+ FROM sys.dm_db_missing_index_details WHERE database_id=DB_ID() OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+INSERT @groups SELECT TOP (@every) mig.index_group_handle,mig.index_handle FROM sys.dm_db_missing_index_groups mig
+ JOIN @suggested mid ON mid.index_handle=mig.index_handle OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1,OPTIMIZE FOR(@every=1));
 "#
     };
 }
-pub(crate) use database_missing_index_requests;
+pub(crate) use database_missing_index_groups;
 
 pub const MISSING_INDEX_QUERIES_SQL: &str = concat!(
-    "SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash",
-    database_missing_index_requests!(),
-    "OPTION(MAXDOP 1)"
+    database_missing_index_groups!(),
+    "SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
+FROM sys.dm_db_missing_index_group_stats_query q JOIN @groups mig ON mig.group_handle=q.group_handle
+OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)"
 );
 
 /// The DMV returns delimited identifiers. The shared lexer owns bracket escaping and quote boundaries.
