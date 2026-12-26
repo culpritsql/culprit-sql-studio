@@ -36,13 +36,13 @@ name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count here. engine-lines counts them.
-one-engine-code = 209
+one-engine-code = 201
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
 # - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
 #   NativeOperationalPublication, NativeQueryHistory, NativeIncidentReports: whether a stored row may be used and
-#   what it adds. The default refuses the row or adds nothing. Two defaults let a row through, and an engine with shared
-#   pools or incident rows of its own has to answer them: requires_operational_scope and validate_dataset.
+#   what it adds. The default refuses the row or adds nothing. One default lets a row through, and an engine with
+#   incident rows of its own has to answer it: validate_dataset.
 # - NativeSnapshotRedaction: the default withholds the value.
 # - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeDigest, NativeHistory,
 #   NativeCensus, NativeRequests, NativeReplication, NativeSections: a reading that only one engine offers today, such
@@ -51,7 +51,7 @@ one-engine-code = 209
 #   or call its code only through a question.
 # - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
 #   engine differs from the rule all others share, such as YugabyteDB's hash keys.
-one-engine-questions = 63
+one-engine-questions = 58
 # This one doesn't have to reach 0. About 145 are values that an engine states about itself, such as its quote
 # characters, and a shared rule reads them without knowing the engine. About ten switch on code that only one engine
 # needs. That code moves to its engine.
@@ -76,7 +76,7 @@ one-engine-settings = 150
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 13183
+"crates/culprit-core" = 12884
 "crates/culprit-native-collector" = 37
 "crates/culprit-workspace" = 1591
 
