@@ -227,9 +227,11 @@ async fn an_answer_that_comes_after_the_wait_is_over_still_reaches_its_incident(
         if found == Found::InTheArchiveAfterARestart {
             runtime = archive.restart(runtime).await;
         }
-        archive.answer(&mut runtime).await;
-        let answered = task_episode(&runtime.fixture).await;
-        assert_eq!(answered.id, asked.id, "{found:?}");
+        let answer = archive.answer(&mut runtime).await;
+        // Nothing more is asked about the wait, so its incident is only in the history now.
+        let history = runtime.revisions(&answer).await;
+        let answered = history.iter().find(|revision| revision.episode.id == asked.id);
+        let answered = answered.unwrap_or_else(|| panic!("{found:?}: the answer has changed nothing")).episode.clone();
         assert!(
             matches!(
                 answered.report,

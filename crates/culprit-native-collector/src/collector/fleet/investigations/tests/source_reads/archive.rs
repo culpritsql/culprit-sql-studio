@@ -9,7 +9,7 @@ use crate::collector::delivery::{
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::{contract::Contract, mutations::Fence, recovery::RecoveryRead as _};
-use culprit_model::plan::digest;
+use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_protocol::{DiagnosticLifecycle, OutboxLimits};
 use std::collections::BTreeMap;
 
@@ -66,15 +66,17 @@ impl Archive {
             .unwrap()
     }
 
-    /// Asks the next question and diagnoses its answer.
-    pub async fn answer(&self, runtime: &mut Runtime) {
+    /// Asks the next question and diagnoses its answer. Returns the sample with the answer.
+    pub async fn answer(&self, runtime: &mut Runtime) -> CaptureIdentity {
         let job = runtime.take_focus().await;
         let result = runtime.try_execute_from(&job, Some(&self.store)).await.unwrap();
-        assert!(matches!(result.outcome, Outcome::FocusedComplete { .. }), "{:?}", result.event);
+        let Outcome::FocusedComplete { result: answer } = &result.outcome else { panic!("{:?}", result.event) };
+        let answer = answer.capture.clone();
         runtime.finish(result.outcome).await;
         assert_eq!(self.analyze(runtime).await, 1);
         runtime.reconcile().await;
         assert_eq!(still_read(&runtime.fixture.outbox).await, 0);
+        answer
     }
 
     /// A new process that has nothing but this archive, on another computer.

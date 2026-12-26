@@ -140,7 +140,7 @@ async fn a_sample_stays_until_the_archive_has_what_its_answer_told() {
     };
     tokio::select! {
         () = archive_worker => {}
-        () = archive.answer(&mut runtime) => {}
+        _ = archive.answer(&mut runtime) => {}
     }
     assert!(tries > 10, "only {tries} tries during the question and its diagnosis");
     let (_, answered) = retired_episode(&runtime.fixture.outbox, &incident).await;
