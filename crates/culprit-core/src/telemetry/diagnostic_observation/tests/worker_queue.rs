@@ -56,7 +56,11 @@ fn read(minute: u32, queue: QueueSample, before: Option<&DiagnosticCheckpoint>) 
     let row = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: format!("queue-{minute}"), revision: None },
-        TelemetryRecord::Operational(crate::facts::mssql::bind_queue(queue)),
+        TelemetryRecord::Operational(crate::Observation::engine_sample(
+            queue.kind.source_id(),
+            queue.kind.observation_key(),
+            crate::facts::MssqlFact::Queue(queue).into(),
+        )),
         crate::test_support::engine(&roster, &MSSQL),
     )
     .unwrap();

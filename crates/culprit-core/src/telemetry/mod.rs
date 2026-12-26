@@ -272,7 +272,6 @@ pub(crate) use state::mssql_local_resource_accepts_partition;
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::StatementCounterSnapshot;
 pub type CollectionResource = culprit_protocol::CollectionResource<TelemetryCollection>;
-pub(crate) use culprit_protocol::ResourceDiscoveryRequest;
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
 pub use tuning::{TuningFact, TuningObservation};
 pub use wait_semantics::{WaitCounterBinding, checked_wait_counters};

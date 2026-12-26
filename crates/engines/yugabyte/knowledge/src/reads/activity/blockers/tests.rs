@@ -488,7 +488,8 @@ fn a_slow_write_that_waits_for_nobody_is_not_asked_about_again_for_five_minutes(
 
 #[test]
 fn a_missing_right_or_a_question_that_took_too_long_rests_and_every_poll_says_why() {
-    let right = UnreadAnswer::Refused(SourceRefusal::missing_right(&[DeclaredRight::everywhere("yb_db_admin")]));
+    let right =
+        UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(&[DeclaredRight::everywhere("yb_db_admin")])));
     let denied = culprit_model::Error::new(ErrorCode::PermissionDenied, "refused");
     let late = CollectionStop::TimedOut.error();
     let elsewhere = CollectionStop::SourceUnavailable.error();

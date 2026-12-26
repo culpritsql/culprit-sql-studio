@@ -126,7 +126,7 @@ impl Polled {
             }
             Err(error) if error.code == ErrorCode::PermissionDenied => {
                 let right = DeclaredRight::everywhere("yb_db_admin");
-                Some(UnreadAnswer::Refused(SourceRefusal::missing_right(&[right])))
+                Some(UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(&[right]))))
             }
             Err(error) => Some(UnreadAnswer::because_of(&error)),
         };

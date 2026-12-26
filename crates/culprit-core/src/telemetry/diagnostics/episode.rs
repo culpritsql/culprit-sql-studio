@@ -6,7 +6,7 @@ use super::{
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
-use culprit_check_kit::{incident_limit::Trouble, own_signals::OwnSignal};
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::DiagnosticLifecycle;

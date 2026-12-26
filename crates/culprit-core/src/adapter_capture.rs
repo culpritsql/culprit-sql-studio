@@ -27,7 +27,7 @@ pub fn read_description(
 
 /// One row that an engine keeps in its own form. It's refused if the fact isn't valid under this source and this key.
 pub fn engine_sample(
-    source: impl Into<SourceId>,
+    source: impl Into<culprit_protocol::ObservedSourceId>,
     key: String,
     fact: impl Into<crate::facts::EngineFact>,
 ) -> Result<crate::Observation> {

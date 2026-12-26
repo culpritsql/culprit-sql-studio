@@ -941,13 +941,16 @@ impl From<ErrorCode> for SourceFailure {
 pub enum UnreadAnswer {
     Stopped(CollectionStop),
     /// The server is healthy and doesn't answer this question, for example because the login lacks a right.
-    Refused(SourceRefusal),
+    Refused(Box<SourceRefusal>),
 }
 
 impl UnreadAnswer {
     pub fn because_of(error: &Error) -> Self {
         let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone());
-        refusal.map_or_else(|| Self::Stopped(CollectionStop::from_error(error)), Self::Refused)
+        refusal.map_or_else(
+            || Self::Stopped(CollectionStop::from_error(error)),
+            |refusal| Self::Refused(Box::new(refusal)),
+        )
     }
 
     /// `unknown` says what nobody knows without the answer.
