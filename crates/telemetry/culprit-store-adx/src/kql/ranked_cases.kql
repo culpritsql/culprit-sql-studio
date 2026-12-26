@@ -11,7 +11,7 @@ let Findings=CulpritFindingsV1
     | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
     | where $COUNTS_FINDING
     | project Kind="finding",CaseId,Score,Revision=todecimal(0),StartedAt=OriginalObservedFrom,EndedAt=OriginalObservedUntil,IsOpen=not(Inactive),ConfiguredRules=true,RangeId,BatchId,RowOrdinal
-    | where StartedAt < window_until and EndedAt >= window_from;
+    | where StartedAt < window_until and (EndedAt > window_from or StartedAt >= window_from);
 let Found=materialize(union Incidents,Findings);
 let Seen=Found
     | summarize SeenFrom=min(StartedAt),SeenUntil=max(EndedAt) by Kind,CaseId,RangeId

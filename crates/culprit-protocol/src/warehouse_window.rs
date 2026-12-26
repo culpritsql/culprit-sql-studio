@@ -255,6 +255,12 @@ pub struct WindowWaitInterval {
     pub waits: Vec<WindowWaitDelta>,
 }
 
+/// Whether something that went on from the first to the second time belongs to a window. An hour that ended when the window
+/// begins belongs to the one before, and a single moment to the window that begins with it.
+pub fn is_in_window<T: Ord>([from, until]: [&T; 2], [window_from, window_until]: [&T; 2]) -> bool {
+    from < window_until && (until > window_from || from >= window_from)
+}
+
 impl WindowNativeClock {
     /// Bounds supplied by the existing authenticated source, preserving their clock basis.
     pub fn from_bounds(from: &str, until: &str, interval: bool) -> Self {
@@ -276,7 +282,7 @@ impl WindowNativeClock {
         if from > until || start >= end {
             return Err(DeliveryProblem::Integrity.error());
         }
-        Ok(Some(if from == until { from >= start && from < end } else { from < end && until > start }))
+        Ok(Some(is_in_window([&from, &until], [&start, &end])))
     }
 }
 

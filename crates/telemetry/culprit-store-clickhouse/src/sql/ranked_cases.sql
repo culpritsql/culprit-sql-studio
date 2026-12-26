@@ -12,7 +12,7 @@ WITH Analyses AS (
     SELECT 'finding' AS Kind,CaseId,Score,toDecimal128(0,0) AS Revision,OriginalObservedFrom AS StartedAt,OriginalObservedUntil AS EndedAt,
         NOT Inactive AS GoesOn,toBool(1) AS ConfiguredRules,RangeId,BatchId,RowOrdinal
     FROM CulpritFindingsV1
-    WHERE $COUNTS_FINDING AND ContractId=$CONTRACT AND CollectedUntil<=$ASOF AND RangeId IN ($READS) AND StartedAt<$WINDOW_UNTIL AND EndedAt>=$WINDOW_FROM
+    WHERE $COUNTS_FINDING AND ContractId=$CONTRACT AND CollectedUntil<=$ASOF AND RangeId IN ($READS) AND StartedAt<$WINDOW_UNTIL AND (EndedAt>$WINDOW_FROM OR StartedAt>=$WINDOW_FROM)
 ), Placed AS (
     SELECT *,min(StartedAt) OVER (PARTITION BY Kind,CaseId) AS SeenFrom,max(EndedAt) OVER (PARTITION BY Kind,CaseId) AS SeenUntil,
         uniqExact(RangeId) OVER (PARTITION BY Kind,CaseId) AS Readings,

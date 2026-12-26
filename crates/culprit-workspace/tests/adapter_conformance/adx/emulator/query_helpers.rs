@@ -475,6 +475,7 @@ pub(super) async fn run(emulator: &Arc<Emulator>, catalog: &SchemaCatalog) {
         "two published native resource targets cannot be selected by one shared display label"
     );
     analyses::assert_shown_once(emulator, catalog, &output.description).await;
+    analyses::assert_found_in_their_hours(emulator, catalog, &output.description).await;
     census::assert_published_counts(emulator, &after).await;
     query_store::assert_shared_cases(emulator, catalog).await;
 }

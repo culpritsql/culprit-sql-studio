@@ -273,4 +273,5 @@ pub(super) async fn run(server: &Server, catalog: &SchemaCatalog) {
     assert_eq!(count(server,&format!("FriendlySmokeNewIncidents(resource='{reference_label}',from=fromUnixTimestamp64Nano({from}),until=fromUnixTimestamp64Nano({until}),asof=fromUnixTimestamp64Nano({after}))")).await,0,"conflicting first receipts cannot be collapsed into a known onset");
     assert_first_unavailable(server, &reference_label, after).await;
     super::analyses::assert_shown_once(server, catalog, &output.description).await;
+    super::analyses::assert_found_in_their_hours(server, catalog, &output.description).await;
 }

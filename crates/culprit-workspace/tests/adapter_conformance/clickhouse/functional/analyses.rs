@@ -2,7 +2,10 @@
 use super::{Recovery, Scenario, SchemaCatalog, Server};
 use crate::capture_fixtures::{
     analyses_of_a_revision::CASES,
-    derived_diagnoses::{analyses_of_a_revision, hidden_rules, recorded_on, rules_version},
+    derived_diagnoses::{
+        WINDOWS_WITH_HOURS, analyses_of_a_revision, hidden_rules, hours_read_late, recorded_on, rules_version,
+    },
+    window::window,
 };
 use culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription;
 use serde_json::json;
@@ -55,4 +58,37 @@ pub(super) async fn assert_shown_once(server: &Server, catalog: &SchemaCatalog, 
         let expected = vec![vec![json!("complete"), json!(configured), json!(case.shown.len())]];
         assert_eq!(server.values(query, BTreeMap::new(), &columns).await, expected, "{}", case.name);
     }
+}
+
+/// The same finding in two hours of one day, both read late. A window has the hours that belong to it, wherever the read was.
+pub(super) async fn assert_found_in_their_hours(
+    server: &Server,
+    catalog: &SchemaCatalog,
+    current: &DerivedDiagnosisDescription,
+) {
+    let (label, analyses) = hours_read_late(current);
+    for ((source, output), sequence) in analyses.into_iter().zip(6_300..) {
+        let rows = output.into_records().collect();
+        let capture = Recovery::capture(server.client.destination(), catalog.digest(), source, rows, sequence);
+        Scenario::new(server, capture).await.complete().await;
+    }
+    let time = |at: &str| format!("toDateTime64('{}',9,'UTC')", at.trim_end_matches('Z').replace('T', " "));
+    let as_of = time("2020-01-09T00:00:00Z");
+    for ([from, until], hours) in WINDOWS_WITH_HOURS {
+        let asked = window(from, until);
+        let (from_time, until_time) = (time(&asked.from), time(&asked.until));
+        let query = format!(
+            "SELECT count() AS Hours,(SELECT toUInt64(sum(Readings)) FROM FriendlySmokeAnswersAt(resource='{label}',window_from={from_time},window_until={until_time},asof={as_of}) WHERE Kind='finding') AS Readings FROM FriendlySmokeFindingHistory(resource='{label}',from={from_time},until={until_time},asof={as_of})"
+        );
+        let found = server.values(query, BTreeMap::new(), &[("Hours", "UInt64"), ("Readings", "UInt64")]).await;
+        assert_eq!(found, [[json!(hours), json!(hours)]], "from {from} to {until}");
+    }
+    let whole = window(0, 48);
+    let query = format!(
+        "SELECT toUInt64(FoundOnDays) AS Days FROM FriendlySmokeWarnings(resource='{label}',from={},until={},asof={as_of})",
+        time(&whole.from),
+        time(&whole.until)
+    );
+    let days = server.values(query, BTreeMap::new(), &[("Days", "UInt64")]).await;
+    assert_eq!(days, [[json!(1)]], "the last hour of a day ends at midnight and still belongs to that day");
 }

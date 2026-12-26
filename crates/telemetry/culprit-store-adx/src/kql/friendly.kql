@@ -167,7 +167,7 @@ $NHistoryWindow(window_from,window_until,asof) | join kind=leftsemi Matches on R
 
 .create-or-alter function $NFindingWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 $NFindingRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
-| where OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from
+| where OriginalObservedFrom < window_until and (OriginalObservedUntil > window_from or OriginalObservedFrom >= window_from)
 | project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,CaseId,SubjectId,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,Outlook,DeveloperAction,Verification,Caveats,Inactive,Guidance,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
 }
@@ -196,7 +196,7 @@ let Judged=$NHeaders(asof) | join kind=leftsemi Matches on ResourceId
     | where CheckId in (Checks) and toint(State.unlisted) == 0
     | where iff(isempty(tostring(State.reason)),Status in ($CONCLUSIVE),Status in ($CONCLUSIVE_IF_LIMITED))
     | summarize LastJudgedAt=max(JudgedAt) by CheckId;
-let Days=Found | summarize FoundSince=min(OriginalObservedUntil),FoundOnDays=count_distinct(startofday(OriginalObservedUntil)) by CaseId;
+let Days=Found | summarize FoundSince=min(OriginalObservedUntil),FoundOnDays=count_distinct(startofday(OriginalObservedFrom)) by CaseId;
 Found
 | order by CaseId asc,OriginalObservedUntil desc,InterpretationRecordedAt desc,FindingId asc
 | where row_number(1,CaseId != prev(CaseId)) == 1
@@ -214,7 +214,7 @@ Selected
 
 .create-or-alter function $NChangeWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 $NChangeRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
-| where OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from
+| where OriginalObservedFrom < window_until and (OriginalObservedUntil > window_from or OriginalObservedFrom >= window_from)
 | project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Detail,DetailKnown=HasDetail,ChangeId,ChangeKind,OriginalSource,Action,ActionKnown=HasAction,ChangedAt,ChangedAfter,ChangedAfterKnown=HasChangedAfter,ChangedUntil,ChangedUntilKnown=HasChangedUntil,TableName,TableNameKnown=HasTableName,ObjectName,ObjectNameKnown=HasObjectName,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,ChangeEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
 }

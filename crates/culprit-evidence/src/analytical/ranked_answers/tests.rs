@@ -209,3 +209,16 @@ fn a_page_of_a_window_has_the_cases_that_nobody_answers_newer_and_the_times_of_a
     let both = of_the_window(read(), 9, &[counted(Kind::Incident), counted(Kind::Finding)]);
     assert_eq!(both.worst.iter().map(|case| case.score).collect::<Vec<_>>(), [40.0, 10.0], "the worst first");
 }
+
+#[test]
+fn an_hour_that_ended_when_the_window_begins_belongs_to_the_one_before() {
+    let found = [
+        reading(Kind::Finding, "before", 90.0, [0, 10]),
+        reading(Kind::Finding, "reaches in", 80.0, [0, 11]),
+        reading(Kind::Finding, "a moment", 70.0, [10, 10]),
+        reading(Kind::Finding, "the last one", 60.0, [20, 30]),
+        reading(Kind::Finding, "after", 50.0, [30, 40]),
+        reading(Kind::Finding, "a moment too late", 40.0, [30, 30]),
+    ];
+    assert_eq!(ids(&listed(found)), ["reaches in", "a moment", "the last one"]);
+}

@@ -5,7 +5,7 @@ $RANKED_CASES, Histories AS (
         JSONExtractUInt(SourceDescription,'observation','data','counts','incidents')+JSONExtractUInt(SourceDescription,'observation','data','counts','findings')+JSONExtractUInt(SourceDescription,'observation','data','counts','changes') AS Announced,
         0 AS Stored,1 AS IsLooked,0 AS CaseRank,'' AS HeldCase
     FROM $PUBLISHED AND CollectedUntil>=$WINDOW_FROM AND JSONExtractString(SourceDescription,'observation','kind')={analysis:String}
-        AND (isNull(ObservedFrom) OR isNull(ObservedUntil) OR (ObservedFrom<$WINDOW_UNTIL AND ObservedUntil>=$WINDOW_FROM)
+        AND (isNull(ObservedFrom) OR isNull(ObservedUntil) OR (ObservedFrom<$WINDOW_UNTIL AND (ObservedUntil>$WINDOW_FROM OR ObservedFrom>=$WINDOW_FROM))
             OR hasAny(arrayMap(input->JSONExtractString(input,'capture','capture','observation_id'),JSONExtractArrayRaw(SourceDescription,'observation','data','inputs')),(SELECT groupArray(HistoryId) FROM Histories)))
     UNION ALL
     SELECT RangeId,NULL AS Seen,0 AS Announced,1 AS Stored,0 AS IsLooked,0 AS CaseRank,'' AS HeldCase FROM (

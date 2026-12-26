@@ -4,6 +4,7 @@ use culprit_model::{Result, UtcInstant, error_detail::DeliveryProblem};
 use culprit_protocol::{
     EpisodeRevision, PublishedResourceWindow,
     derived_diagnosis::{DerivedAnswerKind, RankedAnswer, RankedAnswers},
+    is_in_window,
 };
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -44,7 +45,11 @@ pub fn worst_first(
     let mut cases: BTreeMap<(bool, String), Case> = BTreeMap::new();
     for next in readings {
         let seen = &next.answer;
-        if seen.seen_from >= until || !is_incident(seen) && seen.seen_until < from {
+        let is_in_window = match is_incident(seen) {
+            true => seen.seen_from < until,
+            false => is_in_window([&seen.seen_from, &seen.seen_until], [&from, &until]),
+        };
+        if !is_in_window {
             continue;
         }
         match cases.entry((!is_incident(seen), seen.case_id.clone())) {

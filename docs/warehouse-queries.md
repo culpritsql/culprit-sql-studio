@@ -276,6 +276,9 @@ and `FoundOnDays` say how long it has been so, and `StillFound` is false when a 
 everything it needs and no longer found it. A warning never starts an incident and sends no notification. An alert can
 use `WarningsDuring`.
 
+An answer about an hour belongs to the windows that have a part of that hour, however late the collector read it. An
+hour that ended when the window begins belongs to the one before.
+
 Window filters use explicit original UTC capture/interval/controller-recorded bounds, not native offset-free
 first/last labels or synthesis arrival. Time selects candidates; it never establishes a cause. Findings and changes
 retain independent original populations, scopes, windows and interpretations; they are not pooled into database

@@ -10,6 +10,7 @@ use culprit_model::{UtcInstant, derived_diagnosis::DerivedAttributionStatus, fin
 use culprit_protocol::{
     TelemetryStream, batch_id,
     derived_diagnosis::{DerivedAnswerKind, RankedAnswer},
+    is_in_window,
 };
 use serde_json::{Map, Value, json};
 use std::{cmp::Reverse, collections::BTreeMap};
@@ -77,7 +78,8 @@ pub fn window_analyses(
         let inputs = description["inputs"].as_array().unwrap();
         let read = |id: &&str| inputs.iter().any(|input| input["capture"]["capture"]["observation_id"] == **id);
         let has_looked = time(values, "CollectedUntil").is_some_and(|collected| collected >= from)
-            && (touches(values, "Observed", |start, end| start < until && end >= from).unwrap_or(true)
+            && (touches(values, "Observed", |start, end| is_in_window([&start, &end], [&from, &until]))
+                .unwrap_or(true)
                 || histories.iter().any(read));
         let announced =
             ["incidents", "findings", "changes"].map(|count| description["counts"][count].as_u64().unwrap());

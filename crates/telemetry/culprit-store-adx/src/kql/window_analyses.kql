@@ -11,7 +11,7 @@ let Histories=materialize(Published
     | distinct ObservationId);
 let Looked=materialize(Published
     | where CollectedUntil >= pFrom and SourceDescription has pAnalysis
-    | where isnull(ObservedFrom) or isnull(ObservedUntil) or (ObservedFrom < pUntil and ObservedUntil >= pFrom) or SourceDescription has_any (Histories)
+    | where isnull(ObservedFrom) or isnull(ObservedUntil) or (ObservedFrom < pUntil and (ObservedUntil > pFrom or ObservedFrom >= pFrom)) or SourceDescription has_any (Histories)
     | extend Observation=parse_json(SourceDescription).observation
     | where tostring(Observation.kind) == pAnalysis
     | extend Counts=Observation.data.counts

@@ -181,6 +181,44 @@ pub fn recorded_on(day: i64) -> chrono::DateTime<chrono::Utc> {
     culprit_model::parse_utc_instant("2020-01-01T12:01:00Z").unwrap() + chrono::Duration::days(day)
 }
 
+/// The hours of one day in which the same finding was made. The collector read both only at noon of the next day.
+pub const HOURS_READ_LATE: [u32; 2] = [6, 23];
+
+/// Windows in hours since the start of that day, and how many of these hours belong to each.
+pub const WINDOWS_WITH_HOURS: [([u32; 2], u64); 8] =
+    [([5, 6], 0), ([6, 7], 1), ([7, 8], 0), ([23, 24], 1), ([24, 25], 0), ([36, 37], 0), ([0, 24], 2), ([0, 48], 2)];
+
+/// The analyses of [`HOURS_READ_LATE`], in a database of their own that is found by the returned label.
+pub fn hours_read_late(
+    current: &DerivedDiagnosisDescription,
+) -> (&'static str, [(CollectionDescription, DerivedDiagnosis); 2]) {
+    const LABEL: &str = "Hours read late";
+    let analyses = HOURS_READ_LATE.map(|hour| {
+        let mssql = culprit_portable_roster::engine_ids::MSSQL;
+        let database =
+            DatabaseIdentity::server(mssql, "hours read late", "private-diagnostic-host.internal", 54339, None);
+        let (source, records) = diagnostic_evidence(database.into());
+        let (mut source, mut output) = from_history(source, records, false);
+        let description = &mut output.description;
+        description.display.connection_alias = LABEL.into();
+        description.analyzer = current.analyzer.clone();
+        description.rules_version.clone_from(&current.rules_version);
+        let time = crate::capture_fixtures::window::window(hour, hour + 1);
+        (description.observed_from, description.observed_until) = (time.from, time.until);
+        let noon = crate::capture_fixtures::window::window(36, 37);
+        (description.judged_read_from, description.judged_read_until) = (noon.from.clone(), noon.from);
+        description.recorded_at = noon.until;
+        // Two analyses of the same captures would be one.
+        let mut own = description.inputs[0].clone();
+        own.capture.capture.observation_id = format!("hour-{hour}");
+        own.role = DerivedInputRole::Observation;
+        description.inputs.push(own);
+        seal(&mut source, &mut output);
+        (source, output)
+    });
+    (LABEL, analyses)
+}
+
 fn seal(source: &mut CollectionDescription, output: &mut DerivedDiagnosis) {
     output.description.analysis_id = output.description.expected_analysis_id().unwrap();
     for incident in &mut output.incidents {
