@@ -15,6 +15,10 @@ use culprit_read::FrozenStream;
 fn source_reader() -> Reader<Read> {
     let mut replies = rows::frame();
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
+    reader_of(replies)
+}
+
+fn reader_of(replies: Vec<Result<Vec<crate::rows::Rec>>>) -> Reader<Read> {
     Reader { io: Read::with(replies), context: None, expected: instances::resource(), limit: MYSQL_GROUP_MAX_MEMBERS }
 }
 #[tokio::test]
@@ -160,5 +164,23 @@ async fn a_route_label_or_foreign_requested_instance_never_admits_native_group_t
     reader.expected.native.id = "cccccccc-0000-4000-8000-000000000003".into();
     assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 4);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_server_without_a_group_gets_three_short_statements_and_nothing_to_verify() {
+    let mut replies = rows::context_rows("2026-11-13T10:00:00.123456Z");
+    replies[1] = Ok(vec![rows::no_group("2026-11-13T10:00:00.123456Z")]);
+    replies.truncate(3);
+    let mut reader = reader_of(replies);
+    let FrozenCapture::GroupReplication { owner, points, coverage, .. } = reader.observe().await.unwrap() else {
+        panic!("group replication capture")
+    };
+    assert_eq!(owner.member, instances::resource());
+    assert_eq!(owner.observed_from, owner.observed_until);
+    assert!(points.is_empty());
+    assert_eq!(coverage.iter().map(|source| source.state).collect::<Vec<_>>(), [SourceState::NotApplicable; 2]);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 3);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

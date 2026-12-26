@@ -112,7 +112,7 @@ impl AvailabilityRule {
             StatementHistogram => {
                 mysql && features.performance_schema && version_at_least(features.version, [8, 0, 19])
             }
-            GroupReplication => mysql && features.performance_schema && version_at_least(features.version, [5, 7, 17]),
+            GroupReplication => mysql && version_at_least(features.version, [5, 7, 17]),
             Galera => !mysql && has_mariadb_uid(features.version),
             Jobs if mysql => version_at_least(features.version, [5, 7, 0]),
             Jobs => has_mariadb_uid(features.version),

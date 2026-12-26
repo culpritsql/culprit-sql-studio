@@ -452,7 +452,7 @@ pub use crate::replication::ReplicationRow;
 const MEMBERS: &str = "replication_group_members";
 const STATISTICS: &str = "replication_group_member_stats";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GroupLayout {
     columns: BTreeMap<String, BTreeSet<String>>,
 }

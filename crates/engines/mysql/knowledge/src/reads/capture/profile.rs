@@ -39,6 +39,8 @@ pub mod measured {
     pub(super) const MARIADB_11_8: Release = Release { flavor: Flavor::Mariadb, major: 11, minor: 8, from: 0 };
 
     pub const EVERY: Releases = &[MYSQL_8_0, MYSQL_8_4, MARIADB_10_6, MARIADB_10_11, MARIADB_11_8];
+    /// MariaDB has no Group Replication.
+    pub const MYSQL: Releases = &[MYSQL_8_0, MYSQL_8_4];
     /// The server lists its error log only since 8.0.22.
     pub const MYSQL_ERROR_LOG: Releases = &[Release { from: 22, ..MYSQL_8_0 }, MYSQL_8_4];
     /// No built-in safety policy covers the read. It needs an approval of its own on every release.

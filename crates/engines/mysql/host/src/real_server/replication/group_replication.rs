@@ -80,12 +80,8 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
     assert_eq!(statistics, expected_members);
     assert_eq!(snapshot.records, capture.records.len() as u32);
     assert!(capture.manifest.source_queries <= 23);
-    assert_eq!(
-        crate::recipe_catalog().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap().admission,
-        RecipeAdmission::Unqualified
-    );
     eprintln!(
-        "owned Group Replication acceptance: members={} statistics={} source_queries={}; native source cost remains unqualified",
+        "owned Group Replication acceptance: members={} statistics={} source_queries={}",
         members.len(),
         statistics.len(),
         capture.manifest.source_queries
@@ -93,15 +89,12 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
 }
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned plain MySQL fixture without an installed/configured Group Replication group"]
-async fn owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead_of_healthy_empty() {
+async fn a_server_without_a_group_says_that_the_read_does_not_apply_and_no_empty_list() {
     let server = OwnedServer::open();
     let context = support::group_replication_witness(&server.specification, &server.owner)
         .await
         .expect("original owned member and group context");
-    assert!(
-        !context.metadata.available(MYSQL_GROUP_MEMBERS_SOURCE),
-        "requires a genuine absent or unconfigured native feature"
-    );
+    assert!(!context.metadata.names_a_group(), "this server has a group");
     let mut captures = OwnedCaptures::new().unwrap();
     let capture =
         capture(&server, &mut captures, MysqlDataset::GroupReplication, &context, "owned-group-replication").await;
@@ -110,11 +103,8 @@ async fn owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead
     assert!(matches!(recorded(source), Some((ReplicationCaptureScope::Group(..), _))));
     assert!(capture.records.is_empty());
     let snapshot = source.observation.snapshot().unwrap();
-    assert!(
-        snapshot
-            .sources
-            .iter()
-            .all(|source| source.state == culprit_model::coverage::SourceState::Unavailable && !source.complete_scope)
-    );
-    assert!(capture.manifest.source_queries <= 23);
+    let states: Vec<_> = snapshot.sources.iter().map(|source| source.state).collect();
+    assert_eq!(states, [culprit_model::coverage::SourceState::NotApplicable; 2]);
+    // Nine more belong to the session itself, as in every read.
+    assert_eq!(capture.manifest.source_queries, 3 + 9);
 }

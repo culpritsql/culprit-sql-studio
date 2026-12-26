@@ -12,7 +12,7 @@ POSITIVE_SELECTION = (
 )
 NEGATIVE_SELECTION = (
     "real_server::replication::group_replication::"
-    "owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead_of_healthy_empty"
+    "a_server_without_a_group_says_that_the_read_does_not_apply_and_no_empty_list"
 )
 
 

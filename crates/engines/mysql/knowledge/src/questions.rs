@@ -39,7 +39,6 @@ pub const QUESTIONS: Questions = Questions {
             &[
                 "mysql.runtime-distributions",
                 "mysql.session-memory",
-                "mysql.group-replication",
                 "mariadb.galera",
                 "mariadb.thread-pool",
                 "mysql.jobs",

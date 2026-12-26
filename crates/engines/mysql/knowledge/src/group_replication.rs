@@ -23,8 +23,9 @@ pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uuid AS server_uuid,
         (SELECT VARIABLE_VALUE FROM performance_schema.global_variables WHERE VARIABLE_NAME='group_replication_group_name') AS group_id,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
-pub fn supported(flavor: Flavor, version: &str, performance_schema: bool) -> bool {
-    AvailabilityRule::GroupReplication.available(ServerFeatures { flavor, version, performance_schema })
+/// Whether the product has it at all. Most of these servers are in no group.
+pub fn supported(flavor: Flavor, version: &str) -> bool {
+    AvailabilityRule::GroupReplication.available(ServerFeatures { flavor, version, performance_schema: false })
         == Availability::Available
 }
 
@@ -36,19 +37,16 @@ fn uuid(value: &str) -> Result<String> {
     Ok(crate::instance::resource(Flavor::Mysql, value)?.native.id)
 }
 
-pub fn decode_metadata(
-    row: &impl NativeEvidenceRow,
-    members_layout: bool,
-    statistics_layout: bool,
-) -> Result<MysqlGroupReplicationMetadata> {
+/// What the server's configuration says. Which columns its tables have is a question of its own.
+pub fn decode_metadata(row: &impl NativeEvidenceRow) -> Result<MysqlGroupReplicationMetadata> {
     let group_id =
         row.native_text("group_id")?.filter(|value| !value.is_empty()).map(|value| uuid(&value)).transpose()?;
     let metadata = MysqlGroupReplicationMetadata {
         observed_at: row_text(row, "observed_at")?,
         group_id,
         plugin_status: row.native_text("plugin_status")?,
-        members_layout,
-        statistics_layout,
+        members_layout: false,
+        statistics_layout: false,
     };
     if !metadata.is_valid() {
         return Err(invalid());
@@ -64,7 +62,9 @@ pub fn decode_point(
 ) -> Result<MysqlGroupReplicationPoint> {
     let group_id = uuid(&row_text(row, "group_id")?)?;
     let observer = uuid(&row_text(row, "observer_id")?)?;
-    let member_id = uuid(&row_text(row, "member_id")?)?;
+    // A server that hasn't joined since its start lists only itself, and without an ID.
+    let member_id = row.native_text("member_id")?.filter(|id| !id.is_empty());
+    let member_id = member_id.map_or_else(|| Ok(observer.clone()), |id| uuid(&id))?;
     let channel = row_text(row, "channel")?;
     let observed_at = row_text(row, "observed_at")?;
     let count =
@@ -128,9 +128,15 @@ impl MysqlGroupReplicationMetadata {
             && members_layout == &other.members_layout
             && statistics_layout == &other.statistics_layout
     }
-    pub fn available(&self, source: &str) -> bool {
+    /// Whether its configuration puts the server into a group. It may still have left it, or not have joined yet.
+    pub fn names_a_group(&self) -> bool {
+        self.has_the_plugin() && self.group_id.is_some()
+    }
+    pub fn has_the_plugin(&self) -> bool {
         self.plugin_status.as_deref() == Some("ACTIVE")
-            && self.group_id.is_some()
+    }
+    pub fn available(&self, source: &str) -> bool {
+        self.names_a_group()
             && match source {
                 MYSQL_GROUP_MEMBERS_SOURCE => self.members_layout,
                 MYSQL_GROUP_STATISTICS_SOURCE => self.statistics_layout,

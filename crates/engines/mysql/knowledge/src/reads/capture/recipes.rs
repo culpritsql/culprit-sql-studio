@@ -81,7 +81,7 @@ reads! {
     "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], measured::NONE, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;
     "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], measured::NONE, RuntimeDistributions::budget, rights::INSTRUMENTS, statements::runtime_distributions;
     "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], measured::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
-    "mysql.group-replication", 2, Investigation, [Instance(InstanceRead::GroupReplication)], measured::NONE, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
+    "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], measured::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
     "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], measured::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
     "mariadb.galera", 1, Investigation, [Instance(InstanceRead::Galera)], measured::NONE, Galera::budget, rights::OPEN, statements::galera;
     "mariadb.thread-pool", 1, Investigation, [Instance(InstanceRead::ThreadPool)], measured::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
@@ -137,7 +137,7 @@ fn answers(read: InstanceRead, platform: &native::instance::Platform) -> bool {
             native::error_log::availability(*flavor, version, *performance_schema)
                 == native::error_log::Availability::Available
         }
-        InstanceRead::GroupReplication => native::group_replication::supported(*flavor, version, *performance_schema),
+        InstanceRead::GroupReplication => native::group_replication::supported(*flavor, version),
         InstanceRead::ThreadPool => thread_pool::supported(platform),
         InstanceRead::Galera => native::galera::supported(*flavor, version),
         InstanceRead::SessionMemory => {

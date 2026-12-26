@@ -169,6 +169,7 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
         "mysql.statement-counters",
         "mysql.operational",
         "mysql.native-failures",
+        "mysql.group-replication",
         "mysql.tables",
         "mysql.indexes",
     ] {
@@ -178,7 +179,6 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
         "mysql.blocking",
         "mysql.metadata-lock-context",
         "mysql.session-memory",
-        "mysql.group-replication",
         "mariadb.galera",
         "mysql.runtime-distributions",
         "mysql.statement-definitions",
@@ -243,6 +243,7 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert_eq!((log.budget.max_queries, log.budget.max_snapshot_rows), (24, 16));
     assert_eq!((log.budget.statement_timeout_ms, log.budget.total_timeout_ms), (1000, 5000));
     let group = declarations().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
+    assert!(matches!(group.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((group.budget.max_queries, group.budget.max_snapshot_rows), (23, 256));
     assert_eq!((group.budget.statement_timeout_ms, group.budget.total_timeout_ms), (1000, 5000));
     let current = declarations().into_iter().find(|recipe| recipe.id == "mysql.current-request-work").unwrap();

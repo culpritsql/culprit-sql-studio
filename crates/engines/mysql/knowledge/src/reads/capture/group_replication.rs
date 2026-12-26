@@ -43,10 +43,16 @@ impl InstanceQuery for GroupReplication {
             return Err(CollectionStop::SourceChanged.error());
         }
         let observed = group::read(reader, &context, limit).await?;
-        let (after, until) = group::context(reader).await?;
-        if !context.same_source(&after) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        // One statement said both which server this is and that it has no group. Nothing could have changed in between.
+        let until = if context.metadata.names_a_group() {
+            let (after, until) = group::context(reader).await?;
+            if !context.same_source(&after) {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            until
+        } else {
+            from.clone()
+        };
         let owner = InstanceCapture {
             member: context.instance.resource.clone(),
             process_epoch: native::local_context::process_epoch(context.instance.started_second),
@@ -62,9 +68,10 @@ impl InstanceQuery for GroupReplication {
     }
     async fn verify(reader: &mut impl QueryRead, before: &Self::Context) -> Result<bool> {
         let (before, until) = before;
-
+        if !before.metadata.names_a_group() {
+            return Ok(true);
+        }
         let (after, at) = group::context(reader).await?;
-
         Ok(before.same_source(&after) && ObservationBounds::new(until, &at).is_some())
     }
 }

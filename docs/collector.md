@@ -1358,6 +1358,7 @@ back between two reads, so its work in between is at least the difference.
 | `mysql.metadata-lock-context` | yes | yes | yes | yes | yes |
 | `mysql.deadlock-history` | yes | yes | yes | yes | yes |
 | `mysql.settings` | yes | yes | yes | yes | yes |
+| `mysql.group-replication` | yes | yes | no | no | no |
 | `mysql.group-member-log` | from 8.0.22 | yes | no | no | no |
 | `mysql.current-request-work` | yes | yes | yes | yes | yes |
 | `mysql.tables` | yes | yes | yes | yes | yes |
