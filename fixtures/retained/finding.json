@@ -175,8 +175,30 @@
         "row_ordinal": 0
       }
     ],
-    "query": null,
-    "cause": null,
+    "case": {
+      "headline": null,
+      "status": "unestablished",
+      "confidence": {
+        "level": "high",
+        "reasons": []
+      },
+      "impact": {
+        "score": 0.0,
+        "waiting": null,
+        "shares": []
+      },
+      "claims": [],
+      "participants": {
+        "entries": [],
+        "edges": [],
+        "shared_waits": [],
+        "parts": [],
+        "omitted_entries": 0,
+        "omitted_edges": 0,
+        "omitted_shared_waits": 0,
+        "omits_looks": false
+      }
+    },
     "guidance": "historical-requires-fresh-verification"
   }
 ]
