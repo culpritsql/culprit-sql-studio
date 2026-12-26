@@ -1,25 +1,15 @@
+use super::recorded::{RECORDED, RECORDED_FOR_A_GUEST, recorded, row};
 use super::*;
 use crate::request_work::mssql_request_statement_identity;
-use crate::row::Val;
 use crate::session::scripted::{FakeRead, refusal};
 use culprit_model::{ErrorCode, NativeActivityIdentity};
 use culprit_protocol::CollectionStop;
 use serde_json::{Value, json};
 
-/// What the read saw on SQL Server 2025, with optimized locking and without. A script played each case, so the
-/// statement that took the lock is known. `cursors` was asked for apart, as the read does without the list of locks.
-/// SQL Server 2022 said the same in all of them but two. 8v began in the same tick as its request there, which leaves
-/// it open, and 4c is recorded there.
-const RECORDED: &str = include_str!("recorded.jsonl");
 const LOGIN: &str = "2026-12-25T14:05:09.9100000";
 
 const FROM_LOCKS: LockTaker = LockTaker::CurrentStatement(ShownBy::Locks);
 const FROM_TRANSACTION: LockTaker = LockTaker::CurrentStatement(ShownBy::Transaction);
-
-/// The same for a login on Azure SQL Database that doesn't own the database and doesn't see its definitions. A 2022 server
-/// played it with that edition in the statement, and the cases that begin with a letter were tried only there. The ones
-/// with `forced` ran in a database that replaces every constant by a parameter.
-const RECORDED_FOR_A_GUEST: &str = include_str!("recorded_for_a_guest.jsonl");
 
 /// Here the current statement took the lock.
 const TOOK_IT: &[&str] = &[
@@ -59,10 +49,6 @@ fn must_not_confirm_without_the_list(case: &str) -> Option<UnknownTaker> {
     })
 }
 
-pub(crate) fn recorded(case: &str) -> Value {
-    let mut lines = RECORDED.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
-    lines.find(|line| line["case"] == case).unwrap_or_else(|| panic!("{case} is recorded"))
-}
 fn head(line: &Value) -> std::result::Result<LockHead, UnknownTaker> {
     head_of(57, line)
 }
@@ -85,50 +71,6 @@ fn key(session: i16, request: bool) -> ActivityKey {
         request: request.then(|| identity("0".into())),
         transaction: None,
     }
-}
-/// The recorded servers show how a request was started, and they have Service Broker.
-pub(crate) fn row(ordinal: i64, line: &Value) -> NativeRow {
-    let mut columns = vec![
-        ("ordinal", Val::Int(ordinal)),
-        ("read_at", Val::Text("2026-11-13T11:00:01.1234567Z".into())),
-        ("locks", Val::Text(line["locks"].to_string())),
-        ("started", Val::Text(line["started"].as_str().unwrap_or("shown").into())),
-        ("has_service_broker", Val::Bool(line["has_service_broker"].as_bool().unwrap_or(true))),
-    ];
-    for column in [
-        "list",
-        "locks_held",
-        "all_visible",
-        "clr_enabled",
-        "still_runs",
-        "still_idle",
-        "named_as_blocker",
-        "command",
-        "nest_level",
-        "requests",
-        "transaction_name",
-        "transaction_type",
-        "opened_by_user",
-        "enlisted",
-        "bound",
-        "module_type",
-        "native",
-        "event_type",
-        "sent_as_such",
-        "named_parameters",
-        "connections",
-        "began_in_last_request",
-        "cursors",
-    ] {
-        let value = match &line["look"][column] {
-            Value::Bool(value) => Val::Bool(*value),
-            Value::Number(value) => Val::Int(value.as_i64().unwrap()),
-            Value::String(value) => Val::Text(value.clone()),
-            _ => Val::Null,
-        };
-        columns.push((column, value));
-    }
-    NativeRow::new(columns)
 }
 async fn answer(line: &Value) -> LockTaker {
     let head = match head(line) {

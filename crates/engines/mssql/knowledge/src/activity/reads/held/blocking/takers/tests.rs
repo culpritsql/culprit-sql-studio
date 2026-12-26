@@ -2,7 +2,7 @@ use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
 use super::super::{BlockingRead, RecordedWork};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
-use crate::request_work::lock_proof::tests::{recorded, row};
+use crate::request_work::lock_proof::recorded::{recorded, row};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, SourceShutdown};

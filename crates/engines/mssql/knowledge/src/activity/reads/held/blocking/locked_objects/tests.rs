@@ -6,7 +6,7 @@ use crate::activity::blocking::BlockingLookup;
 use crate::activity::reads::held::telemetry::participants::{
     MAX_BLOCKING_READER_QUERIES, MAX_ENDED_WAIT_QUERIES, MAX_ROW_LOCK_QUERIES,
 };
-use crate::request_work::lock_proof::tests::{recorded, row};
+use crate::request_work::lock_proof::recorded::{recorded, row};
 use crate::row::{Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::{Pinned, refusal};

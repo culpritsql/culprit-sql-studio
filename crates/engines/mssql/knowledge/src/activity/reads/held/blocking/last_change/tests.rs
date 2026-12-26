@@ -3,7 +3,7 @@ use super::super::recall::tests::text;
 use super::super::{RecordedWork, WantedName};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
-use crate::request_work::lock_proof::tests::{recorded, row};
+use crate::request_work::lock_proof::recorded::{recorded, row};
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::derived_diagnosis::DerivedLockBasis;
 use culprit_protocol::{CollectionBudget, SourceShutdown};

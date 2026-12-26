@@ -2,7 +2,7 @@
 use super::fixture::{asked, lookup_of, reader};
 use super::metadata_locks::fixture as schema_locks;
 use super::*;
-use crate::request_work::lock_proof::tests::{recorded, row};
+use crate::request_work::lock_proof::recorded::{recorded, row};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::{Pinned, refusal};
 use crate::session::{ReadError, ReadResult};

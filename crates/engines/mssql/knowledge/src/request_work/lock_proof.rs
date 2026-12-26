@@ -23,9 +23,11 @@ use culprit_protocol::{CollectionStop, activity::MissingReason};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod recorded;
 mod sql;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 
 /// One read asks about this many heads.
 pub const MAX_LOCK_HEADS: usize = 12;

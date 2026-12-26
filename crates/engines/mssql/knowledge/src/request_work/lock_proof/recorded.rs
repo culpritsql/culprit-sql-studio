@@ -1,0 +1,64 @@
+//! What the read saw of sessions on real servers that a script had made.
+use crate::row::{NativeRow, Val};
+use serde_json::Value;
+
+/// What the read saw on SQL Server 2025, with optimized locking and without. A script played each case, so the
+/// statement that took the lock is known. `cursors` was asked for apart, as the read does without the list of locks.
+/// SQL Server 2022 said the same in all of them but two. 8v began in the same tick as its request there, which leaves
+/// it open, and 4c is recorded there.
+pub const RECORDED: &str = include_str!("recorded.jsonl");
+
+/// The same for a login on Azure SQL Database that doesn't own the database and doesn't see its definitions. A 2022 server
+/// played it with that edition in the statement, and the cases that begin with a letter were tried only there. The ones
+/// with `forced` ran in a database that replaces every constant by a parameter.
+pub const RECORDED_FOR_A_GUEST: &str = include_str!("recorded_for_a_guest.jsonl");
+
+pub fn recorded(case: &str) -> Value {
+    let mut lines = RECORDED.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    lines.find(|line| line["case"] == case).unwrap_or_else(|| panic!("{case} is recorded"))
+}
+
+/// The recorded servers show how a request was started, and they have Service Broker.
+pub fn row(ordinal: i64, line: &Value) -> NativeRow {
+    let mut columns = vec![
+        ("ordinal", Val::Int(ordinal)),
+        ("read_at", Val::Text("2026-11-13T11:00:01.1234567Z".into())),
+        ("locks", Val::Text(line["locks"].to_string())),
+        ("started", Val::Text(line["started"].as_str().unwrap_or("shown").into())),
+        ("has_service_broker", Val::Bool(line["has_service_broker"].as_bool().unwrap_or(true))),
+    ];
+    for column in [
+        "list",
+        "locks_held",
+        "all_visible",
+        "clr_enabled",
+        "still_runs",
+        "still_idle",
+        "named_as_blocker",
+        "command",
+        "nest_level",
+        "requests",
+        "transaction_name",
+        "transaction_type",
+        "opened_by_user",
+        "enlisted",
+        "bound",
+        "module_type",
+        "native",
+        "event_type",
+        "sent_as_such",
+        "named_parameters",
+        "connections",
+        "began_in_last_request",
+        "cursors",
+    ] {
+        let value = match &line["look"][column] {
+            Value::Bool(value) => Val::Bool(*value),
+            Value::Number(value) => Val::Int(value.as_i64().unwrap()),
+            Value::String(value) => Val::Text(value.clone()),
+            _ => Val::Null,
+        };
+        columns.push((column, value));
+    }
+    NativeRow::new(columns)
+}
