@@ -43,7 +43,7 @@ fn read(minute: u32, queue: QueueSample, before: Option<&DiagnosticCheckpoint>) 
 fn schedulers(minute: u32, waiting: &[u64], before: Option<&DiagnosticCheckpoint>) -> DiagnosticObservationUpdate {
     let rows = (0..).zip(waiting).map(|(id, tasks)| {
         let sample = culprit_mssql::resources::schedulers::fixture::with_waiting(id, *tasks);
-        crate::Observation::from_counters(crate::source_id::SCHEDULERS, sample).unwrap()
+        crate::Observation::from_counters(culprit_mssql::read_sources::resources::SCHEDULERS.id, sample).unwrap()
     });
     observe(minute, CollectionTarget::Shared(instance()), "shared-operational-state", rows.collect(), before)
 }

@@ -6,9 +6,9 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
-use culprit_core::{Observation, source_id::SCHEDULERS};
+use culprit_core::Observation;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_mssql::resources::schedulers::fixture::with_waiting;
+use culprit_mssql::{read_sources::resources::SCHEDULERS, resources::schedulers::fixture::with_waiting};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::recipes::{RecipeAdmission, RecipeSubject};
 use std::path::Path;
@@ -44,7 +44,7 @@ async fn after(path: &Path, minute: u32, waiting: &[u64]) -> DiagnosticCheckpoin
     files.recover().unwrap();
     let rows: Vec<_> = (0..)
         .zip(waiting)
-        .map(|(id, tasks)| Observation::from_counters(SCHEDULERS, with_waiting(id, *tasks)).unwrap())
+        .map(|(id, tasks)| Observation::from_counters(SCHEDULERS.id, with_waiting(id, *tasks)).unwrap())
         .map(TelemetryRecord::Operational)
         .collect();
     let count = u32::try_from(rows.len()).unwrap();
@@ -66,7 +66,7 @@ async fn after(path: &Path, minute: u32, waiting: &[u64]) -> DiagnosticCheckpoin
             observed_from: format!("2026-11-14T08:{minute:02}:00Z"),
             observed_until: format!("2026-11-14T08:{minute:02}:01Z"),
             records: count,
-            sources: vec![StateSourceCoverage::collected(SCHEDULERS.into(), count)],
+            sources: vec![StateSourceCoverage::collected(SCHEDULERS.id.into(), count)],
         }),
     };
     seal(&mut files, request, source, rows, None);
