@@ -18,7 +18,7 @@ use culprit_mssql_provider::native_test_support::scripted::{
     self, ClosingHour, RecordedHours, ScriptError, page_targets,
 };
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionTarget, RecipePurpose, TelemetryStream};
+use culprit_protocol::{CollectionTarget, RecipePurpose, TelemetryStream, connection::ConnectionSpec};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
@@ -387,6 +387,19 @@ type Servers = Arc<Mutex<BTreeMap<String, Server>>>;
 fn installed(servers: &Servers) -> ProviderRegistration {
     let hour = servers.lock().unwrap().values().any(|server| server.hour.is_some() || server.hours.is_some());
     let deadlocks = servers.lock().unwrap().values().any(|server| server.deadlocks.is_some());
+    let servers = servers.clone();
+    let factory = move |connection: &ConnectionSpec, _: crate::ProviderReadContext| {
+        let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
+        let answer: scripted::ScanHandler = Arc::new(move |sql, parameters, _| {
+            (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters), None)
+        });
+        Ok(culprit_mssql_host::test_support::bind(scripted::scan_provider("fixture.invalid", 1433, answer)?))
+    };
+    registration(Arc::new(factory), hour, deadlocks)
+}
+
+/// The reads of SQL Server's own registration, with only these on the schedule.
+fn registration(factory: crate::ProviderFactory, hour: bool, deadlocks: bool) -> ProviderRegistration {
     let polled = move |selector: &RecipeSelector| match selector {
         RecipeSelector::Collection(TelemetryCollection::Activity) => true,
         RecipeSelector::Collection(TelemetryCollection::QueryHistory) => hour,
@@ -395,16 +408,8 @@ fn installed(servers: &Servers) -> ProviderRegistration {
     };
     let mut declared = culprit_mssql_host::declaration();
     declared.recipes.retain(|recipe| recipe.purpose != RecipePurpose::Baseline || polled(&recipe.selector));
-    let servers = servers.clone();
-    let factory = move |connection: &culprit_protocol::connection::ConnectionSpec, _: crate::ProviderReadContext| {
-        let (servers, database) = (servers.clone(), connection.database.clone().unwrap());
-        let answer: scripted::ScanHandler = Arc::new(move |sql, parameters, _| {
-            (servers.lock().unwrap().get_mut(&database).unwrap().answer(sql, parameters), None)
-        });
-        Ok(culprit_mssql_host::test_support::bind(scripted::scan_provider("fixture.invalid", 1433, answer)?))
-    };
     declared.profile_selectors.retain(polled);
-    ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap()
+    ProviderRegistration::declared_with(declared, factory).unwrap()
 }
 
 /// A row as the warehouse gets it, by the names of its columns.
@@ -455,16 +460,37 @@ impl Collector {
 
     /// Each server with its pool. The warehouse can batch, for the first time and be done after the second.
     pub(super) async fn with(servers: Vec<(Server, &str)>, batching: Option<(Duration, Duration)>) -> Self {
+        let databases = servers.iter().map(|(server, pool)| (server.database.clone(), *pool)).collect::<Vec<_>>();
+        let databases = databases.iter().map(|(database, pool)| (database.as_str(), *pool)).collect::<Vec<_>>();
+        let servers = servers.into_iter().map(|(server, _)| (server.database.clone(), server)).collect();
+        let servers = Arc::new(Mutex::new(servers));
+        Self::reading(&databases, installed(&servers), servers, batching).await
+    }
+
+    /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) async fn of_a_real_server(database: &str, connection: ConnectionSpec) -> Self {
+        let factory = move |_: &ConnectionSpec, _: crate::ProviderReadContext| {
+            Ok(culprit_mssql_host::test_support::bind(culprit_mssql_provider::MssqlProvider::new(&connection)?))
+        };
+        let source = registration(Arc::new(factory), false, false);
+        Self::reading(&[(database, "west")], source, Servers::default(), None).await
+    }
+
+    async fn reading(
+        databases: &[(&str, &str)],
+        source: ProviderRegistration,
+        servers: Servers,
+        batching: Option<(Duration, Duration)>,
+    ) -> Self {
         let (root, archive) = (tempfile::tempdir().unwrap(), Archive::default());
-        let databases = servers.iter().map(|(server, pool)| (server.database.as_str(), *pool)).collect::<Vec<_>>();
         let placeholder = schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() });
-        let mut config = shard::config(root.path(), &databases, &[placeholder]);
+        let mut config = shard::config(root.path(), databases, &[placeholder]);
         // The policy that a new collector has, not a schedule of this test.
         config.inventory.targets.iter_mut().for_each(|target| target.schedules.clear());
         config.monitoring = MonitoringPolicy::default();
         culprit_admission::durable_fs::skip_the_disk();
-        let servers = servers.into_iter().map(|(server, _)| (server.database.clone(), server)).collect();
-        let (servers, mut warehouse) = (Arc::new(Mutex::new(servers)), Warehouse::at(root.path()));
+        let mut warehouse = Warehouse::at(root.path());
         if let Some((window, ingestion)) = batching {
             let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
                 panic!("the fixture delivers to ADX")
@@ -475,7 +501,7 @@ impl Collector {
         let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
             .with_recovery_provider(Arc::new(ExternalRecovery::new(archive.clone())))
             .unwrap()
-            .with_provider(engine_ids::MSSQL, installed(&servers))
+            .with_provider(engine_ids::MSSQL, source)
             .unwrap()
             .with_credentials(Arc::new(super::collection::LocalProfiles::slow_warehouse(Duration::from_secs(20))))
             .unwrap()
@@ -512,6 +538,18 @@ impl Collector {
             let before = accepted();
             while accepted() == before {
                 tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        shard::during(&self.runtime, &self.config, &self.log, script).await;
+    }
+
+    /// Runs until there are this many samples of the one database. Polls and answers both count.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) async fn samples(&self, times: usize) {
+        let taken = || self.log.taken.lock().unwrap().values().map(Vec::len).sum::<usize>();
+        let script = async {
+            while taken() < times {
+                tokio::time::sleep(Duration::from_millis(200)).await;
             }
         };
         shard::during(&self.runtime, &self.config, &self.log, script).await;
