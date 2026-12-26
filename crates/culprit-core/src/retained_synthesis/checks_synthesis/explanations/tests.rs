@@ -251,7 +251,7 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     assert!(episode.report.is_none());
     let roster = culprit_portable_roster::builtin_roster();
     let explanation = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap().explanation;
-    let told = explanation.victim_summary.expect("the poll names the wait").render();
+    let told = explanation.victim_summary.as_ref().expect("the poll names the wait").render();
     assert!(told.contains("7:1:4144") && told.contains("PAGELATCH_EX"), "{told}");
 
     // Once nobody reads its database any more, the answer is the same and says that nobody has looked since.
