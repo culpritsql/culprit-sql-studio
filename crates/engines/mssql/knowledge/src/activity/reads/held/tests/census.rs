@@ -202,7 +202,9 @@ async fn a_reserved_memory_that_can_not_be_right_is_only_missing() {
 fn a_request_with_an_impossible_identity_is_refused() {
     for (column, value) in [
         ("request_transaction_id", Val::Int(-1)),
-        ("request_statement_handle", Val::Text("0900ab".into())),
+        ("request_statement_handle", Val::Text("0900A".into())),
+        ("request_statement_handle", Val::Text("0900AG".into())),
+        ("request_statement_handle", Val::Text("0x0900AB".into())),
         ("request_statement_handle", Val::Text("AB".repeat(65))),
         ("request_plan_hash", Val::Text("0123456789ABCDEF01".into())),
     ] {
