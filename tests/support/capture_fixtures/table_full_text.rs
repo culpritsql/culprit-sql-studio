@@ -78,10 +78,6 @@ pub fn table_full_text_evidence(case: TableFullTextCase) -> (CollectionDescripti
         is_heap: Some(false),
         size_source: MssqlTableSizeSource::Unavailable,
         tracked_by_cdc: Some(false),
-        index_operation: MssqlTableIndexOperation {
-            availability: MssqlCatalogAvailability::Available,
-            unfinished: None,
-        },
         full_text: MssqlTableFullText { availability, index },
         storage_configuration: MssqlTableStorageConfiguration {
             memory_optimized: Some(false),
