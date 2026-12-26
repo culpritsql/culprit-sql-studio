@@ -991,13 +991,13 @@ fn assert_read_and_found(
     complete: &SnapshotRecheck<MysqlSettingsFrame>,
     records: &[SnapshotRecord<MysqlSnapshotRow>],
 ) {
-    assert!(
-        complete.scopes.iter().all(|scope| {
-            matches!(scope, SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. })
-        }),
-        "{what} wasn't read completely: {:?}",
-        complete.scopes
-    );
+    let not_complete = complete.scopes.iter().filter_map(|scope| match scope {
+        SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. } => None,
+        SnapshotScope::Available { source, failure, .. } => Some((source.as_str(), failure.as_ref())),
+        SnapshotScope::Unavailable { source, failure } => Some((source.as_str(), Some(failure))),
+    });
+    let not_complete = not_complete.collect::<Vec<_>>();
+    assert!(not_complete.is_empty(), "{what} wasn't read completely: {not_complete:?}");
     assert!(!records.is_empty(), "{what} is missing in a complete read");
 }
 
