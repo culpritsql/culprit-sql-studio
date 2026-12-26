@@ -80,10 +80,14 @@ fn named_events(columns: &str, files: &str) -> String {
 /// that took less than 100 ms makes the next one twice as large. A file that it can't finish counts as unread, because
 /// its first events are its oldest ones. `file_offset` names a buffer of events: the last one can be cut, so the next step
 /// reads it again. Only a pattern, which has no offsets of a single file, is read at once.
+///
+/// The keys of its table keep the events in both orders that it needs. So the server never sorts, and the read doesn't
+/// wait for query memory.
 pub fn newest_events_sql() -> String {
     format!(
         r"DECLARE /* culprit */ @started datetime2=SYSUTCDATETIME(),{FILES}
-DECLARE @events TABLE(path nvarchar(260),kind tinyint,file_offset bigint,timestamp_utc datetime2(7));
+DECLARE @events TABLE(path nvarchar(260) NOT NULL,kind tinyint NOT NULL,file_offset bigint NOT NULL,timestamp_utc datetime2(7) NOT NULL,
+ event int IDENTITY,PRIMARY KEY(path,kind,file_offset,event),UNIQUE(timestamp_utc,event));
 DECLARE @path nvarchar(260)=(SELECT MAX(path) FROM @files),@first nvarchar(260),@kind tinyint,@name nvarchar(60);
 DECLARE @step bigint=CASE WHEN CHARINDEX(N'*',@path)=0 THEN 250 ELSE 9223372036854775807 END,@after bigint,@whole bigint,@began datetime2;
 DECLARE @oldest datetime2(7),@offset bigint,@since datetime2(7);
@@ -95,12 +99,12 @@ BEGIN
   SELECT @began=SYSUTCDATETIME(),@name=CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report');
   INSERT @events SELECT TOP (@step) @path,@kind,file_offset,timestamp_utc
    FROM sys.fn_xe_file_target_read_file(@path,NULL,CASE WHEN @after IS NOT NULL THEN @path END,@after)
-   WHERE object_name=@name OPTION(MAXDOP 1);
+   WHERE object_name=@name OPTION(MAXDOP 1,OPTIMIZE FOR(@step=1));
   IF @@ROWCOUNT<@step SELECT @kind+=1,@after=NULL;
   ELSE
   BEGIN
-   DELETE @events WHERE path=@path AND kind=@kind
-    AND file_offset=(SELECT MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind);
+   SET @whole=(SELECT MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind);
+   DELETE @events WHERE path=@path AND kind=@kind AND file_offset=@whole;
    SET @whole=(SELECT MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind);
    IF ISNULL(@whole,-1)=ISNULL(@after,-1) OR @began>DATEADD(ms,-100,SYSUTCDATETIME()) SET @step*=2;
    SET @after=@whole;
@@ -115,8 +119,11 @@ SELECT @oldest=timestamp_utc FROM @events ORDER BY timestamp_utc DESC
  OFFSET @P1-1 ROWS FETCH NEXT 1 ROWS ONLY OPTION(MAXDOP 1);
 IF @oldest IS NULL SELECT TOP (1) @since=timestamp_utc
  FROM sys.fn_xe_file_target_read_file(@first,NULL,NULL,NULL) WHERE @path IS NOT NULL AND @first IS NOT NULL OPTION(MAXDOP 1);
-ELSE SELECT TOP (1) @first=path,@offset=file_offset
- FROM @events WHERE timestamp_utc>=@oldest ORDER BY path,file_offset OPTION(MAXDOP 1);
+ELSE
+BEGIN
+ SET @first=(SELECT MIN(path) FROM @events WHERE timestamp_utc>=@oldest);
+ SET @offset=(SELECT MIN(file_offset) FROM @events WHERE path=@first AND timestamp_utc>=@oldest);
+END;
 SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40),@oldest,126) AS oldest,
  (SELECT MAX(file_offset) FROM @events WHERE path=@first AND file_offset<@offset AND CHARINDEX(N'*',@first)=0) AS buffer_before,
  CONVERT(varchar(40),@since,127)+'Z' AS read_since,CASE WHEN @oldest IS NULL AND @since IS NULL THEN @path END AS unread_file,
@@ -124,35 +131,47 @@ SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40
     )
 }
 
-/// The text of the newest events. Only what [`newest_events_sql`] left is sorted: sorting all of 5,000 errors with their
-/// text took 35 MB of tempdb. Many events share one millisecond, so without the sort the newest could be the ones that
-/// don't fit. SQL Server finds nothing when it compares `timestamp_utc` itself, but compares the result of DATEADD.
+/// The text of the newest events, of which [`newest_events_sql`] left few. Many events share one millisecond, so without an
+/// order the newest could be the ones that don't fit. A table with a key keeps them in that order, because a sort waits
+/// for query memory: 1.6 MB here, and 35 MB of tempdb for all of 5,000 errors. SQL Server finds nothing when it compares
+/// `timestamp_utc` itself, but compares the result of DATEADD.
 ///
 /// A read that goes on after a buffer keeps the order of the files instead, so that it can go on once more.
 pub fn system_health_events_sql(has_watermark: bool) -> String {
-    let (files, events) = if has_watermark {
-        let events = "sys.fn_xe_file_target_read_file(@P3,NULL,@P4,@P5) x
-WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')";
-        (String::new(), events.to_owned())
-    } else {
-        let after =
-            "f.path,NULL,CASE WHEN f.path=@P4 AND @P5>=0 THEN f.path END,CASE WHEN f.path=@P4 AND @P5>=0 THEN @P5 END";
-        let events = format!(
-            "@files f CROSS APPLY({}) x
-WHERE f.path>=@P4 AND (@P6=N'' OR DATEADD(nanosecond,0,x.timestamp_utc)>=CONVERT(datetime2(7),@P6))
-ORDER BY x.timestamp_utc DESC",
-            named_events("file_name,file_offset,timestamp_utc,event_data", after)
-        );
-        (format!("DECLARE /* culprit */ {FILES}\n"), events)
+    let text = |largest: &str| {
+        format!(
+            "DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<={largest} THEN x.event_data END AS event_xml"
+        )
     };
-    let largest = if has_watermark { "@P2" } else { "@P7" };
-    format!(
-        r#"{files}SELECT TOP (@P1) /* culprit */
+    if has_watermark {
+        let text = text("@P2");
+        return format!(
+            r#"SELECT TOP (@P1) /* culprit */
  x.file_name,x.file_offset,
  CONVERT(varchar(40),CAST(x.timestamp_utc AS datetime2(7)),127)+'Z' AS timestamp_utc,
- DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<={largest} THEN x.event_data END AS event_xml
-FROM {events}
+ {text}
+FROM sys.fn_xe_file_target_read_file(@P3,NULL,@P4,@P5) x
+WHERE x.object_name IN (N'error_reported',N'attention',N'xml_deadlock_report')
 OPTION(MAXDOP 1)"#
+        );
+    }
+    let after =
+        "f.path,NULL,CASE WHEN f.path=@P4 AND @P5>=0 THEN f.path END,CASE WHEN f.path=@P4 AND @P5>=0 THEN @P5 END";
+    let (events, text) = (named_events("file_name,file_offset,timestamp_utc,event_data", after), text("@P7"));
+    format!(
+        r#"DECLARE /* culprit */ {FILES}
+DECLARE @every bigint=9223372036854775807;
+DECLARE @found TABLE(timestamp_utc datetime2(7) NOT NULL,event int IDENTITY,file_name nvarchar(260),file_offset bigint,
+ event_bytes bigint,event_xml nvarchar(max),PRIMARY KEY(timestamp_utc,event));
+INSERT @found(timestamp_utc,file_name,file_offset,event_bytes,event_xml) SELECT TOP (@every)
+ x.timestamp_utc,x.file_name,x.file_offset,
+ {text}
+FROM @files f CROSS APPLY({events}) x
+WHERE f.path>=@P4 AND (@P6=N'' OR DATEADD(nanosecond,0,x.timestamp_utc)>=CONVERT(datetime2(7),@P6))
+OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+SELECT TOP (@P1) /* culprit */
+ f.file_name,f.file_offset,CONVERT(varchar(40),f.timestamp_utc,127)+'Z' AS timestamp_utc,f.event_bytes,f.event_xml
+FROM @found f ORDER BY f.timestamp_utc DESC OPTION(MAXDOP 1)"#
     )
 }
 

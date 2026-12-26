@@ -174,8 +174,21 @@ fn each_kind_of_failure_is_asked_for_by_its_own_name() {
     assert!(times.contains("WHILE @kind<=3 AND SYSUTCDATETIME()<DATEADD(ms,700,@started)"), "{times}");
     // Sorting all events with their text would write tens of megabytes to tempdb, so the first pass must not have it.
     assert!(!times.contains("event_data"), "{times}");
-    // Events of the same millisecond can be more than fit, and then the newest must stay.
-    assert!(texts.contains("ORDER BY x.timestamp_utc DESC\nOPTION(MAXDOP 1)"), "{texts}");
+}
+
+#[test]
+fn the_newest_events_are_found_without_query_memory() {
+    let (times, texts) = (newest_events_sql(), system_health_events_sql(false));
+    // Events of the same millisecond can be more than fit, and then the newest must stay. The key has them in that order.
+    assert!(texts.contains("PRIMARY KEY(timestamp_utc,event)"), "{texts}");
+    assert!(texts.ends_with("FROM @found f ORDER BY f.timestamp_utc DESC OPTION(MAXDOP 1)"), "{texts}");
+    assert!(times.contains("PRIMARY KEY(path,kind,file_offset,event),UNIQUE(timestamp_utc,event)"), "{times}");
+    // Each of these made the server sort: an order that no key has, the largest value in a condition, and an unknown
+    // number of rows for a table with a key.
+    assert_eq!(times.matches("ORDER BY").count(), 1, "{times}");
+    assert_eq!(texts.matches("ORDER BY").count(), 1, "{texts}");
+    assert!(times.contains("AND kind=@kind AND file_offset=@whole;"), "{times}");
+    assert!(times.contains("OPTIMIZE FOR(@step=1)") && texts.contains("OPTIMIZE FOR(@every=1)"), "{times}\n{texts}");
 }
 
 #[tokio::test]
