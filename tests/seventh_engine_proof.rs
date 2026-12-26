@@ -166,7 +166,7 @@ static CODECS: [CodecRegistration<FixtureSeventhPlanFacts>; 1] = [CodecRegistrat
 }];
 
 static HOOKS: PlanContributions<FixtureSeventhPlanFacts> =
-    PlanContributions { compare_runtime_inputs: None, insights: fixture_insights, view: fixture_view };
+    PlanContributions { runtime_inputs: None, insights: fixture_insights, view: fixture_view };
 
 fn fixture_insights(
     input: ContributionInput<'_>,
