@@ -188,6 +188,11 @@ impl Twins {
     }
 }
 
+/// Shows that two rows are the same statement of the same plan. It covers the handles. A saved row has a name, which is a
+/// text: this is no text, so nobody can take the one for the other.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StatementProof(OriginalDigest);
+
 impl CachedStatementIdentity {
     /// Only two admitted native statement coordinates can identify the same statement.
     pub fn same_statement(&self, other: &Self) -> bool {
@@ -202,10 +207,10 @@ impl CachedStatementIdentity {
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
-    /// Two statements have the same one only if they are the same statement of the same plan. It covers the handles.
-    pub fn proof(&self) -> Result<OriginalDigest> {
+    /// Two statements have the same one only if they are the same statement of the same plan.
+    pub fn proof(&self) -> Result<StatementProof> {
         culprit_model::Digest::json(&Self { twin: 0, ..self.canonical()? })
-            .map(Into::into)
+            .map(|digest| StatementProof(digest.into()))
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 

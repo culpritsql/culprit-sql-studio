@@ -10,10 +10,10 @@ use crate::plan_cache::runtime::CachedStatementContext;
 use crate::row::{NativeRow, invalid_data, optional_signed_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::Counter;
-use culprit_model::{OriginalDigest, Result};
-use culprit_mssql_portable::Handle;
-use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
+use culprit_model::{Counter, Result};
+use culprit_mssql_portable::{
+    Handle, plan::sql::mssql_procedure_table_parameters, reports::statements::StatementProof,
+};
 use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,7 +73,7 @@ pub fn parameters(row: &NativeRow, context: &CachedStatementContext) -> Result<O
 pub struct Bindings {
     /// The plan and its text.
     pairs: BTreeMap<Handle, Handle>,
-    admitted: BTreeSet<OriginalDigest>,
+    admitted: BTreeSet<StatementProof>,
 }
 impl Bindings {
     pub fn observe(&mut self, rows: &[NativeRow]) -> Result<()> {

@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Error, Metric, OriginalDigest, Result, SourceOutcome, SourceState, StateSourceCoverage,
+    Error, Metric, Result, SourceOutcome, SourceState, StateSourceCoverage,
     error_detail::DeliveryProblem,
     format, key, locate_error, message,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::statements::StatementProof;
 use culprit_protocol::NativeReadContext;
 
 use super::{CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime};
@@ -67,7 +68,7 @@ struct CompletedSpillRenderInput<'a> {
     definition_read_complete: Option<bool>,
 }
 
-type DefinitionIndex<'a> = BTreeMap<(u32, OriginalDigest), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
+type DefinitionIndex<'a> = BTreeMap<(u32, StatementProof), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
 
 struct Binding {
     state: CompletedSpillStatementBinding,
