@@ -71,7 +71,7 @@ SELECT me.session, f.session AS blocking, f.trx AS blocking_transaction_id, f.st
   l.ENGINE_LOCK_ID AS native_lock_id, l.ENGINE AS native_engine, f.waiter AS requesting_transaction_id,
   me.thread AS requesting_native_thread, bt.THREAD_ID AS blocking_native_thread, bt.PROCESSLIST_STATE AS blocker_state,
   (SELECT x.TIMER_WAIT DIV 1000000000 FROM performance_schema.events_transactions_current x
-    WHERE x.THREAD_ID=bt.THREAD_ID AND x.STATE='ACTIVE') AS blocking_transaction_ms, gaps.*
+    WHERE x.THREAD_ID=bt.THREAD_ID AND x.STATE='ACTIVE') AS blocking_transaction_ms, f.waits_too, gaps.*
  FROM (SELECT {gaps}) gaps
  LEFT JOIN (owned f JOIN me JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID=f.lock_id AND l.ENGINE=f.engine
   LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=f.session) ON TRUE
@@ -82,6 +82,40 @@ SELECT me.session, f.session AS blocking, f.trx AS blocking_transaction_id, f.st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each server's statement has every column that the answer is read from. A test with rows of its own can't show that.
+    #[test]
+    fn both_statements_name_every_column_that_is_read() {
+        for (list, flavor) in [(RowLockList::PerformanceSchema, Flavor::Mysql), (RowLockList::InnoDb, Flavor::Mariadb)]
+        {
+            let sql = list.selected_sql(flavor, 3);
+            let answer = sql.rsplit_once("\nSELECT me").map_or(sql.as_str(), |(_, answer)| answer);
+            let is_named =
+                |column: &&str| [" AS ", "."].iter().any(|before| answer.contains(&format!("{before}{column}")));
+            let columns = [
+                "session",
+                "blocking",
+                "blocking_transaction_id",
+                "blocking_transaction_state",
+                "blocking_transaction_ms",
+                "waits_too",
+                "mode",
+                "resource",
+                "object",
+                "index_name",
+                "native_lock_id",
+                "native_engine",
+                "requesting_transaction_id",
+                "requesting_native_thread",
+                "blocking_native_thread",
+                "blocker_state",
+                "row_waits_now",
+                "row_waits_listed",
+            ];
+            let missing: Vec<_> = columns.into_iter().filter(|column| !is_named(column)).collect();
+            assert!(missing.is_empty(), "{list:?}: {missing:?}");
+        }
+    }
 
     /// Tried on MySQL 8.0 and 8.4, with every kind of transaction, a page that others split, and a list that the server cut.
     #[test]
