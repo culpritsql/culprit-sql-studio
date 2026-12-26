@@ -155,7 +155,7 @@ pub fn withhold_invalid_source(sources: &mut Vec<SourceOutcome>, name: &str, has
             source.state = state;
             source.reason = Some(invalid.into());
         }
-    } else if let Ok(source) = culprit_model::SourceId::parse(name) {
+    } else if let Ok(source) = SourceId::parse(name) {
         sources.push(SourceOutcome { source, state, reason: Some(culprit_model::LocalizedText::new(invalid)) });
     }
 }

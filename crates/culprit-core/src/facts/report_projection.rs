@@ -7,10 +7,8 @@ use culprit_check_kit::{
     own_commits::{CommitRow, CommitWords, OwnCommits},
     own_health::OwnHealth,
 };
-use culprit_model::{
-    Error, Result, SourceOutcome, cleanup_report::CleanupReference, locate_error, t, time::ResetMarker,
-};
-use culprit_protocol::{own_rows::Lends, reports::commit_pipeline::CommitPipelineOriginal};
+use culprit_model::{Error, Result, cleanup_report::CleanupReference, locate_error, t, time::ResetMarker};
+use culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal;
 
 impl EngineFact {
     /// What the fact says about the health of its server, in the words of its engine. `None` if it's about something else.
