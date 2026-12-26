@@ -1,16 +1,15 @@
 //! What MySQL counts since its start, from a saved capture to the finding.
-use culprit_core::{Observation, ObservationBody, telemetry::*};
+use culprit_core::{Observation, telemetry::*};
 use culprit_model::{
-    DatabaseIdentity, MeasurementScope, NativeIdentity, Severity, StateSourceCoverage,
-    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    MeasurementScope, NativeIdentity, Severity, StateSourceCoverage,
     check_evidence::CheckStatus,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
 use culprit_mysql_knowledge::operations::{GLOBAL_STATUS, METADATA_LOCKS, TABLE_IO, WAITS};
-use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::SourcePartition;
 
 use super::{
+    catalog_tests::mysql,
     operational_tests::{RECORDED_AT, display, policy, seal_between, seal_operational},
     saved_source_tests::Capture,
 };
@@ -18,16 +17,15 @@ use super::{
 const DAYS: u64 = 10;
 const HOURS: u64 = DAYS * 24;
 
-fn capture(dataset: SnapshotDataset, reads: &[&str], records: Vec<TelemetryRecord>) -> Capture {
+fn capture(reads: &[&str], records: Vec<TelemetryRecord>) -> Capture {
     let rows = |read: &str| records.iter().filter(|row| sample(row).source.as_str() == read).count() as u32;
-    let target = DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.example.invalid", 3306, None);
     let source = CollectionDescription {
-        target: CollectionTarget::Database(target),
+        target: mysql::shop(),
         partition: SourcePartition::Target,
         source: "synthetic-mysql".into(),
         continuity: culprit_model::time::SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset,
+            dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: records.len() as u32,
@@ -68,59 +66,21 @@ fn beside_the_status(row: Option<TelemetryRecord>) -> Vec<TelemetryRecord> {
     [uptime, statements].into_iter().chain(row).collect()
 }
 
-fn catalog(source: &str, key: &str, object_type: &str, properties: &[(&str, &str)]) -> TelemetryRecord {
-    let identity = NativeIdentity::new(key).qualified("schema", "shop");
-    let row = NativeCatalogCounters {
-        catalog: NativeCatalogDefinition {
-            identity: identity.clone(),
-            object_type: object_type.into(),
-            properties: properties.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect(),
-            digests: Default::default(),
-            definition: None,
-            predicate: None,
-        },
-        counters: NativeCounterSet {
-            identity,
-            scope: MeasurementScope::Database,
-            counters: vec![],
-            properties: [("object_type".into(), object_type.into())].into(),
-            ratios: vec![],
-            ratio_gaps: vec![],
-        },
-    };
-    let key = row.catalog.key().unwrap();
-    TelemetryRecord::Operational(Observation::sample(source, key, ObservationBody::CatalogCounters(Box::new(row))))
-}
-
-/// The findings of a check for a capture that is judged beside the saved tables and indexes.
+/// The findings of a check for a capture that is judged beside the saved tables. The table `orders` has seven indexes.
 async fn judged(check: &str, reads: &[&str], rows: Vec<TelemetryRecord>) -> (CheckStatus, Vec<(Severity, String)>) {
-    const TABLES: &str = "information_schema.tables";
-    const INDEXES: &str = "information_schema.statistics";
-    let table = [("name", "orders"), ("engine", "InnoDB"), ("table_type", "BASE TABLE"), ("has_pk", "1")];
-    let index = |number: usize| {
-        let (name, column) = (format!("ix_{number}"), format!("column_{number}"));
-        let properties = [
-            ("table_name", "orders"),
-            ("index_name", &name),
-            ("non_unique", "1"),
-            ("seq", "1"),
-            ("column_name", &column),
-            ("collation", "A"),
-            ("index_type", "BTREE"),
-            ("visible", "YES"),
-        ];
-        catalog(INDEXES, &format!("[\"orders\",\"{name}\",\"1\"]"), "index-column", &properties)
-    };
-    let earlier = async |(source, records): Capture| {
-        seal_between(source, records, "2020-01-01T11:00:00Z", "2020-01-01T11:00:01Z").await
-    };
-    let tables = vec![catalog(TABLES, "[\"orders\"]", "table", &table)];
-    let tables = earlier(capture(SnapshotDataset::Tables, &[TABLES], tables)).await;
-    let indexes = earlier(capture(SnapshotDataset::Indexes, &[INDEXES], (1..=7).map(index).collect())).await;
+    let columns: Vec<_> = (1..=7).map(|number| format!("column_{number}")).collect();
+    let columns: Vec<_> = columns.iter().map(String::as_str).collect();
+    let names: Vec<_> = columns.iter().map(|column| format!("ix_{column}")).collect();
+    let indexes: Vec<_> = names.iter().map(String::as_str).zip(columns.chunks(1)).collect();
+    let mut beside = Vec::new();
+    for (source, records) in mysql::table("orders", &columns, &indexes) {
+        beside.push(seal_between(source, records, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z").await);
+    }
+    let beside: Vec<_> = beside.iter().collect();
 
-    let (source, rows) = capture(SnapshotDataset::Operational, reads, rows);
+    let (source, rows) = capture(reads, rows);
     let counters = seal_operational(source, rows).await;
-    let output = policy().synthesize_captures(&counters, &[&tables, &indexes], RECORDED_AT, &display()).unwrap();
+    let output = policy().synthesize_captures(&counters, &beside, RECORDED_AT, &display()).unwrap();
     output.validate().unwrap();
     let checks = &output.description.finding_evaluations.checks;
     let status = checks.iter().find(|state| state.check == check).unwrap().status;

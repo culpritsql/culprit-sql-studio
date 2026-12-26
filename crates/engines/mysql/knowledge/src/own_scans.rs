@@ -11,7 +11,7 @@ use crate::{
     incidents::group_recovered,
     operations::{FILES, GLOBAL_STATUS, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS},
     paged_capture::MysqlSnapshotKind,
-    reads::sources::{CLUSTER_HEALTH, FILE_LATENCY, TABLE_WRITES},
+    reads::sources::{CLUSTER_HEALTH, FILE_LATENCY, TABLE_WRITES, TABLES},
     saved_cluster::{self, Lasting},
     scan::{
         pressure::{PICOS_PER_MS, oldest_saved_transaction, readings::PressureReadings},
@@ -38,6 +38,10 @@ use culprit_protocol::{
     },
 };
 use std::{collections::HashMap, convert::Infallible};
+
+/// A live scan reads the written rows beside the tables, and the tables stand for both. A saved capture has only the
+/// written rows. They are what its checks of the tables need, with the tables from another capture.
+const SAVED_TABLE_WRITES: DeclaredSource = DeclaredSource { delivers: TABLES.delivers, ..TABLE_WRITES };
 
 impl<Observed, Read, Focus, Source, Row: SavedRow + 'static> SavedScans<Source, Row>
     for MysqlFact<Observed, Read, Focus>
@@ -88,7 +92,7 @@ where
 
     fn supplies(source: SavedSource<MysqlCaptureDataset>) -> &'static [DeclaredSource] {
         match source {
-            SavedSource::Snapshot(Operational) => &[FILE_LATENCY, TABLE_WRITES],
+            SavedSource::Snapshot(Operational) => &[FILE_LATENCY, SAVED_TABLE_WRITES],
             SavedSource::Snapshot(Native(MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)) => {
                 &[CLUSTER_HEALTH]
             }

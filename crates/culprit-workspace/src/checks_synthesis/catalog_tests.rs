@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod fixture;
 mod local_owner;
-mod mysql;
+pub(super) mod mysql;
 mod postgres;
 mod saved_state;
 mod schema;

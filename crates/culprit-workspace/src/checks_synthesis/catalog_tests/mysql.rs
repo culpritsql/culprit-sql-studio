@@ -1,11 +1,11 @@
-//! The saved table `audit_events` of a MySQL database, with an index that a wider one covers.
+//! Saved tables of a MySQL database with everything that a check of its indexes needs.
 use super::*;
 
-pub(super) type Saved = (CollectionDescription, Vec<TelemetryRecord>);
+pub(in crate::checks_synthesis) type Saved = (CollectionDescription, Vec<TelemetryRecord>);
 
 fn saved(dataset: SnapshotDataset, name: &str, rows: Vec<TelemetryRecord>) -> Saved {
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.internal", 3306, None).into(),
+        target: shop(),
         partition: SourcePartition::Target,
         source: name.into(),
         continuity: SourceContinuity::Unverified,
@@ -45,39 +45,54 @@ fn counted(source: &str, catalog: NativeCatalogDefinition, counters: Vec<NativeC
     TelemetryRecord::Operational(culprit_core::Observation::sample(source, key, body))
 }
 
-/// Its captures of tables, columns, foreign keys and indexes, in this order.
+/// The database that all of these captures are of.
+pub(in crate::checks_synthesis) fn shop() -> CollectionTarget {
+    DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.internal", 3306, None).into()
+}
+
+/// The table `audit_events` with an index that a wider one covers.
 pub(super) fn audit_events() -> [Saved; 4] {
-    let (tables, columns) = ("information_schema.tables", "information_schema.columns");
-    let (keys, indexes) = ("information_schema.key_column_usage", "information_schema.statistics");
+    let indexes = [("ix_customer", &["customer_id"][..]), ("ix_customer_created", &["customer_id", "created_at"])];
+    table("audit_events", &["customer_id", "created_at"], &indexes)
+}
+
+/// The captures of tables, columns, foreign keys and indexes, in this order, of a database with this table alone. Each
+/// index has its columns in order.
+pub(in crate::checks_synthesis) fn table(name: &str, columns: &[&str], indexes: &[(&str, &[&str])]) -> [Saved; 4] {
+    const TABLES: &str = "information_schema.tables";
+    const COLUMNS: &str = "information_schema.columns";
+    const KEYS: &str = "information_schema.key_column_usage";
+    const INDEXES: &str = "information_schema.statistics";
     let (count, scope) = (CounterUnit::Count, MeasurementScope::Database);
-    let table = [("name", "audit_events"), ("engine", "InnoDB"), ("table_type", "BASE TABLE"), ("has_pk", "1")];
+    let shape = [("name", name), ("engine", "InnoDB"), ("table_type", "BASE TABLE"), ("has_pk", "1")];
     let table = counted(
-        tables,
-        definition("[\"audit_events\"]", "table", &table),
-        vec![NativeCounterSample::gauge("row_estimate", 250_000, count, scope, tables, "row_estimate")],
+        TABLES,
+        definition(&format!("[\"{name}\"]"), "table", &shape),
+        vec![NativeCounterSample::gauge("row_estimate", 250_000, count, scope, TABLES, "row_estimate")],
     );
-    let column = |name: &str, ordinal: &str| {
-        let shape = [("data_type", "bigint"), ("nullable", "NO"), ("extra", ""), ("ordinal", ordinal)];
-        let named = [&[("table_name", "audit_events"), ("name", name)][..], &shape].concat();
-        let column = definition(&format!("[\"audit_events\",\"{name}\"]"), "column", &named);
+    let numbered = |parts: &[&str]| -> Vec<_> {
+        parts.iter().enumerate().map(|(place, part)| ((place + 1).to_string(), part.to_string())).collect()
+    };
+    let column = |(ordinal, column): (String, String)| {
+        let shape = [("data_type", "bigint"), ("nullable", "NO"), ("extra", ""), ("ordinal", &ordinal)];
+        let named = [&[("table_name", name), ("name", &column)][..], &shape].concat();
+        let column = definition(&format!("[\"{name}\",\"{column}\"]"), "column", &named);
         let fact = ObjectDefinitionFact::NativeCatalog(Box::new(column));
-        TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(columns.into(), fact).unwrap())
+        TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(COLUMNS.into(), fact).unwrap())
     };
     let part = |index: &str, position: &str, column: &str| {
-        let named = [("table_name", "audit_events"), ("index_name", index), ("non_unique", "1"), ("seq", position)];
+        let named = [("table_name", name), ("index_name", index), ("non_unique", "1"), ("seq", position)];
         let shape = [("column_name", column), ("collation", "A"), ("index_type", "BTREE"), ("visible", "YES")];
-        let id = format!("[\"audit_events\",\"{index}\",\"{position}\"]");
-        counted(indexes, definition(&id, "index-column", &[named, shape].concat()), vec![])
+        let id = format!("[\"{name}\",\"{index}\",\"{position}\"]");
+        counted(INDEXES, definition(&id, "index-column", &[named, shape].concat()), vec![])
     };
-    let parts = vec![
-        part("ix_customer", "1", "customer_id"),
-        part("ix_customer_created", "1", "customer_id"),
-        part("ix_customer_created", "2", "created_at"),
-    ];
+    let parts = indexes.iter().flat_map(|&(index, columns)| {
+        numbered(columns).into_iter().map(move |(position, column)| part(index, &position, &column))
+    });
     [
-        saved(SnapshotDataset::Tables, tables, vec![table]),
-        saved(SnapshotDataset::Columns, columns, vec![column("customer_id", "1"), column("created_at", "2")]),
-        saved(SnapshotDataset::ForeignKeys, keys, vec![]),
-        saved(SnapshotDataset::Indexes, indexes, parts),
+        saved(SnapshotDataset::Tables, TABLES, vec![table]),
+        saved(SnapshotDataset::Columns, COLUMNS, numbered(columns).into_iter().map(column).collect()),
+        saved(SnapshotDataset::ForeignKeys, KEYS, vec![]),
+        saved(SnapshotDataset::Indexes, INDEXES, parts.collect()),
     ]
 }

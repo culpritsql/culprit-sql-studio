@@ -178,11 +178,13 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
             if rows.len() < 2 {
                 continue;
             }
-            let (brings, _) = supplied(engine, source, subject);
-            let reads = |name: &str| {
+            let (brings, delivers) = supplied(engine, source, subject);
+            // A check that reads the capture and lacks something else that it needs never runs on it.
+            let judges = |name: &str| {
                 pipeline.checks().iter().any(|check| {
                     let info = check.info_in(CheckEngines::Admitted(&roster));
-                    *info.id == *name && info.engines.contains(&id) && check.reads(&brings)
+                    let has_all = info.requires.iter().all(|capability| delivers.contains(capability));
+                    *info.id == *name && info.engines.contains(&id) && check.reads(&brings) && has_all
                 })
             };
             for (name, used) in rows {
@@ -190,8 +192,8 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
                     None => wrong.push(format!("nobody decided about {name} in {recipe}")),
                     Some(RowUse::Judged([])) => wrong.push(format!("no check is named for {name} in {recipe}")),
                     Some(RowUse::Judged(checks)) => {
-                        let never = checks.iter().filter(|check| !reads(check));
-                        wrong.extend(never.map(|check| format!("{check} doesn't read {recipe}, which has {name}")));
+                        let never = checks.iter().filter(|check| !judges(check));
+                        wrong.extend(never.map(|check| format!("{check} can't judge {recipe}, which has {name}")));
                     }
                     Some(RowUse::EvidenceOnly(_)) => {}
                     Some(RowUse::AwaitsCheck(checks)) => {
