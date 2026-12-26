@@ -18,7 +18,7 @@ use culprit_protocol::{
     DiagnosticLifecycle, FleetCollectionEvent, OutboxLimits, activity::PreviousRequest,
     collector_fleet::MonitoringPolicy,
 };
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 
 const CONNECTION: &str = "owned-builtin-mysql";
 mod settings;
@@ -248,11 +248,9 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
             revisions.extend(captured.revisions);
         }
     }
-    // One original row may legitimately start both an attention episode and a lock-wait episode.
-    // Follow the exact controller-selected episode, never merge their revision sequences.
-    assert!(
-        revisions.iter().any(|row| row.revision.episode.first == first && row.revision.episode.id != intent.episode_id)
-    );
+    // The request waited long enough to need attention for that alone. It is still the same wait, so one incident.
+    let episodes: BTreeSet<_> = revisions.iter().map(|row| row.revision.episode.id.as_str()).collect();
+    assert_eq!(episodes, BTreeSet::from([intent.episode_id.as_str()]));
     let history = Box::new(history::for_episode(&revisions, &intent.episode_id, &first).unwrap());
     assert_eq!(history.first.first, first);
     assert_eq!(history.latest.first, first);
