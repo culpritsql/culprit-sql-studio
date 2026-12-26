@@ -1051,7 +1051,8 @@ mod tests {
         }
         assert!(matches!(original.admit(), Err(ReadError::Stopped(CollectionStop::Cancelled))), "its caller has left");
         assert_eq!(original.close().await, culprit_protocol::SourceShutdown::Quiescent);
-        let budget = CollectionBudget { max_queries: 2, total_timeout_ms: 80, ..Default::default() };
+        let budget =
+            CollectionBudget { max_queries: 2, statement_timeout_ms: 80, total_timeout_ms: 80, ..Default::default() };
         let mut replacement = ReadSession::collection(fixture.pool, budget).unwrap();
         let refused = replacement.query("SELECT 2", vec![], 1).await.unwrap_err();
         assert_eq!(refused.stop(), Some(CollectionStop::NoConnection), "it tried a login of its own");

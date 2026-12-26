@@ -120,8 +120,9 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     assert_eq!(source_metrics.client.connection_work, preparation.client.connection_work);
     let sealed = preparation.clone();
 
-    // An external handle still observes the same lifetime recorder. Its uncertainty cannot be erased by transfer.
-    drop(recorder.begin().phase(ReadConnectionStage::Acquire, None));
+    // An external handle still observes the same lifetime recorder. Its uncertainty cannot be erased by transfer. Only a
+    // stage that sends a statement leaves one.
+    drop(recorder.begin().phase(ReadConnectionStage::FirstQuery, Some(digest(b"SELECT /* culprit */ left"))));
     let updated = source.source_metrics().unwrap();
     assert_eq!(updated.client.connection_work.as_ref().unwrap().attempted, 2);
     assert!(updated.has_unconfirmed_work());

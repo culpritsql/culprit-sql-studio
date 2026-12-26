@@ -8,7 +8,7 @@ use crate::{
         scripted::{AT, BACKEND, REQUEST, member, row},
     },
     instance::{MetadataCatalogs, decode_instance, instance_sql, metadata_sql},
-    memory,
+    memory, prepared_transactions,
     reads::{
         fixture_owner,
         focused::ReadEndpoint,
@@ -198,6 +198,7 @@ impl Session {
                     [("observed_at", AT), ("owner_pid", "0"), ("blockers", "2"), ("blocking_waiters", "[42]")];
                 vec![session("43", version), row(&prepared.map(|(name, value)| (name, Some(value))))]
             }
+            _ if sql == prepared_transactions::holders_sql() => vec![prepared_lock()],
             _ if sql.starts_with("WITH k AS ") => vec![self.host.survey()],
             _ if sql.contains("cleanup_holders") => vec![row(&[
                 ("native_source", Some(RetentionCoverage::SOURCE)),
@@ -244,6 +245,19 @@ fn session(pid: &str, version: u32) -> Row {
         ("native_cached_subxids", Some("64")),
         ("native_overflowed", Some("true")),
         ("native_slrus", Some(&if version >= 160_000 { cache_rows::slrus(version) } else { "[]".into() })),
+    ])
+}
+
+/// The lock of the prepared transaction that session 42 waits for.
+fn prepared_lock() -> Row {
+    row(&[
+        ("pid", Some("42")),
+        ("wanted", Some("ShareLock")),
+        ("waited", None),
+        ("granted", Some("ExclusiveLock")),
+        ("number", Some("-1/733")),
+        ("xid", Some("733")),
+        ("gid", Some("order-17")),
     ])
 }
 
@@ -482,12 +496,12 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
         read.limit.validate().unwrap();
         let queries = match read.route {
             Route::Snapshot(Settings | Definitions | Tables | Indexes) => 6,
-            Route::Activity | Route::Snapshot(Statements) => 7,
-            Route::CurrentRequestWork => 8,
+            Route::Snapshot(Statements) => 7,
+            Route::Activity | Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
             Route::MaintenanceProgress => 11,
             Route::TransactionMetadata => 12,
-            Route::Blocking => 26,
+            Route::Blocking => 27,
             Route::Snapshot(_) => {
                 assert_eq!(read.limit, CollectionBudget::upper_limits());
                 continue;
