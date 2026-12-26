@@ -202,6 +202,31 @@ fn a_long_list_costs_no_other_source_its_rows() {
     assert_eq!(capture(20, &[("files", 90), ("waits", 2), ("tables", 2)]), [cut(16), whole(2), whole(2)]);
 }
 
+/// One statement can read several sources and end at its limit. The source whose row didn't fit has more for certain.
+#[test]
+fn of_the_sources_of_a_cut_statement_only_the_one_that_lost_a_row_surely_has_more() {
+    let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
+    let sources = ["waits".to_owned(), "files".to_owned()];
+    let declared = PagedSnapshotDescription { sources: sources.to_vec(), ..declaration() };
+    let mut pages = SnapshotPages::new(&budget, &sources).unwrap();
+    let record =
+        |source: &str| SnapshotRecord { source: source.into(), record: source.to_owned(), complete_scope: true };
+    let rows = ["waits", "files", "files"].map(record).to_vec();
+    pages.admit(ReadBatch { rows, complete: true }, Ok).unwrap();
+    while pages.next_page().is_ok() {}
+    let scopes = sources.map(|source| SnapshotScope::Available {
+        source,
+        complete: false,
+        failure: None,
+        unread_counts: Vec::new(),
+        part: Some(SourcePart::UnknownRest),
+        unread_texts: None,
+    });
+    let snapshot = pages.completion(&declared, "2026-10-01T10:01:00Z".into(), scopes.into()).unwrap();
+    let told = snapshot.sources.iter().map(|source| (source.records, source.stopped, source.unknown_rest));
+    assert_eq!(told.collect::<Vec<_>>(), [(1, None, true), (1, Some(CollectionStop::RowLimit), false)]);
+}
+
 /// The same with a limit of bytes. A third of a row more is kept free for each source, so the parts differ by one row.
 #[test]
 fn a_long_list_is_cut_at_a_limit_of_bytes_like_at_one_of_rows() {

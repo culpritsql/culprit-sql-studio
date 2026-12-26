@@ -23,6 +23,10 @@ async fn a_query_limit_ends_the_real_replication_capture_and_a_row_limit_leaves_
             assert!(!sources.is_empty() && sources.iter().all(lacks_rows), "{sources:?}");
             let has_more = |source: &&StateSourceCoverage| source.stopped == Some(CollectionStop::RowLimit);
             assert_eq!(sources.iter().filter(has_more).count(), 1, "one row didn't fit: {sources:?}");
+            assert!(
+                sources.iter().all(|source| has_more(&source) != source.unknown_rest),
+                "each says why: {sources:?}"
+            );
         }
         .boxed_local()
     })

@@ -40,9 +40,14 @@ impl SourceCount {
                 Ok(StateSourceCoverage::unavailable(source, failure, None))
             }
             SnapshotScope::Available { source, complete, failure, unread_counts, part, unread_texts } => {
+                let part = match part {
+                    // A row of this very source didn't fit, so it has more.
+                    Some(SourcePart::UnknownRest) | None => self.cut.clone().or(part),
+                    known => known,
+                };
                 Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
                     .with_unread_counts(unread_counts)
-                    .with_part(part.or_else(|| self.cut.clone()))
+                    .with_part(part)
                     .with_failure(failure)
                     .with_unread_texts(unread_texts))
             }

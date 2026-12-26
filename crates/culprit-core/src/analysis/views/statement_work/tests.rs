@@ -315,6 +315,7 @@ fn report_for(
             unplaced: None,
             unread_blockers: None,
             unread_texts: None,
+            unknown_rest: false,
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };

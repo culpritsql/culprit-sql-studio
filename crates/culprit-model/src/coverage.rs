@@ -774,6 +774,9 @@ pub enum SourcePart {
     FirstRows,
     /// The first rows up to a limit of bytes. The next one had no room any more.
     FirstBytes,
+    /// One statement read this source together with others and ended at its limit of rows. A row that it left out can
+    /// belong to any of them, so nobody knows whether this source has more.
+    UnknownRest,
     /// The server had no room left for further statements. The capture can also have only a part of its list.
     FullList {
         calls: CallsWithoutEntry,
@@ -784,7 +787,7 @@ pub enum SourcePart {
 impl SourcePart {
     pub fn leaves_something_out(&self) -> bool {
         match self {
-            Self::Catalog(_) | Self::Costliest(_) | Self::FirstRows | Self::FirstBytes => true,
+            Self::Catalog(_) | Self::Costliest(_) | Self::FirstRows | Self::FirstBytes | Self::UnknownRest => true,
             Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
         }
     }
@@ -1015,6 +1018,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unread_texts: Option<UnreadAnswer>,
+    /// Set when the statement that read this source and others ended early, and nobody knows whether this one has more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub unknown_rest: bool,
 }
 impl StateSourceCoverage {
     /// What the source did deliver stays.
@@ -1068,6 +1075,7 @@ impl StateSourceCoverage {
             self.complete_scope = false;
             self.state = SourceState::Partial;
         }
+        self.unknown_rest = part == Some(SourcePart::UnknownRest);
         (self.part, self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Catalog(part)) => (Some(part), None, None),
             Some(SourcePart::Costliest(part)) => (None, Some(part), None),
@@ -1080,7 +1088,7 @@ impl StateSourceCoverage {
                 self.stopped = Some(CollectionStop::ByteLimit);
                 (None, None, None)
             }
-            None => (None, None, None),
+            Some(SourcePart::UnknownRest) | None => (None, None, None),
         };
         self
     }
@@ -1102,6 +1110,7 @@ impl StateSourceCoverage {
 
     /// What this source lacks although the capture ended in good order.
     pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
+        let rest = self.unknown_rest.then(|| crate::message!("collection.unknown_rest", source = self.source.as_str()));
         let part = self.part.as_ref().map(|part| part.message(&self.source));
         let costliest = self.costliest.map(|part| part.message(&self.source));
         let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
@@ -1117,7 +1126,8 @@ impl StateSourceCoverage {
         // Rows of an unknown server already say which right would show it.
         let right = self.missing_right.as_ref().filter(|_| placed).and_then(MissingRight::message);
         let counts = self.unread_counts_message();
-        let known = [part, costliest, without_entry, log, counts, refused, right, waits, blockers, texts, unplaced];
+        let known =
+            [rest, part, costliest, without_entry, log, counts, refused, right, waits, blockers, texts, unplaced];
         let messages = known.into_iter().flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
@@ -1187,6 +1197,7 @@ impl StateSourceCoverage {
             unplaced: None,
             unread_blockers: None,
             unread_texts: None,
+            unknown_rest: false,
         }
     }
     pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
@@ -1209,6 +1220,7 @@ impl StateSourceCoverage {
             unplaced: None,
             unread_blockers: None,
             unread_texts: None,
+            unknown_rest: false,
         }
     }
     pub fn not_applicable(source: String) -> Self {
@@ -1230,6 +1242,7 @@ impl StateSourceCoverage {
             unplaced: None,
             unread_blockers: None,
             unread_texts: None,
+            unknown_rest: false,
         }
     }
     /// A stopped source may have produced no rows. A partial read can supply a point only
@@ -1274,6 +1287,7 @@ impl StateSourceCoverage {
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
             && ((self.unread_blockers.is_none() && self.unread_texts.is_none()) || self.records > 0)
+            && (!self.unknown_rest || self.state == SourceState::Partial)
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -1400,6 +1414,25 @@ mod tests {
             let said = outcome.reason_text().unwrap();
             assert!(said.contains(words) && said.contains(&*hidden), "{said}");
         }
+    }
+
+    #[test]
+    fn a_source_that_a_cut_statement_read_with_others_says_that_nobody_knows_its_rest() {
+        let words = "The statement that read waits reached its row limit and ended early. Nobody knows whether waits has \
+                     more rows.";
+        for rows in [0, 3] {
+            let read =
+                StateSourceCoverage::observed("waits".into(), rows, true).with_part(Some(SourcePart::UnknownRest));
+            assert!(read.is_valid() && !read.fully_observed());
+            assert_eq!((read.state, read.stopped), (SourceState::Partial, None), "it may be whole");
+            let outcome = read_outcome(&read, rows as usize, true).unwrap();
+            assert_eq!((outcome.state, outcome.reason_text().unwrap()), (SourceState::Partial, words));
+            assert_eq!(serde_json::to_value(&read).unwrap()["unknown_rest"], true);
+            let state = if rows == 0 { SourceState::Empty } else { SourceState::Collected };
+            assert!(!StateSourceCoverage { state, complete_scope: true, ..read }.is_valid());
+        }
+        let whole = StateSourceCoverage::collected("waits".into(), 3);
+        assert!(whole.is_valid() && serde_json::to_value(&whole).unwrap().get("unknown_rest").is_none());
     }
 
     #[test]

@@ -3576,6 +3576,7 @@
   "collection.snapshot_no_window": "A current-state collection does not take a time window",
   "collection.source_not_ready": "The requested history window has not closed at the native source yet. Retry the same window.",
   "collection.source_stopped": "The telemetry source stopped before the read completed.",
+  "collection.unknown_rest": "The statement that read {source} reached its row limit and ended early. Nobody knows whether {source} has more rows.",
   "collection.unplaced.permission": "The server didn't return a usable {missing}. A login with {permission} can see it.",
   "collection.unplaced.product": "On {product}, the server didn't return a usable {missing}.",
   "collection.unplaced.product_permission": "On {product}, the server didn't return a usable {missing}. A login with {permission} can see it.",

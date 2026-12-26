@@ -378,9 +378,9 @@ impl PageObservation {
         let observed_until = execution.as_ref().map_or(after.at.clone(), |context| context.observed_until.clone());
         let sources = rows::sources(recipe, before);
         let cut = self.is_cut();
-        // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
         let complete_scope = visible && !cut;
-        let part = (cut && sources.len() == 1).then_some(SourcePart::FirstRows);
+        // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
+        let part = cut.then_some(if sources.len() == 1 { SourcePart::FirstRows } else { SourcePart::UnknownRest });
         Ok(SnapshotRecheck {
             settings_context: self.acquisition.as_ref().and_then(|_| self.request.settings(after.version)),
             execution,
@@ -397,7 +397,7 @@ impl PageObservation {
                                 failure: (memory_after != native::memory::Access::Available)
                                     .then(|| SourceFailure::missing(ALL_STATS)),
                                 unread_counts: Vec::new(),
-                                part: None,
+                                part: part.clone(),
                                 unread_texts: None,
                             },
                             native::memory::Access::Restricted => {
