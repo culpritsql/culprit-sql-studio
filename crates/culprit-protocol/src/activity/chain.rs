@@ -185,6 +185,9 @@ pub enum LockTaker {
     LastRequest {
         basis: DerivedLockBasis,
     },
+    /// The session ran nothing, and its transaction began before its last request. That request changes the object whose
+    /// lock the others wait for. An earlier one of the transaction can have taken the lock as well.
+    LastRequestChangesObject,
     Unknown {
         reason: DerivedUnproven,
     },
@@ -327,6 +330,10 @@ impl ChainAnswer {
         let lock_fits = self.lock.as_ref().is_none_or(|lock| match lock {
             LockTaker::Statement { .. } | LockTaker::ProbablyStatement => ran(WorkKind::Statement),
             LockTaker::LastRequest { .. } => ran(WorkKind::LastRequest),
+            LockTaker::LastRequestChangesObject => {
+                let mode = self.held.as_ref().and_then(|held| held.mode.as_ref());
+                ran(WorkKind::LastRequest) && mode.is_some_and(|mode| mode.changes_object)
+            }
             LockTaker::Unknown { reason } => reason.is_valid(),
         });
         let is_proven = !matches!(self.lock, None | Some(LockTaker::Unknown { .. }));

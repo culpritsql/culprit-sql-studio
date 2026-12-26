@@ -11016,6 +11016,7 @@
   "view.case.status.unestablished": "What was recorded doesn't show who or what is responsible.",
   "view.case.support.found_by_check": "The check found the problem in this statement.",
   "view.case.support.held_scarce_resource": "It held part of what ran short.",
+  "view.case.support.last_request_changes_object": "This request has ended, and it changes the object that the others waited for. The transaction began before it, so an earlier request of the same transaction can have taken the lock too.",
   "view.case.support.last_request_concluded": "The transaction began in this request, which has ended, so one of its statements took the lock. Nobody read the list of locks.",
   "view.case.support.last_request_listed": "The transaction began in this request, which has ended, and the server's list of locks shows that it had what the others waited for. So one of the request's statements took the lock.",
   "view.case.support.measured_work": "Most of the measured work has its hash. Whether all of that is this one statement isn't known.",

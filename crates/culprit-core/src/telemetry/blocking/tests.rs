@@ -34,8 +34,8 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRe
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
     activity::{
-        AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainMember, HeldLock,
-        LockTaker, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
+        AnswerPart, AskedChain, BlockingClosureDescription, BlockingClosureStatus, ChainAnswer, ChainMember,
+        EndedRequest, HeldLock, HeldLockMode, LockTaker, MAX_BLOCKING_DEPTH, MissingPart, MissingReason,
     },
     derived_diagnosis::participants::DerivedUnproven,
 };
@@ -873,16 +873,17 @@ fn a_proof_from_a_later_reading_counts_only_for_the_transaction_that_the_poll_sa
     let id = "9001".to_owned();
     native.transaction = Some(MssqlSessionTransaction { id, began_without_offset: None, opened_by_user: Some(false) });
     let head = ChainMember::of(&head);
-    let accepts = |lock: LockTaker, transaction: Option<&str>| {
+    let answers = |head: &ChainMember, lock: LockTaker, transaction: Option<&str>, mode: Option<HeldLockMode>| {
         let held = transaction.map(|transaction| HeldLock {
             seen_at: "2026-11-13T11:00:01Z".into(),
             transaction: transaction.into(),
             resource: ObservedWaitResource { kind: WaitResourceKind::DataLock, native: NativeIdentity::new("a row") },
-            mode: None,
+            mode,
         });
-        let answer = ChainAnswer { lock: Some(lock), held, ..ChainAnswer::about(&head) };
+        let answer = ChainAnswer { lock: Some(lock), held, ..ChainAnswer::about(head) };
         result.focus.is_answered_by(&AskedChain::of([head.clone()]), &[answer])
     };
+    let accepts = |lock: LockTaker, transaction: Option<&str>| answers(&head, lock, transaction, None);
     let basis = culprit_model::derived_diagnosis::DerivedLockBasis::ServerListed;
     for proven in [LockTaker::Statement { basis }, LockTaker::ProbablyStatement] {
         assert!(accepts(proven.clone(), Some("9001")), "{proven:?}");
@@ -893,4 +894,11 @@ fn a_proof_from_a_later_reading_counts_only_for_the_transaction_that_the_poll_sa
     let unknown = LockTaker::Unknown { reason: DerivedUnproven::StatementChanged };
     assert!(accepts(unknown.clone(), None) && accepts(unknown.clone(), Some("9001")));
     assert!(!accepts(unknown, Some("9002")));
+
+    let ended = EndedRequest { began: "2020-01-01T07:00:01".into(), ended: "2020-01-01T07:00:02".into() };
+    let idle = ChainMember { statement: None, code: None, query_hash: None, last_request: Some(ended), ..head.clone() };
+    let changed = |mode| answers(&idle, LockTaker::LastRequestChangesObject, Some("9001"), mode);
+    let mode = |changes_object| Some(HeldLockMode { native: "of this server".into(), changes_object });
+    assert!(changed(mode(true)));
+    assert!(!changed(mode(false)) && !changed(None), "the lock isn't the one of a change");
 }

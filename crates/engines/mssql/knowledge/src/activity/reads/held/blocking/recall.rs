@@ -154,4 +154,4 @@ impl<R: SqlServerSession> ActivityReader<R> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

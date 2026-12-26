@@ -460,6 +460,7 @@ fn only_a_statement_that_took_the_lock_is_responsible() {
         (request("51"), LockTaker::Statement { basis }, Status::StatementConfirmed),
         (request("51"), LockTaker::ProbablyStatement, Status::CandidatesOnly),
         (idle(), LockTaker::LastRequest { basis }, Status::CandidatesOnly),
+        (idle(), LockTaker::LastRequestChangesObject, Status::CandidatesOnly),
     ] {
         let (_, other) = judged_for("a row", end.clone(), lock.clone());
         assert_eq!(other, Status::ActorOnly, "the lock that was proven isn't the one that the others wait for");

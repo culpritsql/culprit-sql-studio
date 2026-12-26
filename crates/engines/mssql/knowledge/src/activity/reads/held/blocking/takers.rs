@@ -73,6 +73,11 @@ impl ChainEnd {
         Self { asked: end.clone(), head, wait_type, resource: observed.cloned(), kind }
     }
 
+    /// The session as the poll saw it.
+    pub(super) fn asked(&self) -> &ChainMember {
+        &self.asked
+    }
+
     /// SQL Server was asked about the transaction that the poll had seen, so it is the same one.
     fn held(&self, seen_at: &str, mode: Option<MssqlObjectLockMode>) -> Option<HeldLock> {
         Some(HeldLock {

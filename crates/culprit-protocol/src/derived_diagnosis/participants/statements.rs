@@ -396,6 +396,9 @@ pub enum DerivedStatementSupport {
     OwnTransaction,
     /// The transaction began in this request, which has ended. So one of its statements has the lock.
     InLastRequest { basis: DerivedLockBasis },
+    /// The transaction began before this request, which has ended and changes the object that the others wait for. An
+    /// earlier request of the transaction can have taken the lock as well.
+    LastRequestChangesObject,
     /// The same transaction was seen with it on that object earlier.
     SeenOnObject { observed_at: String, evidence: Vec<DiagnosticEvidenceRef> },
     /// It waited in a ring, such as a deadlock: for something that another one had, while others waited for what it had.
@@ -415,6 +418,7 @@ impl DerivedStatementSupport {
         match self {
             Self::WritesBlockedObject
             | Self::OwnTransaction
+            | Self::LastRequestChangesObject
             | Self::WaitedInRing
             | Self::HeldScarceResource
             | Self::OwnPlan
@@ -430,6 +434,7 @@ impl DerivedStatementSupport {
             Self::WritesBlockedObject
             | Self::OwnTransaction
             | Self::InLastRequest { .. }
+            | Self::LastRequestChangesObject
             | Self::WaitedInRing
             | Self::HeldScarceResource
             | Self::OwnPlan

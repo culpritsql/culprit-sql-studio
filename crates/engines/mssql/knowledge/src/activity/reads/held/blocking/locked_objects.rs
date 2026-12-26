@@ -53,6 +53,11 @@ impl Numbers {
     }
 }
 
+/// The database of what a lock is on.
+pub(super) fn locked_database(resource: &str) -> Option<i32> {
+    Numbers::of(resource).map(|numbers| numbers.database)
+}
+
 /// A lock that a session of the chain waited for when the poll saw it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WantedName {

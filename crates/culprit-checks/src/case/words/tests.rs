@@ -172,6 +172,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ServerListed },
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ConcludedFromTransaction },
         DerivedStatementSupport::SeenOnObject { observed_at: AT.into(), evidence: vec![receipt()] },
+        DerivedStatementSupport::LastRequestChangesObject,
         DerivedStatementSupport::WaitedInRing,
         DerivedStatementSupport::HeldScarceResource,
         DerivedStatementSupport::OwnPlan,

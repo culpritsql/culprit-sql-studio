@@ -14,7 +14,7 @@ async fn asking_about(sessions: Vec<NativeRow>) -> BlockingLookup {
     BlockingLookup { recorded, ..lookup_of(sessions[0].clone()).await }
 }
 
-fn text(ordinal: i64, text: Option<&str>, module: Option<&str>, last_batch: Option<&str>) -> NativeRow {
+pub(crate) fn text(ordinal: i64, text: Option<&str>, module: Option<&str>, last_batch: Option<&str>) -> NativeRow {
     let shown = |text: Option<&str>| text.map_or(Val::Null, |text| Val::Text(text.into()));
     let held_back = if text.is_none() { Some("being-changed") } else { None };
     NativeRow::of(&[

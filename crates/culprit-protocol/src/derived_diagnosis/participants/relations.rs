@@ -78,6 +78,7 @@ impl DerivedStatementSupport {
             Self::WritesBlockedObject
             | Self::OwnTransaction
             | Self::InLastRequest { .. }
+            | Self::LastRequestChangesObject
             | Self::SeenOnObject { .. } => ShownFor::TheTransaction,
         }
     }

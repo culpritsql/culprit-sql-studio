@@ -532,7 +532,11 @@ fn with_lock(
             Ok(participant.supported_in(shown, &DerivedStatementSupport::OwnTransaction))
         }
         (Some(LockTaker::LastRequest { basis }), Some(shown)) => {
-            Ok(participant.supported_by_its_last_request(shown, *basis))
+            let why = DerivedStatementSupport::InLastRequest { basis: *basis };
+            Ok(participant.supported_by_its_last_request(shown, &why))
+        }
+        (Some(LockTaker::LastRequestChangesObject), Some(shown)) => {
+            Ok(participant.supported_by_its_last_request(shown, &DerivedStatementSupport::LastRequestChangesObject))
         }
         // Without the lock that it is about, an answer proves nothing.
         (None, _) | (Some(_), None) => Ok(participant),

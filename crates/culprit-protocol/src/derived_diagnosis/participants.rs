@@ -17,8 +17,8 @@ use crate::{
 use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
     derived_diagnosis::{
-        DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind, DerivedParticipantRole as Role,
-        DerivedSessionState, DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
+        DerivedAttributionStatus as Status, DerivedObjectKind, DerivedParticipantRole as Role, DerivedSessionState,
+        DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
     },
     error_detail::DeliveryProblem,
     identity::{NativeActivityIdentity, SharedResourceKind},
@@ -423,14 +423,13 @@ impl DerivedParticipant {
         self
     }
 
-    /// The transaction that the others wait for began in the last request of this idle session.
-    pub fn supported_by_its_last_request(mut self, relation: DerivedRelation, basis: DerivedLockBasis) -> Self {
+    /// Gives a reason why the last request of this idle session may be responsible, seen with that relation.
+    pub fn supported_by_its_last_request(mut self, relation: DerivedRelation, why: &DerivedStatementSupport) -> Self {
         for known in &mut self.statements {
             if let DerivedParticipantStatement::Previous { statement } = known
                 && statement.is_known()
             {
-                let why = DerivedStatementSupport::InLastRequest { basis };
-                let support = vec![DerivedReason { why, relations: vec![relation.clone()] }];
+                let support = vec![DerivedReason { why: why.clone(), relations: vec![relation.clone()] }];
                 *known = DerivedParticipantStatement::Supported { statement: statement.clone(), support };
             }
         }

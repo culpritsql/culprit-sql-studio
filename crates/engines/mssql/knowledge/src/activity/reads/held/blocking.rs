@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+mod last_change;
 mod locked_objects;
 pub mod metadata_locks;
 pub mod output_context;
@@ -129,6 +130,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let gone_before = gone_before.or(gone(self, failed));
         let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
         note(AnswerPart::ObjectName, failed);
+        last_change::name_last_changes(&focus.ends, &mut answers);
         Ok(answers)
     }
     fn require_blocking_connection(&self, original: Option<u64>) -> Result<()> {

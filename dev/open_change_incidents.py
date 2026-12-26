@@ -96,6 +96,8 @@ def unanswered(folder, incident, changing, waiting):
         return "the first answer shows a value of the statement"
     if not ((head.get("held") or {}).get("mode") or {}).get("changes_object"):
         return "the first answer doesn't say that the session changes an object"
+    if (head.get("lock") or {}).get("kind") != "last-request-changes-object":
+        return f"the first answer says {head.get('lock')} about the batch that changes the procedure"
     if not any((answer.get("waited_for") or {}).get("name") == "dbo.PlaceOrder" for answer in answers):
         return "the first answer doesn't name the procedure"
     if len(answers) + left_out != 1 + len(waiting):

@@ -289,6 +289,9 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
         DerivedStatementSupport::InLastRequest { basis: DerivedLockBasis::ConcludedFromTransaction } => {
             message!("view.case.support.last_request_concluded")
         }
+        DerivedStatementSupport::LastRequestChangesObject => {
+            message!("view.case.support.last_request_changes_object")
+        }
         DerivedStatementSupport::SeenOnObject { observed_at, .. } => {
             message!("view.case.support.seen_on_object", at = MessageValue::name(observed_at))
         }
