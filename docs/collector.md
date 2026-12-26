@@ -3469,7 +3469,7 @@ this in its state directory, so a restart doesn't begin with the piece that fail
 | `search` | the search for questions | never |
 | `upkeep` | what answered questions leave behind, or the end of the incidents of one database that nobody reads any more | never |
 | `schedule` | the choice of the next read | never |
-| `synthesis` | the reports about saved samples | never |
+| `synthesis` | the analysis of one sample that didn't end within 30 seconds, with the place `synthesis.out_of_time` | 6 tries. The sample stays in the archive without an analysis, and a report about that time counts it. |
 | `health` | the state that `/ready` and `/metrics` show | never |
 
 When three different pieces of a stage fail one after the other at the same place in the code, not the pieces are broken

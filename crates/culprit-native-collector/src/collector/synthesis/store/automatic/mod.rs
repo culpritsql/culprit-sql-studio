@@ -11,7 +11,7 @@ use crate::collector::outbox::{
 };
 use crate::collector::synthesis::*;
 use crate::collector::{answers, ledger};
-use culprit_collector::failing::rule_of;
+use culprit_collector::failing::{Failed, Stage, rule_of};
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -22,7 +22,7 @@ mod context;
 mod heads;
 mod journal;
 mod points;
-use context::{decode_plan, encode_plan};
+use context::{ContextPlan, decode_plan, encode_plan};
 pub(crate) use journal::{before_remove, committed, pending};
 pub(crate) use points::pin_diagnostic_history;
 
@@ -69,12 +69,43 @@ impl OutboxDelivery {
 
     /// One turn owns metadata selection, every selected EOF proof, analysis and the ordinary Ready writer.
     /// The host drives this alongside its existing delivery work; no new source/scheduler is constructed.
+    ///
+    /// An analysis that ran out of time rests, and the others go on. It's tried again after a while and given up in the end.
     pub async fn synthesize_pending(
         &self,
         automatic: &AutomaticSynthesis,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
     ) -> Result<SynthesisTurn> {
+        let records = self.records();
+        let resting = records.resting(Stage::Synthesis);
+        match self.attempt(automatic, resting, operation, worker_guard).await? {
+            Attempt::Ended(turn) => {
+                // Whatever its result is, there was time for this one.
+                if let SynthesisTurn::Committed { primary, .. } | SynthesisTurn::Failed { primary, .. } = &turn {
+                    records.went_well(Stage::Synthesis, &primary.capture.observation_id).await?;
+                }
+                Ok(turn)
+            }
+            Attempt::OutOfTime(late) => {
+                let sample = &late.job.primary.capture.observation_id;
+                let failed = Failed::new(Stage::Synthesis, sample).of(&late.connection);
+                if records.failed(failed, &late.error).await?.is_given_up() {
+                    return self.files.run(|| move |files| files.give_up(&late.job, &late.error)).await;
+                }
+                Ok(SynthesisTurn::Deferred { reason: SynthesisDeferral::LocalBudget })
+            }
+        }
+    }
+
+    /// `resting` are the originals whose turn hasn't come again.
+    async fn attempt(
+        &self,
+        automatic: &AutomaticSynthesis,
+        resting: Vec<String>,
+        operation: OperationHandle,
+        worker_guard: impl Send + 'static,
+    ) -> Result<Attempt> {
         let budget = automatic.budget();
         let control = control(operation, budget)?;
         let analyzer = automatic.analyzer()?;
@@ -83,23 +114,21 @@ impl OutboxDelivery {
         control.check()?;
         self.with_read_operation(control, worker_guard, move |files, control| {
             if !files.local_output_mutation_ready()? {
-                return Ok(CaptureWork::Read(SynthesisTurn::Deferred {
-                    reason: SynthesisDeferral::NativeCaptureOwned,
-                }));
+                return Ok(deferred(SynthesisDeferral::NativeCaptureOwned));
             }
             if !files.extensions.synthesis_registered()
                 || files.journal.with_conn(journal::registration)?.as_ref() != Some(&registration)
             {
-                return Ok(CaptureWork::Read(SynthesisTurn::Deferred { reason: SynthesisDeferral::PolicyMismatch }));
+                return Ok(deferred(SynthesisDeferral::PolicyMismatch));
             }
             let selected = files.journal.with_accounted_tx(|tx| {
                 journal::backfill::<SnapshotDataset>(tx, &registration, &|| control.check())?;
-                let job = journal::next(tx, &registration, decode_plan)?;
+                let job = journal::next(tx, &registration, &resting, decode_plan)?;
                 control.check()?;
                 Ok(job)
             })?;
             let Some(job) = selected else {
-                return Ok(CaptureWork::Read(SynthesisTurn::Idle));
+                return Ok(CaptureWork::Read(Attempt::Ended(SynthesisTurn::Idle)));
             };
             let attempted = (|| {
                 let mut read = CompletedCaptureRead::synthesis_control(job.primary.clone(), budget, control.clone())?;
@@ -148,7 +177,7 @@ impl OutboxDelivery {
                     let primary = job.primary;
                     let refused = refused.into_iter().map(Into::into).collect();
                     let turn = SynthesisTurn::Committed { primary, output, queue_retired, lost, refused };
-                    Ok(CaptureWork::Committed(turn))
+                    Ok(CaptureWork::Committed(Attempt::Ended(turn)))
                 }
                 Err(error) => {
                     if control.is_cancelled() {
@@ -158,9 +187,7 @@ impl OutboxDelivery {
                     if stopped.is_none()
                         && error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired))
                     {
-                        return Ok(CaptureWork::Read(SynthesisTurn::Deferred {
-                            reason: SynthesisDeferral::NativeCaptureOwned,
-                        }));
+                        return Ok(deferred(SynthesisDeferral::NativeCaptureOwned));
                     }
                     // An allocated local output may already be durably complete even if its caller lost a receipt.
                     // Keep the job for the existing recovery/idempotence owner; never record a guessed failure.
@@ -168,26 +195,44 @@ impl OutboxDelivery {
                         return Err(stopped.unwrap_or(error));
                     }
                     if stopped.is_none() && OutboxProblem::refused_for_room(&error) {
-                        return Ok(CaptureWork::Read(SynthesisTurn::Deferred {
-                            reason: SynthesisDeferral::QueueBackpressure,
-                        }));
+                        return Ok(deferred(SynthesisDeferral::QueueBackpressure));
                     }
-                    // No output owner exists and canonical/native work has already returned. Only the
-                    // bounded terminal transaction remains; it cannot restart a read or renew its allowance.
                     if control.is_cancelled() {
                         return Err(locate_error!(CollectionStop::Cancelled.error()));
                     }
-                    let failure = stopped.unwrap_or(error);
-                    files.journal.with_accounted_tx(|tx| journal::failed(tx, &job, failure.code))?;
-                    // This is a known FAILED metadata commit, never a successful diagnosis. Its receipt
-                    // must survive the read deadline just as a known output commit survives cancellation.
-                    let (code, rule) = (failure.code, rule_of(&failure));
-                    Ok(CaptureWork::Committed(SynthesisTurn::Failed { primary: job.primary, code, rule }))
+                    let error = stopped.unwrap_or(error);
+                    // What is known about this try must survive the end of its time.
+                    if CollectionStop::from_error(&error) == CollectionStop::TimedOut {
+                        // The same name in each step, so that a machine without time for any analysis can be told from
+                        // a sample that takes too long.
+                        let error = locate_error!(CollectionStop::TimedOut.error(), "synthesis.out_of_time");
+                        let connection = files.journal.capture(&job.primary.capture.observation_id)?.connection;
+                        return Ok(CaptureWork::Committed(Attempt::OutOfTime(Late { job, connection, error })));
+                    }
+                    Ok(CaptureWork::Committed(Attempt::Ended(files.give_up(&job, &error)?)))
                 }
             }
         })
         .await
     }
+}
+
+/// What became of the analysis that was due.
+enum Attempt {
+    Ended(SynthesisTurn),
+    /// A limit of time says something about this machine and not about the sample, so nothing is decided yet.
+    OutOfTime(Late),
+}
+
+/// It still waits in the queue.
+struct Late {
+    job: journal::Job<ContextPlan>,
+    connection: String,
+    error: culprit_model::Error,
+}
+
+fn deferred(reason: SynthesisDeferral) -> CaptureWork<Attempt> {
+    CaptureWork::Read(Attempt::Ended(SynthesisTurn::Deferred { reason }))
 }
 
 fn control(operation: OperationHandle, budget: CompletedCaptureBudget) -> Result<ReadControl> {
@@ -216,6 +261,12 @@ pub(crate) fn check_host_ready(
 }
 
 impl Files {
+    /// Takes the analysis off the queue without a result. The queue remembers that there was one.
+    fn give_up(&mut self, job: &journal::Job<ContextPlan>, error: &culprit_model::Error) -> Result<SynthesisTurn> {
+        self.journal.with_accounted_tx(|tx| journal::failed(tx, job, error.code))?;
+        Ok(SynthesisTurn::Failed { primary: job.primary.clone(), code: error.code, rule: rule_of(error) })
+    }
+
     pub(in crate::collector) fn register_synthesis(&mut self, registration: &SynthesisRegistration) -> Result<()> {
         if self.lifecycle.native_reservation_started() || !self.local_output_mutation_ready()? {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));

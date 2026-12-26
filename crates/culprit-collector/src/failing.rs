@@ -5,7 +5,7 @@
 //! what works on them. Then nothing is given up, and one try now and then shows whether it works again.
 use crate::{delivery::recovery::unreachable, ending::Ending};
 use culprit_evidence::analytical::answer::has_other_columns;
-use culprit_model::{Error, error::FailureClass, error_detail::OutboxProblem, format, t};
+use culprit_model::{Error, error::FailureClass, error_detail::OutboxProblem, format, t, valid_digest};
 use culprit_protocol::{FailedPiece, FailedStage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -70,8 +70,8 @@ stages! {
     Upkeep, "upkeep", None;
     /// The choice of the next read.
     Schedule, "schedule", None;
-    /// The reports about saved samples.
-    Synthesis, "synthesis", None;
+    /// The report about one saved sample, if there was no time for it. The later ones go on.
+    Synthesis, "synthesis", ALONE;
     /// The state that the probes and the metrics show.
     Health, "health", None;
 }
@@ -214,6 +214,11 @@ impl<'a> Failed<'a> {
         let comes_back = stage.tries().is_none();
         let (is_final, is_own_fault) = (false, false);
         Self { stage, piece, connection: None, group: None, is_final, is_own_fault, comes_back, connections: 1 }
+    }
+
+    /// The connection that the piece came from. A saved digest instead of its name names nobody.
+    pub fn of(self, connection: &'a str) -> Self {
+        Self { connection: Some(connection).filter(|name| !valid_digest(name)), ..self }
     }
 
     /// A turn of work that comes back anyway.

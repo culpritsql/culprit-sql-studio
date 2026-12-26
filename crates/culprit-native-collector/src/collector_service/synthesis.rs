@@ -44,9 +44,16 @@ pub(super) async fn run(
 ) -> Result<(), Ended> {
     let records = delivery.records().clone();
     while !cancellation.is_cancelled() {
-        if !records.waits(Stage::Synthesis, Stage::Synthesis.word()) {
-            let done = turn(&delivery, automatic, cancellation, health, reporter).await;
-            if records.turn(Stage::Synthesis, true, done).await?.unwrap_or_default() {
+        let rests = records.waits(Stage::Synthesis, Stage::Synthesis.word());
+        let done = if rests {
+            report_backlog(&delivery, cancellation, health, reporter).await.map(|()| None)
+        } else {
+            turn(&delivery, automatic, cancellation, health, reporter).await.map(Some)
+        };
+        // Only a turn shows that the analyses work again.
+        if !matches!(done, Ok(None)) {
+            let more_waits = records.turn(Stage::Synthesis, true, done).await?.flatten();
+            if more_waits.unwrap_or_default() {
                 tokio::task::yield_now().await;
                 continue;
             }
@@ -76,23 +83,30 @@ async fn turn(
     }
     health.synthesis(&turn)?;
     reporter.synthesis(&turn)?;
+    report_backlog(delivery, cancellation, health, reporter).await?;
+    Ok(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. }))
+}
+
+/// What waits, also while the analyses themselves rest. Otherwise it would look as if nobody worked on them any more.
+async fn report_backlog(
+    delivery: &OutboxDelivery,
+    cancellation: &CancellationToken,
+    health: &CollectorHealth,
+    reporter: &dyn ServiceReporter,
+) -> Result<()> {
     if cancellation.is_cancelled() {
-        return Ok(false);
+        return Ok(());
     }
     let guard = OperationGuard::until_dropped();
     let backlog = delivery.synthesis_backlog(guard.handle(), ());
     match settle(cancellation, guard, backlog).await {
-        Err(error) if cancelled(&error, cancellation) => Ok(false),
+        Err(error) if cancelled(&error, cancellation) => Ok(()),
         Err(error) => {
             let deferred = deferral(error)?;
             health.synthesis(&deferred)?;
-            reporter.synthesis(&deferred)?;
-            Ok(false)
+            reporter.synthesis(&deferred)
         }
-        Ok(backlog) => {
-            health.synthesis_backlog(&backlog)?;
-            Ok(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. }))
-        }
+        Ok(backlog) => health.synthesis_backlog(&backlog),
     }
 }
 

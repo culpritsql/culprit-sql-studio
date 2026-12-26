@@ -116,8 +116,8 @@ fn empty_watermark(watermark: &SynthesisFailureWatermark) {
 }
 
 #[tokio::test]
-async fn explicit_local_budget_failures_retire_only_that_job_and_the_next_original_is_still_analyzed() {
-    for reason in [CollectionStop::ByteLimit, CollectionStop::RowLimit, CollectionStop::TimedOut] {
+async fn a_sample_that_is_too_large_is_given_up_at_once_and_the_next_one_is_still_analyzed() {
+    for reason in [CollectionStop::ByteLimit, CollectionStop::RowLimit] {
         let temp = tempfile::tempdir().unwrap();
         let (root, mut outbox) = box_at(&temp);
         let (_, automatic) = failing(reason);
@@ -166,7 +166,7 @@ impl Synthesizer for HeldOnce {
     }
 }
 #[tokio::test(start_paused = true)]
-async fn an_actual_local_deadline_is_a_durable_failed_job_without_expiring_the_outer_owner_or_losing_later_work() {
+async fn an_actual_local_deadline_lets_the_analysis_wait_without_expiring_the_outer_owner_or_losing_later_work() {
     let temp = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temp);
     let (entered, started) = tokio::sync::oneshot::channel();
@@ -199,15 +199,17 @@ async fn an_actual_local_deadline_is_a_durable_failed_job_without_expiring_the_o
         *mutex.lock().unwrap() = true;
         ready.notify_one();
     }
-    let SynthesisTurn::Failed { primary, code, .. } = synthesis.await.unwrap() else { panic!() };
-    assert_eq!(primary, original(&root, &first));
-    assert_eq!(code, culprit_model::ErrorCode::Timeout);
+    let late = synthesis.await.unwrap();
+    assert!(matches!(late, SynthesisTurn::Deferred { reason: SynthesisDeferral::LocalBudget }), "{late:?}");
     assert!(!owner.handle().is_cancelled());
     assert!(!owner.handle().remaining().is_zero());
-    assert_eq!(delivery.synthesis_backlog(owner.handle(), ()).await.unwrap().failure_watermark.total, 1);
+    assert_eq!(delivery.synthesis_backlog(owner.handle(), ()).await.unwrap().failure_watermark.total, 0);
     let next = delivery.synthesize_pending(&automatic, owner.handle(), ()).await.unwrap();
     assert!(matches!(next, SynthesisTurn::Committed { primary, .. } if primary == original(&root, &second)));
-    assert_eq!(counts(&outbox).await, (0, 2, 1, 0));
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    let again = delivery.synthesize_pending(&automatic, owner.handle(), ()).await.unwrap();
+    assert!(matches!(again, SynthesisTurn::Committed { primary, .. } if primary == original(&root, &first)));
+    assert_eq!(counts(&outbox).await, (0, 2, 2, 0));
 }
 
 #[tokio::test]

@@ -223,14 +223,10 @@ impl NativeQueue<'_> {
     async fn failed(
         &mut self,
         SelectedInput { observation, target }: SelectedInput,
-        connection: Option<String>,
+        connection: &str,
         error: &Error,
     ) -> Result<DiagnosticTurn> {
-        let failed = Failed {
-            connection: connection.as_deref(),
-            group: target.as_deref(),
-            ..Failed::new(Stage::Analysis, &observation)
-        };
+        let failed = Failed { group: target.as_deref(), ..Failed::new(Stage::Analysis, &observation).of(connection) };
         if !self.outbox.records().failed(failed, error).await?.is_given_up() {
             return Ok(DiagnosticTurn::Resting);
         }
@@ -296,7 +292,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
             self.outbox.queue_room().await?.admit_diagnosis()?;
         }
         let observation = input.parent.capture.observation_id.clone();
-        let connection = Some(input.connection.clone()).filter(|connection| !culprit_model::valid_digest(connection));
+        let connection = input.connection.clone();
         let turn = Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await;
         match self.outbox.finish_step(turn).await {
             Ok(DiagnosticTurn::Committed) => {
@@ -314,7 +310,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
             Err(error) if is_its_own(&error) => {
                 self.outbox.release_original_histories().await?;
                 match self.selected.take() {
-                    Some(selected) => self.failed(selected, connection, &error).await,
+                    Some(selected) => self.failed(selected, &connection, &error).await,
                     None => Err(error),
                 }
             }

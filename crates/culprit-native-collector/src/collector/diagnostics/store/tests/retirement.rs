@@ -125,7 +125,7 @@ impl Fixture {
             .journal
             .with_accounted_tx(|tx| {
                 let expected = queue::registration(tx)?.unwrap();
-                let job = queue::next::<()>(tx, &expected, |_| Ok(()))?.unwrap();
+                let job = queue::next::<()>(tx, &expected, &[], |_| Ok(()))?.unwrap();
                 assert_eq!(job.primary.capture.observation_id, id, "the oldest analysis runs first");
                 queue::failed(tx, &job, culprit_model::ErrorCode::Internal)
             })

@@ -218,12 +218,16 @@ fn primary_receipt(id: &str, encoded: &str) -> Result<DiagnosticCaptureRef> {
     Ok(primary)
 }
 
+/// The oldest one that isn't `resting`.
 pub fn next<P>(
     tx: &CaptureTx<'_>,
     expected: &SynthesisRegistration,
+    resting: &[String],
     decode_plan: fn(&str) -> Result<P>,
 ) -> Result<Option<Job<P>>> {
-    let Some(id) = selection::oldest_candidate(tx, &pending_candidates(tx)?)? else { return Ok(None) };
+    let mut candidates = pending_candidates(tx)?;
+    candidates.retain(|id| !resting.contains(id));
+    let Some(id) = selection::oldest_candidate(tx, &candidates)? else { return Ok(None) };
     let (policy, encoded, plan): (String, String, Option<String>) = tx
         .db()
         .query_row("SELECT policy_key,primary_json,plan_json FROM synthesis_jobs WHERE primary_id=?1", [&id], |row| {
