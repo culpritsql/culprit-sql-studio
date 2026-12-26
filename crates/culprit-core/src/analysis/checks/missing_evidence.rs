@@ -1,4 +1,4 @@
-//! Missing evidence never raises a severity, clears a problem or creates a finding.
+//! Missing evidence never raises a severity, makes a finding surer, clears a problem or creates a finding.
 //!
 //! Every demo scan, and a small scan for each problem no demo has, is analyzed again without one thing it measured:
 //! first each number, time and yes-or-no, blanked in every row that has it, then each source, read in part, not at all
@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-use culprit_check_kit::test_support::{Places, is_blanked, is_measured, places};
+use culprit_check_kit::test_support::{Places, claims_more, is_blanked, is_measured, places};
 use culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES;
 use culprit_model::{
     check_evidence::{CheckAssessment, CheckStatus},
@@ -338,9 +338,7 @@ fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'st
     let mut problems = Vec::new();
     for finding in &less.findings {
         if let Some(before) = more.findings.iter().find(|before| before.id == finding.id) {
-            if finding.severity > before.severity {
-                problems.push(format!("{} goes from {:?} to {:?}", finding.id, before.severity, finding.severity));
-            }
+            problems.extend(claims_more(&before.base, &finding.base));
             continue;
         }
         // It was there before, but its list was full.

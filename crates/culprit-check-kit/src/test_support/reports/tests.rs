@@ -1,5 +1,8 @@
 //! What counts as a try with less evidence.
-use super::{super::ScanFixture, Run, SharedCheck, checks_without_a_scan, findings_prepared};
+use super::{
+    super::ScanFixture, Confidence, Finding, Run, Severity, SharedCheck, checks_without_a_scan, claims_more,
+    findings_prepared, unworded_finding,
+};
 use culprit_model::{SourceState, catalog::Setting, coverage::sources};
 use std::cell::Cell;
 
@@ -40,6 +43,25 @@ fn a_listed_check_that_no_scan_makes_report_is_named() {
     }
     let silent = checks_without_a_scan(env!("CARGO_MANIFEST_DIR"), Listed::ALL, &[SharedCheck::Config]);
     assert_eq!(silent, ["silent", "config"]);
+}
+
+#[test]
+fn a_finding_claims_more_when_it_gets_more_severe_or_surer_of_the_same() {
+    let finding = |severity, confidence| Finding { severity, confidence, ..unworded_finding() };
+    let before = finding(Severity::Medium, Confidence::Medium);
+    for (severity, confidence, claims) in [
+        (Severity::High, Confidence::Low, true),
+        (Severity::Medium, Confidence::High, true),
+        (Severity::Medium, Confidence::Medium, false),
+        (Severity::Medium, Confidence::Low, false),
+        (Severity::Low, Confidence::High, false),
+    ] {
+        assert_eq!(
+            claims_more(&before, &finding(severity, confidence)).is_some(),
+            claims,
+            "{severity:?} {confidence:?}"
+        );
+    }
 }
 
 /// Without one of them the other would settle what the scan leaves open, and a check would seem to say more with less.

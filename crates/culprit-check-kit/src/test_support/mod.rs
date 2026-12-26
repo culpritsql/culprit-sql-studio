@@ -17,6 +17,6 @@ pub use fixture::{FixtureScan, ScanFixture};
 pub use measurements::{Places, is_blanked, is_measured, places};
 pub use plans::{plan_of, step};
 pub use reports::{
-    Run, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity, unsorted_arguments,
-    unsorted_in, unworded_finding, without_a_recipe,
+    Run, assert_reports, checks_without_a_scan, claims_more, findings, findings_prepared, run, severity,
+    unsorted_arguments, unsorted_in, unworded_finding, without_a_recipe,
 };
