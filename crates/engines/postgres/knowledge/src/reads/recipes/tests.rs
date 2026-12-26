@@ -523,8 +523,8 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
                 assert_eq!((read.limit.statement_timeout_ms, read.limit.max_snapshot_rows), (1_000, 100_000));
                 continue;
             }
-            Route::Activity | Route::Snapshot(Statements) => 7,
-            Route::CurrentRequestWork => 8,
+            Route::Snapshot(Statements) => 7,
+            Route::Activity | Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
             Route::MaintenanceProgress => 11,
             Route::TransactionMetadata => 12,
