@@ -7,7 +7,13 @@ use crate::{
     capture_history::{RecordedRead, SavedCapture},
     own_rows::HostRow,
 };
-use culprit_model::{MeasurementScope, Result};
+use culprit_model::{
+    MeasurementScope, Result,
+    catalog::{IndexStat, TableStat},
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    native_counters::NativeCounterSet,
+    resources::SpaceUsage,
+};
 
 /// Where a scan keeps one whole read of an engine.
 pub enum Place<'a, Own> {
@@ -38,6 +44,39 @@ pub trait ScanFacts<Own> {
     /// For a kind of fact that a scan can have several of.
     fn add(&mut self, source: &str, scope: MeasurementScope, fact: Own);
     fn remove(&mut self, unwanted: &dyn Fn(&Own) -> bool);
+}
+
+/// What a scan measured for any engine. A report of one engine can need it beside its own facts.
+pub trait ScanMeasures {
+    fn counters(&self) -> &[NativeCounterSet];
+    fn spaces(&self) -> impl Iterator<Item = &SpaceUsage>;
+}
+
+/// The tables and indexes of a scan, each with what one engine keeps on it. The others are left out.
+pub trait OwnCatalog<Table, Index> {
+    fn tables<'a>(&'a self) -> impl Iterator<Item = (&'a TableStat, &'a Table)>
+    where
+        Table: 'a;
+    fn indexes<'a>(&'a self) -> impl Iterator<Item = (&'a IndexStat, &'a Index)>
+    where
+        Index: 'a;
+}
+
+/// The plans of a scan's statements for which one engine counted something that only it has. The others are left out.
+pub trait OwnPlans<Own> {
+    /// The source that the scan read its statements from. `None` if it read none.
+    fn statements_from(&self) -> Option<&str>;
+    fn plans<'a>(&'a self) -> impl Iterator<Item = OwnPlan<'a, Own>>
+    where
+        Own: 'a;
+}
+
+pub struct OwnPlan<'a, Own> {
+    pub query_id: &'a str,
+    pub query_identity: Option<&'a NativeQueryIdentity>,
+    pub plan_id: &'a str,
+    pub plan_identity: Option<&'a NativePlanIdentity>,
+    pub own: &'a Own,
 }
 
 /// A kind of saved read that a scan can have several of: where it is read from, and the fact that holds it.

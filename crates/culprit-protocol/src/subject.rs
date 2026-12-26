@@ -3,9 +3,10 @@
 use std::time::SystemTime;
 
 use culprit_model::{
-    EngineId, Error, ErrorCode, MeasurementScope, Result,
+    EngineId, Error, ErrorCode, MeasurementScope, Result, ServerInfo,
     identity::{ConfiguredConnectionIdentity, DatabaseIdentity, SharedResourceIdentity, SharedResourceKind},
     parse_utc_instant, t,
+    time::{Comparison, ComparisonReason},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -148,6 +149,40 @@ impl CollectionTarget {
             }
             _ => false,
         }
+    }
+
+    /// Compare the database that a read names with the one that a scan is about. An unknown identity establishes
+    /// neither whose read it is nor that it goes on from an earlier one. A read that stands on its own needs no scan.
+    pub fn compare_with_scan(&self, server: &ServerInfo, identity: Option<&DatabaseIdentity>) -> Comparison {
+        if self.engine() != server.engine {
+            return Comparison::Incompatible(ComparisonReason::DifferentEngine);
+        }
+        let Some(database) = self.database() else {
+            return Comparison::Incompatible(ComparisonReason::UnknownIdentity);
+        };
+        if database.database != server.database {
+            return Comparison::Incompatible(ComparisonReason::DifferentDatabase);
+        }
+        identity
+            .map_or(Comparison::Incompatible(ComparisonReason::UnknownIdentity), |scanned| scanned.comparison(database))
+    }
+
+    /// Is this the database that a scan is about, by the identity that the server itself gave it? It can have another
+    /// address or a new name. An unknown identity never establishes a match. Whoever owns the read checks its rows.
+    pub fn is_scanned_database(&self, server: &ServerInfo, identity: Option<&DatabaseIdentity>) -> bool {
+        let known = |database: &DatabaseIdentity| {
+            database.incarnation.as_deref().is_some_and(|incarnation| !incarnation.trim().is_empty())
+        };
+        let (Some(original), Some(scanned)) = (self.database(), identity) else {
+            return false;
+        };
+        scanned.engine == server.engine
+            && scanned.database == server.database
+            && original.engine == scanned.engine
+            && !scanned.database.trim().is_empty()
+            && known(original)
+            && known(scanned)
+            && matches!((original.telemetry_id(), scanned.telemetry_id()), (Ok(one), Ok(other)) if one == other)
     }
 
     /// The canonical target key used in immutable records and checkpoint indexes.

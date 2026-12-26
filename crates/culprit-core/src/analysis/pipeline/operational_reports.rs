@@ -5,7 +5,7 @@ use crate::{
     EngineReport, JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail,
     SnapshotDraft as Snapshot,
 };
-use culprit_check_kit::own_reports::{ReportContext, ReportRun};
+use culprit_check_kit::own_reports::{Refused, ReportContext, ReportRun};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
 use culprit_check_kit::sections::GenericDecl;
 use culprit_model::engine_access::EngineAccess;
@@ -39,6 +39,16 @@ impl Contribution for NativeDetail {
     }
 }
 
+fn context(snapshot: &Snapshot, access: EngineAccess) -> ReportContext<'_> {
+    ReportContext {
+        server: &snapshot.server,
+        identity: snapshot.identity.as_ref(),
+        taken_at: &snapshot.taken_at,
+        sources: &snapshot.sources,
+        access,
+    }
+}
+
 impl ReportPreparation<'_> {
     pub(super) fn project<R: EngineOwners<EngineId>, Body: From<R>, D: Contribution>(
         &mut self,
@@ -54,18 +64,44 @@ impl ReportPreparation<'_> {
 
     /// A report that only this engine has. The engine computes it from its own facts, and the result is written here.
     fn own(&mut self, explain: &ReportRun<EngineFact, EngineReport>) {
-        let snapshot = &*self.snapshot;
-        let context = ReportContext {
-            server: &snapshot.server,
-            identity: snapshot.identity.as_ref(),
-            taken_at: &snapshot.taken_at,
-            sources: &snapshot.sources,
-        };
-        let facts: Vec<_> = snapshot.observations.iter().filter_map(|row| row.body.engine_fact()).collect();
-        match explain(&context, &facts) {
-            Some(Ok(report)) => self.sections.push(report.bind(self.origin.clone())),
-            Some(Err(refused)) => self.snapshot.record_unavailable_evidence(&refused.source, refused.reason),
-            None => {}
+        let facts: Vec<_> = self.snapshot.observations.iter().filter_map(|row| row.body.engine_fact()).collect();
+        let explained = explain(&context(self.snapshot, self.access), &facts);
+        if let Some(report) = explained.and_then(|report| self.admit(report)) {
+            self.sections.push(report.bind(self.origin.clone()));
+        }
+    }
+
+    /// What doesn't hold up is said under the source that it came from.
+    fn admit<R>(&mut self, explained: std::result::Result<R, Refused>) -> Option<R> {
+        explained.map_err(|refused| self.snapshot.record_unavailable_evidence(&refused.source, refused.reason)).ok()
+    }
+
+    /// A report that an engine makes of the scan, in the place of a section that Core still lists itself.
+    pub(super) fn scanned<R: EngineOwners<EngineId>, Body: From<R>, D: Contribution>(
+        &mut self,
+        explain: fn(&ReportContext<'_>, &Snapshot) -> Option<std::result::Result<R, Refused>>,
+        detail: fn(Body) -> D,
+    ) {
+        if R::FIXED_OWNER.is_none_or(|owner| owner == self.engine)
+            && let Some(report) = explain(&context(self.snapshot, self.access), self.snapshot)
+            && let Some(report) = self.admit(report)
+        {
+            self.sections.push(detail(report.into()).section(self.origin.clone()));
+        }
+    }
+
+    /// The same for several reports in one section. One that doesn't hold up takes none of the others with it.
+    pub(super) fn all_scanned<R: EngineOwners<EngineId>, D: Contribution>(
+        &mut self,
+        explain: fn(&ReportContext<'_>, &Snapshot) -> Vec<std::result::Result<R, Refused>>,
+        detail: fn(Vec<R>) -> D,
+    ) {
+        if R::FIXED_OWNER.is_none_or(|owner| owner == self.engine) {
+            let explained = explain(&context(self.snapshot, self.access), self.snapshot);
+            let reports: Vec<_> = explained.into_iter().filter_map(|report| self.admit(report)).collect();
+            if !reports.is_empty() {
+                self.sections.push(detail(reports).section(self.origin.clone()));
+            }
         }
     }
 

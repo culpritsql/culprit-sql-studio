@@ -267,3 +267,67 @@ fn discovery_rejects_duplicate_wrong_scope_or_unbounded_resource_descriptions() 
     invalid.observed_at = "unknown".into();
     assert!(request.validate_result(&[invalid]).is_err());
 }
+
+fn scanned(database: &str) -> (ServerInfo, DatabaseIdentity) {
+    let server = ServerInfo {
+        engine: ENGINE,
+        product: "unknown".into(),
+        version: "unknown".into(),
+        edition: None,
+        cloud: None,
+        platform: None,
+        database: database.into(),
+        database_size_bytes: None,
+        started_at: None,
+        read_only_session: true,
+        capabilities: Vec::new(),
+        missing: Vec::new(),
+    };
+    let mut identity = DatabaseIdentity::server(ENGINE, database, "first.invalid", 1000, None);
+    identity.incarnation = Some("native-42".into());
+    (server, identity)
+}
+
+#[test]
+fn a_read_belongs_to_a_scan_by_the_identity_that_the_server_gave_the_database() {
+    let (server, identity) = scanned("app");
+    let same = CollectionTarget::Database(identity.clone());
+    assert!(same.compare_with_scan(&server, Some(&identity)).allows_comparison());
+    assert!(same.is_scanned_database(&server, Some(&identity)));
+
+    let mut renamed = DatabaseIdentity::server(ENGINE, "before", "other.invalid", 1001, None);
+    renamed.incarnation = identity.incarnation.clone();
+    let renamed = CollectionTarget::Database(renamed);
+    assert!(renamed.is_scanned_database(&server, Some(&identity)));
+    assert_eq!(
+        renamed.compare_with_scan(&server, Some(&identity)),
+        Comparison::Incompatible(ComparisonReason::DifferentDatabase)
+    );
+
+    let (other_server, other) = scanned("other");
+    assert!(!same.is_scanned_database(&other_server, Some(&identity)));
+    assert!(!same.is_scanned_database(&server, Some(&other)));
+}
+
+#[test]
+fn a_read_never_belongs_to_a_scan_when_either_database_is_unknown() {
+    let (server, identity) = scanned("app");
+    let unknown = Comparison::Incompatible(ComparisonReason::UnknownIdentity);
+    let same = CollectionTarget::Database(identity.clone());
+    assert_eq!(same.compare_with_scan(&server, None), unknown);
+    assert!(!same.is_scanned_database(&server, None));
+    let pool = CollectionTarget::Shared(resource(SharedResourceKind::Pool, "instance"));
+    assert_eq!(pool.compare_with_scan(&server, Some(&identity)), unknown);
+    assert!(!pool.is_scanned_database(&server, Some(&identity)));
+    for incarnation in [None, Some("  ".to_owned())] {
+        let blank = DatabaseIdentity { incarnation, ..identity.clone() };
+        assert!(!CollectionTarget::Database(blank.clone()).is_scanned_database(&server, Some(&identity)));
+        assert!(!same.is_scanned_database(&server, Some(&blank)));
+    }
+    let foreign = ServerInfo { engine: OTHER_ENGINE, ..server };
+    assert_eq!(
+        same.compare_with_scan(&foreign, Some(&identity)),
+        Comparison::Incompatible(ComparisonReason::DifferentEngine)
+    );
+    assert!(!same.is_scanned_database(&foreign, Some(&identity)));
+}

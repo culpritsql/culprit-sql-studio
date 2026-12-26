@@ -9,7 +9,7 @@ use crate::{
 };
 use culprit_model::{
     DatabaseIdentity, Result, SectionHeader, ServerInfo, SourceOutcome, disclosure::SqlDisclosure,
-    error_detail::DeliveryProblem, i18n::Message, locate_error,
+    engine_access::EngineAccess, error_detail::DeliveryProblem, i18n::Message, locate_error,
 };
 use serde::{Serialize, Serializer, ser::Error};
 use serde_json::Value;
@@ -21,6 +21,7 @@ pub struct ReportContext<'a> {
     pub identity: Option<&'a DatabaseIdentity>,
     pub taken_at: &'a str,
     pub sources: &'a [SourceOutcome],
+    pub access: EngineAccess,
 }
 
 impl<'a> ReportContext<'a> {
@@ -256,7 +257,8 @@ mod tests {
         let outcome = |name: &str, state| SourceOutcome { source: SourceId::parse(name).unwrap(), state, reason: None };
         let sources = [outcome("first", SourceState::Collected), outcome("second", SourceState::Partial)];
         let server = &scan.base().fields().server;
-        let context = ReportContext { server, identity: None, taken_at: "", sources: &sources };
+        let access = EngineAccess::admitted(scan.engine());
+        let context = ReportContext { server, identity: None, taken_at: "", sources: &sources, access };
         let state = |id| context.source(id).map(|outcome| outcome.state);
         assert_eq!(state("first"), Some(SourceState::Collected));
         assert_eq!(state("second"), Some(SourceState::Partial));

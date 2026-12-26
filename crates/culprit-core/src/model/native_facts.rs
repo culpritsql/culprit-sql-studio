@@ -1,7 +1,17 @@
 //! What only some engines know about a scan, its tables, its indexes and its statements. The unions are generated from
 //! the list of engines. Each engine owns its facts, checks them against the scan and masks them for a shared copy.
-use culprit_model::own_facts::DescribesScan;
-use culprit_protocol::own_rows::{Lends, LendsMut};
+use super::workload::RemoteReads;
+use crate::SnapshotDraft;
+use culprit_model::{
+    catalog::{IndexStat, TableStat},
+    native_counters::NativeCounterSet,
+    own_facts::DescribesScan,
+    resources::SpaceUsage,
+};
+use culprit_protocol::{
+    own_rows::{Lends, LendsMut},
+    own_scan::{OwnCatalog, OwnPlan, OwnPlans, ScanMeasures},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -56,11 +66,73 @@ macro_rules! lends_own {
     };
 }
 lends_own!(
-    crate::SnapshotDraft: NativeSnapshotFacts,
+    SnapshotDraft: NativeSnapshotFacts,
     crate::TableStat: NativeTableFacts,
     crate::IndexStat: NativeIndexFacts,
     crate::QueryCosts: NativeQueryCosts,
 );
+
+impl<Own> Lends<Own> for SnapshotDraft
+where
+    NativeSnapshotFacts: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        self.own()
+    }
+}
+
+impl<Table, Index> OwnCatalog<Table, Index> for SnapshotDraft
+where
+    NativeTableFacts: Lends<Table>,
+    NativeIndexFacts: Lends<Index>,
+{
+    fn tables<'a>(&'a self) -> impl Iterator<Item = (&'a TableStat, &'a Table)>
+    where
+        Table: 'a,
+    {
+        self.tables.iter().filter_map(|table| Some((&table.base, table.own()?)))
+    }
+
+    fn indexes<'a>(&'a self) -> impl Iterator<Item = (&'a IndexStat, &'a Index)>
+    where
+        Index: 'a,
+    {
+        self.indexes.iter().filter_map(|index| Some((&index.base, index.own()?)))
+    }
+}
+
+impl ScanMeasures for SnapshotDraft {
+    fn counters(&self) -> &[NativeCounterSet] {
+        self.pressure.as_ref().and_then(|pressure| pressure.native.resource_counters.as_deref()).unwrap_or_default()
+    }
+
+    fn spaces(&self) -> impl Iterator<Item = &SpaceUsage> {
+        SnapshotDraft::spaces(self)
+    }
+}
+
+impl OwnPlans<RemoteReads> for SnapshotDraft {
+    fn statements_from(&self) -> Option<&str> {
+        self.workload.as_ref().map(|workload| workload.source.as_str())
+    }
+
+    fn plans<'a>(&'a self) -> impl Iterator<Item = OwnPlan<'a, RemoteReads>>
+    where
+        RemoteReads: 'a,
+    {
+        self.queries().iter().flat_map(|query| {
+            query.plans.iter().filter_map(move |plan| {
+                Some(OwnPlan {
+                    query_id: &query.id,
+                    query_identity: query.native_identity.as_ref(),
+                    plan_id: &plan.id,
+                    plan_identity: plan.native_identity.as_ref(),
+                    own: plan.page_server_reads.as_deref()?,
+                })
+            })
+        })
+    }
+}
 
 /// Each engine checks that its facts describe the database this snapshot names.
 pub(super) fn validate_native_facts(
