@@ -639,7 +639,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
         }
         for index in [8, 11] {
             assert_eq!(native.io.queries[index].1, [Value::UInt(1), Value::UInt(2)]);
-            assert!(!native.io.queries[index].0.contains("e.SQL_TEXT"), "the texts are the last query");
+            assert!(!native.io.queries[index].0.contains("AS sql_text"), "the texts are the last query");
         }
         let [Value::UInt(bytes), thread] = native.io.queries[15].1.as_slice() else {
             panic!("a limit and one session")

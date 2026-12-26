@@ -353,7 +353,7 @@ async fn unsupported_versions_missing_native_member_and_denied_metadata_never_op
         match case {
             "old-mysql" => {
                 reader.io.native.replies[0] = Ok(vec![
-                    context(FROM, false, false, true).unwrap().remove(0).with_fields(&[("version", "8.0.42".into())]),
+                    context(FROM, false, false, true).unwrap().remove(0).with_fields(&[("version", "5.7.44".into())]),
                 ])
             }
             "old-maria" => {

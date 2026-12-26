@@ -136,7 +136,8 @@
                   "default_database": "db",
                   "request_schema": "db",
                   "thread_type": "FOREGROUND",
-                  "thread_name": "thread/sql/one_connection"
+                  "thread_name": "thread/sql/one_connection",
+                  "last_statement_ms": null
                 }
               }
             },

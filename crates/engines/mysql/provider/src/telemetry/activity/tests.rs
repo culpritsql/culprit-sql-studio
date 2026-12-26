@@ -302,7 +302,7 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
                 Ok(vec![visibility().unwrap().remove(0).with_fields(&[("native_member", crate::rows::Value::Null)])]);
         } else {
             let (field, value) = match case {
-                "unsupported-version" => ("version", "8.0.42".into()),
+                "unsupported-version" => ("version", "5.7.44".into()),
                 "readonly" => ("read_only", 1u64.into()),
                 "missing-role" => ("read_only", crate::rows::Value::Null),
                 _ => unreachable!(),
