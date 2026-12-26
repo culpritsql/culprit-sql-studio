@@ -137,11 +137,9 @@ impl From<Handle> for NativeValue {
 
 impl Serialize for Handle {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match (self.shown(), self.digits()) {
-            (Some(shown), _) => serializer.serialize_str(shown),
-            // A reader sees that a statement and the identity made of its handle are the same.
-            (None, Some(digits)) => self.0.serialize_as(&digits.to_ascii_uppercase(), serializer),
-            (None, None) => self.0.serialize(serializer),
+        match self.shown() {
+            Some(shown) => serializer.serialize_str(shown),
+            None => self.0.serialize(serializer),
         }
     }
 }
@@ -245,8 +243,11 @@ mod tests {
 
     #[test]
     fn two_copies_have_no_withheld_handle_in_common() {
-        let [one, two] = [OF_A_BATCH, "0x02000000ffb69f2d"].map(|handle| opened::<Handle>(&Handle::from(handle)));
+        // Two files with the same bytes would be the same copy. Copies of two servers never are.
+        let of_server = |server: &str, handle: &str| opened::<(String, Handle)>(&(server, Handle::from(handle))).1;
+        let (one, two) = (of_server("one", OF_A_BATCH), of_server("two", "0x02000000ffb69f2d"));
         assert!(!one.is_same(&two) && !one.is_same(&OF_A_BATCH.into()));
+        assert!(one.is_same(&of_server("one", OF_A_BATCH)), "the same copy, opened twice");
     }
 
     #[test]
