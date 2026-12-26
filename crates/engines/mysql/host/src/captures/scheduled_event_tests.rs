@@ -1,6 +1,7 @@
 //! A read of the scheduled events is bound whole or not at all.
 use super::bind_mysql_frozen;
-use culprit_core::telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset, check_mysql_event_wire_size};
+use crate::scheduled_events::check_event_wire_size;
+use culprit_core::telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset};
 use culprit_model::{DatabaseIdentity, StateSourceCoverage, UtcInstant};
 use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture,
@@ -61,7 +62,7 @@ fn acquired_events() -> EventAcquisition {
         sources: vec![StateSourceCoverage::collected(SOURCE.into(), 2)],
         observations: vec![event("nightly"), event("weekly")],
     };
-    assert!(acquisition.is_valid_read(true));
+    assert!(acquisition.is_valid());
     acquisition
 }
 
@@ -73,11 +74,11 @@ fn the_scan_and_retained_bindings_cannot_replace_the_native_event_sample_clock()
         budget: CollectionBudget::default(),
     };
     let mut acquisition = acquired_events();
-    check_mysql_event_wire_size(&acquisition, &request.budget).unwrap();
+    check_event_wire_size(&acquisition, &request.budget).unwrap();
     // Both timestamps are inside the native read. Only one belongs to this event.
     acquisition.observations[0].observed_at = UtcInstant::parse("2026-11-20T12:00:02Z").unwrap();
-    assert!(!acquisition.is_valid_read(true));
-    let scan = check_mysql_event_wire_size(&acquisition, &request.budget);
+    assert!(!acquisition.is_valid());
+    let scan = check_event_wire_size(&acquisition, &request.budget);
     let retained = bind_mysql_frozen(FrozenCapture::ScheduledEvents(Box::new(acquisition)), &request);
     for failure in [scan.err(), retained.err()] {
         assert_eq!(CollectionStop::from_error(&failure.unwrap()), CollectionStop::InvalidPage);

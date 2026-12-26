@@ -205,7 +205,7 @@ pub type DiagnosticInvestigationEvent =
 pub use investigations::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner, RecipeCostScope,
 };
-pub use jobs::{MssqlAgentJobsSnapshot, MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
+pub use jobs::MssqlAgentJobsSnapshot;
 pub use maintenance_progress::MaintenanceProgressSnapshot;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,

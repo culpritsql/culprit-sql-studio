@@ -1,4 +1,5 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
+pub mod rows;
 mod source;
 
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
@@ -12,7 +13,7 @@ use ts_rs::TS;
 use crate::{
     galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
-    jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent, ScheduledEventRecord},
+    jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent},
     metadata_locks::MetadataLockContextDescription,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
     request_work::MysqlCurrentRequestWorkObservation,
@@ -107,7 +108,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
 
     pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
     where
-        Row: ScheduledEventRecord,
+        Row: rows::OwnRow,
     {
         let Self::MysqlEventsScope { metadata } = self else {
             return None;

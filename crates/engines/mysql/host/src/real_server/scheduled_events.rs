@@ -6,6 +6,7 @@ use super::{
     channel_replication::required,
     retained::{self as capture, Factory},
 };
+use crate::scheduled_events::{MysqlEventsSnapshot, bind_event_acquisition};
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;

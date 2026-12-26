@@ -1,5 +1,6 @@
 //! Host wire bindings for settled MySQL captures.
 
+use crate::scheduled_events::bind_event_acquisition;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::{
     Observation,
@@ -7,7 +8,7 @@ use culprit_core::{
     telemetry::{
         ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, NativeDataset,
         NativeSettingsContext, ObjectDefinitionFact, ObjectDefinitionRecord, ReplicationFact, ReplicationObservation,
-        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
+        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
     },
 };
 use culprit_model::{

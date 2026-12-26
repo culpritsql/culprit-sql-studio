@@ -1,8 +1,11 @@
 //! What the event scheduler of MySQL and MariaDB recorded.
 use crate::{
-    facts::MysqlFact,
+    facts::{
+        MysqlFact,
+        rows::{OwnRow, scheduled_event},
+    },
     jobs::{
-        MysqlEventsMetadata, ScheduledEventRecord, declared_event_read, present,
+        MysqlEventsMetadata, declared_event_read, present,
         recorded::{EventRunIdentity, EventRunTime},
     },
 };
@@ -13,7 +16,7 @@ use std::convert::Infallible;
 
 impl<Row, Read, Focus> OwnSchedule<Row> for MysqlFact<Row, Read, Focus>
 where
-    Row: ScheduledEventRecord + 'static,
+    Row: OwnRow + 'static,
 {
     type Metadata = MysqlEventsMetadata;
     type Identity = EventRunIdentity;
@@ -34,7 +37,7 @@ where
         let rows = read.snapshot.observations.iter();
         Ok(rows
             .filter_map(|row| {
-                let (_, _, event) = row.scheduled_event()?;
+                let (_, _, event) = scheduled_event(row)?;
                 Some((row, event.recorded_execution(zone)?))
             })
             .collect())

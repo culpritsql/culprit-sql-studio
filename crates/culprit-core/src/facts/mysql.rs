@@ -2,24 +2,22 @@
 
 use crate::facts::singleton::snapshot_field;
 use culprit_mysql_knowledge::{
-    native_failures::error_log::MysqlErrorLogSnapshot, session_memory::SessionMemorySnapshot,
+    jobs::MysqlEventsSnapshot, native_failures::error_log::MysqlErrorLogSnapshot, session_memory::SessionMemorySnapshot,
 };
 
 use crate::facts::EngineFact;
-use crate::telemetry::*;
 use crate::{Observation, SnapshotDraft as Snapshot};
 use culprit_mysql_knowledge::galera::ClusterHealth;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
-pub type MysqlFact =
-    culprit_mysql_knowledge::facts::MysqlFact<Observation, CapturedOperationalRead, ActivityBlockingFocusResult>;
+pub type MysqlFact = culprit_mysql_knowledge::facts::rows::FactIn<Observation>;
 
 snapshot_field!(Mysql, MysqlFact::ClusterHealth(ClusterHealth) => cluster_health,
     edit cluster_health_mut,
     set set_cluster_health(ClusterHealth)
 );
 
-pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot, bool)> {
+pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot<Observation>, bool)> {
     match snapshot.jobs_fact().ok()?? {
         EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete }) => {
             Some((snapshot.as_ref(), *read_complete))

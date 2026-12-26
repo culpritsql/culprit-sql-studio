@@ -2,6 +2,7 @@
 mod captures;
 #[cfg(test)]
 mod real_server;
+mod scheduled_events;
 mod snapshot;
 
 use std::sync::Arc;
@@ -108,10 +109,7 @@ impl ProviderReads for MysqlBinding {
         self.0.probe().await
     }
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        self.0
-            .acquire(connection, options, culprit_core::telemetry::check_mysql_event_wire_size)
-            .await
-            .and_then(snapshot::bind)
+        self.0.acquire(connection, options, scheduled_events::check_event_wire_size).await.and_then(snapshot::bind)
     }
     async fn lock_waits(&self) -> Result<ListedLocks> {
         let waits = self.0.lock_waits().await?;

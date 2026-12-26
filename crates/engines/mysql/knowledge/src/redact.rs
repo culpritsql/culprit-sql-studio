@@ -5,7 +5,7 @@ use culprit_model::{hide_secrets, message};
 use culprit_protocol::redact::FactShareDisposition;
 
 use crate::facts::MysqlFact;
-use crate::jobs::ScheduledEventRecord;
+use crate::facts::rows::OwnRow;
 use crate::native_failures::error_log::MysqlErrorLogSnapshot;
 use crate::reads::sources::SESSION_MEMORY;
 use crate::session_memory::SessionMemorySnapshot;
@@ -37,7 +37,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
 
     pub fn redact_for_sharing(&mut self) -> FactShareDisposition
     where
-        Row: ScheduledEventRecord,
+        Row: OwnRow,
     {
         match self {
             Self::ScheduledEvents { snapshot, read_complete } if !snapshot.is_valid_read(*read_complete) => {

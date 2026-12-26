@@ -1,6 +1,10 @@
 use super::MysqlEventsSnapshot;
-use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use crate::telemetry::{ExportedRecord, TelemetryRecord};
+use culprit_core::facts::{EngineFact, MysqlFact};
+use culprit_core::telemetry::{
+    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryCollection, TelemetryRecord,
+};
+use culprit_core::{Observation, ObservationBody};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
@@ -26,12 +30,10 @@ fn read() -> MysqlEventsSnapshot {
         created_without_offset: Some("2026-11-20T10:00:00".into()),
         altered_without_offset: None,
     };
-    let row = crate::Observation::sample(
+    let row = Observation::sample(
         MYSQL_SCHEDULED_EVENTS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
-            Box::new(point),
-        ))),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlScheduledEvent(Box::new(point)))),
     );
     MysqlEventsSnapshot {
         context: NativeReadContext {
@@ -83,9 +85,7 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
                 records: read.sources.iter().map(|coverage| coverage.records).sum(),
                 sources: read.sources.clone(),
             },
-            crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope {
-                metadata: Box::new(read.metadata.clone()),
-            }),
+            EngineFact::Mysql(MysqlFact::MysqlEventsScope { metadata: Box::new(read.metadata.clone()) }),
         ),
     }
 }
@@ -95,7 +95,6 @@ fn original_native_owner_context_and_null_last_start_roundtrip_without_a_result_
     let read = read();
     assert!(read.is_valid_read(true));
     let source = source(&read);
-    use crate::facts::{EngineFact, MysqlFact};
     let EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete: true }) =
         EngineFact::jobs_from_source(&source, read.observations.clone(), true).unwrap()
     else {
@@ -143,7 +142,7 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
                 let SourceObservation::Snapshot {
                     snapshot,
                     header: None,
-                    scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { .. })),
+                    scope: Some(EngineFact::Mysql(MysqlFact::MysqlEventsScope { .. })),
                 } = &mut source.observation
                 else {
                     unreachable!()
@@ -154,7 +153,7 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
                 let SourceObservation::Snapshot {
                     snapshot,
                     header: None,
-                    scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { .. })),
+                    scope: Some(EngineFact::Mysql(MysqlFact::MysqlEventsScope { .. })),
                 } = &mut source.observation
                 else {
                     unreachable!()
@@ -162,9 +161,7 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
                 snapshot.dataset = SnapshotDataset::Operational;
             }
             "schema" | "clock" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-                    crate::facts::MysqlFact::MysqlScheduledEvent(point),
-                )) = &mut row.body
+                let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlScheduledEvent(point))) = &mut row.body
                 else {
                     unreachable!()
                 };
@@ -182,7 +179,7 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
                 &source,
                 &CaptureIdentity { observation_id: "original".into(), revision: None },
                 TelemetryRecord::Operational(row),
-                crate::test_support::engine(&roster, &source.target.engine())
+                roster.require(&source.target.engine()).unwrap()
             )
             .is_err(),
             "{wrong}"
@@ -195,7 +192,7 @@ fn body_gaps_and_duplicate_event_names_cannot_change_native_population_or_comple
     read.observations.clear();
     assert!(read.is_valid_read(false));
     assert!(!read.is_valid_read(true));
-    let mut read = super::tests::read();
+    let mut read = self::read();
     read.observations.push(read.observations[0].clone());
     read.sources[0].records = 2;
     assert!(!read.is_valid_read(false));
@@ -222,9 +219,8 @@ fn unproven_visibility_unknown_native_states_and_denial_remain_distinct_from_kno
 #[test]
 fn local_catalog_timestamps_never_accept_utc_offsets_and_native_nulls_are_not_zero_dates() {
     let mut read = read();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
-        event,
-    ))) = &mut read.observations[0].body
+    let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlScheduledEvent(event))) =
+        &mut read.observations[0].body
     else {
         unreachable!()
     };
@@ -235,11 +231,24 @@ fn local_catalog_timestamps_never_accept_utc_offsets_and_native_nulls_are_not_ze
     assert!(!event.is_valid());
 }
 
+/// The native scope, not the label beside it, decides what a scheduler capture holds.
+fn assert_jobs_capture(source: &CollectionDescription) {
+    let SourceObservation::Snapshot { scope: Some(scope), .. } = &source.observation else {
+        panic!("a scheduler capture records its native scope")
+    };
+    assert!(scope.is_jobs_scope());
+    assert!(source.observation.covers_request());
+    let mut mislabelled = source.observation.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut mislabelled else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Settings;
+    assert_eq!(mislabelled.collection(), TelemetryCollection::Snapshot(SnapshotDataset::Jobs));
+    assert!(!mislabelled.covers_request());
+}
+
 #[test]
 fn the_recorded_scope_makes_the_capture_a_jobs_read() {
-    use crate::telemetry::{CollectionRequest, CollectionSelection};
     let source = source(&read());
-    crate::telemetry::jobs::tests::assert_jobs_capture(&source);
+    assert_jobs_capture(&source);
     let request = |dataset| CollectionRequest {
         subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(dataset),

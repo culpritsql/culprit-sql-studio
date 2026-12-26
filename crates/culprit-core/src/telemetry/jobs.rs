@@ -5,14 +5,12 @@ use culprit_model::Result;
 use culprit_model::error_detail::CollectionStop;
 
 mod mssql;
-mod mysql;
 #[cfg(test)]
 mod postgres;
 #[cfg(test)]
 mod tests;
 
 pub use mssql::MssqlAgentJobsSnapshot;
-pub use mysql::{MysqlEventsSnapshot, bind_event_acquisition, check_mysql_event_wire_size};
 
 pub(in crate::telemetry::jobs) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

@@ -1,5 +1,4 @@
 use super::{JobsReport, explain};
-use crate::telemetry::MysqlEventsSnapshot;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{SourceState, reports::jobs::JobEntryKind, t};
@@ -8,6 +7,8 @@ use culprit_mysql_knowledge::jobs::MysqlEventsMetadata;
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_mysql_knowledge::jobs::{MysqlEventCatalogLayout, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent};
 use culprit_protocol::{NativeReadContext, SourcePartition};
+type MysqlEventsSnapshot = culprit_mysql_knowledge::jobs::MysqlEventsSnapshot<crate::Observation>;
+
 fn read() -> MysqlEventsSnapshot {
     let point = MysqlScheduledEvent {
         observed_at: culprit_model::UtcInstant::parse("2026-11-20T12:00:01Z").unwrap(),

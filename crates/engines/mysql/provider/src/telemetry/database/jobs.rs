@@ -42,7 +42,7 @@ async fn actual_event_source_constructor_is_idle_and_frozen_pages_keep_one_origi
     let FrozenCapture::ScheduledEvents(events) = reader.observe().await.unwrap() else {
         panic!("scheduled event capture")
     };
-    assert!(events.is_valid_read(true));
+    assert!(events.is_valid());
     assert_eq!(events.observations.len(), 2);
     assert_eq!(reader.query_count(), 20);
     let mut buffer = FrozenStream::new(events.observations);

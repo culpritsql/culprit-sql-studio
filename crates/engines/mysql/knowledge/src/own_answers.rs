@@ -1,5 +1,5 @@
 //! What Culprit asks about every fact before it's read, stored, published or shared.
-use crate::{facts::MysqlFact, jobs::ScheduledEventRecord};
+use crate::facts::{MysqlFact, rows::OwnRow};
 use culprit_model::{
     DatabaseIdentity, GrammarProfile, MeasurementScope, NativeIdentity, Result, message, redact::HiddenValues,
 };
@@ -13,7 +13,7 @@ use culprit_protocol::{
 impl<Host, Row, Read, Focus> RequiredAnswers<Host> for MysqlFact<Row, Read, Focus>
 where
     Host: ShareRows,
-    Row: ScheduledEventRecord,
+    Row: OwnRow,
     Read: SavedCapture,
 {
     fn snapshot_slot(&self) -> Option<(Option<&'static str>, (&str, MeasurementScope))> {

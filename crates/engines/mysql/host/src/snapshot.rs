@@ -10,7 +10,7 @@ use culprit_core::{
     ConnectionOutcomeSnapshot, Observation, ObservationBody, Snapshot, SnapshotAcquisition, SnapshotNative,
     facts::{EngineFact, MysqlFact},
     source_id,
-    telemetry::{ReplicationSnapshot, StatementCounterSnapshot, bind_event_acquisition},
+    telemetry::{ReplicationSnapshot, StatementCounterSnapshot},
     waits::PressureNative,
 };
 use culprit_model::{
@@ -25,6 +25,8 @@ use culprit_model::{
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{StatementCounter, StatementCounterSample};
+
+use crate::scheduled_events::bind_event_acquisition;
 
 pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
     let (base, originals, shutdown) = input.into_parts();

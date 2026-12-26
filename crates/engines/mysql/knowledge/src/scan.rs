@@ -145,7 +145,7 @@ impl MysqlAcquisition {
             || originals
                 .events
                 .as_ref()
-                .is_some_and(|read| !read.is_valid_read(true) || read.context.target.database() != Some(identity))
+                .is_some_and(|read| !read.is_valid() || read.context.target.database() != Some(identity))
             || originals.error_log.as_ref().is_some_and(|read| !read.is_valid())
             || originals.session_memory.as_ref().is_some_and(|read| !read.is_valid())
         {

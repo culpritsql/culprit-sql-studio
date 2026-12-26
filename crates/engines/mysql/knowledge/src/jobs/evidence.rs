@@ -1,5 +1,6 @@
 //! Recorded event-catalog population and its typed live/retained read.
 use super::*;
+use crate::facts::rows::{OwnRow, scheduled_event};
 use culprit_model::{ObservationBounds, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{CollectionDescriptionFields, NativeReadContext, Sample};
 use culprit_protocol::{DatasetFields, StateSnapshotDescription, source_observation::CollectionSource};
@@ -75,48 +76,68 @@ impl MysqlEventsMetadata {
     }
 }
 
-/// A host row lends its native event after checking the common observation identity.
-pub trait ScheduledEventRecord {
-    fn scheduled_event(&self) -> Option<(&str, &str, &MysqlScheduledEvent)>;
+/// One read of the event catalog, before a host has made rows of its own out of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventAcquisition {
+    pub context: NativeReadContext,
+    pub metadata: MysqlEventsMetadata,
+    pub sources: Vec<StateSourceCoverage>,
+    pub observations: Vec<Sample<MysqlScheduledEvent>>,
 }
 
-pub type EventAcquisition = MysqlEventsSnapshot<Sample<MysqlScheduledEvent>>;
-
-impl ScheduledEventRecord for Sample<MysqlScheduledEvent> {
-    fn scheduled_event(&self) -> Option<(&str, &str, &MysqlScheduledEvent)> {
-        (self.row.key().ok().as_deref() == Some(&self.key) && self.observed_at == self.row.observed_at).then_some((
-            self.source.as_str(),
-            &self.key,
-            &self.row,
-        ))
+impl EventAcquisition {
+    /// Whether every event was saved under its own key and clock, and the catalog names no event twice.
+    pub fn is_valid(&self) -> bool {
+        self.metadata.accepts(&self.context, &self.sources, self.observations.iter().map(sampled_event), true)
     }
 }
 
+fn sampled_event(sample: &Sample<MysqlScheduledEvent>) -> Option<SavedEvent<'_>> {
+    let own_key = sample.row.key().ok()?;
+    (own_key == sample.key && sample.observed_at == sample.row.observed_at).then_some((
+        sample.source.as_str(),
+        &sample.key,
+        &sample.row,
+    ))
+}
+
+/// An event with the source and the key it was saved under.
+type SavedEvent<'a> = (&'a str, &'a str, &'a MysqlScheduledEvent);
+
 pub type MysqlEventsSnapshot<Row> = culprit_protocol::scheduler::SchedulerSnapshot<MysqlEventsMetadata, Row>;
 
-impl<Row: ScheduledEventRecord> culprit_protocol::scheduler::SchedulerMetadata<Row> for MysqlEventsMetadata {
+impl<Row: OwnRow> culprit_protocol::scheduler::SchedulerMetadata<Row> for MysqlEventsMetadata {
     fn accepts_snapshot(snapshot: &MysqlEventsSnapshot<Row>, read_complete: bool) -> bool {
-        let [coverage] = snapshot.sources.as_slice() else { return false };
-        if !snapshot.metadata.matches_context(&snapshot.context)
-            || snapshot.context.observed_from.len() > 64
-            || snapshot.context.observed_until.len() > 64
-            || !snapshot.metadata.matches_population(
-                &snapshot.context.observed_from,
-                &snapshot.context.observed_until,
-                coverage.records,
-                &snapshot.sources,
-            )
-            || snapshot.observations.len() > MAX_EVENTS as usize
-            || snapshot.observations.len() > coverage.records as usize
-            || read_complete && snapshot.observations.len() != coverage.records as usize
+        let events = snapshot.observations.iter().map(scheduled_event);
+        snapshot.metadata.accepts(&snapshot.context, &snapshot.sources, events, read_complete)
+    }
+}
+
+impl MysqlEventsMetadata {
+    /// Whether these are the rows that the read counted. A row that isn't one of its events is `None`.
+    fn accepts<'a>(
+        &self,
+        context: &NativeReadContext,
+        sources: &[StateSourceCoverage],
+        mut events: impl ExactSizeIterator<Item = Option<SavedEvent<'a>>>,
+        read_complete: bool,
+    ) -> bool {
+        let [coverage] = sources else { return false };
+        if !self.matches_context(context)
+            || context.observed_from.len() > 64
+            || context.observed_until.len() > 64
+            || !self.matches_population(&context.observed_from, &context.observed_until, coverage.records, sources)
+            || events.len() > MAX_EVENTS as usize
+            || events.len() > coverage.records as usize
+            || read_complete && events.len() != coverage.records as usize
         {
             return false;
         }
         let mut keys = BTreeSet::new();
-        snapshot.observations.iter().all(|row| {
-            row.scheduled_event().is_some_and(|(source, key, event)| {
+        events.all(|event| {
+            event.is_some_and(|(source, key, event)| {
                 source == SOURCE
-                    && snapshot.metadata.admits_event(&snapshot.context, event)
+                    && self.admits_event(context, event)
                     && keys.insert(key)
                     && matches!(coverage.state, SourceState::Collected | SourceState::Partial)
                     && (!coverage.complete_scope || event.understood())
@@ -126,7 +147,7 @@ impl<Row: ScheduledEventRecord> culprit_protocol::scheduler::SchedulerMetadata<R
 }
 
 /// Reopen the current retained envelope as the owner's read for Jobs presentation.
-pub fn declared_event_read<Row: ScheduledEventRecord>(
+pub fn declared_event_read<Row: OwnRow>(
     snapshot: &MysqlEventsSnapshot<Row>,
     read_complete: bool,
 ) -> Result<EventsRead> {
@@ -138,7 +159,7 @@ pub fn declared_event_read<Row: ScheduledEventRecord>(
         .observations
         .iter()
         .map(|sample| {
-            let (source, key, row) = sample.scheduled_event().ok_or_else(invalid)?;
+            let (source, key, row) = scheduled_event(sample).ok_or_else(invalid)?;
             Ok(Sample {
                 source: SourceId::parse(source)?,
                 key: key.to_owned(),
@@ -160,7 +181,7 @@ pub fn acquire_events(
     let sources = vec![coverage];
     let read = capture_events(&context, &metadata, &sources, events, budget)?;
     let acquisition = EventAcquisition { context, metadata, sources, observations: read.rows };
-    acquisition.is_valid_read(true).then_some(acquisition).ok_or_else(invalid)
+    acquisition.is_valid().then_some(acquisition).ok_or_else(invalid)
 }
 
 /// Seal decoded native rows with the same scope and clock checks used for retained projection.
