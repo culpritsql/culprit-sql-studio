@@ -10,12 +10,15 @@ use culprit_model::ErrorDetail;
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
-/// With `INCIDENTS`, each range has one incident of its own.
-struct FixturePolicy<const INCIDENTS: bool>;
+/// Each range has so many incidents of its own.
+struct FixturePolicy<const INCIDENTS: usize>;
 #[async_trait]
-impl<const INCIDENTS: bool> RecoveryPolicy for FixturePolicy<INCIDENTS> {
+impl<const INCIDENTS: usize> RecoveryPolicy for FixturePolicy<INCIDENTS> {
     type Domain = FixtureDomain;
     fn eligible(_: &RangeManifest<FixtureDomain>) -> Result<bool> {
         Ok(true)
@@ -33,19 +36,23 @@ impl<const INCIDENTS: bool> RecoveryPolicy for FixturePolicy<INCIDENTS> {
         _: &dyn RecoveryStore<FixtureDomain>,
         manifest: &RangeManifest<FixtureDomain>,
     ) -> Result<Vec<OriginalHistoryPointer>> {
-        Ok(INCIDENTS.then(|| incident(manifest)).into_iter().collect())
+        Ok((0..INCIDENTS).map(|number| incident(manifest, number)).collect())
     }
 }
-type Store = ObjectRecoveryStore<FixturePolicy<false>>;
-type IncidentStore = ObjectRecoveryStore<FixturePolicy<true>>;
+type Store = ObjectRecoveryStore<FixturePolicy<0>>;
+type IncidentStore = ObjectRecoveryStore<FixturePolicy<1>>;
 
-/// Every second range has its incident in the same list.
-fn incident(manifest: &RangeManifest<FixtureDomain>) -> OriginalHistoryPointer {
+/// Every second range has its first incident in the same list, and the others of a range are in the lists after it.
+fn incident(manifest: &RangeManifest<FixtureDomain>, number: usize) -> OriginalHistoryPointer {
     let sequence = manifest.capture.revision.as_ref().unwrap().sequence.parse::<u32>().unwrap();
     let (stream, source_scope_id) = (TelemetryStream::OperationalSamples, digest(b"scope"));
     let batch_id = batch_id(&manifest.capture.observation_id, stream).unwrap();
     OriginalHistoryPointer {
-        group_key: format!("{:02x}{}", sequence % 2, &digest(manifest.range_id.as_bytes())[2..]),
+        group_key: format!(
+            "{:02x}{}",
+            (sequence as usize % 2 + number) % 256,
+            &digest(format!("{} {number}", manifest.range_id).as_bytes())[2..]
+        ),
         range_id: manifest.range_id.clone(),
         manifest_digest: manifest.digest().unwrap(),
         reference: DiagnosticEvidenceRef {
@@ -59,7 +66,7 @@ fn incident(manifest: &RangeManifest<FixtureDomain>) -> OriginalHistoryPointer {
             record_id: digest(b"row"),
             payload_sha256: digest(b"payload").into(),
             representation_version: REPRESENTATION_VERSION,
-            row_ordinal: 0,
+            row_ordinal: number as u32,
         },
     }
 }
@@ -312,7 +319,7 @@ async fn an_incident_is_known_from_the_moment_that_the_root_names_its_list_and_l
     let root = tempfile::tempdir().unwrap();
     let files = root.path().join("recovery");
     let ranges = [1, 2, 3].map(|sequence| prepared(root.path(), sequence));
-    let incidents = ranges.each_ref().map(|range| incident(range.manifest()));
+    let incidents = ranges.each_ref().map(|range| incident(range.manifest(), 0));
     let keys = incidents.each_ref().map(|incident| incident.group_key.clone());
     let contract = ranges[0].manifest().contract.clone();
     let store = IncidentStore::create(FileObjects::at(&files), contract.clone()).await.unwrap();
@@ -339,13 +346,81 @@ async fn an_incident_is_known_from_the_moment_that_the_root_names_its_list_and_l
     }
 }
 
+/// An archive that takes 20 ms for each answer, as one in another region does. It counts what it is asked for, and
+/// refuses every incident while it is `closed`.
+struct Distant {
+    files: Arc<FileObjects>,
+    reads: AtomicU64,
+    closed: AtomicBool,
+}
+impl Distant {
+    const ANSWERS_AFTER: Duration = Duration::from_millis(20);
+}
+#[async_trait]
+impl ObjectReadTransport for Distant {
+    async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(Self::ANSWERS_AFTER).await;
+        if self.closed.load(Ordering::SeqCst) && key.starts_with("diagnostic-originals/") {
+            return Err(transport_error());
+        }
+        self.files.get(key).await
+    }
+}
+#[async_trait]
+impl ObjectTransport for Distant {
+    async fn put(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
+        tokio::time::sleep(Self::ANSWERS_AFTER).await;
+        self.files.put(key, bytes, condition).await
+    }
+    async fn put_file(&self, key: &str, path: &Path, bytes: u64) -> Result<ObjectWrite> {
+        tokio::time::sleep(Self::ANSWERS_AFTER).await;
+        self.files.put_file(key, path, bytes).await
+    }
+}
+
+/// A diagnosis gives all the earlier evidence that it needs 30 seconds. One request after the other would take 82.
+#[tokio::test(start_paused = true)]
+async fn a_sample_with_as_many_incidents_as_may_be_is_kept_and_found_in_time_in_a_distant_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let range = prepared(root.path(), 1);
+    let keys = (0..MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS).map(|number| incident(range.manifest(), number).group_key);
+    let keys = keys.collect::<Vec<_>>();
+    let archive = Arc::new(Distant {
+        files: FileObjects::at(&root.path().join("recovery")),
+        reads: AtomicU64::new(0),
+        closed: AtomicBool::new(false),
+    });
+    let contract = range.manifest().contract.clone();
+    type Store = ObjectRecoveryStore<FixturePolicy<MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS>>;
+    let store = Store::create(archive.clone(), contract).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    for (what, limit) in [("commit", 15), ("lookup", 15)] {
+        let started = tokio::time::Instant::now();
+        match what {
+            "commit" => drop(stage_and_commit(&store, &owner, None, &range).await.unwrap()),
+            _ => {
+                let lookup = store.diagnostic_original_groups(&keys).await.unwrap();
+                assert!(lookup.lost().is_empty() && lookup.entries().values().all(Option::is_some));
+            }
+        }
+        assert!(started.elapsed() < Duration::from_secs(limit), "the {what} took {:?}", started.elapsed());
+    }
+    // An archive that doesn't answer is asked for a few of them, not for each.
+    archive.closed.store(true, Ordering::SeqCst);
+    let before = archive.reads.load(Ordering::SeqCst);
+    let error = store.diagnostic_original_groups(&keys).await.err().unwrap();
+    assert_eq!(error.detail, transport_error().detail);
+    assert!(archive.reads.load(Ordering::SeqCst) - before < 300, "the root, 256 lists and one group of incidents");
+}
+
 #[tokio::test]
 async fn a_lost_list_never_looks_like_new_incidents_and_stops_only_the_commits_that_need_it() {
     let root = tempfile::tempdir().unwrap();
     let files = root.path().join("recovery");
     let ranges = [1, 2, 3, 4].map(|sequence| prepared(root.path(), sequence));
     let ids = ranges.each_ref().map(|range| range.manifest().range_id.clone());
-    let keys = ranges.each_ref().map(|range| incident(range.manifest()).group_key);
+    let keys = ranges.each_ref().map(|range| incident(range.manifest(), 0).group_key);
     let contract = ranges[0].manifest().contract.clone();
     let store = IncidentStore::create(FileObjects::at(&files), contract).await.unwrap();
     let owner = store.acquire().await.unwrap();

@@ -44,44 +44,50 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
     async fn diagnostic_original_groups(&self, keys: &[String]) -> Result<OriginalHistoryLookup> {
         validate_original_group_keys(keys)?;
         let (root, _) = self.root().await?;
-        let (mut entries, mut lost) = (BTreeMap::new(), BTreeSet::new());
-        for (selected, list) in self.group_lists(root.original_groups.of(keys)?).await {
+        let (mut entries, mut lost, mut known) = (BTreeMap::new(), BTreeSet::new(), vec![]);
+        for (selected, list) in self.group_lists(root.original_groups.of(keys)?).await? {
             let list = match list {
-                Err(error) if is_lost(&error) => {
+                Err(_) => {
                     // Whether the archive has seen these groups is no longer known.
                     lost.extend(selected.keys);
                     continue;
                 }
-                list => list?,
+                Ok(list) => list,
             };
             for key in selected.keys {
-                let Some(hash) = list.pointer(&key) else {
-                    entries.insert(key, None);
-                    continue;
-                };
-                match self.original_pointer(hash).await {
-                    Ok(pointer) => {
-                        entries.insert(key, Some(pointer));
+                match list.pointer(&key) {
+                    Some(hash) => known.push((key, hash.to_owned())),
+                    None => {
+                        entries.insert(key, None);
                     }
-                    Err(error) if is_lost(&error) => {
-                        lost.insert(key);
-                    }
-                    Err(error) => return Err(error),
+                }
+            }
+        }
+        // One sample can have thousands of them, and all its evidence has to be there within half a minute.
+        let (known, hashes): (Vec<_>, Vec<String>) = known.into_iter().unzip();
+        let read = hashes.into_iter().map(|hash| async move { or_lost(self.original_pointer(&hash).await) });
+        for (key, pointer) in known.into_iter().zip(side_by_side(read).await?) {
+            match pointer {
+                Err(_) => {
+                    lost.insert(key);
+                }
+                Ok(pointer) => {
+                    entries.insert(key, Some(pointer));
                 }
             }
         }
         OriginalHistoryLookup::new(keys, entries, lost)
     }
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
-        let (root, _) = self.root().await?;
+        let (root, _) = &self.root().await?;
         let committed = root.head.as_ref().map_or(0, |head| head.order);
         let (orders, next_cursor) = root.pending.page(cursor, limit, self.reader.id(), committed, order)?;
         let (mut range_ids, mut lost) = (vec![], vec![]);
-        let read = side_by_side(orders.iter().map(|order| self.range_at(*order, &root))).await;
-        for (order, range_id) in orders.iter().zip(read) {
+        let read = orders.iter().copied().map(|order| async move { or_lost(self.range_at(order, root).await) });
+        for (order, range_id) in orders.iter().zip(side_by_side(read).await?) {
             match range_id {
-                Err(error) if is_lost(&error) => lost.push(order_key(*order)),
-                range_id => range_ids.push(range_id?),
+                Err(_) => lost.push(order_key(*order)),
+                Ok(range_id) => range_ids.push(range_id),
             }
         }
         Ok(PendingPage { range_ids, lost, next_cursor })
@@ -228,10 +234,11 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
         self.repair_indexes().await?;
         // What a diagnosis refers to may have been committed just before it.
         let originals = P::validate_staged(self, manifest).await?;
-        for pointer in &originals {
-            let bytes = pointer.bytes()?;
-            self.immutable(&format!("diagnostic-originals/{}.json", digest(&bytes)), bytes).await?;
-        }
+        let pointers = originals.iter().map(OriginalHistoryPointer::bytes).collect::<Result<Vec<_>>>()?;
+        side_by_side(pointers.into_iter().map(|bytes| async move {
+            self.immutable(&format!("diagnostic-originals/{}.json", digest(&bytes)), bytes).await
+        }))
+        .await?;
         let lists = self.lists_with(&originals).await?;
 
         self.indexed.store(false, Ordering::SeqCst);
@@ -249,15 +256,26 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
     }
 }
 
-/// The answers in the order of the requests. Each group of them ends before the next begins.
-async fn side_by_side<F: Future>(requests: impl IntoIterator<Item = F>) -> Vec<F::Output> {
+/// The answers in the order of the requests. Each group of them ends before the next begins, and none begins after an
+/// error: an archive that can't be reached would let every one of thousands run into its time limit.
+async fn side_by_side<T, F: Future<Output = Result<T>>>(requests: impl IntoIterator<Item = F>) -> Result<Vec<T>> {
     let (mut requests, mut answers) = (requests.into_iter(), vec![]);
     loop {
         let group = requests.by_ref().take(READ_TOGETHER).collect::<Vec<_>>();
         if group.is_empty() {
-            return answers;
+            return Ok(answers);
         }
-        answers.extend(futures_util::future::join_all(group).await);
+        for answer in futures_util::future::join_all(group).await {
+            answers.push(answer?);
+        }
+    }
+}
+
+/// A lost object is an answer about that object. Any other error concerns the archive.
+fn or_lost<T>(answer: Result<T>) -> Result<Result<T>> {
+    match answer {
+        Err(error) if !is_lost(&error) => Err(error),
+        answer => Ok(answer),
     }
 }
 
@@ -329,10 +347,11 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         self.numbers.keep(order, &range_id);
         Ok(range_id)
     }
-    async fn group_lists(&self, selected: Vec<SelectedList>) -> Vec<(SelectedList, Result<OriginalGroupList>)> {
+    /// Each list with what it holds, or the reason why it is lost.
+    async fn group_lists(&self, selected: Vec<SelectedList>) -> Result<Vec<(SelectedList, Result<OriginalGroupList>)>> {
         side_by_side(selected.into_iter().map(|list| async move {
-            let saved = self.group_list(list.saved.as_deref()).await;
-            (list, saved)
+            let saved = or_lost(self.group_list(list.saved.as_deref()).await)?;
+            Ok((list, saved))
         }))
         .await
     }
@@ -347,13 +366,13 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
     /// Writes each list that gets one of these groups. The root still names the lists as they were, so nobody misses
     /// the new ones if the commit fails.
-    async fn lists_with(&self, originals: &[OriginalHistoryPointer]) -> Result<Vec<ChangedList>> {
+    pub(super) async fn lists_with(&self, originals: &[OriginalHistoryPointer]) -> Result<Vec<ChangedList>> {
         if originals.is_empty() {
             return Ok(vec![]);
         }
         let keys = originals.iter().map(|pointer| pointer.group_key.clone()).collect::<Vec<_>>();
         let selected = self.last_known(|root| root.original_groups.of(&keys)).await??;
-        let written = side_by_side(self.group_lists(selected).await.into_iter().map(|(selected, list)| async move {
+        side_by_side(self.group_lists(selected).await?.into_iter().map(|(selected, list)| async move {
             let mut list = list?;
             for pointer in originals.iter().filter(|pointer| selected.keys.contains(&pointer.group_key)) {
                 list.observe(pointer)?;
@@ -362,8 +381,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
             self.immutable(&original_groups_key(&changed.after), bytes).await?;
             Ok(changed)
         }))
-        .await;
-        written.into_iter().collect()
+        .await
     }
     async fn original_pointer(&self, hash: &str) -> Result<OriginalHistoryPointer> {
         let object = self
