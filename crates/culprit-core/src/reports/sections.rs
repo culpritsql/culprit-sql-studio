@@ -309,8 +309,6 @@ details! {
         storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>) via sql_server,
         performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>) via sql_server,
         table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>) via sql_server,
-        group_replication => GroupReplication(Vec<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>) via mysql,
-        galera => Galera(Vec<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>) via mysql,
         full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>) via sql_server,
         database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>) via sql_server,
         managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>) via sql_server,

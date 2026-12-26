@@ -1,6 +1,5 @@
 //! An explicit local capture attachment reuses the ordinary scan owner and performs no additional native read.
 mod mssql;
-mod mysql;
 
 use super::{CapturedScanEvidence, captured::completed_own};
 use crate::{PopulationReports, Workspace};
@@ -35,7 +34,6 @@ impl CompletedCaptureAnalysis {
         };
         match self.analysis {
             LocalCaptureAnalysisKind::Mssql(kind) => mssql::attachment(kind, dataset),
-            LocalCaptureAnalysisKind::Mysql(kind) => mysql::attachment(kind, dataset),
             LocalCaptureAnalysisKind::Engine(kind) if kind.keep().is_some() => Ok(Attachment::Snapshot {
                 dataset: dataset.ok_or_else(unsupported)?,
                 decode: Box::new(move |capture, owner| completed_own(kind, capture, owner)),

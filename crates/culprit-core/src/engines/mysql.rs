@@ -10,7 +10,6 @@ pub(super) struct Mysql;
 impl NativeEngineSpec for Mysql {
     super::provide_policies! {
         checks: NativeChecks,
-        operational: NativeOperationalReports,
         scan: NativeScan,
     }
 
@@ -23,6 +22,7 @@ impl NativeEngineSpec for Mysql {
         evidence: NativeCheckEvidence,
         history: NativeHistory,
         incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
@@ -37,21 +37,6 @@ impl NativeEngineSpec for Mysql {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
-    }
-}
-
-impl super::NativeOperationalReports for Mysql {
-    fn explain_local_report(
-        &self,
-        kind: crate::LocalCaptureAnalysisKind,
-        read: &crate::telemetry::VerifiedOperationalRead,
-        _context: culprit_protocol::NativeReadContext,
-        _access: culprit_model::engine_access::EngineAccess,
-    ) -> culprit_model::Result<crate::LocalSnapshotReport> {
-        let crate::LocalCaptureAnalysisKind::Mysql(kind) = kind else {
-            return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
-        };
-        kind.report_from_snapshot(read.as_read()).map(crate::LocalSnapshotReport::Mysql)
     }
 }
 

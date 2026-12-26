@@ -16,6 +16,7 @@ use culprit_model::{
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
 use culprit_mysql_knowledge::galera::{MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint};
+use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -140,4 +141,37 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         );
     }
     (description, records)
+}
+
+/// What the engine's rule makes of the evidence by itself, without a capture, an archive or a scan.
+pub fn galera_report(source: &CollectionDescription, records: &[TelemetryRecord]) -> GaleraReport {
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, MysqlFact},
+    };
+    use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, galera::explain};
+    let SourceObservation::Snapshot {
+        snapshot,
+        scope: Some(EngineFact::Mysql(MysqlFact::GaleraScope { metadata })),
+        ..
+    } = &source.observation
+    else {
+        panic!("a read with the scope of its engine")
+    };
+    let rows = records.iter().map(|record| {
+        let TelemetryRecord::Operational(row) = record else { panic!("only rows of the engine") };
+        let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MariadbGalera(point))) = &row.body else {
+            panic!("only rows of the engine")
+        };
+        MemberRow { source: row.source.as_str(), key: &row.key, point: point.as_ref() }
+    });
+    explain(MemberRead {
+        context: source.snapshot_read_context().unwrap(),
+        metadata,
+        sources: &snapshot.sources,
+        native_rows: snapshot.records,
+        observations: &rows.collect::<Vec<_>>(),
+        read_complete: true,
+    })
+    .unwrap()
 }

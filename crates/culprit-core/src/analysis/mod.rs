@@ -140,10 +140,6 @@ fn test_access(id: &culprit_model::EngineId) -> culprit_model::engine_access::En
     culprit_model::engine_access::EngineAccess::admitted(owner)
 }
 
-pub use views::group_replication;
-
-pub use views::galera;
-
 pub use views::index_configuration;
 
 pub use views::indexed_views;

@@ -6,7 +6,7 @@ type DetailedSection = Extract<ReportSection, { detail: { kind: string } }>;
 type Detail = DetailedSection["detail"];
 type DetailOwner = DetailedSection["kind"];
 type DetailKind<Owner extends DetailOwner> = Extract<DetailedSection, { kind: Owner }>["detail"]["kind"];
-type OwnReport<Engine extends EngineReport["engine"]> = Extract<EngineReport, { engine: Engine }>["report"];
+type OwnBodies = { [Owner in EngineReport as Owner["engine"]]: { [Own in Owner["report"] as Own["kind"]]: Own["body"] } };
 type BodyByKind = { [Entry in Detail as Entry["kind"]]: Entry["body"] };
 export type SectionBody<Kind extends Detail["kind"]> = BodyByKind[Kind];
 
@@ -30,14 +30,22 @@ export function sectionBody<Owner extends DetailOwner, Kind extends DetailKind<O
   return undefined;
 }
 
+function isOwn<Engine extends keyof OwnBodies, Kind extends keyof OwnBodies[Engine]>(
+  detail: EngineReport,
+  engine: Engine,
+  kind: Kind,
+): detail is EngineReport & { report: { body: OwnBodies[Engine][Kind] } } {
+  return detail.engine === engine && detail.report.kind === kind;
+}
+
 /** A report that only one engine has. Its engine's own views are the only ones to ask for it. */
-export function ownReport<Engine extends EngineReport["engine"], Kind extends OwnReport<Engine>["kind"]>(
+export function ownReport<Engine extends keyof OwnBodies, Kind extends keyof OwnBodies[Engine]>(
   report: Pick<Report, "sections">,
   engine: Engine,
   kind: Kind,
-): Extract<OwnReport<Engine>, { kind: Kind }>["body"] | undefined {
+): OwnBodies[Engine][Kind] | undefined {
   for (const section of report.sections) {
-    if (section.kind === "engine" && section.detail.engine === engine && section.detail.report.kind === kind) return section.detail.report.body;
+    if (section.kind === "engine" && isOwn(section.detail, engine, kind)) return section.detail.report.body;
   }
   return undefined;
 }

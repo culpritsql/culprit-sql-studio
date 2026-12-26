@@ -1,0 +1,95 @@
+//! The reports that only MySQL and MariaDB have. Their host goes through these lists and names none of them.
+
+mod members;
+
+use crate::{
+    capture_dataset::MysqlCaptureDataset,
+    facts::MysqlFact,
+    operational_sections as slot,
+    replication_reports::{galera::GaleraReport, group_replication::GroupReplicationReport},
+    report_sections,
+};
+use culprit_check_kit::own_reports::{OwnReports, ReportDecl};
+use culprit_model::SharedResourceKind;
+use culprit_protocol::{
+    DatasetFields,
+    capture_history::SavedCapture,
+    own_scan::ScanFacts,
+    saved_report::{
+        Archive, Keep, LendsRead, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports,
+        WithoutQueryGrant,
+    },
+};
+
+culprit_check_kit::own_reports! {
+    /// One finished report.
+    #[derive(culprit_model::EngineOwners)]
+    #[engine_owners(api = culprit_model, fixed = crate::ID)]
+    pub enum MysqlReport, kinds MysqlReportKind {
+        group_replication => GroupReplication(Vec<GroupReplicationReport>) {
+            own_screen: "each saved read of the group is a list of its own, with the member that it was read from",
+            header: report_sections::group_replication,
+            text: members::text,
+            shown: members::shown,
+        },
+        galera => Galera(Vec<GaleraReport>) {
+            own_screen: "each saved read of the node is a list of its own, with the node that it was read from",
+            header: report_sections::galera,
+            text: members::text,
+            shown: members::shown,
+        },
+    }
+}
+
+/// What a scan makes of the whole captures that it keeps.
+impl<Row, Read, Focus> OwnReports for MysqlFact<Row, Read, Focus>
+where
+    Row: 'static,
+    Read: SavedCapture + LendsRead<Self> + 'static,
+    Focus: 'static,
+{
+    type Report = MysqlReport;
+    const REPORTS: &'static [ReportDecl<Self, MysqlReport>] = &[
+        ReportDecl { slot: slot::GROUP_REPLICATION, explain: members::scanned::<GroupReplicationReport, _, _, _> },
+        ReportDecl { slot: slot::GALERA, explain: members::scanned::<GaleraReport, _, _, _> },
+    ];
+}
+
+/// What one saved capture makes of its rows.
+impl<Row, Read, Focus> SavedReports for MysqlFact<Row, Read, Focus>
+where
+    Row: 'static,
+    Read: SavedCapture + 'static,
+    Focus: 'static,
+{
+    type Kind = MysqlReportKind;
+    type Report = MysqlReport;
+    type Read = Read;
+    const SAVED: &'static [SavedReportDecl<Self>] = &[
+        SavedReportDecl {
+            kind: MysqlReportKind::GroupReplication,
+            datasets: &[DatasetFields::Native(MysqlCaptureDataset::GroupReplication)],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+            sources: ReadSources::All,
+            archive: Archive::Masked("group-replication"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: members::local }),
+            explain: members::saved::<GroupReplicationReport, _, _, _>,
+        },
+        SavedReportDecl {
+            kind: MysqlReportKind::Galera,
+            datasets: &[DatasetFields::Native(MysqlCaptureDataset::Galera)],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
+            sources: ReadSources::All,
+            archive: Archive::Masked("galera"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: members::local }),
+            explain: members::saved::<GaleraReport, _, _, _>,
+        },
+    ];
+
+    fn keep<Scan: ScanFacts<Self>>(kind: MysqlReportKind) -> Option<Keep<Scan, Read>> {
+        Some(match kind {
+            MysqlReportKind::GroupReplication => members::keep::<GroupReplicationReport, Row, Read, Focus, Scan>,
+            MysqlReportKind::Galera => members::keep::<GaleraReport, Row, Read, Focus, Scan>,
+        })
+    }
+}

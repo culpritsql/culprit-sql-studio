@@ -94,8 +94,6 @@ fn present_selected(
         Some(Analysis::Jobs) => view.jobs(),
         Some(Analysis::Replication) => view.replication(),
         Some(Analysis::WaitCounters) => view.wait_counters(),
-        Some(Analysis::GroupReplication) => view.group_replication(),
-        Some(Analysis::Galera) => view.galera(),
         Some(Analysis::BackupHistory) => view.backup_history(),
         Some(Analysis::Tuning) => view.tuning(),
         Some(Analysis::Cleanup) => view.cleanup(),

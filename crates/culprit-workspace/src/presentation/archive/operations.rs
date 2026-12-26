@@ -52,24 +52,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn group_replication(&mut self) -> Result<()> {
-        let analysis = resources::group_replication_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::member_replication::value(analysis.report.public_view(), policy),
-            || native::member_replication(analysis.report.public_view()),
-        )
-    }
-
-    pub(super) fn galera(&mut self) -> Result<()> {
-        let analysis = resources::galera_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::member_replication::value(analysis.report.public_view(), policy),
-            || native::member_replication(analysis.report.public_view()),
-        )
-    }
-
     pub(super) fn backup_history(&mut self) -> Result<()> {
         let analysis = resources::backup_history_in(self.capture, self.roster)?;
         self.output.emit(&analysis, || native::backup_history(&analysis.report))

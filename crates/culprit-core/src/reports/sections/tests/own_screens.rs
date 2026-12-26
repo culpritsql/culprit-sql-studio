@@ -24,8 +24,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("storage", "a second block that counts the files, with its own source and limits"),
     ("performance_counters", "each entry has a second level of native details, and the ratios come below"),
     ("table_memory", "a list of reads, one per table"),
-    ("group_replication", "a list of reads, with the entries replication shares"),
-    ("galera", "a list of reads, with the entries replication shares"),
     ("full_text_populations", "a list of reads, each with its own entries"),
     ("database_properties", "each meaning stands beside the engine's own code and description"),
     ("managed_instance_resources", "a history of intervals with decimals, and why a value is missing"),

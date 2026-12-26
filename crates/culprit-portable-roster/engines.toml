@@ -200,6 +200,7 @@ gauge = "replication_trends::MysqlReplicationGauge"
 runs = { identity = "jobs::recorded::EventRunIdentity", time = "jobs::recorded::EventRunTime" }
 incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily", verdict = "incidents::MysqlVerdict" }
 conditions = { condition = "own_conditions::MysqlOriginalCondition" }
+reports = "own_reports::MysqlReport"
 counted = "digest_history::CountedDigests"
 
 [[engines]]

@@ -1,11 +1,14 @@
 use super::*;
+use culprit_workspace::evidence::ArchivedReport;
 #[test]
 fn selected_rowgroups_and_backup_archive_analyses_select_only_original_operational_rows() {
+    let family = EvidenceFamily::OperationalSamples;
+    let group_replication = ArchivedReport { name: "group-replication", family };
     for (name, kind) in [
         ("columnstore-rowgroups", Analysis::ColumnstoreRowgroups),
         ("backup-history", Analysis::BackupHistory),
         ("table-memory", Analysis::TableMemory),
-        ("group-replication", Analysis::GroupReplication),
+        ("group-replication", Analysis::Report(group_replication)),
     ] {
         for (options, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {
             let args = analyze_args(name, options);

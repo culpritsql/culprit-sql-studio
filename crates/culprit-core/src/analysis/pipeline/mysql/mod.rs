@@ -2,10 +2,7 @@
 
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 
-pub(super) use super::{Snapshot, admit_explanation, recorded_operational};
-
-pub(crate) mod galera;
-pub(crate) mod group_replication;
+pub(super) use super::{Snapshot, admit_explanation};
 
 pub(super) fn explained_session_memory(snapshot: &mut Snapshot) -> Option<MemoryParticipantsReport> {
     let captured = crate::facts::mysql::session_memory(snapshot)?;

@@ -20,7 +20,6 @@ mod context;
 mod engine_report;
 mod incident_history;
 mod mssql;
-mod mysql;
 mod replication;
 mod session_census;
 mod snapshots;
@@ -66,7 +65,6 @@ pub fn allows_analysis(analysis: crate::LocalCaptureAnalysisKind, policy: SqlDis
         | Kind::Storage
         | Kind::SessionCensus => false,
         Kind::Mssql(kind) => mssql::allows_analysis(kind),
-        Kind::Mysql(kind) => mysql::allows_analysis(kind),
         Kind::Engine(kind) => engine_report::allows_analysis(kind),
     }
 }
@@ -142,28 +140,9 @@ pub fn native_snapshot(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
 pub(crate) fn native_snapshot_with(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
     match analysis.report() {
         LocalSnapshotReport::Mssql(report) => mssql::snapshot_with(analysis, report, policy),
-        LocalSnapshotReport::Mysql(report) => Ok(mysql::snapshot_with(analysis, report, policy)),
         LocalSnapshotReport::Engine(report) => engine_report::snapshot_with(analysis, report, policy),
         _ => Err(DeliveryProblem::InvalidContract.error()),
     }
-}
-
-fn member_snapshot_with(
-    analysis: &LocalSnapshotAnalysis,
-    view: culprit_check_kit::replication::MemberReportView<'_>,
-    policy: Option<SqlDisclosure>,
-) -> Value {
-    let original_entries = view.entries;
-    let mut value = match policy {
-        Some(policy) => super::waits::wire::member_replication::value_with(view, policy),
-        None => super::waits::wire::member_replication::local_operator_value(view),
-    };
-    if let Some(entries) = value["entries"].as_array_mut() {
-        for (entry, original) in entries.iter_mut().zip(original_entries) {
-            entry["reference"] = json!(entry_reference(analysis, &original.reference.observation_key));
-        }
-    }
-    value
 }
 
 /// This is one observed request's context, never an allocator, business service or source-code ownership claim.

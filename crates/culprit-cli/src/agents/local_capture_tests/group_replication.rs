@@ -3,6 +3,11 @@ use culprit_model::plan::digest;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::GroupReplicationCase;
 use culprit_workspace::fixture_admission::recorded::group_replication_evidence;
+
+fn named() -> LocalCaptureAnalysisKind {
+    serde_json::from_value(serde_json::json!("group_replication")).unwrap()
+}
+
 #[tokio::test]
 async fn actual_local_mcp_group_replication_route_keeps_native_values_and_authenticated_references_without_original_proof_exposure()
  {
@@ -17,14 +22,7 @@ async fn actual_local_mcp_group_replication_route_keeps_native_values_and_authen
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));
         let server = server(&fixture, calls.clone());
-        let (error, value) = analyze(
-            &server,
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mysql(
-                culprit_core::local_capture_analysis::MysqlCaptureAnalysis::GroupReplication,
-            ),
-        )
-        .await;
+        let (error, value) = analyze(&server, &fixture.manifest.capture.observation_id, named()).await;
         assert!(!error, "{case:?}");
         assert_eq!(value["analysis"], "group_replication");
         assert_eq!(value["historical_context"], true);
@@ -66,17 +64,6 @@ async fn actual_local_mcp_group_replication_route_keeps_native_values_and_authen
             );
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert_eq!(
-            analyze(
-                &server,
-                &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mysql(
-                    culprit_core::local_capture_analysis::MysqlCaptureAnalysis::GroupReplication
-                )
-            )
-            .await
-            .1,
-            value
-        );
+        assert_eq!(analyze(&server, &fixture.manifest.capture.observation_id, named()).await.1, value);
     }
 }

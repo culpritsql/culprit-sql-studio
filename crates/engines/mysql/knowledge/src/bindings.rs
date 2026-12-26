@@ -17,6 +17,8 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::own_reports::MysqlReport::export(&config).unwrap();
+    crate::own_reports::MysqlReportKind::export(&config).unwrap();
     crate::incidents::MysqlChannelFailure::export(&config).unwrap();
     crate::diagnostic_incident::MysqlDiagnosticIncident::export(&config).unwrap();
     crate::incidents::MysqlIncidentFamily::export(&config).unwrap();

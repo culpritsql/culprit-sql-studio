@@ -1,7 +1,13 @@
 use super::*;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
-use crate::capture_fixtures::group_replication::group_replication_evidence;
+use crate::capture_fixtures::group_replication::{group_replication_evidence, group_replication_report};
+use culprit_core::{EngineReport, EngineReportKind};
 use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_mysql_knowledge::own_reports::{MysqlReport, MysqlReportKind};
+
+const KIND: LocalCaptureAnalysisKind =
+    LocalCaptureAnalysisKind::Engine(EngineReportKind::Mysql(MysqlReportKind::GroupReplication));
+
 async fn analyze(
     reader: &OutboxCaptureReader,
     connection: &str,
@@ -25,6 +31,7 @@ async fn analyze(
 async fn original_group_members_and_statistics_are_reanalysed_locally_without_native_credentials_or_provider_work() {
     for case in GroupReplicationCase::ALL {
         let (source, records) = group_replication_evidence(case);
+        let expected = serde_json::to_value(group_replication_report(&source, &records)).unwrap();
         let fixture = LocalCaptureFixture::snapshot(source, records).await;
         let outbox = fixture.outbox.as_ref().unwrap();
         let reader = OutboxCaptureReader::delivery(
@@ -33,29 +40,15 @@ async fn original_group_members_and_statistics_are_reanalysed_locally_without_na
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
-        let analysis = analyze(
-            &reader,
-            "local-evidence",
-            &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mysql(
-                culprit_core::local_capture_analysis::MysqlCaptureAnalysis::GroupReplication,
-            ),
-        )
-        .await
-        .unwrap();
-        let LocalSnapshotReport::Mysql(culprit_core::local_capture_analysis::MysqlSnapshotReport::GroupReplication(
-            report,
-        )) = analysis.report()
+        let analysis =
+            analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id, KIND).await.unwrap();
+        let LocalSnapshotReport::Engine(EngineReport::Mysql(MysqlReport::GroupReplication(reports))) =
+            analysis.report()
         else {
-            panic!()
+            panic!("another report")
         };
-        assert_eq!(
-            serde_json::to_value(report).unwrap(),
-            serde_json::to_value(
-                culprit_core::analysis::group_replication::explain_captured(analysis.original().read()).unwrap()
-            )
-            .unwrap()
-        );
+        let [report] = reports.as_slice() else { panic!("one capture is one report") };
+        assert_eq!(serde_json::to_value(report).unwrap(), expected);
         assert_eq!(
             analysis.original().read().description.target,
             fixture.manifest.description.as_ref().unwrap().target
@@ -83,18 +76,7 @@ async fn wrong_saved_connection_or_analysis_kind_cannot_attach_a_group_read() {
     )
     .unwrap();
     let id = &fixture.manifest.capture.observation_id;
-    assert!(
-        analyze(
-            &reader,
-            "another-saved-connection",
-            id,
-            LocalCaptureAnalysisKind::Mysql(
-                culprit_core::local_capture_analysis::MysqlCaptureAnalysis::GroupReplication
-            )
-        )
-        .await
-        .is_err()
-    );
+    assert!(analyze(&reader, "another-saved-connection", id, KIND).await.is_err());
     assert!(
         analyze(
             &reader,
@@ -105,16 +87,5 @@ async fn wrong_saved_connection_or_analysis_kind_cannot_attach_a_group_read() {
         .await
         .is_err()
     );
-    assert!(
-        analyze(
-            &reader,
-            "local-evidence",
-            id,
-            LocalCaptureAnalysisKind::Mysql(
-                culprit_core::local_capture_analysis::MysqlCaptureAnalysis::GroupReplication
-            )
-        )
-        .await
-        .is_ok()
-    );
+    assert!(analyze(&reader, "local-evidence", id, KIND).await.is_ok());
 }

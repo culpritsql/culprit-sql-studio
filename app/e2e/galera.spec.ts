@@ -5,13 +5,13 @@ import { openConnection, waitForReport } from "./demo";
 test("historical Galera captures page and disclose canonical native facts without current-scan joins", async ({ page }, info) => {
   await openConnection(page, "mysql-demo"); await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath }) => {
-    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, setState, setOwn } = await import(storePath) as typeof import("./report-store");
     const { galeraReport } = await import(fixturePath) as typeof import("../src/test/galera");
     const current = getState().report; if (current.status !== "ready") throw new Error("owned demo report required");
     const report = structuredClone(current.report);
     const nodes = Array.from({ length: 12 }, (_, i) => galeraReport(i));
     nodes[0]!.entries[0]!.fields.push({ key: "native-comment", label: "Native comment", value: "<img src=x onerror=alert(1)>🌿" });
-    setNative(report, { kind: "galera", body: nodes });
+    setOwn(report, { engine: "mysql", report: { kind: "galera", body: nodes } });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/galera.ts" });
   await page.locator('[data-tile="health"]').click();

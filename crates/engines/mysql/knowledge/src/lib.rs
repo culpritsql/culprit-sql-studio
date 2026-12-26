@@ -42,6 +42,7 @@ mod own_health;
 pub mod own_histories;
 mod own_incidents;
 pub mod own_policies;
+pub mod own_reports;
 pub mod own_rows;
 mod own_saved_catalog;
 pub mod own_scans;

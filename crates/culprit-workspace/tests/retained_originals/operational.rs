@@ -594,7 +594,8 @@ async fn the_same_registered_read_serves_archive_and_local_reports_even_with_no_
         let unrelated = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ColumnstoreRowgroups);
         assert!(collected_resources::explain_operational_in(&archive, unrelated, &roster).is_err());
         assert!(collected_resources::columnstore_rowgroups(&archive).is_err());
-        assert!(collected_resources::galera(&archive).is_err());
+        let foreign = EngineReportKind::Mysql(culprit_mysql_knowledge::own_reports::MysqlReportKind::Galera);
+        assert!(collected_resources::engine_report_in(&archive, &roster, foreign).is_err());
     }
 }
 

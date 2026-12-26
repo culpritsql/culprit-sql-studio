@@ -697,8 +697,9 @@ mod leak {
     /// Reads that a report holds as a whole. They hold names, clocks and counts, so a shared copy keeps them.
     fn add_whole_reads(engine: &EngineId, snapshot: &mut SnapshotDraft) {
         use crate::capture_fixtures::*;
-        use culprit_core::facts::mysql;
+        use culprit_core::EngineReportKind;
         use culprit_mssql::facts::scan as mssql;
+        use culprit_mysql_knowledge::own_reports::MysqlReportKind;
         let jobs = |(source, records): (CollectionDescription, Vec<TelemetryRecord>)| {
             let rows = records.into_iter().map(|row| match row {
                 TelemetryRecord::Operational(row) => row,
@@ -748,10 +749,13 @@ mod leak {
             let cpu = serde_json::from_str(include_str!("../../../fixtures/process-cpu.sample.json")).unwrap();
             snapshot.pressure.as_mut().unwrap().native.resource_counters.get_or_insert_default().push(cpu);
         } else if engine == &engine_ids::MYSQL {
+            let keep = |kind, snapshot: &mut _, read| {
+                EngineReportKind::Mysql(kind).keep().unwrap()(snapshot, Box::new(read)).unwrap()
+            };
             let (source, rows) = group_replication::group_replication_evidence(GroupReplicationCase::Queued);
-            mysql::GROUP_REPLICATION.append(snapshot, Box::new(captured_read(source, rows, 1))).unwrap();
+            keep(MysqlReportKind::GroupReplication, snapshot, captured_read(source, rows, 1));
             let (source, rows) = galera::galera_evidence(GaleraCase::Queued);
-            mysql::GALERA.append(snapshot, Box::new(captured_read(source, rows, 2))).unwrap();
+            keep(MysqlReportKind::Galera, snapshot, captured_read(source, rows, 2));
             snapshot.set_jobs_fact(jobs(mysql_events::mysql_events_evidence_cases().remove(0))).unwrap();
         } else if engine == &engine_ids::POSTGRES {
             let read = serde_json::json!({

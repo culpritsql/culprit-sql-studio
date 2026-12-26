@@ -5440,9 +5440,9 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_mysql_member_report_meaning_cannot_return_to_core(self):
         for relative, mutation, expected in (
             ("reports/galera_report.rs", "struct GaleraReport {}", "fact declaration"),
-            ("analysis/views/mysql/group_replication.rs",
+            ("analysis/views/members.rs",
              'fn label() { t!("view.group_replication.member_error"); }', "report interpretation"),
-            ("analysis/pipeline/mysql/galera.rs",
+            ("analysis/pipeline/anywhere.rs",
              'fn overflow() { message!("view.galera.presentation_limited"); }', "report interpretation"),
         ):
             with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:

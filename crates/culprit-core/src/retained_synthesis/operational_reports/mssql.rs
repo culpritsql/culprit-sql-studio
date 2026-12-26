@@ -14,8 +14,10 @@ use culprit_protocol::NativeReadContext;
 
 pub fn task_space(original: &NativeProjection<'_>, access: RetainedAccess<'_>) -> Result<TaskSpaceReport> {
     let kind = EngineReportKind::Mssql(MssqlReportKind::TaskSpace);
-    let EngineReport::Mssql(MssqlReport::TaskSpace(report)) = super::explain_original(kind, original, access)?;
-    Ok(*report)
+    match super::explain_original(kind, original, access)? {
+        EngineReport::Mssql(MssqlReport::TaskSpace(report)) => Ok(*report),
+        _ => Err(locate_error!(invalid())),
+    }
 }
 
 impl SingleSource<'_> {

@@ -38,5 +38,5 @@ pub use mssql::{
     performance_counters, query_runtime_fragments, query_wait_fragments, request_memory, statement_grants, storage,
     table_catalog, tuning,
 };
-pub use mysql::{galera, group_replication, runtime_distributions};
+pub use mysql::runtime_distributions;
 pub use postgres::transaction_metadata;

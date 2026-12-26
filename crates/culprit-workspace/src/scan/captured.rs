@@ -3,7 +3,6 @@
 //! on any attachment failure, so an incomplete set cannot reach analysis or persistence.
 
 pub(crate) mod mssql;
-pub(super) mod mysql;
 mod source_acquisition;
 
 use crate::LocalCapturedAnalysis;

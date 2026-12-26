@@ -1,7 +1,6 @@
 //! One pure interpretation of original native Galera configuration and status; no database health grading.
-use super::{MemberRead, MemberRow};
+use super::{MemberRead, MemberReportView, MemberRow};
 use crate::galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint, describes_population};
-use culprit_check_kit::replication::MemberReportView;
 use culprit_model::replication::{ReplicationEntry, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, format, key, locate_error, t,
@@ -231,7 +230,7 @@ fn invalid() -> culprit_model::Error {
 }
 
 impl GaleraReport {
-    pub fn public_view(&self) -> MemberReportView<'_> {
+    pub(crate) fn public_view(&self) -> MemberReportView<'_> {
         MemberReportView {
             title: &self.title,
             summary: &self.summary,

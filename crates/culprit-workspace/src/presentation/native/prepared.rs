@@ -6,7 +6,7 @@ use crate::reports::mssql::InstanceResourceReport;
 use crate::reports::mssql::PerformanceCounterReport;
 use crate::reports::mssql::TableMemoryReport;
 use crate::reports::mssql::{CdcReport, ChangeFeedReport};
-use culprit_check_kit::{own_reports::OwnReport, replication::MemberReportView};
+use culprit_check_kit::own_reports::OwnReport;
 use culprit_core::{
     EngineReport, HistoricalSourceOverhead, IndexConfigurationReport, ProviderAcquisitionReport, SectionSet,
 };
@@ -18,8 +18,6 @@ pub(crate) enum PreparedSection<'a> {
     Numa(&'a [InstanceResourceReport]),
     Cdc(&'a [CdcReport]),
     ChangeFeed(&'a [ChangeFeedReport]),
-    GroupReplication(Vec<MemberReportView<'a>>),
-    Galera(Vec<MemberReportView<'a>>),
     /// A report that only the scan's own engine has.
     Own(&'a EngineReport),
     TableMemory(&'a [TableMemoryReport]),
@@ -36,12 +34,6 @@ pub(crate) fn prepared_sections(report: &SectionSet) -> impl Iterator<Item = Pre
         report.numa_nodes().map(PreparedSection::Numa),
         report.cdc().map(PreparedSection::Cdc),
         report.change_feed().map(PreparedSection::ChangeFeed),
-        report.group_replication().map(|reports| {
-            PreparedSection::GroupReplication(reports.iter().map(|report| report.public_view()).collect())
-        }),
-        report
-            .galera()
-            .map(|reports| PreparedSection::Galera(reports.iter().map(|report| report.public_view()).collect())),
     ]
     .into_iter()
     .flatten()
@@ -69,9 +61,6 @@ pub fn scan_text(report: &SectionSet, full: bool) -> Vec<String> {
             PreparedSection::Numa(views) => sections.extend(views.iter().map(instance_resources)),
             PreparedSection::Cdc(views) => sections.extend(views.iter().map(cdc)),
             PreparedSection::ChangeFeed(views) => sections.extend(views.iter().map(change_feed)),
-            PreparedSection::GroupReplication(views) | PreparedSection::Galera(views) => {
-                sections.extend(views.into_iter().map(member_replication))
-            }
             PreparedSection::Own(report) => sections.extend(report.text().all()),
             PreparedSection::TableMemory(views) => sections.extend(views.iter().map(table_memory)),
             PreparedSection::ProviderAcquisition(view) if full => sections.push(provider_acquisition(view)),

@@ -3858,6 +3858,7 @@ def verify_mysql_native_ownership(root, rust):
         r"(?:Galera|GroupReplication)(?:Report|Origin))\b"
     )
     catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")
+    member_reports = re.compile(r'"view\.(?:galera|group_replication)\.')
     if (core / "lib.rs").is_file():
         for path, code in rust.under(core):
             masked = mask_tokens(code, literals=True)
@@ -3867,6 +3868,9 @@ def verify_mysql_native_ownership(root, rust):
             if match := catalog_projections.search(masked):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native catalog projection belongs to Knowledge"))
+            if match := member_reports.search(code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL native replication report interpretation belongs to Knowledge"))
     channel_incidents = core / "telemetry/diagnostics/originals/provider/replication.rs"
     if channel_incidents.is_file():
         code = rust.read(channel_incidents).code
@@ -3879,14 +3883,6 @@ def verify_mysql_native_ownership(root, rust):
         if match := re.search(r"\b(?:global_variables|setting_names|numeric_triplet)\s*\(", mask_tokens(code, literals=True)):
             raise RuntimeError(location(mysql_settings.relative_to(root), code, match.start(),
                                         "MySQL settings projection belongs to Knowledge"))
-    for name in ("galera", "group_replication"):
-        for directory in ("analysis/views/mysql", "analysis/pipeline/mysql"):
-            path = core / directory / f"{name}.rs"
-            if path.is_file():
-                code = rust.read(path).code
-                if match := re.search(rf'"view\.{name}\.', code):
-                    raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                                "MySQL native replication report interpretation belongs to Knowledge"))
     history = core / "telemetry/counter_history/mysql"
     fields = re.compile(r'"(?:counter_member|Connection_errors_max_connections|Uptime_since_flush_status|'
                         r'first_seen_us|mysql\.rows-examined)"')

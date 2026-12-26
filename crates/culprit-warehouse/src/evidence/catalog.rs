@@ -166,8 +166,6 @@ catalog! {
     ColumnstoreRowgroups => "columnstore-rowgroups", Originals(EvidenceFamily::OperationalSamples);
     FullTextPopulations => "full-text-populations", Originals(EvidenceFamily::OperationalSamples);
     TableMemory => "table-memory", Originals(EvidenceFamily::OperationalSamples);
-    GroupReplication => "group-replication", Originals(EvidenceFamily::OperationalSamples);
-    Galera => "galera", Originals(EvidenceFamily::OperationalSamples);
     BackupHistory => "backup-history", Originals(EvidenceFamily::OperationalSamples);
     Tuning => "tuning", Originals(EvidenceFamily::TuningObservations);
 }

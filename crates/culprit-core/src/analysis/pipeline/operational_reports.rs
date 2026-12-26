@@ -252,28 +252,38 @@ mod tests {
 
     #[test]
     fn independent_replication_originals_require_the_same_engine_as_the_scan() {
+        use crate::facts::MysqlFact;
+        use culprit_model::MeasurementScope;
+        use culprit_mysql_knowledge::{
+            group_replication::MYSQL_GROUP_REPLICATION_SOURCE, own_reports::MysqlReport, reads::sources::CLUSTER_HEALTH,
+        };
         use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+        use culprit_protocol::own_scan::ScanFacts;
         use telemetry::RecordedOperationalRead;
 
         let attach = |snapshot: &mut Snapshot| {
-            crate::facts::mysql::GALERA.replace_for_test(
-                snapshot,
-                vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.galera.invalid") }],
-            );
-            crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
-                snapshot,
-                vec![RecordedOperationalRead::Unavailable {
-                    reason: culprit_model::message!("view.group_replication.invalid"),
-                }],
-            );
+            let galera =
+                RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.galera.invalid") };
+            snapshot.add(CLUSTER_HEALTH.name, MeasurementScope::Server, MysqlFact::Galera(galera));
+            let group = RecordedOperationalRead::Unavailable {
+                reason: culprit_model::message!("view.group_replication.invalid"),
+            };
+            snapshot.add(MYSQL_GROUP_REPLICATION_SOURCE, MeasurementScope::Server, MysqlFact::GroupReplication(group));
         };
         let both = culprit_portable_roster::builtin_subset(&[POSTGRES, MYSQL]).unwrap();
         let pipeline = super::super::Pipeline::builtin();
         let mut snapshot = crate::analysis::waits::snapshot_with(MYSQL);
         attach(&mut snapshot);
         let report = pipeline.run_admitted(snapshot.clone(), &both, both.require(&MYSQL).unwrap()).unwrap();
-        assert_eq!(report.sections.galera().unwrap()[0].sources[0].state, SourceState::Unavailable);
-        assert_eq!(report.sections.group_replication().unwrap()[0].sources[0].state, SourceState::Unavailable);
+        let [
+            crate::EngineReport::Mysql(MysqlReport::GroupReplication(group)),
+            crate::EngineReport::Mysql(MysqlReport::Galera(galera)),
+        ] = report.sections.engine_reports().collect::<Vec<_>>()[..]
+        else {
+            panic!("both reports of MySQL, in the order that it chose")
+        };
+        assert_eq!(galera[0].sources[0].state, SourceState::Unavailable);
+        assert_eq!(group[0].sources[0].state, SourceState::Unavailable);
 
         let narrow = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
         assert_eq!(

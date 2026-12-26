@@ -45,7 +45,6 @@ LimitUse.ts
 LogRateGovernanceReason.ts
 MetadataQueueResource.ts
 MssqlCaptureAnalysis.ts
-MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts
 NativeRecordIdentity.ts NativeResourceReplicaRole.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts

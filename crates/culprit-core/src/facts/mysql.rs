@@ -2,14 +2,10 @@
 
 use crate::facts::singleton::snapshot_field;
 use culprit_mysql_knowledge::{
-    group_replication::MYSQL_GROUP_REPLICATION_SOURCE, native_failures::error_log::MysqlErrorLogSnapshot,
-    session_memory::SessionMemorySnapshot,
+    native_failures::error_log::MysqlErrorLogSnapshot, session_memory::SessionMemorySnapshot,
 };
 
-use crate::facts::{
-    EngineFact,
-    recorded::{RecordedReads, recorded_reads},
-};
+use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, SnapshotDraft as Snapshot};
 use culprit_mysql_knowledge::galera::ClusterHealth;
@@ -31,12 +27,6 @@ snapshot_field!(Mysql, MysqlFact::ClusterHealth(ClusterHealth) => cluster_health
     edit cluster_health_mut,
     set set_cluster_health(ClusterHealth)
 );
-
-pub const GROUP_REPLICATION: RecordedReads =
-    recorded_reads!(Mysql, MysqlFact::GroupReplication, MYSQL_GROUP_REPLICATION_SOURCE, Server);
-
-pub const GALERA: RecordedReads =
-    recorded_reads!(Mysql, MysqlFact::Galera, culprit_mysql_knowledge::reads::sources::CLUSTER_HEALTH.name, Server);
 
 pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot, bool)> {
     match snapshot.jobs_fact().ok()?? {

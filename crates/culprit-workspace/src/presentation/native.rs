@@ -1345,9 +1345,6 @@ pub use session_census::session_census;
 #[cfg(test)]
 mod jobs_tests;
 
-mod member_replication;
-pub use member_replication::member_replication;
-
 #[cfg(test)]
 mod hyperscale_replication_tests {
     use super::*;

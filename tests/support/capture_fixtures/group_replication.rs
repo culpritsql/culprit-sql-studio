@@ -21,6 +21,7 @@ use culprit_mysql_knowledge::group_replication::{
 use culprit_mysql_knowledge::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
+use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -161,4 +162,37 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
         );
     }
     (description, records)
+}
+
+/// What the engine's rule makes of the evidence by itself, without a capture, an archive or a scan.
+pub fn group_replication_report(source: &CollectionDescription, records: &[TelemetryRecord]) -> GroupReplicationReport {
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, MysqlFact},
+    };
+    use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, group_replication::explain};
+    let SourceObservation::Snapshot {
+        snapshot,
+        scope: Some(EngineFact::Mysql(MysqlFact::GroupReplicationScope { metadata })),
+        ..
+    } = &source.observation
+    else {
+        panic!("a read with the scope of its engine")
+    };
+    let rows = records.iter().map(|record| {
+        let TelemetryRecord::Operational(row) = record else { panic!("only rows of the engine") };
+        let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlGroupReplication(point))) = &row.body else {
+            panic!("only rows of the engine")
+        };
+        MemberRow { source: row.source.as_str(), key: &row.key, point: point.as_ref() }
+    });
+    explain(MemberRead {
+        context: source.snapshot_read_context().unwrap(),
+        metadata,
+        sources: &snapshot.sources,
+        native_rows: snapshot.records,
+        observations: &rows.collect::<Vec<_>>(),
+        read_complete: true,
+    })
+    .unwrap()
 }

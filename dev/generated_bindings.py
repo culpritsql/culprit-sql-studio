@@ -537,6 +537,7 @@ def binding_owners():
             MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),
         "mysql-knowledge": frozenset(name + ".ts" for name in """
+            MysqlReport MysqlReportKind
             GaleraOrigin GaleraReport GroupReplicationOrigin GroupReplicationReport
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable

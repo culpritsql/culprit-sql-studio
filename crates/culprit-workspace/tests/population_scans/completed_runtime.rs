@@ -74,6 +74,17 @@ fn shared_replay(workspace: &Workspace, report: &culprit_core::Report) -> culpri
     culprit_core::analysis::analyze_admitted(saved, &[], roster, owner).unwrap()
 }
 
+/// A report that only its own engine has, as a client gets it.
+fn displayed_own(report: &culprit_core::Report, engine: &str, id: &str) -> serde_json::Value {
+    let wire = serde_json::to_value(culprit_workspace::reports::display(report)).unwrap();
+    let mut named = wire["sections"].as_array().unwrap().iter().filter(|section| section["header"]["id"] == id);
+    let section = named.next().unwrap();
+    assert!(named.next().is_none(), "duplicate {id} section");
+    assert_eq!((&section["kind"], &section["detail"]["engine"]), (&"engine".into(), &engine.into()));
+    assert_eq!(section["detail"]["report"]["kind"], id);
+    section["detail"]["report"]["body"].clone()
+}
+
 fn assert_same_section(shared: impl serde::Serialize, original: impl serde::Serialize) {
     assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(original).unwrap());
 }
@@ -671,8 +682,10 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
         table_memory::{TableMemoryCase, table_memory_evidence},
         tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
     };
+    use culprit_mysql_knowledge::own_reports::MysqlReportKind;
     use culprit_native_collector::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 
+    let own = |kind| ScanAttachment::own(culprit_core::EngineReportKind::Mysql(kind));
     // Bind each original to the correct saved id AND generation. Only its native engine is foreign.
     for (attachment, (source, rows)) in [
         (ScanAttachment::TABLE_MEMORY, table_memory_evidence(TableMemoryCase::Exact)),
@@ -689,8 +702,8 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
             ScanAttachment::section(LabelledSection::HyperscaleLogComponents),
             hyperscale_log_component_evidence_cases().remove(0),
         ),
-        (ScanAttachment::GROUP_REPLICATION, group_replication_evidence(GroupReplicationCase::Queued)),
-        (ScanAttachment::GALERA, galera_evidence(GaleraCase::Queued)),
+        (own(MysqlReportKind::GroupReplication), group_replication_evidence(GroupReplicationCase::Queued)),
+        (own(MysqlReportKind::Galera), galera_evidence(GaleraCase::Queued)),
     ] {
         let batch = if source.target.engine() == engine_ids::MYSQL { snapshots() } else { mysql_snapshots() };
         let issuer = Issuer::new("shop", &batch.requested.server.engine);

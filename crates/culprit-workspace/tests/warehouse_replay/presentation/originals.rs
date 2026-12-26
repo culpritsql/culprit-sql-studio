@@ -80,12 +80,12 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::ColumnstoreRowgroups => columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
         Analysis::FullTextPopulations => full_text_population_evidence(FullTextPopulationCase::Processing),
         Analysis::TableMemory => table_memory_evidence(TableMemoryCase::Exact),
-        Analysis::GroupReplication => group_replication_evidence(GroupReplicationCase::Queued),
-        Analysis::Galera => galera_evidence(GaleraCase::Queued),
         Analysis::BackupHistory => backup_history_evidence(BackupHistoryCase::AzureNative),
         Analysis::Tuning => cases::tuning::tuning_evidence(cases::tuning::TuningCase::Complete),
         Analysis::Report(report) => match report.name {
             "task-space" => task_space_evidence_cases().remove(0),
+            "group-replication" => group_replication_evidence(GroupReplicationCase::Queued),
+            "galera" => galera_evidence(GaleraCase::Queued),
             other => panic!("choose an original for {other}"),
         },
         Analysis::Section(section) => match section.name {

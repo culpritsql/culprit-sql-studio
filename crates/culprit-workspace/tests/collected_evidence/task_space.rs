@@ -24,7 +24,7 @@ fn task_space_in(
 ) -> culprit_model::Result<CollectedResourceAnalysis<TaskSpaceReport>> {
     let kind = EngineReportKind::Mssql(MssqlReportKind::TaskSpace);
     let read = collected_resources::engine_report_in(capture, &culprit_portable_roster::builtin_roster(), kind)?;
-    let EngineReport::Mssql(MssqlReport::TaskSpace(report)) = read.report;
+    let EngineReport::Mssql(MssqlReport::TaskSpace(report)) = read.report else { panic!("another report") };
     Ok(CollectedResourceAnalysis { context: read.context, report: *report })
 }
 
@@ -133,7 +133,10 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
             }
             .sections
             .engine_reports()
-            .map(|EngineReport::Mssql(MssqlReport::TaskSpace(report))| report.as_ref().clone())
+            .map(|own| {
+                let EngineReport::Mssql(MssqlReport::TaskSpace(report)) = own else { panic!("another report") };
+                report.as_ref().clone()
+            })
             .collect::<Vec<_>>(),
             std::slice::from_ref(&expected)
         );

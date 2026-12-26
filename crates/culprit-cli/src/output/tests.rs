@@ -433,12 +433,12 @@ fn shared_prepared_json_distinguishes_an_empty_native_population_from_no_section
     report.sections = Default::default();
     let mut missing = json!({});
     culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.sections, policy);
-    assert!(missing.get("galera").is_none());
+    assert!(missing.get("table_memory").is_none());
 
-    report.put_native_fixture(culprit_core::NativeDetail::Galera(Vec::new()));
+    report.put_native_fixture(culprit_core::NativeDetail::TableMemory(Vec::new()));
     let mut measured = json!({});
     culprit_workspace::presentation::waits::wire::write_prepared(&mut measured, &report.sections, policy);
-    assert_eq!(measured["galera"], json!([]));
+    assert_eq!(measured["table_memory"], json!([]));
 }
 
 #[test]

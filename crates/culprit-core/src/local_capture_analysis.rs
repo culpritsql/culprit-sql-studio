@@ -124,8 +124,6 @@ macro_rules! native_analyses {
 
 pub(crate) mod mssql;
 pub use mssql::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-pub(crate) mod mysql;
-pub use mysql::{MysqlCaptureAnalysis, MysqlSnapshotReport};
 /// A closed analysis choice; selecting an analysis starts no native collection or source discovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -148,8 +146,6 @@ pub enum LocalCaptureAnalysisKind {
     SessionCensus,
     #[serde(untagged)]
     Mssql(MssqlCaptureAnalysis),
-    #[serde(untagged)]
-    Mysql(MysqlCaptureAnalysis),
     /// A report that only its own engine has.
     #[serde(untagged)]
     Engine(EngineReportKind),
@@ -176,7 +172,6 @@ impl LocalCaptureAnalysisKind {
         ]
         .into_iter()
         .chain(MssqlCaptureAnalysis::all().map(Self::Mssql))
-        .chain(MysqlCaptureAnalysis::all().map(Self::Mysql))
         .chain(EngineReportKind::of_local_captures().map(Self::Engine))
     }
     pub fn read_plan(self) -> LocalCaptureReadPlan {
@@ -199,7 +194,6 @@ impl LocalCaptureAnalysisKind {
             Self::Blocking => Plan::Blocking,
             Self::SessionCensus => Plan::Activity,
             Self::Mssql(kind) => kind.read_plan(),
-            Self::Mysql(kind) => kind.read_plan(),
             Self::Engine(kind) => Plan::Snapshot(kind.datasets()),
         }
     }
@@ -231,7 +225,6 @@ pub enum LocalSnapshotReport {
     MaintenanceProgress(Box<MaintenanceProgressReport>),
     Storage(Box<StorageReport>),
     Mssql(MssqlSnapshotReport),
-    Mysql(MysqlSnapshotReport),
     Engine(EngineReport),
 }
 impl LocalSnapshotReport {
@@ -244,7 +237,6 @@ impl LocalSnapshotReport {
             Self::MaintenanceProgress(_) => LocalCaptureAnalysisKind::MaintenanceProgress,
             Self::Storage(_) => LocalCaptureAnalysisKind::Storage,
             Self::Mssql(report) => LocalCaptureAnalysisKind::Mssql(report.kind()),
-            Self::Mysql(report) => LocalCaptureAnalysisKind::Mysql(report.kind()),
             Self::Engine(report) => LocalCaptureAnalysisKind::Engine(report.kind()),
         }
     }

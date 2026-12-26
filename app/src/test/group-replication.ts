@@ -1,4 +1,4 @@
-import { nativeSection } from "./health-report";
+import { ownSection } from "./health-report";
 import type { GroupReplicationReport } from "../gen/GroupReplicationReport";
 import { t } from "../lib/i18n";
 import { tableMemoryHealthReport } from "./table-memory";
@@ -23,6 +23,6 @@ export function groupReplicationReport(index = 0): GroupReplicationReport {
 }
 export function groupReplicationHealthReport(reports: GroupReplicationReport[]) {
   const report = tableMemoryHealthReport([]);
-  report.sections.push(nativeSection({ kind: "group_replication", body: reports }));
+  report.sections.push(ownSection({ engine: "mysql", report: { kind: "group_replication", body: reports } }));
   return report;
 }

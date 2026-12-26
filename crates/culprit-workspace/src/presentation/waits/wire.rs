@@ -74,16 +74,6 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
                 changes["change_feed"] =
                     json!(views.iter().map(|view| change_capture::value(view.into(), policy)).collect::<Vec<_>>())
             }
-            PreparedSection::GroupReplication(views) => {
-                response["group_replication"] = json!(
-                    views.into_iter().map(|report| member_replication::value_with(report, policy)).collect::<Vec<_>>()
-                )
-            }
-            PreparedSection::Galera(views) => {
-                response["galera"] = json!(
-                    views.into_iter().map(|report| member_replication::value_with(report, policy)).collect::<Vec<_>>()
-                )
-            }
             PreparedSection::TableMemory(views) => {
                 response["table_memory"] =
                     json!(views.iter().map(|view| table_memory::value_with(view, policy)).collect::<Vec<_>>())
@@ -683,8 +673,6 @@ impl<'a> LiveSample<'a> {
 
 #[cfg(test)]
 mod tests;
-
-pub mod member_replication;
 
 pub mod managed_instance_resources;
 
