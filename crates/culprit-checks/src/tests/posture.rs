@@ -1,6 +1,6 @@
 use culprit_check_kit::{
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
-    test_support::{ScanFixture, assert_reports, findings, findings_prepared, profile::PROFILE, run, severity},
+    test_support::{ScanFixture, assert_reports, findings_prepared, profile::PROFILE, run, severity},
 };
 use culprit_model::{Environment, PostureSnapshot, Severity};
 
@@ -61,8 +61,10 @@ fn each_engine_says_how_it_audits() {
     let fix = |owner| {
         let fixture = ScanFixture::healthy().admit().with_policies(AnalysisPolicies::new([owner]).unwrap());
         let seen = PostureSnapshot { auditing_enabled: Some(false), ..Default::default() };
-        let input = PostureInput::bind(fixture.base(), Some(&seen));
-        let [finding] = <[_; 1]>::try_from(findings(&fixture, &posture::audit_disabled::bind(input))).unwrap();
+        let found = findings_prepared(&fixture, |fixture| {
+            run(fixture, &posture::audit_disabled::bind(PostureInput::bind(fixture.base(), Some(&seen))))
+        });
+        let [finding] = <[_; 1]>::try_from(found).unwrap();
         finding.fix.map(|fix| fix.summary)
     };
     static SILENT: EngineAnalysisPolicy = EngineAnalysisPolicy::default_for(PROFILE.id);
