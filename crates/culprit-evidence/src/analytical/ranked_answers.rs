@@ -5,7 +5,7 @@ use culprit_protocol::{
     EpisodeRevision, PublishedResourceWindow,
     derived_diagnosis::{DerivedAnswerKind, RankedAnswer, RankedAnswers},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 /// The worst ones of a window. How many there are in all is told with each of them.
 pub const MOST_ANSWERS: usize = 50;
@@ -37,38 +37,70 @@ pub fn worst_first(
     let instant = |at: &str| UtcInstant::parse(at).map_err(|_| DeliveryProblem::Integrity.error());
     let (from, until) = (instant(&window.from)?, instant(&window.until)?);
     let is_incident = |answer: &RankedAnswer| answer.kind == DerivedAnswerKind::Incident;
-    let mut cases: BTreeMap<(bool, String), Reading> = BTreeMap::new();
+    let mut cases: BTreeMap<(bool, String), Case> = BTreeMap::new();
     for next in readings {
         let seen = &next.answer;
         if seen.seen_from >= until || !is_incident(seen) && seen.seen_until < from {
             continue;
         }
-        let key = (!is_incident(seen), seen.case_id.clone());
-        let Some(known) = cases.get_mut(&key) else {
-            cases.insert(key, next);
-            continue;
-        };
-        let seen_from = known.answer.seen_from.clone().min(next.answer.seen_from.clone());
-        let seen_until = known.answer.seen_until.clone().max(next.answer.seen_until.clone());
-        let readings = known.answer.readings + u32::from(known.answer.analysis_id != next.answer.analysis_id);
-        if is_newer(&next, known) {
-            *known = next;
+        match cases.entry((!is_incident(seen), seen.case_id.clone())) {
+            Entry::Vacant(slot) => {
+                slot.insert(Case::new(next));
+            }
+            Entry::Occupied(mut slot) => slot.get_mut().add(next),
         }
-        known.answer = RankedAnswer { seen_from, seen_until, readings, ..known.answer.clone() };
     }
     let belongs = |answer: &RankedAnswer| !is_incident(answer) || answer.is_open || answer.seen_until >= from;
-    let mut worst: Vec<_> = cases.into_values().map(|known| known.answer).filter(belongs).collect();
+    let mut worst: Vec<_> = cases.into_values().map(Case::listed).filter(belongs).collect();
     worst.sort_by(RankedAnswer::compare);
     let cases = u32::try_from(worst.len()).unwrap_or(u32::MAX);
     worst.truncate(MOST_ANSWERS);
     Ok(RankedAnswers { cases, worst })
 }
 
+/// All readings of one case. What they saw together stays apart from the answer that counts, because the next reading is
+/// compared with that answer alone.
+struct Case {
+    counts: Reading,
+    seen_from: UtcInstant,
+    seen_until: UtcInstant,
+    analyses: BTreeSet<String>,
+}
+
+impl Case {
+    fn new(first: Reading) -> Self {
+        let answer = &first.answer;
+        Self {
+            seen_from: answer.seen_from.clone(),
+            seen_until: answer.seen_until.clone(),
+            analyses: BTreeSet::from([answer.analysis_id.clone()]),
+            counts: first,
+        }
+    }
+
+    fn add(&mut self, next: Reading) {
+        let answer = &next.answer;
+        self.seen_from = self.seen_from.clone().min(answer.seen_from.clone());
+        self.seen_until = self.seen_until.clone().max(answer.seen_until.clone());
+        self.analyses.insert(answer.analysis_id.clone());
+        if is_newer(&next, &self.counts) {
+            self.counts = next;
+        }
+    }
+
+    fn listed(self) -> RankedAnswer {
+        let readings = u32::try_from(self.analyses.len()).unwrap_or(u32::MAX);
+        RankedAnswer { seen_from: self.seen_from, seen_until: self.seen_until, readings, ..self.counts.answer }
+    }
+}
+
 /// The next answer about an incident corrects the one before. Of a finding the worst reading counts.
 fn is_newer(next: &Reading, known: &Reading) -> bool {
-    let order = |one: &Reading| (one.revision, one.answer.seen_until.clone());
     let score = next.answer.score.total_cmp(&known.answer.score);
-    next.revision.cmp(&known.revision).then(score).then_with(|| order(next).cmp(&order(known))).is_gt()
+    let until = || next.answer.seen_until.cmp(&known.answer.seen_until);
+    // Between equals the ID decides, so that the order in which they were read never does.
+    let id = || known.answer.analysis_id.cmp(&next.answer.analysis_id);
+    next.revision.cmp(&known.revision).then(score).then_with(until).then_with(id).is_gt()
 }
 
 #[cfg(test)]

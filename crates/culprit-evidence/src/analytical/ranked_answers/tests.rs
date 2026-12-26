@@ -21,7 +21,6 @@ fn reading(kind: Kind, case_id: &str, score: f64, seen: [u32; 2]) -> Reading {
             title: String::new(),
             headline: None,
             statement: None,
-            sql: None,
             status: DerivedAttributionStatus::Unestablished,
             confidence: Confidence::Low,
             score,
@@ -134,6 +133,29 @@ fn a_case_is_listed_once_with_its_last_answer_and_all_the_time_it_was_seen() {
     let hours = [reading(Kind::Finding, "a", 55.0, [10, 15]), reading(Kind::Finding, "a", 30.0, [15, 20])];
     let listed = listed(hours);
     assert_eq!((listed.worst[0].score, listed.worst[0].readings), (55.0, 2), "its worst hour");
+}
+
+/// A later reading with a lower score makes the case longer. It must not make an older answer look newer than it is.
+#[test]
+fn the_order_in_which_three_readings_arrive_changes_nothing() {
+    let of = |kind, seen: [(f64, [u32; 2]); 3]| seen.map(|(score, seen)| reading(kind, "a", score, seen));
+    let same_end = |analysis: &str| {
+        let mut one = reading(Kind::Finding, "a", 55.0, [10, 20]);
+        one.answer.analysis_id = analysis.into();
+        one
+    };
+    for (readings, analysis) in [
+        (of(Kind::Finding, [(55.0, [10, 20]), (30.0, [12, 25]), (55.0, [14, 22])]), "analysis-22"),
+        (of(Kind::Incident, [(55.0, [10, 20]), (30.0, [12, 25]), (55.0, [14, 22])]), "analysis-22"),
+        (["c", "a", "b"].map(same_end), "a"),
+    ] {
+        let expected = listed(readings.clone());
+        let [answer] = expected.worst.as_slice() else { panic!("{expected:?}") };
+        assert_eq!((answer.analysis_id.as_str(), answer.readings), (analysis, 3));
+        for order in [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            assert_eq!(listed(order.map(|at: usize| readings[at].clone())), expected, "{order:?}");
+        }
+    }
 }
 
 #[test]
