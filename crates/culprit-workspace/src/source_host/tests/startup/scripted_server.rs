@@ -292,8 +292,8 @@ impl Server {
         if let Some(rows) = hour.or_else(hours) {
             return rows;
         }
-        let polled = self.chains.iter().filter(|chain| chain.seen_by < self.censuses);
-        if let Some(rows) = polled.last().and_then(|chain| chain.recalled(parameters, now)) {
+        let mut polled = self.chains.iter().filter(|chain| chain.seen_by < self.censuses);
+        if let Some(rows) = polled.next_back().and_then(|chain| chain.recalled(parameters, now)) {
             return rows;
         }
         let deadlocks = self.deadlocks.as_deref();

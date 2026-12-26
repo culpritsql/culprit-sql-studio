@@ -101,7 +101,8 @@ fn postgres_reads(average: u64) -> Capture {
 
 #[tokio::test]
 async fn saved_file_times_are_reported_from_twenty_milliseconds_a_read_with_their_row() {
-    let cases: [(fn(u64) -> Capture, Severity, bool); 3] = [
+    type Case = (fn(u64) -> Capture, Severity, bool);
+    let cases: [Case; 3] = [
         // SQL Server doesn't say since when it counts, and MySQL's files belong to all databases of the server.
         (mssql_file, Severity::Low, false),
         (mysql_file, Severity::Low, false),
