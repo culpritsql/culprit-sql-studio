@@ -83,7 +83,8 @@ fn cleaning_up_is_named_only_if_most_waits_look_like_it() {
         content.cleanup(waiting).is_some()
     };
     let content = PageContent::new(page(2, 122), Some(&catalog));
-    assert!(is_cleanup(content, &ended, 9) && is_cleanup(content, &procedure("1", None), 0));
+    let unnamed = procedure("1", None);
+    assert!(is_cleanup(content, &ended, 9) && is_cleanup(content, &unnamed, 0));
     assert!(!is_cleanup(content, &ended, 10), "half of the waits isn't most of them");
     assert!(!is_cleanup(content, &unknown, 0), "a statement could still run");
     assert!(!is_cleanup(content, &batch, 0), "a batch isn't a procedure");

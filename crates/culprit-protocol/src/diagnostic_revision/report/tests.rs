@@ -1,5 +1,5 @@
 use super::*;
-use crate::{REPRESENTATION_VERSION, TelemetryStream, batch_id};
+use crate::{REPRESENTATION_VERSION, TelemetryStream, batch_id, custody::EvidenceOrigin};
 use culprit_model::{CaptureIdentity, Digest, NativeIdentity};
 
 struct NoAnswer;
@@ -10,6 +10,9 @@ impl NativeAnswer for NoAnswer {
     }
     fn roles_are_valid(&self) -> bool {
         false
+    }
+    fn came_in_time(&self) -> bool {
+        unreachable!("there is none")
     }
 }
 
@@ -27,6 +30,7 @@ fn row(capture: &str, ordinal: u32) -> DiagnosticEvidenceRef {
         representation_version: REPRESENTATION_VERSION,
         row_ordinal: ordinal,
         capture: CaptureIdentity { observation_id: capture.into(), revision: None },
+        origin: EvidenceOrigin::Capture,
     }
 }
 

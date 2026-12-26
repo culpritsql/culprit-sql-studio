@@ -5,6 +5,7 @@ use crate::{
         ActivityBlockingFocusResult, ActivityRequestFocus, BlockingClosureDescription, BlockingClosureStatus,
         LockTaker, MissingReason,
     },
+    custody::EvidenceOrigin,
     derived_diagnosis::participants::DerivedUnproven,
 };
 use AnswerPart::{LockTaker as Taker, Locks, ObjectName, Statements};
@@ -20,6 +21,7 @@ fn parent() -> DiagnosticEvidenceRef {
     let digest = || "1".repeat(64);
     DiagnosticEvidenceRef {
         capture: CaptureIdentity { observation_id: "poll".into(), revision: None },
+        origin: EvidenceOrigin::Capture,
         manifest_sha256: digest(),
         source_scope_id: digest(),
         stream: TelemetryStream::ActivityObservations,

@@ -21,7 +21,8 @@ use culprit_model::{
     Counter, ErrorCode, NativeIdentity, error::SourceRefusal, message, t, wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
-    DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::explanation::IncidentExplanation,
+    DiagnosticLifecycle, activity::ActivityFrameEvidence, collector_fleet::DiagnosticAnalysisIssue,
+    derived_diagnosis::explanation::IncidentExplanation,
 };
 
 fn explained(waiter: MssqlActivityPoint) -> String {
@@ -128,7 +129,8 @@ fn only_a_memory_wait_for_a_space_page_of_tempdb_says_what_to_change() {
 fn an_incident_with_an_answer_still_says_who_waited() {
     let said = |row: &NativePageWait, key: &str| {
         let report = explain_observations::<_, _, ()>(&[row], None, None).unwrap();
-        waiter(report, &[row], key).victim_summary.map(|said| said.render())
+        let no_poll = None::<&ActivityFrameEvidence<'_, MssqlActivityPoint, ActivitySource>>;
+        waiter(report, &[row], key, no_poll).victim_summary.map(|said| said.render())
     };
     let request: NativePageWait = waiting("61", WaitResourceKind::MemoryPage);
     let sentence = said(&request, &request.key().unwrap());

@@ -77,7 +77,7 @@ fn a_question_about_a_page_names_each_statement_that_waited_for_it() {
         focus.participant().original.key.session.id,
         first.episodes[0].signal.activity_key().unwrap().session.id
     );
-    let named = asked.unwrap().members.into_iter().map(|member| member.statement_identity.unwrap().id);
+    let named = asked.unwrap().members.into_iter().map(|member| member.statement.unwrap().id);
     let own = focus.participant().original.statement_identity.clone().unwrap().id;
     let all = named.chain([own]).collect::<std::collections::BTreeSet<_>>();
     assert_eq!(all.into_iter().collect::<Vec<_>>(), ["statement 1", "statement 2", "statement 3"]);
