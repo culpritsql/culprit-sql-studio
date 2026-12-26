@@ -55,6 +55,8 @@ impl<Read: 'static> SavedReports for YugabyteFact<Read> {
         sources: ReadSources::Only(YB_SERVERS_METRICS_SOURCE),
         archive: Archive::Original("node-resources"),
         local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: local }),
+        // A window shows the nodes of its whole time in a section of its own.
+        window: None,
         explain: saved,
     }];
 

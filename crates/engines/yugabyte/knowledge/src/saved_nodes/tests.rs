@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_check_kit::own_machines::OwnMachines;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, Counter, DatabaseIdentity, MeasurementScope, SourceContinuity, SourceFailure,
+    CaptureIdentity, CaptureRevision, Counter, DatabaseIdentity, SourceContinuity, SourceFailure,
     native_counters::NativeCounterSet, resources::SequenceCapacity,
 };
 use culprit_protocol::{
