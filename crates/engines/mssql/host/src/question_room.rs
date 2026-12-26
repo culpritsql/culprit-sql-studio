@@ -177,9 +177,13 @@ fn size_of(focus: &DiagnosticFocus, poll: &NativeReadContext) -> usize {
     let mut repeated = focus.clone();
     match &mut repeated {
         DiagnosticFocus::Blocking { chain, .. } => *chain = AskedChain::none(),
-        DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) => {
-            original_requests.named.clear();
-        }
+        DiagnosticFocus::Mssql(focus) => match focus {
+            MssqlDiagnosticFocus::PageWait { waiters: list, .. }
+            | MssqlDiagnosticFocus::RequestMemory { others: list, .. }
+            | MssqlDiagnosticFocus::CompilationAdmission { waiters: list, .. } => *list = None,
+            MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. } => original_requests.named.clear(),
+            MssqlDiagnosticFocus::PageWaitWriters { .. } | MssqlDiagnosticFocus::PageTaskHolders { .. } => (),
+        },
         _ => (),
     }
     manifest + written(&repeated)
