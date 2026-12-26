@@ -190,7 +190,12 @@ def verify(program, s3_port, warehouse, folder):
             collector.start()
             collector.says(503, "archive-awaited", 240)
         collector.says(200, "", 300)
-        wait_until("every capture that was in the queue", 600, lambda: ready <= set(published(warehouse)), collector.process)
+        try:
+            wait_until("every capture that was in the queue", 600, lambda: ready <= set(published(warehouse)),
+                       collector.process)
+        except RuntimeError as error:
+            missing = sorted(ready - set(published(warehouse)))
+            raise RuntimeError(f"{error}. {len(missing)} of {len(ready)} never arrived: {missing}") from error
         collector.process.send_signal(signal.SIGTERM)
         collector.process.wait(timeout=120)
     except Exception:
