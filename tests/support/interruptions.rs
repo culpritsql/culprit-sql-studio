@@ -75,7 +75,7 @@ async fn until<E: Engine>(engine: &E, event: Event, call: E::Call) {
 /// A statement that runs, and its caller's way to ask for a stop.
 struct Started<E> {
     engine: Arc<E>,
-    running: tokio::task::JoinHandle<Result<()>>,
+    running: tokio::task::JoinHandle<Option<Result<()>>>,
     stop: Arc<tokio::sync::Notify>,
 }
 
@@ -83,7 +83,14 @@ async fn started<E: Engine>(behavior: Behavior, call: E::Call) -> Started<E> {
     let engine = Arc::new(E::start(behavior).await);
     let stop = Arc::new(tokio::sync::Notify::new());
     let (owner, asked) = (engine.clone(), stop.clone());
-    let running = tokio::spawn(async move { culprit_read::stoppable(asked.notified(), owner.call(call)).await });
+    let running = tokio::spawn(async move {
+        let read = async {
+            // Workspace holds this around every read, so whoever cancels stays for the server's answer.
+            let _unanswered = culprit_read::Unanswered::begin();
+            owner.call(call).await
+        };
+        culprit_read::stoppable(asked.notified(), read).await
+    });
     until(&*engine, Event::StatementStarted, call).await;
     Started { engine, running, stop }
 }
@@ -100,7 +107,8 @@ async fn stopped<E: Engine>(started: Started<E>, behavior: Behavior, call: E::Ca
         }
         tokio::time::resume();
     }
-    let error = running.await.unwrap().unwrap_err();
+    let answer = running.await.unwrap().unwrap_or_else(|| panic!("{call:?}: nobody waited for the server's answer"));
+    let error = answer.unwrap_err();
     let confirmed = behavior == Behavior::RunUntilStopped;
     assert_eq!(has_ended(&*engine, &error), confirmed, "{behavior:?} {call:?}: {error:?}");
     assert!(!confirmed || CollectionStop::from_error(&error) == reason, "{call:?}: {error:?}");

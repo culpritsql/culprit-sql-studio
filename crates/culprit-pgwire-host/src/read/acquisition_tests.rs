@@ -445,6 +445,7 @@ async fn nobody_waits_for_a_login_that_a_person_has_stopped() {
     let connector = crate::connect::loopback(silent.local_addr().unwrap().port());
     for collector in [false, true] {
         let read = async {
+            let _unanswered = culprit_read::Unanswered::begin();
             if collector {
                 return ReadSession::new(connector.clone(), CollectionBudget::default())
                     .query("SELECT 1", 1)
@@ -454,7 +455,8 @@ async fn nobody_waits_for_a_login_that_a_person_has_stopped() {
             connector.connect_settled(crate::connect::INTERACTIVE).await.map(drop)
         };
         let stopped = culprit_read::stoppable(tokio::time::sleep(Duration::from_millis(100)), read);
-        let error = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap().unwrap_err();
+        let answer = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap();
+        let error = answer.expect("the read says itself how it ended").unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
         assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent, "the next one may try");
     }
