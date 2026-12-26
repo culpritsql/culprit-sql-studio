@@ -48,7 +48,7 @@ pub(crate) mod repository;
 pub use culprit_collector_host::outbox::repository::UnsettledCapture;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
-pub(crate) use diagnostic_types::{ChosenInput, PassedOver, SelectedInput};
+pub(crate) use diagnostic_types::{ChosenInput, PassedOver, SelectedInput, UnusableAnswer};
 pub use diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };

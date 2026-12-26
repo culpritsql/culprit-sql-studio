@@ -158,6 +158,11 @@ impl ServiceRecords {
         self.failing.lock().stage_waits(stage, culprit_collector::clock::now().timestamp_millis())
     }
 
+    /// For work that somebody still holds although another try has to wait.
+    pub fn held_back(&self, stage: Stage, piece: &str) -> Option<Piece> {
+        self.failing.lock().held_back(stage, piece, culprit_collector::clock::now().timestamp_millis()).cloned()
+    }
+
     /// For work without a queue of its own, which would come up again.
     pub fn given_up(&self, stage: Stage, piece: &str) -> Option<Piece> {
         self.failing.lock().given_up(stage, piece).cloned()

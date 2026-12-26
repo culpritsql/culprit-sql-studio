@@ -126,6 +126,27 @@ fn many_bad_pieces_of_one_connection_are_no_broken_stage_unless_it_is_the_only_o
     }
 }
 
+/// Whoever holds a piece already lets go of it only for its own sake.
+#[test]
+fn a_piece_is_held_back_by_its_own_tries_and_not_by_those_of_the_others() {
+    let mut failing = Failing::default();
+    for failures in 1..=5 {
+        failing.failed(Failed::new(Stage::Questions, "a"), &damaged(), NOW);
+        let due = NOW + pause_ms(failures);
+        assert!(failing.held_back(Stage::Questions, "a", due - 1).is_some_and(|piece| !piece.given_up));
+        assert!(failing.held_back(Stage::Questions, "a", due).is_none());
+    }
+    failing.failed(Failed::new(Stage::Questions, "a"), &damaged(), NOW);
+    let given_up = failing.held_back(Stage::Questions, "a", NOW + 1_000 * MINUTE).unwrap();
+    assert!(given_up.given_up && given_up.failures == 6);
+
+    for piece in ["b", "c", "d"] {
+        failing.failed(Failed::new(Stage::Questions, piece), &damaged(), NOW);
+    }
+    assert!(failing.stage_waits(Stage::Questions, NOW) && failing.waits(Stage::Questions, "e", NOW));
+    assert!(failing.held_back(Stage::Questions, "e", NOW).is_none());
+}
+
 /// A question that can be asked again and again, and whose answer is never usable.
 #[test]
 fn a_step_that_goes_well_ends_a_broken_stage_and_leaves_the_tries_of_its_pieces() {

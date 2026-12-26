@@ -74,6 +74,15 @@ impl RuleLocator {
         Self(Spelling::Code(value))
     }
 
+    /// A spelling that was saved or reported earlier. It is never promoted to static storage.
+    pub fn reported(spelling: &str) -> Self {
+        if valid(spelling.as_bytes(), true) || valid(spelling.as_bytes(), false) {
+            Self(Spelling::Reported(spelling.into()))
+        } else {
+            Self(Spelling::Code(UNKNOWN))
+        }
+    }
+
     pub(super) fn code_rule(&self) -> Option<NamedRule> {
         match self.0 {
             Spelling::Code(value) if valid(value.as_bytes(), true) => Some(NamedRule(Cow::Borrowed(value))),
@@ -95,7 +104,7 @@ impl Serialize for RuleLocator {
     }
 }
 
-/// Fleet events are a wire boundary. Reported spellings are never promoted to static storage.
+/// Fleet events are a wire boundary.
 pub(super) fn deserialize_reported<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<RuleLocator>, D::Error> {
@@ -106,10 +115,8 @@ pub(super) fn deserialize_reported<'de, D: Deserializer<'de>>(
         Invalid(serde::de::IgnoredAny),
     }
     Ok(Some(match Reported::deserialize(deserializer)? {
-        Reported::Text(value) if valid(value.as_bytes(), true) || valid(value.as_bytes(), false) => {
-            RuleLocator(Spelling::Reported(value.into_boxed_str()))
-        }
-        _ => RuleLocator(Spelling::Code(UNKNOWN)),
+        Reported::Text(value) => RuleLocator::reported(&value),
+        Reported::Invalid(_) => RuleLocator(Spelling::Code(UNKNOWN)),
     }))
 }
 
@@ -178,7 +185,11 @@ const fn valid_line(bytes: &[u8], mut at: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Error, error::ErrorDiagnostic, locate_error};
+    use crate::{
+        Error,
+        error::{ErrorDiagnostic, RuleLocator},
+        locate_error,
+    };
     use serde_json::json;
 
     #[test]
@@ -191,5 +202,10 @@ mod tests {
         let reported: ErrorDiagnostic = serde_json::from_value(json!({"locator": named.as_str()})).unwrap();
         assert_eq!(reported.locator(), Some(named.as_str()));
         assert!(reported.code_rule().is_none());
+        let saved = Error::internal("fixture").with_locator(RuleLocator::reported(named.as_str()));
+        assert_eq!(saved.diagnostic().unwrap().locator(), Some(named.as_str()));
+        assert!(saved.diagnostic().unwrap().code_rule().is_none());
+        let broken = Error::internal("fixture").with_locator(RuleLocator::reported("SELECT 1"));
+        assert_eq!(broken.diagnostic().unwrap().locator(), Some("unknown"));
     }
 }

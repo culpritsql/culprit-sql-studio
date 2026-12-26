@@ -500,10 +500,12 @@ fn refuse(input: &DiagnosticInput, refusal: DiagnosisRefusal, at: &str) -> Resul
     })
 }
 
-/// Finish an answer that no longer fits what its question was asked about. The question ends, and the incident goes on.
+/// Finish an answer that no longer fits what its question was asked about. The question stays open, and whoever asked it
+/// counts this try.
 fn drop_answer(input: &DiagnosticInput, error: &Error, at: &str) -> Result<Diagnosis> {
-    let refusal = DiagnosisRefusal::Answer { rule: rule_of(error) };
-    end_question(input, refusal, at, |episode, intent| episode.drop_answer(intent, at))
+    let rule = rule_of(error);
+    let refusal = DiagnosisRefusal::Answer { rule: rule.clone() };
+    end_question(input, refusal, at, |episode, intent| episode.drop_answer(intent, rule, at))
 }
 
 fn end_question(

@@ -116,7 +116,7 @@ impl DiagnosticEpisode {
         result: &DiagnosticCaptureRef,
         at: &str,
     ) -> Result<Option<DiagnosticRevision>> {
-        let Some(next) = self.without_answer(intent)? else { return Ok(None) };
+        let Some(next) = self.without_answer(intent, Issue::EvidenceUnavailable)? else { return Ok(None) };
         if matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
             let attempt = DiagnosticAttemptReceipt {
                 capture: result.capture.clone(),
@@ -130,16 +130,22 @@ impl DiagnosticEpisode {
         DiagnosticRevision::with_inputs(Some(self), next, at, owner.as_ref().map_or(&[], |inputs| &inputs[..]))
     }
 
-    /// The answer doesn't fit what the question was asked about, so this names neither of them. The incident goes on.
-    pub fn drop_answer(&self, intent: &DiagnosticInvestigationIntent, at: &str) -> Result<Option<DiagnosticRevision>> {
-        let Some(next) = self.without_answer(intent)? else { return Ok(None) };
+    /// The answer breaks this rule and doesn't fit what the question was asked about, so this names neither of them. The
+    /// incident goes on, and its question stays open, because another try may bring an answer that fits.
+    pub fn drop_answer(
+        &self,
+        intent: &DiagnosticInvestigationIntent,
+        rule: Option<String>,
+        at: &str,
+    ) -> Result<Option<DiagnosticRevision>> {
+        let Some(next) = self.without_answer(intent, Issue::NotPlanned { rule })? else { return Ok(None) };
         DiagnosticRevision::with_inputs(Some(self), next, at, &[])
     }
 
     /// The archive lost what the question was asked about, so this names nothing that it can't show. An ongoing
     /// incident is uncertain until the next sample.
     pub fn lose_history(&self, intent: &DiagnosticInvestigationIntent, at: &str) -> Result<Option<DiagnosticRevision>> {
-        let Some(mut next) = self.without_answer(intent)? else { return Ok(None) };
+        let Some(mut next) = self.without_answer(intent, Issue::EvidenceUnavailable)? else { return Ok(None) };
         if next.lifecycle == DiagnosticLifecycle::Active {
             next.lifecycle = DiagnosticLifecycle::Uncertain;
         }
@@ -147,21 +153,23 @@ impl DiagnosticEpisode {
     }
 
     /// None when the question has ended before.
-    fn without_answer(&self, intent: &DiagnosticInvestigationIntent) -> Result<Option<Self>> {
-        let issue = Issue::EvidenceUnavailable;
+    fn without_answer(&self, intent: &DiagnosticInvestigationIntent, issue: Issue) -> Result<Option<Self>> {
+        let stays_open = issue.may_be_asked_again();
         if let DiagnosticFocus::SourceRead { focus } = &intent.focus {
-            return self
-                .source_reads
-                .get_focus(focus)
-                .filter(|stage| stage.needs_work())
-                .map(|_| self.transition_source_read(focus, SourceReadStageState::Stopped { issue }))
-                .transpose();
+            let state = if stays_open {
+                SourceReadStageState::Refused { issue }
+            } else {
+                SourceReadStageState::Stopped { issue }
+            };
+            let is_open = self.source_reads.get_focus(focus).is_some_and(|stage| stage.needs_work());
+            return is_open.then(|| self.transition_source_read(focus, state)).transpose();
         }
         if !self.is_state_of(&intent.focus) || !self.analysis.needs_work() {
             return Ok(None);
         }
         let mut next = self.clone();
-        (next.analysis, next.issue) = (Status::Unresolved, Some(issue));
+        next.analysis = if stays_open { Status::Deferred } else { Status::Unresolved };
+        next.issue = Some(issue);
         Ok(Some(next))
     }
 }

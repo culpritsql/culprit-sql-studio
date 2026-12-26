@@ -232,6 +232,32 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
     assert!(!answered.has_owed_question());
 }
 
+/// The server would refuse it again, and its incident doesn't stay open for that. A broken rule says nothing about the
+/// server.
+#[test]
+fn only_a_question_that_is_tried_again_may_start_after_its_incident() {
+    let value = original_log_wait();
+    let refusal = culprit_model::error::SourceRefusal::missing_right(&[]);
+    for (issue, may_start) in [
+        (DiagnosticAnalysisIssue::NotPlanned { rule: Some("fixture".into()) }, true),
+        (DiagnosticAnalysisIssue::Refused { refusal }, false),
+    ] {
+        let enrolled = value.episode.enroll_source_read(value.focus.clone()).unwrap();
+        let asked = enrolled.transition_source_read(&value.focus, SourceReadStageState::Collecting).unwrap();
+        let active = asked.transition_source_read(&value.focus, SourceReadStageState::Refused { issue }).unwrap();
+        assert!(active.transition_source_read(&value.focus, SourceReadStageState::Collecting).is_ok());
+        let mut resolved = active;
+        resolved.lifecycle = DiagnosticLifecycle::Resolved;
+        resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+            capture: crate::test_support::captures::empty_inventory_after(&value.episode.first),
+        });
+        assert!(resolved.is_valid());
+        assert_eq!(resolved.has_owed_question(), may_start);
+        let started = resolved.transition_source_read(&value.focus, SourceReadStageState::Collecting);
+        assert_eq!(started.is_ok(), may_start);
+    }
+}
+
 #[test]
 fn only_source_classified_request_waits_create_log_incidents_not_matching_display_names() {
     let roster = culprit_portable_roster::builtin_roster();

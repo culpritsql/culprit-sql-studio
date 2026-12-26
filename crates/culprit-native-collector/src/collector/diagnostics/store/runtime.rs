@@ -6,7 +6,7 @@ use crate::collector::{
     diagnostics::Inputs,
     outbox::{
         ChosenInput, DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
-        OriginalHistoryWitness, Outbox, PassedOver, records::diagnostics as stored,
+        OriginalHistoryWitness, Outbox, PassedOver, UnusableAnswer, records::diagnostics as stored,
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
@@ -335,6 +335,11 @@ impl Outbox {
             .await?;
         self.tell(losses);
         next
+    }
+
+    pub(crate) async fn unusable_answer(&self, observation_id: &str) -> Result<Option<UnusableAnswer>> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.unusable_answer(&id)).await
     }
 
     /// Finishes an input that was tried too often. If not even that works, its sample stays without a diagnosis.

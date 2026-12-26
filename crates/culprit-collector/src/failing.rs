@@ -335,6 +335,11 @@ impl Failing {
         self.piece(stage, piece).filter(|piece| piece.given_up)
     }
 
+    /// This piece, if its own last try failed and the next one isn't due, or if there is none.
+    pub fn held_back(&self, stage: Stage, piece: &str, now_ms: i64) -> Option<&Piece> {
+        self.piece(stage, piece).filter(|piece| piece.given_up || is_ahead(piece.retry_at_ms, now_ms))
+    }
+
     /// Whether nothing of this stage may be tried now.
     pub fn stage_waits(&self, stage: Stage, now_ms: i64) -> bool {
         self.0.get(&stage).and_then(|failures| failures.rests_until_ms).is_some_and(|until| is_ahead(until, now_ms))

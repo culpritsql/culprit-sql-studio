@@ -146,7 +146,8 @@ pub struct SourceReadStage<Focus, Answer> {
     pub state: SourceReadStageState<Answer>,
 }
 
-/// A refused question may be asked again while its incident goes on. A stopped one isn't.
+/// A refused question may be asked again while its incident goes on, and one whose try broke a rule also later. A stopped
+/// one isn't.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -260,17 +261,22 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         )
     }
 
+    /// Whether the server did. A question that the collector tries again by itself has only a few tries, and it may use
+    /// them whatever becomes of its incident.
+    fn was_refused(&self) -> bool {
+        matches!(&self.state, SourceReadStageState::Refused { issue } if !issue.is_tried_again())
+    }
+
     /// A refused question isn't asked again once its incident is over, so that this incident doesn't stay open for it.
     fn cannot_start(&self, lifecycle: DiagnosticLifecycle) -> bool {
-        let was_asked = matches!(self.state, SourceReadStageState::Refused { .. });
         self.needs_admission()
             && (!self.focus.question().can_start_during(lifecycle)
-                || was_asked && lifecycle == DiagnosticLifecycle::Resolved)
+                || self.was_refused() && lifecycle == DiagnosticLifecycle::Resolved)
     }
 
     /// One that the server has refused keeps this as its reason.
     fn awaits_recovery(&self, lifecycle: DiagnosticLifecycle) -> bool {
-        self.cannot_start(lifecycle) && !matches!(self.state, SourceReadStageState::Refused { .. })
+        self.cannot_start(lifecycle) && !self.was_refused()
     }
 
     pub fn owes_work(&self, lifecycle: DiagnosticLifecycle) -> bool {

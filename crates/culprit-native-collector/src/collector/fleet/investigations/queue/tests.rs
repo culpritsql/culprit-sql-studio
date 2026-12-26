@@ -641,18 +641,17 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
         cold.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::EvidenceOnly
     );
-    assert!(
-        manager
-            .result_consumed(
-                &mut CaptureStorage { outbox: &mut cold, recovery: Some(&recovery) },
-                &intent,
-                &job,
-                &capture,
-                &RoundTime::default().begin(Duration::MAX)
-            )
-            .await
-            .unwrap()
-    );
+    let used = manager
+        .use_of(
+            &mut CaptureStorage { outbox: &mut cold, recovery: Some(&recovery) },
+            &intent,
+            &job,
+            &capture,
+            &RoundTime::default().begin(Duration::MAX),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(used, Use::Over));
     assert_eq!(
         cold.diagnostic_input_state(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
         DiagnosticInputState::EvidenceOnly,

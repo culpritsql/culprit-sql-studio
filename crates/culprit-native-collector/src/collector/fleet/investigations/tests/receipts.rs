@@ -8,7 +8,7 @@ use super::{
 use crate::collector::{
     diagnostics::{Planted, analyze_pending},
     fleet::{scheduler::Outcome, settle_outbox, work::Doubt},
-    outbox::Outbox,
+    outbox::{Outbox, pass},
 };
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
@@ -111,7 +111,7 @@ async fn an_answer_that_its_incident_refuses_is_lost_alone() {
 }
 
 #[tokio::test]
-async fn an_answer_about_another_record_ends_its_question_and_its_incident_says_so() {
+async fn an_answer_about_another_record_rests_its_question_and_its_incident_says_why() {
     let mut runtime = Runtime::new().await;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
@@ -123,14 +123,19 @@ async fn an_answer_about_another_record_ends_its_question_and_its_incident_says_
         let outbox = &mut runtime.fixture.outbox;
         assert_eq!(analyze_pending(outbox, &policies, &cancellation, 9, None).await.unwrap(), analyzed);
     }
-    assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
-    let lost = DiagnosisRefusal::Answer { rule: Some("diagnostic.answer.planted".into()) };
+    let rule = Some("diagnostic.answer.planted".to_owned());
+    let not_planned = Some(DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() });
+    assert_eq!(runtime.only_issue().await, not_planned);
+    let lost = DiagnosisRefusal::Answer { rule };
     let counted = runtime.fixture.outbox.delivery().newest_refusals();
     assert_eq!(counted.into_keys().map(|(_, refusal)| refusal).collect::<Vec<_>>(), [lost]);
     let read = runtime.native_calls();
     runtime.reconcile().await;
     runtime.follow_read().await;
-    assert_eq!(runtime.native_calls(), read, "nobody asks it again");
+    assert_eq!(runtime.native_calls(), read, "it rests first");
+    assert_eq!(runtime.only_issue().await, not_planned);
+    pass(MINUTE).await;
+    assert!(runtime.enroll().await);
 }
 
 /// A mistake in a provider's answer, and the rule that it breaks.
@@ -138,7 +143,7 @@ type MixedUp = (fn(&mut CollectionManifest), &'static str);
 
 /// A provider that mixes up what it returns can't be believed about the end of its read either.
 #[tokio::test]
-async fn an_answer_to_something_else_is_put_aside_and_ends_only_its_question() {
+async fn an_answer_to_something_else_is_put_aside_and_rests_only_its_question() {
     let mixed_up: [MixedUp; 3] = [
         (|answer| answer.request.budget.max_queries += 1, "investigation.answer.other_request"),
         (|answer| answer.capture.observation_id = "f".repeat(32), "investigation.answer.other_attempt"),
@@ -153,7 +158,8 @@ async fn an_answer_to_something_else_is_put_aside_and_ends_only_its_question() {
         assert_eq!(answered.doubt, Some(Doubt::OtherAnswer), "{rule}");
         assert_eq!(answered.event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage), "{rule}");
         runtime.finish(answered.outcome).await;
-        assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::EvidenceUnavailable), "{rule}");
+        let not_planned = Some(DiagnosticAnalysisIssue::NotPlanned { rule: Some(rule.into()) });
+        assert_eq!(runtime.only_issue().await, not_planned, "{rule}");
 
         let (policies, cancellation) = (runtime.policies(), CancellationToken::new());
         let outbox = &mut runtime.fixture.outbox;
@@ -172,6 +178,9 @@ async fn an_answer_to_something_else_is_put_aside_and_ends_only_its_question() {
 
         runtime.reconcile().await;
         assert!(!runtime.enroll().await, "{rule}: the same follow-up rests");
+        assert_eq!(runtime.only_issue().await, not_planned, "{rule}");
+        pass(MINUTE).await;
+        assert!(runtime.enroll().await, "{rule}");
     }
 }
 

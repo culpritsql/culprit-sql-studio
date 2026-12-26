@@ -7,7 +7,7 @@
 use crate::collector::fleet::{
     admission_state::MAX_FOCUSED_FAMILIES,
     scheduler::{FocusRetry, Outcome},
-    work::{Doubt, WorkResult},
+    work::WorkResult,
 };
 use culprit_core::telemetry::{CollectionDescription, DiagnosticInvestigationOutcome};
 use culprit_model::{ErrorCode, error::SourceRefusal};
@@ -38,12 +38,8 @@ pub(super) fn without_answer(issue: DiagnosticAnalysisIssue) -> DiagnosticInvest
 
 /// What the next incidents are told without asking again, if this one was refused for a reason that lasts. A failed
 /// login and a busy server give no such reason. Only the server itself can say that a login lacks a right, so a refusal
-/// before the read was sent doesn't count for that. A provider that returned something else would do so again, and each
-/// time a capture would stay in quarantine.
+/// before the read was sent doesn't count for that.
 pub(super) fn lasting(result: &WorkResult) -> Option<DiagnosticAnalysisIssue> {
-    if result.doubt == Some(Doubt::OtherAnswer) {
-        return Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    }
     let Outcome::FocusedRetry { reason, source_work, .. } = &result.outcome else { return None };
     let lasts = match result.event.error_code? {
         ErrorCode::PermissionDenied => *source_work == SourceWorkState::Quiescent,

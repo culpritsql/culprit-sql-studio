@@ -125,11 +125,18 @@ pub fn pending_step(conn: &JournalRead<'_>, id: &str) -> Result<PendingStep> {
         .map_err(failed_here!())?;
     Ok(PendingStep { input_id, scope, expected, update, update_digest })
 }
-pub fn complete_step(tx: &CaptureTx<'_>, input_id: &str, version: u32, result: &DiagnosticCaptureRef) -> Result<()> {
+/// `broken_rule` is why the diagnosis could use nothing of its input.
+pub fn complete_step(
+    tx: &CaptureTx<'_>,
+    input_id: &str,
+    version: u32,
+    result: &DiagnosticCaptureRef,
+    broken_rule: Option<&str>,
+) -> Result<()> {
     let acknowledged = tx.db()
         .execute(
-            "UPDATE diagnostic_inputs SET acknowledged=1,evidence_only=0 WHERE observation_id=?1 AND controller_version=?2",
-            params![input_id, version],
+            "UPDATE diagnostic_inputs SET acknowledged=1,evidence_only=0,broken_rule=?3 WHERE observation_id=?1 AND controller_version=?2",
+            params![input_id, version, broken_rule],
         )
         .map_err(failed_here!())?;
     if acknowledged != 1 {

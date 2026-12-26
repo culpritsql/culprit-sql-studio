@@ -833,8 +833,13 @@ fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     assert_eq!((&unanswered.lifecycle, &unanswered.latest), (&scenario.episode.lifecycle, &scenario.episode.latest));
     assert!(!unanswered.has_owed_question());
     assert!(unanswered.leave_unanswered(&intent, &result, at).unwrap().is_none());
-    assert_eq!(scenario.episode.drop_answer(&intent, at).unwrap().unwrap().episode, unanswered);
-    assert!(unanswered.drop_answer(&intent, at).unwrap().is_none());
+    assert!(unanswered.drop_answer(&intent, None, at).unwrap().is_none());
+
+    let rule = Some("fixture.answer".to_owned());
+    let dropped = scenario.episode.drop_answer(&intent, rule.clone(), at).unwrap().unwrap().episode;
+    assert_eq!(dropped.analysis, DiagnosticAnalysisStatus::Deferred);
+    assert_eq!(dropped.issue, Some(DiagnosticAnalysisIssue::NotPlanned { rule }));
+    assert!(dropped.needs_question(&intent.focus), "another try can still bring an answer that fits");
 
     let lost = scenario.episode.lose_history(&intent, at).unwrap().unwrap().episode;
     assert_eq!((lost.analysis, &lost.issue), (unanswered.analysis, &unanswered.issue));

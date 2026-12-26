@@ -680,7 +680,6 @@ fn a_shared_result_that_cannot_be_used_still_names_the_owner_that_allowed_the_re
     assert!([intent.focus.parent(), &shared.owner].iter().all(|input| revision.inputs.contains(input)));
     let lost = episode.lose_history(&intent, at).unwrap().unwrap();
     assert!(lost.is_valid() && !lost.inputs.contains(&shared.owner), "nobody can show the lost owner");
-    let dropped = episode.drop_answer(&intent, at).unwrap().unwrap();
+    let dropped = episode.drop_answer(&intent, None, at).unwrap().unwrap();
     assert!(dropped.is_valid() && !dropped.inputs.contains(&shared.owner), "this owner doesn't fit the answer");
-    assert_eq!(dropped.episode, revision.episode);
 }

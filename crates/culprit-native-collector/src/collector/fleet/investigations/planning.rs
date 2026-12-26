@@ -207,20 +207,27 @@ pub(super) struct Tried<'a> {
 impl Tried<'_> {
     /// It rests longer after each try while the others go on. Returns what its incident says about it after the last one.
     pub async fn failed(&self, outbox: &Outbox, rejected: Rejected) -> Result<Option<DiagnosticAnalysisIssue>> {
-        let (error, is_own_fault) = match rejected {
+        match rejected {
             Rejected::Rule(error) => {
                 lose_question(outbox, self.connection, self.server, self.incident, &error);
-                (error, true)
+                self.counts(outbox, &error, true).await
             }
-            Rejected::Failed(error) if is_its_own(&error) => (error, false),
-            Rejected::Failed(error) => return Err(error),
-        };
+            Rejected::Failed(error) if is_its_own(&error) => self.counts(outbox, &error, false).await,
+            Rejected::Failed(error) => Err(error),
+        }
+    }
+
+    /// The same for a try whose refusal is counted already.
+    pub async fn counts(
+        &self,
+        outbox: &Outbox,
+        error: &Error,
+        is_own_fault: bool,
+    ) -> Result<Option<DiagnosticAnalysisIssue>> {
         let connection = Some(self.connection);
         let failed = Failed { connection, is_own_fault, ..Failed::new(Stage::Questions, self.piece) };
-        Ok(match outbox.records().failed(failed, &error).await? {
-            Fate::GivenUp { failures: tries } => {
-                Some(DiagnosticAnalysisIssue::GivenUp { rule: rule_of(&error), tries })
-            }
+        Ok(match outbox.records().failed(failed, error).await? {
+            Fate::GivenUp { failures: tries } => Some(DiagnosticAnalysisIssue::GivenUp { rule: rule_of(error), tries }),
             Fate::Rests { .. } => None,
         })
     }
@@ -806,8 +813,11 @@ impl EvidencePlanner<'_> {
             tokio::join!(self.journal.focused_stage(&stage), self.require_proof(outbox, target, &intent));
         match stage? {
             Some(FocusedStage::Outstanding | FocusedStage::Completed) => return Err(Unasked::NotNow),
-            // What the server refused may be asked again in the same words. The refusal itself decides when.
-            Some(FocusedStage::Cancelled { key, refused: false }) if key == intent.key().map_err(Rejected::Rule)? => {
+            // What the server refused may be asked again in the same words, and so may a question whose try broke a rule.
+            // The refusal and the count of the tries decide when.
+            Some(FocusedStage::Cancelled { key, may_be_asked_again: false })
+                if key == intent.key().map_err(Rejected::Rule)? =>
+            {
                 return Err(Unasked::NotNow);
             }
             _ => (),

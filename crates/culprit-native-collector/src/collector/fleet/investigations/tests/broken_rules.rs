@@ -183,12 +183,17 @@ async fn costs_only_this_step(place: Place, rule: &str) {
     let questions = reads.iter().filter(|read| read.is_question).map(|read| read.at).collect::<Vec<_>>();
     let rest = Duration::from_secs(u64::from(FOCUSED_COOLDOWN_SECONDS));
     assert!(questions.windows(2).all(|pair| pair[1] - pair[0] >= rest), "{place:?}: {questions:?}");
-    let is_over = matches!(place, AnswerToSomethingElse | AnswerAboutAnotherRecord | DamagedAnswer | DamagedQuestion);
-    if is_over {
-        assert_eq!(questions.len(), 1, "{place:?}: the question is over");
+    if place == DamagedQuestion {
+        assert_eq!(questions.len(), 1, "{place:?}: nothing is left to ask about");
         let page = harness.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
         let incidents = page.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes).collect::<Vec<_>>();
         let said = incidents.iter().map(|incident| incident.issue.clone()).collect::<Vec<_>>();
         assert_eq!(said, [Some(DiagnosticAnalysisIssue::EvidenceUnavailable)], "{place:?}");
+    }
+    if matches!(place, AnswerToSomethingElse | AnswerAboutAnotherRecord | DamagedAnswer) {
+        let pauses = questions.windows(2).map(|pair| pair[1] - pair[0]).collect::<Vec<_>>();
+        assert!((2..=3).contains(&pauses.len()), "{place:?} is asked again: {questions:?}");
+        let rests = [1, 2, 4].map(|minutes| minutes * three_servers::MINUTE);
+        assert!(pauses.iter().zip(rests).all(|(pause, rest)| *pause >= rest), "{place:?}: {questions:?}");
     }
 }

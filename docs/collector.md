@@ -3090,7 +3090,7 @@ this in its state directory, so a restart doesn't begin with the piece that fail
 | `delivery` | one range on its way to the warehouse | 6 tries. The archive keeps it, and `culprit collect service send-again` sends it again. |
 | `analysis` | the findings of one sample | 4 tries. The sample stays in the archive without findings. |
 | `hours` | what one hour of statements changes in the incidents | 6 tries. The incidents stay as they were. |
-| `questions` | one question about an incident | 6 tries. The incident says that nobody could ask it. |
+| `questions` | one question about an incident, also when its answer is damaged or fits something else | 6 tries. The incident says that Culprit couldn't get an answer. |
 | `asked-questions` | one question that waits for its read or was answered | 6 tries. It leaves the queue, and the incident says so. |
 | `search` | the search for questions | never |
 | `upkeep` | what answered questions leave behind | never |
@@ -3204,11 +3204,12 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   about it ends without an answer. Everything else in the sample is diagnosed. An archive that had checked the lost
   object before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
 - `capture-quarantined`: a file of the capture is damaged, so nobody can diagnose it. It stays in the outbox in
-  quarantine. No incident changes, and the next capture is diagnosed. If it was the answer to a question, the question
-  ends, and the incident says so. The event names the rule of the quarantine in `rule`.
+  quarantine, and nobody reads it again. No incident changes, and the next capture is diagnosed. If it was the answer to
+  a question, this counts as a failed try. The incident says so, and the collector
+  [asks again](#what-ends-the-collector-and-what-only-fails). The event names the rule of the quarantine in `rule`.
 - `answer-does-not-fit`: a read answered a question, but the answer no longer fits the record that the question was asked
-  about, which is a fault in Culprit. The question ends without an answer, the incident says so and goes on, and nothing
-  of the answer is used. The event names the broken rule in `rule`.
+  about, which is a fault in Culprit. Nothing of the answer is used, and this counts as a failed try too. The event names
+  the broken rule in `rule`.
 - The name of a question, for example `mssql.current-execution-profile`: the collector couldn't plan this follow-up for
   an incident of the sample. Everything else in the sample is diagnosed, the incident keeps the answers that it has, and
   its other questions are asked. The event names the broken rule in `rule`.
@@ -3222,8 +3223,8 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   rule. The event also reports an incident that couldn't save what became of a read. If that read failed, its server gets no
   other read until the collector's own record, or the server, says that this one has ended. Other servers go on.
   A rule that begins with `investigation.answer` says that a read brought something else than what was asked for, which
-  is a fault in Culprit. The question ends, the capture goes to quarantine for an operator, and the server waits as
-  after a lost read. The same follow-up rests on this server for a day.
+  is a fault in Culprit. The capture goes to quarantine for an operator, and the server waits as after a lost read. For
+  the question this is a failed try, and the collector asks again.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a

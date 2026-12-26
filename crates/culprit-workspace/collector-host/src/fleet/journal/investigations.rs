@@ -44,10 +44,10 @@ impl FocusedReceipt {
 pub enum FocusedStage {
     Outstanding,
     Completed,
-    /// `refused` when the server refused it. The same question may be asked again then.
     Cancelled {
         key: String,
-        refused: bool,
+        /// Whether the same question may be: the server refused it, or its try broke a rule.
+        may_be_asked_again: bool,
     },
 }
 
@@ -164,7 +164,8 @@ impl<D: ScheduleDomain> Files<D> {
             (None, Some(receipt)) => Ok(Some(match &receipt.settlement {
                 FocusedSettlement::Completed { .. } => FocusedStage::Completed,
                 FocusedSettlement::Cancelled { reason } => {
-                    FocusedStage::Cancelled { key: receipt.key, refused: reason.may_be_asked_again() }
+                    let may_be_asked_again = reason.may_be_asked_again();
+                    FocusedStage::Cancelled { key: receipt.key, may_be_asked_again }
                 }
             })),
             (None, None) => Ok(None),
@@ -271,6 +272,8 @@ impl<D: ScheduleDomain> Files<D> {
         }
         let settlement = match (&focus.status, cancelled) {
             (FocusStatus::Completed { result }, None) => FocusedSettlement::Completed { result: result.clone() },
+            // Nobody can use its result, so the question is as open as one that has none.
+            (FocusStatus::Completed { .. }, Some(reason)) => FocusedSettlement::Cancelled { reason },
             (FocusStatus::Pending, Some(reason))
                 if matches!(focus.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent) =>
             {

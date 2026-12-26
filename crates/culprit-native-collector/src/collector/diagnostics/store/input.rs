@@ -2,13 +2,14 @@ use super::*;
 use crate::collector::{
     delivery::recovery::too_large,
     diagnostics::Inputs,
-    outbox::{ChosenInput, PassedOver, SelectedInput, is_missing, queue_room},
+    outbox::{ChosenInput, PassedOver, SelectedInput, UnusableAnswer, is_missing, queue_room},
 };
 use culprit_collector_host::outbox::room::{Entrant, QueueRoom, Space};
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
+    error::{NamedRule, RuleLocator},
     error_detail::{CollectionStop, DeliveryProblem},
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
@@ -161,6 +162,19 @@ impl CaptureStore {
         self.journal.with_tx(|tx| stored::discard(tx, id))?;
         self.losses.diagnoses.push((connection, target, DiagnosisRefusal::Quarantined { rule }));
         Ok(None)
+    }
+
+    /// What is wrong with this answer, if nobody can use it. One in quarantine whose diagnosis was made before was used.
+    pub(super) fn unusable_answer(&self, id: &str) -> Result<Option<UnusableAnswer>> {
+        let broken = |rule: &str| locate_error!(integrity()).with_locator(RuleLocator::reported(rule));
+        if let Some(rule) = self.journal.with_conn(|conn| stored::broken_rule(conn, id))? {
+            return Ok(Some(UnusableAnswer::Misfit(broken(&rule))));
+        }
+        if !self.is_quarantined(id)? || self.journal.with_conn(|conn| stored::acknowledgement(conn, id))?.is_some() {
+            return Ok(None);
+        }
+        let rule = self.journal.capture(id)?.quarantine_rule;
+        Ok(Some(UnusableAnswer::Damaged(broken(rule.as_ref().map_or("", NamedRule::as_str)))))
     }
 
     /// Whose input this is and why its capture is in quarantine, if it is.

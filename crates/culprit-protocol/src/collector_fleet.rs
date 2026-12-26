@@ -431,7 +431,8 @@ pub enum DiagnosticAnalysisIssue {
     Queued,
     /// The polls take so much of the time that the follow-up never fits between two of them.
     NoGapBetweenPolls,
-    /// Planning the question broke a rule of the analysis, which is a fault in Culprit. The next poll plans it anew.
+    /// This try broke a rule: while the question was planned, or because its answer was damaged or is about something
+    /// else. The collector tries again after a pause.
     NotPlanned {
         rule: Option<String>,
     },

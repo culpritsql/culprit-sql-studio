@@ -2,7 +2,7 @@ use crate::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
 use culprit_model::{ErrorCode, error::SourceRefusal};
 
 #[test]
-fn only_a_question_that_the_server_refused_may_be_asked_again() {
+fn only_a_question_that_was_refused_or_is_tried_again_may_be_asked_again() {
     use DiagnosticAnalysisIssue as Issue;
     let failed = |code| Issue::SourceUnavailable { code, stopped: None };
     for refused in [
@@ -10,8 +10,10 @@ fn only_a_question_that_the_server_refused_may_be_asked_again() {
         failed(Some(ErrorCode::Unsupported)),
         Issue::Refused { refusal: SourceRefusal::ReadOnly },
     ] {
-        assert!(refused.may_be_asked_again(), "{refused:?}");
+        assert_eq!((refused.may_be_asked_again(), refused.is_tried_again()), (true, false), "{refused:?}");
     }
+    let broken = Issue::NotPlanned { rule: Some("fixture".into()) };
+    assert_eq!((broken.may_be_asked_again(), broken.is_tried_again()), (true, true));
     for ended in [
         failed(None),
         failed(Some(ErrorCode::Timeout)),
@@ -22,7 +24,7 @@ fn only_a_question_that_the_server_refused_may_be_asked_again() {
         Issue::Interrupted,
         Issue::GivenUp { rule: "fixture".into(), tries: 6 },
     ] {
-        assert!(!ended.may_be_asked_again(), "{ended:?}");
+        assert_eq!((ended.may_be_asked_again(), ended.is_tried_again()), (false, false), "{ended:?}");
     }
 }
 

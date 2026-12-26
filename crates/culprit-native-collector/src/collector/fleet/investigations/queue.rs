@@ -15,7 +15,7 @@ use crate::collector::fleet::admission_state::state_failed;
 use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::scheduler::{FocusEnrollment, FocusedRuntimeState};
 use crate::collector::fleet::storage::CaptureStorage;
-use crate::collector::outbox::{DiagnosticInputState, Outbox, is_missing};
+use crate::collector::outbox::{DiagnosticInputState, Outbox, UnusableAnswer, is_missing};
 use culprit_collector::failing::{Failed, Fate, Stage, is_its_own, rule_of};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Error, locate_error};
@@ -115,10 +115,11 @@ impl Investigations {
                 continue;
             }
             // Only what still owes something stays in the checkpoint. The poll saw the others end. A question that the
-            // server refuses, or that had its one chance, makes room for the next one of its incident.
+            // server refuses, whose last try failed, or that had its one chance makes room for the next one of its incident.
             let over = state.job.target == target.id
                 && (self.bindings.refusal(&state.job).is_some()
                     || had_its_chance(&intent, &state)
+                    || held_back(owners.storage.outbox, &intent, &state.job)?.is_some()
                     || intent.focus.activity_participant().is_some()
                         && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
             let may_go = !round.stopped.is_cancelled() && !records.waits(Stage::AskedQuestions, &key);
@@ -319,10 +320,15 @@ impl Investigations {
             return Err(locate_error!(state_failed()).into());
         }
         if let FocusStatus::Completed { result } = &state.status {
-            if self.result_consumed(owners.storage, intent, &state.job, result, round).await? {
-                was_answered(owners.storage.outbox, intent, &state.job).await?;
-                retire(owners, started, &key).await?;
-            }
+            let unused = match self.use_of(owners.storage, intent, &state.job, result, round).await? {
+                Use::Unknown => return Ok(()),
+                Use::Over => {
+                    was_answered(owners.storage.outbox, intent, &state.job).await?;
+                    None
+                }
+                Use::Impossible(issue) => Some(issue),
+            };
+            retire(owners, started, &key, unused).await?;
             return Ok(());
         }
         let has_result = state.status == FocusStatus::Pending
@@ -383,7 +389,8 @@ impl Investigations {
         let Some(result) = owners.storage.outbox.consumed_source_read_result(intent).await? else {
             return Ok(false);
         };
-        if !self.result_consumed(owners.storage, intent, job, &result, round).await? {
+        let used = self.use_of(owners.storage, intent, job, &result, round).await?;
+        if matches!(used, Use::Unknown) {
             return Ok(false);
         }
         let key = intent.key()?;
@@ -394,7 +401,10 @@ impl Investigations {
             culprit_collector::clock::now(),
         )?;
         owners.scheduler.persisted(owners.journal.update_scheduler(update).await?)?;
-        was_answered(owners.storage.outbox, intent, job).await?;
+        match used {
+            Use::Impossible(issue) => retire(owners, started, &key, Some(issue)).await?,
+            _ => was_answered(owners.storage.outbox, intent, job).await?,
+        }
         Ok(true)
     }
 
@@ -428,22 +438,25 @@ impl Investigations {
             return Err(Rejected::Rule(broken));
         }
         let owed = episode.filter(|episode| episode.needs_question(&intent.focus));
-        let issue = match owed {
-            None if episode.is_none() && intent.focus.activity_participant().is_some() => {
+        let issue = match (held_back(owners.storage.outbox, intent, job)?, owed) {
+            (Some(issue), _) => issue,
+            (None, None) if episode.is_none() && intent.focus.activity_participant().is_some() => {
                 DiagnosticAnalysisIssue::NativeContextGone
             }
-            None => DiagnosticAnalysisIssue::PolicyChanged,
-            Some(episode) => match self.metadata_issue(owners.backend, owners.storage.outbox, job, intent, episode)? {
-                Some(issue) => issue,
-                None if owners
-                    .scheduler
-                    .focused_state(&job.key)
-                    .is_some_and(|state| had_its_chance(intent, &state)) =>
-                {
-                    DiagnosticAnalysisIssue::EvidenceUnavailable
+            (None, None) => DiagnosticAnalysisIssue::PolicyChanged,
+            (None, Some(episode)) => {
+                match self.metadata_issue(owners.backend, owners.storage.outbox, job, intent, episode)? {
+                    Some(issue) => issue,
+                    None if owners
+                        .scheduler
+                        .focused_state(&job.key)
+                        .is_some_and(|state| had_its_chance(intent, &state)) =>
+                    {
+                        DiagnosticAnalysisIssue::EvidenceUnavailable
+                    }
+                    None => return Ok(()),
                 }
-                None => return Ok(()),
-            },
+            }
         };
         if round.stopped.is_cancelled() {
             return Ok(());
@@ -547,37 +560,30 @@ impl Investigations {
         Ok(())
     }
 
-    /// Whether nobody needs the question any more, because its result was used. One whose result answers something else
-    /// is lost, and nobody needs it either.
-    async fn result_consumed(
+    /// What became of the result of a question. If nobody can use it, this try is counted here.
+    async fn use_of(
         &self,
         storage: &mut CaptureStorage<'_, NativeRange>,
         intent: &DiagnosticInvestigationIntent,
         job: &FocusedJob,
         result: &DiagnosticCaptureRef,
         round: &Round,
-    ) -> Result<bool> {
+    ) -> Result<Use> {
         if round.stopped.is_cancelled() {
-            return Ok(false);
+            return Ok(Use::Unknown);
         }
-        let lost = |outbox: &Outbox| {
-            let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.result.other_question");
-            lose(outbox, intent, job, &broken);
-            Ok(true)
-        };
+        let known = |is_over: bool| if is_over { Use::Over } else { Use::Unknown };
+        if let Some(unusable) = storage.outbox.unusable_answer(&result.capture.observation_id).await? {
+            return unusable_answer(storage.outbox, intent, job, result, unusable).await.map(Use::Impossible);
+        }
         let state = storage.outbox.diagnostic_input_state(result, DIAGNOSTIC_CONTROLLER_VERSION).await?;
-        if storage.outbox.is_quarantined(&result.capture.observation_id).await? {
-            match state {
-                DiagnosticInputState::Consumed => return Ok(true),
-                DiagnosticInputState::Missing => {
-                    leave_unanswered(storage.outbox, intent, result).await?;
-                    return Ok(true);
-                }
-                DiagnosticInputState::Pending | DiagnosticInputState::EvidenceOnly => {}
-            }
+        if state == DiagnosticInputState::Consumed
+            && storage.outbox.is_quarantined(&result.capture.observation_id).await?
+        {
+            return Ok(Use::Over);
         }
         let locally_consumed = match state {
-            DiagnosticInputState::Pending => return Ok(false),
+            DiagnosticInputState::Pending => return Ok(Use::Unknown),
             state @ (DiagnosticInputState::Consumed | DiagnosticInputState::EvidenceOnly) => {
                 let authenticated = async {
                     let input = storage
@@ -592,7 +598,7 @@ impl Investigations {
                 .await;
                 match authenticated {
                     Ok(true) => state == DiagnosticInputState::Consumed,
-                    Ok(false) => return lost(storage.outbox),
+                    Ok(false) => return other_answer(storage.outbox, intent, job).await.map(Use::Impossible),
                     // Archive acknowledgement may evict raw bytes before compacting their consumption row.
                     Err(error) if storage.recovery.is_some() && is_missing(&error) => false,
                     Err(error) => return Err(error),
@@ -601,7 +607,7 @@ impl Investigations {
             DiagnosticInputState::Missing => false,
         };
         let Some(recovery) = storage.recovery else {
-            return Ok(locally_consumed);
+            return Ok(known(locally_consumed));
         };
         if storage.outbox.recovery_store_id() != Some(recovery.id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
@@ -632,15 +638,27 @@ impl Investigations {
         };
         match read_recovery(read, round).await {
             // Without the archived result nothing can tell whether it was used, and nobody can use it any more.
-            Err(error) if is_unusable(&error) && error.detail != DeliveryProblem::NotReady.error().detail => Ok(true),
-            Err(error) if super::evidence::evidence_unavailable(&error) => Ok(false),
+            Err(error) if is_unusable(&error) && error.detail != DeliveryProblem::NotReady.error().detail => {
+                Ok(Use::Over)
+            }
+            Err(error) if super::evidence::evidence_unavailable(&error) => Ok(Use::Unknown),
             recovered => match recovered? {
-                Some(Some(is_consumed)) => Ok(is_consumed),
-                Some(None) => lost(storage.outbox),
-                None => Ok(false),
+                Some(Some(is_consumed)) => Ok(known(is_consumed)),
+                Some(None) => other_answer(storage.outbox, intent, job).await.map(Use::Impossible),
+                None => Ok(Use::Unknown),
             },
         }
     }
+}
+
+/// What became of the result of a question.
+enum Use {
+    /// Its diagnosis is still to come, or nobody can tell now.
+    Unknown,
+    /// Nobody needs the question any more, because its result was used.
+    Over,
+    /// Nobody can use it, so the question is still open or was given up. Its incident says so.
+    Impossible(DiagnosticAnalysisIssue),
 }
 
 /// The tasks that waited when the request was found are gone by a second try, and the general question of the same
@@ -669,7 +687,7 @@ async fn was_answered(outbox: &Outbox, intent: &DiagnosticInvestigationIntent, j
 }
 
 /// This question breaks a rule. Returns what its incident says about it.
-pub(super) fn lose(
+fn lose(
     outbox: &Outbox,
     intent: &DiagnosticInvestigationIntent,
     job: &FocusedJob,
@@ -679,22 +697,112 @@ pub(super) fn lose(
     lose_question(outbox, &job.connection, &server, &intent.episode_id, broken)
 }
 
-/// The answer arrived and was damaged before its diagnosis, so the question ends, and its incident says that the
-/// evidence isn't available. The receipt names the capture and says nothing about its content.
+/// This try of a question brought nothing because of a broken rule, and nothing was wrong with the server. So it counts
+/// like any other failed try. Returns what its incident says until the next one, or after the last. A question that has
+/// only one chance ends with it.
+async fn count_try(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+    broken: &Error,
+) -> Result<DiagnosticAnalysisIssue> {
+    if intent.focus.population_participant().is_some() {
+        return Ok(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    }
+    let (piece, server) = (planning::saved_piece(&job.target, intent)?, intent.qualification.scope().target());
+    let (connection, incident) = (&job.connection, &intent.episode_id);
+    let tried = planning::Tried { piece: &piece, connection, server: &server, incident };
+    let given_up = tried.counts(outbox, broken, true).await?;
+    Ok(given_up.unwrap_or_else(|| DiagnosticAnalysisIssue::NotPlanned { rule: Some(rule_of(broken)) }))
+}
+
+/// The same for a rule that is counted nowhere yet.
+pub(super) async fn lose_try(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+    broken: &Error,
+) -> Result<DiagnosticAnalysisIssue> {
+    lose(outbox, intent, job, broken);
+    count_try(outbox, intent, job, broken).await
+}
+
+/// What the incident of a question in the queue says while its next try has to wait, or because there is none.
+pub(super) fn held_back(
+    outbox: &Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+) -> Result<Option<DiagnosticAnalysisIssue>> {
+    let piece = outbox.records().held_back(Stage::Questions, &planning::saved_piece(&job.target, intent)?);
+    Ok(piece.map(|piece| {
+        if piece.given_up {
+            DiagnosticAnalysisIssue::GivenUp { rule: piece.rule, tries: piece.failures }
+        } else {
+            DiagnosticAnalysisIssue::NotPlanned { rule: Some(piece.rule) }
+        }
+    }))
+}
+
+/// Counts the try and says in the incident that its answer can't be used. Returns what it says.
+async fn unusable_answer(
+    outbox: &mut Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+    result: &DiagnosticCaptureRef,
+    unusable: UnusableAnswer,
+) -> Result<DiagnosticAnalysisIssue> {
+    let (UnusableAnswer::Damaged(broken) | UnusableAnswer::Misfit(broken)) = &unusable;
+    let issue = count_try(outbox, intent, job, broken).await?;
+    match unusable {
+        UnusableAnswer::Damaged(_) => {
+            // The receipt names the capture and says nothing about its content.
+            let attempt = DiagnosticAttemptReceipt { capture: result.capture.clone(), manifest_sha256: None };
+            leave_unanswered(outbox, intent, Some(attempt), SourceWorkState::Quiescent, &issue).await?;
+        }
+        UnusableAnswer::Misfit(_) if issue.outlasts_polls() => {
+            defer_question(outbox, intent, issue.clone()).await?;
+        }
+        UnusableAnswer::Misfit(_) => {}
+    }
+    Ok(issue)
+}
+
+/// The same when the journal has the answer to something else as the result, so nobody knows what became of the read.
+async fn other_answer(
+    outbox: &mut Outbox,
+    intent: &DiagnosticInvestigationIntent,
+    job: &FocusedJob,
+) -> Result<DiagnosticAnalysisIssue> {
+    let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.result.other_question");
+    let issue = lose_try(outbox, intent, job, &broken).await?;
+    leave_unanswered(outbox, intent, None, SourceWorkState::Unconfirmed, &issue).await?;
+    Ok(issue)
+}
+
 async fn leave_unanswered(
     outbox: &mut Outbox,
     intent: &DiagnosticInvestigationIntent,
-    result: &DiagnosticCaptureRef,
+    attempt: Option<DiagnosticAttemptReceipt>,
+    source_work: SourceWorkState,
+    issue: &DiagnosticAnalysisIssue,
 ) -> Result<()> {
-    let attempt = DiagnosticAttemptReceipt { capture: result.capture.clone(), manifest_sha256: None };
-    let ended = without_answer(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    let event = intent.record_attempt(Some(attempt), SourceWorkState::Quiescent, ended)?;
+    let event = intent.record_attempt(attempt, source_work, without_answer(issue.clone()))?;
     record_investigation(outbox, event).await.map(drop)
 }
 
-async fn retire(owners: &mut QueueOwners<'_, '_>, started: tokio::time::Instant, key: &str) -> Result<()> {
+/// `unused` is why nobody can use its result.
+async fn retire(
+    owners: &mut QueueOwners<'_, '_>,
+    started: tokio::time::Instant,
+    key: &str,
+    unused: Option<DiagnosticAnalysisIssue>,
+) -> Result<()> {
     let update = owners.scheduler.retire_focused(key, started.elapsed(), culprit_collector::clock::now())?;
-    owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
+    let clock = match unused {
+        None => owners.journal.retire_focused(update).await?,
+        Some(issue) => owners.journal.cancel_focused(update, issue).await?,
+    };
+    owners.scheduler.persisted(clock)?;
     owners.storage.outbox.release_investigation_parent(key).await
 }
 
@@ -718,7 +826,7 @@ async fn give_up(
     issue: DiagnosticAnalysisIssue,
 ) -> Result<()> {
     if matches!(state.status, FocusStatus::Completed { .. }) {
-        return retire(owners, started, &state.job.key).await;
+        return retire(owners, started, &state.job.key, None).await;
     }
     if !is_idle(state) {
         return Ok(());

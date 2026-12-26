@@ -327,20 +327,20 @@ fn a_question_that_the_load_stopped_says_so_and_what_happens_next() {
 }
 
 #[test]
-fn a_question_that_culprit_could_not_plan_names_the_rule() {
+fn a_question_that_failed_because_of_culprit_names_the_rule() {
     let sentence = |rule: Option<&str>| {
         issue_message(&DiagnosticAnalysisIssue::NotPlanned { rule: rule.map(str::to_owned) }).render()
     };
     assert_eq!(
         sentence(Some("fixture.rule")),
-        "Culprit could not plan this follow-up because of an error of its own (rule fixture.rule). It tries again at \
-         the next poll."
+        "This follow-up has no answer yet, because a check in Culprit failed (rule fixture.rule). Culprit tries again \
+         within a few minutes."
     );
     assert!(sentence(None).contains("(rule unknown)"));
     let given_up = issue_message(&DiagnosticAnalysisIssue::GivenUp { rule: "fixture.rule".into(), tries: 6 }).render();
     assert_eq!(
         given_up,
-        "Culprit could not ask the server this follow-up question. All 6 tries failed because of an error in Culprit \
+        "Culprit could not get an answer to this follow-up question. All 6 tries failed because of an error in Culprit \
          (rule fixture.rule), so it has stopped. The rest of the incident isn't affected. Please report the rule. \
          `culprit live` shows what the server is doing now."
     );

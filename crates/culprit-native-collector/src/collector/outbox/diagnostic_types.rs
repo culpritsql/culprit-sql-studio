@@ -3,9 +3,9 @@
 use super::problem;
 use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent};
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
+use culprit_model::{Error, Result};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use std::collections::BTreeMap;
 
@@ -22,6 +22,16 @@ pub enum DiagnosticInputState {
     EvidenceOnly,
     Pending,
     Consumed,
+}
+
+/// Why nobody can use the answer to a question, as the error that names the rule. Nothing of it is in its incident, so
+/// another try may bring one that can be used.
+#[derive(Debug)]
+pub(crate) enum UnusableAnswer {
+    /// Its file was put into quarantine before its diagnosis.
+    Damaged(Error),
+    /// Its diagnosis found that it doesn't fit, and the incident says so.
+    Misfit(Error),
 }
 
 /// The sample that the analysis works on.
@@ -41,7 +51,7 @@ pub(crate) struct PassedOver {
 }
 
 /// An input that was chosen, or why it can't be loaded.
-pub(crate) type ChosenInput = std::result::Result<Box<DiagnosticInput>, (SelectedInput, culprit_model::Error)>;
+pub(crate) type ChosenInput = std::result::Result<Box<DiagnosticInput>, (SelectedInput, Error)>;
 
 /// Diagnostic-role rows have verified original receipts. A typed SourceRead control input retains only its
 /// authenticated capture/header/lineage; its history body is not materialized as a diagnostic row roster.

@@ -101,6 +101,14 @@ pub fn acknowledgement(conn: &JournalRead<'_>, id: &str) -> Result<Option<Stored
             .optional()
             .map_err(failed_here!())
 }
+/// The rule that kept the diagnosis of this input from using anything of it.
+pub fn broken_rule(conn: &JournalRead<'_>, id: &str) -> Result<Option<String>> {
+    conn.db()
+        .query_row("SELECT broken_rule FROM diagnostic_inputs WHERE observation_id=?1", [id], |row| row.get(0))
+        .optional()
+        .map(Option::flatten)
+        .map_err(failed_here!())
+}
 /// Each connection watches one database, and each database keeps one checkpoint.
 pub fn waiting_connections(conn: &JournalRead<'_>, controller_version: u32) -> Result<u32> {
     conn.db()

@@ -10,18 +10,17 @@ use culprit_model::ErrorCode;
 mod tests;
 
 impl DiagnosticAnalysisIssue {
-    /// The server answered that it won't do this read. The same question can get its answer once someone has changed
-    /// what the refusal names, unlike one whose read failed or whose evidence is gone. A new reason has to be decided
-    /// here.
+    /// Whether the same question can still get its answer: the server answered that it won't do this read, and someone can
+    /// change what the refusal names. Or this try broke a rule, and the collector tries again by itself. That isn't so
+    /// for one whose read failed or whose evidence is gone. A new reason has to be decided here.
     pub fn may_be_asked_again(&self) -> bool {
         match self {
-            Self::Refused { .. } => true,
+            Self::Refused { .. } | Self::NotPlanned { .. } => true,
             Self::SourceUnavailable { code, .. } => {
                 matches!(code, Some(ErrorCode::PermissionDenied | ErrorCode::Unsupported))
             }
             Self::Queued
             | Self::NoGapBetweenPolls
-            | Self::NotPlanned { .. }
             | Self::GivenUp { .. }
             | Self::CostUnqualified
             | Self::PolicyChanged
@@ -36,6 +35,11 @@ impl DiagnosticAnalysisIssue {
             | Self::Interrupted
             | Self::Capacity => false,
         }
+    }
+
+    /// Whether the collector itself asks again after a pause. The reason changes once it gives up.
+    pub fn is_tried_again(&self) -> bool {
+        matches!(self, Self::NotPlanned { .. })
     }
 
     /// Whether the reason stays when a poll sees the same incident again, until somebody looks at the question itself. The

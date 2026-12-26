@@ -3,7 +3,7 @@
 use super::evidence::{
     Authority, ExecutionAdmissionStatus, resolve_optional_evidence, resolve_question, verify_execution_admission,
 };
-use super::queue::{check_record, lose};
+use super::queue::{check_record, held_back, lose_try};
 use super::refusals::without_answer;
 use super::routes::RouteBinding;
 use super::*;
@@ -177,7 +177,7 @@ impl Investigations {
             }
         };
         let (manifest, attempt) = (&capture.manifest, admitted.attempt()?);
-        let Answer { attempt, result, found } =
+        let Answer { attempt, result, found, is_damaged } =
             match read_answer(storage.outbox, manifest, attempt.as_ref(), &request, &intent).await? {
                 Ok(answer) => answer,
                 Err(broken) => {
@@ -188,7 +188,7 @@ impl Investigations {
         let mut completed = work::completed_for(job.into(), capture, admitted.source_work(), None, Outcome::Complete)?;
         completed.outcome = match result {
             Some(result) => {
-                if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
+                if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) && !is_damaged {
                     record_attempt(
                         storage,
                         cancellation,
@@ -248,6 +248,9 @@ impl Investigations {
         if revision != binding.revision {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
         }
+        if let Some(issue) = held_back(storage.outbox, intent, job)? {
+            return Ok(Revalidation::Withheld(issue));
+        }
         // Incidents of the same moment are queued together, so the first one's refusal answers the others too.
         if let Some(issue) = self.bindings.refusal(job) {
             return Ok(Revalidation::Withheld(issue.clone()));
@@ -256,7 +259,7 @@ impl Investigations {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::Unsupported));
         };
         if let Err(broken) = planning::check_catalog(&catalog) {
-            return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
+            return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
         }
         let Some(recipe) = catalog.iter().find(|recipe| {
             recipe.id == intent.qualification.recipe_id() && recipe.version == intent.qualification.recipe_version()
@@ -278,7 +281,7 @@ impl Investigations {
             return Ok(missing_evidence(cancellation));
         };
         if let Err(broken) = check_record(intent, &source, &original) {
-            return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
+            return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
         }
         if let Some(owner) = &intent.shared_owner {
             let Some((owner_source, owner_row)) =
@@ -289,11 +292,11 @@ impl Investigations {
             };
             if !intent.matches_shared_owner(&owner_source, &owner_row) {
                 let broken = locate_error!(DeliveryProblem::Integrity.error(), "investigation.question.other_owner");
-                return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
+                return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
             }
         }
         if let Err(broken) = storage.outbox.pin_investigation_parent(intent).await? {
-            return Ok(Revalidation::Withheld(lose(storage.outbox, intent, job, &broken)));
+            return Ok(Revalidation::Withheld(lose_try(storage.outbox, intent, job, &broken).await?));
         }
         let asked_about = &intent.focus.parent().capture.observation_id;
         let current = match storage.outbox.diagnostic_input(asked_about, DIAGNOSTIC_CONTROLLER_VERSION).await {
@@ -346,6 +349,8 @@ struct Answer {
     /// Only of a complete read.
     result: Option<DiagnosticCaptureRef>,
     found: Option<u32>,
+    /// No incident can take it as its answer any more.
+    is_damaged: bool,
 }
 
 /// The inner error is a mistake of the provider: what it returned belongs to another request, attempt or question.
@@ -366,8 +371,8 @@ async fn read_answer(
         return Ok(Ok(answer));
     }
     let input = match outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await {
-        // It is damaged already. Its diagnosis is lost next, and that ends the question.
-        Err(error) if is_missing(&error) => return Ok(Ok(answer)),
+        // Its diagnosis is lost next, and whoever settles the question counts the try.
+        Err(error) if is_missing(&error) => return Ok(Ok(Answer { is_damaged: true, ..answer })),
         input => input?,
     };
     if answer.result.as_ref() != Some(&input.parent) || manifest.description.as_ref() != Some(&input.source) {
@@ -398,7 +403,7 @@ fn belongs(
         return Err(other_question());
     }
     if manifest.status != CollectionStatus::Complete {
-        return Ok(Answer { attempt, result: None, found: None });
+        return Ok(Answer { attempt, result: None, found: None, is_damaged: false });
     }
     let (Some(source), Some(manifest_sha256)) = (&manifest.description, attempt.manifest_sha256.clone()) else {
         return Err(other_question());
@@ -408,15 +413,15 @@ fn belongs(
     }
     let source_scope_id = source.captured_range().map_err(|_| other_question())?.scope_id;
     let result = DiagnosticCaptureRef { capture: manifest.capture.clone(), manifest_sha256, source_scope_id };
-    Ok(Answer { attempt, result: Some(result), found: None })
+    Ok(Answer { attempt, result: Some(result), found: None, is_damaged: false })
 }
 
 fn other_question() -> culprit_model::Error {
     locate_error!(CollectionStop::InvalidPage.error(), "investigation.answer.other_question")
 }
 
-/// Nothing else that a provider says about a read counts once it has returned something that belongs elsewhere. The
-/// question ends without an answer, and its server waits until the record of the read shows that it has ended.
+/// Nothing else that a provider says about a read counts once it has returned something that belongs elsewhere. This try
+/// has no answer, and its server waits until the record of the read shows that it has ended.
 async fn distrust(
     storage: &mut CaptureStorage<'_, NativeRange>,
     cancellation: &CancellationToken,
@@ -425,7 +430,7 @@ async fn distrust(
     attempt: Option<DiagnosticAttemptReceipt>,
     broken: culprit_model::Error,
 ) -> Result<WorkResult> {
-    lose(storage.outbox, intent, job, &broken);
+    let issue = lose_try(storage.outbox, intent, job, &broken).await?;
     let capture = match attempt.map(|attempt| attempt.capture) {
         Some(capture) => {
             let is_ours = storage.outbox.distrust_attempt(&job.connection, &capture, code_rule(&broken)).await?;
@@ -433,8 +438,7 @@ async fn distrust(
         }
         None => None,
     };
-    let ended = without_answer(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    record_attempt(storage, cancellation, intent, None, SourceWorkState::Unconfirmed, ended).await?;
+    record_attempt(storage, cancellation, intent, None, SourceWorkState::Unconfirmed, without_answer(issue)).await?;
     // The hold is in the journal. The question itself has nothing left to wait for.
     let failure = failed(job, broken, capture, SourceWorkState::Quiescent)?;
     Ok(WorkResult { doubt: Some(Doubt::OtherAnswer), ..failure })

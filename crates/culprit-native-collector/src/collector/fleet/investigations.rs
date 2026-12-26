@@ -61,11 +61,6 @@ impl Investigations {
             self.bindings.refusals.forget(&job.family);
         }
         let Some(issue) = refusals::lasting(result) else { return Ok(()) };
-        if result.doubt.is_some() {
-            // The server has refused nothing, so the event has nothing to say about it.
-            self.bindings.remember_refusal(job, issue, now);
-            return Ok(());
-        }
         let lacks_permission = issue.lacks_permission();
         let rest_hours = (refusals::rest(&issue).as_secs() / 3600) as u32;
         let is_new = self.bindings.remember_refusal(job, issue, now);

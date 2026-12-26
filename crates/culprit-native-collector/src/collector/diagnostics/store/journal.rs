@@ -5,7 +5,7 @@ pub(crate) use crate::collector::outbox::repository::pin;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::{
-    DiagnosticCaptureRef,
+    DiagnosisRefusal, DiagnosticCaptureRef,
     collector_diagnostics::{CheckedTransition, UpdateViolation},
     diagnostic_revision::TransitionViolation,
 };
@@ -94,8 +94,18 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
         pin(tx, &derived_owner, id)?;
     }
     capture_journal::pins::transfer(tx, &format!("focus:{input_id}"), &derived_owner)?;
-    stored::complete_step(tx, &input_id, checkpoint.controller_version, &result)?;
+    let broken_rule = broken_answer(validated.manifest.description.as_ref());
+    stored::complete_step(tx, &input_id, checkpoint.controller_version, &result, broken_rule)?;
     super::retirement::compact(tx)
+}
+
+/// The rule that the answer broke which this diagnosis was about.
+fn broken_answer(diagnosis: Option<&CollectionDescription>) -> Option<&str> {
+    let SourceObservation::Diagnostics(diagnosis) = &diagnosis?.observation else { return None };
+    diagnosis.refusals.iter().find_map(|refusal| match refusal {
+        DiagnosisRefusal::Answer { rule } => Some(rule.as_deref().unwrap_or_default()),
+        _ => None,
+    })
 }
 
 pub(super) fn validate_transition<'a>(

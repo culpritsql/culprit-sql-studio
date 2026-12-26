@@ -345,7 +345,7 @@ impl Runtime {
     }
 
     /// Everything that comes of the queued question.
-    async fn answer(&mut self) {
+    pub(super) async fn answer(&mut self) {
         let job = self.take_focus().await;
         let result = self.execute(&job).await;
         self.finish(result.outcome).await;
