@@ -2,9 +2,10 @@ use culprit_model::Counter;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::outlook::{EarlierLevel, EarlierLevels};
-use culprit_check_kit::test_support::{assert_reports, findings, severity};
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, severity};
 use culprit_model::{
-    Severity, cause::CauseSubject, file_kind::FileKind, finding::Finding, ledger::UtcHour, resources::FileScope,
+    Platform, Severity, cause::CauseSubject, file_kind::FileKind, finding::Finding, ledger::UtcHour,
+    resources::FileScope,
 };
 
 use super::healthy;
@@ -18,7 +19,7 @@ use crate::{
     },
 };
 
-/// A file with `used` of its 100 bytes in use, that can grow or not.
+/// A file with `used` of its 100 bytes in use, that can grow without an end or not at all.
 fn file(kind: FileKind, used: u64, grows: bool, reuse_wait: Option<&str>) -> Vec<AllocationReading> {
     vec![AllocationReading {
         origin: None,
@@ -119,7 +120,11 @@ fn storage_checks_change_their_mind_at_the_stated_values() {
 
 /// A file or log with 60 of its 100 bytes in use, after ten days with these highest values.
 fn filling(kind: FileKind, grows: bool, highest: impl Fn(u32) -> f64) -> Vec<Finding> {
-    let fixture = healthy().admit();
+    filling_on(healthy(), file(kind, 60, grows, None), highest)
+}
+
+fn filling_on(server: ScanFixture, readings: Vec<AllocationReading>, highest: impl Fn(u32) -> f64) -> Vec<Finding> {
+    let fixture = server.admit();
     let now = UtcHour::containing(&fixture.base().fields().taken_at);
     let level = |days: u32| {
         let highest = highest(days);
@@ -127,8 +132,30 @@ fn filling(kind: FileKind, grows: bool, highest: impl Fn(u32) -> f64) -> Vec<Fin
     };
     let limit = CauseSubject::Limit { limit: "storage".into(), of: Some("orders-file".into()) };
     let fixture = fixture.with_earlier_levels(EarlierLevels::new(now, [(limit, (1..=10).map(level).collect())].into()));
-    let readings = file(kind, 60, grows, None);
     findings(&fixture, &StorageCapacityDiagnosis::bind(fixture.contributed(readings)))
+}
+
+/// A disk can be full before the file on it reaches its maximum. Azure SQL Database shows no disk to anybody.
+#[test]
+fn a_file_that_grows_towards_its_maximum_says_that_the_disk_is_unknown() {
+    let says_so = |server: ScanFixture, total: u64, grows: bool| {
+        let mut readings = file(FileKind::Data, 60, grows, None);
+        readings[0].reading = AllocationMeasurement::Exact(AllocationBytes {
+            total_bytes: Counter::new(total),
+            used_bytes: Counter::new(60),
+            limit_bytes: Some(Counter::new(100)),
+            growth_enabled: Some(grows),
+        });
+        let found = filling_on(server, readings, |days| 60.0 - f64::from(days) * 2.0);
+        let [finding] = &found[..] else { panic!("one file") };
+        assert_eq!(finding.title, "orders is full in about 20 days");
+        finding.summary.contains("Culprit doesn't know how much space its disk has left")
+    };
+    let azure = || healthy().with(|fields| fields.server.platform = Some(Platform::AzureSqlDatabase));
+    assert!(says_so(healthy(), 70, true));
+    assert!(!says_so(healthy(), 100, true), "it has all its space already");
+    assert!(!says_so(healthy(), 100, false));
+    assert!(!says_so(azure(), 70, true));
 }
 
 #[test]

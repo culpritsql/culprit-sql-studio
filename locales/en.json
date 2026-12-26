@@ -2481,6 +2481,7 @@
   "check.storage_capacity.metric.used": "Used",
   "check.storage_capacity.summary.can_grow": "Growth settings or additional storage may permit more space. Allocated space being mostly occupied alone is not an incident.",
   "check.storage_capacity.summary.constrained": "The files cannot grow beyond this allocation under their current settings.",
+  "check.storage_capacity.summary.disk_unknown": "The file has to grow for that, and Culprit doesn't know how much space its disk has left. If the disk is full first, this happens sooner.",
   "check.storage_capacity.summary.measured": "Measured when the scan ran: {free} free in this allocation.",
   "check.storage_capacity.summary.not_measured": "This does not measure free filesystem space or predict when it will fill.",
   "check.storage_capacity.summary.reuse": "SQL Server currently reports log_reuse_wait_desc = {reason}.",

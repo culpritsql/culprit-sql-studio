@@ -61,6 +61,7 @@ impl Diagnosis for StorageCapacityDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let has_disks = !scan.server().platform().is_some_and(|platform| platform.is_azure_sql_database());
         Ok(scan
             .contribution(&self.readings)?
             .iter()
@@ -85,6 +86,9 @@ impl Diagnosis for StorageCapacityDiagnosis {
                     shared,
                     reuse,
                     actionable,
+                    on_an_unknown_disk: has_disks
+                        && soon.is_some()
+                        && matches!(occupied.allocation, Allocation::Configured),
                     soon,
                 }))
             })
@@ -129,6 +133,8 @@ pub struct FullSpace {
     reuse: Option<String>,
     actionable: bool,
     soon: Option<SoonFull>,
+    /// The file still has to grow for that. Nothing that a scan reads says how much of its disk is free.
+    on_an_unknown_disk: bool,
 }
 
 fn verdict(full: &FullSpace) -> Verdict {
@@ -220,6 +226,9 @@ fn words(full: &FullSpace) -> Words {
         Some(soon) => soon.sentence(),
         None => t!("check.storage_capacity.summary.not_measured"),
     });
+    if full.on_an_unknown_disk {
+        summary.push(t!("check.storage_capacity.summary.disk_unknown"));
+    }
     f.summary = summary.join(" ");
     f.impact_label = t!("check.storage_capacity.impact", share = format::percent(full.share));
     f.fix = Some(Fix {
