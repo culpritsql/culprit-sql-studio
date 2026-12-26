@@ -10,7 +10,10 @@ use crate::telemetry::valid_key;
 use culprit_protocol::collector_diagnostics::WholePoll;
 use culprit_protocol::own_recipes::RecipeRules;
 use culprit_protocol::{CollectionSubject, RecipePurpose};
-use culprit_protocol::{collection_selection::SelectionTarget, recipes::RecipeSelection};
+use culprit_protocol::{
+    collection_selection::{RecordedExecutionRecipe, SelectionTarget},
+    recipes::RecipeSelection,
+};
 
 pub type RecipeCostReceipt =
     culprit_protocol::recipes::RecipeCostReceipt<RecipeSelector, RecipeCostScope, ReadWorkMetrics>;
@@ -32,6 +35,12 @@ culprit_knowledge_roster::engine_recipes! {
         MaintenanceProgress => RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
         CurrentRequestWork => RecipeRules { cost_receipt: true, shared_execution: false, whole_poll: None },
         RecordedExecution => RecipeRules { cost_receipt: false, shared_execution: false, whole_poll: None },
+    }
+}
+
+impl From<RecordedExecutionRecipe> for FocusedRecipeKind {
+    fn from(_: RecordedExecutionRecipe) -> Self {
+        Self::RecordedExecution
     }
 }
 

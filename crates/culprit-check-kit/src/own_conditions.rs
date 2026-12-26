@@ -51,6 +51,8 @@ pub trait KnownCondition {
     fn recovery_policy(&self) -> IncidentRecovery;
     /// Whether a capture that measures this can show it.
     fn fits_measurement(&self, measured: MeasurementScope) -> bool;
+    /// Whether it happened to one execution that the server keeps a record of. The host then asks for that record.
+    fn has_execution_record(&self) -> bool;
 }
 
 /// The captures in which a server's records show one kind of trouble.
@@ -62,6 +64,9 @@ pub trait ConditionFamily: Copy + PartialEq + 'static {
         partition: &SourcePartition,
         source: &str,
     ) -> std::result::Result<MeasurementScope, DiagnosticInputIneligibility>;
+
+    /// Whether a trouble from this source can name an execution whose record can still be found later.
+    fn names_executions(self, target: &CollectionTarget, source: &str) -> bool;
 }
 
 /// An engine whose records show such troubles only in its log.
@@ -72,6 +77,10 @@ impl ConditionFamily for Infallible {
         _: &SourcePartition,
         _: &str,
     ) -> std::result::Result<MeasurementScope, DiagnosticInputIneligibility> {
+        match self {}
+    }
+
+    fn names_executions(self, _: &CollectionTarget, _: &str) -> bool {
         match self {}
     }
 }
@@ -138,4 +147,15 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
 
     /// When the server wrote this entry of its log. `None` for every other row.
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment>;
+
+    /// What a request selects to read the record of the execution that the condition happened to. `None` if the row
+    /// doesn't show this condition, or names no execution in this database.
+    fn execution_lookup(
+        condition: &Self::Condition,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &RowView<'_, Self, Row>,
+    ) -> Option<Self>;
+
+    /// Whether this is such a selection, for an execution in this database.
+    fn selects_execution(&self, target: &CollectionTarget) -> bool;
 }

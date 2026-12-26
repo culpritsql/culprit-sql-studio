@@ -19,6 +19,7 @@ use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 mod answers;
+mod clickhouse;
 mod own_scan;
 
 #[test]
@@ -159,27 +160,28 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
 
 #[test]
 fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observations() {
-    use super::sqlite::{file_health, set_file_health};
+    use culprit_protocol::own_scan::{Place, ScanFacts};
 
+    let place = || Place::Own(&|fact: &SqliteFact| fact.file_health().is_some());
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    set_file_health(&mut snapshot, None).unwrap();
+    snapshot.fill(place(), None).unwrap();
     let unrelated = snapshot.observations.clone();
-    let health = |bytes| SqliteFileHealth { wal_bytes: Some(bytes), before: None };
+    let health = |bytes| SqliteFact::FileHealth(Box::new(SqliteFileHealth { wal_bytes: Some(bytes), before: None }));
 
-    set_file_health(&mut snapshot, Some(health(256.0))).unwrap();
+    snapshot.fill(place(), Some(health(256.0))).unwrap();
     let first = snapshot.observations.last().unwrap().clone();
     assert_eq!(first.source.as_str(), "wal_file");
     assert_eq!(first.scope, MeasurementScope::Database);
     assert!(snapshot.checked_pair().is_ok());
     snapshot.observations.push(first);
     assert!(snapshot.checked_pair().is_err());
-    assert!(file_health(&snapshot).is_none());
+    assert!(snapshot.place(place()).is_err());
 
-    set_file_health(&mut snapshot, Some(health(512.0))).unwrap();
-    assert_eq!(file_health(&snapshot), Some(&health(512.0)));
+    snapshot.fill(place(), Some(health(512.0))).unwrap();
+    assert_eq!(snapshot.place(place()).unwrap(), Some(&health(512.0)));
     assert_eq!(snapshot.observations.len(), unrelated.len() + 1);
-    set_file_health(&mut snapshot, None).unwrap();
+    snapshot.fill(place(), None).unwrap();
     assert_eq!(snapshot.observations, unrelated);
 }
 

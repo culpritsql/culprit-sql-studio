@@ -70,6 +70,10 @@ impl<'a, Row, Target> Selected<'a, Row, Target> {
     }
 }
 
+/// The recipe that reads what the server itself recorded about one execution. Any engine with such a record uses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordedExecutionRecipe;
+
 /// What a request selects beyond a whole dataset. The engine that owns the target answers, for the datasets of its host.
 pub trait SelectionTarget<D, Row> {
     /// The recipes that read such targets.

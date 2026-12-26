@@ -4242,6 +4242,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "must bind ClickhouseFact to its Knowledge declaration"):
             verify()
         typed_fact.write_text("#[serde(untagged)]\npub enum ClickhouseFact { Sample }")
+        facade.unlink()
         with self.assertRaisesRegex(RuntimeError, r"serde\(untagged\) forbidden"):
             verify()
 

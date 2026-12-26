@@ -1332,6 +1332,10 @@ macro_rules! engine_conditions {
                 match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), }
             }
 
+            pub(crate) fn names_executions(self, target: &::culprit_protocol::CollectionTarget, source: &str) -> bool {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::names_executions(own, target, source), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::names_executions(own, target, source), }
+            }
+
             fn owner(&self) -> Option<::culprit_model::EngineId> {
                 match self { Self::Mssql(_) => Some($crate::mssql::ID), Self::Clickhouse(_) => Some($crate::clickhouse::ID), }
             }

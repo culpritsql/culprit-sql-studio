@@ -2,13 +2,13 @@ use culprit_clickhouse_knowledge::evidence::{
     CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PRESSURE_SOURCE, ClickHouseCountedFailures, ClickHouseExecution,
     ClickHouseExecutionPressure, ClickHouseFailure, ClickHouseObservation, ClickHousePopulation,
     ClickHousePressureEvent, ClickHouseQueryFamily, ClickHouseQueryResources, ClickHouseRequestIdentity,
-    ClickHouseViewEvent,
+    ClickHouseViewEvent, ClickhouseFact,
 };
 use culprit_clickhouse_knowledge::reads::MAX_ROWS_PER_SOURCE;
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload, time::SourceContinuity};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, own_rows::Lends};
 
 pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     let failure = ClickHouseObservation::Failure(ClickHouseFailure {
@@ -65,6 +65,11 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     (source, record)
 }
 
+/// The row of ClickHouse in this record.
+pub fn observed(record: &TelemetryRecord) -> Option<&ClickHouseObservation> {
+    Lends::<ClickhouseFact>::lend(record.operational()?)?.observation()
+}
+
 /// Of each of these families, five inserts ran and all of them failed. That is just enough for an incident. ClickHouse
 /// names a family by a number.
 pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -74,7 +79,7 @@ pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription,
 /// As [`clickhouse_repeated_failures`], when the read has room for only so many of the five. The server counted them all.
 pub fn clickhouse_counted_failures(families: &[u64], shown: usize) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, original) = clickhouse_failure();
-    let Some(ClickHouseObservation::Failure(one)) = original.clickhouse_observation() else { panic!("a failure") };
+    let Some(ClickHouseObservation::Failure(one)) = observed(&original) else { panic!("a failure") };
     let failed = |family: u64, nth: usize| {
         let query_id = format!("{family}-{nth}");
         let failure = ClickHouseObservation::Failure(ClickHouseFailure {

@@ -4,6 +4,8 @@
 
 use culprit_model::Severity;
 use culprit_portable_roster::engine_ids::SQLITE;
+use culprit_protocol::own_scan::{Place, ScanFacts};
+use culprit_sqlite_knowledge::evidence::SqliteFact;
 use {culprit_core::SnapshotDraft as Snapshot, culprit_model::reports::advice::CandidateSource};
 
 pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_mb: Option<f64>) {
@@ -15,7 +17,8 @@ pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_m
     });
     let health =
         serde_json::from_value(serde_json::json!({"wal_bytes":current_mb*BYTES_PER_MIB,"before":before})).unwrap();
-    culprit_core::facts::sqlite::set_file_health(snapshot, Some(health)).unwrap();
+    let place = Place::Own(&|fact: &SqliteFact| fact.file_health().is_some());
+    snapshot.fill(place, Some(SqliteFact::FileHealth(health))).unwrap();
 }
 
 fn demo() -> Snapshot {

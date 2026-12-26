@@ -16,7 +16,7 @@ mod plan;
 mod policy;
 pub use policy::RequestFocusPolicy;
 mod recorded;
-pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};
+pub use recorded::RecordedExecutionFocus;
 mod question;
 pub use mssql::MssqlDiagnosticFocus;
 pub use plan::{DiagnosticFocusPlan, QuestionStart, plan_from_later_row};

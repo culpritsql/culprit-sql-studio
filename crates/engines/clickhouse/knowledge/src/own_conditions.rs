@@ -3,7 +3,8 @@
 use crate::{
     evidence::{ClickHouseObservation, ClickhouseFact},
     health::original::{
-        ClickHouseOriginalCondition, diagnostic_measurement, recorded_meaning, repeated_insert_context,
+        ClickHouseOriginalCondition, diagnostic_measurement, recorded_execution_target, recorded_meaning,
+        repeated_insert_context,
     },
     own_rows::described,
     reads::{QualifiedOperationalPoint, ReadScope},
@@ -40,6 +41,10 @@ impl ConditionFamily for ClickhouseConditionFamily {
     ) -> std::result::Result<MeasurementScope, DiagnosticInputIneligibility> {
         diagnostic_measurement(target, partition, source)
             .ok_or(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
+    }
+
+    fn names_executions(self, target: &CollectionTarget, source: &str) -> bool {
+        target.database().is_some_and(|database| recorded_execution_target(database, source))
     }
 }
 
@@ -85,6 +90,11 @@ impl KnownCondition for ClickhouseCondition {
     fn fits_measurement(&self, measured: MeasurementScope) -> bool {
         let Self::Recorded(condition) = self;
         condition.fits_measurement(measured)
+    }
+
+    fn has_execution_record(&self) -> bool {
+        let Self::Recorded(condition) = self;
+        condition.allows_recorded_execution()
     }
 }
 
@@ -175,6 +185,20 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
 
     fn logged_at(_: &RowView<'_, Self, Row>) -> Option<Moment> {
         None
+    }
+
+    fn execution_lookup(
+        condition: &ClickhouseCondition,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &RowView<'_, Self, Row>,
+    ) -> Option<Self> {
+        let ClickhouseCondition::Recorded(condition) = condition;
+        let focus = condition.execution_lookup(observation(row)?, read.source.target_partition().0.database()?)?;
+        Some(Self::ClickHouseInvestigationScope { focus: Box::new(focus) })
+    }
+
+    fn selects_execution(&self, target: &CollectionTarget) -> bool {
+        self.investigation().is_some_and(|focus| focus.matches_target(target))
     }
 }
 

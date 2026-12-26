@@ -5,7 +5,7 @@ use culprit_model::Result;
 use culprit_protocol::{
     CollectionSubject, DatasetFields, StateSnapshotDescription, TelemetryCollection,
     activity::ActivityRequestFocus,
-    collection_selection::{Selected, SelectionTarget},
+    collection_selection::{RecordedExecutionRecipe, Selected, SelectionTarget},
     source_observation::{CollectionSource, PublishedScope, ScopeProof, ScopedRead, SnapshotProof, published},
 };
 use serde::Serialize;
@@ -60,10 +60,6 @@ impl<D: Copy, Source: CollectionSource, Request> ScopeProof<DatasetFields<D>, So
         None
     }
 }
-
-/// ClickHouse's one recipe for a selected target: it reads what one recorded request did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RecordedExecutionRecipe;
 
 impl<D, Request> SelectionTarget<D, Request> for ClickhouseFact {
     type Recipe = RecordedExecutionRecipe;

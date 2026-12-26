@@ -1,13 +1,15 @@
 //! What the config check says, word for word, per engine and per setting: its messages come from locales/en.json.
 
 use crate::check_analysis::pins::{fixture, info, pin, pin_text, run, set};
-use culprit_core::{Pressure, SnapshotDraft as Snapshot, WaitStat, facts::sqlite::set_broken_foreign_keys};
+use culprit_core::{Pressure, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
     deadlock::{Deadlock, DeadlockFix, DeadlockReport},
     platform::Platform,
     resources::{Signal, SignalUnit},
     waits::SignalScope,
 };
+use culprit_protocol::own_scan::{Place, ScanFacts};
+use culprit_sqlite_knowledge::evidence::SqliteFact;
 use serde_json::json;
 
 fn config(s: &Snapshot) -> Vec<culprit_core::Finding> {
@@ -1502,7 +1504,11 @@ verify: Scan again: free pages are a small part of the file."#,
         "row_ids": ["2", "3"]});
     for keys in [json!([orders]), json!([events, orders])] {
         let broken = serde_json::from_value(json!({"keys": keys})).unwrap();
-        set_broken_foreign_keys(&mut s, Some(broken)).unwrap();
+        s.fill(
+            Place::Own(&|fact: &SqliteFact| fact.broken_foreign_keys().is_some()),
+            Some(SqliteFact::BrokenForeignKeys(broken)),
+        )
+        .unwrap();
         all.extend(only(&s, "config:sqlite-foreign-keys"));
     }
     // One secondary index, the tables' sizes unknown.

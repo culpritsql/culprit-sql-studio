@@ -2131,6 +2131,7 @@ dependencies = [
  "culprit-querylog",
  "culprit-read",
  "culprit-sqlite-host",
+ "culprit-sqlite-knowledge",
  "culprit-sqlite-portable",
  "culprit-store-adx",
  "culprit-store-clickhouse",

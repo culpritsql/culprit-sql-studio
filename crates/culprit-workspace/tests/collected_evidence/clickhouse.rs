@@ -1,6 +1,5 @@
 use super::*;
-use crate::capture_fixtures::clickhouse::clickhouse_archive_capture;
-use crate::capture_fixtures::clickhouse::clickhouse_failure_with_family;
+use crate::capture_fixtures::clickhouse::{clickhouse_archive_capture, clickhouse_failure_with_family, observed};
 use culprit_clickhouse_knowledge::own_conditions::ClickhouseCondition;
 use culprit_clickhouse_knowledge::{
     evidence::{
@@ -63,7 +62,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     scan.identity = source.target.database().cloned();
     scan.server.database = scan.identity.as_ref().unwrap().database.clone();
     scan.observations.retain(|row| Lends::<ClickhouseFact>::lend(row).is_none());
-    let points = records.iter().filter_map(TelemetryRecord::clickhouse_observation).cloned();
+    let points = records.iter().filter_map(observed).cloned();
     scan.observations.extend(points.map(|point| {
         let fact = ClickhouseFact::Observation(Box::new(point));
         culprit_core::Observation::server(SCAN_OBSERVATION_SOURCE, culprit_core::ObservationBody::Engine(fact.into()))
@@ -127,7 +126,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         .records()
         .iter()
         .position(|row| {
-            matches!(row.row().record.clickhouse_observation(), Some(ClickHouseObservation::Failure(row))
+            matches!(observed(&row.row().record), Some(ClickHouseObservation::Failure(row))
             if row.query_id == "failed-insert")
         })
         .unwrap();
@@ -156,9 +155,7 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
     let original = capture.verified_original().unwrap();
     let mut verified = 0;
     for (position, stored) in original.records().iter().enumerate() {
-        let Some(point @ ClickHouseObservation::ExecutionPressure(pressure)) =
-            stored.row().record.clickhouse_observation()
-        else {
+        let Some(point @ ClickHouseObservation::ExecutionPressure(pressure)) = observed(&stored.row().record) else {
             continue;
         };
         let reference = original.reference(position).unwrap();
@@ -218,7 +215,7 @@ async fn retained_clickhouse_object_findings_name_their_objects_and_hide_a_part(
     let original = capture.verified_original().unwrap();
     let mut verified = 0;
     for (position, stored) in original.records().iter().enumerate() {
-        let Some(point) = stored.row().record.clickhouse_observation() else { continue };
+        let Some(point) = observed(&stored.row().record) else { continue };
         let (table, names) = match point {
             ClickHouseObservation::ViewEvent(_) => ("rollup", ["sales.daily", "view-insert"]),
             ClickHouseObservation::Replica(_) => ("orders", ["node-a", "private-replica"]),
@@ -274,14 +271,14 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
     let selected = original
         .records()
         .iter()
-        .position(|row| matches!(row.row().record.clickhouse_observation(), Some(ClickHouseObservation::Failure(_))))
+        .position(|row| matches!(observed(&row.row().record), Some(ClickHouseObservation::Failure(_))))
         .unwrap();
     let expected = original
         .records()
         .iter()
         .enumerate()
         .filter_map(|(position, row)| {
-            let Some(ClickHouseObservation::Parts(parts)) = row.row().record.clickhouse_observation() else {
+            let Some(ClickHouseObservation::Parts(parts)) = observed(&row.row().record) else {
                 return None;
             };
             (parts.table == "orders").then(|| original.reference(position).unwrap())

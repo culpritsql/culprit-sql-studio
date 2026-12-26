@@ -4498,10 +4498,16 @@ def verify_engine_fact_catalogs(root, rust):
     facts_dir = root / "crates/culprit-core/src/facts"
     pub_enum = re.compile(r"^\s*pub\s+enum\s+([A-Za-z0-9_]+)", re.MULTILINE)
     for engine in sorted(ENGINE_DIRS):
+        fact = f"{engine.capitalize()}Fact"
+        knowledge = root / "crates/engines" / engine / "knowledge"
+        modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
+        for module in modules:
+            if fact in pub_enum.findall(module.body) and "serde(untagged)" in module.body:
+                raise RuntimeError(f"serde(untagged) forbidden in {module.path.relative_to(root)}; tag every fact by its kind")
+        # The generated union takes the facts from Knowledge. A module that Core still has of an engine may only bind them.
         fact_file = facts_dir / f"{engine}.rs"
         if not fact_file.is_file():
             continue
-        fact = f"{engine.capitalize()}Fact"
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
         if not enums and not re.search(rf"\b{fact}\b", facade):
@@ -4514,16 +4520,9 @@ def verify_engine_fact_catalogs(root, rust):
         binding = knowledge_binding if engine in {"mssql", "mysql", "postgres"} else knowledge_import
         imports = re.findall(binding, facade)
         if not enums and len(imports) == 1:
-            knowledge = root / "crates/engines" / engine / "knowledge"
-            modules = [module for path, _ in rust.under(knowledge / "src") for module in rust.modules[path]]
             names = RustNames(modules, knowledge / "Cargo.toml")
-            namespace = (imports[0],)
-            identity = names.exports.get(namespace, {}).get(fact)
-            if identity and identity[:1] == namespace and names.items.get(identity) == "enum":
-                declaration = next(module for module in modules if module.name == identity[:-1])
-                if "serde(untagged)" in declaration.body:
-                    path = declaration.path.relative_to(root)
-                    raise RuntimeError(f"serde(untagged) forbidden in {path}; keep EngineFact catalogs explicitly tagged")
+            identity = names.exports.get((imports[0],), {}).get(fact)
+            if identity and identity[0] == imports[0] and names.items.get(identity) == "enum":
                 continue
         raise RuntimeError(f"{fact_file.relative_to(root)} must bind {fact} to its Knowledge declaration")
 

@@ -8,6 +8,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{MeasurementScope, Result, UtcInstant, ids::valid_evidence_key};
 use culprit_protocol::{
+    CollectionTarget,
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     own_rows::{OwnRows, RowView},
 };
@@ -57,6 +58,10 @@ impl KnownCondition for MysqlOriginalCondition {
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {
         true
+    }
+
+    fn has_execution_record(&self) -> bool {
+        false
     }
 }
 
@@ -126,5 +131,17 @@ where
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
         let MysqlFact::MysqlErrorLog(entry) = row.own? else { return None };
         Some(Moment::at(&UtcInstant::parse(&entry.logged_at).ok()?))
+    }
+
+    fn execution_lookup(
+        _: &MysqlOriginalCondition,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &RowView<'_, Self, Row>,
+    ) -> Option<Self> {
+        None
+    }
+
+    fn selects_execution(&self, _: &CollectionTarget) -> bool {
+        false
     }
 }

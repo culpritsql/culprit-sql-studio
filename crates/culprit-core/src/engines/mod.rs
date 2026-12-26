@@ -66,8 +66,7 @@ pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy:
 }
 
 pub(crate) mod admission_ids {
-    pub(crate) use culprit_portable_roster::engine_ids::CLICKHOUSE;
-    pub(crate) use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
+    pub(crate) use culprit_portable_roster::engine_ids::MSSQL;
 }
 
 /// Native presentations receive the snapshot, its measurements and findings together.

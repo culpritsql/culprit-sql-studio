@@ -172,6 +172,7 @@ culprit-pgwire-host = { workspace = true, features=["native-test-support"] }
 culprit-model = { workspace = true, features = ["test-support"] }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
 culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false, features = ["plan-codecs"] }
+culprit-sqlite-knowledge.workspace = true
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false, features = ["plan-codecs"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 # Integration tests use the same local fixtures as the collector's unit tests.

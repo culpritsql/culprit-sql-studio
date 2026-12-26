@@ -254,7 +254,7 @@ fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_read
     use culprit_mysql_knowledge::galera::ClusterHealth;
     use culprit_portable_roster::engine_ids::{CLICKHOUSE, MYSQL, SQLITE};
     use culprit_postgres_knowledge::maintenance::FreezeAge;
-    use culprit_sqlite_knowledge::{checks::diagnoses, file::SqliteFileHealth};
+    use culprit_sqlite_knowledge::{checks::diagnoses, evidence::SqliteFact, file::SqliteFileHealth};
 
     verify_native_observation(snapshot_with(CLICKHOUSE), &culprit_clickhouse_knowledge::health::check::DECLARATION);
 
@@ -280,8 +280,8 @@ fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_read
     verify_native_observation(transactions, &culprit_postgres_knowledge::multixact::DECLARATION);
 
     let mut file = snapshot_with(SQLITE);
-    crate::facts::sqlite::set_file_health(&mut file, Some(SqliteFileHealth { wal_bytes: Some(0.0), before: None }))
-        .unwrap();
+    let health = SqliteFileHealth { wal_bytes: Some(0.0), before: None };
+    file.set_own_fact(SqliteFact::FileHealth(Box::new(health)).into()).unwrap();
     verify_native_observation(file, &diagnoses::WAL);
 
     let mut logged = snapshot_with(SQLITE);

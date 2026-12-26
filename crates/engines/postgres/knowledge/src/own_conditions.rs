@@ -8,6 +8,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{MeasurementScope, Result, ids::valid_evidence_key};
 use culprit_protocol::{
+    CollectionTarget,
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     own_rows::{OwnRows, RowView},
 };
@@ -61,6 +62,10 @@ impl KnownCondition for PostgresOriginalCondition {
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {
         true
+    }
+
+    fn has_execution_record(&self) -> bool {
+        false
     }
 }
 
@@ -132,5 +137,17 @@ where
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
         let PostgresFact::PostgresLog(entry) = row.own? else { return None };
         Some(crate::native_failures::moment(entry))
+    }
+
+    fn execution_lookup(
+        _: &PostgresOriginalCondition,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &RowView<'_, Self, Row>,
+    ) -> Option<Self> {
+        None
+    }
+
+    fn selects_execution(&self, _: &CollectionTarget) -> bool {
+        false
     }
 }

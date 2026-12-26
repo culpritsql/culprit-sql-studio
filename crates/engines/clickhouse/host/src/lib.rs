@@ -6,6 +6,7 @@ mod snapshot;
 mod tests;
 use std::sync::Arc;
 
+use culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources;
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, LiveProcessesRead, component_version};
 use culprit_core::{LiveState, QueryStat, SnapshotAcquisition};
@@ -119,7 +120,7 @@ impl ProviderReads for ClickHouseBinding {
         }))
     }
     async fn sampled_execution_plan(&self, target: &DatabaseIdentity, query: &QueryStat) -> Result<Option<Plan>> {
-        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse()) else {
+        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.own::<ClickHouseQueryResources>()) else {
             return Ok(None);
         };
         let acquired = self.0.sampled_execution_plan_with_resources(target, &query.id, resources).await?;

@@ -109,6 +109,10 @@ impl KnownCondition for MssqlOriginalCondition {
     fn fits_measurement(&self, _: MeasurementScope) -> bool {
         true
     }
+
+    fn has_execution_record(&self) -> bool {
+        false
+    }
 }
 
 impl OwnCondition for MssqlOriginalCondition {

@@ -802,7 +802,7 @@ async fn clickhouse_window_requires_the_declared_observation_from_every_original
 #[tokio::test]
 async fn clickhouse_window_refuses_families_that_disagree_on_the_captured_population() {
     let (mut source, mut rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
-    let mut second = rows.last().unwrap().clickhouse_observation().unwrap().clone();
+    let mut second = crate::capture_fixtures::clickhouse::observed(rows.last().unwrap()).unwrap().clone();
     let ClickHouseObservation::QueryFamily(family) = &mut second else { unreachable!() };
     family.family = "941123".into();
     family.resources = None;

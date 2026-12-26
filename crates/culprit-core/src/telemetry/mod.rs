@@ -197,8 +197,7 @@ pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection}
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
     ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, EngineFocus, MssqlDiagnosticFocus, ProvableHere,
-    QuestionStart, RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, is_proven, originals_of_read,
-    plan_from_later_row,
+    QuestionStart, RecordedExecutionFocus, RequestFocusPolicy, is_proven, originals_of_read, plan_from_later_row,
 };
 pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;

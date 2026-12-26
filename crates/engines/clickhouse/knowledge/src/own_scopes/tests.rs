@@ -1,7 +1,11 @@
 use super::*;
 use crate::evidence::{CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseRequestIdentity};
+use culprit_check_kit::own_conditions::OwnConditions;
 use culprit_model::{DatabaseIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_protocol::{SourcePartition, own_rows::test_support::SavedRead};
+use culprit_protocol::{
+    CollectionTarget, SourcePartition,
+    own_rows::test_support::{SavedRead, SavedRow},
+};
 
 type Read = SavedRead<()>;
 
@@ -112,6 +116,23 @@ fn only_the_operational_read_of_one_request_has_a_recipe() {
     assert_eq!(recipe(&own, DatasetFields::Settings), None);
     let work = ClickhouseFact::CurrentRequestWork(Box::new(crate::evidence::request_work()));
     assert_eq!(recipe(&work, DatasetFields::Operational), None, "a running request isn't recorded yet");
+}
+
+#[test]
+fn a_recorded_request_is_looked_up_only_in_the_database_where_it_ran() {
+    let selects = |fact: &ClickhouseFact, target: DatabaseIdentity| {
+        OwnConditions::<Read, SavedRow>::selects_execution(fact, &CollectionTarget::Database(target))
+    };
+    let focus = investigation("one");
+    let own = scope(focus.clone());
+    assert!(selects(&own, focus.target.clone()));
+    // The same name after the database was created again: its log is another one.
+    let created_again = DatabaseIdentity { incarnation: Some("demo-2".into()), ..focus.target.clone() };
+    assert!(!selects(&own, created_again));
+    let unknown = ClickHouseInvestigation { target: DatabaseIdentity { incarnation: None, ..focus.target }, ..focus };
+    assert!(!selects(&scope(unknown.clone()), unknown.target), "nobody knows which database it ran in");
+    let work = ClickhouseFact::CurrentRequestWork(Box::new(crate::evidence::request_work()));
+    assert!(!selects(&work, investigation("one").target), "a running request isn't recorded yet");
 }
 
 #[test]

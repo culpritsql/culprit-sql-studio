@@ -10,7 +10,6 @@ export_bindings!(EngineFact,);
 
 mod ask;
 pub(crate) use ask::{ask, native_fact};
-pub mod clickhouse;
 mod failures;
 pub(crate) use failures::FailureHistory;
 pub use failures::NativeFailureRead;
@@ -22,7 +21,6 @@ pub mod postgres;
 mod request_work;
 pub(crate) use request_work::RequestWorkRules;
 mod singleton;
-pub mod sqlite;
 
 use culprit_protocol::source_observation::SampleScope;
 pub(crate) use singleton::validate_snapshot_facts;
@@ -30,7 +28,6 @@ pub mod yugabyte;
 
 use crate::analysis::jobs;
 use crate::redact::SourceLabels;
-pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 use culprit_check_kit::{
     incident_limit::{Extent, FailureWeight},
     own_schedule::{OwnSchedule as _, ReportScope},

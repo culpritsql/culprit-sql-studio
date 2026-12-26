@@ -181,14 +181,6 @@ impl ClickhouseFact {
     pub fn current_request_work(&self) -> Option<&CurrentRequestWork> {
         if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
     }
-
-    pub fn matches_operational_target(
-        &self,
-        is_operational_dataset: bool,
-        target: &culprit_protocol::CollectionTarget,
-    ) -> bool {
-        is_operational_dataset && self.investigation().is_some_and(|focus| focus.matches_target(target))
-    }
 }
 
 impl culprit_protocol::SamplePayload for ClickhouseFact {

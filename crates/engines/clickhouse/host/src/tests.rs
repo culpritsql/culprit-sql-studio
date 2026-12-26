@@ -2,7 +2,7 @@ use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, Clickhou
 use culprit_clickhouse_knowledge::{
     evidence::{
         ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent,
-        ClickHouseQueryResources, ClickHouseRequestIdentity,
+        ClickHouseQueryResources, ClickHouseRequestIdentity, ClickhouseFact,
     },
     health::original::ClickHouseOriginalCondition,
 };
@@ -27,6 +27,19 @@ use culprit_provider_contract::{ProviderReadObservation, SourceProfileAdmission,
 /// What ClickHouse measured about the runs of the statement at this place.
 fn own_costs(checked: &culprit_core::Snapshot, position: usize) -> &ClickHouseQueryResources {
     checked.native().workload.queries[&position].costs.as_ref().unwrap().lend().unwrap()
+}
+
+/// The row of ClickHouse in this record.
+fn observed(record: &TelemetryRecord) -> Option<&ClickHouseObservation> {
+    Lends::<ClickhouseFact>::lend(record.operational()?)?.observation()
+}
+
+/// A request for the server's own record of this execution.
+fn selection_of(focus: Box<ClickHouseInvestigation>) -> CollectionSelection {
+    CollectionSelection::target_snapshot(
+        SnapshotDataset::Operational,
+        ClickhouseFact::ClickHouseInvestigationScope { focus },
+    )
 }
 
 fn open(spec: &ConnectionSpec) -> Result<ClickHouseBinding> {
@@ -86,12 +99,7 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
                     started_us: 1735732800000000,
                     ended_us: 1735732802000000,
                 };
-                culprit_core::facts::clickhouse::investigation_selection(ClickHouseInvestigation {
-                    target,
-                    request,
-                    earlier_request: None,
-                    table: None,
-                })
+                selection_of(Box::new(ClickHouseInvestigation { target, request, earlier_request: None, table: None }))
             }
             RecipeKind::CurrentRequestWork => saved.diagnostic_focus().unwrap().activity_selection().unwrap(),
         };
@@ -102,7 +110,7 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
         let opened = match capture::selection(&request) {
             CaptureSelection::Operational(None) => RecipeKind::Operational,
             CaptureSelection::Operational(Some(focus)) => {
-                assert_eq!(culprit_core::facts::clickhouse::investigation_selection(focus), request.selection);
+                assert_eq!(selection_of(focus), request.selection);
                 RecipeKind::RecordedExecution
             }
             CaptureSelection::Activity(None) => RecipeKind::Activity,
@@ -292,7 +300,7 @@ async fn disposable_http_source() {
                             )))
                         ));
                     }
-                    if let Some(ClickHouseObservation::ExecutionPressure(pressure)) = record.clickhouse_observation()
+                    if let Some(ClickHouseObservation::ExecutionPressure(pressure)) = observed(&record)
                         && pressure.request.query_id == "observed-aggregation-spill"
                         && pressure.event == ClickHousePressureEvent::ExternalAggregationCompressedBytes
                     {
@@ -328,7 +336,7 @@ async fn disposable_http_source() {
     };
     let mut focused = provider
         .telemetry_source(TelemetryRequest::Ordinary(&CollectionRequest {
-            selection: culprit_core::facts::clickhouse::investigation_selection(Box::new(pressure_focus.clone())),
+            selection: selection_of(Box::new(pressure_focus.clone())),
             ..request.clone()
         }))
         .unwrap();
@@ -338,7 +346,7 @@ async fn disposable_http_source() {
     else {
         panic!("expected native execution evidence")
     };
-    assert!(records.iter().filter_map(TelemetryRecord::clickhouse_observation).any(|point| matches!(point,
+    assert!(records.iter().filter_map(observed).any(|point| matches!(point,
         ClickHouseObservation::Execution(row) if row.focus == pressure_focus.request
             && row.profile.get("ExternalAggregationCompressedBytes").is_some_and(|bytes| *bytes >= 64 << 20))));
     focused.finish().await.unwrap();
@@ -354,7 +362,7 @@ async fn disposable_http_source() {
     let resources = own_costs(&checked, position);
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
-    let selection = culprit_core::facts::clickhouse::investigation_selection(Box::new(ClickHouseInvestigation {
+    let selection = selection_of(Box::new(ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: sample.focus.clone(),
         earlier_request: None,
@@ -386,10 +394,7 @@ async fn disposable_http_source() {
         earlier_request: None,
         table: Some("events".into()),
     };
-    let request = CollectionRequest {
-        selection: culprit_core::facts::clickhouse::investigation_selection(Box::new(focus)),
-        ..request
-    };
+    let request = CollectionRequest { selection: selection_of(Box::new(focus)), ..request };
     let recipe = recipes::telemetry_recipes().remove(1);
     let request = CollectionRequest { budget: request.budget.intersection(&recipe.budget), ..request };
     let admission_scope = RecipeCostScope::RecordedExecution(description.diagnostic_scope().unwrap());

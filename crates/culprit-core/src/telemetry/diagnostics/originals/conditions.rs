@@ -11,12 +11,12 @@ use culprit_check_kit::{
 };
 use culprit_model::{EngineId, MeasurementScope, Result};
 use culprit_protocol::{
-    DiagnosticInputIneligibility,
+    CollectionTarget, DiagnosticInputIneligibility,
     diagnostic_revision::Moment,
     own_rows::{Lends, RowView},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, marker::PhantomData, sync::LazyLock};
+use std::{collections::BTreeSet, sync::LazyLock};
 use ts_rs::TS;
 
 culprit_knowledge_roster::engine_conditions! {
@@ -68,6 +68,13 @@ trait ConditionRules: Send + Sync {
     fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition>;
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment>;
     fn logged_at(&self, row: &Observation) -> Option<Moment>;
+    fn execution_lookup(
+        &self,
+        condition: &EngineCondition,
+        source: &CollectionDescription,
+        row: &Observation,
+    ) -> Option<EngineFact>;
+    fn selects_execution(&self, selected: &EngineFact, target: &CollectionTarget) -> bool;
 }
 
 /// The engines whose records show a trouble. The generated list names them.
@@ -81,14 +88,17 @@ fn rules_of(engine: &EngineId) -> Option<&'static dyn ConditionRules> {
     engines().iter().find(|(id, _)| id == engine).map(|(_, rules)| &**rules)
 }
 
-fn placed<Own: 'static>(engine: EngineId, _: fn(Own) -> EngineFact) -> (EngineId, Box<dyn ConditionRules>)
+fn placed<Own: 'static>(engine: EngineId, lifts: fn(Own) -> EngineFact) -> (EngineId, Box<dyn ConditionRules>)
 where
     Of<Own>: ConditionRules,
 {
-    (engine, Box::new(Of::<Own>(PhantomData)))
+    (engine, Box::new(Of { lifts }))
 }
 
-struct Of<Own>(PhantomData<fn() -> Own>);
+/// One engine's own facts, and how the host keeps one of them.
+struct Of<Own> {
+    lifts: fn(Own) -> EngineFact,
+}
 
 type Family<Own> = <<Own as OwnConditions<CollectionDescription, Observation>>::Condition as OwnCondition>::Family;
 
@@ -169,6 +179,20 @@ where
     fn logged_at(&self, row: &Observation) -> Option<Moment> {
         Own::logged_at(&view_of(row))
     }
+
+    fn execution_lookup(
+        &self,
+        condition: &EngineCondition,
+        source: &CollectionDescription,
+        row: &Observation,
+    ) -> Option<EngineFact> {
+        let condition = Option::<&Own::Condition>::from(condition)?;
+        Own::execution_lookup(condition, &read_of(source)?, &view_of(row)).map(self.lifts)
+    }
+
+    fn selects_execution(&self, selected: &EngineFact, target: &CollectionTarget) -> bool {
+        selected.lend().is_some_and(|own: &Own| own.selects_execution(target))
+    }
 }
 
 /// The operational rows as this engine sees them, and `None` in the place of any other.
@@ -210,6 +234,23 @@ pub(super) fn moment(condition: &EngineCondition, source: &CollectionDescription
 /// When the server wrote this entry of its log.
 pub(super) fn logged_at(source: &CollectionDescription, row: &Observation) -> Option<Moment> {
     rules_of(&source.target.engine())?.logged_at(row)
+}
+
+/// Whether this selects the record of an execution in this database.
+pub(crate) fn selects_execution(selected: &EngineFact, target: &CollectionTarget) -> bool {
+    rules_of(&target.engine()).is_some_and(|rules| rules.selects_execution(selected, target))
+}
+
+impl EngineCondition {
+    /// Whether it happened to one execution that the server keeps a record of.
+    pub(crate) fn has_execution_record(&self) -> bool {
+        self.known().has_execution_record()
+    }
+
+    /// What a request selects to read that record. `None` if the row names no execution.
+    pub(crate) fn execution_lookup(&self, source: &CollectionDescription, row: &Observation) -> Option<EngineFact> {
+        rules_of(&source.target.engine())?.execution_lookup(self, source, row)
+    }
 }
 
 impl EngineConditionSource {

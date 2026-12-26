@@ -36,6 +36,10 @@ impl ConditionFamily for Family {
     ) -> std::result::Result<MeasurementScope, DiagnosticInputIneligibility> {
         Family::qualify(self, target, partition)
     }
+
+    fn names_executions(self, _: &CollectionTarget, _: &str) -> bool {
+        false
+    }
 }
 
 impl<Session, Lock, Source, Row> OwnConditions<Source, Row> for Fact<Session, Lock, Source, Row>
@@ -160,5 +164,17 @@ where
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
         let MssqlFact::MssqlExtendedEvent(event) = row.own? else { return None };
         Some(crate::native_failures::extended_events::moment(event))
+    }
+
+    fn execution_lookup(
+        _: &MssqlOriginalCondition,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &RowView<'_, Self, Row>,
+    ) -> Option<Self> {
+        None
+    }
+
+    fn selects_execution(&self, _: &CollectionTarget) -> bool {
+        false
     }
 }

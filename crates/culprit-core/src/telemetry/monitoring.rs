@@ -1,7 +1,7 @@
 //! The closed selection binds native targets and execution questions. Read owns the original approval.
 use super::{
     CollectionRequest, CollectionSelection, DiagnosticSourceKind, NativeDataset, NativeSettingsContext,
-    RecipeCostScope, RecipeSelector, SnapshotInput, SourceReadQuestion,
+    RecipeCostScope, RecipeSelector, RecordedExecutionFocus, SnapshotInput, SourceReadQuestion,
 };
 use culprit_model::EngineId;
 use culprit_protocol::{CollectionBudget, ProfileSelection, RecipePurpose, source_observation::AcquisitionPolicy};
@@ -35,7 +35,7 @@ impl ProfileSelection for RecipeSelector {
                 RecipePurpose::Investigation,
                 Some(RecipeCostScope::RecordedExecution(scope)),
             ) if target.is_recorded_execution_selection(*dataset) => {
-                target.matches_recorded_execution_scope(*dataset, scope)
+                RecordedExecutionFocus::is_asked_in(scope, *dataset, target)
             }
             (_, _, Some(RecipeCostScope::RecordedExecution(_))) => false,
             (CollectionSelection::Snapshot { dataset, input: Some(SnapshotInput::Target(target)) }, _, _)

@@ -690,7 +690,11 @@ fn mysql_restart_settings_on_a_managed_server() {
 
 #[test]
 fn sqlite_rows_that_break_a_foreign_key_are_named_and_a_shared_copy_hides_their_ids() {
-    use culprit_sqlite_knowledge::foreign_keys::{BrokenForeignKey, BrokenForeignKeys};
+    use culprit_protocol::own_scan::ScanFacts;
+    use culprit_sqlite_knowledge::{
+        evidence::SqliteFact,
+        foreign_keys::{BrokenForeignKey, BrokenForeignKeys},
+    };
     let mut s = fixture("sqlite-demo.json");
     assert!(found(&check_config(&s), "config:sqlite-foreign-keys").is_none(), "declared keys alone are no problem");
     let key = BrokenForeignKey {
@@ -701,7 +705,8 @@ fn sqlite_rows_that_break_a_foreign_key_are_named_and_a_shared_copy_hides_their_
         more: false,
         row_ids: vec!["4711".into(), "4712".into()],
     };
-    crate::facts::sqlite::set_broken_foreign_keys(&mut s, Some(BrokenForeignKeys { keys: vec![key] })).unwrap();
+    let broken = BrokenForeignKeys { keys: vec![key] };
+    s.set_own_fact(SqliteFact::BrokenForeignKeys(Box::new(broken)).into()).unwrap();
     let finding = found(&check_config(&s), "config:sqlite-foreign-keys").unwrap().clone();
     assert_eq!(finding.severity, Severity::Medium);
     assert!(serde_json::to_string(&finding).unwrap().contains("4711, 4712"), "{finding:?}");
@@ -711,7 +716,7 @@ fn sqlite_rows_that_break_a_foreign_key_are_named_and_a_shared_copy_hides_their_
     let shared = crate::test_support::shared(&s);
     let text = serde_json::to_string(&shared).unwrap();
     assert!(!text.contains("4711") && text.contains("customer_id"), "a row ID can be a key's value");
-    let keys = &crate::facts::sqlite::broken_foreign_keys(&shared).unwrap().keys;
+    let keys = &ScanFacts::<SqliteFact>::facts(&shared).find_map(SqliteFact::broken_foreign_keys).unwrap().keys;
     assert_eq!((keys[0].rows, keys[0].table.as_str()), (2, "orders"));
 }
 

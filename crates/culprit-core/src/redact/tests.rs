@@ -967,6 +967,9 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
 
 #[test]
 fn shared_sqlite_file_health_keeps_wal_history() {
+    use culprit_protocol::own_scan::ScanFacts;
+    use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth};
+
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::file(
@@ -976,16 +979,13 @@ fn shared_sqlite_file_health_keeps_wal_history() {
     ));
     let reference = Some(culprit_model::identity::ScanReference::from(&snapshot));
     let taken_at = snapshot.taken_at.clone();
-    crate::facts::sqlite::set_file_health(
-        &mut snapshot,
-        Some(culprit_sqlite_knowledge::file::SqliteFileHealth {
-            wal_bytes: Some(100.0),
-            before: Some(culprit_model::measurement::CounterReading { at: taken_at, count: 50.0, reference }),
-        }),
-    )
-    .unwrap();
+    let health = SqliteFileHealth {
+        wal_bytes: Some(100.0),
+        before: Some(culprit_model::measurement::CounterReading { at: taken_at, count: 50.0, reference }),
+    };
+    snapshot.set_own_fact(SqliteFact::FileHealth(Box::new(health)).into()).unwrap();
     let shared = share_twice(&snapshot);
-    let health = crate::facts::sqlite::file_health(&shared).unwrap();
+    let health = ScanFacts::<SqliteFact>::facts(&shared).find_map(SqliteFact::file_health).unwrap();
     assert_eq!(health.wal_bytes, Some(100.0));
     let baseline = health.before.as_ref().unwrap();
     assert_eq!(baseline.count, 50.0);

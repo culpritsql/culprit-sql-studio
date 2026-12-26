@@ -3,7 +3,7 @@ use super::{
     source_reads::recovery::{archive_ready, cold_start},
     support::{Frame, Harness, seal},
 };
-use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
+use crate::capture_fixtures::clickhouse::{clickhouse_repeated_failures, observed};
 use crate::collector::{
     delivery::object_store::{ObjectRecoveryStore, memory_fixture::MemoryBlobs},
     diagnostics::{DiagnosticPolicies, drain_pending},
@@ -219,7 +219,7 @@ async fn expired_execution_preserves_the_incident_without_repeating_the_lookup()
 }
 
 pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame {
-    let failures = original.records.iter().filter_map(|record| match record.clickhouse_observation() {
+    let failures = original.records.iter().filter_map(|record| match observed(record) {
         Some(ClickHouseObservation::Failure(failure)) => Some(failure),
         _ => None,
     });
