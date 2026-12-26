@@ -1,7 +1,7 @@
-//! What the masking asks an engine about the call of a procedure.
+//! What the masking asks an engine about the statements that only the engine can read.
 
 /// How an engine calls a procedure and declares the parameters of a statement, where it isn't as in `CALL close_day(1)`.
-pub trait CallSyntax: Sync {
+pub trait OwnSyntax: Sync {
     /// Whether a whole text is the parameters of a statement as this engine declares them, with names and types only.
     fn declares_parameters(&self, text: &str) -> bool;
 
@@ -9,14 +9,14 @@ pub trait CallSyntax: Sync {
     /// statement where a mark ends it. Where another statement can follow without one, the engine has to notice it.
     fn procedure_call<'a>(
         &self,
-        tokens: &mut dyn Iterator<Item = CallToken<'a>>,
+        tokens: &mut dyn Iterator<Item = SyntaxToken<'a>>,
         first_in_batch: bool,
-    ) -> Option<ProcedureCall>;
+    ) -> Option<ReadSyntax>;
 }
 
 /// A token of a call. White space and comments are left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CallToken<'a> {
+pub enum SyntaxToken<'a> {
     Word(&'a str),
     /// With its quotes. The engine decides whether it's a name or a text.
     Quoted(&'a str),
@@ -30,7 +30,7 @@ pub enum CallToken<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CallPart {
+pub enum SyntaxPart {
     /// A name, a mark or a word of the language.
     Shown,
     Value,
@@ -42,8 +42,8 @@ pub enum CallPart {
 
 /// What the first tokens of a statement are, in their order.
 #[derive(Debug, PartialEq, Eq)]
-pub struct ProcedureCall {
-    pub parts: Vec<CallPart>,
+pub struct ReadSyntax {
+    pub parts: Vec<SyntaxPart>,
     /// Whether nothing or another statement follows. Otherwise the rest of the statement is hidden.
     pub complete: bool,
 }

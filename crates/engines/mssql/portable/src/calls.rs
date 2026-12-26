@@ -3,12 +3,12 @@
 //! `EXECUTE @result = shop.dbo.close_day 5, @note = N'late', @done = @done OUTPUT` has no brackets around its arguments,
 //! and a word without quotes is a text among them. `EXECUTE ('...')` and `sp_executesql` run the text that they get.
 
-use culprit_model::dialect::{CallPart, CallSyntax, CallToken, ProcedureCall};
+use culprit_model::dialect::{OwnSyntax, ReadSyntax, SyntaxPart, SyntaxToken};
 use std::iter::Peekable;
 
 pub(crate) struct TransactSql;
 
-impl CallSyntax for TransactSql {
+impl OwnSyntax for TransactSql {
     fn declares_parameters(&self, text: &str) -> bool {
         crate::parameter_list::declares_parameters(text)
     }
@@ -17,16 +17,16 @@ impl CallSyntax for TransactSql {
     /// needs a second one, and nothing may stand in it that no call has.
     fn procedure_call<'a>(
         &self,
-        tokens: &mut dyn Iterator<Item = CallToken<'a>>,
+        tokens: &mut dyn Iterator<Item = SyntaxToken<'a>>,
         first_in_batch: bool,
-    ) -> Option<ProcedureCall> {
+    ) -> Option<ReadSyntax> {
         let mut reader = Reader { tokens: tokens.peekable(), parts: Vec::new() };
         let led = reader.takes_word(&["EXEC", "EXECUTE"]);
         let another = match reader.tokens.peek()? {
             // `EXECUTE AS USER = 'x'` goes on as somebody else.
-            CallToken::Word(word) if led => word.eq_ignore_ascii_case("AS"),
-            CallToken::Word(word) => begins_statement(word),
-            CallToken::Quoted(_) => false,
+            SyntaxToken::Word(word) if led => word.eq_ignore_ascii_case("AS"),
+            SyntaxToken::Word(word) => begins_statement(word),
+            SyntaxToken::Quoted(_) => false,
             _ => !led,
         };
         if another || !led && !first_in_batch {
@@ -34,14 +34,14 @@ impl CallSyntax for TransactSql {
         }
         reader.read(led);
         let complete = reader.is_complete();
-        (led || complete && reader.parts.len() > 1).then_some(ProcedureCall { parts: reader.parts, complete })
+        (led || complete && reader.parts.len() > 1).then_some(ReadSyntax { parts: reader.parts, complete })
     }
 }
 
 /// The first argument of `sp_executesql` is the statement, and the second declares its parameters. With another name in
 /// front, it's the value of one of them.
-const TEXTS: [(CallPart, &[&str]); 2] =
-    [(CallPart::Statement, &["@stmt", "@statement"]), (CallPart::Declaration, &["@params", "@parameters"])];
+const TEXTS: [(SyntaxPart, &[&str]); 2] =
+    [(SyntaxPart::Statement, &["@stmt", "@statement"]), (SyntaxPart::Declaration, &["@params", "@parameters"])];
 
 fn is_one_of(word: &str, words: &[&str]) -> bool {
     words.iter().any(|one| one.eq_ignore_ascii_case(word))
@@ -52,8 +52,8 @@ fn begins_statement(word: &str) -> bool {
 }
 
 struct Reader<'t, 'a> {
-    tokens: Peekable<&'t mut dyn Iterator<Item = CallToken<'a>>>,
-    parts: Vec<CallPart>,
+    tokens: Peekable<&'t mut dyn Iterator<Item = SyntaxToken<'a>>>,
+    parts: Vec<SyntaxPart>,
 }
 
 impl Reader<'_, '_> {
@@ -75,11 +75,11 @@ impl Reader<'_, '_> {
     fn name(&mut self) -> Option<bool> {
         loop {
             let runs_text = match self.tokens.peek()? {
-                CallToken::Word(name) => name.eq_ignore_ascii_case("sp_executesql"),
-                CallToken::Quoted(name) => name[1..name.len() - 1].eq_ignore_ascii_case("sp_executesql"),
+                SyntaxToken::Word(name) => name.eq_ignore_ascii_case("sp_executesql"),
+                SyntaxToken::Quoted(name) => name[1..name.len() - 1].eq_ignore_ascii_case("sp_executesql"),
                 _ => return None,
             };
-            self.take(CallPart::Shown);
+            self.take(SyntaxPart::Shown);
             if !self.takes(".") {
                 return Some(runs_text);
             }
@@ -91,9 +91,9 @@ impl Reader<'_, '_> {
         let mut texts = TEXTS.iter().filter(|_| runs_text);
         loop {
             let text = match (texts.next(), self.tokens.peek()) {
-                (Some((_, names)), Some(CallToken::Parameter(name))) if !is_one_of(name, names) => CallPart::Value,
+                (Some((_, names)), Some(SyntaxToken::Parameter(name))) if !is_one_of(name, names) => SyntaxPart::Value,
                 (Some((text, _)), _) => *text,
-                (None, _) => CallPart::Value,
+                (None, _) => SyntaxPart::Value,
             };
             let done = if self.takes_parameter() { !self.takes("=") || self.value(text) } else { self.value(text) };
             if !done {
@@ -106,15 +106,15 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn value(&mut self, text: CallPart) -> bool {
+    fn value(&mut self, text: SyntaxPart) -> bool {
         let signed = self.takes("-") || self.takes("+");
         let part = match self.tokens.peek() {
-            Some(CallToken::Value) => CallPart::Value,
-            Some(CallToken::Parameter(_)) => CallPart::Shown,
-            Some(CallToken::Literal) if !signed => text,
-            Some(CallToken::Quoted(_)) if !signed => CallPart::Value,
-            Some(CallToken::Word(word)) if !signed && !begins_statement(word) => {
-                if word.eq_ignore_ascii_case("DEFAULT") { CallPart::Shown } else { CallPart::Value }
+            Some(SyntaxToken::Value) => SyntaxPart::Value,
+            Some(SyntaxToken::Parameter(_)) => SyntaxPart::Shown,
+            Some(SyntaxToken::Literal) if !signed => text,
+            Some(SyntaxToken::Quoted(_)) if !signed => SyntaxPart::Value,
+            Some(SyntaxToken::Word(word)) if !signed && !begins_statement(word) => {
+                if word.eq_ignore_ascii_case("DEFAULT") { SyntaxPart::Shown } else { SyntaxPart::Value }
             }
             _ => return false,
         };
@@ -125,22 +125,22 @@ impl Reader<'_, '_> {
     /// `('a statement' + @and + 'more of it')`. Only a literal at the beginning begins as a statement does. Another one
     /// can begin in the middle of a value.
     fn text_in_brackets(&mut self) {
-        let mut text = CallPart::Statement;
+        let mut text = SyntaxPart::Statement;
         loop {
             match self.tokens.peek() {
-                Some(CallToken::Literal) => self.take(text),
-                Some(CallToken::Value) => self.take(CallPart::Value),
-                Some(CallToken::Parameter(_) | CallToken::Mark("+" | ",")) => self.take(CallPart::Shown),
+                Some(SyntaxToken::Literal) => self.take(text),
+                Some(SyntaxToken::Value) => self.take(SyntaxPart::Value),
+                Some(SyntaxToken::Parameter(_) | SyntaxToken::Mark("+" | ",")) => self.take(SyntaxPart::Shown),
                 _ => break,
             }
-            text = CallPart::Value;
+            text = SyntaxPart::Value;
         }
         self.takes(")");
         // `AT server` goes on behind the bracket. The other server can have another language, in which a value looks like a
         // name here.
         if !self.is_complete() {
-            for part in self.parts.iter_mut().filter(|part| matches!(part, CallPart::Statement)) {
-                *part = CallPart::Value;
+            for part in self.parts.iter_mut().filter(|part| matches!(part, SyntaxPart::Statement)) {
+                *part = SyntaxPart::Value;
             }
         }
     }
@@ -149,32 +149,32 @@ impl Reader<'_, '_> {
     fn is_complete(&mut self) -> bool {
         match self.tokens.peek() {
             None => true,
-            Some(CallToken::Word(word)) => begins_statement(word),
+            Some(SyntaxToken::Word(word)) => begins_statement(word),
             Some(_) => false,
         }
     }
 
     fn takes_parameter(&mut self) -> bool {
-        self.takes_if(|token| matches!(token, CallToken::Parameter(_)))
+        self.takes_if(|token| matches!(token, SyntaxToken::Parameter(_)))
     }
 
     fn takes(&mut self, mark: &str) -> bool {
-        self.takes_if(|token| matches!(token, CallToken::Mark(found) if found == mark))
+        self.takes_if(|token| matches!(token, SyntaxToken::Mark(found) if found == mark))
     }
 
     fn takes_word(&mut self, words: &[&str]) -> bool {
-        self.takes_if(|token| matches!(token, CallToken::Word(word) if is_one_of(word, words)))
+        self.takes_if(|token| matches!(token, SyntaxToken::Word(word) if is_one_of(word, words)))
     }
 
-    fn takes_if(&mut self, expected: impl Fn(CallToken<'_>) -> bool) -> bool {
+    fn takes_if(&mut self, expected: impl Fn(SyntaxToken<'_>) -> bool) -> bool {
         let found = self.tokens.peek().is_some_and(|token| expected(*token));
         if found {
-            self.take(CallPart::Shown);
+            self.take(SyntaxPart::Shown);
         }
         found
     }
 
-    fn take(&mut self, part: CallPart) {
+    fn take(&mut self, part: SyntaxPart) {
         self.tokens.next();
         self.parts.push(part);
     }

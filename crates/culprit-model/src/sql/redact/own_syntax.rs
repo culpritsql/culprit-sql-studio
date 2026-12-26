@@ -1,11 +1,11 @@
-//! The call of a procedure that only its engine can read, as [`CallSyntax`] describes it. The engine says what each
+//! The call of a procedure that only its engine can read, as [`OwnSyntax`] describes it. The engine says what each
 //! token is, and here it's written down. A literal and a number stay hidden, whatever the engine takes them for.
 
 use super::{
     CutMode, MultiModeScanner, RawStep, RedactLimit, StmtItem, TemplateOutcome, Token, TokenKind, flush_statement,
     is_batch_terminator_at, push_value_token, run_statements, update_line_start,
 };
-use crate::dialect::{CallPart, CallToken, GrammarProfile, ProcedureCall};
+use crate::dialect::{GrammarProfile, ReadSyntax, SyntaxPart, SyntaxToken};
 
 /// The call that begins at the next token of the scanner, which still has all of them afterwards.
 pub(super) fn read(
@@ -13,8 +13,8 @@ pub(super) fn read(
     grammar: &GrammarProfile,
     line_start: bool,
     first_in_batch: bool,
-) -> Result<Option<ProcedureCall>, RedactLimit> {
-    let Some(syntax) = grammar.calls else { return Ok(None) };
+) -> Result<Option<ReadSyntax>, RedactLimit> {
+    let Some(syntax) = grammar.own_syntax else { return Ok(None) };
     let mut tokens = Tokens { scanner, grammar, at: 0, line_start, limit: None };
     let call = syntax.procedure_call(&mut tokens, first_in_batch);
     tokens.limit.map_or(Ok(call), Err)
@@ -30,7 +30,7 @@ struct Tokens<'s, 'a, 'g> {
 }
 
 impl<'a> Tokens<'_, 'a, '_> {
-    fn step(&mut self) -> Result<Option<CallToken<'a>>, RedactLimit> {
+    fn step(&mut self) -> Result<Option<SyntaxToken<'a>>, RedactLimit> {
         loop {
             if is_batch_terminator_at(self.scanner, self.grammar, self.at, self.line_start)? {
                 return Ok(None);
@@ -39,12 +39,14 @@ impl<'a> Tokens<'_, 'a, '_> {
             let token = match kind {
                 TokenKind::Whitespace(_) | TokenKind::LineComment(_) | TokenKind::BlockComment => None,
                 TokenKind::Semicolon => return Ok(None),
-                TokenKind::Word(word) => Some(CallToken::Word(word)),
-                TokenKind::QuotedIdentifier(raw) | TokenKind::AmbiguousDoubleQuote(raw) => Some(CallToken::Quoted(raw)),
-                TokenKind::Marker(name) => Some(CallToken::Parameter(name)),
-                TokenKind::StringLiteral { .. } => Some(CallToken::Literal),
-                TokenKind::MaskedValue => Some(CallToken::Value),
-                TokenKind::Punct(mark) => Some(CallToken::Mark(mark)),
+                TokenKind::Word(word) => Some(SyntaxToken::Word(word)),
+                TokenKind::QuotedIdentifier(raw) | TokenKind::AmbiguousDoubleQuote(raw) => {
+                    Some(SyntaxToken::Quoted(raw))
+                }
+                TokenKind::Marker(name) => Some(SyntaxToken::Parameter(name)),
+                TokenKind::StringLiteral { .. } => Some(SyntaxToken::Literal),
+                TokenKind::MaskedValue => Some(SyntaxToken::Value),
+                TokenKind::Punct(mark) => Some(SyntaxToken::Mark(mark)),
             };
             self.at += 1;
             update_line_start(kind, &mut self.line_start);
@@ -56,7 +58,7 @@ impl<'a> Tokens<'_, 'a, '_> {
 }
 
 impl<'a> Iterator for Tokens<'_, 'a, '_> {
-    type Item = CallToken<'a>;
+    type Item = SyntaxToken<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.step().unwrap_or_else(|limit| {
@@ -80,7 +82,7 @@ impl Writer<'_, '_, '_> {
     /// it, because its text isn't a part of the input.
     pub(super) fn write<'a>(
         self,
-        call: ProcedureCall,
+        call: ReadSyntax,
         scanner: &mut MultiModeScanner<'a, '_>,
         items: &mut Vec<StmtItem<'a>>,
         line_start: &mut bool,
@@ -95,8 +97,8 @@ impl Writer<'_, '_, '_> {
                 push_value_token(kind, false, false, items);
             };
             let opened = match (part, kind) {
-                (CallPart::Statement, TokenKind::StringLiteral { raw, .. }) => self.statement(raw),
-                (CallPart::Declaration, TokenKind::StringLiteral { raw, .. }) => self.declaration(raw),
+                (SyntaxPart::Statement, TokenKind::StringLiteral { raw, .. }) => self.statement(raw),
+                (SyntaxPart::Declaration, TokenKind::StringLiteral { raw, .. }) => self.declaration(raw),
                 _ => None,
             };
             if let Some(text) = opened {
@@ -106,8 +108,8 @@ impl Writer<'_, '_, '_> {
                 continue;
             }
             match (part, kind) {
-                (CallPart::Shown, TokenKind::AmbiguousDoubleQuote(raw)) => items.push(StmtItem::QuotedIdent(raw)),
-                (CallPart::Shown, _) => push_value_token(kind, false, false, items),
+                (SyntaxPart::Shown, TokenKind::AmbiguousDoubleQuote(raw)) => items.push(StmtItem::QuotedIdent(raw)),
+                (SyntaxPart::Shown, _) => push_value_token(kind, false, false, items),
                 (_, TokenKind::Word(_) | TokenKind::Marker(_) | TokenKind::MaskedValue) => {
                     items.push(StmtItem::Raw("?"));
                 }

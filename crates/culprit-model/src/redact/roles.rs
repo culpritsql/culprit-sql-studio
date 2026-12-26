@@ -431,16 +431,16 @@ mod tests {
 
     struct OnlyId;
 
-    impl crate::dialect::CallSyntax for OnlyId {
+    impl crate::dialect::OwnSyntax for OnlyId {
         fn declares_parameters(&self, text: &str) -> bool {
             text == "@id int"
         }
 
         fn procedure_call<'a>(
             &self,
-            _tokens: &mut dyn Iterator<Item = crate::dialect::CallToken<'a>>,
+            _tokens: &mut dyn Iterator<Item = crate::dialect::SyntaxToken<'a>>,
             _first_in_batch: bool,
-        ) -> Option<crate::dialect::ProcedureCall> {
+        ) -> Option<crate::dialect::ReadSyntax> {
             None
         }
     }
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn declared_parameters_are_shown_whole_or_not_at_all() {
         let mut grammar = test_grammar();
-        grammar.calls = Some(&OnlyId);
+        grammar.own_syntax = Some(&OnlyId);
         for role in PARAMETERS {
             for declared in ["@id int", "`@id int`"] {
                 assert_eq!(shown_argument(role, declared, &TEST_GRAMMAR), None, "this engine declares none");

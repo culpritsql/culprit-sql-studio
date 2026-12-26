@@ -296,7 +296,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         "ENDPOINT",
         "SESSION",
     ],
-    calls: Some(&crate::calls::TransactSql),
+    own_syntax: Some(&crate::calls::TransactSql),
     redact_explain_forms: &[],
     redact_explain_paren_options: &[],
     redact_known_non_template_leads: &[

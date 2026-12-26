@@ -1,47 +1,47 @@
 use super::super::{MAX_REDACT_TOKENS, RedactLimit};
 use super::super::{redact_scanned_sql, redact_sql_checked, redact_sql_for_grammar, tests::dual_mode_grammar};
-use crate::dialect::{CallPart, CallSyntax, CallToken, GrammarProfile, ProcedureCall};
+use crate::dialect::{GrammarProfile, OwnSyntax, ReadSyntax, SyntaxPart, SyntaxToken};
 
 /// `RUN name value value`, where the first literal is a statement, the second a declaration, and `!` is no part of it.
 struct Run;
 
-impl CallSyntax for Run {
+impl OwnSyntax for Run {
     fn declares_parameters(&self, text: &str) -> bool {
         text == "@id int"
     }
 
     fn procedure_call<'a>(
         &self,
-        tokens: &mut dyn Iterator<Item = CallToken<'a>>,
+        tokens: &mut dyn Iterator<Item = SyntaxToken<'a>>,
         first_in_batch: bool,
-    ) -> Option<ProcedureCall> {
+    ) -> Option<ReadSyntax> {
         let led = match tokens.next()? {
-            CallToken::Word("RUN") => true,
-            CallToken::Quoted(_) if first_in_batch => false,
+            SyntaxToken::Word("RUN") => true,
+            SyntaxToken::Quoted(_) if first_in_batch => false,
             _ => return None,
         };
-        let mut texts = [CallPart::Statement, CallPart::Declaration].into_iter();
-        let mut parts = vec![CallPart::Shown];
+        let mut texts = [SyntaxPart::Statement, SyntaxPart::Declaration].into_iter();
+        let mut parts = vec![SyntaxPart::Shown];
         let mut complete = true;
         for (at, token) in tokens.enumerate() {
             parts.push(match token {
-                CallToken::Mark("!") => {
+                SyntaxToken::Mark("!") => {
                     complete = false;
                     break;
                 }
-                CallToken::Literal => texts.next().unwrap_or(CallPart::Value),
-                _ if at == 0 && led => CallPart::Shown,
-                CallToken::Mark(_) => CallPart::Shown,
-                _ => CallPart::Value,
+                SyntaxToken::Literal => texts.next().unwrap_or(SyntaxPart::Value),
+                _ if at == 0 && led => SyntaxPart::Shown,
+                SyntaxToken::Mark(_) => SyntaxPart::Shown,
+                _ => SyntaxPart::Value,
             });
         }
-        Some(ProcedureCall { parts, complete })
+        Some(ReadSyntax { parts, complete })
     }
 }
 
 fn grammar() -> GrammarProfile {
     GrammarProfile {
-        calls: Some(&Run),
+        own_syntax: Some(&Run),
         redact_batch_terminator: Some("DONE"),
         redact_parameter_markers: &["?", "@name"],
         ..dual_mode_grammar()

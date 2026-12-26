@@ -1008,7 +1008,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         "SERVER",
         "TABLESPACE",
     ],
-    calls: None,
+    own_syntax: None,
     redact_explain_forms: &[
         &["FORMAT", "=", "JSON"],
         &["FORMAT", "=", "TREE"],

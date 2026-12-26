@@ -1781,7 +1781,7 @@ pub(crate) mod tests {
             redact_template_leads: &[],
             redact_ddl_modifiers: &[],
             redact_definition_kinds: &[],
-            calls: None,
+            own_syntax: None,
             redact_explain_forms: &[],
             redact_explain_paren_options: &[],
             redact_known_non_template_leads: &[],

@@ -4,8 +4,8 @@
 //! lexical class across all modeled modes in `grammar.modes`, the statement class, and data declared by the grammar
 //! and the position of names in the SQL token stream.
 
-mod call;
 mod definition;
+mod own_syntax;
 
 use super::qualifiers::{Tok, TokKind, mask_parts, parts_that_name_nothing};
 use std::collections::VecDeque;
@@ -13,7 +13,7 @@ use std::ops::ControlFlow;
 
 use super::scanner::{RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid};
 use crate::dialect::{
-    Backslash, DoubleQuote, GrammarProfile, ImplicitBoundaryException, LineCommentKind, ProcedureCall, SqlMode,
+    Backslash, DoubleQuote, GrammarProfile, ImplicitBoundaryException, LineCommentKind, ReadSyntax, SqlMode,
 };
 
 /// Maximum byte length accepted by statement, expression, and prose redaction before failing closed.
@@ -789,7 +789,7 @@ fn run_statements(
         // 2. Classify and run one statement.
         let mut items: Vec<StmtItem<'_>> = Vec::new();
         let first_in_batch = std::mem::take(&mut batch_start);
-        let class = match call::read(&mut scanner, grammar, prev_was_line_start, first_in_batch)? {
+        let class = match own_syntax::read(&mut scanner, grammar, prev_was_line_start, first_in_batch)? {
             Some(call) => StmtClass::Call(call),
             None => classify_statement(&mut scanner, grammar, &mut items, &mut prev_was_line_start)?,
         };
@@ -834,7 +834,7 @@ fn run_statements(
                 continue;
             }
             StmtClass::Call(call) => {
-                let writer = call::Writer { grammar, is_name, opened, out: &mut out };
+                let writer = own_syntax::Writer { grammar, is_name, opened, out: &mut out };
                 writer.write(call, &mut scanner, &mut items, &mut prev_was_line_start)?
             }
             StmtClass::Template(mut state) => {
@@ -993,7 +993,7 @@ fn is_batch_terminator_at(
 
 enum StmtClass {
     Template(ActiveStmtState),
-    Call(ProcedureCall),
+    Call(ReadSyntax),
     /// Its kind and its name are taken. The body follows.
     Definition,
     Cut {
@@ -1014,7 +1014,7 @@ fn classify_statement<'a>(
     };
 
     // Optional parameter declaration header (`(@P1 int, @P2 nvarchar(4000))SELECT ...`) for grammars that declare it.
-    if grammar.calls.is_some()
+    if grammar.own_syntax.is_some()
         && matches!(first_tok.kind, TokenKind::Punct("("))
         && matches!(
             scanner.peek_non_trivia_from(1, 0)?,
@@ -1088,7 +1088,7 @@ fn classify_after_parameter_header<'a>(
         }
     }
     let mut body_items: Vec<StmtItem<'a>> = Vec::new();
-    let body_class = match call::read(scanner, grammar, *prev_was_line_start, false)? {
+    let body_class = match own_syntax::read(scanner, grammar, *prev_was_line_start, false)? {
         Some(call) => StmtClass::Call(call),
         None => classify_statement_core(scanner, grammar, &mut body_items, prev_was_line_start, 0)?,
     };
@@ -3271,7 +3271,7 @@ mod tests {
             redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "VALUES", "TABLE"],
             redact_ddl_modifiers: &["UNIQUE"],
             redact_definition_kinds: &[],
-            calls: None,
+            own_syntax: None,
             redact_explain_forms: &[&[]],
             redact_explain_paren_options: &[],
             redact_known_non_template_leads: &[&["SET"], &["EXPLAIN"]],
