@@ -40,7 +40,16 @@ GRANT SELECT ON mysql.slow_log TO 'culprit_reader'@'%';
 
 -- Optional, MySQL 8.0 and later: if applications use XA, the name of a prepared transaction that blocks others
 GRANT XA_RECOVER_ADMIN ON *.* TO 'culprit_reader'@'%';
+
+-- Optional: when InnoDB last counted the rows of each table, and how many pages each index has
+GRANT SELECT ON mysql.innodb_table_stats TO 'culprit_reader'@'%';
+GRANT SELECT ON mysql.innodb_index_stats TO 'culprit_reader'@'%';
+
+-- Optional: the triggers and the scheduled events of the schema
+GRANT TRIGGER, EVENT ON `shop`.* TO 'culprit_reader'@'%';
 ```
+
+`SELECT` on a schema doesn't show its triggers and events: the server leaves them out without an error. It has no right that only shows them. `TRIGGER` and `EVENT` also let the login create and drop them, which Culprit never does. Leave out these two if nobody may have that right.
 
 To recover full SQL samples on older setups where digest sample columns are absent or empty, ensure statement-history consumers are enabled:
 

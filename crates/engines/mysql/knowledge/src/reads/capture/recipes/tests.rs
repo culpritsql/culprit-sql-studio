@@ -29,6 +29,7 @@ use crate::{
             session_memory::tests as memory,
         },
         session::{QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Scope, SessionHost, Target, Value},
+        sources,
         testing::{Read, complete},
     },
     session_memory, workload,
@@ -662,7 +663,6 @@ const OBJECTS: &[&str] = &[
     "information_schema.statistics",
     "information_schema.table_constraints",
     "information_schema.tables",
-    "information_schema.triggers",
 ];
 
 /// Every login may read them, since MySQL 5.7.9.
@@ -687,6 +687,9 @@ fn needed(sql: &str, flavor: Flavor) -> Vec<&'static str> {
         (" replica", replication),
         (" slave", replication),
         ("information_schema.events", "EVENT"),
+        ("information_schema.triggers", "TRIGGER"),
+        ("mysql.innodb_table_stats", "SELECT ON mysql.innodb_table_stats"),
+        ("mysql.innodb_index_stats", "SELECT ON mysql.innodb_index_stats"),
     ]
     .into_iter()
     .chain(objects.iter().map(|name| (*name, "SELECT")))
@@ -722,6 +725,34 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
         }
     }
     assert!(wrong.is_empty(), "read, server, rights of its row, rights of its statements: {wrong:#?}");
+}
+
+#[test]
+fn a_scan_names_the_right_that_the_read_of_the_same_facts_names() {
+    for (source, id) in [
+        (sources::CURRENT_REQUEST_WORK, "mysql.current-request-work"),
+        (sources::GROUP_REPLICATION, "mysql.group-replication"),
+        (sources::NATIVE_FAILURES, "mysql.native-failures"),
+        (sources::REPLICATION, "mysql.replication"),
+        (sources::SCHEDULED_EVENTS, "mysql.jobs"),
+        (sources::SESSION_MEMORY, "mysql.session-memory"),
+        (sources::TRIGGERS, "mysql.triggers"),
+    ] {
+        let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+        assert_eq!(source.needs, read.rights, "{id}");
+    }
+}
+
+#[test]
+fn a_scan_names_every_right_that_opens_the_statistics_of_innodb() {
+    let sent = [
+        crate::catalog::innodb_analyze_times_query(1).unwrap(),
+        crate::catalog::innodb_index_pages_query(1).unwrap(),
+        crate::catalog::innodb_dictionary_limited_query(Flavor::Mysql, "8.4.0", 1),
+    ];
+    let needed: BTreeSet<_> = sent.iter().flat_map(|sql| needed(sql, Flavor::Mysql)).collect();
+    let [named] = sources::INNODB_STATISTICS.needs else { panic!("one name for every server") };
+    assert_eq!(named.right.split(" + ").collect::<BTreeSet<_>>(), needed);
 }
 
 /// The numbers are the most that one such question costs a server.

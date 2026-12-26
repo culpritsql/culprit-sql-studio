@@ -8,7 +8,7 @@ pub const CURRENT_REQUEST_WORK: Source = Source {
     name: "mysql-current-request-work",
     reads: culprit_model::catalog_key!("provider.mysql.source.current_request_work"),
     delivers: &[],
-    needs: rights::EVERY_SESSION,
+    needs: rights::INSTRUMENTS,
 };
 pub const SESSION_MEMORY: Source = Source {
     name: "session memory",
@@ -93,7 +93,7 @@ pub const INNODB_STATISTICS: Source = Source {
     name: "innodb-statistics",
     reads: culprit_model::catalog_key!("provider.mysql.source.innodb_statistics"),
     delivers: &[],
-    needs: rights::PROCESS,
+    needs: rights::STORED_STATISTICS,
 };
 pub const COLUMNS: Source = Source {
     name: culprit_model::coverage::sources::COLUMNS,
@@ -218,7 +218,7 @@ pub const TRIGGERS: Source = Source {
     name: culprit_model::coverage::sources::TRIGGERS,
     reads: culprit_model::catalog_key!("provider.mysql.source.triggers"),
     delivers: &[],
-    needs: rights::TABLES,
+    needs: rights::TRIGGERS,
 };
 /// information_schema.PARTITIONS: the partitions of each table.
 pub const PARTITIONS: Source = Source {
