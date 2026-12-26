@@ -275,6 +275,19 @@ fn a_report_says_when_a_fact_is_only_a_part() {
     assert!(told(|fact| fact.source_state = SourceState::Unavailable));
 }
 
+/// Who writes little and commits at once has no open transaction that shows it.
+#[test]
+fn only_a_limited_log_rate_says_where_small_writers_show() {
+    let told = |stage| {
+        let mut report = reported(&source(1), &[committing("7")], true);
+        report.stage = stage;
+        render(&mut report, |_| unreachable!());
+        report.limitations.iter().any(|said| *said == t!("view.commit_pipeline.limit.small_writers"))
+    };
+    assert!(told(Some(CommitPipelineStage::RateGovernance { component: None })));
+    assert!(!told(Some(CommitPipelineStage::LocalLogFlush)) && !told(None));
+}
+
 /// So does an input that was read in part.
 #[test]
 fn a_report_says_when_an_input_was_read_in_part() {

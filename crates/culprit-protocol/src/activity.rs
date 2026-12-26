@@ -69,7 +69,7 @@ pub use run::{RunKey, RunningPart, RunningRequest};
 pub mod selection;
 mod session;
 mod session_progress;
-pub use session::{ActivitySessionContext, NativeSessionDetails};
+pub use session::{ActivitySessionContext, NativeSessionDetails, TransactionLog};
 pub use session_progress::SessionProgressContext;
 mod wait;
 pub use wait::{ActivityLock, ActivityWait};

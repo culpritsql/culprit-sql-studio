@@ -83,6 +83,8 @@ const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request"
   "seen-on-object": key("view.case.support.seen_on_object"),
   "waited-in-ring": key("view.case.support.waited_in_ring"),
   "held-scarce-resource": key("view.case.support.held_scarce_resource"),
+  "writes-log": key("view.case.support.writes_log"),
+  "writes-log-alone": key("view.case.support.writes_log_alone"),
   "own-plan": key("view.case.support.own_plan"),
   "measured-work": key("view.case.support.measured_work"),
   "found-by-check": key("view.case.support.found_by_check"),
@@ -292,6 +294,8 @@ export function sightingWords(seen: DerivedSighting): string {
   }
   const reserved = Number(seen.reserved_memory_bytes ?? 0);
   if (reserved > 0) words.push(t("view.case.seen.reserved_memory", { size: bytes(reserved) }));
+  const log = Number(seen.transaction?.log_bytes ?? 0);
+  if (log > 0) words.push(t("view.case.seen.transaction_log", { size: bytes(log) }));
   if (seen.waiters && seen.waiters.at_least > 0) {
     const { at_least: n, longest_ms: longest } = seen.waiters;
     words.push(longest == null ? t("view.case.seen.waited_for", { n, count: count(n) })

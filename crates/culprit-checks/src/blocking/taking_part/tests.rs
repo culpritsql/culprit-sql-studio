@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     blocking::made_up_engine::{
         ANYBODY, ENGINE, Point, after_request, behind_unseen, capture, chain_read, focus_on, idle_session,
-        in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_on, with_memory,
+        in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_on, with_log, with_memory,
     },
     case::Case as WholeCase,
 };
@@ -189,7 +189,7 @@ fn a_crowd_that_waits_for_memory_leaves_room_for_those_who_have_it() {
     assert_eq!(taken.entries.len() + taken.omitted_entries as usize, rows.len());
     assert_eq!(taken.entries[0].id(), "200");
     let holding = roles(&taken, Role::Context);
-    assert_eq!((holding.len(), holding[0]), (LARGEST_WITH_MEMORY, "139"));
+    assert_eq!((holding.len(), holding[0]), (LARGEST, "139"));
     assert!(roles(&taken, Role::Affected).len() > 1);
 }
 
@@ -201,6 +201,86 @@ fn a_crowd_with_memory_is_counted_and_the_largest_stay() {
     let taken = read(&rows, true, &rows[0].key, None);
     assert_eq!(taken.entries.len() + taken.omitted_entries as usize, rows.len());
     assert!(taken.get("139").is_some() && taken.get("100").is_none(), "{:?}", roles(&taken, Role::Context));
+}
+
+/// A request that writes and has to wait, because the server limits how much log the database writes in a second. Its open
+/// transaction has written so much, and `alone` if the server opened it for this one statement.
+fn waits_for_log(id: &str, bytes: u64, alone: bool) -> Point {
+    let mut row = waits_for_memory(id);
+    let wait = row.wait.as_mut().unwrap();
+    (wait.native_type, wait.class) = (Some("LOG_RATE".into()), Some(ActivityWaitClass::LogRateGovernance));
+    row.query_hash = Some(format!("hash-{id}"));
+    with_log(row, bytes, alone)
+}
+
+const LOG_RATE: Contended = Contended::Shortage(ActivityWaitClass::LogRateGovernance);
+
+#[test]
+fn whoever_wrote_a_good_part_of_the_log_and_goes_on_is_named_for_a_limited_log_rate() {
+    let much = 50 * MUCH_LOG;
+    let rows = [
+        waits_for_log("60", 2_000, true),
+        waits_for_log("61", much, true),
+        waits_for_log("62", much, false),
+        with_log(request("63"), 9 * MUCH_LOG, false),
+        with_log(idle_session("64"), 900 * MUCH_LOG, false),
+        with_log(request("65"), MUCH_LOG - 1, false),
+        request("66"),
+    ];
+    let taken = read(&rows, true, &rows[0].key, Some(&LOG_RATE));
+    let ids: Vec<_> = taken.entries.iter().map(DerivedParticipant::id).collect();
+    assert_eq!(ids, ["60", "61", "62", "64", "63"], "those who go on writing, and then who had written the most");
+    assert_eq!(roles(&taken, Role::Affected), ["60", "61", "62"]);
+    assert_eq!(roles(&taken, Role::Contributor), ["61", "62"]);
+    assert_eq!(roles(&taken, Role::Context), ["64", "63"], "nothing shows that these two write now");
+    let log = |id| taken.get(id).unwrap().sightings[0].transaction.as_ref().unwrap().log_bytes.map(Counter::get);
+    assert_eq!([log("60"), log("61"), log("64")], [Some(2_000), Some(much), Some(900 * MUCH_LOG)]);
+    let whys = |id| match &taken.get(id).unwrap().statements[..] {
+        [DerivedParticipantStatement::Supported { support, .. }] => support.iter().map(|one| one.why.clone()).collect(),
+        [DerivedParticipantStatement::Suffered { .. }] => Vec::new(),
+        other => panic!("{other:?}"),
+    };
+    assert!(whys("60").is_empty(), "a normal small change");
+    assert_eq!(whys("61"), [DerivedStatementSupport::WritesLogAlone]);
+    assert_eq!(whys("62"), [DerivedStatementSupport::WritesLog], "an earlier statement can have written it");
+    let mut case = WholeCase::default();
+    case.merge(taken).unwrap();
+    assert_eq!(case.judge(ANYBODY).verdict.status, Status::CandidatesOnly);
+}
+
+/// Each of them is a normal small change, or a small part of what all of them write.
+#[test]
+fn many_small_writers_are_no_reason_one_by_one() {
+    let blamed = |bytes: &[u64]| {
+        let one = |(number, bytes): (usize, &u64)| waits_for_log(&(60 + number).to_string(), *bytes, true);
+        let rows: Vec<_> = bytes.iter().enumerate().map(one).collect();
+        let taken = read(&rows, true, &rows[0].key, Some(&LOG_RATE));
+        assert_eq!(roles(&taken, Role::Affected).len(), bytes.len());
+        roles(&taken, Role::Contributor).len()
+    };
+    assert_eq!(blamed(&[MUCH_LOG - 1]), 0);
+    assert_eq!(blamed(&[MUCH_LOG]), 1);
+    assert_eq!(blamed(&[5 * MUCH_LOG; 10]), 10);
+    assert_eq!(blamed(&[5 * MUCH_LOG; 11]), 0);
+}
+
+#[test]
+fn only_a_wait_for_the_log_rate_asks_who_wrote_log() {
+    let big = |id| waits_for_log(id, 50 * MUCH_LOG, true);
+    let rows = [waits_for_memory("60"), big("61"), with_log(request("62"), 50 * MUCH_LOG, true)];
+    let taken = read(&rows, true, &rows[0].key, Some(&Contended::Shortage(ActivityWaitClass::ExecutionGrant)));
+    assert_eq!((taken.entries.len(), roles(&taken, Role::Contributor)), (1, vec![]));
+}
+
+#[test]
+fn a_crowd_that_waits_for_the_log_rate_leaves_room_for_who_wrote_the_most() {
+    let mut rows: Vec<_> = (0..60).map(|number| waits_for_log(&(200 + number).to_string(), 2_000, true)).collect();
+    let mut last = waits_for_log("300", 90 * MUCH_LOG, true);
+    last.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(1));
+    rows.push(last);
+    let taken = read(&rows, true, &rows[0].key, Some(&LOG_RATE));
+    assert_eq!([taken.entries[0].id(), taken.entries[1].id()], ["200", "300"]);
+    assert_eq!(taken.entries.len() + taken.omitted_entries as usize, rows.len());
 }
 
 /// Nobody moves up to the head of the chain because the real one is missing.

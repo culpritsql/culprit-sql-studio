@@ -912,7 +912,8 @@ fn a_proof_from_a_later_reading_counts_only_for_the_transaction_that_the_poll_sa
         panic!("SQL Server's session")
     };
     let id = "9001".to_owned();
-    native.transaction = Some(MssqlSessionTransaction { id, began_without_offset: None, opened_by_user: Some(false) });
+    native.transaction =
+        Some(MssqlSessionTransaction { id, began_without_offset: None, opened_by_user: Some(false), log_bytes: None });
     let head = ChainMember::of(&head);
     let answers = |head: &ChainMember, lock: LockTaker, transaction: Option<&str>, mode: Option<HeldLockMode>| {
         let held = transaction.map(|transaction| HeldLock {

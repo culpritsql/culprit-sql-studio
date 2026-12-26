@@ -62,6 +62,18 @@ pub trait NativeSessionDetails: Sized {
     fn reserved_memory(&self) -> Option<Counter> {
         None
     }
+    /// What the open transaction has written to the log so far, if the server says it.
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        None
+    }
+}
+
+/// What one transaction has written to the log of its database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransactionLog {
+    pub bytes: Counter,
+    /// The server opened the transaction for the statement that the session runs now, so nothing else has written in it.
+    pub of_current_statement: bool,
 }
 
 impl<Native> ActivitySessionContext<Native> {
@@ -169,5 +181,9 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn reserved_memory(&self) -> Option<Counter> {
         self.native.as_deref().and_then(Native::reserved_memory)
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        self.native.as_deref().and_then(Native::transaction_log)
     }
 }

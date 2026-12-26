@@ -362,6 +362,7 @@ fn absorb_sighting(known: &mut DerivedSighting, later: DerivedSighting) {
             fill(&mut known.began, later.began);
             fill(&mut known.open_count, later.open_count);
             known.age_ms = known.age_ms.max(later.age_ms);
+            known.log_bytes = known.log_bytes.max(later.log_bytes);
         }
         (known, later) => fill(known, later),
     }

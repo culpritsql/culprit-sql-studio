@@ -549,6 +549,7 @@ fn sighting() -> DerivedSighting {
             began: Some(DerivedTransactionStart::BeforeRequest),
             open_count: Some(1),
             age_ms: Some(Counter::new(5)),
+            log_bytes: Some(Counter::new(5)),
         }),
         evidence: receipt("75"),
     }
@@ -604,6 +605,7 @@ fn a_reading_of_the_same_moment_fills_what_the_first_did_not_know() {
     longer.reserved_memory_bytes = Some(Counter::new(9));
     longer.wait.as_mut().unwrap().elapsed_ms = Some(Counter::new(9));
     longer.transaction.as_mut().unwrap().age_ms = Some(Counter::new(9));
+    longer.transaction.as_mut().unwrap().log_bytes = Some(Counter::new(9));
     longer.waiters = Some(CountedWaiters { at_least: 9, longest_ms: Some(Counter::new(9)) });
     let mut known = seen_as(sighting());
     assert!(merged(&mut known, seen_as(longer.clone())).is_empty());

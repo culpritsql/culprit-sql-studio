@@ -1106,7 +1106,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.activity",
-        version: 12,
+        version: 13,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Activity,
         subjects: &[RecipeSubject::Database],

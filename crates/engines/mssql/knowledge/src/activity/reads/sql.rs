@@ -200,7 +200,8 @@ fn session_rows(
     // rescan all transactions or requests for every sleeping session in the pool.
     // Keep every MARS request but only the earliest in-scope transaction per session.
     // A transaction has a row for each database that it touched. SQL Server expects so many of them that it asked for 7 MB
-    // to sort them, and above 5 MB a poll waits in the queue for large grants. So each transaction counts once first.
+    // to sort them, and above 5 MB a poll waits in the queue for large grants. So each transaction counts once first. Only
+    // the log of tempdb, database 2, is never limited or sent anywhere.
     // The workers of a parallel request wait for each other. That makes no session a blocker.
     let session_context = format!("{}{extra_columns}", super::session_context::columns(fields.statement_names));
     format!(
@@ -222,10 +223,12 @@ fn session_rows(
 {requests}
  LEFT MERGE JOIN (
   SELECT st.session_id,st.transaction_id,st.is_user_transaction,at.transaction_begin_time AS transaction_start,
-   dt.database_id,
+   dt.database_id,dt.log_bytes,
    ROW_NUMBER() OVER (PARTITION BY st.session_id ORDER BY at.transaction_begin_time,st.transaction_id) AS ordinal
   FROM sys.dm_tran_session_transactions st
-  INNER MERGE JOIN (SELECT d.transaction_id,MIN(d.database_id) AS database_id FROM sys.dm_tran_database_transactions d
+  INNER MERGE JOIN (SELECT d.transaction_id,MIN(d.database_id) AS database_id,
+    SUM(CASE WHEN d.database_id<>2 THEN d.database_transaction_log_bytes_used ELSE 0 END) AS log_bytes
+   FROM sys.dm_tran_database_transactions d
    WHERE @P2=0 OR d.database_id=DB_ID() GROUP BY d.transaction_id) dt ON dt.transaction_id=st.transaction_id
   INNER MERGE JOIN sys.dm_tran_active_transactions at ON at.transaction_id=st.transaction_id
  ) tx ON tx.session_id=s.session_id AND tx.ordinal=1{extra_relation}

@@ -247,6 +247,10 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
     if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0) {
         words.push(message!("view.case.seen.reserved_memory", size = MessageValue::Bytes(reserved.get() as f64)));
     }
+    let log = seen.transaction.as_ref().and_then(|transaction| transaction.log_bytes);
+    if let Some(log) = log.filter(|log| log.get() > 0) {
+        words.push(message!("view.case.seen.transaction_log", size = MessageValue::Bytes(log.get() as f64)));
+    }
     words.extend(seen.waiters.filter(|waiters| waiters.at_least > 0).map(waited_for));
     words
 }
@@ -345,6 +349,8 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
         }
         DerivedStatementSupport::WaitedInRing => message!("view.case.support.waited_in_ring"),
         DerivedStatementSupport::HeldScarceResource => message!("view.case.support.held_scarce_resource"),
+        DerivedStatementSupport::WritesLog => message!("view.case.support.writes_log"),
+        DerivedStatementSupport::WritesLogAlone => message!("view.case.support.writes_log_alone"),
         DerivedStatementSupport::OwnPlan => message!("view.case.support.own_plan"),
         DerivedStatementSupport::MeasuredWork => message!("view.case.support.measured_work"),
         DerivedStatementSupport::FoundByCheck => message!("view.case.support.found_by_check"),

@@ -19,7 +19,7 @@ use culprit_protocol::{
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
         ActivityWait, BlockingClosureDescription, BlockingClosureStatus, ChainRead, CountedWaiters,
-        NativeSessionDetails, RequestPoint, RunKey, RunningRequest,
+        NativeSessionDetails, RequestPoint, RunKey, RunningRequest, TransactionLog,
     },
     batch_id,
     blocking::{BlockingClassifier, HeadKind},
@@ -93,6 +93,7 @@ pub(crate) struct Details {
     transaction: Option<String>,
     last_request: Option<[String; 2]>,
     reserved_memory: Option<Counter>,
+    transaction_log: Option<TransactionLog>,
     waiters: Option<CountedWaiters>,
     unseen: BTreeMap<String, DerivedUnseen>,
 }
@@ -137,6 +138,10 @@ impl NativeSessionDetails for Details {
 
     fn reserved_memory(&self) -> Option<Counter> {
         self.reserved_memory
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        self.transaction_log
     }
 }
 
@@ -213,6 +218,13 @@ pub(super) fn after_request<Lock>(point: Point<Lock>, began: &str, ended: &str) 
 pub(super) fn with_memory<Lock>(point: Point<Lock>, bytes: u64) -> Point<Lock> {
     let details = Details { reserved_memory: Some(Counter::new(bytes)), ..details_of(&point) };
     with_details(point, details)
+}
+
+/// Says how much its open transaction has written to the log.
+pub(super) fn with_log<Lock>(point: Point<Lock>, bytes: u64, of_current_statement: bool) -> Point<Lock> {
+    let log = TransactionLog { bytes: Counter::new(bytes), of_current_statement };
+    let details = Details { transaction_log: Some(log), ..details_of(&point) };
+    with_details(Point { open_transactions: Some(1), ..point }, details)
 }
 
 /// The server counted so many who wait for this session, and how long the longest of them had waited.

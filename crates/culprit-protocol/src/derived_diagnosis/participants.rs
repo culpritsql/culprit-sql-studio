@@ -172,6 +172,8 @@ pub struct DerivedTransaction {
     pub began: Option<DerivedTransactionStart>,
     pub open_count: Option<u32>,
     pub age_ms: Option<Counter>,
+    /// What it had written to the log, if the server says it.
+    pub log_bytes: Option<Counter>,
 }
 
 /// One participant waited for another at one moment.
@@ -365,6 +367,7 @@ impl DerivedParticipant {
                 DerivedTransaction {
                     open_count: row.open_transactions,
                     age_ms: row.transaction_age_ms,
+                    log_bytes: row.session_context.transaction_log().map(|log| log.bytes),
                     ..DerivedTransaction::default()
                 }
             }),

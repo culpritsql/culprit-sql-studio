@@ -15,7 +15,7 @@ use ts_rs::TS;
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
     ActivityWaitClass, ActivityWaitOwner, CodeIdentity, CodePhase, CountedWaiters, MAX_QUESTION_TEXT_BYTES,
-    PreviousRequest, RequestCode, RequestWork, RunKey, RunningRequest, WorkName,
+    PreviousRequest, RequestCode, RequestWork, RunKey, RunningRequest, TransactionLog, WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -61,6 +61,10 @@ pub trait ActivitySession {
     fn run_keys(&self, request: RunningRequest<'_>) -> Vec<RunKey>;
     /// The memory that the server has set aside for the current statement, if it says so.
     fn reserved_memory(&self) -> Option<Counter> {
+        None
+    }
+    /// What the open transaction of the session has written to the log so far, if the server says it.
+    fn transaction_log(&self) -> Option<TransactionLog> {
         None
     }
 }
@@ -427,6 +431,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
 
     fn reserved_memory(&self) -> Option<Counter> {
         self.as_deref().and_then(S::reserved_memory)
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        self.as_deref().and_then(S::transaction_log)
     }
 }
 

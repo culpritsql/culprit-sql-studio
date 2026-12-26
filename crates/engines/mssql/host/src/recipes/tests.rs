@@ -46,7 +46,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.pool-resource-history", 2),
             ("mssql.deadlock-history", 4),
             ("mssql.system-health-deadlocks", 4),
-            ("mssql.activity", 12),
+            ("mssql.activity", 13),
             ("mssql.blocking", 6),
             ("mssql.page-wait-targets", 5),
             ("mssql.page-wait-tasks", 7),

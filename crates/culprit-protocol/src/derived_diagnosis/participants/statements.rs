@@ -444,6 +444,11 @@ pub enum DerivedStatementSupport {
     WaitedInRing,
     /// It held part of what ran short, such as memory, workers or temporary space.
     HeldScarceResource,
+    /// It was writing to the log, whose rate ran short. An earlier statement of its transaction can have written a part of
+    /// what the transaction has.
+    WritesLog,
+    /// The same, and the server opened the transaction for this one statement. So nothing else has written in it.
+    WritesLogAlone,
     /// The plan that the server kept for it shows the problem that the case describes.
     OwnPlan,
     /// Most of the measured work has its hash. Whether all of it is this one statement isn't known.
@@ -460,6 +465,8 @@ impl DerivedStatementSupport {
             | Self::LastRequestChangesObject
             | Self::WaitedInRing
             | Self::HeldScarceResource
+            | Self::WritesLog
+            | Self::WritesLogAlone
             | Self::OwnPlan
             | Self::MeasuredWork
             | Self::FoundByCheck => {}
@@ -476,6 +483,8 @@ impl DerivedStatementSupport {
             | Self::LastRequestChangesObject
             | Self::WaitedInRing
             | Self::HeldScarceResource
+            | Self::WritesLog
+            | Self::WritesLogAlone
             | Self::OwnPlan
             | Self::MeasuredWork
             | Self::FoundByCheck => true,

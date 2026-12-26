@@ -25,7 +25,7 @@ const COLUMNS: &str = "1 AS session_context_collected,s.database_id AS session_d
  r.transaction_id AS request_transaction_id,r.nest_level AS request_nest_level,\
  CONVERT(varchar(16),r.query_plan_hash,2) AS request_plan_hash,\
  r.granted_query_memory AS request_reserved_pages,\
- tx.is_user_transaction AS transaction_opened_by_user";
+ tx.is_user_transaction AS transaction_opened_by_user,tx.log_bytes AS transaction_log_bytes";
 /// What Query Store calls a running statement. SQL Server 2012 doesn't have these columns.
 const STATEMENT_NAMES: &str = "CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle,\
  r.statement_context_id AS request_statement_context";
@@ -107,7 +107,7 @@ fn request(row: &NativeRow) -> Result<MssqlRequestExecution, RowError> {
     })
 }
 
-fn transaction(row: &NativeRow) -> Result<Option<MssqlSessionTransaction>> {
+fn transaction(row: &NativeRow) -> Result<Option<MssqlSessionTransaction>, RowError> {
     let Some(id) = optional_counter(row, "transaction_id")? else {
         return Ok(None);
     };
@@ -115,6 +115,7 @@ fn transaction(row: &NativeRow) -> Result<Option<MssqlSessionTransaction>> {
         id,
         began_without_offset: optional_text(row, "transaction_start")?.map(|value| native_time(&value)).transpose()?,
         opened_by_user: optional_boolean(row, "transaction_opened_by_user")?,
+        log_bytes: optional_count(row, "transaction_log_bytes")?,
     }))
 }
 

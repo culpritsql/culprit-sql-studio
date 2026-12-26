@@ -2257,6 +2257,14 @@ some in the same poll, the ones with the most first. It needs no question and no
 login may not read the memory grants. It shows who held memory, and neither how much of it they used nor who was to
 blame. A poll of one database doesn't see the requests of another one.
 
+It also records what the open transaction of each session has written to the log so far, without the log of tempdb
+(`sys.dm_tran_database_transactions.database_transaction_log_bytes_used`). If a request waits for the log rate, its
+incident names those who used the rate up: they wait for it too, and their transactions have written at least 1 MB and at
+least a tenth of what the transactions of all running requests have. If the server opened the transaction for one
+statement, all of that log is from it. Otherwise an earlier statement can have written a part. Others with at least 1 MB
+are listed too, the ones with the most first, and nothing is said against them. Sessions that commit after each small
+change have no open transaction that shows what they wrote. Query Store has it for each query and hour.
+
 ## Session and request census
 
 SQL Server Activity retains selected-database user sessions, including idle and dormant rows, together with their

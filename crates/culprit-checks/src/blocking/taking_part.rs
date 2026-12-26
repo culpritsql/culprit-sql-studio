@@ -4,6 +4,7 @@
 use super::earlier_texts;
 use super::last_request::transaction_start;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
+use crate::case::may_be_responsible;
 use culprit_model::{
     ActivityKey, Counter, Result,
     derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
@@ -113,10 +114,10 @@ fn with_text<N, L>(mut row: RequestPoint<N, L>, text: WorkText<'_>) -> RequestPo
 }
 
 /// Everybody whom waits connect with `key`, and everybody who waits for the same as others in this case. If the request
-/// itself waited for the memory of a query, also everybody who had some.
+/// itself waited for the memory of a query or for the log rate, also everybody who had much of it.
 ///
 /// One case has a fixed size. The request itself comes first, then those at the end of a chain, those in the middle, those
-/// with the most memory, and the ones who waited longest. The others are counted.
+/// who used up the log rate, those who had the most, and the ones who waited longest. The others are counted.
 pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
     key: &ActivityKey,
@@ -125,12 +126,12 @@ pub fn taking_part<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
 ) -> Result<DerivedParticipants> {
     let waits = Waits::for_anything(seen.index, seen.sees_every_waiter);
     let (groups, mut candidates) = candidates(seen, &waits, key, contended);
-    let mut holding_memory = holding_memory(seen, key, &candidates);
+    let mut having = having_most(seen, key, &candidates);
     // However many wait, the case has room for those who had what they wait for.
     let first = candidates.partition_point(|one| one.rank(key) < ONLY_WAITS);
-    let largest = holding_memory.drain(..holding_memory.len().min(LARGEST_WITH_MEMORY)).collect::<Vec<_>>();
+    let largest = having.drain(..having.len().min(LARGEST)).collect::<Vec<_>>();
     candidates.splice(first..first, largest);
-    candidates.append(&mut holding_memory);
+    candidates.append(&mut having);
     let case = Case { seen, groups, candidates, start_times_round_to_ms: classifier.start_times_round_to_ms() };
     largest_that_fits(|most| case.listing(most))
 }
@@ -161,9 +162,13 @@ pub fn rest_of_the_chain<N: NativeSessionDetails + Clone, L: ActivityLock + Clon
 }
 
 /// The rank of somebody whom nobody waits for.
-const ONLY_WAITS: u8 = 3;
-/// So many of those who had memory come before the ones who only wait.
-const LARGEST_WITH_MEMORY: usize = 8;
+const ONLY_WAITS: u8 = 4;
+/// So many of those who had what ran short come before the ones who only wait.
+const LARGEST: usize = 8;
+/// Many small changes are normal. A transaction that has written less to the log is never a reason why its rate ran short.
+const MUCH_LOG: u64 = 1024 * 1024;
+/// It is one if it has written at least one part in so many of what all the transactions of running requests have.
+const LOG_PARTS: u64 = 10;
 
 /// The groups of a case, and everybody in it.
 type Concerned<'w, 'a, Row> = (Vec<&'w WaitGroup<'a, Row>>, Vec<Candidate<'a, Row>>);
@@ -186,28 +191,66 @@ fn candidates<'w, 'a, N: NativeSessionDetails, L: ActivityLock>(
     let alone = |row: &&&RequestPoint<N, L>| (row.key == *key || wanted(row)) && !known.contains(&row.key);
     let alone: Vec<_> = seen.index.by_key().values().filter(alone).copied().collect();
     candidates.extend(alone.into_iter().map(Candidate::alone));
+    let writers = log_writers(seen, key);
+    for one in &mut candidates {
+        if one.row.is_some_and(|row| writers.contains(&row.key)) {
+            one.roles.push(Role::Contributor);
+        }
+    }
     candidates.sort_by_key(|one| (one.rank(key), Reverse(one.waiters), Reverse(one.waited()), one.label()));
     (groups, candidates)
 }
 
-/// The others who had memory for their queries while this request waited for some, the most first. That shows who held
-/// memory, and not who used it up.
-fn holding_memory<'a, N: NativeSessionDetails, L: ActivityLock>(
+/// What this request itself waited for.
+fn own_wait<N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, '_, RequestPoint<N, L>>,
+    key: &ActivityKey,
+) -> Option<ActivityWaitClass> {
+    seen.index.by_key().get(key)?.request_wait()?.class
+}
+
+/// The others who had memory for their queries while this request waited for some, or whose open transaction had written
+/// much to the log while it waited for the log rate, the most first. That shows who had much, and not who used it up.
+fn having_most<'a, N: NativeSessionDetails, L: ActivityLock>(
     seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
     key: &ActivityKey,
     known: &[Candidate<'a, RequestPoint<N, L>>],
 ) -> Vec<Candidate<'a, RequestPoint<N, L>>> {
-    let rows = seen.index.by_key();
-    let own = rows.get(key).and_then(|row| row.request_wait()?.class);
-    if own != Some(ActivityWaitClass::ExecutionGrant) {
-        return Vec::new();
-    }
+    let own = own_wait(seen, key);
+    let had = |row: &RequestPoint<N, L>| match own {
+        Some(ActivityWaitClass::ExecutionGrant) => row.session_context.reserved_memory().map_or(0, Counter::get),
+        Some(ActivityWaitClass::LogRateGovernance) => {
+            Some(written(row)).filter(|bytes| *bytes >= MUCH_LOG).unwrap_or(0)
+        }
+        _ => 0,
+    };
     let known: BTreeSet<_> = known.iter().filter_map(|one| Some(&one.row?.key)).collect();
-    let reserved = |row: &RequestPoint<N, L>| row.session_context.reserved_memory().filter(|bytes| bytes.get() > 0);
-    let others = rows.values().filter(|row| !known.contains(&row.key));
-    let mut holding: Vec<_> = others.filter_map(|&row| Some((Reverse(reserved(row)?), row))).collect();
-    holding.sort_by_key(|(bytes, row)| (*bytes, &row.key));
-    holding.into_iter().map(|(_, row)| Candidate { roles: vec![Role::Context], ..Candidate::alone(row) }).collect()
+    let others = seen.index.by_key().values().filter(|row| !known.contains(&row.key));
+    let mut having: Vec<_> = others.map(|&row| (Reverse(had(row)), row)).filter(|(Reverse(had), _)| *had > 0).collect();
+    having.sort_by_key(|(had, row)| (*had, &row.key));
+    having.into_iter().map(|(_, row)| Candidate { roles: vec![Role::Context], ..Candidate::alone(row) }).collect()
+}
+
+/// What its open transaction had written to the log. Zero also if the server doesn't say it.
+fn written<N: NativeSessionDetails, L: ActivityLock>(row: &RequestPoint<N, L>) -> u64 {
+    row.session_context.transaction_log().map_or(0, |log| log.bytes.get())
+}
+
+/// Who used up the log rate for which this request waited: those who wait for it too, so that they are writing, and whose
+/// transactions have written a good part of all. Many writers with a small part each are no reason one by one.
+fn log_writers<'a, N: NativeSessionDetails, L: ActivityLock>(
+    seen: &SeenAt<'_, 'a, RequestPoint<N, L>>,
+    key: &ActivityKey,
+) -> BTreeSet<&'a ActivityKey> {
+    let log_rate = Some(ActivityWaitClass::LogRateGovernance);
+    if own_wait(seen, key) != log_rate {
+        return BTreeSet::new();
+    }
+    let running = || seen.index.by_key().values().copied().filter(|row| !row.idle);
+    let all = running().map(written).fold(0, u64::saturating_add);
+    let writes = |row: &&RequestPoint<N, L>| row.request_wait().is_some_and(|wait| wait.class == log_rate);
+    let much = |row: &&RequestPoint<N, L>| written(row) >= MUCH_LOG.max(all / LOG_PARTS);
+    running().filter(writes).filter(much).map(|row| &row.key).collect()
 }
 
 /// Long texts can use up the space of a case before the number of its participants does.
@@ -354,6 +397,8 @@ impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
             1
         } else if self.waiters > 0 {
             2
+        } else if self.roles.contains(&Role::Contributor) {
+            3
         } else {
             ONLY_WAITS
         }
@@ -412,6 +457,13 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             DerivedParticipant::from_activity(&shown, roles, self.seen.at, one.waits, receipt.clone());
         for (statement, read) in participant.statements.iter_mut().zip(text_from) {
             statement.text_came_from(read);
+        }
+        if one.roles.contains(&Role::Contributor) {
+            let alone = row.session_context.transaction_log().is_some_and(|log| log.of_current_statement);
+            let why = if alone { DerivedStatementSupport::WritesLogAlone } else { DerivedStatementSupport::WritesLog };
+            for known in participant.statements.iter_mut().filter(|known| known.statement().is_known()) {
+                may_be_responsible(known, why.clone(), &DerivedWhen::look(self.seen.at));
+            }
         }
         for transaction in participant.sightings.iter_mut().filter_map(|sighting| sighting.transaction.as_mut()) {
             transaction.id = row.open_transaction().map(str::to_owned);

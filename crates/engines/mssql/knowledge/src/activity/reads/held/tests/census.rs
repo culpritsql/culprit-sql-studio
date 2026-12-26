@@ -9,7 +9,9 @@ use crate::row::{NativeRow, Val};
 use crate::sql_parameter::SqlParameter;
 use crate::test_support::{activity::ActivitySource, request_memory::context};
 use culprit_model::{Counter, MeasurementScope};
-use culprit_protocol::activity::{ActivityIndex as NativeActivityIndex, ActivitySession as _, CountedSessions};
+use culprit_protocol::activity::{
+    ActivityIndex as NativeActivityIndex, ActivitySession as _, CountedSessions, NativeSessionDetails as _,
+};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
 
@@ -61,6 +63,7 @@ fn a_running_request_keeps_its_transaction_and_what_names_its_statement() {
             ("transaction_id", Val::Int(9_007_199_254_740_993)),
             ("transaction_start", Val::Text("2020-01-01T07:58:30.1233333".into())),
             ("transaction_opened_by_user", Val::Bool(false)),
+            ("transaction_log_bytes", Val::Int(3_145_728)),
             ("request_nest_level", Val::Int(2)),
             ("request_statement_handle", Val::Text("0900AB".into())),
             ("request_statement_context", Val::Int(7)),
@@ -86,8 +89,31 @@ fn a_running_request_keeps_its_transaction_and_what_names_its_statement() {
             id: "9007199254740993".into(),
             began_without_offset: Some("2020-01-01T07:58:30.1233333".into()),
             opened_by_user: Some(false),
+            log_bytes: Some(Counter::new(3_145_728)),
         })
     );
+}
+
+/// The server opens a transaction for a statement that runs outside of any other. What it wrote is then all of that one.
+#[test]
+fn the_log_of_a_transaction_belongs_to_the_statement_only_if_it_has_no_other() {
+    let log = |own: bool, current: i64, bytes: Val| {
+        let row = replace(
+            &census_row(42, Some(0), "Running"),
+            &[
+                ("request_transaction_id", Val::Int(current)),
+                ("transaction_id", Val::Int(77)),
+                ("transaction_opened_by_user", Val::Bool(!own)),
+                ("transaction_log_bytes", bytes),
+            ],
+        );
+        native(&row).transaction_log().map(|log| (log.bytes.get(), log.of_current_statement))
+    };
+    assert_eq!(log(true, 77, Val::Int(5)), Some((5, true)));
+    assert_eq!(log(false, 77, Val::Int(5)), Some((5, false)), "an earlier statement of it can have written that");
+    assert_eq!(log(true, 78, Val::Int(5)), Some((5, false)), "the statement runs in another one");
+    assert_eq!(log(true, 77, Val::Int(0)), Some((0, true)));
+    assert_eq!(log(true, 77, Val::Null), None);
 }
 
 #[test]
@@ -143,6 +169,7 @@ async fn an_old_server_is_never_asked_for_columns_that_it_lacks() {
     assert!(query.contains("CAST(NULL AS varchar(128)) AS request_statement_handle"));
     assert!(query.contains("r.transaction_id AS request_transaction_id"));
     assert!(query.contains("r.granted_query_memory AS request_reserved_pages"));
+    assert!(query.contains("tx.log_bytes AS transaction_log_bytes"));
     for major in [12, 16] {
         let (query, sampled) = poll_of(major).await;
         assert!(sampled);

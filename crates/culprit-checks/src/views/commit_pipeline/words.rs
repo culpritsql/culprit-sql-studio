@@ -58,6 +58,9 @@ pub fn render<Fact>(
         ReportText::from(message!("view.commit_pipeline.limit.absence")),
         ReportText::from(message!("view.commit_pipeline.limit.maintenance")),
     ];
+    if matches!(report.stage, Some(CommitPipelineStage::RateGovernance { .. })) {
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.small_writers")));
+    }
     if report.inputs.iter().any(|input| {
         matches!(input.binding, CommitPipelineContextBinding::Unqualified | CommitPipelineContextBinding::Foreign)
     }) {

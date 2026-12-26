@@ -3,7 +3,9 @@ use culprit_model::{
     ActivityKey, Counter,
     identity::{SessionLifecycle, valid_activity_label as identifier},
 };
-use culprit_protocol::activity::{ActivitySessionContext, NativeSessionDetails, RunKey, RunningRequest};
+use culprit_protocol::activity::{
+    ActivitySessionContext, NativeSessionDetails, RunKey, RunningRequest, TransactionLog,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -97,6 +99,8 @@ pub struct MssqlSessionTransaction {
     /// outermost statement and ends with it. The statement that a poll sees can be another one that this one runs, in a
     /// trigger, a function or INSERT … EXEC.
     pub opened_by_user: Option<bool>,
+    /// What it has written to the log of its databases, without that of tempdb.
+    pub log_bytes: Option<Counter>,
 }
 impl MssqlSessionContext {
     /// SQL Server gives a statement without a plan, such as WAITFOR, a hash of zeros.
@@ -223,6 +227,13 @@ impl NativeSessionDetails for MssqlSessionContext {
 
     fn reserved_memory(&self) -> Option<Counter> {
         self.request.as_ref()?.reserved_memory_bytes
+    }
+
+    fn transaction_log(&self) -> Option<TransactionLog> {
+        let open = self.transaction.as_ref()?;
+        let current = self.request.as_ref().and_then(|request| request.transaction_id.as_ref());
+        let of_current_statement = open.opened_by_user == Some(false) && current == Some(&open.id);
+        Some(TransactionLog { bytes: open.log_bytes?, of_current_statement })
     }
 
     fn key_has_established_generation(key: &ActivityKey) -> bool {

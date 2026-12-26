@@ -78,7 +78,12 @@ impl DerivedStatementProof {
 impl DerivedStatementSupport {
     pub fn shown_for(&self) -> ShownFor {
         match self {
-            Self::WaitedInRing | Self::OwnPlan | Self::MeasuredWork | Self::FoundByCheck => ShownFor::ThatTime,
+            Self::WaitedInRing
+            | Self::WritesLog
+            | Self::WritesLogAlone
+            | Self::OwnPlan
+            | Self::MeasuredWork
+            | Self::FoundByCheck => ShownFor::ThatTime,
             Self::HeldScarceResource => ShownFor::TheRequest,
             Self::WritesBlockedObject
             | Self::OwnTransaction

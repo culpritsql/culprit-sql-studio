@@ -18,13 +18,19 @@ pub(super) fn judge(read: &mut DerivedParticipants) {
         .collect();
     for (entry, rings) in read.entries.iter_mut().zip(rings) {
         for known in &mut entry.statements {
-            let (Statement::Suffered { statement } | Statement::Current { statement }) = known else { continue };
+            let (Statement::Suffered { statement } | Statement::Current { statement }) = &*known else { continue };
             let waited = |when: &&DerivedWhen| statement.observed_at.as_deref().is_some_and(|at| when.is_look_at(at));
             let Some(when) = rings.iter().find(waited) else { continue };
-            let why = DerivedStatementSupport::WaitedInRing;
-            let support = vec![DerivedReason { why, relations: vec![DerivedRelation::at(when.clone())] }];
-            *known = Statement::Supported { statement: statement.clone(), support };
+            may_be_responsible(known, DerivedStatementSupport::WaitedInRing, when);
         }
+    }
+}
+
+/// What waited, or only ran, at that moment becomes a candidate for it. That it waited too stays in what the session did.
+pub(crate) fn may_be_responsible(known: &mut Statement, why: DerivedStatementSupport, when: &DerivedWhen) {
+    if let Statement::Suffered { statement } | Statement::Current { statement } = known {
+        let support = vec![DerivedReason { why, relations: vec![DerivedRelation::at(when.clone())] }];
+        *known = Statement::Supported { statement: statement.clone(), support };
     }
 }
 
