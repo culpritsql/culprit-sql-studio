@@ -48,7 +48,7 @@ fn open_profile(
 ) -> Result<Box<TelemetrySource>> {
     match route {
         Route::Activity => activity::profile_source(driver, request, profile),
-        Route::Snapshot(recipe @ (Recipe::Settings | Recipe::Statements)) => {
+        Route::Snapshot(recipe) => {
             request.subject.require_database()?;
             if route.bounded(&request.budget) != request.budget {
                 return Err(invalid());
@@ -135,7 +135,7 @@ pub(crate) fn profile_source(
     request.validate()?;
     let registration = REGISTRATIONS
         .iter()
-        .find(|registration| registration.purpose == RecipePurpose::Baseline && accepts(registration, request))
+        .find(|registration| guarded_baseline(registration) && accepts(registration, request))
         .ok_or_else(unsupported)?;
     open_profile(registration.route, driver, request, profile)
 }
