@@ -5,6 +5,7 @@ use culprit_mssql::activity::locks::{
     MssqlObjectLockBlocker, MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource,
     MssqlObjectLockWaitEdge,
 };
+use culprit_mssql::request_work::mssql_request_statement_identity;
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
@@ -294,7 +295,7 @@ fn actor(id: u32, sql: &str) -> ActivityObservation {
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T11:59:00.0030000".into() }),
         transaction: None,
     };
-    actor.statement_identity.as_mut().unwrap().id = format!("{id:02X}").repeat(64);
+    actor.statement_identity = mssql_request_statement_identity(&format!("{id:02X}").repeat(64), 0, -1, 7);
     actor.waiting_on_lock = Some(true);
     actor.blocking_status = ActivityBlockingStatus::Known;
     actor.client = Some(ActivityClient {
