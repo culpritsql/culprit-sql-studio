@@ -394,6 +394,7 @@ fn stale_stats_words() {
 const INFOS: &[(&str, &str)] = &[(
     "infos",
     r#"clickhouse-health: ClickHouse operational failures: Initial query exceptions, failed mutations, replica faults and rejected asynchronous inserts recorded by the observed node.
+disk-space: Free disk space: Reports local disks that are at least 80% full, and earlier ones that the last days show filling up. From 95% on somebody has to act.
 stale-stats: Stale statistics: Tables whose optimizer statistics are far behind their data, which leads to bad row estimates and plans.
 heap-table: Large tables without a clustered index: Heaps grow forwarded records and can't be read in key order; most OLTP tables should be clustered.
 dead-rows: Dead rows and lagging autovacuum: Tables carrying many dead tuples, which bloat storage and slow scans.

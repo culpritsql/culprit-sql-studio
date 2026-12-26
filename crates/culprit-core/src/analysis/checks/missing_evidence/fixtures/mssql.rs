@@ -7,13 +7,19 @@ use culprit_model::{
 };
 use culprit_mssql::{
     plan_cache::PlanCacheUse,
+    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     snapshot_facts::MssqlSnapshotFacts,
+    suspect_pages::{PageDamage, SuspectPage},
     workload_advice::{TuningAdvice, TuningRecommendation, tuning},
 };
 use serde_json::json;
 
 use super::{draft, fixture, sequence};
-use crate::{SnapshotDraft, source_id};
+use crate::{
+    SnapshotDraft,
+    analysis::views::mssql::{completed_spills, suspect_pages},
+    source_id,
+};
 
 fn space(kind: FileKind, name: &str, used_bytes: f64, reuse_wait: Option<&str>) -> SpaceUsage {
     SpaceUsage {
@@ -37,6 +43,7 @@ pub(super) fn unattended() -> SnapshotDraft {
         source_id::FILE_CAPACITY,
         source_id::LOG_CAPACITY,
         source_id::TEMP_CAPACITY,
+        culprit_mssql::suspect_pages::SOURCE,
         sources::SEQUENCE_CAPACITY,
     ];
     let mut scan = draft(fixture(&culprit_mssql_portable::PROFILE), &read);
@@ -52,6 +59,14 @@ pub(super) fn unattended() -> SnapshotDraft {
         space(FileKind::Log, "Transaction log", 900_000_000.0, Some("ACTIVE_TRANSACTION")),
     ]);
     scan.set_sequences(vec![sequence("invoice_number", i32::MAX as u32 - 50)]);
+    let mut damaged = suspect_pages::tests::read_of(scan.database_identity(), "1", "1");
+    damaged.rows[0].row.pages.push(SuspectPage {
+        file_id: 1,
+        page_id: 4_711,
+        damage: PageDamage::BadChecksum,
+        last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+    });
+    scan.native = Some(MssqlSnapshotFacts { suspect_pages: Some(damaged), ..Default::default() }.into());
     scan
 }
 
@@ -85,7 +100,10 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
                 query_ids: vec!["51".into(), "52".into()],
             });
         });
-    let mut scan = draft(fixture, &[tuning::SOURCE, culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id]);
+    let mut scan = draft(
+        fixture,
+        &[tuning::SOURCE, culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id, CACHED_RUNTIME_READ_SOURCE],
+    );
     let advice = TuningRecommendation {
         name: "PR_9".into(),
         kind: "FORCE_LAST_GOOD_PLAN".into(),
@@ -107,5 +125,9 @@ pub(super) fn recorded_statements() -> SnapshotDraft {
         Some(MssqlSnapshotFacts { tuning: Some(tuning), plan_cache: Some(plan_cache), ..Default::default() }.into());
     crate::analysis::checks::mssql::compilation_policy::tests::install(&mut scan);
     crate::analysis::statement_grant_fixture::install(&mut scan);
+    // 64 MB in each of the 17 runs.
+    let mut spills = completed_spills::tests::fixture::Evidence::runtime(Some(17 * 8_192)).runtime_read();
+    spills.description.target = scan.database_identity().into();
+    crate::facts::mssql::set_cached_runtime(&mut scan, Some(Box::new(spills))).unwrap();
     scan
 }

@@ -74,6 +74,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "tables" => &[".tables"],
         "query_families" => &[".query_families"],
         "tuning" => &[".native.facts.tuning.recommendations"],
+        "suspect_pages" => &[".native.facts.suspect_pages"],
         "plan cache use" => &[".native.facts.plan_cache"],
         "memory grants per query" => &[".pressure.grants"],
         "table storage" | "partitions" => &[".tables[].storage"],
@@ -105,6 +106,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         | "query compilation"
         | "sequence_capacity"
         | "standby_conflicts"
+        | "statement-runtime-cache"
         | "subscription_errors"
         | "cleanup prepared"
         | "cleanup slots"
@@ -598,6 +600,8 @@ fn every_check_reports_in_some_scan() {
     let mut silent: BTreeSet<String> = super::builtins()
         .map(|check| check.declaration())
         .filter(|declaration| !is_blanked(declaration.requires))
+        // These judge the hours that the collector keeps. A scan has none, and the check's own tests hand them in.
+        .filter(|declaration| declaration.needs_hours.is_none())
         .map(|declaration| declaration.id.to_string())
         .collect();
     for demo in Demo::all() {

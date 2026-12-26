@@ -7,6 +7,7 @@ use culprit_model::{Environment, Profile, SourceState, coverage::SourceOutcome, 
 
 use crate::{Snapshot, SnapshotDraft, SnapshotNative};
 
+mod clickhouse;
 mod mssql;
 mod mysql;
 mod postgres;
@@ -24,6 +25,7 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
         ("mariadb-flow-control", mysql::galera_node(true, 0.5)),
         ("yugabyte-retries", yugabyte::retrying()),
         ("sqlite-full-disk", sqlite::on_a_full_disk()),
+        ("clickhouse-full-disk", clickhouse::on_a_full_disk()),
     ]
 }
 

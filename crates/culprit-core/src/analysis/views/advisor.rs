@@ -426,7 +426,17 @@ mod tests {
         table.rows = Some(100_000.0);
         table.seq_scans = Some(100.0);
         table.seq_rows_read = Some(8_000_000.0);
-        for (hours, scans, writes) in [(1.0, None, None), (19.0, None, None), (20.0, Some(96.0), Some(144.0))] {
+        let server_started = r.snapshot.server.started_at.clone();
+        let digests_started = r.snapshot.workload.as_ref().unwrap().window_start.clone();
+        assert_ne!(digests_started, server_started);
+        for (hours, counted_since, scans, writes) in [
+            (1.0, &server_started, None, None),
+            (19.0, &server_started, None, None),
+            (20.0, &server_started, Some(96.0), Some(144.0)),
+            // The digests started over after the server did, and the counters of the tables may have done so too.
+            (20.0, &digests_started, None, None),
+        ] {
+            r.snapshot.workload.as_mut().unwrap().window_start = counted_since.clone();
             r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(hours);
             let advice = advice_for(&r);
             let row = advice.tables.iter().find(|row| row.kind == TableAdviceKind::ScanHeavy).unwrap();

@@ -1,19 +1,19 @@
 use crate::{SnapshotDraft as Snapshot, analysis::labelled::explain_scan};
 use culprit_model::time::SourceContinuity;
-use culprit_model::{Counter, UtcInstant};
+use culprit_model::{Counter, DatabaseIdentity, UtcInstant};
 use culprit_model::{GenericSection, Result, t};
 use culprit_mssql::suspect_pages::{self, READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope, sample};
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
 fn read(active: &str, total: &str) -> SuspectPagesRead {
-    let identity = culprit_model::identity::DatabaseIdentity::server(
-        culprit_portable_roster::engine_ids::MSSQL,
-        "sample",
-        "fixture.invalid",
-        1433,
-        None,
-    );
+    let identity =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None);
+    read_of(identity, active, total)
+}
+
+/// What a scan of this database reads.
+pub(crate) fn read_of(identity: DatabaseIdentity, active: &str, total: &str) -> SuspectPagesRead {
     let point = sample(
         SuspectPageRow {
             database: identity.database.clone(),
