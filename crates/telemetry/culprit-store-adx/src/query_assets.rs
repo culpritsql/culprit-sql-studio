@@ -55,19 +55,14 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         Ok(command.trim_end().into())
     };
     let arriving = "(window_from:datetime,window_until:datetime,asof:datetime)";
-    let arrived_reads = eligibility::published_where(
-        &catalog,
-        &format!(
-            "{n}ArrivedReads{arriving} {{\nlet Arrived=materialize({n}NewPublications(window_from,window_until,asof) | project RangeId);"
-        ),
-        "RangeId in (Arrived)",
-        &history,
-    );
+    let arrived = format!("RangeId in ({n}NewPublications(window_from,window_until,asof) | project RangeId)");
+    let arrived_reads =
+        eligibility::published_where(&catalog, &format!("{n}ArrivedReads{arriving} {{"), &arrived, &history);
     let arrived_deadlocks = eligibility::eligible_among(
         deadlocks,
         &format!("{n}ArrivedDeadlocks{arriving}"),
         &format!("{n}ArrivedReads(window_from,window_until,asof)"),
-        &stored,
+        &format!("{stored} and {arrived}"),
     );
     let newest = format!(
         "SourceName !in ({local}) and RangeId in ({n}Reads(asof) | join kind=leftsemi ({n}Sources(asof) | project ResourceId,LogicalSourceId,IsRegular,ReadAt=LastReadAt) on ResourceId,LogicalSourceId,IsRegular,ReadAt | project RangeId)"

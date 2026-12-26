@@ -22,7 +22,7 @@ pub(super) fn commands(catalog: &SchemaCatalog, binding: &QueryHelperBinding) ->
             catalog.get(stream)?,
             &format!("{n}{function}(Chosen:(RangeId:string),{PARAMETERS})"),
             &format!("{n}AnswerReads({ARGS}) | where RangeId in (Chosen)"),
-            &format!("ContractId == {contract} and CollectedUntil <= asof"),
+            &format!("ContractId == {contract} and CollectedUntil <= asof and RangeId in (Chosen)"),
         );
         Ok(command.trim_end().into())
     };

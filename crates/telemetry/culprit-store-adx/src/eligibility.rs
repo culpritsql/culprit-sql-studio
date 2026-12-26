@@ -75,11 +75,11 @@ pub(crate) fn eligible(schema: &Schema, selection: EligibilityScope) -> String {
         "ContractId == contract and $RESOURCE_FILTER\n    | where CollectedUntil >= captured_from and CollectedUntil <= asof",
     )
 }
-/// The rows of only the published ranges that a query names. `function` is the name with its arguments.
+/// The rows of only the published ranges that a query names. `function` is the name with its arguments, and `rows` says
+/// where to look for them: a row whose range isn't among `published` never counts. This keeps nothing for a second use,
+/// because Kusto works it out again for each of them when the caller keeps the rows.
 pub(crate) fn eligible_among(schema: &Schema, function: &str, published: &str, rows: &str) -> String {
-    let opening = format!("{function} {{\nlet Reads=materialize({published});");
-    let rows = format!("{rows} and RangeId in (Reads | project RangeId)");
-    membership(schema, EligibilityScope::Namespace, &opening, "Reads", &rows)
+    membership(schema, EligibilityScope::Namespace, &format!("{function} {{"), published, rows)
 }
 fn membership(schema: &Schema, selection: EligibilityScope, opening: &str, published: &str, rows: &str) -> String {
     let template = include_str!("kql/eligible.kql")
