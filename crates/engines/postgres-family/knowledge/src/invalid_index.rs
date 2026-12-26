@@ -98,7 +98,7 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                 };
                 let kind = table.and_then(|table| table.kind.as_deref());
                 let way = match i.state {
-                    Some(IndexState::Incomplete) if i.missing_parts.is_some() => Way::Finish(scan.bring_back(i)),
+                    Some(IndexState::Incomplete) if i.missing_parts.is_some() => Way::Finish,
                     _ if i.is_unfinished() => Way::Look,
                     _ => Way::Drop(profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name)),
                 };
@@ -121,8 +121,8 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
         case.verdict
     }
 
-    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        case.words(word_invalid)
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        case.words(|value| word_invalid(value, wording))
     }
 }
 
@@ -144,7 +144,7 @@ enum Way {
     /// Its build may still run where nobody could see it.
     Look,
     /// Partitions of its table have no part of it yet.
-    Finish(Option<Fix>),
+    Finish,
 }
 
 /// An index that the server calls invalid, and that nothing else accounts for.
@@ -184,7 +184,7 @@ fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     decision
 }
 
-fn word_invalid(v: &InvalidIndex<'_>) -> Words {
+fn word_invalid(v: &InvalidIndex<'_>, wording: &Wording<'_>) -> Words {
     let i = v.index;
     let (index, table) = (&i.name, &i.table);
     let table_name = format!("{}.{}", i.schema, i.table);
@@ -216,7 +216,7 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
             fix: Some(Fix { summary: t!("check.invalid_index.unseen.fix", index = index), sql: None, cost: None }),
             ..Words::default()
         },
-        Way::Finish(fix) => {
+        Way::Finish => {
             let missing = i.missing_parts.as_ref().filter(|missing| missing.count > 0);
             let (title, summary) = match missing {
                 Some(missing) => (
@@ -235,7 +235,7 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
                     t!("check.invalid_index.unnoticed.summary", index = index, table = &table_name),
                 ),
             };
-            Words { title, summary, fix: fix.clone(), ..Words::default() }
+            Words { title, summary, fix: wording.bring_back(i), ..Words::default() }
         }
     };
     let impact = if sized {
@@ -245,7 +245,7 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
     };
     set_label(&mut words, impact);
     words.verify = vec![t!("check.unused_index.verify.invalid", index = index, table = &table_name)];
-    let goes = !matches!(v.way, Way::Finish(_));
+    let goes = !matches!(v.way, Way::Finish);
     if let Some(defs) = i.definition.as_deref().filter(|_| goes).map(|definition| format!("{definition};")) {
         words.caveats.push(t!("check.unused_index.caveat.definition", definition = defs));
     }

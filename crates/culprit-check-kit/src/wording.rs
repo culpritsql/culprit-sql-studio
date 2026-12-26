@@ -1,6 +1,13 @@
-use culprit_model::{Engine, Environment, ServerInfo, SettingChange, UtcInstant};
+use culprit_model::{
+    Engine, Environment, Fix, ResolvedServer, ServerInfo, SettingChange, UtcInstant, catalog::IndexStat,
+};
 
-use crate::{Scan, Tense, evidence::RateBasis};
+use crate::{
+    Scan, Tense,
+    engine_policy::{EngineAnalysisPolicy, PlanAnalysisPolicy},
+    evidence::RateBasis,
+    index_remedy::{ExistingIndexAdvice, ExistingIndexChange},
+};
 
 /// Explicit inputs for wording a decision. Findings, scores, and the snapshot remain with analysis.
 ///
@@ -25,7 +32,8 @@ pub struct Wording<'s> {
     environment: Environment,
     taken_at: &'s UtcInstant,
     engine: Engine,
-    plan_rules: &'static crate::engine_policy::PlanAnalysisPolicy,
+    plan_rules: &'static PlanAnalysisPolicy,
+    policy: Option<&'static EngineAnalysisPolicy>,
     rate_basis: RateBasis,
     tense: Tense,
 }
@@ -44,6 +52,7 @@ impl<'s> Wording<'s> {
             taken_at: scan.taken_at(),
             engine: scan.engine(),
             plan_rules: scan.plan_rules(),
+            policy: scan.policy(),
             rate_basis,
             tense,
         }
@@ -92,7 +101,16 @@ impl<'s> Wording<'s> {
         include: &[String],
         filter: Option<&str>,
     ) -> Option<culprit_model::AdviceSql> {
-        target.create(culprit_model::ResolvedServer::open(self.server, self.engine).ok()?, keys, include, filter)
+        target.create(ResolvedServer::open(self.server, self.engine).ok()?, keys, include, filter)
+    }
+
+    /// How the engine makes an index usable again that no query can use as it is.
+    pub fn bring_back(&self, index: &IndexStat) -> Option<Fix> {
+        let server = ResolvedServer::open(self.server, self.engine).ok()?;
+        match (self.policy?.modify_existing_index)(&ExistingIndexChange::new(server, index, &[])) {
+            ExistingIndexAdvice::Applicable(fix) => Some(fix),
+            ExistingIndexAdvice::Refused(_) => None,
+        }
     }
 
     pub fn setting_change(&self, name: &str, value: &culprit_model::SettingValue<'_>) -> SettingChange {
