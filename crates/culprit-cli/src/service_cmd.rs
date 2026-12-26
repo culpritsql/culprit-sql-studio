@@ -6,6 +6,7 @@ use clap::Subcommand;
 use culprit_evidence::delivery::sign_in::SignIn;
 use culprit_model::error::{Error, ErrorDetail, Result};
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_native_collector::collector::outbox::is_only_copy;
 use culprit_native_collector::collector::service::{
     ArchiveOutage, DatabaseChange, DeliveryJournalRole, FailedWork, GroupWait, ServiceReporter, SourceNotice,
     UnreadableRecord, UnusableEvidence, WaitReason, name_text,
@@ -566,7 +567,7 @@ impl ServiceReporter for Reporter<'_> {
                 "kind":"capture-quarantined","observation_id":observation,"rule":rule
             }));
         }
-        self.out.warning(&culprit_model::t!("outbox.only_copy", observation = observation, rule = rule_text(rule)));
+        self.out.warning(&quarantined_text(observation, rule));
         Ok(())
     }
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
@@ -749,6 +750,14 @@ fn archive_outage(outage: &ArchiveOutage) -> String {
     outage.sentence()
 }
 
+/// Of a capture that is damaged here, the archive may have a complete copy.
+fn quarantined_text(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
+    if is_only_copy(rule) {
+        culprit_model::t!("outbox.only_copy", observation = observation, rule = rule_text(rule))
+    } else {
+        capture_quarantine_line(observation, rule)
+    }
+}
 fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
     let mut fields =
         serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail});
@@ -1126,6 +1135,11 @@ mod tests {
             "kind":"capture-quarantined","observation_id":"sample","rule":"delivery.archive.only_copy"
         });
         assert_eq!(read_events(output), [expected]);
+        assert!(quarantined_text("sample", rule.as_ref()).contains("no usable copy"));
+        let damaged = culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "outbox.fixture.file_matches");
+        let damaged = damaged.diagnostic().and_then(culprit_model::error::ErrorDiagnostic::code_rule);
+        let text = quarantined_text("sample", damaged.as_ref());
+        assert!(text.contains("outbox.fixture.file_matches") && !text.contains("no usable copy"), "{text}");
 
         let mut discarded = DiscardedQuarantine {
             observation_id: "sample".into(),
