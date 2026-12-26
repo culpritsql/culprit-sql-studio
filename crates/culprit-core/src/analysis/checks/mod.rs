@@ -6,7 +6,7 @@
 //! | `queries/` | statements: their time, round trips, plan warnings, plan insights, regressions, parameter sensitivity, spread, spills |
 //! | `indexes/`, `index_health/` | indexes to add, unused, duplicate or overlapping ones, foreign keys, scans |
 //! | `signals/` | beyond time: failures, storage, connections, locks, replication, table shape |
-//! | `pressure/` | the server: memory, compiles, workers, cleanup, checkpoints |
+//! | `pressure/` | the server: workers, connections, cleanup, network and lock waits |
 //! | `maintenance/` | statistics |
 //! | `tuning/` | what the engine already recommends, and statements sent with literals |
 //! | `config/` | settings, per engine |
@@ -49,7 +49,6 @@ mod missing_evidence;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 pub(crate) mod own;
-pub(crate) mod postgres;
 pub(crate) mod posture;
 pub(crate) mod pressure;
 pub(crate) mod queries;
@@ -60,7 +59,6 @@ mod unknown_values_tests;
 
 use culprit_check_kit::{SharedCheck as Shared, evidence::requirements::Beside};
 use culprit_mysql_knowledge::MysqlCheck as Mysql;
-use culprit_postgres_knowledge::PostgresCheck as Postgres;
 
 pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
@@ -147,21 +145,11 @@ macro_rules! check_table {
             enum Listed {
                 Shared(Shared),
                 Mysql(Mysql),
-                Postgres(Postgres),
             }
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
                 // The engine's own list has them. The last step of the move takes this whole match with it.
                 Listed::Mysql(Mysql::ClusterHealth | Mysql::MissingHistogram) => {}
-                Listed::Postgres(
-                    Postgres::DeadRows
-                    | Postgres::HotUpdates
-                    | Postgres::JitOverhead
-                    | Postgres::MultixactAge
-                    | Postgres::ParallelWorkerShortfall
-                    | Postgres::TableBloat
-                    | Postgres::XidAge,
-                ) => {}
             };
         };
     };
@@ -214,7 +202,6 @@ check_table! {
         Shared::WorkerPressure => pressure::WorkerPressureCheck,
         Shared::HeldCleanup => pressure::HeldCleanupCheck,
         Shared::NetworkWait => pressure::NetworkWaitCheck,
-        Postgres::CheckpointPressure => pressure::CheckpointPressureCheck,
         Mysql::RowLockWaits => mysql::row_lock_waits::RowLockWaitsCheck,
         Mysql::MetadataLockWaits => mysql::row_lock_waits::MetadataLockWaitsCheck,
     }

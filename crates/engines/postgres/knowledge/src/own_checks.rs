@@ -1,6 +1,7 @@
 //! The checks that only PostgreSQL has, and what each reads. Their host goes through this list and names none of them.
 
 use crate::{
+    checkpoint_pressure::{self, CheckpointPressureDiagnosis},
     checks::config::PostgresConfigDiagnosis,
     dead_rows::{self, DeadRowsDiagnosis},
     facts::PostgresFact,
@@ -74,6 +75,12 @@ where
                 let ages = freeze_ages(&evidence.facts()).map(AgeReading::from).collect();
                 Ok(Box::new(MultixactAgeDiagnosis::bind(Contributed::new(evidence.origin(), ages))))
             },
+        },
+        OwnCheck {
+            declaration: &checkpoint_pressure::DECLARATION,
+            place: CheckPlace::After(SharedCheck::NetworkWait),
+            observed: None,
+            bind: |_| Ok(Box::new(CheckpointPressureDiagnosis)),
         },
         OwnCheck {
             declaration: &jit_overhead::DECLARATION,

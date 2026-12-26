@@ -1,5 +1,5 @@
 //! Pressure checks: worker and connection limits, open transactions that hold cleanup back, results the application
-//! reads slowly, forced checkpoints and row-lock waits. Pure functions of the snapshot's waits, pressure signals and
+//! reads slowly and row-lock waits. Pure functions of the snapshot's waits, pressure signals and
 //! resource samples.
 
 pub(crate) use crate::Finding;
@@ -30,9 +30,6 @@ pub(crate) mod worker_pressure;
 
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mysql::row_lock_waits::row_lock_waits;
-pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::CheckpointPressureCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::checkpoint_pressure;
 pub(crate) use held_cleanup::HeldCleanupCheck;
 #[cfg(test)]
 pub(crate) use held_cleanup::held_cleanup;
@@ -42,6 +39,11 @@ pub(crate) use network_wait::network_wait;
 pub(crate) use worker_pressure::WorkerPressureCheck;
 #[cfg(test)]
 pub(crate) use worker_pressure::worker_pressure;
+
+#[cfg(test)]
+pub(crate) fn checkpoint_pressure(snapshot: &Snapshot) -> Vec<Finding> {
+    super::test_own_run(&culprit_postgres_knowledge::checkpoint_pressure::DECLARATION, snapshot)
+}
 
 #[cfg(test)]
 pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
