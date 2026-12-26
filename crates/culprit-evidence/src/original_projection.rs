@@ -266,6 +266,15 @@ pub fn remap_integrity(
     if cause.diagnostic().is_some() { error.with_diagnostic_from(cause) } else { locate(error) }
 }
 
+/// What was read for one answer, or why that can't be used. An error of the store or a stopped step says nothing about what
+/// was read, so it stays an error and ends the work.
+pub fn usable<T>(read: Result<T>) -> Result<std::result::Result<T, culprit_model::Error>> {
+    match read {
+        Err(reason) if !reason.ends_the_work() => Ok(Err(reason)),
+        read => read.map(Ok),
+    }
+}
+
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

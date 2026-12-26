@@ -41,6 +41,7 @@ impl OwnQuestions for SecondaryRecovery {
                 needs_live_episode: true,
                 prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
                 missing_right: None,
+                without_answer: |why| culprit_model::message!("view.secondary_recovery.without_answer", why = why),
             },
             dataset: crate::DatasetFields::ReadableSecondaryRecovery,
             rows: SnapshotRows::Restricted,

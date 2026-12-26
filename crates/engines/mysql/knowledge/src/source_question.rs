@@ -4,7 +4,7 @@ use crate::{
     facts::MysqlFact,
     metadata_locks::queue::{MetadataQueueCandidate, valid_projection},
 };
-use culprit_model::{ActivityKey, NativeIdentity, SourceState, i18n::Message};
+use culprit_model::{ActivityKey, NativeIdentity, SourceState, i18n::Message, message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
 use culprit_protocol::own_datasets::OwnQuestions;
@@ -42,6 +42,7 @@ impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
                 needs_live_episode: true,
                 prompt: None,
                 missing_right: None,
+                without_answer: |why| message!("view.metadata_lock.without_answer", why = why),
             }),
         }
     }

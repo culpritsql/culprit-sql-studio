@@ -41,6 +41,8 @@ pub struct ReadPolicy {
     /// What stays unknown when the login lacks the right that the read declares, and what is known all the same. For a
     /// source that needs more than the other reads of the database.
     pub missing_right: Option<fn() -> Message>,
+    /// What nobody knows because its answer can't be used. The argument is a sentence that says why.
+    pub without_answer: fn(Message) -> Message,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

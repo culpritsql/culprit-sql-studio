@@ -358,6 +358,32 @@ async fn counters_of_a_database_that_do_not_hold_up_give_no_answer_about_the_log
     }
 }
 
+/// One of the reads about the log is broken. The others say what they would say without it.
+#[tokio::test]
+async fn a_broken_read_of_the_log_costs_the_incident_only_what_that_one_knew() {
+    let captures = captures(Case::Exact, 1_184_700).await;
+    let originals: Vec<_> = captures.iter().map(|capture| capture.verified_original().unwrap()).collect();
+    let episode = log_episode(&observe(&captures[0], None));
+    let said = |originals: &[NativeProjection<'_>]| {
+        let borrowed: Vec<_> = originals.iter().collect();
+        let explanations = IncidentExplanations::new(&borrowed);
+        explanations.from_what_is_usable(&episode, crate::fixture_admission::fixture_roster()).unwrap()
+    };
+    assert!(said(&originals).1.is_empty());
+    for index in 1..originals.len() {
+        let mut broken = originals.clone();
+        let [(_, count)] = broken[index].streams.as_mut_slice() else { panic!("one stream") };
+        *count += 1;
+        let (mut answer, refused) = said(&broken);
+        let [reason] = refused.as_slice() else { panic!("{index}: {refused:?}") };
+        let named = CasePart::Log.missing(reason);
+        assert!(answer.explanation.limitations.contains(&named), "{index}: {:?}", answer.explanation.limitations);
+        answer.explanation.limitations.retain(|limit| *limit != named);
+        broken.remove(index);
+        assert_eq!(answer, said(&broken).0, "{index}");
+    }
+}
+
 fn read_gap(original: &NativeProjection<'_>) -> [culprit_protocol::EvidenceGap; 1] {
     [culprit_protocol::EvidenceGap {
         stream: original.selected_streams().next(),

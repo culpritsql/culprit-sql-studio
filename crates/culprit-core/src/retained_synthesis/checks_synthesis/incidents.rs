@@ -1,32 +1,28 @@
 use super::{
     CollectionDescription, DerivedIncident, DiagnosticEpisode, DiagnosticSignal, EarlierAnalyses, ExportedRecord,
-    IncidentReferences, NativeReplay, Result, explanations, invalid,
+    IncidentReferences, NativeReplay, Result,
+    explanations::{self, Answered, or_nothing},
+    invalid,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::{DiagnosticOriginalRow, DiagnosticRevision};
-use culprit_checks::case::JudgedExplanation;
-use culprit_model::{Error, ErrorDetail, UtcInstant, error_detail::DeliveryProblem};
+use culprit_checks::case::{CasePart, JudgedExplanation};
+use culprit_evidence::original_projection::{
+    references::{ReferencedRows, RefusedCaptures},
+    usable,
+};
+use culprit_model::{CaptureIdentity, UtcInstant, locate_error};
 use culprit_protocol::{
-    DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticEvidenceRef,
-    IncidentDatabaseSelector, RefusedEvidence, derived_diagnosis::DerivedDiagnosisDescription,
+    DiagnosticAncestryReference, DiagnosticEvidenceRef, IncidentDatabaseSelector, RefusedEvidence,
+    derived_diagnosis::DerivedDiagnosisDescription,
 };
 use std::collections::HashMap;
-
-use culprit_evidence::original_projection::references::ReferencedRows;
-use culprit_model::locate_error;
 
 pub(super) struct Batch<'a> {
     revisions: ReferencedRows<'a, DiagnosticRevision>,
     explanations: explanations::IncidentExplanations<'a>,
-    /// The revisions with evidence that belongs to something else.
-    refused: HashMap<String, Error>,
-}
-
-/// Whether evidence doesn't belong to its incident, or contradicts it. That says nothing about the other incidents. Every
-/// other error is about the whole original.
-pub(super) fn is_refusal(error: &Error) -> bool {
-    use DeliveryProblem::{Integrity, InvalidContract};
-    matches!(error.detail, Some(ErrorDetail::Delivery(Integrity | InvalidContract)))
+    /// For each revision that has some, the captures that can't be used, with the reason.
+    refused: HashMap<String, RefusedCaptures>,
 }
 
 impl<'a> Batch<'a> {
@@ -50,46 +46,69 @@ impl<'a> Batch<'a> {
 fn refused_originals(
     revisions: &ReferencedRows<'_, DiagnosticRevision>,
     explanations: &explanations::IncidentExplanations<'_>,
-) -> Result<HashMap<String, Error>> {
+) -> Result<HashMap<String, RefusedCaptures>> {
     // Historical revisions often carry the same answer unchanged. Verify the
     // full response once, never reusing that result for a changed claim.
     let mut verified = HashMap::new();
-    let mut refused = HashMap::new();
+    let mut all = HashMap::new();
     for (revision, _) in revisions.entries() {
         let (episode, links) = (&revision.episode, revision.referenced_evidence()?);
-        let mut answers = episode.source_reads.answers();
-        let checked = answers.try_for_each(|(focus, answer)| {
+        let mut refused = Refused::default();
+        for (focus, answer) in episode.source_reads.answers() {
             let capture = &answer.result().capture;
             if verified.get(capture) != Some(&(focus, answer)) {
-                explanations::source_answers::verify_answer(&explanations.originals, focus, answer)?;
-                verified.insert(capture, (focus, answer));
+                let checked = explanations::source_answers::verify_answer(&explanations.originals, focus, answer);
+                if refused.check(capture, checked)? {
+                    verified.insert(capture, (focus, answer));
+                }
             }
-            Ok(())
-        });
-        match checked.and_then(|()| explanations.validate_ancestry(episode, links)) {
-            Err(error) if is_refusal(&error) => {
-                refused.insert(revision.id.clone(), error);
-            }
-            checked => checked?,
+        }
+        for link in links {
+            refused.check(&link.target.capture_ref().capture, explanations.validate_link(episode, link))?;
+        }
+        if let Some(proof) = &episode.recovery {
+            refused.check(&proof.capture().capture, explanations.validate_recovery(episode))?;
+        }
+        if !refused.0.is_empty() {
+            all.insert(revision.id.clone(), refused.0);
         }
     }
-    Ok(refused)
+    Ok(all)
+}
+
+#[derive(Default)]
+struct Refused(RefusedCaptures);
+
+impl Refused {
+    /// Whether the check passed.
+    fn check(&mut self, capture: &CaptureIdentity, checked: Result<()>) -> Result<bool> {
+        let checked = usable(checked)?;
+        let passed = checked.is_ok();
+        if let Err(reason) = checked {
+            self.0.entry(capture.clone()).or_insert(reason);
+        }
+        Ok(passed)
+    }
 }
 
 impl explanations::IncidentExplanations<'_> {
-    pub(super) fn validate_ancestry(
+    /// Whether what an incident links to is its own.
+    pub(super) fn validate_link(
         &self,
         episode: &DiagnosticEpisode,
-        links: Vec<DiagnosticAncestryReference<'_>>,
+        link: DiagnosticAncestryReference<'_>,
     ) -> Result<()> {
-        for link in &links {
-            if let Some(linked) = self.originals.capture(&link.target.capture_ref())?
-                && !episode.accepts_link(link, linked.projection().source())
-            {
-                return Err(locate_error!(invalid()));
-            }
+        if let Some(linked) = self.originals.capture(&link.target.capture_ref())?
+            && !episode.accepts_link(&link, linked.projection().source())
+        {
+            return Err(locate_error!(invalid()));
         }
-        self.validate_links(episode, links)?;
+        self.originals.verify_ancestry(episode.scope.target.engine(), [link], |reference, source, row| {
+            contributes_to_episode(episode, reference, source, row, &self.originals)
+        })
+    }
+
+    pub(super) fn validate_recovery(&self, episode: &DiagnosticEpisode) -> Result<()> {
         // A complete-scope recovery can legitimately have no rows. Its actual
         // native coverage and clock must still be able to settle this episode.
         if let Some(proof @ culprit_protocol::DiagnosticRecoveryProof::CompleteScope { capture }) = &episode.recovery
@@ -113,23 +132,6 @@ impl explanations::IncidentExplanations<'_> {
         }
         Ok(())
     }
-
-    fn validate_links<'r>(
-        &self,
-        episode: &DiagnosticEpisode,
-        links: impl IntoIterator<Item = DiagnosticAncestryReference<'r>>,
-    ) -> Result<()> {
-        self.originals.verify_ancestry(episode.scope.target.engine(), links, |reference, source, row| {
-            contributes_to_episode(episode, reference, source, row, &self.originals)
-        })
-    }
-
-    /// One row by itself, whatever else the incident refers to.
-    pub(super) fn is_its_own(&self, episode: &DiagnosticEpisode, row: &DiagnosticEvidenceRef) -> bool {
-        let target = DiagnosticAncestryTarget::Record(row);
-        let link = DiagnosticAncestryReference { role: DiagnosticAncestryRole::FirstObservation, target };
-        self.validate_links(episode, [link]).is_ok()
-    }
 }
 
 fn contributes_to_episode(
@@ -150,9 +152,11 @@ fn contributes_to_episode(
     if let Some(report) = &episode.report
         && report.prerequisite() == Some(reference)
     {
-        let Some((original, position)) = originals.resolve(report.evidence())? else { return Ok(false) };
-        let primary = (original.source(), &original.records()[position].row().record);
-        return Ok(episode.report_matches_prerequisite(primary, (source, &row.record)));
+        // Without the report, nothing is said with this row on its account.
+        if let Some((original, position)) = or_nothing(originals.resolve(report.evidence()))? {
+            let primary = (original.source(), &original.records()[position].row().record);
+            return Ok(episode.report_matches_prerequisite(primary, (source, &row.record)));
+        }
     }
     if primary.is_some() || source.can_show(episode) {
         return Ok(true);
@@ -173,7 +177,8 @@ fn contributes_to_episode(
         && report.definitions().contains(reference)
     {
         let measured = report.references().filter(|entry| !report.definitions().contains(entry));
-        let measured = measured.map(|entry| originals.resolve(entry)).collect::<Result<Option<Vec<_>>>>()?;
+        let measured =
+            measured.map(|entry| or_nothing(originals.resolve(entry))).collect::<Result<Option<Vec<_>>>>()?;
         if source.target.telemetry_id()? != scope.target.telemetry_id()? {
             return Ok(false);
         }
@@ -208,35 +213,28 @@ pub(super) fn project(
     let others = explanations.other_answers().iter().flat_map(|other| other.case.captures());
     let kept: Vec<_> = polls.chain(others).collect();
     let mut output = Vec::with_capacity(history.entries.len());
-    let mut without_evidence = Vec::new();
+    let mut without_a_part = Vec::new();
     for entry in history.entries {
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let revision = revisions.resolve(original)?;
         let episode = &revision.episode;
-        let explained = match refused.get(&revision.id) {
-            Some(error) => Err(error.clone()),
-            None => explanations.for_replay(replay, episode),
-        };
-        let (JudgedExplanation { explanation, verdict }, earlier, history) = match explained {
-            Err(error) if is_refusal(&error) => {
-                without_evidence.push(RefusedEvidence { incident: episode.id.clone(), error });
-                let (explained, earlier) = explanations.without_evidence(replay, episode)?;
-                (explained, earlier, None)
-            }
-            explained => {
-                let earlier = explanations.earlier_answer(episode)?.map(|(earlier, _)| earlier);
-                (explained?, earlier, explanations.later_history(episode, replay.engine.roster())?)
-            }
-        };
-        let original_interval = explanations.recorded_interval(episode)?;
+        let own = refused.get(&revision.id).map(|captures| explanations.refusing(captures.clone()));
+        let answered = own.as_ref().unwrap_or(explanations).for_replay(replay, episode)?;
+        let Answered { explained: JudgedExplanation { explanation, verdict }, earlier, history, interval, mut refused } =
+            answered;
         let engine = replay.engine.id();
-        let mut incident =
-            explanation.finish(verdict, engine, entry, description, database.clone(), original_interval)?;
+        let mut incident = explanation.finish(verdict, engine, entry, description, database.clone(), interval)?;
         // Which statement comes first is known only now.
-        let waits = history.map(|history| history.waits_of(&incident.case)).transpose()?.unwrap_or_default();
-        if !waits.is_empty() {
-            incident.case.impact.shares = waits;
+        match usable(history.map(|history| history.waits_of(&incident.case)).transpose())? {
+            Ok(Some(waits)) if !waits.is_empty() => incident.case.impact.shares = waits,
+            Ok(_) => {}
+            Err(reason) => {
+                incident.entry.reasons.push(CasePart::QueryHistory.missing(&reason).into());
+                refused.push(reason);
+            }
         }
+        let refused = refused.into_iter().map(|error| RefusedEvidence { incident: episode.id.clone(), error });
+        without_a_part.extend(refused);
         incident.case.name_kept(&kept);
         if let Some(earlier) = earlier {
             incident.take_over_from(earlier, description);
@@ -244,7 +242,7 @@ pub(super) fn project(
         incident.redact_for_grammar(replay.engine.owner().grammar())?;
         output.push(incident);
     }
-    Ok((worst_first(output), without_evidence))
+    Ok((worst_first(output), without_a_part))
 }
 
 /// If there is no room for all of them, the first ones are saved.

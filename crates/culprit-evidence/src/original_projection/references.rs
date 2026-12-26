@@ -140,7 +140,11 @@ type ResolvedPosition<'a, Row> = (Original<'a, Row>, usize);
 pub struct ReferenceIndex<'a, Row: RetainedRecord> {
     originals: &'a [Original<'a, Row>],
     captures: HashMap<&'a CaptureIdentity, Option<IndexedCapture<'a, Row>>>,
+    refused: RefusedCaptures,
 }
+
+/// The captures that can't be used for what is explained now, each with the reason.
+pub type RefusedCaptures = HashMap<CaptureIdentity, culprit_model::Error>;
 
 /// A capture selected by its manifest, with the positions of its rows.
 pub struct IndexedCapture<'a, Row: RetainedRecord> {
@@ -192,14 +196,34 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(IndexedCapture { original, streams }));
         }
-        Self { originals, captures }
+        Self { originals, captures, refused: RefusedCaptures::new() }
     }
 
-    pub fn all(&self) -> &'a [Original<'a, Row>] {
-        self.originals
+    /// The same originals for a reader that can't use some of them. Whoever asks for one of those gets the reason.
+    pub fn refusing(&self, refused: RefusedCaptures) -> Self {
+        Self { refused, ..Self::new(self.originals) }
+    }
+
+    /// Every original that isn't refused, in the caller's order.
+    pub fn usable(&self) -> Vec<Original<'a, Row>> {
+        let usable = |original: &&Original<'a, Row>| !self.refused.contains_key(original.capture());
+        self.originals.iter().filter(usable).copied().collect()
+    }
+
+    pub fn refused(&self) -> &RefusedCaptures {
+        &self.refused
+    }
+
+    /// Whether this very content is here, usable or not. A capture with the same name and another digest is another one.
+    pub fn holds(&self, reference: &DiagnosticCaptureRef) -> bool {
+        let here = self.captures.get(&reference.capture).and_then(Option::as_ref);
+        here.is_some_and(|here| here.original.original() == reference)
     }
 
     fn selected(&self, capture: &CaptureIdentity) -> Result<Option<&IndexedCapture<'a, Row>>> {
+        if let Some(reason) = self.refused.get(capture) {
+            return Err(reason.clone());
+        }
         let Some(selected) = self.captures.get(capture) else { return Ok(None) };
         let selected = selected.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         if selected.streams.len() != selected.original.streams.len() {

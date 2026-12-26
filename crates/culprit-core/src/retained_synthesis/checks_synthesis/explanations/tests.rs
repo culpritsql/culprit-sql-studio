@@ -13,6 +13,7 @@ use culprit_protocol::{
 };
 
 mod blocking;
+mod broken_parts;
 mod log_rate;
 
 fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {

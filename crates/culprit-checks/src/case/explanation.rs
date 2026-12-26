@@ -11,8 +11,8 @@ pub struct CaseExplanation {
     /// Its participants and its shares stay empty: they are in the case.
     words: IncidentExplanation,
     pub(super) case: Case,
-    /// The words of the answer before this one, if a part of what it had can't be read or used any more.
-    pub(super) earlier: Option<(IncidentExplanation, earlier::Originals)>,
+    /// The words of the answer before this one, if nobody can read a part of what it had any more.
+    pub(super) earlier: Option<IncidentExplanation>,
 }
 
 /// The finished answer. An engine can't make one, so none can claim how much is known.
@@ -81,7 +81,7 @@ impl CaseExplanation {
 
     /// An answer said what happened, or why.
     pub fn has_claims(&self) -> bool {
-        !self.words.claims.is_empty() || self.earlier.as_ref().is_some_and(|(earlier, _)| !earlier.claims.is_empty())
+        !self.words.claims.is_empty() || self.earlier.as_ref().is_some_and(|earlier| !earlier.claims.is_empty())
     }
 
     /// `rule` is what the signal of this incident declared.
@@ -90,9 +90,9 @@ impl CaseExplanation {
         let JudgedCase { participants, verdict, limitations, confirmed_by } = case.judge(rule);
         let doubts = std::mem::take(&mut explanation.doubts);
         doubts::settle(&mut explanation, &doubts, &confirmed_by);
-        if let Some((mut earlier, originals)) = earlier {
+        if let Some(mut earlier) = earlier {
             doubts::settle(&mut earlier, &doubts, &confirmed_by);
-            earlier::add_unsaid(&mut explanation, earlier, originals);
+            earlier::add_unsaid(&mut explanation, earlier);
         }
         limitations.into_iter().for_each(|limitation| explanation.add_limitation(limitation));
         explanation.participants = participants;

@@ -266,8 +266,8 @@ fn incident_claim(
 fn assert_left_out(diagnosis: &DerivedDiagnosis, foreign: &ActivityObservation) {
     diagnosis.validate().unwrap();
     let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
-    let says = t!("view.synthesis.limit.evidence_refused");
-    assert!(incident.entry.reasons.iter().any(|reason| reason == &says), "{:?}", incident.entry.reasons);
+    let says = culprit_checks::case::CasePart::Opening.missing(&DeliveryProblem::Integrity.error());
+    assert!(incident.entry.reasons.iter().any(|reason| reason.source() == Some(&says)), "{:?}", incident.entry.reasons);
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     assert!(incident.case.participants.is_empty() && incident.case.claims.is_empty(), "{:?}", incident.case);
     assert!(diagnosis.findings.is_empty(), "{:?}", diagnosis.findings);

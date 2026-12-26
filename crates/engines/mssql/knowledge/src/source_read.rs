@@ -73,6 +73,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: false,
                 prompt: None,
                 missing_right: None,
+                without_answer: |why| message!("view.compilation.without_answer", why = why),
             },
         },
         MssqlQuestion::HyperscaleLogComponents => SnapshotQuestion {
@@ -85,6 +86,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: false,
                 prompt: None,
                 missing_right: None,
+                without_answer: |why| message!("view.hyperscale_log_components.without_answer", why = why),
             },
         },
         MssqlQuestion::TemporarySpaceContributors => SnapshotQuestion {
@@ -97,6 +99,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.tempdb_question.question")),
                 missing_right: Some(|| message!("view.tempdb_question.missing_right")),
+                without_answer: |why| message!("view.tempdb_question.without_answer", why = why),
             },
         },
         MssqlQuestion::WorkerStarvation => SnapshotQuestion {
@@ -109,6 +112,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.worker_starvation.question")),
                 missing_right: Some(|| message!("view.worker_starvation.missing_right")),
+                without_answer: |why| message!("view.worker_starvation.without_answer", why = why),
             },
         },
         MssqlQuestion::RelationalInputContext => SnapshotQuestion {
@@ -121,6 +125,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: false,
                 prompt: Some(|| message!("view.relational_input_question.question")),
                 missing_right: Some(|| message!("view.relational_input_question.missing_right")),
+                without_answer: |why| message!("view.relational_input_question.without_answer", why = why),
             },
         },
         MssqlQuestion::CurrentExecutionProfile => SnapshotQuestion {
@@ -133,6 +138,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.execution_profile.question")),
                 missing_right: Some(|| message!("view.execution_profile.missing_right")),
+                without_answer: |why| message!("view.execution_profile.without_answer", why = why),
             },
         },
         MssqlQuestion::OutputGrantRetention => SnapshotQuestion {
@@ -145,6 +151,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: true,
                 prompt: None,
                 missing_right: None,
+                without_answer: |why| message!("view.output_grant_retention.without_answer", why = why),
             },
         },
         MssqlQuestion::StatementDefinitions => SnapshotQuestion {
@@ -158,6 +165,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
                 needs_live_episode: false,
                 prompt: None,
                 missing_right: Some(|| message!("view.statement_definitions_question.missing_right")),
+                without_answer: |why| message!("view.statement_definitions_question.without_answer", why = why),
             },
         },
     }

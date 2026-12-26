@@ -126,6 +126,7 @@ impl ReadQuestion for Question {
             needs_live_episode: self == Self::Live,
             prompt: None,
             missing_right: None,
+            without_answer: |why| why,
         })
     }
     fn admit_before(self) -> Option<Self> {

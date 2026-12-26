@@ -9,10 +9,11 @@ use crate::test_support::{
     captures::{self, ReadOnlyFixture},
     failing_hour, unpartitioned,
 };
-use culprit_checks::case::JudgedExplanation;
+use culprit_checks::case::{CasePart, JudgedExplanation};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
     Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SourceContinuity, TelemetryInterval,
+    error_detail::DeliveryProblem,
     plan::{
         DefinitionPayload,
         PayloadUnavailable::{self, NotCollected, NotInTime},
@@ -205,7 +206,7 @@ pub(in super::super) fn answered(
     let explanations = IncidentExplanations::new(local)
         .after(EarlierAnalyses { answers: Some(earlier), ..EarlierAnalyses::default() });
     let (roster, checks) = (culprit_portable_roster::builtin_roster(), crate::analysis::Pipeline::builtin());
-    explanations.for_hour_in(episode, &roster, &checks).unwrap()
+    explanations.for_hour_in(episode, &roster, &checks).and_then(|answered| answered.whole()).unwrap()
 }
 
 pub(in super::super) fn saved(answer: JudgedExplanation, episode: &DiagnosticEpisode) -> EarlierAnswers {
@@ -250,6 +251,49 @@ async fn a_text_that_only_a_capture_in_the_middle_had_stays_whatever_else_is_sti
     }
 }
 
+/// One earlier answer, and everything that can have become of the capture that had the text. Both cases stand side by
+/// side, so that nobody joins them again: what was established while the capture could be read stays, and what rests on
+/// a capture that can't be right goes.
+#[tokio::test]
+async fn an_earlier_answer_outlives_the_loss_of_its_capture_and_not_what_was_wrong_in_it() {
+    let captures = [hour(1, missing(NotCollected)).await, hour(2, text()).await, hour(2, missing(NotInTime)).await];
+    let [first, second, replaced] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let versions = versions(&[&first, &second]);
+    let read = answered(&[&first, &second], &versions[1], &EarlierAnswers::default());
+    assert_eq!(texts(&read), [text()]);
+    let (read, next) = (saved(read, &versions[1]), later(&versions[1]));
+    let (then, now) = (second.original(), replaced.original());
+    assert!(then.capture == now.capture && then.manifest_sha256 != now.manifest_sha256, "a damaged file");
+
+    let (roster, checks) = (culprit_portable_roster::builtin_roster(), crate::analysis::Pipeline::builtin());
+    let explained = |local: &[&NativeProjection<'_>], refused: Option<DeliveryProblem>| {
+        let explanations = IncidentExplanations::new(local)
+            .after(EarlierAnalyses { answers: Some(&read), ..EarlierAnalyses::default() });
+        let refused = refused.map(|problem| [(then.capture.clone(), problem.error())].into());
+        let explanations = explanations.refusing(refused.unwrap_or_default());
+        explanations.for_hour_in(&next, &roster, &checks).unwrap().explained
+    };
+    let gone = culprit_model::message!("view.synthesis.limit.earlier_answer");
+    let not_taken_over = CasePart::EarlierAnswer.missing(&DeliveryProblem::Integrity.error());
+    let limits = |answer: &JudgedExplanation| {
+        [&gone, &not_taken_over].map(|limit| answer.explanation.limitations.contains(limit))
+    };
+
+    // Nobody can read it any more, or not in this version.
+    let lost: [(&[&NativeProjection<'_>], _); 3] = [
+        (&[&first], None),
+        (&[&first, &replaced], None),
+        (&[&first, &second], Some(DeliveryProblem::UnsupportedSchema)),
+    ];
+    for (local, refused) in lost {
+        let answer = explained(local, refused);
+        assert_eq!((texts(&answer), limits(&answer)), (vec![text()], [true, false]), "{refused:?}");
+    }
+    // It is the one that was read then, and what it says can't be right.
+    let answer = explained(&[&first, &second], Some(DeliveryProblem::Integrity));
+    assert_eq!((texts(&answer), limits(&answer)), (vec![], [false, true]));
+}
+
 /// The next version of an incident that didn't change.
 pub(in super::super) fn later(episode: &DiagnosticEpisode) -> DiagnosticEpisode {
     let mut next = episode.clone();
@@ -271,20 +315,6 @@ async fn an_answer_that_was_not_kept_is_missed_in_the_next_ones() {
     assert!(missed.explanation.limitations.contains(&limit));
     let next = answered(&[&second], &later(&versions[1]), &saved(missed, &versions[1]));
     assert!(next.explanation.limitations.contains(&limit));
-}
-
-/// The capture that an incident names last can belong to something else. That leaves out only what it would say.
-#[tokio::test]
-async fn an_incident_stays_without_the_hour_of_a_capture_that_is_not_its_own() {
-    let first = hour(1, text()).await;
-    let first = first.verified_original().unwrap();
-    let local = [&first];
-    let explanations = IncidentExplanations::new(&local);
-    let mut episode = versions(&local).remove(0);
-    assert_eq!(explanations.recorded_interval(&episode).unwrap().map(|hour| hour.native_id), Some("8".into()));
-    episode.latest.manifest_sha256 = "0".repeat(64).into();
-    assert!(explanations.originals.capture(&episode.latest.capture_ref()).is_err());
-    assert_eq!(explanations.recorded_interval(&episode).unwrap(), None);
 }
 
 /// Query Store can give the same query ID to another query. The key of the runtime row looks the same then.

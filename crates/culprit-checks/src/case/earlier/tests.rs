@@ -1,5 +1,5 @@
 use super::super::{
-    CaseExplanation, JudgedExplanation, Originals, Role, Status, still_holds,
+    CaseExplanation, CasePart, JudgedExplanation, Originals, Role, Status,
     tests::{
         FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, look, native, proven_for, responsible, seen, with,
     },
@@ -7,13 +7,14 @@ use super::super::{
 use crate::blocking::made_up_engine::ANYBODY;
 use culprit_model::{
     derived_diagnosis::DerivedClaimKind as Claim,
+    error_detail::DeliveryProblem,
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::derived_diagnosis::{
     DerivedMachines,
     explanation::IncidentExplanation,
-    participants::{DerivedActor, DerivedParticipant, DerivedParticipants, DerivedStatementProof, DerivedTransaction},
+    participants::{DerivedParticipant, DerivedParticipants, DerivedStatementProof},
 };
 
 fn waited(session: &'static str, ms: f64) -> Message {
@@ -206,56 +207,53 @@ fn an_answer_that_there_was_no_room_for_is_missed_from_then_on() {
     assert!(answer.explanation.limitations.contains(&limit));
 }
 
-/// Session 61 as a later poll sees it.
-fn later_head(change: impl FnOnce(&mut DerivedParticipant)) -> DerivedParticipants {
-    let mut now = seen("61", Role::HeadBlocker, LATER, Some(false));
-    change(&mut now);
-    DerivedParticipants { entries: vec![now, seen("75", Role::Affected, LATER, Some(true))], ..Default::default() }
+/// The same answer, and session 80 that only another capture showed.
+fn answer_from_two_captures() -> JudgedExplanation {
+    let mut answer = CaseExplanation::default();
+    let JudgedExplanation { explanation, .. } = first_answer();
+    answer.add(explanation).unwrap();
+    let mut alone = seen("80", Role::Affected, LATER, Some(true));
+    alone.sightings[0].evidence.capture.observation_id = "another-capture".into();
+    let added = IncidentExplanation { participants: case([alone]).participants, ..IncidentExplanation::default() };
+    answer.add(added).unwrap();
+    answer.judge(ANYBODY)
 }
 
-fn works_in(participant: &mut DerivedParticipant, transaction: &str) {
-    let open = DerivedTransaction { id: Some(transaction.into()), ..DerivedTransaction::default() };
-    participant.sightings[0].transaction = Some(open);
-}
-
-/// The number of a session can be used again, and a session can begin another transaction.
+/// The two cases stand side by side, so that nobody joins them again. A file that is damaged or gone takes nothing away
+/// that was established from it. A capture that is here just as it was and can't be right takes away whatever rests on it.
 #[test]
-fn an_answer_holds_only_while_the_same_session_is_there_in_the_same_transaction() {
-    let mut answer = blocked();
-    works_in(&mut answer.entries[0], "900");
-    let same = later_head(|head| works_in(head, "900"));
-    assert!(still_holds(&answer, Some(&same)));
-    assert!(!still_holds(&answer, Some(&later_head(|head| works_in(head, "901")))), "another transaction");
-    assert!(!still_holds(&answer, Some(&later_head(|head| head.sightings[0].transaction = None))), "it has ended");
-    let another_login = later_head(|head| {
-        works_in(head, "900");
-        let Some(DerivedActor::Activity(key)) = &mut head.actor else { panic!() };
-        key.session.generation = "another login".into();
-    });
-    assert!(!still_holds(&answer, Some(&another_login)));
-    let without_it = DerivedParticipants { entries: vec![same.entries[1].clone()], ..Default::default() };
-    assert!(!still_holds(&answer, Some(&without_it)), "it is gone");
-    assert!(!still_holds(&answer, None), "nobody can say whether it is still there");
+fn what_an_earlier_answer_established_outlives_the_loss_of_its_capture_and_not_its_refusal() {
+    let answer = answer_from_two_captures();
+    assert_eq!(answer.verdict.status, Status::StatementConfirmed);
+    let refused = answer.explanation.participants.get("61").unwrap().sightings[0].evidence.capture.clone();
+    let next = |originals| {
+        let JudgedExplanation { explanation, verdict } = answer.clone();
+        CaseExplanation::after(explanation, verdict.impact, originals).unwrap().judge(ANYBODY)
+    };
 
-    // Without a transaction, only the same request is known to be the same work.
-    assert!(still_holds(&blocked(), Some(&later_head(|_| {}))));
-    let next_request = later_head(|head| {
-        let Some(DerivedActor::Activity(key)) = &mut head.actor else { panic!() };
-        key.request.as_mut().unwrap().generation = "the next request".into();
-    });
-    assert!(!still_holds(&blocked(), Some(&next_request)));
-    // Who only waited isn't what the answer is about.
-    assert!(still_holds(&case([affected("75")]).participants, None));
+    let gone = next(Originals::SomeAreGone);
+    assert_eq!((gone.verdict.status, &gone.verdict.impact), (answer.verdict.status, &answer.verdict.impact));
+    assert_eq!(gone.explanation.participants, answer.explanation.participants);
+    assert_eq!(gone.explanation.claims, answer.explanation.claims);
+    assert_eq!(gone.explanation.limitations, [message!("view.synthesis.limit.earlier_answer")]);
+
+    let refused = next(Originals::SomeAreRefused(vec![refused]));
+    assert_eq!(refused.verdict.status, Status::Unestablished);
+    let left: Vec<_> = refused.explanation.participants.entries.iter().map(DerivedParticipant::id).collect();
+    assert_eq!(left, ["80"], "it was seen elsewhere");
+    assert!(refused.explanation.participants.edges.is_empty() && refused.explanation.participants.is_valid());
+    assert!(refused.explanation.claims.is_empty() && refused.explanation.action.is_none());
 }
 
-/// The words of the earlier answer stay, but not with the reason that belongs to lost originals.
 #[test]
-fn an_answer_that_goes_without_its_evidence_says_so() {
-    let JudgedExplanation { explanation, verdict } = first_answer();
-    let mut next = CaseExplanation::after(explanation, verdict.impact, Originals::OneIsRefused).unwrap();
-    next.go_without_evidence();
+fn an_answer_without_one_of_its_parts_names_it_once_and_keeps_the_rest() {
+    let mut next = after(first_answer());
+    let reason = DeliveryProblem::Integrity.error();
+    next.go_without(CasePart::ChainAnswer, &reason);
+    next.go_without(CasePart::ChainAnswer, &reason);
     let next = next.judge(ANYBODY);
     assert_eq!(next.verdict.status, Status::StatementConfirmed);
     assert_eq!(next.explanation.claims, first_answer().explanation.claims);
-    assert_eq!(next.explanation.limitations, [message!("view.synthesis.limit.evidence_refused")]);
+    let gone = message!("view.synthesis.limit.earlier_answer");
+    assert_eq!(next.explanation.limitations, [CasePart::ChainAnswer.missing(&reason), gone]);
 }

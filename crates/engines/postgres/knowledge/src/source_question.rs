@@ -89,6 +89,7 @@ pub const fn definition(question: PostgresQuestion) -> SnapshotQuestion<Postgres
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.transaction_metadata.title")),
                 missing_right: None,
+                without_answer: |why| message!("view.transaction_metadata.without_answer", why = why),
             },
         },
     }

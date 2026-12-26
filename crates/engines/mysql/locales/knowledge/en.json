@@ -302,6 +302,7 @@
   "view.group_replication.totals": "Recorded totals; reset history unknown",
   "view.group_replication.unavailable": "The native feature, layout or SELECT visibility was unavailable for this source; absence is not zero.",
   "view.group_replication.verify": "Capture the same native observer and group again. Confirm the current membership and queue trajectory; cumulative totals need independent reset evidence before a delta or rate is meaningful.",
+  "view.metadata_lock.without_answer": "Who holds the metadata lock isn't known here, because the server's answer isn't used. {why}",
   "view.metadata_queue.candidate.recorded": "A selected metadata-lock context read was recorded. Native pending-blocker ownership remains unproved.",
   "view.mysql_events.event.disabled": "The event is recorded as disabled. Earlier executions and their outcomes are not established.",
   "view.mysql_events.event.enabled": "The event is recorded as enabled. This does not establish that it ran or succeeded.",

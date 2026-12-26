@@ -1,7 +1,4 @@
-use super::super::{
-    earlier::still_holds,
-    tests::{FIRST, LATER, affected, case, from_row, row, seen},
-};
+use super::super::tests::{FIRST, LATER, affected, case, from_row, row, seen};
 use super::*;
 use crate::{blocking::made_up_engine::ANYBODY, case::JudgedCase};
 use culprit_protocol::derived_diagnosis::participants::{DerivedSightingWait, HeldUnit, MAX_PARTICIPANTS};
@@ -151,15 +148,6 @@ fn an_answer_that_is_made_again_still_counts_all_small_holders() {
     let again = again.judge(ANYBODY);
     assert_eq!(again.participants.small_holders, first.participants.small_holders);
     assert_eq!(who_held(&again), ["58", "59"]);
-}
-
-#[test]
-fn the_answer_still_holds_when_a_small_holder_has_gone() {
-    let answer = case(both_queues_full(135, [20, 52])).judge(ANYBODY).participants;
-    let now =
-        |sessions: &[&str]| case(sessions.iter().map(|session| holder(session, amount(1), 10, LATER))).participants;
-    assert!(still_holds(&answer, Some(&now(&["58", "59"]))));
-    assert!(!still_holds(&answer, Some(&now(&["58"]))));
 }
 
 #[test]

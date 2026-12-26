@@ -8,6 +8,7 @@ use culprit_core::{
 };
 use culprit_model::{
     derived_diagnosis::DerivedAttributionStatus,
+    error_detail::DeliveryProblem,
     ledger::{EarlierPages, HourPage, LedgerMeasure, LedgerValue},
     workload::share::WorkMeasure,
 };
@@ -151,8 +152,9 @@ async fn the_incident_of_a_busy_hour_names_its_statement_with_the_text_from_anot
     let refused = answer(seal_diagnostics(foreign, 8_400_003).await, vec![&counters, &texts]).unwrap();
     let [refused] = refused.incidents.as_slice() else { panic!("one incident") };
     assert!(refused.case.participants.is_empty(), "nobody counted the query that this text belongs to");
-    let says = culprit_model::t!("view.synthesis.limit.evidence_refused");
-    assert!(refused.entry.reasons.iter().any(|reason| reason == &says), "{:?}", refused.entry.reasons);
+    let says = culprit_checks::case::CasePart::StatementText.missing(&DeliveryProblem::Integrity.error());
+    assert!(refused.entry.reasons.iter().any(|reason| reason.source() == Some(&says)), "{:?}", refused.entry.reasons);
+    assert_eq!(refused.case.claims, unnamed.incidents[0].case.claims, "what the hour measured stays");
 }
 
 /// The server hides the text that belongs to the first user, and a session has shown it. The other user's is in the list.

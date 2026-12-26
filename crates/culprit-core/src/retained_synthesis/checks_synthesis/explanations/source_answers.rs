@@ -1,12 +1,12 @@
 //! The host's half of how a report explains an answer: it opens the captures again and checks them against the answer.
 //! What the answer says is its owner's.
 use super::{
-    DiagnosticEpisode, Explanation, IncidentReferences, Result, Roster, TelemetryRecord, invalid, locate_error,
+    Answer, DiagnosticEpisode, Explanation, IncidentReferences, Result, Roster, TelemetryRecord, invalid, locate_error,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::{activity, remap_integrity};
 use crate::telemetry::{ActivityFrameEvidence, IncidentJournal, SourceReadAnswer, SourceReadFocus, shared_answer};
-use culprit_checks::case::CaseExplanation;
+use culprit_checks::case::CasePart;
 use culprit_evidence::original_projection::reopened::ReopenedOriginal;
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -39,11 +39,12 @@ struct AnswerOriginals<'r> {
     basis: Option<(&'r NativeProjection<'r>, usize)>,
 }
 
-pub fn append(
+/// Every question that was answered for itself. An answer that can't be used costs none of the others.
+pub(super) fn append(
     originals: &IncidentReferences<'_>,
     episode: &DiagnosticEpisode,
     roster: &Roster,
-    case: &mut CaseExplanation,
+    case: &mut Answer,
 ) -> Result<()> {
     let captures = originals.reopened();
     let mut questions = Vec::new();
@@ -53,44 +54,52 @@ pub fn append(
             questions.push((&stage.focus.prerequisite, None));
             continue;
         };
-        let selected = select_originals(originals, focus, answer)?;
-        questions.push((&focus.prerequisite, selected.is_some().then_some(answer)));
+        let part = CasePart::LaterAnswer(focus.question.without_answer());
+        let selected = case.part(part, select_originals(originals, focus, answer))?;
+        let is_here = selected.as_ref().is_some_and(Option::is_some);
+        questions.push((&focus.prerequisite, is_here.then_some(answer)));
         // A later answer to the same question belongs to the first one.
-        if stage.focus.observation_ordinal() == ObservationOrdinal::Initial {
+        if stage.focus.observation_ordinal() == ObservationOrdinal::Initial
+            && let Some(selected) = selected
+        {
             answers.push((stage, focus, answer, selected));
         }
     }
     for (stage, focus, answer, selected) in answers {
         let Some(selected) = selected else {
             if let Some(limitation) = answer.without_capture() {
-                case.add_limitation(limitation);
+                case.case.add_limitation(limitation);
             }
             continue;
         };
-        roster.admit_value(answer)?;
-        if focus.output_request().is_some() {
-            let Some((basis, position)) = selected.basis else { continue };
-            let source = basis.source();
-            let id = source.target.engine();
-            let owner = roster.require(&id)?;
-            if !focus.matches_original_in(source, basis.records()[position].row(), owner) {
-                return Err(locate_error!(invalid()));
+        let explained = || {
+            roster.admit_value(answer)?;
+            if focus.output_request().is_some() {
+                let Some((basis, position)) = selected.basis else { return Ok(None) };
+                let source = basis.source();
+                let id = source.target.engine();
+                let owner = roster.require(&id)?;
+                if !focus.matches_original_in(source, basis.records()[position].row(), owner) {
+                    return Err(locate_error!(invalid()));
+                }
             }
-        }
-        let reopened = Reopened {
-            proof: &focus.prerequisite,
-            read: selected.result,
-            questions: questions.clone(),
-            captures: &captures,
-            roster,
+            let reopened = Reopened {
+                proof: &focus.prerequisite,
+                read: selected.result,
+                questions: questions.clone(),
+                captures: &captures,
+                roster,
+            };
+            let mut followup = answer.explained(&reopened).ok_or_else(|| locate_error!(invalid()))??;
+            if stage.asked_as.is_some() {
+                // The other session isn't part of this incident.
+                followup.participants = Default::default();
+                followup.limitations.extend(shared_answer(stage));
+            }
+            Ok(Some(followup))
         };
-        let mut followup = answer.explained(&reopened).ok_or_else(|| locate_error!(invalid()))??;
-        if stage.asked_as.is_some() {
-            // The other session isn't part of this incident.
-            followup.participants = Default::default();
-            followup.limitations.extend(shared_answer(stage));
-        }
-        case.add(followup)?;
+        let said = explained();
+        case.add(CasePart::LaterAnswer(focus.question.without_answer()), said)?;
     }
     Ok(())
 }

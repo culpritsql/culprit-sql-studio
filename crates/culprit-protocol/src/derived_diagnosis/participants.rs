@@ -14,7 +14,7 @@ use crate::{
     blocking::Contended,
 };
 use culprit_model::{
-    ActivityKey, ClientName, Counter, Result,
+    ActivityKey, CaptureIdentity, ClientName, Counter, Result,
     derived_diagnosis::{
         DerivedAttributionStatus as Status, DerivedObjectKind, DerivedParticipantRole as Role, DerivedSessionState,
         DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
@@ -552,6 +552,12 @@ impl DerivedParticipant {
         self.statements.iter().flat_map(DerivedParticipantStatement::relations).chain(narrowed)
     }
 
+    fn rests_on(&self, capture: &CaptureIdentity) -> bool {
+        let said = self.relations().filter_map(|relation| relation.said_in.as_ref());
+        let texts = self.known_statements().filter_map(|statement| Some(&statement.text_from.as_ref()?.capture));
+        self.receipts().any(|row| row.capture == *capture) || said.chain(texts).any(|read| read.capture == *capture)
+    }
+
     /// Others waited for it, and no reading says what it did. So nothing shows that the chain ended with it, unless it's a
     /// transaction in which nothing runs.
     fn is_only_named(&self) -> bool {
@@ -836,6 +842,24 @@ impl DerivedParticipants {
             .chain(self.edges.iter().flat_map(|edge| &edge.evidence))
             .chain(self.shared_waits.iter().flat_map(|wait| &wait.evidence))
             .chain(self.parts.iter().flat_map(ResponsiblePart::evidence))
+    }
+
+    /// Without anybody who was seen in this capture or is named because of it, and without the waits of those who go. How many
+    /// had only little names no capture, so nobody knows that any more either.
+    #[must_use]
+    pub fn without_capture(mut self, capture: &CaptureIdentity) -> Self {
+        let is_it = |row: &DiagnosticEvidenceRef| row.capture == *capture;
+        self.entries.retain(|entry| !entry.rests_on(capture));
+        self.edges.retain(|edge| !edge.evidence.iter().any(is_it));
+        self.shared_waits.retain(|wait| !wait.evidence.iter().any(is_it));
+        self.parts.retain(|part| !part.evidence().iter().any(is_it));
+        let edges = std::mem::take(&mut self.edges);
+        self.edges = edges.into_iter().filter(|edge| self.has_ends_of(edge) && self.shows(edge)).collect();
+        let parts = std::mem::take(&mut self.parts);
+        self.parts = parts.into_iter().filter(|part| self.has_worker_of(part)).collect();
+        (self.omitted_entries, self.omitted_edges, self.omitted_shared_waits) = (0, 0, 0);
+        self.small_holders = None;
+        self
     }
 
     /// The reads that have something which no row of the evidence shows: a text from before this case, or what a server said

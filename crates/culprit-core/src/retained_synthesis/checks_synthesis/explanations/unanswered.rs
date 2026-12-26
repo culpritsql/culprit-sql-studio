@@ -21,6 +21,7 @@ impl IncidentExplanations<'_> {
         &self,
         episode: &DiagnosticEpisode,
         seen: Option<(&'p NativeProjection<'p>, &'p ActivityObservation)>,
+        answers: ChainReads<'_, ActivityObservation>,
         roster: &Roster,
     ) -> Result<Explanation> {
         let case = Unexplained { issue: episode.issue.as_ref(), lifecycle: episode.lifecycle };
@@ -39,8 +40,6 @@ impl IncidentExplanations<'_> {
             (None, None, DiagnosticSignal::ClientResultOutput { .. }) => Trouble::Client,
             (None, None, _) => return Ok(Explanation::default()),
         };
-        let answers = self.answers(episode)?;
-        let answers = ChainReads::from(answers.as_slice());
         let &OwnPolicies { wait_rules, requests, .. } = crate::own_policies(&owner.id());
         Ok(Unanswered { case, profile: owner.spec(), wait_rules, requests }.explain(trouble, &seen, answers))
     }

@@ -23,7 +23,7 @@ use culprit_protocol::{
 };
 
 /// Session 61 waits for session 64, which runs nothing and has a transaction open. Session 63 can stand between them.
-async fn idle_transaction(between: bool) -> EvidenceCapture {
+pub(super) async fn idle_transaction(between: bool) -> EvidenceCapture {
     poll(between, true).await
 }
 
@@ -40,10 +40,14 @@ async fn poll_with(between: bool, change: impl Fn(&mut ActivityObservation)) -> 
     poll_at(None, between, change).await
 }
 
-async fn poll_at(later: Option<&str>, between: bool, change: impl Fn(&mut ActivityObservation)) -> EvidenceCapture {
+pub(super) async fn poll_at(
+    later: Option<(u64, &str)>,
+    between: bool,
+    change: impl Fn(&mut ActivityObservation),
+) -> EvidenceCapture {
     let (mut source, mut rows) = captures::activity();
     let mut snapshot = source.observation.activity().unwrap().clone();
-    if let Some(later) = later {
+    if let Some((_, later)) = later {
         (snapshot.at, snapshot.observed_until) = (later.into(), later.into());
     }
     source.partition = SourcePartition::InstanceLocal {
@@ -77,7 +81,7 @@ async fn poll_at(later: Option<&str>, between: bool, change: impl Fn(&mut Activi
         waits_for(middle, &blocker.key.session);
     }
     [waiter, middle, blocker].into_iter().for_each(|row| change(row));
-    let sequence = if later.is_some() { 2 } else { 1 };
+    let sequence = later.map_or(1, |(sequence, _)| sequence);
     ReadOnlyFixture::capture_selected(source, rows, sequence, &at, &[EvidenceFamily::ActivityObservations]).await
 }
 
@@ -90,7 +94,7 @@ fn judged(poll: &EvidenceCapture, position: usize, condition: ActivityCondition)
     judged_with(None, poll, position, activity(condition), None)
 }
 
-fn activity(condition: ActivityCondition) -> impl FnOnce(ActivityKey) -> DiagnosticSignal {
+pub(super) fn activity(condition: ActivityCondition) -> impl FnOnce(ActivityKey) -> DiagnosticSignal {
     move |key| DiagnosticSignal::Activity { key, condition, policy: ActivityPolicy::default() }
 }
 
@@ -128,7 +132,7 @@ fn judged_with(
     IncidentExplanations::new(&captures).for_episode_in(&episode, &roster).unwrap()
 }
 
-fn opened(
+pub(super) fn opened(
     poll: &NativeProjection<'_>,
     position: usize,
     signal: impl FnOnce(ActivityKey) -> DiagnosticSignal,
@@ -197,7 +201,7 @@ async fn an_incident_says_how_long_the_wait_had_gone_on_when_it_was_seen_last() 
     let first = idle_transaction(false).await;
     let first = first.verified_original().unwrap();
     let mut episode = opened(&first, 0, activity(ActivityCondition::Blocked));
-    let later = poll_at(Some("2020-01-01T12:05:00.000100000Z"), false, |row| {
+    let later = poll_at(Some((2, "2020-01-01T12:05:00.000100000Z")), false, |row| {
         if let Some(wait) = &mut row.wait {
             wait.elapsed_ms = Some(Counter::new(300_000));
         }

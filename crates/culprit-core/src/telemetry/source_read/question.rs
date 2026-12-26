@@ -61,6 +61,11 @@ impl SourceReadQuestion {
     pub fn missing_right(self) -> Option<Message> {
         self.policy().missing_right.map(|render| render())
     }
+
+    /// What nobody knows because its answer can't be used, with the reason.
+    pub fn without_answer(self) -> fn(Message) -> Message {
+        self.policy().without_answer
+    }
     pub(in crate::telemetry) fn accepts_operational(
         self,
         source: &CollectionDescription,

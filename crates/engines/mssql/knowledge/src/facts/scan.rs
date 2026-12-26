@@ -22,7 +22,6 @@ use crate::{
     plan_cache::{grants::StatementGrantSnapshot, runtime::read::CachedRuntimeRead},
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     query_store::compilation::{baseline::CompilationBaseline, capture::CompilationSnapshot},
-    read_sources::activity::STATEMENT_GRANTS,
     request_work::{
         compiler::snapshot::CompilerAdmissionSnapshot, memory::RequestMemorySnapshot, page_waits::PageWaitSnapshot,
         task_space::TaskSpaceSnapshot,
@@ -318,6 +317,8 @@ pub fn edit_statement_grants<Scan>(scan: &mut Scan, edit: impl FnOnce(&mut Vec<S
 where
     Scan: OwnScan<Source: Clone>,
 {
+    use crate::read_sources::activity::STATEMENT_GRANTS;
+
     let mut reads = statement_grants(scan).cloned().collect();
     edit(&mut reads);
     scan.remove(&|fact| matches!(fact, MssqlFact::StatementGrants(_)));

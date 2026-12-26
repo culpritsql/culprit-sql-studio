@@ -34,9 +34,9 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
         ReopenedOriginal { original, receipts: self }
     }
 
-    /// Every capture of the report, in its order.
+    /// Every capture that the report can use, in its order.
     pub fn reopened(&self) -> Vec<ReopenedOriginal<'_, Row>> {
-        self.all().iter().map(|original| self.reopen(original)).collect()
+        self.usable().into_iter().map(|original| self.reopen(original)).collect()
     }
 }
 

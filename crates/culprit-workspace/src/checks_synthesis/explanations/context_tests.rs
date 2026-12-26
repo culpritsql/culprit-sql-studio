@@ -1,3 +1,4 @@
+use culprit_checks::case::CasePart;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_evidence::original_projection::state::CapturedRows;
@@ -9,6 +10,7 @@ use culprit_model::{
         DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext, DerivedParticipantRole as Role,
     },
     error::Result,
+    error_detail::DeliveryProblem,
     identity::{NativeIdentity, SessionLifecycle},
     plan::ActivityClient,
     t,
@@ -44,8 +46,6 @@ use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 /// The response alone proves whether its task population was capped. A saved
 /// contradiction must fail evidence admission before rendering any participant.
 fn assert_reopened_task_limit(episode: &DiagnosticEpisode, result: &EvidenceCapture, question: MssqlQuestion) {
-    use culprit_model::error_detail::DeliveryProblem;
-
     let original = result.verified_original().unwrap();
     let replay = |saved: &DiagnosticEpisode| {
         IncidentExplanations::new(&[&original]).for_episode_in(saved, crate::fixture_admission::fixture_roster())
@@ -231,20 +231,24 @@ fn active_checkpoint(revisions: &[DiagnosticRevision]) -> DiagnosticCheckpointPa
     assert!(checkpoint.is_valid(), "the canonical fixture must respect working-set retirement");
     checkpoint
 }
-/// The only incident of these originals. A part of its evidence belongs to something else, so it blames nobody with it.
-fn without_evidence(captures: &[&EvidenceCapture]) -> DerivedIncident {
+/// The only incident of these originals. The part that names somebody can't be used, so it blames nobody.
+#[track_caller]
+fn without(part: CasePart, captures: &[&EvidenceCapture]) -> DerivedIncident {
     let mut diagnosis = project(captures, vec![]).unwrap();
     diagnosis.validate().unwrap();
     let incident = diagnosis.incidents.pop().unwrap();
     assert!(diagnosis.incidents.is_empty());
-    assert!(goes_without_evidence(&incident), "{:?}", incident.entry.reasons);
+    assert!(goes_without(&incident, part), "{:?}", incident.entry.reasons);
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     assert!(incident.blames_no_statement());
     incident
 }
-fn goes_without_evidence(incident: &DerivedIncident) -> bool {
-    let says = t!("view.synthesis.limit.evidence_refused");
-    incident.entry.reasons.iter().any(|reason| reason == &says)
+fn tempdb_answer() -> CasePart {
+    CasePart::LaterAnswer(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors).without_answer())
+}
+fn goes_without(incident: &DerivedIncident, part: CasePart) -> bool {
+    let says = part.missing(&DeliveryProblem::Integrity.error());
+    incident.entry.reasons.iter().any(|reason| reason.source() == Some(&says))
 }
 fn project(captures: &[&EvidenceCapture], issues: Vec<DerivedContextIssue>) -> Result<DerivedDiagnosis> {
     project_at(captures, issues, "2020-01-01T12:01:00Z")
@@ -385,13 +389,13 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     assert!(incident.others().is_empty());
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     let wrong_revision = history(wrong_episode, 850_004).await;
-    assert!(without_evidence(&[&wrong_revision, &activity, &pages]).case.participants.is_empty());
+    assert!(without(CasePart::Opening, &[&wrong_revision, &activity, &pages]).case.participants.is_empty());
     let missing = project(&[&revisions, &pages], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert!(missing.incidents[0].case.participants.is_empty());
     let TelemetryRecord::Activity(changed) = &mut changed_records[0] else { panic!() };
     changed.key.session.generation = "a-different-native-login".into();
     let changed = retained(changed_source, changed_records, 850_001).await;
-    assert!(without_evidence(&[&revisions, &changed, &pages]).case.participants.is_empty());
+    assert!(without(CasePart::Opening, &[&revisions, &changed, &pages]).case.participants.is_empty());
 }
 
 async fn temporary(
@@ -559,7 +563,7 @@ async fn a_full_task_roster_cannot_back_an_answer_that_omits_a_checked_request_o
         assert!(forged.is_valid(), "the mismatch requires the independently reopened result");
         let revisions = history(answered(episode.clone(), forged), 860_011 + index as u64).await;
         // A self-consistent saved claim must agree with the complete original roster.
-        without_evidence(&[&revisions, &basis, &result]);
+        without(tempdb_answer(), &[&revisions, &basis, &result]);
     }
 }
 
@@ -626,7 +630,7 @@ async fn tempdb_answer_cannot_promote_an_unchecked_or_missing_request_by_asserti
     answer.checked_task_contexts = vec![original.reference(position).unwrap()];
     assert!(answer.is_valid(), "structural reference membership alone is not native request qualification");
     let revisions = history(answered(episode, answer), 860_004).await;
-    without_evidence(&[&revisions, &basis, &result]);
+    without(tempdb_answer(), &[&revisions, &basis, &result]);
 }
 
 #[tokio::test]
@@ -660,7 +664,7 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
         TemporaryResourceContribution::Unresolved { mechanism };
     assert!(hidden.is_valid());
     let forged = history(answered(episode, hidden), 860_006).await;
-    without_evidence(&[&forged, &basis, &partial]);
+    without(tempdb_answer(), &[&forged, &basis, &partial]);
 }
 
 #[tokio::test]

@@ -308,7 +308,8 @@ async fn an_incident_that_takes_over_the_live_plan_of_another_request_shows_its_
     assert!(!moved.is_nominated_by(ours.source(), &our_row));
 }
 
-/// One incident of a poll refers to the counters of another request. That costs only this one.
+/// One incident of a poll refers to the counters of another request. That costs only the part that rests on them, and the
+/// other incident keeps its whole answer.
 #[tokio::test]
 async fn an_incident_with_the_evidence_of_another_one_costs_only_itself() {
     let observed = |focus: &SourceReadFocus, execution: &SourceReadExecutionScope| {
@@ -317,26 +318,32 @@ async fn an_incident_with_the_evidence_of_another_one_costs_only_itself() {
     let fixture = session_with_plan("42", "00000000000000AB");
     let (basis, work, profile, asked) = captures_from_fixture(fixture, 890_051, false, observed).await;
     let own = slow_request(session_with_plan("43", "00000000000000AB"), 890_061).await;
-    let mut wrong = own.episode.clone();
-    let observation = work.verified_original().unwrap().reference(0).unwrap();
-    wrong.report = Some(DiagnosticReport::CurrentRequestWork { observation });
-    let revisions = [revision(&asked), wrong.clone()]
-        .map(|episode| DiagnosticRevision::between(None, episode, "2020-01-01T12:00:20Z").unwrap().unwrap());
-    let recorded = history_revisions(revisions.into(), 890_065).await;
+    let theirs = work.verified_original().unwrap().reference(0).unwrap();
+    let mut wrong_report = own.episode.clone();
+    wrong_report.report = Some(DiagnosticReport::CurrentRequestWork { observation: theirs.clone() });
+    let mut wrong_history = own.episode.clone();
+    wrong_history.query_history = Some(theirs.capture_ref());
 
-    let captures = [&recorded, &basis, &work, &profile, &own.basis, &own.work];
-    let diagnosis = project(&captures, vec![]).unwrap();
-    diagnosis.validate().unwrap();
-    let of = |id: &str| diagnosis.incidents.iter().find(|incident| incident.entry.episode_id == id).unwrap();
-    let (whole, wrong) = (of(&revision(&asked).id), of(&wrong.id));
-    assert_eq!(diagnosis.incidents.len(), 2);
-    is_the_profiled_request(whole, &basis, &profile);
-    assert!(whole.claimed().contains("9007199254740993") && !goes_without_evidence(whole));
+    for (index, (wrong, part)) in
+        [(wrong_report, CasePart::Report), (wrong_history, CasePart::QueryHistory)].into_iter().enumerate()
+    {
+        let revisions = [revision(&asked), wrong.clone()]
+            .map(|episode| DiagnosticRevision::between(None, episode, "2020-01-01T12:00:20Z").unwrap().unwrap());
+        let recorded = history_revisions(revisions.into(), 890_065 + index as u64).await;
+        let captures = [&recorded, &basis, &work, &profile, &own.basis, &own.work];
+        let diagnosis = project(&captures, vec![]).unwrap();
+        diagnosis.validate().unwrap();
+        let of = |id: &str| diagnosis.incidents.iter().find(|incident| incident.entry.episode_id == id).unwrap();
+        let (whole, wrong) = (of(&revision(&asked).id), of(&wrong.id));
+        assert_eq!(diagnosis.incidents.len(), 2);
+        is_the_profiled_request(whole, &basis, &profile);
+        assert!(whole.claimed().contains("9007199254740993") && !goes_without(whole, part), "{part:?}");
 
-    assert!(goes_without_evidence(wrong) && wrong.blames_no_statement());
-    let sessions = wrong.case.participants.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>();
-    assert_eq!(sessions, ["43"], "it shows what the poll saw, and never the other request");
-    assert!(wrong.case.captures().all(|capture| capture.capture == *own.basis.capture()));
+        assert!(goes_without(wrong, part), "{part:?}: {:?}", wrong.entry.reasons);
+        let sessions = wrong.case.participants.entries.iter().map(|entry| entry.id()).collect::<Vec<_>>();
+        assert_eq!(sessions, ["43"], "it shows what the poll saw, and never the other request");
+        assert!(wrong.case.captures().all(|capture| capture.capture != *work.capture()), "{part:?}");
+    }
 }
 
 mod relational_inputs;

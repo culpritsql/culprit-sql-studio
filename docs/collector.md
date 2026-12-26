@@ -3330,11 +3330,21 @@ in `earlier`. If an original is gone, it also says so in its limits. A new proof
 neither, and both stay named. To repeat the analysis elsewhere with the same result, give it the answer that `earlier`
 names. The metric `culprit_collector_synthesis_lost_incident_answers_total` counts analyses whose answer couldn't be saved.
 
-Each piece of evidence has to belong to its incident. If one doesn't, that is a fault in Culprit, and it costs only this
-incident: its answer shows what the poll saw and says that the rest is missing. The last answer stays with it as long as
-everybody who held others up is still there, as the same session in the same transaction. The log names the incident and
-the rule in `refused`, and `culprit_collector_synthesis_incidents_without_evidence_total` counts them. If the analysis of
-a whole sample fails, the event `synthesis-error` names its rule.
+An answer is put together from parts: the poll that opened the incident, the server's answers about the chain, a report,
+the answers to later questions, the log, the query history and the polls since then. Each part rests on captures of its
+own. A capture can be unusable: it contradicts itself or belongs to something else, this version doesn't know its form, or
+it is too large. That costs only the part that rests on it. The answer names this part and says why it's missing.
+Everything else stays, above all who is responsible. Only an error of the store, such as a locked file, ends the analysis,
+and then it is tried again.
+
+What an earlier answer established stays when nobody can read the original any more, because its file is gone or damaged
+or because this version doesn't know its form. It was judged while the original could be read. It's different if the
+original is still the one that was read then, and what it says can't be right. Then the new answer takes over nobody who is
+named because of it, and says everything else again from what is still there.
+
+The log names the incident and each broken rule in `refused`, and
+`culprit_collector_synthesis_incidents_without_a_part_total` counts the incidents. If the analysis of a whole sample
+fails, the event `synthesis-error` names its rule.
 
 An active investigation keeps its original connection receipt in the local journal until its last
 dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to

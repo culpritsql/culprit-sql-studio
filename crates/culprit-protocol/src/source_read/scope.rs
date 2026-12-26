@@ -211,6 +211,7 @@ mod tests {
                 needs_live_episode: false,
                 prompt: None,
                 missing_right: None,
+                without_answer: |why| why,
             };
             QuestionDefinition::Snapshot(SnapshotQuestion { policy, dataset: (), rows: SnapshotRows::Unscoped })
         }

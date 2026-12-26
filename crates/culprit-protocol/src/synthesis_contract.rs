@@ -159,8 +159,8 @@ pub struct ProjectedEvidence<P: SynthesisProjection> {
     pub refused: Vec<RefusedEvidence>,
 }
 
-/// An incident that is explained without its evidence, because a part of it doesn't belong to it. The others of the same
-/// original lose nothing.
+/// An incident that is explained without a part of its evidence, because that contradicts itself or belongs to something
+/// else. One that lacks several parts can stand here for each of them. The others of the same original lose nothing.
 #[derive(Clone, Debug)]
 pub struct RefusedEvidence {
     pub incident: String,
