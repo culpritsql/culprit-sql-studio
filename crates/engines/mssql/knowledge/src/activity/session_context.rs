@@ -148,7 +148,7 @@ impl MssqlRequestExecution {
             .into_iter()
             .flatten()
             .all(|id| native_count(id))
-            && self.statement_handle.as_ref().is_none_or(|handle| handle.is_valid() && !handle.is_literal())
+            && self.statement_handle.as_ref().is_none_or(|handle| handle.is_bare())
             && self.plan_hash.as_deref().is_none_or(|hash| native_hex(hash, PLAN_HASH_BYTES))
     }
 }

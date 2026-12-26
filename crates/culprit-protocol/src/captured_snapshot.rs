@@ -108,6 +108,7 @@ impl CapturedSnapshotOrigin {
         mut visit: impl FnMut(DiagnosticEvidenceRef),
     ) -> Result<()> {
         let stream = self.validate_positions(source, read_complete)?;
+        let is_a_copy = self.are_digests_withheld();
         let mut rows = rows.into_iter();
         for position in &self.positions {
             let row = rows.next().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
@@ -115,6 +116,11 @@ impl CapturedSnapshotOrigin {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             let canonical = CanonicalRecord::reconstruct(source, &self.capture.capture, &row)?;
+            if is_a_copy {
+                let scope = &self.capture.source_scope_id;
+                visit(canonical.reference_without_digests(source, scope, position.row_ordinal)?);
+                continue;
+            }
             if canonical.payload_sha256() != position.payload_sha256 {
                 return Err(culprit_model::locate_error!(invalid(), "telemetry.captured_snapshot.payload_digest"));
             }
@@ -131,19 +137,32 @@ impl CapturedSnapshotOrigin {
         Ok(())
     }
 
+    /// Whether this is from the copy of a reader without the originals. All digests are withheld there, never only some. So
+    /// nothing shows that its rows are the ones that were read. They still have to fit the capture that they name.
+    fn are_digests_withheld(&self) -> bool {
+        self.capture.manifest_sha256.is_withheld()
+            && self.source_sha256.is_withheld()
+            && self.positions.iter().all(|position| position.payload_sha256.is_withheld())
+    }
+
+    fn has_its_digests(&self, source: &impl CapturedSource) -> Result<bool> {
+        Ok(self.capture.is_valid()
+            && self.source_sha256.is_valid()
+            && self.positions.iter().all(|position| position.payload_sha256.is_valid())
+            && capture_digest(source)? == self.source_sha256)
+    }
+
     fn validate_positions<S: CapturedSource>(&self, source: &S, read_complete: bool) -> Result<TelemetryStream> {
         let CapturedStreamRows { stream, rows: records } = source.snapshot_population()?;
         let mut ordinals = BTreeSet::new();
-        if !self.capture.is_valid()
-            || !self.source_sha256.is_valid()
-            || capture_digest(source)? != self.source_sha256
+        if !self.capture.can_be_opened()
+            || !(self.are_digests_withheld() || self.has_its_digests(source)?)
             || S::Record::receipt_scope_id(source)? != self.capture.source_scope_id
             || self.positions.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
-            || self.positions.iter().any(|position| {
-                !position.payload_sha256.is_valid()
-                    || position.row_ordinal >= records
-                    || !ordinals.insert(position.row_ordinal)
-            })
+            || self
+                .positions
+                .iter()
+                .any(|position| position.row_ordinal >= records || !ordinals.insert(position.row_ordinal))
             || read_complete && self.positions.len() != records as usize
         {
             return Err(culprit_model::locate_error!(invalid()));

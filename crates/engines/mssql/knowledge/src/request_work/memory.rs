@@ -296,7 +296,7 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
             && self.workload_group_tempdb.as_ref().is_none_or(|group| group.is_valid() && group.matches_grant(self))
             && self.queue.is_valid()
             && self.native_properties.len() <= MAX_NATIVE_QUALIFIERS
-            && self.native_properties.iter().all(|(name, value)| valid_key(name) && valid_key(value.for_the_server()))
+            && self.native_properties.iter().all(|(name, value)| valid_key(name) && valid_key(value.to_compare()))
             && self.observed_at.len() <= 64
             && canonical_time(&self.observed_at).is_ok()
             && valid_local_time(&self.requested_without_offset)

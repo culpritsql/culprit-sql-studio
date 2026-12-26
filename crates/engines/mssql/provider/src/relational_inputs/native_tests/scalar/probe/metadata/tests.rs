@@ -151,9 +151,9 @@ fn exact_selector_binds_full_width_native_hex_and_signed_offsets_to_their_declar
         );
     }
     assert!(
-        matches!(&parameters[2], Parameter::Text(value) if value == original.identity.plan_handle.for_the_server())
+        matches!(&parameters[2], Parameter::Text(value) if Some(value.as_str()) == original.identity.plan_handle.for_the_server())
     );
-    assert!(matches!(&parameters[3], Parameter::Text(value) if value == original.identity.sql_handle.for_the_server()));
+    assert!(matches!(&parameters[3], Parameter::Text(value) if Some(value.as_str()) == original.identity.sql_handle.for_the_server()));
     assert!(sql.contains("OUTER APPLY(SELECT TOP(@P1)"));
     assert!(sql.contains("qs.plan_handle=CONVERT(varbinary(64),@P3,1)"));
     assert!(sql.contains("qs.sql_handle=CONVERT(varbinary(64),@P4,1)"));

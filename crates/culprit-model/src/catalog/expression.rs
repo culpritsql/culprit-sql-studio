@@ -66,7 +66,7 @@ impl CatalogExpression {
         self.native_sha256.take().is_some()
     }
     pub fn is_valid(&self) -> bool {
-        self.native_sha256.as_ref().is_none_or(OriginalDigest::is_valid)
+        self.native_sha256.as_ref().is_none_or(OriginalDigest::can_be_opened)
             && self.payload.is_valid()
             && match &self.payload {
                 DefinitionPayload::Available { text, .. } => text.len() <= MAX_CATALOG_EXPRESSION_BYTES,

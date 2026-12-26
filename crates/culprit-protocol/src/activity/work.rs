@@ -1,5 +1,5 @@
 //! What a request was doing when a row recorded it: a statement, or code of which the server named no statement.
-use culprit_model::{Digest, NativeIdentity, OriginalDigest, request_code::CodeIdentity};
+use culprit_model::{Digest, NativeIdentity, OriginalName, request_code::CodeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -41,8 +41,8 @@ impl<'a> RequestWork<'a> {
 #[engine_owners(api = culprit_model)]
 pub struct WorkName {
     pub kind: WorkKind,
-    /// It covers the name that the server gave the work, and that can be made from a text with its values.
-    pub sha256: OriginalDigest,
+    /// A digest of the server's name for the work. That one can be made from a text with its values, so this can too.
+    pub name: OriginalName,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,13 +59,13 @@ pub enum WorkKind {
 impl WorkName {
     /// `None` if the server named nothing, because two rows without a name can have run anything.
     pub fn of(work: RequestWork<'_>, last_request: Option<(&str, &str)>) -> Option<Self> {
-        let (kind, sha256) = match (work, last_request) {
+        let (kind, name) = match (work, last_request) {
             (RequestWork::Statement(statement), _) => (WorkKind::Statement, Digest::json(statement)),
             (RequestWork::Code(code), _) => (WorkKind::Code, Digest::json(code)),
             (RequestWork::Unnamed, Some(times)) => (WorkKind::LastRequest, Digest::json(&times)),
             (RequestWork::Unnamed, None) => return None,
         };
-        Some(Self { kind, sha256: sha256.ok()?.into() })
+        Some(Self { kind, name: OriginalName::new(name.ok()?.into_string()) })
     }
 }
 
@@ -136,6 +136,9 @@ mod tests {
         let shown = |handle| for_any_reader(|| serde_json::to_string(&named(handle)).unwrap());
         assert_eq!(shown("02AB"), shown("02CD"));
         assert_ne!(named("02AB"), named("02CD"), "the server ran another text");
+        let both = for_any_reader(|| serde_json::to_string(&["02AB", "02CD", "02AB"].map(named)).unwrap());
+        let [first, second, third] = serde_json::from_str::<[serde_json::Value; 3]>(&both).unwrap();
+        assert!(first != second && first == third, "a reader sees which rows ran the same: {both}");
         let session = NativeActivityIdentity { id: "61".into(), generation: "10:00".into() };
         let actor = ActivityKey { session, request: None, transaction: None };
         let key = |handle| {

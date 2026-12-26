@@ -273,14 +273,42 @@ fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     private_fs::read_regular_bounded(path, MAX_REPORT_BYTES)
 }
 
-pub(crate) fn read_report_bytes(path: &Path) -> Result<Vec<u8>> {
-    read_file(path).map_err(|error| {
-        let code = match error.kind() {
-            std::io::ErrorKind::NotFound => culprit_model::error::ErrorCode::NotFound,
-            _ => culprit_model::error::ErrorCode::InvalidInput,
-        };
-        Error::file(code, path, &error)
-    })
+/// One file that somebody saved. It can be the copy of a reader without the originals. The names that are withheld in it
+/// belong to this file, so nobody gets its content without saying so.
+pub(crate) struct SavedFile {
+    bytes: Vec<u8>,
+    copy: culprit_model::SavedCopy,
+}
+
+impl SavedFile {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        let bytes = read_file(path).map_err(|error| {
+            let code = match error.kind() {
+                std::io::ErrorKind::NotFound => culprit_model::error::ErrorCode::NotFound,
+                _ => culprit_model::error::ErrorCode::InvalidInput,
+            };
+            Error::file(code, path, &error)
+        })?;
+        Ok(Self { copy: culprit_model::SavedCopy::of(&bytes), bytes })
+    }
+
+    pub(crate) fn read<R>(&self, read: impl FnOnce(&[u8]) -> R) -> R {
+        self.copy.read(|| read(&self.bytes))
+    }
+
+    /// Its JSON, for a reader that looks at it before it decodes it.
+    fn document(&self, path: &Path) -> Result<SavedDocument> {
+        let value =
+            crate::json::read_unique(&self.bytes).map_err(|error| malformed_report(path, &self.bytes, &error))?;
+        Ok(SavedDocument { value, copy: self.copy })
+    }
+}
+
+/// The JSON of a [`SavedFile`].
+#[derive(Debug)]
+pub(crate) struct SavedDocument {
+    pub(crate) value: serde_json::Value,
+    copy: culprit_model::SavedCopy,
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -435,14 +463,16 @@ pub fn latest(dir: &Path, window_minutes: Option<u32>) -> Result<Option<Report>>
 }
 
 pub fn load(path: &Path) -> Result<Report> {
-    let bytes = read_report_bytes(path)?;
-    storage::decode(&bytes).map_err(|e| {
-        // `latest.json` is the one-line summary of the newest scan, not the scan itself.
-        if serde_json::from_slice::<ReportSummary>(&bytes).is_ok() {
-            return invalid_file(culprit_model::message!("engine.reports.summary", file = path.display().to_string()))
-                .with_hint(culprit_model::message!("engine.reports.summary_hint"));
-        }
-        not_a_report(path, e)
+    SavedFile::open(path)?.read(|bytes| {
+        storage::decode(bytes).map_err(|e| {
+            // `latest.json` is the one-line summary of the newest scan, not the scan itself.
+            if serde_json::from_slice::<ReportSummary>(bytes).is_ok() {
+                let file = path.display().to_string();
+                return invalid_file(culprit_model::message!("engine.reports.summary", file = file))
+                    .with_hint(culprit_model::message!("engine.reports.summary_hint"));
+            }
+            not_a_report(path, e)
+        })
     })
 }
 
@@ -573,8 +603,7 @@ fn read_saved_snapshot(
     roster: Option<&Roster>,
     comparison: Option<(&crate::PlanComparisonSource, Option<&EngineId>)>,
 ) -> Result<culprit_core::SnapshotDraft> {
-    let bytes = read_report_bytes(path)?;
-    decode_saved_snapshot(path, &bytes, roster, comparison)
+    SavedFile::open(path)?.read(|bytes| decode_saved_snapshot(path, bytes, roster, comparison))
 }
 
 fn decode_saved_snapshot(
@@ -693,8 +722,7 @@ pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Er
 fn load_snapshot_and_recorded_changes(
     path: &Path,
 ) -> Result<(culprit_core::SnapshotDraft, Vec<culprit_core::ChangeEvent>)> {
-    let bytes = read_report_bytes(path)?;
-    decode_snapshot_and_recorded_changes(path, &bytes)
+    SavedFile::open(path)?.read(|bytes| decode_snapshot_and_recorded_changes(path, bytes))
 }
 
 #[cfg(test)]
@@ -722,13 +750,11 @@ pub(crate) fn load_timeline_scan(
     path: &Path,
     roster: &Roster,
 ) -> Result<(culprit_core::SnapshotDraft, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
-    let bytes = read_report_bytes(path)?;
-    storage::preflight_history_plans(path, &bytes, roster, None)?;
-    let scan = culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot_bytes(path, &bytes))?;
+    let file = SavedFile::open(path)?;
+    let scan = file.read(|bytes| decode_saved_snapshot(path, bytes, Some(roster), None))?;
     #[cfg(test)]
     HISTORY_FULL_DECODES.with(|count| count.set(count.get() + 1));
-    let mut input =
-        decode_analysis_input(path, analysis_json(path, &bytes)?, Some(roster), storage::ReplayPurpose::Analyze)?;
+    let mut input = decode_analysis_input(path, file.document(path)?, Some(roster), storage::ReplayPurpose::Analyze)?;
     admit_history(&scan, roster)?;
     input.admit_history_inputs(roster)?;
     input.validate_retained_binding()?;
@@ -773,20 +799,19 @@ fn load_saved_input_for(
 
 /// Read and reject malformed or ambiguous JSON before any roster lookup. A paired reader can decode both
 /// selected files before admitting either owner, without reopening a possibly changed file.
-pub(crate) fn read_saved_document(path: &Path) -> Result<serde_json::Value> {
-    let bytes = read_report_bytes(path)?;
-    analysis_json(path, &bytes)
+pub(crate) fn read_saved_document(path: &Path) -> Result<SavedDocument> {
+    SavedFile::open(path)?.document(path)
 }
 
 pub(crate) fn decode_saved_document(
     path: &Path,
-    value: serde_json::Value,
+    document: SavedDocument,
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
-    check_report_owner(value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
-    let input = decode_analysis_input(path, value, roster, purpose)?;
+    check_report_owner(document.value.get(storage::OWNER_KEY), row, || EngineRefusal::InvalidSource.into())?;
+    let input = decode_analysis_input(path, document, roster, purpose)?;
     require_saved_owner(&input.snapshot, row)?;
     Ok(input)
 }
@@ -810,8 +835,7 @@ fn read_analysis_input(
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
-    let bytes = read_report_bytes(path)?;
-    decode_analysis_input(path, analysis_json(path, &bytes)?, roster, purpose)
+    decode_analysis_input(path, read_saved_document(path)?, roster, purpose)
 }
 
 pub(crate) use storage::{DeferredCollection, ReplayPurpose};
@@ -823,11 +847,10 @@ pub(crate) fn load_route_input(
     roster: &Roster,
     purpose: ReplayPurpose,
 ) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
-    let bytes = read_report_bytes(path)?;
-    let mut value = analysis_json(path, &bytes)?;
-    let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
+    let mut document = read_saved_document(path)?;
+    let owner = document.value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
     check_report_owner(owner.as_ref(), Some(&route.stored), || crate::reporting::report_route_denied(&route.name))?;
-    let (input, collected) = decode_replay_input(path, value, Some(roster), purpose)?;
+    let (input, collected) = decode_replay_input(path, document, Some(roster), purpose)?;
     if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
@@ -863,30 +886,28 @@ pub(crate) fn attach_selected_collection(
     Ok(())
 }
 
-fn analysis_json(path: &Path, bytes: &[u8]) -> Result<serde_json::Value> {
-    crate::json::read_unique(bytes).map_err(|error| malformed_report(path, bytes, &error))
-}
-
 fn decode_analysis_input(
     path: &Path,
-    value: serde_json::Value,
+    document: SavedDocument,
     roster: Option<&Roster>,
     purpose: storage::ReplayPurpose,
 ) -> Result<crate::analysis::Input> {
-    decode_replay_input(path, value, roster, purpose).map(|(input, _)| input)
+    decode_replay_input(path, document, roster, purpose).map(|(input, _)| input)
 }
 
 fn decode_replay_input(
     path: &Path,
-    value: serde_json::Value,
+    document: SavedDocument,
     roster: Option<&Roster>,
     purpose: ReplayPurpose,
 ) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
     use storage::SavedInputError;
+    let value = &document.value;
     if value.get("snapshot").is_some() && value.get("findings").is_some() && value.get("summary").is_some() {
-        return storage::replay_input(value, roster, purpose).map_err(|error| saved_report_error(path, error));
+        return storage::replay_input(document, roster, purpose).map_err(|error| saved_report_error(path, error));
     }
-    let snapshot = storage::read_snapshot(value, roster).map_err(|error| match error {
+    let SavedDocument { value, copy } = document;
+    let snapshot = copy.read(|| storage::read_snapshot(value, roster)).map_err(|error| match error {
         SavedInputError::Decode(reason) => not_a_snapshot(path, reason),
         SavedInputError::Plan(error) => error,
     })?;
@@ -954,10 +975,10 @@ mod tests {
         let target = home.path().join("target");
         fs::write(&target, b"{}").unwrap();
         std::os::unix::fs::symlink(&target, &report).unwrap();
-        assert!(read_report_bytes(&report).is_err());
+        assert!(SavedFile::open(&report).is_err());
         fs::remove_file(&report).unwrap();
         fs::File::create(&report).unwrap().set_len(MAX_REPORT_BYTES + 1).unwrap();
-        let error = read_report_bytes(&report).unwrap_err();
+        let error = SavedFile::open(&report).err().unwrap();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert!(!serde_json::to_string(&error).unwrap().contains("CANARY_REPORT_3a5e"));
     }

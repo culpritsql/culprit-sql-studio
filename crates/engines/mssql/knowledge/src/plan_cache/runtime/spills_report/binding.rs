@@ -102,7 +102,7 @@ fn original<'a>(
     let mut capture = None;
     let mut ordinals = BTreeSet::new();
     for (index, position) in positions.enumerate() {
-        if !position.is_valid_with(DiagnosticEvidenceRef::is_valid) || index >= records as usize {
+        if !position.is_valid_with(DiagnosticEvidenceRef::can_be_opened) || index >= records as usize {
             return Err(locate_error!(invalid()));
         }
         match position {

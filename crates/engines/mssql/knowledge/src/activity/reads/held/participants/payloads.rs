@@ -23,11 +23,10 @@ pub fn attributes(
 ) -> Result<String> {
     let locator = RequestLocator::from_identity(statement).ok_or_else(invalid_data)?;
     let request = key.request.as_ref().ok_or_else(invalid_data)?;
-    if !crate::request_work::matches_identity(key, ActivityScopeBasis::RequestDatabase, statement)
-        || request_plan(plan).is_none()
-    {
+    if !crate::request_work::matches_identity(key, ActivityScopeBasis::RequestDatabase, statement) {
         return Err(invalid_data());
     }
+    let plan = request_plan(plan).ok_or_else(invalid_data)?;
     Ok(format!(
         "ordinal=\"{ordinal}\" session=\"{}\" login=\"{}\" request=\"{}\" started=\"{}\" handle=\"{}\" begin=\"{}\" end=\"{}\" database=\"{}\" plan=\"{}\"",
         key.session.id,
@@ -38,7 +37,7 @@ pub fn attributes(
         locator.start,
         locator.end,
         locator.database,
-        plan.for_the_server()
+        plan.for_the_server().ok_or_else(invalid_data)?
     ))
 }
 pub fn parameter(key: &ActivityKey, statement: &NativeIdentity, plan: &NativeIdentity) -> Result<SqlParameter> {

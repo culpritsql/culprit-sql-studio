@@ -14,6 +14,7 @@ use crate::test_support::{disclosure_probe, disclosure_snapshot, foreign_plan, h
 mod agreement;
 mod demo;
 mod plan_parity;
+mod shared_copy;
 
 struct SavedWorkspace {
     workspace: Arc<Workspace>,

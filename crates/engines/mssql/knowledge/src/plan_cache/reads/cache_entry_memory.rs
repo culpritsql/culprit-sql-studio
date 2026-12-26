@@ -84,8 +84,8 @@ fn parameter(focus: &CacheEntryMemoryFocus) -> Result<SqlParameter> {
         }
         xml.push_str(&format!(
             "<statement plan=\"{}\" sql=\"{}\" start=\"{}\" end=\"{}\" created=\"{}\" generation=\"{}\" database=\"{}\"/>",
-            identity.plan_handle.for_the_server(),
-            identity.sql_handle.for_the_server(),
+            identity.plan_handle.for_the_server().ok_or_else(invalid_data)?,
+            identity.sql_handle.for_the_server().ok_or_else(invalid_data)?,
             identity.statement_start_bytes,
             identity.statement_end_bytes,
             identity.created_without_offset,

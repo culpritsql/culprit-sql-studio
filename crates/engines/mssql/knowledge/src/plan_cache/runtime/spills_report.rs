@@ -38,10 +38,11 @@ pub use culprit_mssql_portable::reports::statements::{CompletedSpillState, Compl
 pub type CompletedSpillReference =
     culprit_mssql_portable::reports::statements::CompletedSpillReference<culprit_protocol::DiagnosticEvidenceRef>;
 
-fn position_key(position: &CompletedSpillReference) -> &str {
+/// A captured row has its place. A digest that is withheld from some readers can't order them.
+fn position_key(position: &CompletedSpillReference) -> (&str, u32) {
     match position {
-        CompletedSpillReference::NativeRead { observation_key, .. } => observation_key,
-        CompletedSpillReference::Captured { reference } => &reference.record_id,
+        CompletedSpillReference::NativeRead { observation_key, .. } => (observation_key, 0),
+        CompletedSpillReference::Captured { reference } => ("", reference.row_ordinal),
     }
 }
 
@@ -161,7 +162,7 @@ fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> 
             verify: t!("view.completed_spills.verify"),
         });
     }
-    entries.sort_by(|left, right| position_key(&left.observation).cmp(position_key(&right.observation)));
+    entries.sort_by(|left, right| position_key(&left.observation).cmp(&position_key(&right.observation)));
     let mut limitations = vec![
         t!("view.completed_spills.limit.population"),
         t!("view.completed_spills.limit.cause"),

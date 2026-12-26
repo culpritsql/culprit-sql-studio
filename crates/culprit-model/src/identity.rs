@@ -264,9 +264,13 @@ impl NativeIdentity {
     pub fn withheld(kind: impl Into<String>, name: impl Into<String>) -> Self {
         Self { original: Some(OriginalName::new(name)), ..Self::new(kind) }
     }
-    /// How the server knows it. Only for the server itself, and to compare two of them.
-    pub fn for_the_server(&self) -> &str {
-        self.original.as_ref().map_or(&self.id, OriginalName::for_the_server)
+    /// How the server knows it. Only for the server itself. `None` if a copy withheld it.
+    pub fn for_the_server(&self) -> Option<&str> {
+        self.original.as_ref().map_or(Some(&self.id), OriginalName::for_the_server)
+    }
+    /// Only to say whether two have the same name, like [`OriginalName::to_compare`].
+    pub fn to_compare(&self) -> &str {
+        self.original.as_ref().map_or(&self.id, OriginalName::to_compare)
     }
     pub fn qualified(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.qualifiers.insert(name.into(), value.into());

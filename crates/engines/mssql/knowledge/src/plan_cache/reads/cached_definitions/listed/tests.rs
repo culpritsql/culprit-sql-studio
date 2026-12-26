@@ -18,9 +18,8 @@ fn a_ranking_names_each_statement_and_says_how_many_there_are() {
 #[test]
 fn only_a_handle_goes_into_the_list() {
     let statement = |handle: &str| locator(&replace(&row(), &[("plan_handle", Val::Text(handle.into()))]));
-    let SqlParameter::Text(list) = parameter(&[statement("0x0A").unwrap(), statement("0x0B").unwrap()]) else {
-        panic!("one text")
-    };
+    let asked = [statement("0x0A").unwrap(), statement("0x0B").unwrap()];
+    let SqlParameter::Text(list) = parameter(&asked).unwrap() else { panic!("one text") };
     let sql = "02".repeat(64);
     assert_eq!(
         list,

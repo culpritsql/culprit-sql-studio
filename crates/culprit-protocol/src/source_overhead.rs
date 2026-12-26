@@ -194,11 +194,16 @@ impl<Summary: NativeSummary + Serialize> CapturedSourceAcquisition<Summary> {
     }
     pub fn is_valid(&self) -> bool {
         self.has_valid_body()
-            && self.fingerprint.is_valid()
-            && self.expected_fingerprint().is_ok_and(|expected| expected == self.fingerprint)
+            && (self.are_digests_withheld()
+                || self.fingerprint.is_valid()
+                    && self.expected_fingerprint().is_ok_and(|expected| expected == self.fingerprint))
+    }
+    /// The copy of a reader without the originals has neither of the two digests.
+    fn are_digests_withheld(&self) -> bool {
+        self.manifest_sha256.is_withheld() && self.fingerprint.is_withheld()
     }
     fn has_valid_body(&self) -> bool {
-        self.manifest_sha256.is_valid()
+        (self.manifest_sha256.is_valid() || self.are_digests_withheld())
             && self.summary.capture.is_valid()
             && self.summary.is_valid()
             && (self.seal != SourceAcquisitionSeal::Sealed || self.summary.finished_at.is_some())

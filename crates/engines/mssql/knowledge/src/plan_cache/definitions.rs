@@ -41,7 +41,7 @@ pub struct MssqlCachedPayload {
 }
 impl MssqlCachedPayload {
     pub fn is_valid(&self) -> bool {
-        self.native_sha256.as_ref().is_none_or(OriginalDigest::is_valid)
+        self.native_sha256.as_ref().is_none_or(OriginalDigest::can_be_opened)
             && self.payload.is_valid()
             && (!self.payload.is_available() || self.source_utf16_bytes.is_some() && self.native_sha256.is_some())
             && match &self.payload {

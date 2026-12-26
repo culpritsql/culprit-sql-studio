@@ -82,7 +82,8 @@ fn canonical_native_keys_and_known_database_incarnation_allow_an_endpoint_alias(
     database.location =
         culprit_model::identity::DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None };
     definition.change_definition(|row| {
-        let in_capitals = |handle: &Handle| handle.for_the_server().to_ascii_uppercase().replace("0X", "0x").into();
+        let in_capitals =
+            |handle: &Handle| handle.for_the_server().unwrap().to_ascii_uppercase().replace("0X", "0x").into();
         let identity = &mut row.context.identity;
         (identity.plan_handle, identity.sql_handle) =
             (in_capitals(&identity.plan_handle), in_capitals(&identity.sql_handle));

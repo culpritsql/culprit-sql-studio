@@ -411,7 +411,8 @@ fn a_request_without_a_statement_keeps_the_handle_of_its_text_and_never_as_a_sta
     assert!(statement.code.is_none() && matches!(statement.work(), RequestWork::Statement(_)));
     let row = facts(&fixture::without_statement(&metadata(42)));
     let code = row.code.as_ref().unwrap();
-    assert_eq!((code.identity.for_the_server(), &code.content), ("AB".repeat(64).as_str(), &CodeContent::Unknown));
+    let handle = "AB".repeat(64);
+    assert_eq!((code.identity.for_the_server(), &code.content), (Some(handle.as_str()), &CodeContent::Unknown));
     assert!(row.statement_identity.is_none() && row.is_valid());
     assert!(code.identity.contains(statement.statement_identity.as_ref().unwrap()));
     let begins = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text("0100AB".into()))]);
@@ -471,8 +472,8 @@ fn a_poll_asks_for_the_name_of_a_module_and_for_the_text_of_everything_else() {
     let record = |row: &NativeRow| rows::record(row).unwrap().unwrap();
     let code = |row: &NativeRow| record(row).facts.code.unwrap().identity;
     let (module, batch, statement) = (of("0300070010270000AB"), of("0200070010270000AB"), metadata(42));
-    assert_eq!(record(&module).wanted_text(100), Some(WantedText::name(&code(&module))));
-    assert_eq!(record(&batch).wanted_text(100), Some(WantedText::batch(&code(&batch), 100)));
+    assert_eq!(record(&module).wanted_text(100), WantedText::name(&code(&module)));
+    assert_eq!(record(&batch).wanted_text(100), WantedText::batch(&code(&batch), 100));
     let identity = record(&statement).facts.statement_identity.unwrap();
     assert_eq!(record(&statement).wanted_text(100), WantedText::statement(&identity, 100));
     assert_eq!(record(&fixture::awaiting_command(&metadata(42))).wanted_text(100), None);

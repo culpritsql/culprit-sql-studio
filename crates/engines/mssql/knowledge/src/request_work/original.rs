@@ -98,21 +98,10 @@ impl MssqlCurrentRequestPlan {
         }
     }
     pub fn matches_statement(&self, statement: &NativeIdentity) -> bool {
-        if decode_statement_identity(statement).is_none() {
-            return false;
-        }
         match self {
             // The cache was asked for the plan of exactly this statement.
-            Self::NoFinishedRun { .. } | Self::Unavailable { .. } => true,
-            Self::Observed { context, .. } => {
-                let identity = &context.identity;
-                identity.sql_handle.is_same(&statement.for_the_server().into())
-                    && statement.qualifiers.get("statement_start_offset")
-                        == Some(&identity.statement_start_bytes.to_string())
-                    && statement.qualifiers.get("statement_end_offset")
-                        == Some(&identity.statement_end_bytes.to_string())
-                    && statement.qualifiers.get("database_id") == Some(&context.database_id.to_string())
-            }
+            Self::NoFinishedRun { .. } | Self::Unavailable { .. } => decode_statement_identity(statement).is_some(),
+            Self::Observed { context, .. } => context.is_statement(statement),
         }
     }
 }

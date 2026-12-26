@@ -140,7 +140,7 @@ impl QueryDefinition {
             && self
                 .context
                 .iter()
-                .all(|(name, value)| name.len() <= 64 && value.for_the_server().len() <= Self::MAX_CONTEXT_VALUE_BYTES)
+                .all(|(name, value)| name.len() <= 64 && value.to_compare().len() <= Self::MAX_CONTEXT_VALUE_BYTES)
     }
 }
 

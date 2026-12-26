@@ -111,7 +111,7 @@ pub fn current_execution_profile_work(request: &ActivityRequestFocus) -> (Collec
     let work = &mut point.work;
     if let MssqlCurrentRequestPlan::Observed { context, .. } = &mut work.current_plan {
         // Controlled native cache fields follow the original selected statement before any canonical parent exists.
-        context.identity.sql_handle = format!("0x{}", statement.for_the_server()).into();
+        context.identity.sql_handle = format!("0x{}", statement.for_the_server().unwrap()).into();
         context.identity.statement_start_bytes = statement.qualifiers["statement_start_offset"].parse().unwrap();
         context.identity.statement_end_bytes = statement.qualifiers["statement_end_offset"].parse().unwrap();
         context.database_id = statement.qualifiers["database_id"].parse().unwrap();

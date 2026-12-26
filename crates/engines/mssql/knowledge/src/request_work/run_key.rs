@@ -11,17 +11,20 @@ use culprit_protocol::activity::{RequestWork, RunKey, RunningPart, RunningReques
 /// nested call. There, neither `sys.dm_exec_requests` nor `sys.dm_exec_connections` names the outer procedure, as
 /// measured on SQL Server 2022, so only the inner one is known.
 pub(crate) fn run_keys(level: u32, request: RunningRequest<'_>) -> Vec<RunKey> {
-    let named = match request.work {
+    let (handle, place) = match request.work {
         RequestWork::Statement(statement) => {
-            decode_statement_identity(statement).map(|at| (at.handle, at.database, at.start == 0 && at.end == -1))
+            let place = decode_statement_identity(statement);
+            (statement.for_the_server(), place.map(|at| (at.database, at.start == 0 && at.end == -1)))
         }
         RequestWork::Code(code) => {
             let database = code.qualifier("database_id").and_then(|database| database.parse().ok());
-            database.map(|database| (code.for_the_server(), database, false))
+            (code.for_the_server(), database.map(|database| (database, false)))
         }
-        RequestWork::Unnamed => None,
+        RequestWork::Unnamed => return vec![],
     };
-    let Some((handle, database, is_whole_text)) = named.filter(|(handle, ..)| !begins(handle)) else { return vec![] };
+    // In a copy that withheld the handle, nothing recognizes the request in another read.
+    let known = handle.filter(|handle| !begins(handle)).zip(place);
+    let Some((handle, (database, is_whole_text))) = known else { return vec![] };
     if let Some(module) = module(handle).map(CodeIdentity::new) {
         return match level {
             0 | 1 => vec![RunKey::Code { id: module }],
@@ -83,7 +86,7 @@ mod tests {
     fn every_statement_of_a_procedure_has_the_key_of_the_procedure() {
         let first = keys(1, PROCEDURE, 0, 80);
         let [RunKey::Code { id }] = first.as_slice() else { panic!("{first:?}") };
-        assert_eq!((id.for_the_server(), id.qualifier("database_id")), ("293", Some("5")));
+        assert_eq!((id.for_the_server(), id.qualifier("database_id")), (Some("293"), Some("5")));
         assert_eq!(first, keys(1, PROCEDURE, 80, -1));
         // Its plan is another one after it was altered, and then so is the end of the handle.
         assert_eq!(first, keys(1, "03000500250100000000FF0000000000", 0, 80));

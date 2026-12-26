@@ -195,7 +195,7 @@ pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::{LimitedResource, MeasuredLoad, MeasurementScope};
 pub use original_digest::OriginalDigest;
-pub use original_name::{NativeValue, OriginalName};
+pub use original_name::{NativeValue, OriginalName, SavedCopy};
 pub use plan::Deadlock;
 #[cfg(culprit_browser_catalog)]
 pub use plan::deadlock;

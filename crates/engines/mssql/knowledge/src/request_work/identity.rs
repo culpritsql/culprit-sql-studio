@@ -8,17 +8,19 @@ use culprit_model::{
 use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, NameLookup, RequestCode};
 
+/// The column with the handle of the text that a request runs.
+const REQUEST_TEXT: &str = "sys.dm_exec_requests.sql_handle";
+
 /// The text of a request, whichever of its statements runs.
-fn code(handle: &str, database: u32) -> Option<NativeIdentity> {
-    let handle = Handle::from(handle);
-    (handle.names_an_entry() && !handle.is_literal() && (1..=i16::MAX as u32).contains(&database))
-        .then(|| handle.identity("sys.dm_exec_requests.sql_handle").qualified("database_id", database.to_string()))
+fn code(handle: &Handle, database: u32) -> Option<NativeIdentity> {
+    (handle.names_an_entry() && handle.is_bare() && (1..=i16::MAX as u32).contains(&database))
+        .then(|| handle.identity(REQUEST_TEXT).qualified("database_id", database.to_string()))
 }
 
 /// The text that a handle stands for. A handle begins with 02 if SQL Server keeps a plan for that text, and with 01 if it
 /// doesn't, for example for ALTER TABLE, BEGIN TRANSACTION and EXEC. Zeros stand for no text.
 pub fn mssql_text_identity(handle: &str, database: u32) -> Option<CodeIdentity> {
-    code(handle, database).map(CodeIdentity::new)
+    code(&handle.into(), database).map(CodeIdentity::new)
 }
 
 /// While a call begins, SQL Server gives a handle that begins with 00 or 01, and soon another one.
@@ -30,7 +32,7 @@ pub(super) fn begins(handle: &str) -> bool {
 /// after the last statement of a procedure. While a call begins, it gives a handle that begins with 00 or 01, and soon
 /// another one. So such a handle can't recognize the request again.
 pub fn mssql_request_code_identity(handle: &str, database: u32) -> Option<CodeIdentity> {
-    code(handle, database).filter(|_| !begins(handle)).map(CodeIdentity::new)
+    code(&handle.into(), database).filter(|_| !begins(handle)).map(CodeIdentity::new)
 }
 
 /// The bytes of a handle say what it stands for. Microsoft doesn't document them. On SQL Server 2022 they agreed with
@@ -64,7 +66,8 @@ pub fn mssql_code_phase(code: &RequestCode, command: Option<&str>, wait: Option<
     let ended = match command {
         Some("AWAITING COMMAND") => matches!(code.content, CodeContent::Module { .. }),
         Some("EXECUTE") => {
-            code.identity.for_the_server().starts_with("04") && wait.is_some_and(|wait| wait.starts_with("PAGELATCH_"))
+            code.identity.for_the_server().is_some_and(|handle| handle.starts_with("04"))
+                && wait.is_some_and(|wait| wait.starts_with("PAGELATCH_"))
         }
         _ => false,
     };
@@ -104,6 +107,10 @@ pub(super) fn module(handle: &str) -> Option<NativeIdentity> {
 }
 
 pub fn mssql_request_statement_identity(handle: &str, start: u32, end: i32, database: u32) -> Option<NativeIdentity> {
+    statement(&handle.into(), start, end, database)
+}
+
+fn statement(handle: &Handle, start: u32, end: i32, database: u32) -> Option<NativeIdentity> {
     if !start.is_multiple_of(2)
         || start > i32::MAX as u32
         || !(end == -1 || end >= 0 && end % 2 == 0 && end as u32 >= start)
@@ -116,14 +123,17 @@ pub fn mssql_request_statement_identity(handle: &str, start: u32, end: i32, data
             .qualified("statement_end_offset", end.to_string()),
     )
 }
-pub struct StatementLocator<'a> {
-    pub handle: &'a str,
+
+/// The text, and the place of the statement in it. A copy that somebody shared can have withheld the handle of the text.
+/// Then it still says which rows are about the same statement, and nobody can ask a server for it.
+pub struct StatementLocator {
+    pub handle: Handle,
     pub start: u32,
     pub end: i32,
     pub database: u32,
 }
 
-pub fn decode_statement_identity(identity: &NativeIdentity) -> Option<StatementLocator<'_>> {
+pub fn decode_statement_identity(identity: &NativeIdentity) -> Option<StatementLocator> {
     if !identity.is_valid() || identity.qualifiers.len() != 4 {
         return None;
     }
@@ -136,11 +146,14 @@ pub fn decode_statement_identity(identity: &NativeIdentity) -> Option<StatementL
     let (Ok(start), Ok(end), Ok(database)) = (u32::try_from(start), i32::try_from(end), u32::try_from(database)) else {
         return None;
     };
-    let handle = identity.for_the_server();
-    let canonical = mssql_request_statement_identity(handle, start, end, database)?;
-    // The identity of a batch that shows its handle to every reader is refused too.
-    (canonical == *identity).then_some(StatementLocator { handle, start, end, database })
+    // The identity of a batch that shows its handle to every reader is refused here.
+    let handle = Handle::of(identity, REQUEST_TEXT)?;
+    let made = statement(&handle, start, end, database)?;
+    // What a text is, only the identity says: a handle that a copy withheld doesn't.
+    let made = NativeIdentity { id: identity.id.clone(), ..made };
+    (made == *identity).then_some(StatementLocator { handle, start, end, database })
 }
+
 pub fn matches_identity(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
     scope == ActivityScopeBasis::RequestDatabase
         && actor_is_valid(actor)

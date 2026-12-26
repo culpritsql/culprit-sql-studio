@@ -62,7 +62,10 @@ impl NativeCatalogDefinition {
             && self.properties.iter().all(|(key, value)| valid_evidence_key(key) && value.len() <= 16 * 1024)
             && [&self.definition, &self.predicate].into_iter().flatten().all(|value| value.is_valid())
             && self.digests.len() <= 8
-            && self.digests.iter().all(|(covers, digest)| valid_evidence_key(covers) && digest.is_md5())
+            && self
+                .digests
+                .iter()
+                .all(|(covers, digest)| valid_evidence_key(covers) && (digest.is_md5() || digest.is_withheld()))
     }
     pub fn redact(&mut self, grammar: &crate::GrammarProfile) {
         for expression in [&mut self.definition, &mut self.predicate].into_iter().flatten() {

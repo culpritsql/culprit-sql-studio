@@ -25,7 +25,7 @@ mod signal_rules;
 #[cfg(not(target_arch = "wasm32"))]
 mod sql_helpers;
 mod statement_markers;
-pub use handle::Handle;
+pub use handle::{Handle, is_batch};
 pub use statement_markers::mark_mssql_statements;
 
 #[cfg(feature = "native-profile")]

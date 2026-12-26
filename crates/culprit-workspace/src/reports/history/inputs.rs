@@ -89,12 +89,14 @@ pub(super) enum Baseline {
 
 impl Baseline {
     pub(super) fn read(self, path: &Path, roster: &Roster) -> ReadResult<Snapshot> {
-        let bytes = reports::read_file(path).map_err(|_| ReadFailure::Unreadable)?;
-        let mut snapshot = match self {
-            Self::Full => reports::decode_saved_snapshot(path, &bytes, Some(roster), None),
-            Self::Operational => reports::decode_counter_baseline_snapshot(path, &bytes),
-        }
-        .map_err(|error| ReadFailure::snapshot(&error, &bytes))?;
+        let file = reports::SavedFile::open(path).map_err(|_| ReadFailure::Unreadable)?;
+        let mut snapshot = file.read(|bytes| {
+            let read = match self {
+                Self::Full => reports::decode_saved_snapshot(path, bytes, Some(roster), None),
+                Self::Operational => reports::decode_counter_baseline_snapshot(path, bytes),
+            };
+            read.map_err(|error| ReadFailure::snapshot(&error, bytes))
+        })?;
         reports::admit_history(&snapshot, roster).map_err(|_| ReadFailure::Incompatible)?;
         if matches!(self, Self::Full) {
             snapshot.render_recorded_messages();

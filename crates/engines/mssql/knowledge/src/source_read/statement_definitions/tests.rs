@@ -126,7 +126,7 @@ fn a_question_names_one_to_sixteen_different_statements() {
     assert!(admits_selection(&named(16)) && !admits_selection(&named(17)));
     let mut twice = named(2);
     twice[1] = CachedStatementLocator {
-        sql_handle: twice[0].sql_handle.for_the_server().to_uppercase().replace("0X", "0x").into(),
+        sql_handle: twice[0].sql_handle.for_the_server().unwrap().to_uppercase().replace("0X", "0x").into(),
         ..twice[0].clone()
     };
     assert!(!admits_selection(&twice));

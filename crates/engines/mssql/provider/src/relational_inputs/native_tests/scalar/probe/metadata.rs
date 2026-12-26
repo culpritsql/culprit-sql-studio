@@ -61,8 +61,8 @@ fn selected_query(object: i64, selection: Selection<'_>) -> Result<(String, Vec<
         }
         let identity = &original.identity;
         parameters.extend([
-            Parameter::Text(identity.plan_handle.for_the_server().into()),
-            Parameter::Text(identity.sql_handle.for_the_server().into()),
+            Parameter::Text(identity.plan_handle.for_the_server().ok_or_else(invalid_data)?.into()),
+            Parameter::Text(identity.sql_handle.for_the_server().ok_or_else(invalid_data)?.into()),
             Parameter::Integer(i64::from(identity.statement_start_bytes)),
             Parameter::Integer(i64::from(identity.statement_end_bytes)),
             Parameter::Integer(identity.plan_generation.parse().map_err(|_| invalid_data())?),

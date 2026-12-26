@@ -14,6 +14,7 @@ use crate::row::{NativeRow, code, invalid_data, text};
 use crate::source_read::statement_definitions::MAX_SELECTED_STATEMENTS;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
+use culprit_mssql_portable::Handle;
 
 pub const STATEMENTS_PER_LIST: usize = MAX_SELECTED_STATEMENTS;
 
@@ -56,20 +57,21 @@ OPTION(MAXDOP 1)"#
     )
 }
 
-/// The statements that one list asks for.
-pub fn parameter(statements: &[CachedStatementLocator]) -> SqlParameter {
+/// The statements that one list asks for. A copy can have withheld the handle of one, and then nobody can ask for it.
+pub fn parameter(statements: &[CachedStatementLocator]) -> Result<SqlParameter> {
     let mut selectors = String::from("<statements>");
     for (ordinal, statement) in statements.iter().enumerate() {
         let CachedStatementLocator { plan_handle, sql_handle, statement_start_bytes, statement_end_bytes, .. } =
             statement;
-        let (plan_handle, sql_handle) = (plan_handle.for_the_server(), sql_handle.for_the_server());
+        let known = |handle: &Handle| handle.for_the_server().map(str::to_owned).ok_or_else(invalid_data);
+        let (plan_handle, sql_handle) = (known(plan_handle)?, known(sql_handle)?);
         selectors.push_str(&format!(
             "<statement ordinal=\"{ordinal}\" plan=\"{plan_handle}\" sql=\"{sql_handle}\" begin=\"{statement_start_bytes}\" \
              end=\"{statement_end_bytes}\"/>"
         ));
     }
     selectors.push_str("</statements>");
-    SqlParameter::Text(selectors)
+    Ok(SqlParameter::Text(selectors))
 }
 
 /// One row for each statement that the cache still has. The text and the plan are read first, and only then which text the
@@ -120,7 +122,7 @@ pub async fn rows<R: crate::session::SqlServerSession>(
     let ranked = reader.query(&ranking_sql(), limit, most).await.map_err(crate::session::ReadError::into_error)?;
     let mut rows = Vec::new();
     for list in Ranking::decode(&ranked)?.statements.chunks(STATEMENTS_PER_LIST) {
-        let listed = reader.query(&list_sql(limits), vec![parameter(list)], list.len() * 2).await;
+        let listed = reader.query(&list_sql(limits), vec![parameter(list)?], list.len() * 2).await;
         rows.extend(listed.map_err(crate::session::ReadError::into_error)?);
     }
     Ok(rows)

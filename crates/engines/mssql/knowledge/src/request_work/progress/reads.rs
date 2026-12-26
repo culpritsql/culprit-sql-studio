@@ -136,13 +136,16 @@ fn parameters(
     let number = |value: &str| value.parse::<i64>().map(SqlParameter::Integer).map_err(|_| invalid_data());
     let qualifier =
         |name: &str| statement.qualifiers.get(name).ok_or_else(invalid_data).and_then(|value| number(value));
+    let named = |handle: &NativeIdentity| {
+        handle.for_the_server().map(|handle| SqlParameter::Text(handle.into())).ok_or_else(invalid_data)
+    };
     Ok(vec![
         number(&key.session.id)?,
         number(&request.id)?,
         SqlParameter::Text(key.session.generation.clone()),
         SqlParameter::Text(request.generation.clone()),
-        SqlParameter::Text(statement.for_the_server().into()),
-        SqlParameter::Text(plan.for_the_server().into()),
+        named(statement)?,
+        named(plan)?,
         qualifier("statement_start_offset")?,
         qualifier("statement_end_offset")?,
         qualifier("database_id")?,

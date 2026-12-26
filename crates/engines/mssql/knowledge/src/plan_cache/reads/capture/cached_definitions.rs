@@ -113,11 +113,11 @@ impl<const SELECTED: bool> CacheRecipe for CachedDefinitions<SELECTED> {
     }
     fn next(&self, layout: &Self::Layout, _: usize) -> Result<Option<StreamQuery>> {
         let list = layout.list();
-        Ok((!list.is_empty()).then(|| StreamQuery {
-            sql: self.query(layout),
-            parameters: vec![listed::parameter(list)],
-            row_limit: list.len() * 2,
-        }))
+        if list.is_empty() {
+            return Ok(None);
+        }
+        let parameters = vec![listed::parameter(list)?];
+        Ok(Some(StreamQuery { sql: self.query(layout), parameters, row_limit: list.len() * 2 }))
     }
     fn decode(
         &self,

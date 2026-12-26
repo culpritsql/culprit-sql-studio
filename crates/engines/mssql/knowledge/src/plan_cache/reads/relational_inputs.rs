@@ -112,18 +112,19 @@ impl Bindings {
             return Ok(VerifiedBindings::default());
         }
         let rows = reader
-            .query(sql::VERIFY, vec![self.parameter()], self.pairs.len() + 1)
+            .query(sql::VERIFY, vec![self.parameter()?], self.pairs.len() + 1)
             .await
             .map_err(ReadError::into_error)?;
         self.accept(rows)
     }
-    pub fn parameter(&self) -> SqlParameter {
+    pub fn parameter(&self) -> Result<SqlParameter> {
         let mut selectors = String::from("<plans>");
         for plan in self.pairs.keys() {
-            selectors.push_str(&format!("<plan handle=\"{}\"/>", plan.for_the_server()));
+            let plan = plan.for_the_server().ok_or_else(invalid_data)?;
+            selectors.push_str(&format!("<plan handle=\"{plan}\"/>"));
         }
         selectors.push_str("</plans>");
-        SqlParameter::Text(selectors)
+        Ok(SqlParameter::Text(selectors))
     }
     fn accept(&self, rows: Vec<NativeRow>) -> Result<VerifiedBindings> {
         if rows.len() > self.pairs.len() {

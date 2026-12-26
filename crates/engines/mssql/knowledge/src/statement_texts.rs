@@ -47,13 +47,13 @@ enum Source {
 impl WantedText {
     pub fn statement(statement: &NativeIdentity, largest: u32) -> Option<Self> {
         let locator = decode_statement_identity(statement)?;
-        let source = Source::Handle(locator.handle.to_owned());
+        let source = Source::Handle(locator.handle.for_the_server()?.to_owned());
         Some(Self { source, start: locator.start, end: locator.end, largest })
     }
 
     /// The whole text that the client sent, or the whole procedure.
-    pub fn batch(code: &CodeIdentity, largest: u32) -> Self {
-        Self { source: Source::Handle(code.for_the_server().to_owned()), start: 0, end: -1, largest }
+    pub fn batch(code: &CodeIdentity, largest: u32) -> Option<Self> {
+        Some(Self { source: Source::Handle(code.for_the_server()?.to_owned()), start: 0, end: -1, largest })
     }
 
     /// The last batch of an idle session, or the procedure that it called. The two times are those of its last request.
@@ -69,7 +69,7 @@ impl WantedText {
     }
 
     /// The name of the procedure that runs, and whether somebody changes it. SQL Server named no statement in it.
-    pub fn name(code: &CodeIdentity) -> Self {
+    pub fn name(code: &CodeIdentity) -> Option<Self> {
         Self::batch(code, 0)
     }
 

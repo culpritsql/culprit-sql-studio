@@ -96,6 +96,20 @@ fn adversarial_floating_elapsed_values_roundtrip_with_their_consistency_fingerpr
     }
 }
 #[test]
+fn a_copy_without_both_digests_can_be_opened_and_one_with_either_of_them_can_not() {
+    let original = original();
+    let copy = culprit_model::advice_sql::for_any_reader(|| serde_json::to_value(&original)).unwrap();
+    let opened = |copy: &serde_json::Value| serde_json::from_value::<CapturedSourceAcquisition>(copy.clone()).unwrap();
+    assert!(opened(&copy).is_valid());
+    let whole = serde_json::to_value(&original).unwrap();
+    for digest in ["manifest_sha256", "fingerprint"] {
+        let mut half = copy.clone();
+        assert_ne!(half[digest], whole[digest], "{digest} is withheld");
+        half[digest] = whole[digest].clone();
+        assert!(!opened(&half).is_valid(), "{digest}");
+    }
+}
+#[test]
 fn altered_summary_preview_native_body_and_missing_nullable_slots_cannot_restore_a_valid_saved_original() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();

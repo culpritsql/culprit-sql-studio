@@ -41,7 +41,7 @@ impl RequestLocator {
     pub fn from_identity(identity: &NativeIdentity) -> Option<Self> {
         let locator = decode_statement_identity(identity)?;
         Some(Self {
-            handle: locator.handle.to_ascii_uppercase(),
+            handle: locator.handle.for_the_server()?.to_ascii_uppercase(),
             start: locator.start as i32,
             end: locator.end,
             database: locator.database as i32,
@@ -59,7 +59,7 @@ impl RequestLocator {
             RequestWork::Statement(identity) => Self::from_identity(identity),
             RequestWork::Code(code) => {
                 let database = code.qualifier("database_id")?.parse().ok()?;
-                Self::from_native(code.for_the_server().into(), NO_STATEMENT, NO_STATEMENT, database)
+                Self::from_native(code.for_the_server()?.into(), NO_STATEMENT, NO_STATEMENT, database)
             }
             RequestWork::Unnamed => None,
         }
@@ -88,7 +88,7 @@ mod tests {
         let locator = RequestLocator::from_native("aB12".into(), 4, -1, 7).unwrap();
         let identity = locator.statement().unwrap();
         assert_eq!(locator.code(), None);
-        assert_eq!(identity.for_the_server(), "AB12");
+        assert_eq!(identity.for_the_server(), Some("AB12"));
         assert_eq!(identity.qualifiers["database_id"], "7");
         assert!(locator.continues(&RequestLocator::from_identity(&identity).unwrap()));
         for qualifier in ["database_id", "statement_start_offset", "statement_end_offset"] {
@@ -134,7 +134,7 @@ mod tests {
             |handle: &str, start, database| RequestLocator::from_native(handle.into(), start, -1, database).unwrap();
         let batch = of("aB12", -1, 7);
         let code = batch.code().unwrap().identity;
-        assert_eq!((code.for_the_server(), code.qualifier("database_id")), ("AB12", Some("7")));
+        assert_eq!((code.for_the_server(), code.qualifier("database_id")), (Some("AB12"), Some("7")));
         assert_eq!(batch.statement(), None);
         let again = RequestLocator::of(RequestWork::Code(&code)).unwrap();
         assert!(again.continues(&batch) && batch.continues(&again) && !again.has_statement());

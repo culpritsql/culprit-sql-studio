@@ -73,8 +73,8 @@ impl RecordedWork {
         match &self.work {
             Work::Statement(statement) => WantedText::statement(statement, LARGEST_TEXT),
             // The text of a whole procedure says little about the one statement that waited.
-            Work::Code(code) if self.is_module() => Some(WantedText::name(code)),
-            Work::Code(code) => Some(WantedText::batch(code, LARGEST_TEXT)),
+            Work::Code(code) if self.is_module() => WantedText::name(code),
+            Work::Code(code) => WantedText::batch(code, LARGEST_TEXT),
             Work::LastBatch { began, ended } => {
                 WantedText::last_batch(&self.asked.key.session, began, ended, LARGEST_TEXT)
             }
@@ -122,7 +122,7 @@ impl RecordedWork {
 
 fn code_of(identity: CodeIdentity) -> RequestCode {
     let database = identity.qualifier("database_id").and_then(|id| id.parse().ok());
-    let named = database.and_then(|database| mssql_request_code(identity.for_the_server(), database));
+    let named = database.and_then(|database| mssql_request_code(identity.for_the_server()?, database));
     // SQL Server keeps no plan for some statements, and their handle doesn't say what it stands for.
     named.unwrap_or(RequestCode { identity, content: CodeContent::Unknown, phase: CodePhase::Unknown })
 }

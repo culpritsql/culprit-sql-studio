@@ -55,7 +55,7 @@ async fn one_procedure_that_is_being_changed_costs_only_its_own_text() {
     let wanted = [
         statement(MODULE, 40, 90),
         statement(BATCH, 0, -1),
-        WantedText::batch(&CodeIdentity::new(culprit_model::NativeIdentity::new("0200FF")), 100),
+        WantedText::batch(&CodeIdentity::new(culprit_model::NativeIdentity::new("0200FF")), 100).unwrap(),
         statement(BATCH, 8, 20),
         statement(BATCH, 30, 40),
     ];
@@ -84,7 +84,7 @@ async fn one_procedure_that_is_being_changed_costs_only_its_own_text() {
 #[tokio::test]
 async fn the_name_stays_when_the_text_is_held_back() {
     let code = CodeIdentity::new(culprit_model::NativeIdentity::new(MODULE));
-    let wanted = [statement(MODULE, 40, 90), WantedText::name(&code)];
+    let wanted = [statement(MODULE, 40, 90), WantedText::name(&code).unwrap()];
     let mut reader = FakeRead::new(vec![Ok(vec![
         named(0, Some("being-changed"), None, None, None, Some("dbo.Close day")),
         named(1, Some("not-collected"), None, None, None, Some("dbo.Close day")),
@@ -132,7 +132,7 @@ async fn the_last_batch_of_an_idle_session_comes_with_its_handle() {
     let mut reader = FakeRead::new(vec![Ok(vec![last(0, None, Some(batch), Some(handle)), text(1, "SELECT 1")])]);
     let answers = statement_texts(&mut reader, &wanted).await.unwrap().texts;
     assert_eq!(answers[0].text, Ok(batch.into()));
-    assert_eq!(answers[0].code.as_ref().map(|code| code.for_the_server()), Some(handle));
+    assert_eq!(answers[0].code.as_ref().and_then(|code| code.for_the_server()), Some(handle));
     assert_eq!((answers[1].text.clone(), answers[1].code.clone()), (Ok("SELECT 1".into()), None));
     let SqlParameter::Text(xml) = &reader.calls[0].parameters[0] else { panic!("the sessions are text") };
     let session = "session=\"61\" login=\"2026-12-25T15:21:44.2633333\" began=\"2026-12-25T15:21:45.3900000\" \

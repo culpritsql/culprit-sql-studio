@@ -28,8 +28,8 @@ fn row_of(read: CacheRead, selected: &CachedStatementContext) -> NativeRow {
         &native::frame(read, Some(true)),
         &[
             ("database_id", Val::Int(7)),
-            ("plan_handle", Val::Text(selected.identity.plan_handle.for_the_server().into())),
-            ("sql_handle", Val::Text(selected.identity.sql_handle.for_the_server().into())),
+            ("plan_handle", Val::Text(selected.identity.plan_handle.for_the_server().unwrap().into())),
+            ("sql_handle", Val::Text(selected.identity.sql_handle.for_the_server().unwrap().into())),
             ("statement_start_offset", Val::Int(selected.identity.statement_start_bytes.into())),
             ("statement_end_offset", Val::Int(selected.identity.statement_end_bytes.into())),
             ("creation_time", Val::Text(selected.identity.created_without_offset.clone())),
@@ -133,10 +133,10 @@ async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact
     let payloads = calls.iter().filter(|call| call.sql.contains("SELECT TOP (@P1) qs.plan_handle")).collect::<Vec<_>>();
     let [payload] = payloads.as_slice() else { panic!() };
     assert!(
-        matches!(&payload.parameters[1],Parameter::Text(value) if value == selected.identity.plan_handle.for_the_server())
+        matches!(&payload.parameters[1],Parameter::Text(value) if Some(value.as_str()) == selected.identity.plan_handle.for_the_server())
     );
     assert!(
-        matches!(&payload.parameters[2],Parameter::Text(value) if value == selected.identity.sql_handle.for_the_server())
+        matches!(&payload.parameters[2],Parameter::Text(value) if Some(value.as_str()) == selected.identity.sql_handle.for_the_server())
     );
     assert!(
         matches!(&payload.parameters[3],Parameter::Integer(value) if *value == i64::from(selected.identity.statement_start_bytes))

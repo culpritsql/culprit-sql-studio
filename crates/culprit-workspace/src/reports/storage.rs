@@ -422,10 +422,10 @@ pub(crate) enum ReplayPurpose {
 }
 
 /// The collected data from the same opened report, held until a selection succeeds.
-pub(crate) struct DeferredCollection(Value);
+pub(crate) struct DeferredCollection(super::SavedDocument);
 
 impl DeferredCollection {
-    fn check(input: &Value, mut value: Value) -> Result<Self, SavedInputError> {
+    fn check(input: &Value, mut value: Value, copy: culprit_model::SavedCopy) -> Result<Self, SavedInputError> {
         check_snapshot_format(input)?;
         check_snapshot_format(&value)?;
         if !acquisition_header(input)?.acquisition().matches(&acquisition_header(&value)?.acquisition()) {
@@ -433,7 +433,7 @@ impl DeferredCollection {
         }
         preflight_plans(&value, None)?;
         check_collected_snapshot_shape(&mut value)?;
-        Ok(Self(value))
+        Ok(Self(super::SavedDocument { value, copy }))
     }
 
     pub(super) fn admit(
@@ -441,10 +441,11 @@ impl DeferredCollection {
         input: &culprit_core::SnapshotDraft,
         roster: &culprit_model::Roster,
     ) -> Result<Box<culprit_core::SnapshotDraft>, SavedInputError> {
-        if !crate::analysis::Acquisition::from(input).matches(&acquisition_header(&self.0)?.acquisition()) {
+        let super::SavedDocument { value, copy } = self.0;
+        if !crate::analysis::Acquisition::from(input).matches(&acquisition_header(&value)?.acquisition()) {
             return Err(SavedInputError::Plan(culprit_model::EngineRefusal::InvalidSource.into()));
         }
-        let collected = read_snapshot(self.0, Some(roster))?;
+        let collected = copy.read(|| read_snapshot(value, Some(roster)))?;
         let owner = roster.require(&input.server.engine).map_err(SavedInputError::Plan)?;
         culprit_core::ResolvedSnapshot::open(&collected, roster, owner).map_err(SavedInputError::Plan)?;
         Ok(collected)
@@ -562,10 +563,20 @@ pub(super) fn analysis_input(
     roster: Option<&culprit_model::Roster>,
     purpose: ReplayPurpose,
 ) -> Result<crate::analysis::Input, SavedInputError> {
-    replay_input(value, roster, purpose).map(|(input, _)| input)
+    let document = super::SavedDocument { value, copy: culprit_model::SavedCopy::of(b"a test's own report") };
+    replay_input(document, roster, purpose).map(|(input, _)| input)
 }
 
 pub(super) fn replay_input(
+    super::SavedDocument { value, copy }: super::SavedDocument,
+    roster: Option<&culprit_model::Roster>,
+    purpose: ReplayPurpose,
+) -> Result<(crate::analysis::Input, Option<DeferredCollection>), SavedInputError> {
+    copy.read(|| replay_input_of(copy, value, roster, purpose))
+}
+
+fn replay_input_of(
+    copy: culprit_model::SavedCopy,
     mut value: Value,
     roster: Option<&culprit_model::Roster>,
     purpose: ReplayPurpose,
@@ -598,7 +609,7 @@ pub(super) fn replay_input(
                     None
                 };
                 let collected = if purpose == ReplayPurpose::SelectRoute {
-                    deferred = collected.map(|value| DeferredCollection::check(&snapshot, value)).transpose()?;
+                    deferred = collected.map(|value| DeferredCollection::check(&snapshot, value, copy)).transpose()?;
                     None
                 } else {
                     rejected_binding = refuse_mismatched_acquisition(&snapshot, collected.as_ref(), roster, purpose)?;
@@ -623,7 +634,7 @@ pub(super) fn replay_input(
                     .get_mut("collected")
                     .map(Value::take)
                     .filter(|value| !value.is_null())
-                    .map(|value| DeferredCollection::check(&evidence["input"], value))
+                    .map(|value| DeferredCollection::check(&evidence["input"], value, copy))
                     .transpose()?;
             } else {
                 rejected_binding = refuse_mismatched_acquisition(
@@ -794,7 +805,7 @@ mod tests {
             serde_json::to_value(culprit_model::identity::NativeIdentity::new("second")).unwrap();
         let expected = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
         assert!(matches!(
-            DeferredCollection::check(&input, collected),
+            DeferredCollection::check(&input, collected, culprit_model::SavedCopy::of(b"")),
             Err(SavedInputError::Plan(error)) if error.code == expected.code && error.message == expected.message
         ));
     }

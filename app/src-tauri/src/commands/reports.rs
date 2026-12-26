@@ -228,6 +228,10 @@ pub(crate) async fn dashboard(
     .await
 }
 #[cfg(test)]
+#[path = "../../../../tests/support/shared_copy.rs"]
+mod shared_copy;
+
+#[cfg(test)]
 mod report_projection_tests {
     use super::*;
     use crate::commands::{activity, connections, localization::AppLanguage, plans, reports};
@@ -395,6 +399,45 @@ mod report_projection_tests {
             let displayed = culprit_workspace::present_report_for_app(&roster, report).unwrap().0;
             assert_eq!(displayed["findings"][index]["fix"]["sql"], expected);
             assert!(displayed.get("evidence").is_none());
+        }
+    }
+
+    /// SQL Server's handles are withheld in it. The app still shows which statement of the scan a finding is about.
+    #[test]
+    fn desktop_opens_a_shared_copy_and_finds_the_statements_that_it_names() {
+        use super::shared_copy::{HANDLES, with_cached_statements};
+        let roster = culprit_portable_roster::builtin_roster();
+        let folder = std::env::temp_dir().join(format!("culprit-shared-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, content: Vec<u8>| {
+            let path = folder.join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        };
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
+        let scan = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        let scan = with_cached_statements(scan, HANDLES, "private-note", 40);
+        let original = write("scan.json", serde_json::to_vec(&scan).unwrap());
+        let original = culprit_workspace::reading::open_in(&original, &roster).unwrap();
+        let admitted = culprit_workspace::resolve_report(&original, &roster).unwrap();
+        let shared = culprit_workspace::presentation::disclosure::report(&admitted).unwrap();
+        let shared = culprit_model::advice_sql::for_any_reader(|| serde_json::to_vec(&shared)).unwrap();
+        let shared = write("copy.json", shared);
+        let text = std::fs::read_to_string(&shared).unwrap();
+        assert!(!text.contains("private-note") && HANDLES.all().iter().all(|handle| !text.contains(&handle[2..])));
+
+        let opened = culprit_workspace::reading::open_in(&shared, &roster).unwrap();
+        let shown = culprit_workspace::present_report_for_app(&roster, opened).unwrap().0;
+        std::fs::remove_dir_all(&folder).unwrap();
+        let rows = shown["snapshot"]["pressure"]["grants"][0]["observations"].as_array().unwrap();
+        let statements = rows.iter().map(|row| &row["context"]["identity"]).collect::<Vec<_>>();
+        assert_eq!(statements[0]["sql_handle"], statements[1]["sql_handle"], "both plans are of one batch");
+        assert_ne!(statements[0]["plan_handle"], statements[1]["plan_handle"]);
+        let findings = shown["findings"].as_array().unwrap().iter();
+        let named = findings.filter_map(|finding| finding["facts"].get("statement_grant")).collect::<Vec<_>>();
+        assert_eq!(named.len(), 2);
+        for named in named {
+            assert_eq!(statements.iter().filter(|statement| ***statement == named["identity"]).count(), 1);
         }
     }
 

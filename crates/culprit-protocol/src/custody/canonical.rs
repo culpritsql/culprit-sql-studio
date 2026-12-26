@@ -130,11 +130,33 @@ impl<Row: RetainedRecord> CanonicalRecord<Row> {
         manifest_sha256: &str,
         row_ordinal: u32,
     ) -> Result<DiagnosticEvidenceRef> {
+        let reference = self.place(source, scope_id, manifest_sha256, row_ordinal)?;
+        reference.is_valid().then_some(reference).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
+    /// For a row of a copy without digests. The ones that could be made here would cover the row as the copy shows it.
+    pub(crate) fn reference_without_digests(
+        self,
+        source: &Row::Source,
+        scope_id: &str,
+        row_ordinal: u32,
+    ) -> Result<DiagnosticEvidenceRef> {
+        let reference = self.place(source, scope_id, "", row_ordinal)?.without_digests();
+        reference.can_be_opened().then_some(reference).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
+    fn place(
+        self,
+        source: &Row::Source,
+        scope_id: &str,
+        manifest_sha256: &str,
+        row_ordinal: u32,
+    ) -> Result<DiagnosticEvidenceRef> {
         if Row::declared_population(source).is_some_and(|population| row_ordinal >= population.rows) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let row = self.row;
-        let reference = DiagnosticEvidenceRef {
+        Ok(DiagnosticEvidenceRef {
             origin: Default::default(),
             capture: row.capture,
             manifest_sha256: manifest_sha256.into(),
@@ -146,8 +168,7 @@ impl<Row: RetainedRecord> CanonicalRecord<Row> {
             payload_sha256: self.payload_sha256.into(),
             representation_version: row.representation_version,
             row_ordinal,
-        };
-        reference.is_valid().then_some(reference).ok_or_else(|| culprit_model::locate_error!(invalid()))
+        })
     }
 }
 

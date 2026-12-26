@@ -33,6 +33,11 @@ impl OriginalDigest {
         valid_digest(&self.0)
     }
 
+    /// Whether it can stand in what somebody opens. In the copy of a reader without the originals it's withheld.
+    pub fn can_be_opened(&self) -> bool {
+        self.is_valid() || self.is_withheld()
+    }
+
     /// Whether a server made it: PostgreSQL has MD5 for a text that it doesn't hand out.
     pub fn is_md5(&self) -> bool {
         self.0.len() == 32 && self.0.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))

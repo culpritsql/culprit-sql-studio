@@ -182,6 +182,31 @@ fn all_original_sources_positions_and_exact_values_survive_roundtrip_without_nat
     assert_eq!(sample.counters[0].value.integer(), Some(9_007_199_254_740_993));
 }
 
+/// A reader without the originals gets no digest at all. A copy with some of them isn't one that Culprit wrote.
+#[test]
+fn a_copy_without_its_digests_can_be_opened_and_one_with_some_of_them_can_not() {
+    let original = read();
+    let copy = culprit_model::advice_sql::for_any_reader(|| serde_json::to_value(&original)).unwrap();
+    let opened = |copy: &serde_json::Value| serde_json::from_value::<CapturedOperationalRead>(copy.clone()).unwrap();
+    let read = opened(&copy);
+    assert!(read.is_valid());
+    let references = read.captured_references().unwrap();
+    assert_eq!(references.len(), 3);
+    assert!(references.iter().all(|reference| reference.can_be_opened() && !reference.is_valid()));
+
+    let whole = serde_json::to_value(&original).unwrap();
+    for digest in ["/origin/capture/manifest_sha256", "/origin/source_sha256", "/origin/positions/1/payload_sha256"] {
+        let mut half = copy.clone();
+        let known = whole.pointer(digest).unwrap();
+        assert_ne!(half.pointer(digest), Some(known), "{digest} is withheld");
+        *half.pointer_mut(digest).unwrap() = known.clone();
+        assert!(!opened(&half).is_valid(), "{digest}");
+    }
+    let mut twice = copy;
+    *twice.pointer_mut("/origin/positions/1/row_ordinal").unwrap() = 0.into();
+    assert!(!opened(&twice).is_valid(), "two rows can't have one place");
+}
+
 #[test]
 fn checking_all_operational_rows_looks_up_no_policy_for_each_row() {
     use culprit_model::lookup_observer::observe_policy;

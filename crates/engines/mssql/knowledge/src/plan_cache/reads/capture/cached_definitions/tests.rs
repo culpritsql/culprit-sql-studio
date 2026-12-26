@@ -98,7 +98,7 @@ async fn a_question_reads_the_statements_that_it_names_and_ranks_nothing() {
     assert!(reader.calls.is_empty());
     let query = SELECTED.next(&cache, 33).unwrap().unwrap();
     let CacheSelection::Statements(statements) = &selection else { unreachable!() };
-    assert_eq!((query.parameters, query.row_limit), (vec![listed::parameter(statements)], 6));
+    assert_eq!((query.parameters, query.row_limit), (vec![listed::parameter(statements).unwrap()], 6));
     // One of the three isn't in the cache any more. That is an answer, and there is nothing left to ask.
     answer(&mut cache, 2);
     assert!(!SELECTED.advance(&mut cache, QUICK, &budget));

@@ -101,8 +101,8 @@ impl ActivityRecord {
         }
         match &self.facts.code {
             // The text would be the whole procedure, and nobody knows which of its statements ran.
-            Some(RequestCode { identity, content: CodeContent::Module { .. }, .. }) => Some(WantedText::name(identity)),
-            Some(RequestCode { identity, .. }) => Some(WantedText::batch(identity, largest)),
+            Some(RequestCode { identity, content: CodeContent::Module { .. }, .. }) => WantedText::name(identity),
+            Some(RequestCode { identity, .. }) => WantedText::batch(identity, largest),
             None => {
                 let last = self.previous_locator.as_ref()?;
                 WantedText::last_batch(&self.facts.key.session, &last.start, &last.end, largest)

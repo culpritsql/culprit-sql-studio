@@ -27,7 +27,7 @@ impl CachedStatementLocator {
         let found = Self {
             database_id: statement.database,
             plan_handle: request_plan(plan)?.canonical(),
-            sql_handle: Handle::from(statement.handle).canonical(),
+            sql_handle: statement.handle.canonical(),
             statement_start_bytes: statement.start,
             statement_end_bytes: statement.end,
         };

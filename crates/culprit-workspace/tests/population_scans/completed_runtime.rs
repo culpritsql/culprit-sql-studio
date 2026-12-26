@@ -5,8 +5,9 @@ use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
-use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_model::{
+    SavedCopy,
+    advice_sql::for_any_reader,
     coverage::StateSourceCoverage,
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -14,6 +15,7 @@ use culprit_model::{
     plan::digest,
     snapshot_options::SnapshotOptions,
 };
+use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
 use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_mssql_portable::reports::statements::CompletedSpillState;
@@ -70,8 +72,16 @@ fn shared_replay(workspace: &Workspace, report: &culprit_core::Report) -> culpri
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
     .unwrap();
-    let saved = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    culprit_core::analysis::analyze_admitted(saved, &[], roster, owner).unwrap()
+    let analyze = |saved| culprit_core::analysis::analyze_admitted(saved, &[], roster, owner).unwrap();
+    let saved = analyze(serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap());
+
+    // In the file that somebody else gets, the digests of originals and the names made of them are withheld as well.
+    let copy = for_any_reader(|| serde_json::to_vec(&shared)).unwrap();
+    let opened = analyze(SavedCopy::of(&copy).read(|| serde_json::from_slice(&copy)).unwrap());
+    let sections =
+        |report| for_any_reader(|| serde_json::to_value(culprit_workspace::reports::display(report))).unwrap();
+    assert_eq!(sections(&opened)["sections"], sections(&saved)["sections"]);
+    saved
 }
 
 /// A report that only its own engine has, as a client gets it.

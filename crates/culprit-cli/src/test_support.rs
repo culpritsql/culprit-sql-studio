@@ -11,6 +11,8 @@ pub(crate) mod disclosure_snapshot;
 pub(crate) mod foreign_plan;
 #[path = "../../../tests/support/hidden_value.rs"]
 pub(crate) mod hidden_value;
+#[path = "../../../tests/support/shared_copy.rs"]
+pub(crate) mod shared_copy;
 
 pub(crate) fn assert_no_json_keys(value: &serde_json::Value, forbidden: &[&str]) {
     match value {

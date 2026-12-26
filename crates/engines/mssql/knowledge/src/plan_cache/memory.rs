@@ -209,7 +209,7 @@ impl CacheKeyAttribute {
             && self
                 .value
                 .as_ref()
-                .map(NativeValue::for_the_server)
+                .map(NativeValue::to_compare)
                 .is_none_or(|value| value.len() <= MAX_CACHE_KEY_VALUE_BYTES && !value.contains('\0'))
     }
 }

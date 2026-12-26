@@ -143,7 +143,7 @@ fn a_read_of_texts_gets_each_reported_statement_once_with_its_worst_plan() {
         },
     ]);
     let plans: Vec<_> =
-        spilling_statements(&read).iter().map(|one| one.identity.plan_handle.for_the_server()).collect();
+        spilling_statements(&read).iter().map(|one| one.identity.plan_handle.for_the_server().unwrap()).collect();
     assert_eq!(plans, ["0x05", "0x03"], "the one that spills little isn't read");
 }
 

@@ -15,6 +15,7 @@ use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, NativeValue, UtcInstant,
     derived_diagnosis::DerivedPlanLink,
 };
+use culprit_mssql_portable::is_batch;
 use culprit_protocol::activity::CodeContent;
 use std::collections::BTreeMap;
 
@@ -56,7 +57,8 @@ pub fn plan_of<'p>(seen: &SeenRunning<'_>, plan: &'p NativePlanIdentity) -> Reco
 /// The handle of the batch or module says it. `None` if this one doesn't.
 fn object_of(code: &NativeIdentity) -> Option<String> {
     let place = decode_statement_identity(code)?;
-    match mssql_request_code(place.handle, place.database)?.content {
+    let Some(handle) = place.handle.for_the_server() else { return is_batch(code).then(|| NO_OBJECT.into()) };
+    match mssql_request_code(handle, place.database)?.content {
         CodeContent::Batch { .. } => Some(NO_OBJECT.into()),
         CodeContent::Module { object, .. } => Some(object.id),
         CodeContent::Unknown => None,
@@ -81,10 +83,10 @@ impl<'a> LiveStatement<'a> {
     fn of(seen: &SeenRunning<'a>, object: Option<&'a str>) -> Self {
         Self {
             at: seen.at,
-            statement_handle: seen.history_name.map(NativeIdentity::for_the_server),
+            statement_handle: seen.history_name.map(NativeIdentity::to_compare),
             context: seen.history_name.and_then(|name| name.qualifiers.get(CONTEXT)).map(String::as_str),
             object,
-            code_handle: seen.code.map(NativeIdentity::for_the_server),
+            code_handle: seen.code.map(NativeIdentity::to_compare),
             query_hash: seen.query_hash,
         }
     }
@@ -102,7 +104,7 @@ struct StoredStatement<'a> {
 
 impl<'a> StoredStatement<'a> {
     fn of(recorded: &RecordedName<'a>) -> Self {
-        let handle = |name: &str| recorded.context.get(name).map(NativeValue::for_the_server);
+        let handle = |name: &str| recorded.context.get(name).map(NativeValue::to_compare);
         Self {
             identity: recorded.query,
             statement_handle: handle(STATEMENT_HANDLE),

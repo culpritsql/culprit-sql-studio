@@ -21,7 +21,7 @@ fn wanted(entry: &serde_json::Value) -> WantedText {
     );
     match begins {
         Some(_) => WantedText::statement(&statement.unwrap(), 8192).unwrap(),
-        None => WantedText::batch(&CodeIdentity::new(statement.unwrap()), 8192),
+        None => WantedText::batch(&CodeIdentity::new(statement.unwrap()), 8192).unwrap(),
     }
 }
 

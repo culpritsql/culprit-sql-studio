@@ -1,7 +1,9 @@
 //! A name that would tell a reader something the reader doesn't see.
 
-use crate::advice_sql::withheld_number;
-use serde::{Deserialize, Serialize, Serializer};
+use crate::{Digest, advice_sql::withheld_number};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::cell::Cell;
+use std::hash::{BuildHasher, RandomState};
 use ts_rs::TS;
 
 /// How a server names a text by what is in it, such as a handle that is made of the text's MD5. The text can have a value
@@ -9,35 +11,121 @@ use ts_rs::TS;
 /// reader gets `withheld-1`, `withheld-2` and so on in its place. Within one answer, the same number stands for the same
 /// name. In another answer it can stand for another one.
 ///
+/// Such an answer can be saved, and somebody else opens the copy. The names in it are valid and tell the texts of this copy
+/// apart. But nothing can be looked up with them, and none is equal to a name of another copy, not even with the same
+/// number. [`SavedCopy`] says which copy it is.
+///
 /// A [`Digest`](crate::Digest) of an original is an [`OriginalDigest`](crate::OriginalDigest): it proves what was read, and
 /// nobody has to tell two of them apart. Without a reader, the name is being stored or compared, and it's written whole. It
 /// has no `Display`: a text for a reader can't have it by accident.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[ts(type = "string")]
-pub struct OriginalName(String);
+pub struct OriginalName(Name);
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+enum Name {
+    Known(String),
+    /// `withheld-1@0123456789abcdef`: its number, and the copy in which it has this number.
+    Withheld(String),
+}
+
+const WITHHELD: &str = "withheld-";
+
+thread_local! {
+    static COPY: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// A file that somebody saved, as far as its withheld names go. They are names of this file: opened twice, it has the same
+/// ones. A name that is read outside of [`Self::read`] is different from all others, so that nobody takes two for the same
+/// by accident.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedCopy(u64);
+
+impl SavedCopy {
+    pub fn of(content: &[u8]) -> Self {
+        let digest = Digest::sha256(content).into_string();
+        let digits = digest.bytes().take(16).filter_map(|digit| char::from(digit).to_digit(16));
+        Self(digits.fold(0, |copy, digit| copy << 4 | u64::from(digit)))
+    }
+
+    /// What `read` reads is from this file.
+    pub fn read<R>(self, read: impl FnOnce() -> R) -> R {
+        struct Outer(Option<u64>);
+        impl Drop for Outer {
+            fn drop(&mut self) {
+                COPY.set(self.0);
+            }
+        }
+        let _outer = Outer(COPY.replace(Some(self.0)));
+        read()
+    }
+}
+
+/// A copy of its own for a name of which nobody said where it's from. The next process can read this name from a store, so
+/// it isn't a number that every process counts from the start.
+fn unknown_copy() -> u64 {
+    RandomState::new().hash_one(WITHHELD)
+}
 
 impl OriginalName {
     pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
+        Self(Name::Known(name.into()))
     }
 
-    /// For the server that gave the name, and for a comparison with another one. Never for a text that somebody reads.
-    pub fn for_the_server(&self) -> &str {
-        &self.0
+    /// For the server that gave the name. Never for a text that somebody reads. `None` if this was read from a copy that
+    /// withheld it: nothing can be looked up with it.
+    pub fn for_the_server(&self) -> Option<&str> {
+        match &self.0 {
+            Name::Known(name) => Some(name),
+            Name::Withheld(_) => None,
+        }
+    }
+
+    /// Only to say whether two names are the same. A withheld one is the same only within its copy.
+    pub fn to_compare(&self) -> &str {
+        match &self.0 {
+            Name::Known(name) | Name::Withheld(name) => name,
+        }
     }
 
     pub fn is_valid(&self) -> bool {
-        crate::ids::valid_evidence_key(&self.0)
+        self.for_the_server().is_none_or(crate::ids::valid_evidence_key)
+    }
+
+    /// A server can write one name in several ways, and a reader has to see that they are the same. So a withheld one
+    /// counts as `spelling`, which is the same for all of them. A store gets the name as it is.
+    pub fn serialize_as<S: Serializer>(&self, spelling: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        match withheld_number(spelling) {
+            Some(number) => serializer.collect_str(&format_args!("{WITHHELD}{number}")),
+            None => serializer.serialize_str(self.to_compare()),
+        }
+    }
+
+    /// `None` if a withheld name isn't written like this.
+    fn withheld(text: &str) -> Option<Self> {
+        let rest = text.strip_prefix(WITHHELD)?;
+        let (number, copy) = match rest.split_once('@') {
+            Some((number, copy)) => (number, Some(u64::from_str_radix(copy, 16).ok()?)),
+            None => (rest, COPY.get()),
+        };
+        let number = number.parse::<u32>().ok().filter(|number| *number > 0)?;
+        let copy = copy.unwrap_or_else(unknown_copy);
+        Some(Self(Name::Withheld(format!("{WITHHELD}{number}@{copy:016x}"))))
     }
 }
 
 impl Serialize for OriginalName {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match withheld_number(&self.0) {
-            Some(number) => serializer.collect_str(&format_args!("withheld-{number}")),
-            None => self.0.serialize(serializer),
-        }
+        self.serialize_as(self.to_compare(), serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for OriginalName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(Self::withheld(&text).unwrap_or_else(|| Self::new(text)))
     }
 }
 
@@ -69,11 +157,19 @@ impl NativeValue {
         }
     }
 
-    /// As the server wrote it. Never for a text that somebody reads.
-    pub fn for_the_server(&self) -> &str {
+    /// As the server wrote it. Never for a text that somebody reads. `None` if a copy withheld it.
+    pub fn for_the_server(&self) -> Option<&str> {
+        match self {
+            Self::Shown(value) => Some(value),
+            Self::Withheld { original } => original.for_the_server(),
+        }
+    }
+
+    /// Only to say whether two are the same, like [`OriginalName::to_compare`].
+    pub fn to_compare(&self) -> &str {
         match self {
             Self::Shown(value) => value,
-            Self::Withheld { original } => original.for_the_server(),
+            Self::Withheld { original } => original.to_compare(),
         }
     }
 }
@@ -121,7 +217,7 @@ mod tests {
         let row = [NativeValue::from("7"), NativeValue::Withheld { original: OriginalName::new("02AB") }];
         let stored = serde_json::to_string(&row).unwrap();
         assert_eq!(serde_json::from_str::<[NativeValue; 2]>(&stored).unwrap(), row);
-        assert_eq!(row.each_ref().map(NativeValue::for_the_server), ["7", "02AB"]);
+        assert_eq!(row.each_ref().map(NativeValue::for_the_server), [Some("7"), Some("02AB")]);
         assert_eq!(row.each_ref().map(NativeValue::shown), [Some("7"), None]);
         let read = for_any_reader(|| serde_json::to_string(&row).unwrap());
         assert_eq!(read, r#"["7",{"original":"withheld-1"}]"#);
@@ -136,5 +232,50 @@ mod tests {
         });
         assert_eq!(id, Digest::id(&of("02CD")).unwrap());
         assert_ne!(Digest::json(&of("02AB")).unwrap(), Digest::json(&of("02CD")).unwrap());
+    }
+
+    fn opened(copy: &str) -> Vec<OriginalName> {
+        SavedCopy::of(copy.as_bytes()).read(|| serde_json::from_str(copy).unwrap())
+    }
+
+    #[test]
+    fn a_copy_tells_its_own_names_apart_and_shares_none_with_another_copy() {
+        let copy = for_any_reader(|| written(&["02AB", "02CD", "02AB"]));
+        let names = opened(&copy);
+        assert_eq!(names[0], names[2]);
+        assert_ne!(names[0], names[1]);
+        assert_eq!(names, opened(&copy), "the same copy");
+        assert!(names.iter().all(|name| name.is_valid() && name.for_the_server().is_none()));
+        let another = opened(&for_any_reader(|| written(&["02EF"])));
+        assert!(!names.contains(&another[0]), "both copies call one of their texts withheld-1");
+    }
+
+    #[test]
+    fn a_withheld_name_that_nobody_says_the_copy_of_is_different_from_all_others() {
+        let [one, two]: [OriginalName; 2] = serde_json::from_str(r#"["withheld-1","withheld-1"]"#).unwrap();
+        assert_ne!(one, two);
+        let copy = SavedCopy::of(b"copy");
+        let inner = copy.read(|| {
+            opened(r#"["withheld-1"]"#);
+            serde_json::from_str::<OriginalName>(r#""withheld-1""#).unwrap()
+        });
+        assert_eq!(inner, copy.read(|| serde_json::from_str(r#""withheld-1""#).unwrap()));
+    }
+
+    #[test]
+    fn a_withheld_name_stays_the_same_in_a_store_and_gets_another_number_in_the_next_answer() {
+        let one = opened(&for_any_reader(|| written(&["02AB"]))).remove(0);
+        let two = opened(&for_any_reader(|| written(&["02AB", "02CD"]))).remove(0);
+        let names = [two, one];
+        let stored = serde_json::to_string(&names).unwrap();
+        assert_eq!(serde_json::from_str::<[OriginalName; 2]>(&stored).unwrap(), names);
+        assert_eq!(for_any_reader(|| serde_json::to_string(&names).unwrap()), r#"["withheld-1","withheld-2"]"#);
+    }
+
+    #[test]
+    fn a_server_can_give_every_name_that_only_begins_like_a_withheld_one() {
+        for name in ["withheld", "withheld-", "withheld-0", "withheld-x", "withheld-1@", "withheld-1@x", "02AB"] {
+            assert_eq!(serde_json::from_value::<OriginalName>(name.into()).unwrap(), OriginalName::new(name));
+        }
     }
 }

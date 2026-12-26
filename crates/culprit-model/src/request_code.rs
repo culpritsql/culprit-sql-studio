@@ -23,8 +23,8 @@ impl CodeIdentity {
         self.0.is_valid()
     }
 
-    /// As the server knows it. Never for a text that somebody reads.
-    pub fn for_the_server(&self) -> &str {
+    /// As the server knows it. Never for a text that somebody reads. `None` if a copy withheld it.
+    pub fn for_the_server(&self) -> Option<&str> {
         self.0.for_the_server()
     }
 

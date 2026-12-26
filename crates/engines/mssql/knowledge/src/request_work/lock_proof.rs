@@ -181,11 +181,12 @@ impl LockHead {
         match &self.seen {
             Seen::Running { request, statement } => {
                 let statement = decode_statement_identity(statement).ok_or_else(invalid_data)?;
+                let handle = statement.handle.for_the_server().ok_or_else(invalid_data)?;
                 xml.push_str(&format!(
-                    " request=\"{request}\" handle=\"{}\" begin=\"{}\" end=\"{}\"",
-                    statement.handle, statement.start, statement.end
+                    " request=\"{request}\" handle=\"{handle}\" begin=\"{}\" end=\"{}\"",
+                    statement.start, statement.end
                 ));
-                if let Some((database, object)) = mssql_module_of_handle(statement.handle) {
+                if let Some((database, object)) = mssql_module_of_handle(handle) {
                     xml.push_str(&format!(" module_database=\"{database}\" module=\"{object}\""));
                 }
             }
@@ -575,7 +576,7 @@ impl Look {
         let named_parameters = self.named_parameters == Some(true);
         // Without names, it can also be what a trigger runs with EXEC.
         let start_not_shown = level == 2 && !named_parameters && self.started != Started::Shown;
-        if mssql_module_of_handle(statement.handle).is_some() {
+        if statement.handle.is_of_a_module() {
             match (self.module_type.as_deref(), self.native) {
                 (Some("P"), Some(false)) => {}
                 (Some("P"), Some(true)) => return Err(UnknownTaker::NotTried(NotTried::CompiledToNativeCode)),
