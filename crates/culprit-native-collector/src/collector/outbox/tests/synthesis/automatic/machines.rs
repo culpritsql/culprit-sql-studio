@@ -1,0 +1,103 @@
+//! Which read of a cluster's nodes the analysis of an incident gets, and that it gets the same one after a restart.
+use super::{statement_incidents::diagnose, *};
+use crate::capture_fixtures::{
+    diagnostic_originals::ysql_storage_wait_evidence,
+    yugabyte_nodes::{NODE, Node, OTHER_NODE, node_reading},
+};
+use culprit_model::error_detail::CollectionStop;
+use culprit_yugabyte_knowledge::evidence::YB_SERVERS_METRICS_SOURCE;
+
+/// The request waits for its storage in a read that ended a second after noon.
+async fn request_waits(outbox: &mut Outbox, asks_the_nodes: bool) -> CollectionManifest {
+    let (mut source, rows) = ysql_storage_wait_evidence();
+    if asks_the_nodes {
+        let mut snapshot = source.observation.snapshot().unwrap().clone();
+        snapshot.sources.push(StateSourceCoverage::collected(YB_SERVERS_METRICS_SOURCE.into(), 0));
+        source.observation = SourceObservation::plain_snapshot(snapshot);
+    }
+    captured_fixture(outbox, source, rows).await
+}
+
+/// A read of the nodes at a minute before or after noon, in the database of the incident or in another one.
+async fn nodes(outbox: &mut Outbox, minute: &str, is_its_database: bool) -> CollectionManifest {
+    let (from, until) = (format!("2020-01-01T{minute}:00Z"), format!("2020-01-01T{minute}:01Z"));
+    let left = [Node(NODE, 1 << 30, 0.9), Node(OTHER_NODE, 8 << 30, 0.2)];
+    let (mut source, rows) = node_reading([&from, &until], Ok(&left));
+    if is_its_database {
+        source.target = ysql_storage_wait_evidence().0.target;
+    }
+    captured_fixture(outbox, source, rows).await
+}
+
+/// Each analysis with what it got beside its capture. Every one is stopped once and made again after a restart, from the
+/// plan that was saved.
+async fn analyses(root: &Path, mut outbox: Outbox) -> Vec<Seen> {
+    let seen = Arc::new(Mutex::new(vec![]));
+    let budget = CompletedCaptureBudget { timeout: std::time::Duration::from_secs(300), ..Default::default() };
+    let cancellation = Arc::new(Mutex::new(None));
+    let analysis = QueueAnalysis { seen: seen.clone(), cancel: Some(cancellation.clone()) };
+    let observer = AutomaticSynthesis::new(Arc::new(analysis), budget).unwrap();
+    loop {
+        install(&mut outbox, &observer).await;
+        let owner = OperationGuard::new(budget.timeout).unwrap();
+        let operation = owner.handle();
+        *cancellation.lock().unwrap() = Some(owner);
+        match outbox.delivery().synthesize_pending(&observer, operation, ()).await {
+            Ok(SynthesisTurn::Idle) => break,
+            Ok(other) => panic!("the analysis was stopped: {other:?}"),
+            Err(error) => assert_eq!(error.detail, CollectionStop::Cancelled.error().detail),
+        }
+        drop(outbox);
+        outbox = Outbox::open(crate::collector::capture::test_capture_admission(), root).unwrap();
+        install(&mut outbox, &observer).await;
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+    let seen = std::mem::take(&mut *seen.lock().unwrap());
+    let of_a_capture = |twice: &[Seen]| {
+        let [stopped, made] = twice else { panic!("each analysis is made twice") };
+        assert_eq!((&stopped.primary, &stopped.context), (&made.primary, &made.context), "a restart changes nothing");
+        made.clone()
+    };
+    seen.chunks(2).map(of_a_capture).collect()
+}
+
+/// What the analysis of the incident got beside the capture that opened it.
+async fn beside_the_incident(
+    root: &Path,
+    mut outbox: Outbox,
+    captures: usize,
+    opened: &DiagnosticCaptureRef,
+) -> Vec<DiagnosticCaptureRef> {
+    for _ in 0..captures {
+        diagnose(&mut outbox).await;
+    }
+    let analyses = analyses(root, outbox).await;
+    let of_the_incident: Vec<_> = analyses.into_iter().filter(|seen| seen.context.contains(opened)).collect();
+    let [incident] = of_the_incident.as_slice() else { panic!("{} incidents", of_the_incident.len()) };
+    incident.context.iter().filter(|capture| *capture != opened).cloned().collect()
+}
+
+#[tokio::test]
+async fn an_incident_gets_the_read_of_the_nodes_that_is_closest_to_its_beginning() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    nodes(&mut outbox, "11:50", true).await;
+    let closest = nodes(&mut outbox, "11:59", true).await;
+    nodes(&mut outbox, "12:00", false).await;
+    let opened = request_waits(&mut outbox, false).await;
+    nodes(&mut outbox, "12:04", true).await;
+    let (opened, closest) = (original(&root, &opened), original(&root, &closest));
+    assert_eq!(beside_the_incident(&root, outbox, 5, &opened).await, [closest]);
+}
+
+#[tokio::test]
+async fn an_incident_gets_no_read_from_long_ago_and_none_if_its_own_capture_asked_the_nodes() {
+    for (minute, asks_the_nodes) in [("11:50", false), ("11:59", true)] {
+        let temporary = tempfile::tempdir().unwrap();
+        let (root, mut outbox) = box_at(&temporary);
+        nodes(&mut outbox, minute, true).await;
+        let opened = request_waits(&mut outbox, asks_the_nodes).await;
+        let opened = original(&root, &opened);
+        assert_eq!(beside_the_incident(&root, outbox, 2, &opened).await, [], "{minute}");
+    }
+}

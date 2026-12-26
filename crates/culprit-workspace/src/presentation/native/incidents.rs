@@ -52,8 +52,9 @@ pub fn incidents(report: &IncidentReadReport) -> String {
 #[cfg(test)]
 mod tests {
     use culprit_model::{
-        ActivityKey, CaptureIdentity, NativeActivityIdentity, NativeIdentity,
+        ActivityKey, CaptureIdentity, LocalizedText, NativeActivityIdentity, NativeIdentity,
         derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext, DerivedParticipantRole as Role},
+        i18n::Message,
         identity::{CaptureRevision, SharedResourceKind},
         plan::{ActivityClient, DefinitionPayload, digest},
         t,
@@ -64,7 +65,7 @@ mod tests {
         DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream,
         batch_id,
         derived_diagnosis::{
-            DerivedCase,
+            DerivedCase, DerivedMachines,
             participants::{
                 DerivedActor, DerivedParticipantStatement, DerivedSighting, DerivedSightingWait, DerivedStatement,
             },
@@ -212,6 +213,16 @@ mod tests {
         }
         assert!(text.contains(&t!("view.case.role.affected")), "{text}");
         assert!(text.contains(&words::status(DerivedAttributionStatus::Unestablished).render()), "{text}");
+    }
+
+    #[test]
+    fn what_the_machines_had_left_is_shown_and_never_passes_for_the_cause() {
+        let mut report = report_of(engine_ids::YUGABYTE, holder("shop"));
+        let said = LocalizedText::from(Message::from("At noon, node n1 had 1.0 GB left."));
+        report.incidents[0].case.machines = Some(DerivedMachines { read: None, said: vec![said] });
+        let text = incidents(&report);
+        assert!(text.contains("At noon, node n1 had 1.0 GB left."), "{text}");
+        assert!(text.contains(&t!("incident.cli.mechanism_unknown")), "{text}");
     }
 
     #[test]

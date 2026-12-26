@@ -62,6 +62,15 @@ test("an incident says where its analysis comes from, and only its own", () => {
   expect(renderToStaticMarkup(<ArchiveIncident value={value} />)).not.toContain("Made by other rules");
 });
 
+test("what the machines had left stands beside an incident and never passes for its cause", () => {
+  const value = warehouseIncidentCase(); const incident = value.report.incidents[0]!;
+  expect(renderToStaticMarkup(<ArchiveIncident value={value} />)).not.toContain(t("ui.archives.machines"));
+  const read = { from: "2026-11-22T09:59:00Z", until: "2026-11-22T09:59:01Z" };
+  incident.case = { ...incident.case, claims: [], machines: { read, said: [{ text: "Node n1 had 1.0 GB <b>left</b>." }] } };
+  const html = renderToStaticMarkup(<ArchiveIncident value={value} />);
+  for (const shown of [t("ui.archives.machines"), "Node n1 had 1.0 GB &lt;b&gt;left&lt;/b&gt;.", t("ui.archives.mechanism_unknown")]) expect(html).toContain(shown);
+});
+
 test("a session without SQL still shows its client and what it waited for", () => {
   const value = warehouseIncidentCase();
   const incident = value.report.incidents[0]!;

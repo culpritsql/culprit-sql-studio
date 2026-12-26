@@ -22,7 +22,7 @@ use culprit_protocol::{
     IncidentDatabaseSelector, IncidentInterpretation, OtherInterpretation, PublishedResourceCoverage,
     PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector, PublishedResourceTime,
     derived_diagnosis::{
-        DerivedCase, DerivedClaim,
+        DerivedCase, DerivedClaim, DerivedMachines,
         participants::{
             DerivedActor, DerivedHolding, DerivedParticipant, DerivedParticipantStatement, DerivedSighting,
             DerivedSightingWait, DerivedStatement, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitEdge,
@@ -1077,6 +1077,25 @@ fn incident_texts_arrive_as_they_are_even_in_advice() {
     }
     assert_eq!(shown["claims"], json!([{"kind":"hypothesis","text":expected}]));
     assert_eq!(shown["text_truncated"], false);
+}
+
+/// An agent must not repeat it as the cause, so it never stands among the claims.
+#[test]
+fn what_the_machines_had_left_arrives_beside_the_claims() {
+    let host = Host::new();
+    let mut report = report(&host.database());
+    assert!(presentation::value(&report).unwrap()["incidents"][0]["machines"].is_null());
+    let said = |text: &str| culprit_model::LocalizedText::from(culprit_model::i18n::Message::from(text));
+    let case = &mut report.incidents[0].case;
+    case.claims.clear();
+    case.machines = Some(DerivedMachines { read: None, said: vec![said("Node n1 had 1.0 GB left.")] });
+    let value = presentation::value(&report).unwrap();
+    let shown = &value["incidents"][0];
+    assert_eq!(shown["machines"], json!(["Node n1 had 1.0 GB left."]));
+    assert_eq!((&shown["claims"], &shown["text_truncated"]), (&json!([]), &json!(false)));
+    let machines = report.incidents[0].case.machines.as_mut().unwrap();
+    machines.said = vec![said(&"x".repeat(8_000))];
+    assert_eq!(presentation::value(&report).unwrap()["incidents"][0]["text_truncated"], true);
 }
 
 #[test]
