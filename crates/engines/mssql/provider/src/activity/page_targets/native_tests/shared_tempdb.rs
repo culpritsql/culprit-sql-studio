@@ -12,6 +12,7 @@ use crate::{
     },
     conn::map_error,
     read::{integer, signed_integer, text},
+    test_support::idle_census::POLL_QUERIES,
     value::Rec,
 };
 use culprit_model::{NativeActivityIdentity, Result};
@@ -28,7 +29,8 @@ const APPLICATION: &str = "page-fixture-shared-tempdb-scope";
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_READINESS_OBSERVATIONS: usize = 4;
 const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(25);
-const APPLICATION_READ_QUERIES: u32 = 7;
+/// Three looks at the server and at `tempdb`, with four questions each, and the headers of the pages twice.
+const MAPPING_QUERIES: u32 = 3 * 4 + 2;
 const MAPS: [(u32, PageWaitTargetKind); 3] =
     [(1, PageWaitTargetKind::Pfs), (2, PageWaitTargetKind::Gam), (3, PageWaitTargetKind::Sgam)];
 const ACTOR_SETUP_SQL: &str = r#"
@@ -74,9 +76,9 @@ async fn local_shared_tempdb_allocation_maps_keep_the_observed_request_in_its_ap
                 "{}",
                 serde_json::json!({
                     "proof":"native-shared-tempdb-allocation-map-and-application-request-scope",
-                    "shared_map_pages":targets.len(),"header_reads":2,"mapping_native_queries":14,
+                    "shared_map_pages":targets.len(),"header_reads":2,"mapping_native_queries":MAPPING_QUERIES,
                     "application_native_queries":application_queries,
-                    "application_readiness_observations":application_queries / APPLICATION_READ_QUERIES,
+                    "application_readiness_observations":application_queries / POLL_QUERIES,
                     "actor_native_commands":2,"owned_temporary_rows":1,
                     "observed_page_latch_contribution":false,"direct_holder_proof":false,
                     "native_cpu_io_cost_qualified":false,"durability_or_warehouse_proof":false,
@@ -220,7 +222,7 @@ async fn observe_application_request(fixture: &Fixture, actor: &Actor) -> Result
                 .then(|| request.clone()))
         }
         .await;
-        let observed = settle_reader(&mut reader, observed, APPLICATION_READ_QUERIES).await?;
+        let observed = settle_reader(&mut reader, observed, POLL_QUERIES).await?;
         queries += reader.query_count();
         if let Some(request) = observed {
             return Ok((request, queries));
@@ -312,7 +314,7 @@ async fn map_shared_allocation_pages(fixture: &Fixture, actor: &Actor) -> Result
         Ok(targets)
     }
     .await;
-    settle_reader(&mut reader, mapped, 14).await
+    settle_reader(&mut reader, mapped, MAPPING_QUERIES).await
 }
 
 async fn settle_reader<T>(reader: &mut ActivityReader, result: Result<T>, expected_queries: u32) -> Result<T> {

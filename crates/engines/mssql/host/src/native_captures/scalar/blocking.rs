@@ -1,11 +1,13 @@
 //! An original lock incident is independent evidence alongside the completed scalar access work.
 //! Fixture coordination never turns client submission, elapsed time or a plan shape into lock ownership.
 
-use culprit_mssql::plan_cache::runtime::CachedStatementContext;
+use culprit_mssql::{
+    activity::reads::held::telemetry::participants::MAX_POLL_QUERIES, plan_cache::runtime::CachedStatementContext,
+};
 
 use super::*;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, Severity};
-use culprit_mssql_provider::native_test_support::HeldBlocker;
+use culprit_mssql_provider::{capture_budgets::bounded, native_test_support::HeldBlocker};
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use serde_json::json;
 use tokio::sync::Notify;
@@ -155,8 +157,9 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
         NativeRuntimeInputRelation::Unavailable
     );
     let captures = [&blocked, &retained.capture, &recovered];
-    let source_queries = captures.iter().map(|capture| capture.manifest.source_queries).sum::<u32>();
-    assert!(source_queries <= 26, "two original seven-call Activity captures plus the twelve-call retained-plan cap");
+    let caps = [MAX_POLL_QUERIES, bounded("mssql.retained-plans", &Default::default()).max_queries, MAX_POLL_QUERIES];
+    let sent = captures.map(|capture| capture.manifest.source_queries);
+    assert!(sent.iter().zip(caps).all(|(sent, cap)| *sent <= cap), "{sent:?} of at most {caps:?}");
     save_cost_receipt(
         &directory,
         "scalar-original-blocking-control",
@@ -166,8 +169,8 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
             "original_activity_records": &blocked.records,
             "original_retained_records": &retained.capture.records,
             "recovered_activity_records": &recovered.records,
-            "source_queries": source_queries,
-            "source_dispatch_cap": 26,
+            "source_queries": sent.iter().sum::<u32>(),
+            "source_dispatch_cap": caps.iter().sum::<u32>(),
             "live_actor_generation_verification_dispatches": 2,
             "live_actor_generation_verifier_session_setup_dispatches": 1,
             "separately_paid_fixture_dispatch_cap": 51,

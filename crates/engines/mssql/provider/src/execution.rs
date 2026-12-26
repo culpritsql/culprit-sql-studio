@@ -1,6 +1,6 @@
 //! Live session budgets for scan and interactive reads. Scheduled captures intersect their own
 //! approved limits separately before opening a session.
-use culprit_mssql_knowledge::activity::reads::held::{IdentityDetail, ReadOptions};
+use culprit_mssql_knowledge::activity::reads::held::{IdentityDetail, ReadOptions, live};
 use culprit_mssql_knowledge::{resources::reads::history::MAX_RETAINED_SAMPLES, scan::application_budget};
 use culprit_protocol::CollectionBudget;
 
@@ -46,10 +46,6 @@ const LIVE_ACTIVITY_PAGE_BYTES: u32 = 8 * 1024 * 1024;
 /// and a late answer about the SQL or the locks costs only itself.
 const LIVE_STATEMENT_TIMEOUT_MS: u32 = 7_000;
 const LIVE_LOCKS_TIMEOUT_MS: u32 = 2_000;
-/// One sets up the session, three check the server before and three after the sessions, and SQL that somebody is changing
-/// is asked for twice.
-const LIVE_ACTION_QUERIES: u32 = 10;
-
 pub(super) fn activity_options(qualify_actions: bool) -> ReadOptions {
     let mut budget = CollectionBudget {
         max_snapshot_rows: LIVE_ACTIVITY_ROWS,
@@ -59,7 +55,7 @@ pub(super) fn activity_options(qualify_actions: bool) -> ReadOptions {
         ..CollectionBudget::default()
     };
     if qualify_actions {
-        budget.max_queries = LIVE_ACTION_QUERIES;
+        budget.max_queries = live::MAX_QUERIES;
     }
     ReadOptions { budget, identity: IdentityDetail::Endpoint }
 }
@@ -105,7 +101,7 @@ mod tests {
         plain.budget.validate().unwrap();
         qualified.budget.validate().unwrap();
         assert_eq!(plain.budget.max_queries, CollectionBudget::default().max_queries);
-        assert_eq!(qualified.budget, CollectionBudget { max_queries: 10, ..plain.budget });
+        assert_eq!(qualified.budget, CollectionBudget { max_queries: live::MAX_QUERIES, ..plain.budget });
     }
 
     #[test]

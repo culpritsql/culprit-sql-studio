@@ -1,9 +1,14 @@
 //! Build the interactive census while retaining any qualified native action context.
-use super::NativeStatement;
+use super::{NativeStatement, telemetry::participants::MAX_POLL_QUERIES};
 use crate::activity::live::{LiveParticipant, LiveReading};
 use crate::session::SqlServerSession;
+use crate::statement_texts;
 use culprit_model::{DatabaseIdentity, Result, i18n::ReportText, message, plan::PayloadUnavailable};
 use culprit_protocol::activity::{ActivityFrame, AnswerPart, MissingPart, MissingReason};
+
+/// What a view sends at most: everything that a poll sends, and then the SQL of the sessions.
+pub const MAX_QUERIES: u32 = MAX_POLL_QUERIES + statement_texts::MOST_QUERIES;
+
 pub async fn read<R: SqlServerSession>(
     reader: &mut super::ActivityReader<R>,
     qualify_actions: bool,

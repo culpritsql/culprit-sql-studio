@@ -7,7 +7,7 @@ use crate::MssqlBinding;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};
-use culprit_mssql::row::invalid_data;
+use culprit_mssql::{activity::reads::held::telemetry::participants::MAX_POLL_QUERIES, row::invalid_data};
 use culprit_mssql_provider::native_test_support::{
     CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, OwnedSourceFixture, discover_instance,
     finish_case, receipt_directory, save_cost_receipt, until_cancelled,
@@ -57,7 +57,7 @@ async fn owned_boxed_instance_census_preserves_native_member_idle_clients_recent
             "fixture_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "fixture_actor_cap":OWNED_IDLE_SESSIONS,"fixture_actor_identity_queries":OWNED_IDLE_SESSIONS,
             "instance_discovery_including_possible_setup":INSTANCE_DISCOVERY_QUERIES,
-            "production_source_max_queries":8,"production_source_max_rows":500,
+            "production_source_max_queries":MAX_POLL_QUERIES,"production_source_max_rows":500,
             "native_cpu_io_cost_qualified":false,"production_admission":"unqualified",
             "limitations":"only actual observed native edition/version accepted;no Azure/MI or active exact-template cancellation qualification"
         }),
