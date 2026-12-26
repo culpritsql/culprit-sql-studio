@@ -20,11 +20,8 @@ use {
 };
 
 pub(in crate::telemetry) mod mssql;
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
-pub use mssql::{
-    CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, RecordedManagedInstanceResourceRead,
-    managed_instance_observation, readable_resource_observation,
-};
+use culprit_mssql::resources::managed_instance::{self, MssqlManagedInstanceResourceSample};
+pub use mssql::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};
 
 /// A native role observation is independent from the identity of the member that supplied a historical row.
 /// The source tag establishes the native vocabulary; no role supplies physical-member continuity.
@@ -99,8 +96,7 @@ impl ResourceSampleRecord {
     pub(super) fn require_source(&self, source: &CollectionDescription) -> Result<()> {
         match self {
             Self::Portable(measurement) => validate_resource_sample(measurement, source),
-            Self::ManagedInstance(sample) => source
-                .managed_instance_history()?
+            Self::ManagedInstance(sample) => managed_instance::recorded_history(source)?
                 .accepts(sample)
                 .then_some(())
                 .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),

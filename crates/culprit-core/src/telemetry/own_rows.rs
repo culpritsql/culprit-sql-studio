@@ -1,16 +1,21 @@
 //! Ask the engine of a capture which rows it may hold.
 use super::{
-    CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, SourceReadQuestion, require_rule,
+    CollectionDescription, NativeDataset, SessionNativeContext, SnapshotDataset, SourceObservation, SourceReadQuestion,
+    require_rule,
 };
 use crate::{
     Observation, ObservationBody,
+    blocking::NativeLockEvidence,
     facts::{EngineFact, ask},
     retained_synthesis::collected_evidence::own::{Host, SharedCaptures},
 };
 use culprit_model::{Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
-    CollectionTarget, NativeReadContext, ObservedSample, SourcePartition,
-    own_rows::{Answered, FactOwner, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow},
+    CapturedRange, CollectionTarget, NativeReadContext, ObservedSample, SampleHistoryHeader, SourcePartition,
+    own_rows::{
+        Answered, FactOwner, HostRow, HostSource, Lends, LendsMut, OwnRows, RowFits, RowSource, RowView, RowsOf,
+        SharedBody, StoredRow,
+    },
     saved_scan::SavedScans,
 };
 
@@ -37,7 +42,60 @@ impl StoredRow for Observation {
         match &self.body {
             ObservationBody::CounterSet(set) => Some(SharedBody::Counters(set)),
             ObservationBody::CatalogCounters(point) => Some(SharedBody::Catalog(point)),
+            ObservationBody::CounterSample(gauge) => Some(SharedBody::Gauge(gauge)),
             ObservationBody::RuntimeDistribution(point) => Some(SharedBody::RuntimeDistribution(point)),
+            _ => None,
+        }
+    }
+}
+
+impl HostRow for Observation {
+    type Session = SessionNativeContext;
+    type Lock = NativeLockEvidence;
+    type Source = CollectionDescription;
+}
+
+impl HostSource for CollectionDescription {
+    type Row = Observation;
+
+    fn covers_request(&self) -> bool {
+        self.observation.covers_request()
+    }
+
+    fn captured_range(&self) -> Result<CapturedRange> {
+        self.captured_range()
+    }
+}
+
+impl<Own> Lends<Own> for Observation
+where
+    EngineFact: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        self.body.engine_fact()?.lend()
+    }
+}
+
+impl<Own> LendsMut<Own> for Observation
+where
+    EngineFact: LendsMut<Own>,
+{
+    fn lend_mut(&mut self) -> Option<&mut Own> {
+        self.body.engine_fact_mut()?.lend_mut()
+    }
+}
+
+impl<Own> Lends<Own> for CollectionDescription
+where
+    EngineFact: Lends<Own>,
+{
+    fn lend(&self) -> Option<&Own> {
+        match &self.observation {
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. }
+            | SourceObservation::SampleHistory {
+                header: SampleHistoryHeader::BoundedSource { .. },
+                scope: Some(scope),
+            } => scope.lend(),
             _ => None,
         }
     }

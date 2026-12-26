@@ -1,8 +1,14 @@
 //! SQL Server native facts (`MssqlFact`).
 
-use culprit_mssql::{operations::transactions::MssqlCleanupHorizon, resources::files::MssqlDatabaseFile};
+use culprit_protocol::own_rows::Lends;
 
-use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql::{
+    native_failures::extended_events::MssqlExtendedEventsSnapshot, operations::transactions::MssqlCleanupHorizon,
+    resources::space::OperationalSpace, suspect_pages::SuspectPageSample,
+};
+
+/// What Workspace still asks SQL Server through Core, until its own files of SQL Server move too.
+pub use culprit_mssql::{operations, resources};
 
 mod investigations;
 mod kept;
@@ -50,24 +56,30 @@ pub fn bind_plan(
 }
 
 use super::EngineFact;
-use crate::telemetry::*;
+use crate::{observation::DeclaredSample, telemetry::*};
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, crate::Observation>;
 
-impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
-    type NativeFact = MssqlFact;
+impl From<SuspectPageSample> for crate::Observation {
+    fn from(sample: SuspectPageSample) -> Self {
+        Self::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))
+    }
+}
 
-    fn native_fact(&self) -> Option<&Self::NativeFact> {
-        let EngineFact::Mssql(point) = self.body.engine_fact()? else { return None };
-        Some(point)
-    }
-
-    fn sample_identity(&self) -> culprit_protocol::ObservedSample<'_> {
-        self.observed_sample()
-    }
-    fn is_valid(&self) -> bool {
-        self.is_valid()
-    }
+/// The two kinds of rows that are saved beside the facts.
+macro_rules! lends_saved {
+    ($($own:ty, $saved:pat => $sample:ident;)+) => {$(
+        impl Lends<$own> for crate::Observation {
+            fn lend(&self) -> Option<&$own> {
+                let $saved = &self.body else { return None };
+                Some($sample)
+            }
+        }
+    )+};
+}
+lends_saved! {
+    OperationalSpace, crate::ObservationBody::OperationalSpace(sample) => sample;
+    SuspectPageSample, crate::ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) => sample;
 }
 
 pub(crate) trait MssqlHostFact {
@@ -109,11 +121,6 @@ impl crate::ObservationBody {
     pub(crate) fn task_allocation(&self) -> Option<&TaskSpaceObservation> {
         let Self::Engine(EngineFact::Mssql(MssqlFact::TaskSpace(point))) = self else { return None };
         Some(point)
-    }
-
-    pub(crate) fn database_file(&self) -> Option<&MssqlDatabaseFile> {
-        let Self::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file))) = self else { return None };
-        Some(file)
     }
 }
 

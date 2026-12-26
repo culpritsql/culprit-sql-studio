@@ -5,6 +5,7 @@ use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::CaptureIdentity;
+use culprit_mssql::operations::table_memory;
 use culprit_protocol::SourcePartition;
 #[tokio::test]
 async fn selected_table_memory_replays_exact_native_gauges_and_one_canonical_interpretation() {
@@ -22,7 +23,7 @@ async fn selected_table_memory_replays_exact_native_gauges_and_one_canonical_int
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::telemetry::table_memory_from_original(&source, &rows, true).unwrap();
+        let expected = table_memory::explain_rows(&source, &rows, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(fixture.recovery_object_reads(), before);

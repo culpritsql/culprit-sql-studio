@@ -3,7 +3,7 @@
 use super::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{error::Result, error_detail::CollectionStop};
-use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
+use culprit_mssql::operations::full_text_populations::{self, FullTextPopulationReport};
 use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt};
 
 struct Original {
@@ -98,7 +98,7 @@ fn report_from_capture(captured: &Captured) -> Result<FullTextPopulationReport> 
             Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
-    culprit_core::telemetry::full_text_populations_from_original(captured.source()?, &rows, true)
+    full_text_populations::explain_rows(captured.source()?, &rows, true)
 }
 fn report(captured: &Captured) -> Result<FullTextPopulationReport> {
     let report = report_from_capture(captured)?;
@@ -144,7 +144,7 @@ mod tests {
                     row
                 })
                 .collect::<Vec<_>>();
-            let report = culprit_core::telemetry::full_text_populations_from_original(&source, &rows, true).unwrap();
+            let report = culprit_mssql::operations::full_text_populations::explain_rows(&source, &rows, true).unwrap();
             let native = records.iter().collect::<Vec<_>>();
             let expected = matches!(case, FullTextPopulationCase::Processing | FullTextPopulationCase::Stopped);
             assert_eq!(require_positive(&report, &native).is_ok(), expected, "{case:?}");

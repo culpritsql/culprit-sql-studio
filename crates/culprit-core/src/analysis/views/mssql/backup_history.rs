@@ -6,8 +6,8 @@ use crate::{
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::backup_history::BackupHistoryReport;
 use culprit_mssql::facts::selected::SelectedRead;
+use culprit_mssql::{backup_history::BackupHistoryReport, facts::selected};
 
 use crate::evidence::OperationalRows;
 
@@ -27,7 +27,7 @@ pub(crate) fn explain_rows<'a>(
     observations: impl Iterator<Item = &'a Observation>,
     read_complete: bool,
 ) -> Result<BackupHistoryReport> {
-    let SelectedRead::BackupHistory(read) = source.selected_mssql_read()? else {
+    let SelectedRead::BackupHistory(read) = selected::selected_read(source)? else {
         return Err(locate_error!(invalid()));
     };
     read.explain_rows(observations, read_complete)

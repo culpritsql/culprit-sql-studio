@@ -9,7 +9,6 @@ use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_checks::views::retained_failures;
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
 use culprit_model::{derived_diagnosis::DerivedClaimKind, engine_access::EngineAccess, locate_error};
-use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilerInput;
 use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
@@ -17,6 +16,11 @@ use culprit_mssql::request_work::memory::receipts::RecordedGrant;
 use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident, unanswered};
 use culprit_mssql::synthesis::agent_steps::FailedSteps;
+use culprit_mssql::{
+    agent_jobs::incidents,
+    dataset::{DatasetRules, IncidentFamily},
+    request_work::page_waits::focus,
+};
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, StatementPayload};
 
 pub fn request_memory(
@@ -30,8 +34,8 @@ pub fn request_memory(
     let entries = CapturedRows::<crate::Observation>::verified_receipts(original)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let access = SingleSource::admit_original(original, owner, roster)?;
-    let context = crate::telemetry::request_memory_acquisition_context(description)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let context =
+        memory::recorded_context(description).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let point = operational_point(original, position)?;
     memory::incident::reservations(
         &point.key,
@@ -97,8 +101,8 @@ fn page_followup<'a>(
     let source = original.source();
     let input = CapturedRows::<crate::Observation>::from_single_original(original)?;
     let point = input.focused_point(position)?;
-    let (context, result) =
-        source.page_followup(Some(point)).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let (context, result) = focus::recorded_followup(source, Some(point))
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok((context, result, input.outcome()?))
 }
 
@@ -141,7 +145,7 @@ pub(crate) fn retained_job_context<'a>(
         .iter()
         .enumerate()
         .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
-    let steps = original.source().agent_original()?.failed_steps(original.is_read_complete(), rows)?;
+    let steps = incidents::recorded_original(original.source())?.failed_steps(original.is_read_complete(), rows)?;
     Some(Box::new(steps))
 }
 

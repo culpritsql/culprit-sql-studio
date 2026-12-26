@@ -1,8 +1,11 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::coverage::SourceState;
-use culprit_mssql::resources::processor::{
-    MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
+use culprit_mssql::resources::{
+    processor::{
+        MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
+    },
+    processor_capture::ProcessorRead,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown};
@@ -29,7 +32,7 @@ async fn capture_original_profile() {
     Box::pin(originals.verify_retained(&capture)).await.unwrap();
     assert_eq!(fixture.source_shutdown(), SourceShutdown::Quiescent);
     let source = capture.manifest.description.as_ref().unwrap();
-    assert!(cpu_profile_header_is_valid(source));
+    assert!(ProcessorRead::ProcessCpu.matches_source(source));
     assert_eq!(capture.manifest.status, CollectionStatus::Complete);
     assert_eq!(capture.manifest.source_queries, 9);
     assert_eq!(capture.manifest.request.budget.max_queries, 10);

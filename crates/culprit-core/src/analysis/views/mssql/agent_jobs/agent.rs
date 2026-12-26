@@ -3,8 +3,10 @@ use super::{
     JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MssqlAgentJobsSnapshot,
     Result, outcome,
 };
+use crate::facts::MssqlFact;
 use culprit_model::locate_error;
 use culprit_mssql::agent_jobs::report::{self as owner, AgentEntryKind, AgentEntryPresentation};
+use culprit_protocol::own_rows::Lends;
 
 pub(crate) fn explain(
     read: &MssqlAgentJobsSnapshot,
@@ -21,7 +23,7 @@ pub(crate) fn explain(
         &read.sources,
         &read.observations,
         (read_complete, limit),
-        |row| (row.source.as_str(), row.key.as_str(), row.body.mssql_agent_row()),
+        |row| (row.source.as_str(), row.key.as_str(), Lends::<MssqlFact>::lend(row).and_then(MssqlFact::agent_row)),
         entry,
         outcome,
     )?;

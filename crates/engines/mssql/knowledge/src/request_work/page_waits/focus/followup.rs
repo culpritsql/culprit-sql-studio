@@ -2,9 +2,14 @@
 //! response keeps its original question. A mismatched row is never an empty result.
 use super::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::{
-    facts::MssqlFact,
+    authority::invalid,
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnSource, RequestIn, SnapshotSample},
+    },
     request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation},
 };
+use culprit_model::Result;
 use culprit_protocol::{
     NativeReadContext,
     activity::{ActivityLock, RequestPoint, RequestSession},
@@ -45,4 +50,28 @@ where
             _ => None,
         }
     }
+}
+
+/// The question of a capture about one page, with its answer. A row of another read refuses the capture.
+pub fn recorded_followup<'a, Source: OwnSource>(
+    source: &'a Source,
+    row: Option<&'a Source::Row>,
+) -> Result<(NativeReadContext, PageFollowup<'a, RequestIn<Source::Row>>)>
+where
+    RequestIn<Source::Row>: Serialize,
+{
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let Some(scope) = scope else { return invalid() };
+    let context = source.operational_context()?;
+    if !source.covers_request() {
+        return invalid();
+    }
+    let answer: Option<&FactIn<Source::Row>> = match row {
+        Some(row) => match row.native_fact() {
+            Some(fact) => Some(fact),
+            None => return invalid(),
+        },
+        None => None,
+    };
+    scope.page_followup(&context, answer).map_or_else(invalid, |followup| Ok((context, followup)))
 }

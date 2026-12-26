@@ -1,6 +1,7 @@
 use super::*;
 use culprit_model::ErrorCode;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::operations::full_text_populations;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::full_text as rows;
 fn request() -> CollectionRequest {
@@ -48,7 +49,7 @@ async fn selected_original_rows_finish_on_the_same_native_owner_and_close_once()
         else {
             panic!()
         };
-        assert!(culprit_core::telemetry::full_text_point_fits_source(point, &description));
+        assert!(full_text_populations::point_fits_source(point, &description));
         assert_eq!(point.status, Some(5));
         assert_eq!(point.context.database_writable, Some(writable));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

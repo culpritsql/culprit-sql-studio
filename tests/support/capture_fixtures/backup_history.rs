@@ -1,8 +1,5 @@
 //! One synthetic original native-backup corpus for SDK and both offline destinations. No native cost proof.
-use super::{
-    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    backup_history_context,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::assert_operational_capture;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
@@ -13,8 +10,9 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
-use culprit_mssql::backup_history::MssqlBackupHistoryObservation;
-use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_mssql::backup_history::{
+    MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE, recorded_context,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns,
@@ -219,7 +217,7 @@ pub fn backup_history_evidence(case: BackupHistoryCase) -> (CollectionDescriptio
             culprit_core::facts::MssqlFact::BackupHistoryScope { scope: Box::new(scope), database_writable: true },
         ),
     };
-    assert!(backup_history_context(&source).is_ok());
+    assert!(recorded_context(&source).is_ok());
     (source, records)
 }
 pub fn assert_backup_history_capture(
@@ -228,7 +226,7 @@ pub fn assert_backup_history_capture(
     rows: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, rows);
-    assert!(backup_history_context(capture.source()).is_ok());
+    assert!(recorded_context(capture.source()).is_ok());
     assert!(capture.source().observation.snapshot().unwrap().sources.iter().all(|source| !source.complete_scope));
     for row in capture.records() {
         let TelemetryRecord::Operational(observation) = &row.row().record else { panic!("native backup record") };

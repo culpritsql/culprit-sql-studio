@@ -8,7 +8,7 @@ use crate::native_captures::Captured;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{coverage::SourceState, error::Result};
-use culprit_mssql::row::invalid_data;
+use culprit_mssql::{row::invalid_data, suspect_pages};
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, finish_case, receipt_directory,
     save_cost_receipt, shutdown_state,
@@ -24,7 +24,7 @@ fn validate(
     (native_database_id, active_max): (u32, &str),
 ) -> Result<()> {
     let source = captured.source()?;
-    let context = suspect_page_context(source)?;
+    let context = suspect_pages::recorded_context(source)?;
     if context.target.database().is_none_or(|database| database.database != fixture.database())
         || context.database_writable != Some(true)
         || captured.manifest.source_queries != 11
@@ -36,7 +36,7 @@ fn validate(
     let record = &captured.records[0].record;
     captured.reference(0)?.validate_canonical_record(source, record)?;
     let row = record.operational().ok_or_else(invalid_data)?;
-    let read = retained_suspect_pages(source, &[row], true)?;
+    let read = suspect_pages::read_rows(source, &[row], true)?;
     let [point] = read.rows.as_slice() else { return Err(invalid_data()) };
     if point.row.native_database_id != native_database_id
         || point.row.active_rows.get() != 3

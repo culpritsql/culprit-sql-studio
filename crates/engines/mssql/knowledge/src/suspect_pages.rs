@@ -1,5 +1,16 @@
 //! An editable retained aggregate, independent of both a page event feed and present integrity.
 
+use crate::{
+    LocalDatabaseAuthority, SqlServerVersion,
+    activity::reads::visibility::{is_missing_right, missing_right_errors},
+    authority::{invalid, native_datetime, native_id},
+    declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, SelectedRead, own},
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnRow, OwnSource},
+    },
+    publication::LocalPointKind,
+};
 use culprit_model::{
     Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceContinuity, SourceState,
     StateSourceCoverage, UtcInstant, coverage::source_outcome, i18n::MessageValue, message,
@@ -9,18 +20,11 @@ use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescription, CollectionDescriptionFields, CollectionStop,
     CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, Sample, SourcePartition,
     StateSnapshotDescription, TelemetryStream,
-    own_rows::{RowSource, describe},
+    captured_snapshot::CapturedSnapshotRead,
+    own_rows::{RowSource, StoredRow, describe},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-use crate::{
-    LocalDatabaseAuthority, SqlServerVersion,
-    activity::reads::visibility::{is_missing_right, missing_right_errors},
-    authority::{invalid, native_datetime, native_id},
-    declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, SelectedRead, own},
-    publication::LocalPointKind,
-};
 
 mod section;
 pub(crate) use section::explain_scanned;
@@ -216,6 +220,12 @@ fn native_time(value: &str) -> bool {
 /// A host's row with the page history of a database.
 pub trait PageHistorySample {
     fn page_history(&self) -> Option<&SuspectPageSample>;
+}
+
+impl<Row: OwnRow> PageHistorySample for Row {
+    fn page_history(&self) -> Option<&SuspectPageSample> {
+        self.lend().filter(|_| StoredRow::is_valid(self))
+    }
 }
 
 /// What a scan knows about this read, live or from a saved capture.
@@ -446,6 +456,44 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
         .into();
     }
     Ok(Some(section))
+}
+
+/// The description of a capture that asked about one database.
+pub fn recorded_description<Source: OwnSource>(
+    source: &Source,
+) -> Result<CollectionDescriptionFields<SuspectPagesScope>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let (Some(MssqlFact::SuspectPagesScope { native_database, database_writable }), Some(snapshot)) =
+        (scope, source.operational_header())
+    else {
+        return invalid();
+    };
+    selected_description(source, snapshot, native_database, *database_writable)
+}
+
+/// Where and when a capture read the pages.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    (READ.selected.context)(&recorded_description(source)?)
+}
+
+pub fn recorded_sample(row: &impl PageHistorySample) -> Result<&SuspectPageSample> {
+    row.page_history().map_or_else(invalid, Ok)
+}
+
+pub fn read_rows<Source: OwnSource>(
+    source: &Source,
+    rows: &[&Source::Row],
+    read_complete: bool,
+) -> Result<SuspectPagesRead> {
+    READ.retain(recorded_description(source)?, rows.iter().map(|row| recorded_sample(*row)), read_complete)
+}
+
+pub fn read_capture<Source: OwnSource>(read: &CapturedSnapshotRead<Source, Source::Row>) -> Result<SuspectPagesRead> {
+    if !read.is_valid() {
+        return invalid();
+    }
+    let rows: Vec<_> = read.observations.iter().collect();
+    read_rows(&read.description, &rows, read.read_complete)
 }
 
 #[cfg(test)]

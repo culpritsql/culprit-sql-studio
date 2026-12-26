@@ -6,7 +6,7 @@ use culprit_model::{
     MeasurementScope, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
     identity::SharedResourceKind, time::ResetMarker,
 };
-use culprit_mssql::resources::numa_nodes::MssqlNumaNodeKind;
+use culprit_mssql::resources::{numa_nodes::MssqlNumaNodeKind, pool, processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetrySemantics, TelemetryStream,
@@ -178,7 +178,7 @@ async fn numa_nodes_header_and_partial_denial_verify_through_installed_binding()
 
     let (mut source, _) = source(replies(false, false, "2020-01-01T06:02:01Z"), &request(11), Some(1));
     let description = source.describe().await.unwrap();
-    assert!(numa_node_header_is_valid(&description));
+    assert!(ProcessorRead::NumaNodes.matches_source(&description));
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(rows.len(), 2);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -228,7 +228,7 @@ async fn process_cpu_header_and_observation_fit_verify_through_installed_binding
 
     let (mut source, _) = source(replies(), &request(10), Some(1));
     let description = source.describe().await.unwrap();
-    assert!(cpu_profile_header_is_valid(&description));
+    assert!(ProcessorRead::ProcessCpu.matches_source(&description));
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     assert_eq!(rows.len(), 7);
     for row in &rows {
@@ -276,7 +276,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
             })
             .collect::<Vec<_>>();
         assert_eq!(counters[0].wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_993));
-        assert!(original.wait_counter_snapshot(counters, true).unwrap().is_valid());
+        assert!(pool::wait_counter_snapshot(&original, counters, true).unwrap().is_valid());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 7);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -289,7 +289,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
         let (mut source, _) = source(data, &instance_req, Some(1));
         let original = source.describe().await.unwrap();
         assert!(drain_stream(source.as_mut(), TelemetryStream::WaitCounterSamples).await.is_empty());
-        assert!(original.wait_counter_snapshot(vec![], true).unwrap().is_valid());
+        assert!(pool::wait_counter_snapshot(&original, vec![], true).unwrap().is_valid());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -313,7 +313,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
     };
     let (mut pool_src, _) = source(pool_wait_replies(), &pool_req, Some(1));
     let original = pool_src.describe().await.unwrap();
-    let authority = mssql_pool_current_authority(&original).unwrap().unwrap();
+    let authority = pool::recorded_authority(&original).unwrap().unwrap();
     assert_eq!(authority.before.database_id, 7);
     assert_eq!(authority.before.observed_at, "2020-01-01T06:00:00.000000000Z");
     let context = original.snapshot_read_context().unwrap();

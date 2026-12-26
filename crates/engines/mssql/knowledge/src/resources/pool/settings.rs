@@ -1,8 +1,14 @@
 use super::*;
-use crate::row::{NativeRow, integer, invalid_data, optional_integer, text};
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnSource},
+    },
+    row::{NativeRow, integer, invalid_data, optional_integer, text},
+};
 use culprit_model::{ErrorCode, Result};
-use culprit_protocol::CollectionBudget;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::collections::BTreeSet;
 
 pub mod report;
@@ -289,6 +295,41 @@ pub fn supports_pool_settings_layout<'a>(rows: impl ExactSizeIterator<Item = &'a
         }
     }
     Ok(true)
+}
+
+/// The settings read that a capture recorded. `None` for a capture of something else.
+pub fn recorded_membership<Source: OwnSource>(source: &Source) -> Result<Option<&MssqlPoolSettingsMembership>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let (Some(MssqlFact::MssqlPoolSettingsScope { membership }), Some(snapshot)) = (scope, source.operational_header())
+    else {
+        return Ok(None);
+    };
+    if !membership.fits_capture(source, snapshot) {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    Ok(Some(membership))
+}
+
+pub fn setting_fits_source(row: &SettingObservation, source: &impl OwnSource) -> bool {
+    source.target_partition().0.engine() == crate::ID
+        && recorded_membership(source).is_ok_and(|membership| setting_fits_membership(row, membership))
+}
+
+/// The settings of a capture, checked against the pool that it asked about.
+pub fn recorded_rows<'a>(
+    source: &'a impl OwnSource,
+    rows: impl IntoIterator<Item = &'a SettingObservation>,
+    read_complete: bool,
+) -> Result<PoolSettingsRows<'a>> {
+    let Some(membership) = recorded_membership(source)? else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    if !source.partition_is_consistent() || !source.covers_request() {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    membership
+        .checked_rows(rows, read_complete)
+        .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 #[cfg(test)]

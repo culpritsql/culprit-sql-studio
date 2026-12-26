@@ -197,7 +197,12 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
         &work_source,
         &capture("current-native-point", "2"),
         TelemetryRecord::Operational(
-            crate::telemetry::mssql_request_work_observation(point, work_source.source.clone()).unwrap(),
+            crate::Observation::checked_engine_sample(
+                work_source.source.clone(),
+                point.key().unwrap(),
+                crate::facts::MssqlFact::CurrentRequestWork(Box::new(point)),
+            )
+            .unwrap(),
         ),
         crate::test_support::engine(&roster, &work_source.target.engine()),
     )

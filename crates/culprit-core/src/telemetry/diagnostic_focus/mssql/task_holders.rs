@@ -4,7 +4,7 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
 use crate::telemetry::EngineDiagnosis;
-use culprit_mssql::request_work::page_waits::focus::PageFollowup;
+use culprit_mssql::request_work::page_waits::focus::{self, PageFollowup};
 
 pub fn analyze_diagnostic_page_task_holders(
     source: &CollectionDescription,
@@ -16,7 +16,8 @@ pub fn analyze_diagnostic_page_task_holders(
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let row = source.focused_point(input, rows)?.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    let (_, PageFollowup::Holders { focus, observation: Some(point) }) = source.page_followup(Some(row.observation))?
+    let (_, PageFollowup::Holders { focus, observation: Some(point) }) =
+        focus::recorded_followup(source, Some(row.observation))?
     else {
         return Err(culprit_model::locate_error!(invalid()));
     };

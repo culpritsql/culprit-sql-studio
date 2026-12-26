@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::columnstore_rowgroups;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use scripted::columnstore as rows;
 fn request() -> CollectionRequest {
@@ -34,7 +35,7 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         else {
             panic!()
         };
-        assert!(culprit_core::telemetry::columnstore_point_fits_source(point, &description));
+        assert!(columnstore_rowgroups::point_fits_source(point, &description));
         assert_eq!(point.context.database_writable, Some(writable));
         assert_eq!(point.size_bytes, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

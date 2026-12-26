@@ -1,9 +1,11 @@
-use super::cpu_profile_header_is_valid;
 use crate::telemetry::{
     CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription, archive_admits,
 };
 use culprit_model::{SourceContinuity, StateSourceCoverage};
-use culprit_mssql::resources::processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE};
+use culprit_mssql::resources::{
+    processor::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE},
+    processor_capture::ProcessorRead,
+};
 use culprit_mssql::test_support::cpu_pools::{context, pool};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -36,7 +38,7 @@ fn description() -> CollectionDescription {
 #[test]
 fn only_three_declared_cpu_populations_and_exact_instance_scope_accept_original_records() {
     let source = description();
-    assert!(cpu_profile_header_is_valid(&source));
+    assert!(ProcessorRead::ProcessCpu.matches_source(&source));
     assert!(source.partition_is_consistent());
     let row = crate::Observation::from_counters(MSSQL_CPU_POOLS_SOURCE, pool()).unwrap();
     assert!(archive_admits(&row, &source));
@@ -45,15 +47,15 @@ fn only_three_declared_cpu_populations_and_exact_instance_scope_accept_original_
     target.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut wrong.partition else { panic!() };
     member.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    assert!(!cpu_profile_header_is_valid(&wrong));
+    assert!(!ProcessorRead::ProcessCpu.matches_source(&wrong));
     assert!(!archive_admits(&row, &wrong));
     let mut unknown = source.clone();
     unknown.partition = SourcePartition::Target;
-    assert!(!cpu_profile_header_is_valid(&unknown));
+    assert!(!ProcessorRead::ProcessCpu.matches_source(&unknown));
     let mut extra = source.clone();
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut extra.observation else {
         panic!()
     };
     header.sources.push(StateSourceCoverage::collected("foreign".into(), 0));
-    assert!(!cpu_profile_header_is_valid(&extra));
+    assert!(!ProcessorRead::ProcessCpu.matches_source(&extra));
 }

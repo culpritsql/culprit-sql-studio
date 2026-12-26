@@ -1,8 +1,5 @@
 //! Controlled original MI history; this corpus executes no SQL and claims no live platform or cost proof.
-use super::{
-    CollectionDescription, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, ResourceSampleRecord,
-    SourceObservation, TelemetryRecord,
-};
+use super::{CollectionDescription, ExportedRecord, ResourceSampleRecord, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::fixture;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -10,8 +7,10 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::SourceContinuity,
 };
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
+use culprit_mssql::{
+    read_sources::resources::MANAGED_INSTANCE_RESOURCES,
+    resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample},
+};
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
@@ -53,7 +52,7 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
             observed_until: "2020-01-01T06:10:00Z".into(),
             database_writable: None,
         })),
-        coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
+        coverage: StateSourceCoverage::collected(MANAGED_INSTANCE_RESOURCES.id.into(), 1),
         native_rows: 1,
         layout: MssqlManagedInstanceResourceLayout {
             interval: available,
@@ -72,7 +71,7 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
     };
     let source = CollectionDescription {
         target: history.current_reader.as_ref().unwrap().target.clone(),
-        source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
+        source: MANAGED_INSTANCE_RESOURCES.id.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::bounded_samples(
@@ -129,14 +128,14 @@ pub fn managed_instance_resource_case(
     match case {
         ManagedInstanceResourceCase::Complete => {}
         ManagedInstanceResourceCase::Partial => {
-            history.coverage = StateSourceCoverage::observed(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1, false);
+            history.coverage = StateSourceCoverage::observed(MANAGED_INSTANCE_RESOURCES.id.into(), 1, false);
             history.coverage.stopped = Some(CollectionStop::RowLimit);
             history.native_rows = 2;
         }
         ManagedInstanceResourceCase::Denied | ManagedInstanceResourceCase::Unsupported => {
             let denied = case == ManagedInstanceResourceCase::Denied;
             history.coverage = StateSourceCoverage::unavailable(
-                MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
+                MANAGED_INSTANCE_RESOURCES.id.into(),
                 if denied { culprit_model::ErrorCode::PermissionDenied } else { culprit_model::ErrorCode::Unsupported },
                 None,
             );
@@ -147,7 +146,7 @@ pub fn managed_instance_resource_case(
             rows.clear();
         }
         ManagedInstanceResourceCase::NoRows => {
-            history.coverage = StateSourceCoverage::observed(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 0, false);
+            history.coverage = StateSourceCoverage::observed(MANAGED_INSTANCE_RESOURCES.id.into(), 0, false);
             history.native_rows = 0;
             rows.clear();
         }

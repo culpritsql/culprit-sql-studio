@@ -1,7 +1,12 @@
 //! Per-entry cache reads keep their original native or captured owner, never a query-hash aggregate.
 use super::CachedStatementRuntime;
-use crate::facts::snapshot::SnapshotSample;
-use crate::plan_capture::cache::CacheRead;
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{OwnRow, SnapshotSample},
+    },
+    plan_capture::cache::CacheRead,
+};
 use culprit_model::{
     CaptureIdentity, Error, Result, SourceContinuity,
     ids::valid_evidence_key as valid_key,
@@ -96,6 +101,13 @@ impl CacheRead {
 
 pub trait RuntimeSample: SnapshotSample {
     fn cached_runtime(&self) -> Option<&CachedStatementRuntime>;
+}
+
+impl<Row: OwnRow> RuntimeSample for Row {
+    fn cached_runtime(&self) -> Option<&CachedStatementRuntime> {
+        let MssqlFact::MssqlCachedRuntime(sample) = self.native_fact()? else { return None };
+        Some(sample)
+    }
 }
 
 /// A statement owns its identity, clock and source coverage. A direct native

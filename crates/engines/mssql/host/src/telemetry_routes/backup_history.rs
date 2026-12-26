@@ -1,6 +1,7 @@
 //! Composed SQL Server backup-history tests driven through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::backup_history;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -193,7 +194,7 @@ async fn azure_boxed_and_mi_sources_use_the_original_authority_exact_paid_profil
         let (mut source, trace) =
             source(replies(edition, vec![if edition == 5 { azure_row() } else { msdb_row() }]), &request(), Some(1));
         let description = source.describe().await.unwrap();
-        let context = backup_history_context(&description).unwrap();
+        let context = backup_history::recorded_context(&description).unwrap();
         assert_eq!(
             description.target.database().unwrap().incarnation.as_deref(),
             if edition == 5 { Some(DATABASE) } else { None }

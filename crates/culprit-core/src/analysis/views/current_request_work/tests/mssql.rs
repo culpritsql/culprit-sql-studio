@@ -53,7 +53,14 @@ fn input() -> CurrentRequestWorkSnapshot {
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),
     };
-    value.observations = vec![crate::telemetry::mssql_request_work_observation(obs, value.source.clone()).unwrap()];
+    value.observations = vec![
+        crate::Observation::checked_engine_sample(
+            value.source.clone(),
+            obs.key().unwrap(),
+            crate::facts::MssqlFact::CurrentRequestWork(Box::new(obs)),
+        )
+        .unwrap(),
+    ];
     value
 }
 

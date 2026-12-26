@@ -1,14 +1,13 @@
-use crate::telemetry::SourceObservation;
-use culprit_model::Counter;
+use crate::telemetry::{CollectionDescription, SourceObservation};
+use culprit_model::{Counter, Result};
 
-use super::{CollectionDescription, Result, table_memory_from_original};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     t,
 };
-use culprit_mssql::operations::table_memory::TableMemoryReport;
+use culprit_mssql::operations::table_memory::{self, TableMemoryReport};
 use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -85,7 +84,7 @@ fn original() -> (CollectionDescription, crate::Observation) {
     (source, row)
 }
 fn report(source: &CollectionDescription, rows: &[&crate::Observation], complete: bool) -> Result<TableMemoryReport> {
-    table_memory_from_original(source, rows, complete)
+    table_memory::explain_rows(source, rows, complete)
 }
 #[test]
 fn four_independent_exact_native_kibibytes_are_not_rows_pressure_or_an_atomic_total() {

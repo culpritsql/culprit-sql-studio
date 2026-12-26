@@ -12,7 +12,7 @@ use crate::resources::numa_nodes::NumaNodeRead;
 use culprit_model::{SharedResourceKind, StateSourceCoverage, native_counters::NativeCounterSet, valid_digest};
 use culprit_protocol::{
     CollectionBudget, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
-    source_observation::CollectionSource,
+    own_datasets::ReadHeader, own_rows::RowSource, source_observation::CollectionSource,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,8 +53,21 @@ impl ProcessorRead {
             && self.accepts_population(target, partition, &snapshot.sources)
     }
 
-    pub fn accepts_header(self, has_additional_context: bool) -> bool {
-        self == Self::ProcessCpu || !has_additional_context
+    /// Whether a capture is this read.
+    pub fn matches_source<Row>(
+        self,
+        source: &impl RowSource<Row, NativeDataset: From<MssqlDataset> + PartialEq>,
+    ) -> bool {
+        self.fits(source, ReadHeader { snapshot: source.operational_header(), is_bare: source.is_bare() })
+    }
+
+    pub(crate) fn fits<D: From<MssqlDataset> + PartialEq>(
+        self,
+        source: &impl CollectionSource,
+        read: ReadHeader<'_, D>,
+    ) -> bool {
+        (self == Self::ProcessCpu || read.is_bare)
+            && read.snapshot.is_some_and(|snapshot| self.matches_snapshot(source, snapshot))
     }
 
     pub fn source(self) -> &'static str {

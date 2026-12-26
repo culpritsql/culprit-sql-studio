@@ -1,10 +1,6 @@
 //! Bind the closed observation and tagged dataset to the native cache authority.
-use super::{CollectionDescription, SnapshotDataset};
-use crate::telemetry::{NativeDataset, TelemetryRecord};
-use culprit_mssql::plan_cache::runtime::{
-    CachedStatementRuntime,
-    read::{RuntimeSample, StatementRecord, StatementSnapshot, StatementSource},
-};
+use crate::telemetry::{CollectionDescription, NativeDataset, SnapshotDataset, TelemetryRecord};
+use culprit_mssql::plan_cache::runtime::read::{StatementRecord, StatementSnapshot, StatementSource};
 use culprit_mssql::plan_capture::cache::CacheRead;
 
 pub type CachedRuntimeRead =
@@ -57,17 +53,6 @@ impl CollectionDescription {
             _ => None,
         };
         CacheRead::accepts_operational(self, fact, row.observed_sample())
-    }
-}
-
-impl RuntimeSample for crate::Observation {
-    fn cached_runtime(&self) -> Option<&CachedStatementRuntime> {
-        match &self.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::MssqlCachedRuntime(sample),
-            )) => Some(sample),
-            _ => None,
-        }
     }
 }
 

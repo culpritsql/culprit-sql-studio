@@ -4,7 +4,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_mssql::{
     activity::locks::{MssqlObjectLockAvailability, MssqlObjectLockMode},
-    backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE},
+    backup_history::{self, MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE},
     catalog::database_properties::{
         DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole,
     },
@@ -1342,7 +1342,7 @@ fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription,
         },
     };
     let backup_obs = MssqlBackupHistoryObservation {
-        context: backup_history_context(&backup_source).unwrap(),
+        context: backup_history::recorded_context(&backup_source).unwrap(),
         scope,
         observed_at: "2026-03-25T12:00:00Z".into(),
         position: 1,

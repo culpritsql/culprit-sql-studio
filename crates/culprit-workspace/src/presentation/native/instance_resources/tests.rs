@@ -7,6 +7,7 @@ use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::t;
+use culprit_mssql::resources::instance::report::operational;
 
 fn granted_policy() -> SqlDisclosure {
     let engine =
@@ -54,7 +55,7 @@ fn instance_report(case: InstanceResourceCase) -> InstanceResourceReport {
             row
         })
         .collect::<Vec<_>>();
-    let read = culprit_core::telemetry::instance_resource_read(&source, &observations, true).unwrap();
+    let read = operational::read_rows(&source, &observations, true).unwrap();
     culprit_mssql::resources::instance::report::explain(&read).unwrap()
 }
 

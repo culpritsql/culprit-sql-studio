@@ -297,7 +297,7 @@ async fn saved_damaged_pages_are_reported_until_somebody_repairs_them() {
     let judged = async |case, damaged: &[(u32, PageDamage)]| {
         let (source, mut rows) = suspect_page_history_evidence(case);
         for row in &mut rows {
-            let saved = suspect_page_sample(row.operational().unwrap()).unwrap();
+            let saved = suspect_pages::recorded_sample(row.operational().unwrap()).unwrap();
             let mut pages = saved.row.clone();
             pages.pages = damaged
                 .iter()
@@ -309,7 +309,7 @@ async fn saved_damaged_pages_are_reported_until_somebody_repairs_them() {
                 })
                 .collect();
             let saved = suspect_pages::sample(pages, saved.observed_at.clone()).unwrap();
-            *row = TelemetryRecord::Operational(suspect_page_observation(saved));
+            *row = TelemetryRecord::Operational(culprit_core::Observation::from(saved));
         }
         judged_after("damaged-pages", None, (source, rows)).await
     };

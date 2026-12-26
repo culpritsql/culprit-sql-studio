@@ -1,5 +1,5 @@
-use super::{CompilationCounterPoint, compilation_baseline_from_observations};
 use culprit_model::Counter;
+use culprit_mssql::query_store::compilation::baseline::{CompilationBaseline, CompilationCounterPoint};
 
 fn point() -> CompilationCounterPoint {
     let native = super::super::tests::observation();
@@ -10,7 +10,7 @@ fn point() -> CompilationCounterPoint {
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
         )),
     );
-    crate::telemetry::compilation_counter_point(&row).unwrap()
+    CompilationCounterPoint::from_row(&row).unwrap()
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn native_mean_is_required_and_invalid_means_never_turn_into_a_zero_baseline() {
 fn measured_empty_compilation_baseline_still_claims_sql_server() {
     let owner = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let foreign = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    let baseline = compilation_baseline_from_observations(
+    let baseline = CompilationBaseline::from_rows::<crate::Observation>(
         "original-compiler-read",
         None,
         Some(culprit_model::coverage::SourceState::Empty),

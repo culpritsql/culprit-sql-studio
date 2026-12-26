@@ -2,6 +2,14 @@
 
 use super::Mssql;
 use crate::engines::{NativeCachedPlans, NativeHistory, NativeQueryHistory};
+use culprit_mssql::query_store::compilation::baseline::CompilationBaseline;
+
+fn compilation_baseline(prior: &crate::SnapshotDraft) -> Option<CompilationBaseline> {
+    let read = crate::facts::mssql::query_compilation(prior)
+        .filter(|read| read.is_valid_for_database(&prior.database_identity()))?;
+    let source = prior.sources.iter().find(|source| *source.source == *read.source);
+    read.baseline(source.map(|source| source.state), prior.into()).ok()
+}
 
 impl NativeHistory for Mssql {
     fn apply_baselines(
@@ -16,7 +24,7 @@ impl NativeHistory for Mssql {
         let Some(facts) = current.mssql_mut() else { return };
         // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
         for prior in previous {
-            if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&prior) {
+            if let Some(baseline) = compilation_baseline(&prior) {
                 facts.compilations_before = Some(baseline);
                 return;
             }

@@ -41,7 +41,7 @@ fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<Fro
     let database_writable = context.database_writable.ok_or_else(culprit_mssql::row::invalid_data)?;
     let records = match frame.sample {
         Some(LocalPointSample::DatabasePerformanceCounters(read)) => bind_performance_counters(read)?,
-        Some(LocalPointSample::SuspectPages(row)) => vec![suspect_page_observation(row)],
+        Some(LocalPointSample::SuspectPages(row)) => vec![culprit_core::Observation::from(row)],
         None => vec![],
     }
     .into_iter()

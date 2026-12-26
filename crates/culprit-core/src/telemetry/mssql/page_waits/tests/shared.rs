@@ -6,7 +6,7 @@ use crate::telemetry::{
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::request_work::page_waits::{
     MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageIdentity, PageTargetIdentityBasis,
-    PageTargetScope, PageWaitTargetKind,
+    PageTargetScope, PageWaitTargetKind, focus,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition};
@@ -50,7 +50,7 @@ fn shared_target_authority_precedes_the_wait_without_moving_the_original_request
     assert_eq!(row.request.database, original.database);
     assert_eq!(row.request.wait.as_ref().unwrap().owners, original.wait.unwrap().owners);
     assert!(row.is_valid());
-    assert!(crate::telemetry::page_wait_fits_source(&row, &source(&row)));
+    assert!(focus::page_fits_source(&row, &source(&row)));
     let mut snapshot = snapshot();
     snapshot.observations = vec![row.clone()];
     assert!(snapshot.is_valid());
@@ -126,7 +126,7 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
     if let SourcePartition::InstanceLocal { epoch, .. } = &mut description.partition {
         *epoch = Some("another-process".into());
     }
-    assert!(!crate::telemetry::page_wait_fits_source(&row, &description));
+    assert!(!focus::page_fits_source(&row, &description));
     let mut description = source(&row);
     let SourceObservation::Snapshot {
         snapshot: frame,
@@ -138,7 +138,7 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
     };
     frame.observed_from = row.observed_from.clone();
     assert!(
-        !crate::telemetry::page_wait_fits_source(&row, &description),
+        !focus::page_fits_source(&row, &description),
         "earlier native authority is not inside the later wait-only interval"
     );
     let mut snapshot = snapshot();
@@ -181,7 +181,7 @@ fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_o
             let target = row.target.as_ref().unwrap();
             assert!(target.is_valid());
             assert!(row.is_valid());
-            assert!(crate::telemetry::page_wait_fits_source(&row, &source(&row)));
+            assert!(focus::page_fits_source(&row, &source(&row)));
             assert_eq!(target.file.id, "1");
             assert!(!target.file.qualifiers.contains_key("file_guid"));
             assert!(!target.file.qualifiers.contains_key("create_lsn"));
@@ -232,7 +232,7 @@ fn primary_file_database_epoch_qualifiers_cannot_be_substituted_without_rebindin
     let mut changed = source(&row);
     let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition else { panic!() };
     *epoch = Some("replacement-process".into());
-    assert!(!crate::telemetry::page_wait_fits_source(&row, &changed));
+    assert!(!focus::page_fits_source(&row, &changed));
 }
 
 #[test]

@@ -7,8 +7,8 @@ use crate::{
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport;
 use culprit_mssql::facts::selected::SelectedRead;
+use culprit_mssql::{columnstore_rowgroups::ColumnstoreRowgroupReport, facts::selected};
 
 use crate::evidence::OperationalRows;
 
@@ -28,7 +28,7 @@ fn explain_rows<'a>(
     observations: impl Iterator<Item = &'a Observation>,
     read_complete: bool,
 ) -> Result<ColumnstoreRowgroupReport> {
-    let SelectedRead::ColumnstoreRowgroups(read) = source.selected_mssql_read()? else {
+    let SelectedRead::ColumnstoreRowgroups(read) = selected::selected_read(source)? else {
         return Err(locate_error!(invalid()));
     };
     let points = observations.map(|row| match &row.body {

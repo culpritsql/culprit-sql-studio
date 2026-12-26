@@ -1,5 +1,6 @@
 //! Controlled presentation cases through the canonical native-history interpreters, never native qualification.
 
+use culprit_mssql::operations::{cdc, change_feed};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
@@ -60,12 +61,8 @@ fn explain(
         _ => unreachable!(),
     });
     let report = match family {
-        MssqlChangeCaptureFamily::Cdc => {
-            serde_json::to_value(culprit_core::telemetry::cdc_from_original(&source, rows, true)?)
-        }
-        MssqlChangeCaptureFamily::ChangeFeed => {
-            serde_json::to_value(culprit_core::telemetry::change_feed_from_original(&source, rows, true)?)
-        }
+        MssqlChangeCaptureFamily::Cdc => serde_json::to_value(cdc::explain_rows(&source, rows, true)?),
+        MssqlChangeCaptureFamily::ChangeFeed => serde_json::to_value(change_feed::explain_rows(&source, rows, true)?),
     }
     .map_err(|_| DeliveryProblem::Integrity.error())?;
     Ok(serde_json::json!({"source":source,"report":report}))

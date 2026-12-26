@@ -1,7 +1,7 @@
 //! Compare disabled, enabled and genuinely failed CDC originals through Workspace.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::operations::change_capture::ChangeCapturePoint;
+use culprit_mssql::operations::change_capture::{self, ChangeCapturePoint};
 use culprit_mssql::{
     operations::cdc::{MssqlCdcData, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus},
     resources::session_read::NativeReadSettlement,
@@ -136,7 +136,7 @@ async fn capture(
             else {
                 return Err(invalid_data());
             };
-            assert!(captured.source()?.accepts_change_capture_point(ChangeCapturePoint::Cdc(point)));
+            assert!(change_capture::point_fits_source(ChangeCapturePoint::Cdc(point), captured.source()?));
             assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
         }
         Ok(captured)

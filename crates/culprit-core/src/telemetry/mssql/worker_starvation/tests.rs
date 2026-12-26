@@ -1,7 +1,6 @@
-use super::MssqlWorkerStarvationPoint;
 use crate::telemetry::{
-    ActivityObservation, CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation,
-    SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
+    ActivityObservation, CollectionDescription, ExportedRecord, MssqlWorkerStarvationPoint, SnapshotCaptureHeader,
+    SourceObservation, SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
 use culprit_check_kit::own_incidents::{IncidentRead, OwnIncidents, Recorded};
@@ -15,7 +14,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::SourceReadHeader;
-use culprit_protocol::own_rows::RowView;
+use culprit_protocol::own_rows::{Lends, RowView};
 use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{CollectionTarget, DatasetFields, NativeReadContext, SourcePartition};
 #[test]
@@ -114,8 +113,7 @@ fn waiting_for_a_worker(row: &crate::Observation) -> Option<u64> {
     let owner = point::<ActivityObservation>().context;
     let source = operational_capture(&owner, SnapshotDataset::Operational, row.source.as_str());
     let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };
-    let own: Option<&crate::facts::MssqlFact> =
-        row.body.engine_fact().and_then(culprit_protocol::own_rows::Lends::lend);
+    let own: Option<&crate::facts::MssqlFact> = row.lend();
     OwnIncidents::extent(&read, &RowView { own, row })?.count
 }
 

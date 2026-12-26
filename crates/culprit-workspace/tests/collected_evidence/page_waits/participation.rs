@@ -10,7 +10,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_mssql::request_work::page_waits::{
-    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution, focus,
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
@@ -742,7 +742,7 @@ async fn task_investigation() -> Investigation {
             original_activity: Some(reference(&investigation.parent, &investigation.parent.records()[0]).capture_ref()),
         })),
     };
-    assert!(culprit_core::telemetry::page_wait_fits_source(page, &investigation.page_source));
+    assert!(focus::page_fits_source(page, &investigation.page_source));
     investigation
 }
 

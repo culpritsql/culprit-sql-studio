@@ -5,7 +5,7 @@ use crate::telemetry::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage, identity::SessionLifecycle};
-use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageTargetScope};
+use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageTargetScope, focus};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity, activity::ActivityRequestFocus};
 
@@ -120,7 +120,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
     };
     assert!(page.fits_database_capture("sample"));
     assert!(!page.fits_database_lookup("sample"));
-    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
+    assert!(focus::page_fits_source(&page, &source));
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),

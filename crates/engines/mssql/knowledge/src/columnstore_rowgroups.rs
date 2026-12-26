@@ -15,6 +15,10 @@ use crate::{
     SqlServerVersion,
     authority::{changed, invalid, native_clock, native_id, ordered, within},
     declared_read::{ReadRoute, ScanPolicy},
+    facts::{
+        selected::{SelectedRead, selected_read},
+        snapshot::OwnSource,
+    },
 };
 
 mod decode;
@@ -385,6 +389,19 @@ impl ColumnstoreWitness {
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+pub fn point_fits_source(point: &MssqlColumnstoreRowgroup, source: &impl OwnSource) -> bool {
+    matches!(selected_read(source), Ok(SelectedRead::ColumnstoreRowgroups(read)) if read.contains(point))
+}
+
+/// Where and when a capture read the row groups.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    let SelectedRead::ColumnstoreRowgroups(read) = selected_read(source)? else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    Ok(read.into_context())
+}
+
 #[cfg(test)]
 mod tests;
 

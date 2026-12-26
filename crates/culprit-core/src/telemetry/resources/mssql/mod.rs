@@ -1,12 +1,10 @@
-use super::{CollectionDescription, SourceObservation};
+use super::CollectionDescription;
+#[cfg(test)]
+use super::SourceObservation;
 
 mod managed_instance;
-pub use managed_instance::{
-    CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, RecordedManagedInstanceResourceRead,
-    managed_instance_observation,
-};
+pub use managed_instance::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};
 mod readable_member;
-pub use readable_member::readable_resource_observation;
 
 #[cfg(test)]
 fn assert_history_binding(source: &CollectionDescription, expected: bool) {

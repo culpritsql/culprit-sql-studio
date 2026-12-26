@@ -1,7 +1,7 @@
 //! Composed SQL Server CDC and Change Feed tests driven through the installed SQL Server binding.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::operations::change_capture::ChangeCapturePoint;
+use culprit_mssql::operations::change_capture::{self, ChangeCapturePoint};
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -189,7 +189,7 @@ async fn original_cdc_owner_keeps_exact_twelve_dispatches_unknown_reset_and_thre
         let exported = export_roundtrip(&description, "cdc-original", row);
         let TelemetryRecord::Operational(row) = exported.record else { unreachable!() };
         let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCdc(point))) = row.body else { unreachable!() };
-        assert!(description.accepts_change_capture_point(ChangeCapturePoint::Cdc(&point)));
+        assert!(change_capture::point_fits_source(ChangeCapturePoint::Cdc(&point), &description));
         assert_eq!(point.reset, ResetMarker::Unknown);
     }
     assert!(trace_sql(&trace).iter().all(|sql| !sql.contains("error_message")));
@@ -420,7 +420,7 @@ async fn change_feed_reuses_original_lifecycle_permissions_partial_tails_and_set
         let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlChangeFeed(point))) = &row.body else {
             unreachable!()
         };
-        assert!(description.accepts_change_capture_point(ChangeCapturePoint::ChangeFeed(point)));
+        assert!(change_capture::point_fits_source(ChangeCapturePoint::ChangeFeed(point), &description));
     }
     assert_eq!(trace.close_count(), 1);
     assert!(!trace_sql(&trace).iter().any(|sql| sql.contains("sys.dm_cdc_")));

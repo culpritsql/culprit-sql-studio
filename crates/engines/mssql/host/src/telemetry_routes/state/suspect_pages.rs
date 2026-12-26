@@ -48,16 +48,16 @@ async fn selected_suspect_pages_compose_retained_view_and_refuse_changed_generat
     assert!(description.matches_request(&request).is_ok());
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
-    let point = suspect_page_sample(row).unwrap();
+    let point = suspect_pages::recorded_sample(row).unwrap();
     assert_eq!((point.row.active_rows.get(), point.row.retained_rows.get()), (0, 3));
     description.validate_population([row], true).unwrap();
     let mut foreign = point.row.clone();
     foreign.database = "foreign".into();
-    let other = suspect_page_observation(suspect_pages::sample(foreign, point.observed_at.clone()).unwrap());
+    let other = culprit_core::Observation::from(suspect_pages::sample(foreign, point.observed_at.clone()).unwrap());
     assert!(other.is_valid());
     assert!(description.validate_population([&other], true).is_err());
     assert_eq!(
-        retained_suspect_pages(&description, &[row], true).unwrap().rows.as_slice(),
+        suspect_pages::read_rows(&description, &[row], true).unwrap().rows.as_slice(),
         std::slice::from_ref(point)
     );
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -88,9 +88,9 @@ async fn selected_suspect_pages_compose_retained_view_and_refuse_changed_generat
     let CollectionRead::Page { records, next_cursor } = delivery else { panic!() };
     assert!(next_cursor.is_none());
     let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
-    let point = suspect_page_sample(row).unwrap();
+    let point = suspect_pages::recorded_sample(row).unwrap();
     assert_eq!(
-        retained_suspect_pages(&description, &[row], true).unwrap().rows.as_slice(),
+        suspect_pages::read_rows(&description, &[row], true).unwrap().rows.as_slice(),
         std::slice::from_ref(point)
     );
     let completion = source.finish().await.unwrap();
@@ -147,7 +147,7 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
             })
             .collect();
         let observations = originals.iter().map(|original| original.record.operational().unwrap()).collect::<Vec<_>>();
-        let retained = retained_suspect_pages(&description, &observations, true).unwrap();
+        let retained = suspect_pages::read_rows(&description, &observations, true).unwrap();
 
         let acquisition =
             suspect_pages_scan::operational_scan_acquisition("2020-01-01T06:00:02Z", description.target.clone(), batch)

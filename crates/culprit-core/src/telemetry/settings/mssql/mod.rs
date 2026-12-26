@@ -21,7 +21,4 @@ impl NativeSettingsFormat {
 }
 
 mod pool;
-pub use pool::{
-    CapturedPoolSettingsRead, RecordedPoolSettingsRead, mssql_pool_settings_membership,
-    validate_mssql_pool_settings_read,
-};
+pub use pool::{CapturedPoolSettingsRead, RecordedPoolSettingsRead};

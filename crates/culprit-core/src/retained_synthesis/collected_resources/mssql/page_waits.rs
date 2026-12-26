@@ -4,6 +4,7 @@ use crate::PageWaitActivityEvidence;
 use crate::collected_resource_analysis::CollectedPageWaitAnalysis;
 use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
+use culprit_mssql::request_work::page_waits::focus;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn page_waits_in(
@@ -32,7 +33,7 @@ pub fn page_waits_in(
         .map(|row| {
             let observation = row.body.page_wait().ok_or_else(|| locate_error!(invalid()))?;
             // The authenticated source binds shared authority, original request scope and native bounds together.
-            if !crate::telemetry::page_wait_fits_source(observation, description)
+            if !focus::page_fits_source(observation, description)
                 || focused.is_some_and(|result| !result.accepts_observation(observation))
             {
                 return Err(locate_error!(invalid()));

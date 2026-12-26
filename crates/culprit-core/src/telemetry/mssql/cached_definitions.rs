@@ -1,8 +1,7 @@
 //! Lend the original observation to the SQL Server cache owner.
-use super::CollectionDescription;
 use crate::telemetry::{
-    NativeDataset, ObjectDefinitionFact, PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation,
-    SourceReadQuestion,
+    CollectionDescription, NativeDataset, ObjectDefinitionFact, PagedCaptureHeader, SnapshotCaptureHeader,
+    SourceObservation, SourceReadQuestion,
 };
 use culprit_mssql::plan_cache::definitions::scope::{DefinitionCapture, OriginalDefinitions};
 use culprit_mssql::plan_capture::StoredStatement;

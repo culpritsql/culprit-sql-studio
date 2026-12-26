@@ -19,7 +19,7 @@ pub(super) fn bind_resource_sample(sample: ResourceHistorySample) -> ResourceMea
 pub(super) fn bind_resource_header(
     header: culprit_mssql::resources::history::ResourceHistoryHeader,
 ) -> culprit_core::telemetry::CollectionDescription {
-    use culprit_core::telemetry::{CollectionDescription, SourceObservation, readable_resource_observation};
+    use culprit_core::telemetry::{CollectionDescription, SourceObservation};
     use culprit_mssql::read_sources::resources::{POOL_RESOURCES, RESOURCES};
     use culprit_mssql::resources::history::ResourceHistoryInventory;
     let (source, observation) = match header.inventory {
@@ -27,7 +27,10 @@ pub(super) fn bind_resource_header(
         ResourceHistoryInventory::Pool(history) => (POOL_RESOURCES.id, SourceObservation::retained_samples(history)),
         ResourceHistoryInventory::Readable(history) => (
             culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
-            readable_resource_observation(*history),
+            SourceObservation::engine_retained_samples(
+                history.history.clone(),
+                culprit_core::facts::MssqlFact::MssqlReadableResources(history),
+            ),
         ),
     };
     CollectionDescription::of_read(header.target, culprit_protocol::SourcePartition::Target, source, observation)

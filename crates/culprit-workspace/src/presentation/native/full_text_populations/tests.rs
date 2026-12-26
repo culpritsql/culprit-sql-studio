@@ -3,6 +3,7 @@ use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
 use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
 use crate::reports::mssql::FullTextPopulationReport;
 use culprit_core::telemetry::TelemetryRecord;
+use culprit_mssql::operations::full_text_populations;
 fn report(case: FullTextPopulationCase) -> FullTextPopulationReport {
     let (source, records) = full_text_population_evidence(case);
     let rows = records
@@ -12,7 +13,7 @@ fn report(case: FullTextPopulationCase) -> FullTextPopulationReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::telemetry::full_text_populations_from_original(&source, &rows, true).unwrap()
+    full_text_populations::explain_rows(&source, &rows, true).unwrap()
 }
 #[test]
 fn original_runtime_summary_keeps_native_state_local_time_qualifications_and_no_private_source_proof() {

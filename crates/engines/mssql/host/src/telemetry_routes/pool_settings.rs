@@ -1,6 +1,6 @@
 //! Composed SQL Server pool-settings tests driven through the installed SQL Server binding.
 
-use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTING_NAMES;
+use culprit_mssql::resources::pool::settings::{self, MSSQL_POOL_SETTING_NAMES};
 
 use super::*;
 use culprit_model::{
@@ -143,7 +143,7 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_hea
     assert!(original.partition_is_consistent());
     assert_eq!(original.partition, SourcePartition::Target);
     assert_eq!(original.target, CollectionTarget::Shared(target()));
-    let membership = mssql_pool_settings_membership(&original).unwrap().unwrap();
+    let membership = settings::recorded_membership(&original).unwrap().unwrap();
     assert_eq!(membership.member_observed_at, "2020-01-01T06:00:00.000000000Z");
     assert_eq!(membership.point.as_ref().unwrap().observed_at, "2020-01-01T06:00:02.000000000Z");
     assert_eq!(membership.point.as_ref().unwrap().database_id, 7);
@@ -200,7 +200,7 @@ async fn denied_layout_budget_eight_final_changes_clock_subjects_and_cancellatio
         let _ = rows.remove(5);
         let (mut source, _) = source(rows, &request(9), None);
         let original = source.describe().await.unwrap();
-        let membership = mssql_pool_settings_membership(&original).unwrap().unwrap();
+        let membership = settings::recorded_membership(&original).unwrap().unwrap();
         assert!(membership.point.is_none());
         let native = original.observation.snapshot().unwrap();
         assert_eq!(native.records, 0);
@@ -311,7 +311,7 @@ async fn database_pool_settings_membership_drift_and_optional_elastic_failures_h
         let CollectionTarget::Database(database) = &original.target else { panic!() };
         assert_eq!(database.database, "fixture-db");
         assert_eq!(database.incarnation.as_deref(), Some("11111111-1111-1111-1111-111111111111"));
-        let membership = mssql_pool_settings_membership(&original).unwrap().unwrap();
+        let membership = settings::recorded_membership(&original).unwrap().unwrap();
         assert_eq!(&membership.database, database);
         assert_eq!(original.snapshot_read_context().unwrap().database_writable, Some(true));
         assert_eq!(membership.elastic_pool.is_some(), pooled);
@@ -353,7 +353,7 @@ async fn database_pool_settings_membership_drift_and_optional_elastic_failures_h
         let _ = rows.remove(5);
         let (mut source, _) = source(rows, &database_request(9), None);
         let original = source.describe().await.unwrap();
-        let membership = mssql_pool_settings_membership(&original).unwrap().unwrap();
+        let membership = settings::recorded_membership(&original).unwrap().unwrap();
         assert!(membership.elastic_pool.is_none() && membership.point.is_none());
         assert_eq!(original.observation.snapshot().unwrap().sources[0].state, SourceState::Unavailable);
         assert!(drain_stream(source.as_mut(), TelemetryStream::SettingObservations).await.is_empty());
@@ -371,7 +371,7 @@ async fn database_pool_settings_membership_drift_and_optional_elastic_failures_h
         let shared_rows: Replies = rows.iter().map(|row| Ok(row.as_ref().unwrap().clone())).collect();
         let (mut source, _) = source(rows, &database_request(9), None);
         let original = source.describe().await.unwrap();
-        let membership = mssql_pool_settings_membership(&original).unwrap().unwrap();
+        let membership = settings::recorded_membership(&original).unwrap().unwrap();
         assert!(membership.elastic_pool.is_none());
         assert_eq!(membership.elastic_pool_error, Some(expected));
         assert_eq!(drain_stream(source.as_mut(), TelemetryStream::SettingObservations).await.len(), 6);

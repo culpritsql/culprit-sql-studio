@@ -1,13 +1,22 @@
 //! Borrow the original operational point without converting counter payloads
 //! or inferring the kind of read from the name of the selected database.
 use super::{instance::MssqlInstanceResourceObservation, processor::CpuProfileRow, space::OperationalSpace};
-use crate::facts::snapshot::SnapshotSample;
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{OwnRow, SnapshotSample},
+    },
+    operations::current::points::CurrentPoint,
+};
 use culprit_model::{
     Result, locate_error,
     native_counters::{NativeCounterSample, NativeCounterSet},
     resources::FileIoCounters,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionStop,
+    own_rows::{Lends, SharedBody},
+};
 
 pub enum ResourcePoint<'a> {
     Counters(&'a NativeCounterSet),
@@ -33,6 +42,24 @@ pub trait ResourceSample: SnapshotSample {
         match self.resource_point() {
             Some(ResourcePoint::Counters(counters)) => Some(counters),
             _ => None,
+        }
+    }
+}
+
+impl<Row: OwnRow> ResourceSample for Row {
+    fn resource_point(&self) -> Option<ResourcePoint<'_>> {
+        match self.shared_body() {
+            Some(SharedBody::Counters(counters)) => return Some(ResourcePoint::Counters(counters)),
+            Some(SharedBody::Gauge(gauge)) => return Some(ResourcePoint::Gauge(gauge)),
+            Some(SharedBody::Catalog(_) | SharedBody::RuntimeDistribution(_)) => return None,
+            None => {}
+        }
+        if let Some(space) = Lends::<OperationalSpace>::lend(self) {
+            return Some(ResourcePoint::Space(space));
+        }
+        match self.native_fact()? {
+            MssqlFact::FileIo(file) => Some(ResourcePoint::FileIo(file)),
+            fact => MssqlInstanceResourceObservation::select(fact).map(ResourcePoint::Instance),
         }
     }
 }

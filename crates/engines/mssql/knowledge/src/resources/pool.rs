@@ -1,10 +1,17 @@
 //! Current SQL Server pool-native authority, clock and observed population.
+use crate::facts::{
+    MssqlFact,
+    snapshot::{FactIn, OwnSource},
+};
 use culprit_model::{
-    EngineId, MeasurementScope, NativeIdentity, ResetMarker, SharedResourceIdentity, SharedResourceKind,
+    EngineId, MeasurementScope, NativeIdentity, ResetMarker, Result, SharedResourceIdentity, SharedResourceKind,
     StateSourceCoverage,
     time::{ObservationBounds, SourceContinuity, canonical_time},
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition,
+    wait_semantics::WaitCounterObservation,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -19,6 +26,7 @@ pub use queries::{
     SETTINGS_LAYOUT_SQL, current_pool_identity_query, pool_current_settings_query, pool_identity_query,
     pool_settings_membership_query,
 };
+pub use wait_counters::snapshot as wait_counter_snapshot;
 
 pub const MSSQL_POOL_CURRENT_SOURCE: &str = "azure-pool-wait-counter-state";
 
@@ -264,6 +272,42 @@ impl MssqlPoolCurrentAuthority {
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// The pool that a capture asked about. `None` for a capture that asked about something else.
+pub fn recorded_authority<Source: OwnSource>(source: &Source) -> Result<Option<&MssqlPoolCurrentAuthority>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let snapshot = source.operational_header();
+    let (Some(MssqlFact::MssqlPoolCurrentScope { authority }), Some(snapshot)) = (scope, snapshot) else {
+        let needs_a_pool = snapshot.is_some_and(|snapshot| snapshot.dataset == DatasetFields::Operational)
+            && is_mssql_pool_shared_target(source.target_partition().0);
+        return if needs_a_pool {
+            Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        } else {
+            Ok(None)
+        };
+    };
+    if !authority.fits_capture(source, snapshot) {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    Ok(Some(authority))
+}
+
+/// Whether a capture may hold this wait. A wait of a pool needs the capture's proof of the pool.
+pub fn wait_fits_source(row: &WaitCounterObservation, source: &impl OwnSource) -> bool {
+    let (target, _) = source.target_partition();
+    if target.engine() != crate::ID || wait_counters::recorded_header(source).is_none() {
+        return false;
+    }
+    match recorded_authority(source) {
+        Ok(Some(authority)) => {
+            authority.accepts_wait_counter(&row.source, row.scope, &row.reset)
+                && row.is_valid()
+                && row.matches_mechanism(&crate::wait_policy::RULES)
+        }
+        Ok(None) => !(is_mssql_pool_shared_target(target) || requires_pool_wait_authority(&target.engine(), row.scope)),
+        Err(_) => false,
+    }
+}
 
 #[cfg(test)]
 mod tests {

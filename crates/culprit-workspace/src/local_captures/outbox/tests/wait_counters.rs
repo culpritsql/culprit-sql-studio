@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::wait_counters::PoolWaitCounterCase;
 use crate::capture_fixtures::wait_counters::pool_wait_counter_evidence;
 use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_mssql::resources::pool;
 use culprit_protocol::TelemetryStream;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalWaitCounters>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -31,7 +32,7 @@ async fn pool_waits_use_completed_original_snapshot_receipts_and_never_an_operat
         )
         .unwrap();
         let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
-        assert_eq!(result.read().pool_current.as_deref(), mssql_pool_current_authority(&source).unwrap());
+        assert_eq!(result.read().pool_current.as_deref(), pool::recorded_authority(&source).unwrap());
         assert_eq!(result.bytes_read(), fixture.original_bytes());
         assert_eq!(result.collected_from(), fixture.manifest.started_at);
         assert_eq!(Some(result.collected_until()), fixture.manifest.finished_at.as_deref());

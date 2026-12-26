@@ -1,8 +1,15 @@
 //! One selected native table's current XTP allocations. These are not row counts or pressure evidence.
+use crate::facts::{
+    MssqlFact,
+    selected::{SelectedRead, selected_read},
+    snapshot::{OwnSource, SnapshotSample},
+};
 use culprit_model::Counter;
-use culprit_model::{ErrorCode, Result, SourceFailure, SourceState, StateSourceCoverage, time::ObservationBounds};
+use culprit_model::{
+    ErrorCode, Result, SourceFailure, SourceState, StateSourceCoverage, locate_error, time::ObservationBounds,
+};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, captured_snapshot::CapturedSnapshotRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -148,6 +155,49 @@ impl MssqlTableMemory {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// Where and when a capture read the memory of its table.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    original(source).map(TableMemoryRead::into_context)
+}
+
+fn original(source: &impl OwnSource) -> Result<TableMemoryRead<'_>> {
+    let SelectedRead::TableMemory(read) = selected_read(source)? else {
+        return Err(culprit_model::locate_error!(invalid()));
+    };
+    Ok(read)
+}
+
+pub fn point_fits_source(point: &MssqlTableMemory, source: &impl OwnSource) -> bool {
+    original(source).is_ok_and(|read| read.contains(point))
+}
+
+pub fn explain_capture<Source: OwnSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+) -> Result<TableMemoryReport> {
+    if !read.is_valid() {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    let rows: Vec<_> = read.observations.iter().collect();
+    explain_rows(&read.description, &rows, read.read_complete)
+}
+
+pub fn explain_rows<Source: OwnSource>(
+    source: &Source,
+    rows: &[&Source::Row],
+    read_complete: bool,
+) -> Result<TableMemoryReport> {
+    let read = original(source)?;
+    let point = match rows {
+        [] => None,
+        [row] if SnapshotSample::is_valid(*row) => match row.native_fact() {
+            Some(MssqlFact::MssqlTableMemory(point)) => Some(point.as_ref()),
+            _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
+        },
+        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
+    };
+    read.explain(point, read_complete)
 }
 
 #[cfg(test)]

@@ -1,23 +1,34 @@
 //! Concrete union binding for the SQL Server managed-instance history source.
-use super::{CollectionDescription, SourceObservation};
+use super::CollectionDescription;
+use culprit_model::Result;
+use culprit_mssql::resources::managed_instance::{
+    MssqlManagedInstanceResourceSample, ResourceIntervals, recorded_history,
+};
+use culprit_protocol::{
+    capture_history::RecordedRead,
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
+};
 
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
+pub type CapturedManagedInstanceResourceRead =
+    CapturedSnapshotRead<CollectionDescription, MssqlManagedInstanceResourceSample>;
 
-pub const MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE: &str =
-    culprit_mssql::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id;
+impl CapturedPopulation<MssqlManagedInstanceResourceSample> for CollectionDescription {
+    type Members<'a> = ResourceIntervals<'a>;
 
-pub fn managed_instance_observation(history: MssqlManagedInstanceResourceHistory) -> SourceObservation {
-    SourceObservation::bounded_samples(
-        history.from.clone(),
-        history.until.clone(),
-        history.observed_at.clone(),
-        history.coverage.clone(),
-        crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(history)),
-    )
+    fn validate_population<'a>(
+        &'a self,
+        rows: impl IntoIterator<Item = &'a MssqlManagedInstanceResourceSample>,
+        complete: bool,
+    ) -> Result<Self::Members<'a>>
+    where
+        MssqlManagedInstanceResourceSample: 'a,
+    {
+        recorded_history(self)?.intervals(rows, complete)
+    }
 }
+
+/// A single explicitly selected history original, or complete withdrawal of that original when sharing.
+pub type RecordedManagedInstanceResourceRead = RecordedRead<CapturedManagedInstanceResourceRead>;
 
 #[cfg(test)]
 mod tests;
-
-mod read;
-pub use read::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};

@@ -3,6 +3,7 @@
 use super::Mssql;
 use crate::engines::{NativeCatalogPolicy, NativeRetainedSettings, NativeSettings, PlainSettingProjection};
 use crate::telemetry::NativeSettingsFormat;
+use culprit_mssql::resources::pool::settings;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 impl NativeCatalogPolicy for Mssql {}
@@ -49,7 +50,7 @@ impl NativeSettings for Mssql {
         source: &crate::telemetry::CollectionDescription,
         row: &culprit_protocol::settings::SettingObservation,
     ) -> bool {
-        source.mssql_accepts_setting(row)
+        settings::setting_fits_source(row, source)
     }
 }
 

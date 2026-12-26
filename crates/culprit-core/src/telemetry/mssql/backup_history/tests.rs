@@ -1,12 +1,11 @@
-use super::{CollectionDescription, Result, backup_history_context};
-use crate::telemetry::SourceObservation;
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
-use culprit_model::{CaptureIdentity, NativeIdentity};
+use culprit_model::{CaptureIdentity, NativeIdentity, Result};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_model::{coverage::SourceState, error::ErrorCode};
-use culprit_mssql::backup_history::MssqlBackupHistoryObservation;
 use culprit_mssql::backup_history::backup_history_roster_is_unique;
+use culprit_mssql::backup_history::{self, MssqlBackupHistoryObservation};
 use culprit_mssql::backup_history::{MAX_ROWS as MAX_MSSQL_BACKUP_HISTORY_ROWS, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE};
 use culprit_mssql::test_support::backup_history::{DATABASE, point};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -161,7 +160,7 @@ fn empty_or_unavailable_header_still_requires_original_database_epoch_and_refuse
         } else {
             StateSourceCoverage::unavailable(MSSQL_BACKUP_HISTORY_SOURCE.into(), ErrorCode::PermissionDenied, None)
         }];
-        assert!(backup_history_context(&source).is_ok());
+        assert!(backup_history::recorded_context(&source).is_ok());
         for change in ["guid", "fork", "epoch", "complete", "bare"] {
             let mut wrong = source.clone();
             let SourceObservation::Snapshot {
@@ -231,7 +230,7 @@ fn azure_requires_native_logical_guid_and_known_conventional_deployment_for_ever
         snapshot.records = 0;
         snapshot.sources =
             vec![StateSourceCoverage::unavailable(MSSQL_BACKUP_HISTORY_SOURCE.into(), ErrorCode::Unsupported, None)];
-        assert!(backup_history_context(&unavailable).is_ok());
+        assert!(backup_history::recorded_context(&unavailable).is_ok());
     }
     let MssqlBackupRecord::AzureSqlDatabase(record) = &mut point.record else { unreachable!() };
     record.logical_database_id = "foreign-logical-database".into();

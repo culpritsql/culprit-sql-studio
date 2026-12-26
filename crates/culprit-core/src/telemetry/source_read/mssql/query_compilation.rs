@@ -1,8 +1,10 @@
 //! Authenticate the historical runtime receipt and the selected compilation capture before
 //! binding their retained native query candidates.
 use super::{MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
-use crate::telemetry::{CollectionDescription, compilation_counter_point};
+use crate::telemetry::{
+    CollectionDescription,
+    source_read::{answer::response::SourceReadResponse, invalid},
+};
 use culprit_model::error::Result;
 use culprit_mssql::query_store::compilation::baseline::CompilationCounterPoint;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
@@ -52,7 +54,7 @@ impl<'a> SourceReadResponse<'a> {
     ) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>> + '_ {
         self.points().map(|candidate| {
             let (receipt, point) = candidate?;
-            Ok((receipt, compilation_counter_point(point)?))
+            Ok((receipt, CompilationCounterPoint::from_row(point)?))
         })
     }
 }

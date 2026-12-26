@@ -1,6 +1,6 @@
 //! Native reference keys in analytical projections. Capture authority remains with the authenticated source.
 use crate::{
-    facts::MssqlFact,
+    facts::{MssqlFact, snapshot::OwnSource},
     request_work::page_waits::{PageScopeAdmission, PageTargetScope},
     source_read::{MssqlQuestion, SharedResourceReadScope},
 };
@@ -9,9 +9,10 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     locate_error,
     plan::digest,
+    time::ObservationBounds,
 };
 use culprit_protocol::{
-    NativeReadContext,
+    CollectionTarget, NativeReadContext,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     required_answers::ReplacedPart,
     source_read::SourceReadExecutionScope,
@@ -26,10 +27,7 @@ pub fn uses_database_performance_identity(profile: Option<&str>) -> bool {
 }
 
 /// A generic counter projection requests an original database proof only for the selected profile.
-pub fn restore_database_counter<'a>(
-    details: &mut Value,
-    original: impl FnOnce() -> Result<crate::resources::performance::DatabaseCounterRead<'a>>,
-) -> Result<()> {
+pub fn restore_database_counter(details: &mut Value, source: &impl OwnSource) -> Result<()> {
     let profile = details
         .get("properties")
         .and_then(|values| values.get(crate::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY))
@@ -38,7 +36,7 @@ pub fn restore_database_counter<'a>(
         return Ok(());
     }
     let invalid = || DeliveryProblem::Integrity.error();
-    let read = original().map_err(|_| locate_error!(invalid()))?;
+    let read = crate::resources::performance::recorded_read(source).map_err(|_| locate_error!(invalid()))?;
     let identity = details.get_mut("identity").ok_or_else(|| locate_error!(invalid()))?;
     if read.coverage().records != 1
         || *identity != database_reference(read.native(), culprit_model::time::valid_local_time)?
@@ -66,6 +64,43 @@ pub fn page_target_context(context: &NativeReadContext) -> Result<Value> {
         json!({"key": target.map_err(|_| locate_error!(invalid(), "evidence.page_target_projection.target_key"))?});
     value["partition"] = partition_reference(&context.partition)?;
     Ok(value)
+}
+
+/// Put a shared page's own names back in place of their keys. They must be the ones of the capture.
+pub fn restore_page_target(details: &mut Value, source: &impl OwnSource) -> Result<()> {
+    let invalid = || DeliveryProblem::Integrity.error();
+    let Some(scope) = details.pointer_mut("/target/scope") else { return Ok(()) };
+    match scope.get("kind").and_then(Value::as_str) {
+        Some("request-database") => return Ok(()),
+        Some("shared-resource") => {}
+        _ => return Err(locate_error!(invalid())),
+    }
+    let projected = scope.get_mut("context").ok_or_else(|| locate_error!(invalid()))?;
+    let (target, partition) = source.target_partition();
+    if projected.get("target") != Some(&json!({"key":target.telemetry_id().map_err(|_| locate_error!(invalid()))?}))
+        || projected.get("partition") != Some(&partition_reference(partition)?)
+        || !partition.is_qualified_for(target)
+        || !source.partition_is_consistent()
+        || !matches!(target, CollectionTarget::Shared(_))
+    {
+        return Err(locate_error!(invalid()));
+    }
+    let mut native = projected.clone();
+    native["target"] = serde_json::to_value(target).map_err(|_| locate_error!(invalid()))?;
+    native["partition"] = serde_json::to_value(partition).map_err(|_| locate_error!(invalid()))?;
+    let context: NativeReadContext = serde_json::from_value(native).map_err(|_| locate_error!(invalid()))?;
+    let snapshot = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
+    let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+        .ok_or_else(|| locate_error!(invalid()))?;
+    if !(PageTargetScope::SharedResource { context: Box::new(context.clone()) }).is_valid()
+        || !bounds.contains(&context.observed_from)
+        || !bounds.contains(&context.observed_until)
+        || page_target_context(&context)? != *projected
+    {
+        return Err(locate_error!(invalid()));
+    }
+    *projected = serde_json::to_value(context).map_err(|_| locate_error!(invalid()))?;
+    Ok(())
 }
 
 /// The key of a read that answered one of SQL Server's own questions.

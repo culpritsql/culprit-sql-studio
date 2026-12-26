@@ -7,6 +7,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, EngineSignal, MssqlDiagnosticFocus,
     MssqlDiagnosticSignal, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord,
 };
+use culprit_mssql::request_work::page_waits::focus;
 use culprit_protocol::activity::RequestWork;
 use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
 use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
@@ -21,7 +22,7 @@ fn original_page<'r>(
     let Some(page) = record.operational().and_then(|row| row.body.page_wait()) else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    if !crate::telemetry::page_wait_fits_source(page, source)
+    if !focus::page_fits_source(page, source)
         || !source.observation.snapshot().is_some_and(|snapshot| reference.row_ordinal < snapshot.records)
     {
         return Err(culprit_model::locate_error!(invalid()));

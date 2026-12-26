@@ -1,6 +1,6 @@
 //! Compare two original table-memory observations across the nonce-owned table's recreation.
 
-use culprit_mssql::operations::table_memory::{MssqlTableMemory, TableMemoryCoverage};
+use culprit_mssql::operations::table_memory::{self, MssqlTableMemory, TableMemoryCoverage};
 
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
@@ -131,7 +131,7 @@ fn point(capture: &Captured) -> &MssqlTableMemory {
         panic!("original table memory header")
     };
     assert!(metadata.available());
-    assert!(table_memory_context(source).is_ok());
+    assert!(table_memory::recorded_context(source).is_ok());
     let [record] = capture.records.as_slice() else { panic!("one native selected table memory row") };
     let TelemetryRecord::Operational(observation) = &record.record else { panic!("native operational sample") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -141,6 +141,6 @@ fn point(capture: &Captured) -> &MssqlTableMemory {
         panic!("native table memory gauges")
     };
     assert_eq!(&point.table, target.as_ref());
-    assert!(culprit_core::telemetry::table_memory_point_fits_source(point, source));
+    assert!(table_memory::point_fits_source(point, source));
     point
 }

@@ -3,7 +3,7 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
-use culprit_mssql::request_work::page_waits::PageTargetScope;
+use culprit_mssql::request_work::page_waits::{PageTargetScope, focus};
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -35,7 +35,7 @@ pub(crate) fn assert_page_wait_capture(
         else {
             panic!()
         };
-        assert!(culprit_core::telemetry::page_wait_fits_source(page, source));
+        assert!(focus::page_fits_source(page, source));
         if let Some(target) = &page.target
             && let PageTargetScope::SharedResource { context } = &target.scope
         {

@@ -1,8 +1,5 @@
-use super::{
-    CapturedManagedInstanceResourceRead, CollectionDescription, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    SourceObservation, managed_instance_observation,
-};
-use crate::telemetry::{ExportedRecord, ResourceSampleRecord, TelemetryRecord};
+use super::{CapturedManagedInstanceResourceRead, CollectionDescription};
+use crate::telemetry::{ExportedRecord, ResourceSampleRecord, SourceObservation, TelemetryRecord};
 use culprit_model::coverage::SourceState;
 use culprit_model::plan::digest;
 use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic};
@@ -10,13 +7,21 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     SourceContinuity, StateSourceCoverage,
 };
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
 use culprit_mssql::test_support::managed_instance::{layout, measurement};
+use culprit_mssql::{
+    read_sources::resources::MANAGED_INSTANCE_RESOURCES,
+    resources::managed_instance::MssqlManagedInstanceResourceHistory,
+};
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
     SampleHistoryDescription, SampleHistoryHeader, SourcePartition,
 };
+
+fn observation(history: MssqlManagedInstanceResourceHistory) -> SourceObservation {
+    let scope = crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(history.clone()));
+    SourceObservation::SampleHistory { header: history.header(), scope: Some(scope.into()) }
+}
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
@@ -28,10 +33,10 @@ fn source() -> CollectionDescription {
     let target = CollectionTarget::Shared(owner.clone());
     CollectionDescription {
         target: target.clone(),
-        source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
+        source: MANAGED_INSTANCE_RESOURCES.id.into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: managed_instance_observation(MssqlManagedInstanceResourceHistory {
+        observation: observation(MssqlManagedInstanceResourceHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
             native_engine_edition: 8,
@@ -46,7 +51,7 @@ fn source() -> CollectionDescription {
                 observed_until: "2020-01-01T06:10:00Z".into(),
                 database_writable: None,
             })),
-            coverage: StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1),
+            coverage: StateSourceCoverage::collected(MANAGED_INSTANCE_RESOURCES.id.into(), 1),
             native_rows: 1,
             layout: layout(),
         }),
@@ -201,19 +206,19 @@ fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
 fn prefix_lookahead_and_delayed_empty_history_remain_explicitly_partial() {
     let mut source = source();
     let history = header(&mut source);
-    history.coverage = StateSourceCoverage::observed(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 1, false);
+    history.coverage = StateSourceCoverage::observed(MANAGED_INSTANCE_RESOURCES.id.into(), 1, false);
     history.coverage.stopped = Some(CollectionStop::RowLimit);
     history.native_rows = 2;
     assert!(history.is_valid());
     assert!(history.accepts(&measurement()));
     history.native_rows = 1;
     assert!(!history.is_valid());
-    history.coverage = StateSourceCoverage::observed(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 0, false);
+    history.coverage = StateSourceCoverage::observed(MANAGED_INSTANCE_RESOURCES.id.into(), 0, false);
     history.native_rows = 0;
     assert!(history.is_valid());
     assert_eq!(history.coverage.state, SourceState::Partial);
     assert!(!history.coverage.complete_scope);
-    history.coverage = StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 0);
+    history.coverage = StateSourceCoverage::collected(MANAGED_INSTANCE_RESOURCES.id.into(), 0);
     assert!(!history.is_valid(), "no delayed source row proves quiet health");
 }
 

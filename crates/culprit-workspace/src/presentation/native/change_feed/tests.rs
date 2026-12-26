@@ -5,13 +5,14 @@ use crate::reports::fixtures::ReportFixture;
 use crate::reports::mssql::ChangeFeedReport;
 use culprit_core::telemetry::*;
 use culprit_model::t;
+use culprit_mssql::operations::change_feed;
 fn report(case: ChangeFeedCase) -> ChangeFeedReport {
     let (source, rows) = change_feed_evidence(case);
     let rows = rows.iter().map(|row| {
         let TelemetryRecord::Operational(row) = row else { unreachable!() };
         row
     });
-    culprit_core::telemetry::change_feed_from_original(&source, rows, true).unwrap()
+    change_feed::explain_rows(&source, rows, true).unwrap()
 }
 #[test]
 fn change_feed_text_preserves_canonical_native_context_actions_unknowns_and_no_delivery_verdict() {

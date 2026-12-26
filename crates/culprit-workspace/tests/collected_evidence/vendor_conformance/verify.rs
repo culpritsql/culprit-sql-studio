@@ -2,6 +2,7 @@
 //! Microsoft SQL tables (169 fields), Hub PostgreSQL native vs externally measured boundaries, and
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
 
+use culprit_mssql::read_sources::resources::MANAGED_INSTANCE_RESOURCES;
 use culprit_mssql::{
     agent_jobs::{HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE},
     backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
@@ -460,7 +461,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Instance properties",
         recipe_id: "mssql.managed-instance-resource-history",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
+        source_name: MANAGED_INSTANCE_RESOURCES.id,
         stream: TelemetryStream::ResourceSamples,
     },
     WatcherDatasetSpec {
@@ -532,7 +533,7 @@ const WATCHER_59: &[WatcherDatasetSpec] = &[
         dataset: "Resource utilization",
         recipe_id: "mssql.managed-instance-resource-history",
         subject: RecipeSubject::Shared(SharedResourceKind::Instance),
-        source_name: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
+        source_name: MANAGED_INSTANCE_RESOURCES.id,
         stream: TelemetryStream::ResourceSamples,
     },
     WatcherDatasetSpec {

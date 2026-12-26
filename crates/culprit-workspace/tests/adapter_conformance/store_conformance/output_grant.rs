@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql::request_work::memory;
 use culprit_protocol::SourcePartition;
 pub async fn original_output_grants_keep_the_same_native_namespace_caller_sql_null_and_partial_facts_through_canonical_proof_replay<
     H: StoreEvidenceHarness,
@@ -26,11 +27,7 @@ pub async fn original_output_grants_keep_the_same_native_namespace_caller_sql_nu
         assert!(capture.is_read_complete(), "retained EOF does not upgrade native coverage: {case:?}");
         assert_eq!(capture.source(), &source);
         assert_eq!(capture.source().partition, SourcePartition::Target);
-        assert!(
-            culprit_core::telemetry::request_memory_acquisition_context(capture.source())
-                .unwrap()
-                .has_qualified_local_owner()
-        );
+        assert!(memory::recorded_context(capture.source()).unwrap().has_qualified_local_owner());
         assert!(!serde_json::to_string(&capture).unwrap().contains("output-private-canary"));
     }
 }

@@ -1,10 +1,9 @@
 use super::{CollectionDescription, SnapshotDataset, source};
-use crate::telemetry::mssql_pool_current_authority;
 use crate::telemetry::{ExportedRecord, SourceObservation, StorageRead, TelemetryRecord};
 use culprit_model::Counter;
 use culprit_model::time::ResetMarker;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
-use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCES;
+use culprit_mssql::resources::pool::{self, MSSQL_POOL_OPERATIONAL_SOURCES};
 use culprit_mssql::resources::pool::{
     MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolNativeAuthority, MssqlPoolNativeMember, MssqlPoolNativeScope,
 };
@@ -215,7 +214,7 @@ fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
         panic!()
     };
     file.database = Some("anchor".into());
-    let authority = mssql_pool_current_authority(&source).unwrap().unwrap();
+    let authority = pool::recorded_authority(&source).unwrap().unwrap();
     let population = authority.operational_population(source.observation.snapshot().unwrap()).unwrap();
     assert!(population.accepts_read([&row], true));
 
@@ -288,7 +287,7 @@ fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_or
     let roster = culprit_portable_roster::builtin_roster();
     let source = tempdb_source();
     let row = tempdb_row();
-    let authority = mssql_pool_current_authority(&source).unwrap().unwrap();
+    let authority = pool::recorded_authority(&source).unwrap().unwrap();
     let population = authority.operational_population(source.observation.snapshot().unwrap()).unwrap();
     assert!(population.accepts_read([&row], true));
     assert!(!population.accepts_read([&row, &row], false));

@@ -3,6 +3,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::plan::digest;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_mssql::suspect_pages;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -198,7 +199,7 @@ fn assert_gap(
     assert_eq!(capture.metrics().queries, queries);
     assert_eq!(capture.captured_rows(STREAM), Some(1));
     assert!(capture.records().is_empty());
-    let read = retained_suspect_pages(capture.source(), &[], capture.is_read_complete()).unwrap();
+    let read = suspect_pages::read_rows(capture.source(), &[], capture.is_read_complete()).unwrap();
     assert!(!read.read_complete);
     assert!(read.rows.is_empty());
 }

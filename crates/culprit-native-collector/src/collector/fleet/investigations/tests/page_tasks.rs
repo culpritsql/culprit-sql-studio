@@ -2,7 +2,7 @@
 
 use culprit_core::telemetry::EngineFocus;
 use culprit_core::telemetry::{EngineSignal, MssqlDiagnosticSignal};
-use culprit_mssql::request_work::mssql_request_statement_identity;
+use culprit_mssql::request_work::{mssql_request_statement_identity, page_waits::focus};
 
 use super::{
     runtime::Runtime,
@@ -123,7 +123,7 @@ pub(super) fn population_frame(
     point.after_check.as_mut().unwrap().observed_at = at(400);
     point.task_wait.as_mut().unwrap().observed_at = at(0);
     row.key = point.key().unwrap();
-    assert!(culprit_core::telemetry::page_wait_fits_source(point, &source));
+    assert!(focus::page_fits_source(point, &source));
     assert!(source.snapshot_read_context().unwrap().matches_earlier_scope(original));
     Frame { source, records }
 }

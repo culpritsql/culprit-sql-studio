@@ -1,5 +1,6 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
-use crate::facts::snapshot::{SnapshotSample, original_rows};
+use crate::facts::snapshot::{OwnRow, SnapshotSample, original_rows};
+use culprit_check_kit::own_cleanup::OwnCleanup as _;
 use culprit_model::{
     ClientName, Counter, EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
@@ -196,6 +197,13 @@ pub struct CleanupSnapshot<Row> {
 
 pub trait CleanupSample: SnapshotSample {
     fn is_cleanup_sample(&self) -> bool;
+}
+
+impl<Row: OwnRow> CleanupSample for Row {
+    fn is_cleanup_sample(&self) -> bool {
+        let source = self.sample_identity().source.as_str();
+        self.native_fact().is_some_and(|fact| fact.cleanup_finding(source).is_some())
+    }
 }
 
 impl<Row: CleanupSample> CleanupSnapshot<Row> {

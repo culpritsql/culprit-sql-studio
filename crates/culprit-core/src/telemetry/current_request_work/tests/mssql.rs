@@ -4,7 +4,6 @@ use super::{
     focus, snapshot, source,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::mssql_request_work_observation;
 use culprit_model::Counter;
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
@@ -78,7 +77,14 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),
     };
-    input.observations = vec![mssql_request_work_observation(point, input.source.clone()).unwrap()];
+    input.observations = vec![
+        crate::Observation::checked_engine_sample(
+            input.source.clone(),
+            point.key().unwrap(),
+            crate::facts::MssqlFact::CurrentRequestWork(Box::new(point)),
+        )
+        .unwrap(),
+    ];
     input
 }
 

@@ -1,7 +1,37 @@
 //! The host lends the original observation identity and validates its envelope.
 //! Each native snapshot separately checks which samples it may contain.
-use culprit_protocol::ObservedSample;
+use super::MssqlFact;
+use crate::{dataset::MssqlDataset, resources::space::OperationalSpace, suspect_pages::SuspectPageSample};
+use culprit_protocol::{
+    ObservedSample,
+    activity::RequestPoint,
+    own_rows::{HostRow, HostSource, Lends, LendsMut, StoredRow},
+};
 use std::collections::BTreeSet;
+
+/// A request with the host's types for its session and its locks.
+pub type RequestIn<Row> = RequestPoint<<Row as HostRow>::Session, <Row as HostRow>::Lock>;
+/// SQL Server's facts with the types of the host that keeps them in this row.
+pub type FactIn<Row> = MssqlFact<RequestIn<Row>, <Row as HostRow>::Source, Row>;
+
+/// The host's row, as SQL Server sees it. Two kinds of its rows are saved beside the facts: storage and damaged pages.
+pub trait OwnRow:
+    HostRow + LendsMut<FactIn<Self>> + Lends<OperationalSpace> + Lends<SuspectPageSample> + Sized
+{
+}
+
+impl<Row> OwnRow for Row where Row: HostRow + LendsMut<FactIn<Row>> + Lends<OperationalSpace> + Lends<SuspectPageSample> {}
+
+/// The host's capture, as SQL Server sees it.
+pub trait OwnSource:
+    HostSource<Row: OwnRow, NativeDataset: From<MssqlDataset> + PartialEq> + Lends<FactIn<<Self as HostSource>::Row>>
+{
+}
+
+impl<Source> OwnSource for Source where
+    Source: HostSource<Row: OwnRow, NativeDataset: From<MssqlDataset> + PartialEq> + Lends<FactIn<Source::Row>>
+{
+}
 
 pub trait SnapshotSample {
     type NativeFact;
@@ -10,6 +40,22 @@ pub trait SnapshotSample {
     fn native_fact(&self) -> Option<&Self::NativeFact>;
     fn sample_identity(&self) -> ObservedSample<'_>;
     fn is_valid(&self) -> bool;
+}
+
+impl<Row: OwnRow> SnapshotSample for Row {
+    type NativeFact = FactIn<Row>;
+
+    fn native_fact(&self) -> Option<&Self::NativeFact> {
+        self.lend()
+    }
+
+    fn sample_identity(&self) -> ObservedSample<'_> {
+        self.sample()
+    }
+
+    fn is_valid(&self) -> bool {
+        StoredRow::is_valid(self)
+    }
 }
 
 pub(crate) fn original_rows<'a, Row: SnapshotSample + 'a>(

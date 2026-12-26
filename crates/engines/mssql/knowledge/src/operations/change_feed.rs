@@ -1,8 +1,9 @@
 //! Current native change-feed history caches, distinct from CDC and from a complete delivery/event feed.
-use super::change_capture::{local_time, lsn};
+use super::change_capture::{self, MssqlChangeCaptureFamily, local_time, lsn};
+use crate::facts::snapshot::OwnSource;
 use culprit_model::Counter;
 use culprit_model::{Result, time::ObservationBounds};
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, captured_snapshot::CapturedSnapshotRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -224,4 +225,21 @@ impl MssqlChangeFeedObservation {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+pub fn explain_capture<Source: OwnSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+) -> Result<ChangeFeedReport> {
+    explain(change_capture::captured_read(read, MssqlChangeCaptureFamily::ChangeFeed)?, &read.observations)
+}
+
+pub fn explain_rows<'a, Source: OwnSource>(
+    source: &Source,
+    rows: impl IntoIterator<Item = &'a Source::Row>,
+    read_complete: bool,
+) -> Result<ChangeFeedReport>
+where
+    Source::Row: 'a,
+{
+    explain(change_capture::recorded_read(source, MssqlChangeCaptureFamily::ChangeFeed, read_complete)?, rows)
 }

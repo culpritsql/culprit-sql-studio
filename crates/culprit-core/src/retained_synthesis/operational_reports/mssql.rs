@@ -5,7 +5,10 @@ use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 use crate::{EngineReport, EngineReportKind};
 use culprit_model::locate_error;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+use culprit_mssql::{
+    own_reports::{MssqlReport, MssqlReportKind},
+    request_work::memory,
+};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::NativeReadContext;
 
@@ -17,7 +20,7 @@ impl SingleSource<'_> {
     }
 
     pub(in crate::retained_synthesis) fn request_memory(self) -> Result<MemoryParticipantsReport> {
-        let context = crate::telemetry::request_memory_acquisition_context(self.description)
+        let context = memory::recorded_context(self.description)
             .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))?;
         self.access.require_owner(context.target.engine())?;
         let grants = self

@@ -2,10 +2,11 @@
 //! every declared population before selecting the independently timed parts.
 use super::{InstanceResourceRead, InstanceResourceReport, ProcessCpuReport, SchedulerReport, process_cpu, schedulers};
 use crate::{
+    facts::snapshot::OwnSource,
     read_sources::resources::SCHEDULERS,
     resources::{
         instance::INSTANCE_RESOURCES_SOURCE,
-        pool::MssqlPoolCurrentAuthority,
+        pool::{MssqlPoolCurrentAuthority, recorded_authority},
         processor::PROCESSOR_TOPOLOGY_SOURCE,
         sample::{ResourcePoint, ResourceSample},
     },
@@ -126,4 +127,20 @@ impl<'a, Row: ResourceSample> OperationalRead<'a, Row> {
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// Read the instance's resources out of a capture, with the pool that it asked about.
+pub fn recorded_read<Source: OwnSource>(
+    population: VerifiedPopulation<'_, Source, Source::Row>,
+) -> Result<OperationalRead<'_, Source::Row>> {
+    let authority = recorded_authority(population.source())?;
+    OperationalRead::bind(population, authority)
+}
+
+pub fn read_rows<'a, Source: OwnSource>(
+    source: &'a Source,
+    rows: impl IntoIterator<Item = &'a Source::Row>,
+    read_complete: bool,
+) -> Result<InstanceResourceRead> {
+    recorded_read(VerifiedPopulation::bind(source, rows, read_complete)?)?.aggregate()
 }

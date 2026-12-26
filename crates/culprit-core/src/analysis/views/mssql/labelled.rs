@@ -1,10 +1,7 @@
 //! Hand one saved read of labels and values to the engine that words it. The engine's table says how, so nothing here
 //! names a section.
 
-use crate::telemetry::{
-    CapturedOperationalRead, CollectionDescription, TelemetryRecord, mssql_pool_current_authority,
-    mssql_pool_settings_membership,
-};
+use crate::telemetry::{CapturedOperationalRead, CollectionDescription, TelemetryRecord};
 use crate::{Observation, SnapshotDraft as Snapshot};
 use culprit_evidence::original_projection::state::{
     SnapshotRow,
@@ -21,7 +18,7 @@ use culprit_mssql::{
     facts::snapshot::SnapshotSample,
     labelled::{AttachedRead, Authority, Explain, InScan, LabelledRead, LabelledRow, ScannedRows},
     resources::{
-        pool::operational::PoolPopulation,
+        pool::{self, operational::PoolPopulation, settings},
         sample::{ResourcePoint, ResourceSample},
     },
 };
@@ -154,9 +151,9 @@ pub fn explain_recorded<Row: SectionRow>(
 ) -> Result<GenericSection> {
     let source = input.source;
     let selected = input.selected(labelled(section).decl.source)?;
-    let authority = match mssql_pool_settings_membership(source)? {
+    let authority = match settings::recorded_membership(source)? {
         Some(membership) => Some(Authority::Settings(membership)),
-        None => mssql_pool_current_authority(source)?.map(Authority::Pool),
+        None => pool::recorded_authority(source)?.map(Authority::Pool),
     };
     if let Some(Authority::Pool(pool)) = authority
         && pool.native.is_some()

@@ -4,7 +4,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::request_work::page_waits::{MAX_PAGE_WAIT_OBSERVATIONS, report::activity::Lookup};
+use culprit_mssql::request_work::page_waits::{MAX_PAGE_WAIT_OBSERVATIONS, focus, report::activity::Lookup};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 
@@ -76,7 +76,7 @@ impl<'a> PageWaitActivityEvidence<'a> {
         let focused = source.focused_page_wait();
         for page in pages {
             if !snapshot.accepts(culprit_protocol::TelemetryStream::OperationalSamples, &page.source)
-                || !crate::telemetry::page_wait_fits_source(page, source)
+                || !focus::page_fits_source(page, source)
                 || focused.is_some_and(|result| !result.accepts_observation(page))
                 || matches!(self, Self::Focused { original, .. } if !page.matches_waiter(original))
             {

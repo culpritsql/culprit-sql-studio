@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{MeasurementScope, coverage::SourceState};
-use culprit_mssql::resources::numa_nodes::MssqlNumaNodePoint;
 use culprit_mssql::resources::numa_nodes::NumaNodeRead;
+use culprit_mssql::resources::{numa_nodes::MssqlNumaNodePoint, processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;
 use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown};
@@ -25,7 +25,7 @@ async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_
     .unwrap();
     originals.verify_retained(&captured).await.unwrap();
     let description = captured.manifest.description.as_ref().unwrap();
-    assert!(numa_node_header_is_valid(description));
+    assert!(ProcessorRead::NumaNodes.matches_source(description));
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     // Reader SQL is10; the possible session SET occupies the same declared11 total, not a free extra slot.
     assert_eq!(captured.manifest.source_queries, 10);

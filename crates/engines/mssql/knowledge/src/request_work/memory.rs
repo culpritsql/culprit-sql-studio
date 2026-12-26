@@ -2,6 +2,7 @@
 //! A generation-checked request is an observed participant. Its current statement is context, not proof of which
 //! statement acquired the reservation, and a waiting participant is affected rather than a memory owner.
 use super::participant::{RequestCapture, RequestObservation};
+use crate::{dataset::MssqlDataset, facts::snapshot::OwnSource};
 use culprit_model::{
     ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, Result,
     dialect::GrammarProfile,
@@ -10,7 +11,7 @@ use culprit_model::{
     plan::digest,
     time::{canonical_time, valid_local_time},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -331,6 +332,14 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
             && self.fits_database_capture(capture.database)
             && self.workload_group_tempdb.as_ref().is_none_or(|group| group.matches_context(capture.context))
     }
+}
+
+/// Where and when a capture read a request's memory.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    let asked = source
+        .operational_header()
+        .is_some_and(|header| header.dataset == DatasetFields::Native(MssqlDataset::CurrentRequestMemory.into()));
+    if asked { source.read_context() } else { Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())) }
 }
 
 #[cfg(test)]

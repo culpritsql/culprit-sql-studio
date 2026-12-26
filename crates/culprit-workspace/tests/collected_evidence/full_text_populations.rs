@@ -5,6 +5,7 @@ use crate::capture_fixtures::full_text_populations::full_text_population_evidenc
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::CaptureIdentity;
+use culprit_mssql::operations::full_text_populations;
 use culprit_protocol::SourcePartition;
 
 #[tokio::test]
@@ -23,8 +24,7 @@ async fn selected_runtime_populations_replay_the_same_original_rows_and_gaps_wit
                 row
             })
             .collect::<Vec<_>>();
-        let expected =
-            culprit_core::telemetry::full_text_populations_from_original(&source, &observations, true).unwrap();
+        let expected = full_text_populations::explain_rows(&source, &observations, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.observed_rows, records.len() as u32);

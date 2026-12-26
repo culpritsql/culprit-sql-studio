@@ -1,4 +1,5 @@
 use super::*;
+use crate::facts::snapshot::{FactIn, OwnSource};
 use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceKind, SourceState,
 };
@@ -148,4 +149,13 @@ pub(super) fn validate_database_performance_sample(
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// The counters read that a capture recorded, with the database that it asked.
+pub fn recorded_read<Source: OwnSource>(source: &Source) -> Result<DatabaseCounterRead<'_>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let (Some(scope), Some(snapshot)) = (scope, source.operational_header()) else {
+        return Err(culprit_model::locate_error!(invalid()));
+    };
+    scope.database_counter_read(snapshot, source)
 }

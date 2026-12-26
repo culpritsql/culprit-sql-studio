@@ -3,7 +3,7 @@ use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::SourceState;
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::operations::table_memory::TableMemoryCoverage;
+use culprit_mssql::operations::table_memory::{self, TableMemoryCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use scripted::table_memory as rows;
 fn request() -> CollectionRequest {
@@ -47,9 +47,9 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
         else {
             panic!()
         };
-        assert!(culprit_core::telemetry::table_memory_point_fits_source(point, &description));
+        assert!(table_memory::point_fits_source(point, &description));
         assert_eq!(point.allocated_table_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
-        assert_eq!(table_memory_context(&description).unwrap().database_writable, Some(writable));
+        assert_eq!(table_memory::recorded_context(&description).unwrap().database_writable, Some(writable));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -112,7 +112,7 @@ async fn unavailable_native_feature_permission_layout_or_disk_table_preserves_sc
         let description = source.describe().await.unwrap();
         assert!(single_page(source.as_mut()).await.is_empty());
         assert_eq!(description.observation.snapshot().unwrap().sources[0].state, state, "{name}");
-        assert!(table_memory_context(&description).is_ok());
+        assert!(table_memory::recorded_context(&description).is_ok());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 9);
         let _ = source.close().await;

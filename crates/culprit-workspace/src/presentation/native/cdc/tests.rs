@@ -3,13 +3,14 @@ use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
 use crate::reports::mssql::CdcReport;
 use culprit_core::telemetry::*;
+use culprit_mssql::operations::cdc;
 fn report(case: CdcCase) -> CdcReport {
     let (source, rows) = cdc_evidence(case);
     let rows = rows.iter().map(|row| match row {
         TelemetryRecord::Operational(row) => row,
         _ => unreachable!(),
     });
-    culprit_core::telemetry::cdc_from_original(&source, rows, true).unwrap()
+    cdc::explain_rows(&source, rows, true).unwrap()
 }
 #[test]
 fn cdc_human_output_preserves_original_actions_qualifications_and_unavailable_states() {

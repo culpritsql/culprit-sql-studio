@@ -57,7 +57,7 @@ fn source(state: SourceState) -> SourceOutcome {
     }
 }
 fn baseline(row: &crate::Observation) -> CompilationBaseline {
-    crate::telemetry::compilation_baseline_from_observations(
+    culprit_mssql::query_store::compilation::baseline::CompilationBaseline::from_rows(
         &row.source,
         Some(before()),
         Some(SourceState::Collected),
@@ -318,7 +318,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
     let row = observation(2);
     let rows = vec![&row; MAX_QUERY_COMPILATION_OBSERVATIONS + 1];
     assert!(
-        crate::telemetry::compilation_baseline_from_observations(
+        culprit_mssql::query_store::compilation::baseline::CompilationBaseline::from_rows(
             &row.source,
             Some(before()),
             Some(SourceState::Partial),
@@ -339,7 +339,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
         })
         .collect();
     let refs: Vec<_> = rows.iter().collect();
-    let error = crate::telemetry::compilation_baseline_from_observations(
+    let error = culprit_mssql::query_store::compilation::baseline::CompilationBaseline::from_rows(
         &row.source,
         Some(before()),
         Some(SourceState::Partial),

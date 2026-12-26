@@ -1,15 +1,20 @@
 //! A SQL Server storage read binds original measurements to their declared populations.
 //! The caller admits each typed observation envelope before lending its native point.
 use super::{OperationalSpace, StoragePopulation};
-use crate::facts::snapshot::SnapshotSample;
-use crate::{pressure_checks::allocation::CAPACITY_SOURCES, resources::files::MssqlDatabaseFile};
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{OwnRow, SnapshotSample},
+    },
+    pressure_checks::allocation::CAPACITY_SOURCES,
+    resources::files::MssqlDatabaseFile,
+};
 use culprit_model::{ObservationBounds, SourceState, StateSourceCoverage};
 use culprit_model::{
     Result,
     resources::{SpaceUsage, StoragePointRef},
 };
-use culprit_protocol::CollectionStop;
-use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext, own_rows::Lends};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -18,6 +23,20 @@ const MAX_STORAGE_RETAINED_ROWS: usize = 30_000;
 
 pub trait StorageEvidence: SnapshotSample {
     fn storage_row(&self) -> Option<StorageObservationRow<'_>>;
+}
+
+impl<Row: OwnRow> StorageEvidence for Row {
+    fn storage_row(&self) -> Option<StorageObservationRow<'_>> {
+        let row = match Lends::<OperationalSpace>::lend(self) {
+            Some(space) => StorageRow::OperationalSpace(space),
+            None => {
+                let MssqlFact::MssqlDatabaseFile(file) = self.native_fact()? else { return None };
+                StorageRow::DatabaseFile(file)
+            }
+        };
+        let sample = self.sample_identity();
+        Some(StorageObservationRow { source: sample.source.as_str(), key: sample.key, row })
+    }
 }
 
 pub struct StorageCapture<'a> {

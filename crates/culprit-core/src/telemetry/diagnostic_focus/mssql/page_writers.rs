@@ -4,7 +4,7 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, focused_checkpoint, invalid,
 };
 use crate::telemetry::EngineDiagnosis;
-use culprit_mssql::request_work::page_waits::focus::PageFollowup;
+use culprit_mssql::request_work::page_waits::focus::{self, PageFollowup};
 
 /// The caller authenticates the admitted intent and its exact original Activity/page prerequisites. This pure
 /// transition checks native result consistency and receipt derivation without replacing those sealed originals.
@@ -20,7 +20,7 @@ pub fn analyze_diagnostic_page_writers(
     let snapshot = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let row = source.focused_point(input, rows)?;
     let (_, PageFollowup::Writers { focus, observation }) =
-        source.page_followup(row.as_ref().map(|row| row.observation))?
+        focus::recorded_followup(source, row.as_ref().map(|row| row.observation))?
     else {
         return Err(culprit_model::locate_error!(invalid()));
     };

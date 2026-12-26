@@ -111,10 +111,7 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
         let (target, _) = source.target_partition();
         match dataset.unscoped_read(target, read.is_bare) {
             UnscopedRead::Refused => Some(false),
-            UnscopedRead::Processor(processor) => Some(
-                processor.accepts_header(!read.is_bare)
-                    && read.snapshot.is_some_and(|snapshot| processor.matches_snapshot(source, snapshot)),
-            ),
+            UnscopedRead::Processor(processor) => Some(processor.fits(source, read)),
             UnscopedRead::ChangeCapture(_)
             | UnscopedRead::RequestMeasurement
             | UnscopedRead::NativeMeasurement

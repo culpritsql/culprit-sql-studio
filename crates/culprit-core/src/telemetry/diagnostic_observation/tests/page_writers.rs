@@ -19,7 +19,7 @@ use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUp
 use crate::telemetry::{DiagnosticOriginalRow, EngineDiagnosis};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
-use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
+use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope, focus};
 use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRecheck,
     writers::{
@@ -740,11 +740,14 @@ fn an_absent_writer_body_preserves_the_question_but_a_page_row_cannot_answer_it(
 
     let scenario = scenario(2);
     let (source, _, _, writer) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
-    let (_, PageFollowup::Writers { focus, observation: Some(_) }) = source.page_followup(Some(&writer)).unwrap()
+    let (_, PageFollowup::Writers { focus, observation: Some(_) }) =
+        focus::recorded_followup(&source, Some(&writer)).unwrap()
     else {
         panic!()
     };
-    let (_, PageFollowup::Writers { focus: missing, observation: None }) = source.page_followup(None).unwrap() else {
+    let (_, PageFollowup::Writers { focus: missing, observation: None }) =
+        focus::recorded_followup(&source, None).unwrap()
+    else {
         panic!()
     };
     assert_eq!(missing, focus);
@@ -755,7 +758,7 @@ fn an_absent_writer_body_preserves_the_question_but_a_page_row_cannot_answer_it(
         page.key().unwrap(),
         EngineFact::Mssql(MssqlFact::PageWait(Box::new(page))),
     );
-    assert!(source.page_followup(Some(&unrelated)).is_err());
+    assert!(focus::recorded_followup(&source, Some(&unrelated)).is_err());
 }
 
 #[test]

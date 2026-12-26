@@ -5,6 +5,7 @@ use culprit_evidence::analytical::{
     indexes::IndexKey,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode};
+use culprit_mssql::suspect_pages;
 use culprit_protocol::TelemetryStream;
 
 use culprit_core::evidence::{CommittedRange, EvidenceCapture};
@@ -62,7 +63,7 @@ pub(in crate::adapter_conformance::clickhouse) fn assert_readback(
     assert_eq!(header.dataset.qualified_name().unwrap(), "mssql.suspect-pages");
     assert_eq!(header.observed_from, "2020-01-01T12:00:00.000000000Z");
     assert_eq!(header.observed_until, "2020-01-01T12:00:01.000000000Z");
-    let context = suspect_page_context(capture.source()).unwrap();
+    let context = suspect_pages::recorded_context(capture.source()).unwrap();
     assert!(context.has_qualified_local_owner());
     assert_eq!(context.target.engine(), culprit_portable_roster::engine_ids::MSSQL);
     assert_eq!(context.target.database().unwrap().database, "shop");
@@ -101,7 +102,7 @@ pub(in crate::adapter_conformance::clickhouse) fn assert_readback(
             row
         })
         .collect();
-    let read = retained_suspect_pages(capture.source(), &observations, capture.is_read_complete()).unwrap();
+    let read = suspect_pages::read_rows(capture.source(), &observations, capture.is_read_complete()).unwrap();
     assert!(read.read_complete);
     let Some(point) = read.rows.first() else {
         assert!(error.is_some(), "{case:?} must have one measured point");
@@ -124,7 +125,7 @@ pub(in crate::adapter_conformance::clickhouse) fn assert_readback(
     assert_eq!(point.row.last_reported_time_without_offset.as_deref(), native_at);
     assert_eq!(observations[0].key, point.key);
     assert_eq!(observations[0].source, culprit_mssql::suspect_pages::SOURCE);
-    assert_eq!(suspect_page_sample(observations[0]).unwrap(), point);
+    assert_eq!(suspect_pages::recorded_sample(observations[0]).unwrap(), point);
 
     let row = &capture.records()[0];
     let receipt = &batch.rows[0];

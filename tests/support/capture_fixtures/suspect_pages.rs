@@ -1,8 +1,5 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
-use super::{
-    CollectionDescription, RowReceipt, SnapshotDataset, SourceObservation, TelemetryRecord, retained_suspect_pages,
-    suspect_page_context, suspect_page_observation, suspect_page_sample,
-};
+use super::{CollectionDescription, RowReceipt, SnapshotDataset, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::{
     assert_operational_capture,
     performance_counters::database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
@@ -14,7 +11,7 @@ use culprit_evidence::{
     original_projection::{admit_records_in, validate_native_records},
 };
 use culprit_model::coverage::StateSourceCoverage;
-use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
+use culprit_mssql::suspect_pages::{self, CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, SourcePartition, TelemetryStream};
 
@@ -70,8 +67,8 @@ pub fn suspect_page_history_section(case: SuspectPageHistoryCase) -> culprit_mod
     let (source, records) = suspect_page_history_evidence(case);
     let observations =
         records.iter().map(|record| record.operational().expect("suspect-page original")).collect::<Vec<_>>();
-    let read = culprit_core::telemetry::retained_suspect_pages(&source, &observations, true).unwrap();
-    culprit_mssql::suspect_pages::from_retained(&read).unwrap()
+    let read = suspect_pages::read_rows(&source, &observations, true).unwrap();
+    suspect_pages::from_retained(&read).unwrap()
 }
 
 pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -98,8 +95,8 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     *epoch = Some(native_database.key().unwrap());
     let unavailable = matches!(case, SuspectPageHistoryCase::Denied | SuspectPageHistoryCase::Unsupported);
     let rows = if let Some((active, total)) = case.counts() {
-        let point = culprit_mssql::suspect_pages::sample(
-            culprit_mssql::suspect_pages::SuspectPageRow {
+        let point = suspect_pages::sample(
+            suspect_pages::SuspectPageRow {
                 database: "shop".into(),
                 native_database_id: native_database.id.parse().unwrap(),
                 database_writable: Some(true),
@@ -111,7 +108,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
             culprit_model::UtcInstant::parse(ACQUISITION_TIME).unwrap(),
         )
         .unwrap();
-        vec![TelemetryRecord::Operational(suspect_page_observation(point))]
+        vec![TelemetryRecord::Operational(point.into())]
     } else {
         Vec::new()
     };
@@ -119,7 +116,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     snapshot.records = rows.len() as u32;
     snapshot.sources = vec![if unavailable {
         StateSourceCoverage::unavailable(
-            culprit_mssql::suspect_pages::SOURCE.into(),
+            suspect_pages::SOURCE.into(),
             if case == SuspectPageHistoryCase::Denied {
                 culprit_model::error::ErrorCode::PermissionDenied
             } else {
@@ -128,11 +125,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
             None,
         )
     } else {
-        StateSourceCoverage::observed(
-            culprit_mssql::suspect_pages::SOURCE.into(),
-            1,
-            case != SuspectPageHistoryCase::Partial,
-        )
+        StateSourceCoverage::observed(suspect_pages::SOURCE.into(), 1, case != SuspectPageHistoryCase::Partial)
     }];
     source.source = SUSPECT_PAGES_CAPTURE.into();
     source.observation = SourceObservation::engine_snapshot(
@@ -148,7 +141,7 @@ pub fn assert_suspect_page_history_capture(
     rows: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, rows);
-    let context = suspect_page_context(capture.source()).unwrap();
+    let context = suspect_pages::recorded_context(capture.source()).unwrap();
     assert_eq!(context.target, source.target);
     assert_eq!(context.partition, source.partition);
     let native = source.observation.snapshot().unwrap();
@@ -162,10 +155,13 @@ pub fn assert_suspect_page_history_capture(
             (EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION)
         );
         let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
-        let point = suspect_page_sample(row).unwrap();
-        assert_eq!(retained_suspect_pages(source, &[row], true).unwrap().rows.as_slice(), std::slice::from_ref(point));
+        let point = suspect_pages::recorded_sample(row).unwrap();
+        assert_eq!(
+            suspect_pages::read_rows(source, &[row], true).unwrap().rows.as_slice(),
+            std::slice::from_ref(point)
+        );
         assert_eq!(point.observed_at.as_str(), ACQUISITION_TIME);
-        assert_eq!(row.source, culprit_mssql::suspect_pages::SOURCE);
+        assert_eq!(row.source, suspect_pages::SOURCE);
         assert_eq!(row.key, point.key);
     }
 }

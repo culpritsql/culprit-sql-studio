@@ -16,6 +16,10 @@ use crate::{
     AzureDatabaseAuthority, LocalDatabaseAuthority, SqlServerVersion,
     authority::{changed, invalid, native_datetime, native_guid, native_id, ordered},
     declared_read::{ReadRoute, ScanPolicy},
+    facts::{
+        selected::{SelectedRead, selected_read},
+        snapshot::OwnSource,
+    },
 };
 
 mod decode;
@@ -591,6 +595,15 @@ pub fn last_full_backup(report: &BackupHistoryReport) -> Option<FullBackup<'_>> 
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// Where and when a capture read the backups.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    let SelectedRead::BackupHistory(read) = selected_read(source)? else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    Ok(read.into_context())
+}
+
 #[cfg(test)]
 mod tests;
 

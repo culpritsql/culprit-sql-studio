@@ -4,7 +4,7 @@ use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
+use culprit_mssql::columnstore_rowgroups::{self, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
 use culprit_mssql_provider::native_test_support::with_rowgroup_fixture;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject};
 use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
@@ -25,7 +25,7 @@ fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
             else {
                 panic!("original rowgroup native fact")
             };
-            assert!(culprit_core::telemetry::columnstore_point_fits_source(point, capture.source().unwrap()));
+            assert!(columnstore_rowgroups::point_fits_source(point, capture.source().unwrap()));
             point.as_ref()
         })
         .collect()

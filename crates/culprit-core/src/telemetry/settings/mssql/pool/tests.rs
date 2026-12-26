@@ -1,4 +1,3 @@
-use super::mssql_pool_settings_membership;
 use crate::telemetry::{
     CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
@@ -8,8 +7,8 @@ use culprit_model::{
 };
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql::resources::pool::settings::{
-    MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
-    MssqlPoolSettingsPoint, mssql_pool_setting_unit,
+    self, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE,
+    MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, mssql_pool_setting_unit,
 };
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
@@ -237,7 +236,7 @@ fn plain_snapshot_and_omitted_nullable_point_cannot_assert_pool_membership() {
     let snapshot = value.observation.snapshot().unwrap().clone();
     value.observation = SourceObservation::plain_snapshot(snapshot);
     assert!(!value.accepts_setting(&setting("min_cpu", Some("0"))));
-    let membership = mssql_pool_settings_membership(&source()).unwrap().unwrap().clone();
+    let membership = settings::recorded_membership(&source()).unwrap().unwrap().clone();
     let mut encoded = serde_json::to_value(membership).unwrap();
     encoded.as_object_mut().unwrap().remove("point");
     assert!(serde_json::from_value::<MssqlPoolSettingsMembership>(encoded).is_err());

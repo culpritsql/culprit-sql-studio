@@ -5,7 +5,7 @@ use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::{ActivityObservation, NativeDataset};
 use culprit_model::{Roster, error_detail::DeliveryProblem, locate_error};
 use culprit_mssql::request_work::page_waits::{
-    focus::PageFollowup,
+    focus::{self, PageFollowup},
     report::{
         holders::{PageTaskHolderReport, explain_task_holders},
         writers::{PageWaitWriterReport, explain_writers},
@@ -19,9 +19,7 @@ fn selected(
     dataset: MssqlDataset,
 ) -> Result<(NativeReadContext, PageFollowup<'_, ActivityObservation>, SourceOutcome)> {
     let input = CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(dataset)))?;
-    let (context, answer) = capture
-        .source()
-        .page_followup(input.single_row()?)
+    let (context, answer) = focus::recorded_followup(capture.source(), input.single_row()?)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok((context, answer, input.outcome()?))
 }

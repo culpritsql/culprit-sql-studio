@@ -12,7 +12,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
-use culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation;
+use culprit_mssql::request_work::page_waits::{focus, report::PageWaitBlockingParticipation};
 use culprit_mssql::{
     page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS,
     request_work::page_waits::{MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution},
@@ -592,7 +592,7 @@ fn paired_task(fixture: &Fixture) -> (CollectionDescription, PageWaitObservation
     };
     *database_writable = Some(true);
     *original_activity = Some(fixture.references[0].capture_ref());
-    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
+    assert!(focus::page_fits_source(&page, &source));
     (source, page)
 }
 

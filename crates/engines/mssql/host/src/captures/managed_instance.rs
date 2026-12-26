@@ -1,12 +1,16 @@
 //! Bind the original MI history and charge the complete retained archive representation.
 
 use culprit_core::{
+    facts::MssqlFact,
     read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_mssql::resources::managed_instance::{ManagedInstanceHistoryFrame, bounded_budget, owns_target};
 use culprit_mssql::row::invalid_data;
+use culprit_mssql::{
+    read_sources::resources::MANAGED_INSTANCE_RESOURCES,
+    resources::managed_instance::{ManagedInstanceHistoryFrame, bounded_budget, owns_target},
+};
 use culprit_protocol::{CollectionSubject, CollectionTarget, SourcePartition};
 
 pub(crate) fn prepare_managed_instance_capture(
@@ -28,8 +32,11 @@ fn bind_frame(frame: ManagedInstanceHistoryFrame, request: &CollectionRequest) -
     let description = CollectionDescription::of_read(
         CollectionTarget::Shared(frame.owner),
         SourcePartition::Target,
-        MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-        managed_instance_observation(frame.history),
+        MANAGED_INSTANCE_RESOURCES.id,
+        SourceObservation::SampleHistory {
+            header: frame.history.header(),
+            scope: Some(MssqlFact::MssqlManagedInstanceResourcesScope(Box::new(frame.history)).into()),
+        },
     );
     let records = frame.samples.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>();
     super::selected_snapshot::bounded_observation(FrozenObservation { description, records }, &request.budget)

@@ -3,7 +3,10 @@ use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
 use culprit_model::CaptureIdentity;
-use culprit_mssql::operations::change_capture::ChangeCapturePoint;
+use culprit_mssql::operations::{
+    cdc,
+    change_capture::{self, ChangeCapturePoint},
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_workspace::collected_resources;
 #[tokio::test]
@@ -24,7 +27,7 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
             TelemetryRecord::Operational(row) => row,
             _ => unreachable!(),
         });
-        let canonical = culprit_core::telemetry::cdc_from_original(&source, observations, true).unwrap();
+        let canonical = cdc::explain_rows(&source, observations, true).unwrap();
         assert_eq!(*analysis.report, canonical);
         assert_eq!(fixture.recovery_object_reads(), opened);
         assert_eq!(analysis.context.source.target.database().unwrap().incarnation, None);
@@ -42,7 +45,7 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
                 )) = &row.body
             {
                 assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
-                assert!(source.accepts_change_capture_point(ChangeCapturePoint::Cdc(point)));
+                assert!(change_capture::point_fits_source(ChangeCapturePoint::Cdc(point), &source));
             }
         }
     }

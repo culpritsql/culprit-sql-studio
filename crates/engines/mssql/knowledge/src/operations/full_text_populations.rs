@@ -1,6 +1,11 @@
 //! Selected current populations, not a full-text history, freshness verdict or continuous index incarnation.
+use crate::facts::{
+    MssqlFact,
+    selected::{SelectedRead, selected_read},
+    snapshot::{OwnSource, SnapshotSample},
+};
 use culprit_model::{Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, captured_snapshot::CapturedSnapshotRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -145,6 +150,47 @@ impl MssqlFullTextPopulation {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+/// Where and when a capture read the populations.
+pub fn recorded_context(source: &impl OwnSource) -> Result<NativeReadContext> {
+    original(source).map(FullTextPopulationRead::into_context)
+}
+
+fn original(source: &impl OwnSource) -> Result<FullTextPopulationRead<'_>> {
+    let SelectedRead::FullTextPopulations(read) = selected_read(source)? else {
+        return Err(culprit_model::locate_error!(invalid()));
+    };
+    Ok(read)
+}
+
+pub fn point_fits_source(point: &MssqlFullTextPopulation, source: &impl OwnSource) -> bool {
+    original(source).is_ok_and(|read| read.contains(point))
+}
+
+pub fn explain_capture<Source: OwnSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+) -> Result<FullTextPopulationReport> {
+    if !read.is_valid() {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    let rows: Vec<_> = read.observations.iter().collect();
+    explain_rows(&read.description, &rows, read.read_complete)
+}
+
+pub fn explain_rows<Source: OwnSource>(
+    source: &Source,
+    rows: &[&Source::Row],
+    read_complete: bool,
+) -> Result<FullTextPopulationReport> {
+    let read = original(source)?;
+    let points = rows.iter().map(|row| match row.native_fact() {
+        Some(MssqlFact::MssqlFullTextPopulation(point)) if SnapshotSample::is_valid(*row) => {
+            Ok((row.sample_identity().key, point.as_ref()))
+        }
+        _ => Err(culprit_model::locate_error!(invalid())),
+    });
+    read.explain(points, read_complete)
 }
 
 #[cfg(test)]

@@ -1,7 +1,10 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::instance::report::snapshot::InstanceSnapshot;
+use culprit_mssql::resources::{
+    instance::report::{operational, snapshot::InstanceSnapshot},
+    processor_capture::ProcessorRead,
+};
 
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
@@ -36,7 +39,7 @@ fn project(
             Ok(report)
         }
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
-            if !numa_node_header_is_valid(source) {
+            if !ProcessorRead::NumaNodes.matches_source(source) {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             owner::numa_nodes::explain_rows(
@@ -47,7 +50,7 @@ fn project(
                 read_complete,
             )
         }
-        SnapshotDataset::Operational => instance_operations(population)?.explain(),
+        SnapshotDataset::Operational => operational::recorded_read(population)?.explain(),
         _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
     }
 }
@@ -78,7 +81,7 @@ pub(crate) fn explain_verified(read: &VerifiedOperationalRead) -> Result<Instanc
 pub fn explain_numa_recorded(recorded: &RecordedOperationalRead) -> Result<InstanceResourceReport> {
     match recorded {
         RecordedOperationalRead::Captured { read } => {
-            if !numa_node_header_is_valid(&read.description) {
+            if !ProcessorRead::NumaNodes.matches_source(&read.description) {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             explain_captured(read)

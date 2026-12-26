@@ -2,6 +2,7 @@ use super::super::*;
 use super::fixtures::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
+use culprit_mssql::resources::performance;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
@@ -37,7 +38,7 @@ async fn original_database_counter_state_composes_header_fits_source_and_exports
     let (mut source, trace) = source(replies(), &request, Some(1));
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
-    let context = database_performance_context(&description).unwrap();
+    let context = performance::recorded_read(&description).map(|read| read.into_context()).unwrap();
     assert_eq!(context.database_writable, Some(true));
     assert!(context.target.database().unwrap().incarnation.is_none());
     let snapshot = description.observation.snapshot().unwrap();
@@ -72,7 +73,7 @@ async fn partial_or_denied_database_counter_retains_header_and_verifies() {
         let coverage = &description.observation.snapshot().unwrap().sources[0];
         assert_eq!(coverage.state, if denied { SourceState::Unavailable } else { SourceState::Partial });
         assert!(!coverage.complete_scope);
-        assert!(database_performance_context(&description).is_ok());
+        assert!(performance::recorded_read(&description).map(|read| read.into_context()).is_ok());
         assert_eq!(
             drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(),
             usize::from(!denied)

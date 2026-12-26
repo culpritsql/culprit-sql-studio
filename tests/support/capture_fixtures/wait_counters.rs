@@ -1,12 +1,12 @@
 //! One controlled wait corpus exercises original capture/projection and the same scan/archive explanation.
-use super::{CollectionDescription, SourceObservation, TelemetryRecord, mssql_pool_settings_membership};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::{
     pool_settings::{PoolSettingsCase, pool_settings_evidence},
     resource_io::rbio_wait_evidence,
 };
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::resources::pool::{
-    MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification,
+    MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification, settings,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition, wait_semantics::WaitCounterObservation};
 
@@ -57,7 +57,7 @@ pub use culprit_core::telemetry::fixture::cases::PoolWaitCounterCase;
 
 pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (settings, _) = pool_settings_evidence(PoolSettingsCase::Exact);
-    let membership = mssql_pool_settings_membership(&settings).unwrap().unwrap();
+    let membership = settings::recorded_membership(&settings).unwrap().unwrap();
     let (mut source, mut rows) = wait_counter_evidence(WaitCounterCase::Exact);
     let mut snapshot = source.observation.snapshot().unwrap().clone();
     let names = ["WRITELOG", "PAGEIOLATCH_SH", "RESOURCE_SEMAPHORE", "SOS_SCHEDULER_YIELD", "THREADPOOL", "SLEEP_TASK"];

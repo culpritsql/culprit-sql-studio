@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::table_memory::TableMemoryCase;
 use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_mssql::operations::table_memory;
 use culprit_protocol::TelemetryStream;
 async fn analyze(
     reader: &OutboxCaptureReader,
@@ -67,10 +68,7 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         assert_eq!(analysis.original().read().description, source);
         assert_eq!(
             serde_json::to_value(report).unwrap(),
-            serde_json::to_value(
-                culprit_core::telemetry::table_memory_from_capture(analysis.original().read()).unwrap()
-            )
-            .unwrap()
+            serde_json::to_value(table_memory::explain_capture(analysis.original().read()).unwrap()).unwrap()
         );
         assert_eq!(report.source.state, source.observation.snapshot().unwrap().sources[0].state);
         assert_eq!(fixture.manifest.source_queries, 0);

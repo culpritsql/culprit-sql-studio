@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql::operations::full_text_populations;
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::fixture_admission::cases::FullTextPopulationCase;
@@ -50,7 +51,7 @@ async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_can
                 row
             })
             .collect::<Vec<_>>();
-        let canonical = culprit_core::telemetry::full_text_populations_from_original(&source, &rows, true).unwrap();
+        let canonical = full_text_populations::explain_rows(&source, &rows, true).unwrap();
         assert_eq!(report["summary"], canonical.summary);
         assert_eq!(report["limitations"], json!(canonical.limitations));
         if let Some(entry) = canonical.entries.first() {

@@ -1,20 +1,29 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
 use super::{CompilerGatewayFacts, CompilerLookup, CompilerParticipants, CompilerRead};
-use crate::operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint};
 use crate::request_work::{
     asked_texts::{self, AskedTexts},
     participant::{MssqlRequestFocus, RequestObservation},
 };
-use crate::{facts::snapshot::SnapshotSample, read_sources::query_store::COMPILATION_GATEWAYS};
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{OwnRow, RequestIn, SnapshotSample},
+    },
+    operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint},
+    read_sources::query_store::COMPILATION_GATEWAYS,
+};
 use culprit_model::{Result, SourceFailure, coverage::StateSourceCoverage, identity::FocusedRequestMembership};
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
-use culprit_protocol::StateSnapshotDescription;
-use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, ChainAnswers, ChainRead, RequestPoint,
-    RequestSession,
-};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+};
+use culprit_protocol::{
+    StateSnapshotDescription,
+    activity::{
+        ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, ChainAnswers, ChainRead,
+        RequestPoint, RequestSession,
+    },
+    own_rows::SharedBody,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -82,6 +91,18 @@ impl CompilerRead {
             coverage.stopped = Some(CollectionStop::from_error(error));
         }
         Ok(coverage)
+    }
+}
+
+impl<Row: OwnRow> CompilerEvidence for Row {
+    type Request = RequestIn<Row>;
+
+    fn compiler_sample(&self) -> Option<CompilerInput<'_, RequestIn<Row>>> {
+        if let Some(SharedBody::Counters(counters)) = self.shared_body() {
+            return Some(CompilerInput::Gateway(counters));
+        }
+        let MssqlFact::CompilerWaiter(point) = self.native_fact()? else { return None };
+        Some(CompilerInput::Waiter(point))
     }
 }
 

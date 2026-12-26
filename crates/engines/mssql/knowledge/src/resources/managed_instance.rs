@@ -1,13 +1,19 @@
 //! Native MI intervals belong to the service history, independently of the reader's current process.
 use crate::{
     catalog::MssqlCatalogAvailability,
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnSource},
+    },
     row::{NativeRow, invalid_data, optional_integer, optional_text, text},
 };
 use culprit_model::{
     Result, SharedResourceKind, SourceState, StateSourceCoverage,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SampleHistoryHeader, SourcePartition,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -138,6 +144,18 @@ pub struct MssqlManagedInstanceResourceHistory {
     pub native_rows: u32,
     pub layout: MssqlManagedInstanceResourceLayout,
 }
+impl MssqlManagedInstanceResourceHistory {
+    /// The header that a capture of this history records.
+    pub fn header(&self) -> SampleHistoryHeader {
+        SampleHistoryHeader::BoundedSource {
+            from: self.from.clone(),
+            until: self.until.clone(),
+            observed_at: self.observed_at.clone(),
+            coverage: Box::new(self.coverage.clone()),
+        }
+    }
+}
+
 /// Service history and its independently observed current reader, before the host attaches the archive envelope.
 pub struct ManagedInstanceHistoryFrame {
     pub owner: culprit_model::SharedResourceIdentity,
@@ -323,6 +341,21 @@ pub fn decode_frame_sample(row: &NativeRow) -> Result<Option<MssqlManagedInstanc
             Ok(None)
         }
         Some(_) => Err(invalid_data()),
+    }
+}
+
+/// The history that a capture recorded, with the time that it covers.
+pub fn recorded_history<Source: OwnSource>(source: &Source) -> Result<&MssqlManagedInstanceResourceHistory> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    // A snapshot is another kind of read, even if it names a history.
+    let (Some(MssqlFact::MssqlManagedInstanceResourcesScope(history)), None) = (scope, source.operational_header())
+    else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    if source.partition_is_consistent() {
+        Ok(history)
+    } else {
+        Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 

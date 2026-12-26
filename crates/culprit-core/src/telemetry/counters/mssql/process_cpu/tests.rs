@@ -6,8 +6,11 @@ use culprit_model::native_counters::{CounterNature, CounterUnit};
 use culprit_model::plan::digest;
 use culprit_model::runtime_measurement::MeasurementValue;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_mssql::resources::processor::{MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint};
 use culprit_mssql::resources::sample::ResourceSample;
+use culprit_mssql::resources::{
+    instance::report::operational,
+    processor::{MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint},
+};
 use culprit_mssql::test_support::process_cpu::original;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
@@ -162,7 +165,7 @@ fn operational_source(context: NativeReadContext, records: u32) -> CollectionDes
 fn topology_report(rows: &[crate::Observation]) -> culprit_model::Result<()> {
     let source = operational_source(original().0, rows.len() as u32);
     let population = culprit_protocol::captured_snapshot::VerifiedPopulation::bind(&source, rows, true)?;
-    crate::telemetry::instance_operations(population)?
+    operational::recorded_read(population)?
         .process_cpu()?
         .map(|_| ())
         .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())

@@ -1,6 +1,5 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
 
-use super::NativeReadContext;
 #[cfg(test)]
 use culprit_model::native_counters::NativeCounterSet;
 #[cfg(test)]
@@ -14,33 +13,12 @@ use {
         workload::StatementOrigin,
     },
 };
-mod comparison;
-pub use comparison::{
-    compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
-};
 pub type CompilationSnapshot =
     culprit_mssql::query_store::compilation::capture::CompilationSnapshot<crate::Observation>;
 
-impl culprit_mssql::query_store::compilation::capture::CompilationSample for crate::Observation {
-    fn compilation(&self) -> Option<&culprit_mssql::query_store::compilation::MssqlQueryCompilation> {
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlQueryCompilation(native),
-        )) = &self.body
-        else {
-            return None;
-        };
-        Some(native)
-    }
-
-    fn compilation_mut(&mut self) -> Option<&mut culprit_mssql::query_store::compilation::MssqlQueryCompilation> {
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlQueryCompilation(native),
-        )) = &mut self.body
-        else {
-            return None;
-        };
-        Some(native)
-    }
+#[cfg(test)]
+mod comparison {
+    mod tests;
 }
 
 #[cfg(test)]

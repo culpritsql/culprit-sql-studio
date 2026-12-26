@@ -10,7 +10,7 @@ use culprit_model::error::Result;
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::request_work::page_waits::{
-    MappedPageIdentity, PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation,
+    MappedPageIdentity, PageWaitRelation, PageWaitRequestState, focus, holders::PageTaskHolderRelation,
     writers::PageWriterTargetState,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -214,7 +214,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
         }),
     );
     assert!(page_source.partition_is_consistent());
-    assert!(crate::telemetry::page_wait_fits_source(&page, &page_source));
+    assert!(focus::page_fits_source(&page, &page_source));
     let native = crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),

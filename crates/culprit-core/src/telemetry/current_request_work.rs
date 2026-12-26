@@ -7,9 +7,7 @@ use culprit_model::EngineId;
 use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
-mod mssql;
 mod native;
-pub use mssql::mssql_request_work_observation;
 pub use native::CurrentRequestWorkProfile;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]

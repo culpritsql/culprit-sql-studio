@@ -1,4 +1,4 @@
-use super::{ExecutionGrantObservation, NativeReadContext, RequestMemorySnapshot};
+use super::{ExecutionGrantObservation, RequestMemorySnapshot};
 use crate::telemetry::TelemetryRecord;
 use culprit_model::Counter;
 use culprit_model::MeasurementScope;
@@ -10,7 +10,7 @@ use culprit_mssql::request_work::memory::{
     ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState, RequestGrantAssociation,
 };
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 pub(super) fn context(at: &str) -> NativeReadContext {
     NativeReadContext {

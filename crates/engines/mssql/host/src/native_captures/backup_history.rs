@@ -8,7 +8,7 @@ use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{coverage::SourceState, error::Result};
 use culprit_mssql::{
-    backup_history::{MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType},
+    backup_history::{self, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType},
     row::invalid_data,
 };
 use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, finish_case};
@@ -37,7 +37,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
             || !empty.records.is_empty()
             || header.sources[0].state != SourceState::Partial
             || header.sources[0].error_code.is_some()
-            || backup_history_context(empty.source()?)?.database_writable != Some(true)
+            || backup_history::recorded_context(empty.source()?)?.database_writable != Some(true)
             || empty.source()?.target.database().is_none_or(|database| database.database != fixture.database())
         {
             return Err(invalid_data());
@@ -74,7 +74,7 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
     else {
         panic!("MSDB native backup observation")
     };
-    let context = culprit_core::telemetry::backup_history_context(populated.source().unwrap()).unwrap();
+    let context = backup_history::recorded_context(populated.source().unwrap()).unwrap();
     assert!(point.fits_original(&context, scope, header.records));
     assert_eq!(point.scope, *scope);
     let MssqlBackupRecord::Msdb(record) = &point.record else { panic!("native completed backup set") };
@@ -130,7 +130,7 @@ async fn capture(captures: &mut OwnedCaptures, cancellation: &CancellationToken)
 }
 fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &StateSnapshotDescription)> {
     let source = capture.source()?;
-    backup_history_context(source)?;
+    backup_history::recorded_context(source)?;
     let SourceObservation::Snapshot {
         snapshot,
         header: None,

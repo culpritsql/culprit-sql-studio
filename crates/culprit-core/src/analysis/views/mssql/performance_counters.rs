@@ -1,6 +1,6 @@
 //! Unpack snapshot and observation unions before SQL Server verifies each counter population.
 use crate::SnapshotDraft as Snapshot;
-use crate::telemetry::{CollectionDescription, NativeDataset, SnapshotDataset, mssql_pool_current_authority};
+use crate::telemetry::{CollectionDescription, NativeDataset, SnapshotDataset};
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::native_counters::NativeCounterSet;
@@ -8,6 +8,7 @@ use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::performance::report::{
     self as owner, CapturedCounters, PerformanceCounterReport, invalid,
 };
+use culprit_mssql::resources::{performance, pool};
 use culprit_mssql_portable::capture::MssqlDataset;
 
 mod recorded;
@@ -51,10 +52,10 @@ fn explain_read<'a>(
     let database;
     let original = match snapshot.dataset {
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)) => {
-            database = source.database_counter_read().map_err(|_| locate_error!(invalid()))?;
+            database = performance::recorded_read(source).map_err(|_| locate_error!(invalid()))?;
             CapturedCounters::Database(&database)
         }
-        SnapshotDataset::Operational => match mssql_pool_current_authority(source)? {
+        SnapshotDataset::Operational => match pool::recorded_authority(source)? {
             Some(authority) => CapturedCounters::Pool { context: &context, authority },
             None => CapturedCounters::Server(&context),
         },

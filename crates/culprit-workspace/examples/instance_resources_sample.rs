@@ -1,6 +1,6 @@
 //! Controlled native-shaped points through the same common view; no native cost or current-owner claim.
 
-use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
+use culprit_mssql::resources::instance::report::{operational, process_cpu::interval::compare_cpu_originals};
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 #[path = "support/recordings.rs"]
@@ -38,7 +38,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(row)
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
+        let read = operational::read_rows(&source, &rows, true)?;
         let report = culprit_mssql::resources::instance::report::explain(&read)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
@@ -57,7 +57,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
+        let read = operational::read_rows(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
@@ -83,7 +83,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
-        let read = culprit_core::telemetry::instance_resource_read(&source, &rows, true)?;
+        let read = operational::read_rows(&source, &rows, true)?;
         let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }

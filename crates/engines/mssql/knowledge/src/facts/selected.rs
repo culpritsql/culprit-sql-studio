@@ -7,11 +7,12 @@ use crate::{
     backup_history::BackupHistoryRead,
     columnstore_rowgroups::ColumnstoreRowgroupRead,
     dataset::MssqlDataset,
+    facts::snapshot::{FactIn, OwnSource},
     operations::{full_text_populations::FullTextPopulationRead, table_memory::TableMemoryRead},
 };
 use culprit_model::{Result, SourceContinuity};
 use culprit_protocol::{
-    DatasetFields, StateSnapshotDescription,
+    CollectionStop, DatasetFields, StateSnapshotDescription,
     activity::{ActivityLock, RequestPoint, RequestSession},
     source_observation::CollectionSource,
 };
@@ -69,4 +70,13 @@ impl SelectedRead<'_> {
             _ => false,
         }
     }
+}
+
+/// The one source that a capture asked, with the scope that it recorded.
+pub fn selected_read<Source: OwnSource>(source: &Source) -> Result<SelectedRead<'_>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let (Some(scope), Some(snapshot)) = (scope, source.operational_header()) else {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    };
+    scope.selected_read(snapshot, source)
 }

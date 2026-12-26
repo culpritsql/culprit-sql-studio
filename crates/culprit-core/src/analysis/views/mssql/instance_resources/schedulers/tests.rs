@@ -13,7 +13,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     time::ResetMarker,
 };
-use culprit_mssql::resources::instance::report::SchedulerReport;
+use culprit_mssql::resources::instance::report::{SchedulerReport, operational};
 use culprit_mssql::resources::{
     MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS,
 };
@@ -93,7 +93,7 @@ fn observation(sample: NativeCounterSet) -> crate::Observation {
 
 fn explain(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<SchedulerReport> {
     let population = culprit_protocol::captured_snapshot::VerifiedPopulation::bind(source, rows, complete)?;
-    crate::telemetry::instance_operations(population)?
+    operational::recorded_read(population)?
         .schedulers()?
         .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
 }

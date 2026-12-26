@@ -8,7 +8,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus,
     identity::NativeIdentity, t,
 };
-use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
+use culprit_mssql::{request_work::memory, source_read::output_grant::OutputGrantRetentionAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 use culprit_protocol::{
@@ -326,10 +326,7 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
  {
     let (basis, result, episode, answer) = scenario(Case::Held, 923_000).await;
     assert_eq!(result.source().partition, SourcePartition::Target);
-    assert_eq!(
-        culprit_core::telemetry::request_memory_acquisition_context(result.source()).unwrap(),
-        answer.result_context
-    );
+    assert_eq!(memory::recorded_context(result.source()).unwrap(), answer.result_context);
     assert_eq!(
         result.source().snapshot_read_context().unwrap().partition,
         SourcePartition::Target,

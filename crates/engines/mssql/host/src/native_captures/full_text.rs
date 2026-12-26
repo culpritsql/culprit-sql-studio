@@ -3,7 +3,7 @@
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
-use culprit_mssql::row::invalid_data;
+use culprit_mssql::{operations::full_text_populations, row::invalid_data};
 use culprit_mssql_provider::native_test_support::{FullTextFixture as Fixture, run_full_text_catalog};
 use culprit_protocol::CollectionStatus;
 use futures_util::FutureExt;
@@ -110,7 +110,7 @@ async fn capture(fixture: &mut Fixture<'_>) -> Result<Box<(OwnedCaptures, Captur
     fixture.population_capture_settled();
     captures.verify_retained(&original).boxed().await?;
     let source = original.source()?;
-    let context = full_text_population_context(source)?;
+    let context = full_text_populations::recorded_context(source)?;
     let SourceObservation::Snapshot {
         header: None,
         scope:

@@ -1,12 +1,17 @@
 //! A finished compilation inventory keeps native query lifetimes separate from the client's read bounds.
 use super::{
     Compilation, MssqlQueryCompilation,
-    baseline::{MAX_QUERY_COMPILATION_OBSERVATIONS, compilation_context_is_valid},
+    baseline::{
+        CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, compilation_context_is_valid,
+    },
 };
 use super::{baseline::native_context_fits_database, compilation_namespace};
-use crate::facts::snapshot::{SnapshotSample, original_rows};
-use culprit_model::{ObservationBounds, Result};
-use culprit_protocol::NativeReadContext;
+use crate::facts::{
+    MssqlFact,
+    snapshot::{OwnRow, SnapshotSample, original_rows},
+};
+use culprit_model::{ObservationBounds, Result, ScanReference, SourceState, locate_error};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -31,6 +36,19 @@ pub trait CompilationSample: SnapshotSample {
     /// To add the statement to a saved row, which stays the same row with the same key.
     fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation>;
 }
+
+impl<Row: OwnRow> CompilationSample for Row {
+    fn compilation(&self) -> Option<&MssqlQueryCompilation> {
+        let MssqlFact::MssqlQueryCompilation(native) = self.native_fact()? else { return None };
+        Some(native)
+    }
+
+    fn compilation_mut(&mut self) -> Option<&mut MssqlQueryCompilation> {
+        let MssqlFact::MssqlQueryCompilation(native) = self.lend_mut()? else { return None };
+        Some(native)
+    }
+}
+
 impl<Row: CompilationSample> CompilationSnapshot<Row> {
     pub fn matches_database_namespace(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
         database.incarnation.is_some()
@@ -48,6 +66,12 @@ impl<Row: CompilationSample> CompilationSnapshot<Row> {
     /// Validate the read against its unmasked logical database before interpreting or sharing its rows.
     pub fn is_valid_for_database(&self, database: &culprit_model::identity::DatabaseIdentity) -> bool {
         self.is_valid() && self.fits_database(database)
+    }
+
+    /// What a later scan compares its counters with.
+    pub fn baseline(&self, source_state: Option<SourceState>, scan: ScanReference) -> Result<CompilationBaseline> {
+        let rows: Vec<_> = self.observations.iter().collect();
+        CompilationBaseline::from_rows(&self.source, self.context.clone(), source_state, &rows, Some(scan))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -115,5 +139,38 @@ impl CompilationRead {
             observations.push(point);
         }
         Ok(Self { context, observed_from, observed_until, observations })
+    }
+}
+
+impl CompilationCounterPoint {
+    pub fn from_row(row: &impl CompilationSample) -> Result<Self> {
+        if !row.is_valid() {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let native = row.compilation().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        Ok(Self::from_compilation(row.sample_identity().key, native))
+    }
+}
+
+impl CompilationBaseline {
+    pub fn from_rows<Row: CompilationSample>(
+        source: &str,
+        context: Option<NativeReadContext>,
+        source_state: Option<SourceState>,
+        rows: &[&Row],
+        reference: Option<ScanReference>,
+    ) -> Result<Self> {
+        if rows.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
+            || rows.iter().any(|row| row.sample_identity().source.as_str() != source)
+        {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Self::from_points(
+            source,
+            context,
+            source_state,
+            rows.iter().map(|row| CompilationCounterPoint::from_row(*row)),
+            reference,
+        )
     }
 }

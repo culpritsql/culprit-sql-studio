@@ -47,7 +47,7 @@ async fn missing_interval_body_preserves_original_native_population_without_reco
 #[tokio::test]
 async fn managed_instance_history_preserves_interval_order_and_the_surviving_original_ordinal() {
     use culprit_core::facts::{EngineFact, MssqlFact};
-    use culprit_core::telemetry::{ResourceSampleRecord, managed_instance_observation};
+    use culprit_core::telemetry::ResourceSampleRecord;
 
     let (mut source, records) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let SourceObservation::SampleHistory {
@@ -59,7 +59,10 @@ async fn managed_instance_history_preserves_interval_order_and_the_surviving_ori
     };
     history.coverage.records = 2;
     history.native_rows = 2;
-    source.observation = managed_instance_observation(*history);
+    source.observation = SourceObservation::SampleHistory {
+        header: history.header(),
+        scope: Some(MssqlFact::MssqlManagedInstanceResourcesScope(history).into()),
+    };
     let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(first)) = &records[0] else { panic!() };
     let mut second = first.as_ref().clone();
     second.started_at.clone_from(&first.ended_at);

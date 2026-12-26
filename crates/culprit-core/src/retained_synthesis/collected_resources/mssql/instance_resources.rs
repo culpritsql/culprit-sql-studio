@@ -1,14 +1,12 @@
-use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid, mssql_pool_current_authority,
-};
+use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
-use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
 use culprit_mssql::resources::instance::report::InstanceResourceReport;
 use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
+use culprit_mssql::resources::{instance::INSTANCE_RESOURCES_SOURCE, pool};
 use culprit_mssql_portable::capture::MssqlDataset;
 
 /// An independent original shared-instance point. This does not imply pressure on the selected database.
@@ -52,7 +50,7 @@ fn instance_resources_impl(
 
 fn explain_rows(capture: &EvidenceCapture, dataset: SnapshotDataset) -> Result<InstanceResourceReport> {
     let inputs = CapturedState::sources(capture, dataset)?;
-    let pool = mssql_pool_current_authority(capture.source())?.is_some_and(|authority| authority.native.is_some());
+    let pool = pool::recorded_authority(capture.source())?.is_some_and(|authority| authority.native.is_some());
     if !pool {
         if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) {
             for input in &inputs {

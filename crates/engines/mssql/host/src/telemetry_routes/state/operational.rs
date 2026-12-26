@@ -11,7 +11,7 @@ use culprit_model::{
     resources::FileScope,
     time::{ResetMarker, SourceContinuity},
 };
-use culprit_mssql::resources::space::StoragePopulation;
+use culprit_mssql::resources::{pool, space::StoragePopulation};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
 
@@ -387,7 +387,7 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 21);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let authority = mssql_pool_current_authority(&original).unwrap().unwrap();
+    let authority = pool::recorded_authority(&original).unwrap().unwrap();
     assert!(authority.native.as_ref().unwrap().before.observed().is_some());
     let CollectionSubject::Shared { resource } = subject else { panic!() };
     assert_eq!(original.target, CollectionTarget::Shared(resource));

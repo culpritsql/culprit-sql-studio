@@ -2,6 +2,7 @@
 
 use super::Mssql;
 use crate::engines::{NativeDiagnosticInputs, NativeOperationalPublication, NativeSamples, NativeSourceScope};
+use culprit_mssql::{publication_references, resources::pool};
 
 impl NativeDiagnosticInputs for Mssql {
     fn query_history_namespace(
@@ -65,7 +66,7 @@ impl NativeSamples for Mssql {
         row: &culprit_protocol::wait_semantics::WaitCounterObservation,
         source: &crate::telemetry::CollectionDescription,
     ) -> bool {
-        crate::telemetry::mssql_wait_counter_fits_source(row, source)
+        pool::wait_fits_source(row, source)
     }
 }
 
@@ -75,16 +76,13 @@ impl NativeOperationalPublication for Mssql {
         use culprit_model::locate_error;
         use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
         if let crate::ObservationBody::CounterSet(sample) = &row.body
-            && culprit_mssql::publication_references::uses_database_performance_identity(
+            && publication_references::uses_database_performance_identity(
                 sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
             )
         {
             *document.pointer_mut("/record/data/body/data/identity").ok_or_else(|| {
                 locate_error!(DeliveryProblem::Integrity.error(), "evidence.operational_projection.counter_identity")
-            })? = culprit_mssql::publication_references::database_reference(
-                &sample.identity,
-                culprit_model::time::valid_local_time,
-            )?;
+            })? = publication_references::database_reference(&sample.identity, culprit_model::time::valid_local_time)?;
         }
         Ok(())
     }
@@ -95,11 +93,11 @@ impl NativeOperationalPublication for Mssql {
         kind: &str,
         details: &mut serde_json::Value,
     ) -> culprit_model::Result<()> {
-        if culprit_mssql::publication_references::is_page_wait(kind) {
-            source.restore_page_target_reference(details)?;
+        if publication_references::is_page_wait(kind) {
+            publication_references::restore_page_target(details, source)?;
         }
         if kind == "counter-set" {
-            source.restore_database_counter_reference(details)?;
+            publication_references::restore_database_counter(details, source)?;
         }
         Ok(())
     }

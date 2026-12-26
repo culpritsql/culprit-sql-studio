@@ -1,5 +1,9 @@
 //! SQL Agent retains separate history rows for a job outcome and each executed step.
 use super::{AgentObservation, AgentRowRef, JOBS, MssqlAgentHistory, MssqlAgentJobsMetadata};
+use crate::facts::{
+    MssqlFact,
+    snapshot::{FactIn, OwnSource},
+};
 use chrono::{NaiveDateTime, TimeDelta};
 use culprit_model::{JobExecutionStatus, MeasurementScope, ObservationBounds, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, SourcePartition, scheduler::SchedulerOriginal};
@@ -101,4 +105,11 @@ fn local_interval(row: &MssqlAgentHistory) -> Option<(NaiveDateTime, NaiveDateTi
     let start = row.local_clock()?;
     let seconds = i64::try_from(row.elapsed_seconds()?).ok()?;
     Some((start, start.checked_add_signed(TimeDelta::try_seconds(seconds)?)?))
+}
+
+/// The read of jobs that a capture recorded. `None` for a capture of something else.
+pub fn recorded_original<Source: OwnSource>(source: &Source) -> Option<AgentOriginal<'_>> {
+    let scope: Option<&FactIn<Source::Row>> = source.lend();
+    let Some(MssqlFact::MssqlAgentJobsScope { metadata }) = scope else { return None };
+    metadata.original(SchedulerOriginal::of(source, source.operational_header()?)?)
 }

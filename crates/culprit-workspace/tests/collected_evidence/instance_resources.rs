@@ -6,7 +6,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
-use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
+use culprit_mssql::resources::instance::report::{operational, process_cpu::interval::compare_cpu_originals};
 use culprit_mssql::resources::{
     instance::INSTANCE_RESOURCES_SOURCE,
     native_fields::MssqlNativeFieldKind,
@@ -128,7 +128,7 @@ async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_
                 row
             })
             .collect::<Vec<_>>();
-        let read = culprit_core::telemetry::instance_resource_read(&source, &original, true).unwrap();
+        let read = operational::read_rows(&source, &original, true).unwrap();
         let expected = culprit_mssql::resources::instance::report::explain(&read).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(*analysis.report, expected);

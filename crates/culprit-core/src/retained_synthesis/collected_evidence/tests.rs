@@ -24,6 +24,7 @@ use culprit_model::{
         share::{RankedStatements, RecognizedStatements},
     },
 };
+use culprit_mssql::suspect_pages;
 use culprit_mssql::{
     backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
     catalog::{columns::MssqlColumnDefinition, database_properties::DATABASE_PROPERTIES_SOURCE},
@@ -146,7 +147,7 @@ async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_
     assert!(archive.is_read_complete(), "{:?}", archive.gaps());
     assert_eq!(archive.source(), &source);
     assert!(archive.records().is_empty());
-    let context = suspect_page_context(archive.source()).unwrap();
+    let context = suspect_pages::recorded_context(archive.source()).unwrap();
     assert_eq!(context.target, source.target);
     assert_eq!(context.partition, source.partition);
     let native = source.observation.snapshot().unwrap();

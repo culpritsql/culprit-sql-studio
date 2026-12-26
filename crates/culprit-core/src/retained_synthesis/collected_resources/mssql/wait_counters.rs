@@ -5,6 +5,7 @@ use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
+use culprit_mssql::resources::pool;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
@@ -48,7 +49,7 @@ impl CollectionDescription {
         read_complete: bool,
     ) -> Result<WaitCounterSnapshot> {
         let observations = sources.into_iter().flat_map(CapturedRows::into_rows).cloned().collect();
-        self.wait_counter_snapshot(observations, read_complete)
+        pool::wait_counter_snapshot(self, observations, read_complete)
             .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
     }
 }

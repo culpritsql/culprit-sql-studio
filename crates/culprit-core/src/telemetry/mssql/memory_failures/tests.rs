@@ -1,4 +1,4 @@
-use super::super::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, NativeDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,

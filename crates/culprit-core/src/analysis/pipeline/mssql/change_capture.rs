@@ -1,8 +1,5 @@
 //! One saved-original replay policy, preserving distinct CDC and change-feed pure reports.
-use crate::{
-    SnapshotDraft as Snapshot,
-    telemetry::{RecordedOperationalRead, cdc_from_capture, change_feed_from_capture},
-};
+use crate::{SnapshotDraft as Snapshot, telemetry::RecordedOperationalRead};
 use culprit_model::error::Result;
 use culprit_mssql::operations::{
     cdc::{self, CdcReport},
@@ -15,7 +12,7 @@ pub(super) fn explain_cdc(snapshot: &Snapshot) -> Option<Vec<CdcReport>> {
         snapshot,
         MssqlChangeCaptureFamily::Cdc,
         |original| match original {
-            RecordedOperationalRead::Captured { read } => cdc_from_capture(read),
+            RecordedOperationalRead::Captured { read } => cdc::explain_capture(read),
             RecordedOperationalRead::Unavailable { reason } => Ok(cdc::unavailable(reason)),
         },
         cdc::unavailable,
@@ -27,7 +24,7 @@ pub(super) fn explain_change_feed(snapshot: &Snapshot) -> Option<Vec<ChangeFeedR
         snapshot,
         MssqlChangeCaptureFamily::ChangeFeed,
         |original| match original {
-            RecordedOperationalRead::Captured { read } => change_feed_from_capture(read),
+            RecordedOperationalRead::Captured { read } => change_feed::explain_capture(read),
             RecordedOperationalRead::Unavailable { reason } => Ok(change_feed::unavailable(reason)),
         },
         change_feed::unavailable,

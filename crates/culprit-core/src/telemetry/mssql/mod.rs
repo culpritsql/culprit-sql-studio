@@ -1,15 +1,20 @@
 //! SQL Server telemetry observations, catalog definitions, and operational snapshots.
-use super::{CollectionDescription, Result, SnapshotDataset};
-use culprit_protocol::NativeReadContext;
 
 #[cfg(test)]
 mod azure_replica_state;
-mod backup_history;
+#[cfg(test)]
+mod backup_history {
+    pub(crate) mod tests;
+}
 mod cached_definitions;
 mod cached_runtime_read;
+#[cfg(test)]
 mod change_capture;
 mod cleanup;
-mod columnstore_rowgroups;
+#[cfg(test)]
+mod columnstore_rowgroups {
+    mod tests;
+}
 mod compilation;
 pub(in crate::telemetry) mod compiler_admission;
 #[cfg(test)]
@@ -21,61 +26,63 @@ mod current_execution_profile;
 mod database_properties {
     mod tests;
 }
-mod full_text_populations;
+#[cfg(test)]
+mod full_text_populations {
+    mod report_tests;
+    mod tests;
+}
 mod hyperscale_log_components;
 #[cfg(test)]
 mod hyperscale_replicas;
 #[cfg(test)]
 mod indexes;
-mod instance_resources;
 #[cfg(test)]
 mod memory_failures;
 mod page_waits;
-mod pool_current;
+#[cfg(test)]
+mod pool_current {
+    mod tests;
+}
 pub(in crate::telemetry) mod request_resources;
-mod selected;
-mod suspect_pages;
-mod table_memory;
-pub(in crate::telemetry) mod worker_starvation;
+#[cfg(test)]
+mod suspect_pages {
+    mod tests;
+}
+#[cfg(test)]
+mod table_memory {
+    mod report_tests;
+    mod tests;
+}
+#[cfg(test)]
+mod worker_starvation {
+    mod tests;
+}
 
-pub use backup_history::backup_history_context;
 pub use cached_runtime_read::CachedRuntimeRead;
-pub use change_capture::{
-    RecordedChangeCaptureHistories, cdc_from_capture, cdc_from_original, change_feed_from_capture,
-    change_feed_from_original, validate_change_capture,
-};
 pub use cleanup::CleanupSnapshot;
-pub use columnstore_rowgroups::{columnstore_point_fits_source, columnstore_rowgroup_context};
-pub use compilation::{
-    CompilationSnapshot, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
-    compilation_counter_point,
-};
+pub use compilation::CompilationSnapshot;
 pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation};
 pub use current_execution_profile::MssqlCurrentExecutionProfilePoint;
-pub use full_text_populations::full_text_point_fits_source;
-pub use full_text_populations::{
-    full_text_population_context, full_text_populations_from_capture, full_text_populations_from_original,
-};
 pub use hyperscale_log_components::HyperscaleLogComponentRead;
-pub(crate) use instance_resources::instance_operations;
-pub use instance_resources::instance_resource_read;
 pub use page_waits::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation,
-    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, page_wait_fits_source,
+    PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
 };
-pub use pool_current::mssql_pool_current_authority;
-pub(crate) use pool_current::mssql_wait_counter_fits_source;
-pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot, request_memory_acquisition_context};
-pub use suspect_pages::{retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample};
-pub(crate) use suspect_pages::{
-    retained_suspect_pages_from_captured, selected_description as selected_suspect_pages_description,
-};
-pub use table_memory::table_memory_point_fits_source;
-pub use table_memory::{table_memory_context, table_memory_from_capture, table_memory_from_original};
-pub use worker_starvation::{MssqlWorkerRequest, MssqlWorkerStarvationPoint};
+pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot};
 
 mod grants;
 pub use grants::StatementGrantSnapshot;
 
-mod wait_counter_snapshot;
-pub use wait_counter_snapshot::WaitCounterSnapshot;
+#[cfg(test)]
+mod wait_counter_snapshot {
+    mod tests;
+}
+
+pub type RecordedChangeCaptureHistories =
+    culprit_mssql::operations::change_capture::history::RecordedChangeCaptureHistories<super::CapturedOperationalRead>;
+pub type WaitCounterSnapshot = culprit_protocol::wait_semantics::snapshot::WaitCounterSnapshot<
+    culprit_mssql::resources::pool::MssqlPoolCurrentAuthority,
+>;
+pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<super::ActivityObservation>;
+pub type MssqlWorkerStarvationPoint =
+    culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<super::ActivityObservation>;

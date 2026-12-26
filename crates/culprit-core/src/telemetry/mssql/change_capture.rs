@@ -1,91 +1,22 @@
-//! Lend the concrete change-capture rows to their SQL Server owner. Raw export and replay
-//! use the same family, source, position and clock checks.
-use crate::facts::EngineFact;
-#[cfg(test)]
-use crate::facts::MssqlFact;
-use crate::telemetry::{CapturedOperationalRead, CollectionDescription};
-use crate::{Observation, ObservationBody};
-use culprit_model::{Result, locate_error};
-use culprit_mssql::operations::{
-    cdc::{self, CdcReport},
-    change_capture::{ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureSample},
-    change_feed::{self, ChangeFeedReport},
+//! Rows of change data capture and of the change feed, saved and read again.
+use crate::{
+    ObservationBody,
+    facts::{EngineFact, MssqlFact},
+    telemetry::CollectionDescription,
 };
-use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-use culprit_protocol::CollectionStop;
-#[cfg(test)]
+use culprit_model::Result;
+use culprit_mssql::operations::{
+    cdc,
+    change_capture::{ChangeCaptureSample, recorded_read},
+    change_feed,
+};
 use culprit_protocol::NativeReadContext;
-pub type RecordedChangeCaptureHistories =
-    culprit_mssql::operations::change_capture::history::RecordedChangeCaptureHistories<CapturedOperationalRead>;
 
-impl ChangeCaptureSample for Observation {
-    fn change_capture_point(&self) -> Option<ChangeCapturePoint<'_>> {
-        let ObservationBody::Engine(EngineFact::Mssql(fact)) = &self.body else { return None };
-        fact.change_capture_point()
-    }
-}
-
-impl CollectionDescription {
-    fn change_capture_read(&self, family: MssqlChangeCaptureFamily, complete: bool) -> Result<ChangeCaptureRead<'_>> {
-        let header = self.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        ChangeCaptureRead::from_snapshot(family, header, self.snapshot_read_context()?, &self.continuity, complete)
-    }
-
-    pub fn accepts_change_capture_point(&self, point: ChangeCapturePoint<'_>) -> bool {
-        self.change_capture_read(point.family(), false).is_ok_and(|read| read.accepts_point(point))
-    }
-}
-
-fn captured(read: &CapturedOperationalRead, family: MssqlChangeCaptureFamily) -> Result<ChangeCaptureRead<'_>> {
-    if !read.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    read.description.change_capture_read(family, read.read_complete)
-}
-
-pub fn validate_change_capture(read: &CapturedOperationalRead, family: MssqlChangeCaptureFamily) -> Result<()> {
-    captured(read, family)?.validate(&read.observations)
-}
-
-pub fn cdc_from_capture(read: &CapturedOperationalRead) -> Result<CdcReport> {
-    cdc::explain(captured(read, MssqlChangeCaptureFamily::Cdc)?, &read.observations)
-}
-
-pub fn change_feed_from_capture(read: &CapturedOperationalRead) -> Result<ChangeFeedReport> {
-    change_feed::explain(captured(read, MssqlChangeCaptureFamily::ChangeFeed)?, &read.observations)
-}
-
-pub fn cdc_from_original<'a>(
-    source: &CollectionDescription,
-    observations: impl IntoIterator<Item = &'a Observation>,
-    read_complete: bool,
-) -> Result<CdcReport> {
-    cdc::explain(source.change_capture_read(MssqlChangeCaptureFamily::Cdc, read_complete)?, observations)
-}
-
-pub fn change_feed_from_original<'a>(
-    source: &CollectionDescription,
-    observations: impl IntoIterator<Item = &'a Observation>,
-    read_complete: bool,
-) -> Result<ChangeFeedReport> {
-    change_feed::explain(source.change_capture_read(MssqlChangeCaptureFamily::ChangeFeed, read_complete)?, observations)
-}
-
-#[cfg(test)]
 mod cdc_point_tests;
-#[cfg(test)]
-mod change_feed_point_tests;
-
-fn invalid() -> culprit_model::Error {
-    CollectionStop::InvalidPage.error()
-}
-
-#[cfg(test)]
 mod cdc_tests;
-#[cfg(test)]
+mod change_feed_point_tests;
 mod change_feed_tests;
 
-#[cfg(test)]
 fn test_context() -> NativeReadContext {
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     use culprit_protocol::SourcePartition;
@@ -130,7 +61,7 @@ fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_
             .unwrap();
         assert_eq!(coverage.records, 1);
         let family = row.change_capture_point().unwrap().family();
-        let partial = source.change_capture_read(family, false).unwrap();
+        let partial = recorded_read(&source, family, false).unwrap();
         assert!(partial.validate([&row]).is_ok());
         assert!(TelemetryRecord::Operational(row.clone()).into_export(&source, engine.spec()).is_ok());
         let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body else { panic!() };
@@ -149,10 +80,10 @@ fn raw_export_and_replay_require_a_position_inside_each_declared_change_capture_
         assert!(partial.validate([&row]).is_err());
         match &row.body {
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCdc(_))) => {
-                assert!(cdc_from_original(&source, [&row], false).is_err());
+                assert!(cdc::explain_rows(&source, [&row], false).is_err());
             }
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlChangeFeed(_))) => {
-                assert!(change_feed_from_original(&source, [&row], false).is_err());
+                assert!(change_feed::explain_rows(&source, [&row], false).is_err());
             }
             _ => panic!(),
         }

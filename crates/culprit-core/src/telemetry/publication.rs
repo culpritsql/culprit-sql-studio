@@ -3,7 +3,6 @@ mod columns;
 mod context;
 mod decode;
 mod investigations;
-mod mssql;
 mod prepared;
 
 /// Only owner-curated coverage crosses a selected-read binding. The union is transparent
@@ -19,7 +18,3 @@ pub use columns::project_record;
 pub use context::observation;
 pub use decode::decode_record;
 pub use investigations::{lineage, source_stage};
-pub use mssql::{
-    database_counter_contexts::restore as restore_database_counter,
-    page_target_contexts::restore as restore_page_target,
-};

@@ -1,7 +1,13 @@
 //! One authenticated page and original request can support two distinct investigations.
 //! Writers retain the coordinator wait. Holders retain the exact parallel task.
 use super::*;
-use crate::request_work::asked_texts;
+use crate::{
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, OwnSource, RequestIn},
+    },
+    request_work::asked_texts,
+};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin,
@@ -15,7 +21,7 @@ use culprit_protocol::{
 };
 
 mod followup;
-pub use followup::PageFollowup;
+pub use followup::{PageFollowup, recorded_followup};
 pub mod holders;
 pub(crate) mod plan;
 pub mod writers;
@@ -25,6 +31,27 @@ pub trait PageCapture<Row>: ActivityFocusSource {
     fn contains_page(&self, row: &PageWaitObservation<Row>, reference: &DiagnosticEvidenceRef) -> bool;
     fn activity_receipt(&self) -> Option<&culprit_protocol::DiagnosticCaptureRef>;
     fn observed_role(&self) -> Result<Option<bool>>;
+}
+
+impl<Source: OwnSource + ActivityFocusSource> PageCapture<RequestIn<Source::Row>> for Source {
+    fn contains_page(
+        &self,
+        page: &PageWaitObservation<RequestIn<Source::Row>>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool {
+        page_fits_source(page, self)
+            && self.captured_range().is_ok_and(|range| range.scope_id == reference.source_scope_id)
+    }
+
+    fn activity_receipt(&self) -> Option<&DiagnosticCaptureRef> {
+        let scope: Option<&FactIn<Source::Row>> = self.lend();
+        let Some(MssqlFact::PageWaitTargetsScope { original_activity, .. }) = scope else { return None };
+        original_activity.as_ref()
+    }
+
+    fn observed_role(&self) -> Result<Option<bool>> {
+        self.operational_context().map(|context| context.database_writable)
+    }
 }
 
 struct MappedWait<'a> {
@@ -222,4 +249,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
                 &self.observed_until,
             )
     }
+}
+
+/// Whether a capture asked for this page wait.
+pub fn page_fits_source<Source: OwnSource>(
+    page: &PageWaitObservation<RequestIn<Source::Row>>,
+    source: &Source,
+) -> bool {
+    source.operational_header().is_some_and(|snapshot| page.fits_snapshot(source, snapshot))
 }

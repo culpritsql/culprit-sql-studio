@@ -1,5 +1,5 @@
 use super::{CachedRuntimeRead, CollectionDescription, SnapshotDataset};
-use crate::telemetry::{NativeDataset, SourceObservation, StateSnapshotDescription, suspect_page_observation};
+use crate::telemetry::{NativeDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::Counter;
 use culprit_model::error::ErrorCode;
 use culprit_model::{CaptureIdentity, plan::digest, valid_digest};
@@ -362,7 +362,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].body = suspect_page_observation(
+            read.observations[0].body = crate::Observation::from(
                 culprit_mssql::suspect_pages::sample(
                     culprit_mssql::suspect_pages::SuspectPageRow {
                         database: "private-foreign-cache-fact".into(),

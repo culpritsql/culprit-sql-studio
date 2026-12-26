@@ -123,7 +123,7 @@ where
     Some(match dataset.unscoped_read(target, true) {
         UnscopedRead::Refused => false,
         UnscopedRead::Processor(read) => {
-            matches_processor_read(read, source)
+            read.matches_source(source)
                 && row
                     .row
                     .cpu_profile_row()
@@ -139,11 +139,6 @@ where
         UnscopedRead::PlanCacheSummary => target.database().is_some() && PlanCacheSummary::accepts_row(row.row),
         UnscopedRead::Standard => return None,
     })
-}
-
-fn matches_processor_read<Row>(read: ProcessorRead, source: &(impl RowSource<Row> + ScanSource<Row>)) -> bool {
-    read.accepts_header(!source.is_bare())
-        && source.operational_header().is_some_and(|snapshot| read.matches_snapshot(source, snapshot))
 }
 
 fn change_fits<Session, Lock, Source, Row>(
@@ -173,7 +168,7 @@ fn counters_fit<Row>(
     let operational = dataset == DatasetFields::Operational;
     Ok(match binding {
         CounterReadBinding::CpuPool(_) | CounterReadBinding::CpuHistory(_) => false,
-        CounterReadBinding::NumaNode => matches_processor_read(ProcessorRead::NumaNodes, source),
+        CounterReadBinding::NumaNode => ProcessorRead::NumaNodes.matches_source(source),
         // The counters of one database belong to a read that recorded which database it asked for.
         CounterReadBinding::DatabasePerformance => false,
         // So do those of a pool: a read without the pool's proof has no authority to name one.

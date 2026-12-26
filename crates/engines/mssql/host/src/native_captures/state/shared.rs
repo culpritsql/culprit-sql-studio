@@ -5,6 +5,7 @@ use culprit_mssql::resources::{
     instance::INSTANCE_RESOURCES_SOURCE,
     memory_clerks::memory_clerk_candidate,
     performance::{MssqlResourceGovernorCounterSet, resource_governor_counter_set},
+    pool,
     processor::MssqlProcessCpuPoint,
     schedulers::scheduler_candidate,
     space::StoragePopulation,
@@ -404,7 +405,7 @@ async fn owned_instance_wait_counters_bind_valid_server_observations_with_unknow
         }
     }
     assert!(!counters.is_empty());
-    assert!(description.wait_counter_snapshot(counters, true).unwrap().is_valid());
+    assert!(pool::wait_counter_snapshot(&description, counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);

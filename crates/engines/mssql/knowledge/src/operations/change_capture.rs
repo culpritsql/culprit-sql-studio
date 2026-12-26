@@ -9,11 +9,13 @@ use super::{
         MssqlChangeFeedObservation,
     },
 };
-use crate::dataset::MssqlDataset;
-use crate::facts::snapshot::SnapshotSample;
+use crate::{
+    dataset::MssqlDataset,
+    facts::snapshot::{OwnRow, OwnSource, SnapshotSample},
+};
 use culprit_model::SourceContinuity;
 use culprit_model::{Counter, Result, SourceState, StateSourceCoverage, format, locate_error};
-use culprit_protocol::captured_snapshot::population;
+use culprit_protocol::captured_snapshot::{CapturedSnapshotRead, population};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 pub mod history;
@@ -92,6 +94,12 @@ pub enum ChangeCaptureRecord {
 
 pub trait ChangeCaptureSample: SnapshotSample {
     fn change_capture_point(&self) -> Option<ChangeCapturePoint<'_>>;
+}
+
+impl<Row: OwnRow> ChangeCaptureSample for Row {
+    fn change_capture_point(&self) -> Option<ChangeCapturePoint<'_>> {
+        self.native_fact()?.change_capture_point()
+    }
 }
 
 pub(super) struct ChangeCaptureRow<'a, T> {
@@ -258,6 +266,38 @@ pub(super) fn lsn(value: &Option<String>) -> bool {
     value.as_ref().is_none_or(|value| {
         !value.is_empty() && value.len() <= 23 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b':')
     })
+}
+
+/// The read of one feature, as a capture recorded it.
+pub fn recorded_read(
+    source: &impl OwnSource,
+    family: MssqlChangeCaptureFamily,
+    complete: bool,
+) -> Result<ChangeCaptureRead<'_>> {
+    let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
+    ChangeCaptureRead::from_snapshot(family, header, source.operational_context()?, source.continuity(), complete)
+}
+
+pub fn point_fits_source(point: ChangeCapturePoint<'_>, source: &impl OwnSource) -> bool {
+    recorded_read(source, point.family(), false).is_ok_and(|read| read.accepts_point(point))
+}
+
+/// The read of a whole capture, whose rows have been checked.
+pub fn captured_read<Source: OwnSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+    family: MssqlChangeCaptureFamily,
+) -> Result<ChangeCaptureRead<'_>> {
+    if !read.is_valid() {
+        return Err(locate_error!(invalid()));
+    }
+    recorded_read(&read.description, family, read.read_complete)
+}
+
+pub fn validate_capture<Source: OwnSource>(
+    read: &CapturedSnapshotRead<Source, Source::Row>,
+    family: MssqlChangeCaptureFamily,
+) -> Result<()> {
+    captured_read(read, family)?.validate(&read.observations)
 }
 
 #[cfg(test)]

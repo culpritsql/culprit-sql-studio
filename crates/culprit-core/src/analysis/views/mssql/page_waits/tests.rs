@@ -15,10 +15,10 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{SourceOutcome, SourceState, t, wait_resources::WaitResourceKind};
-use culprit_mssql::request_work::page_waits::report::PageWaitReport;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
+use culprit_mssql::request_work::page_waits::{focus, report::PageWaitReport};
 use culprit_mssql::test_support::page_waits::waiting as observation;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -583,7 +583,7 @@ fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObser
     };
     *original_activity = Some(original.references[0].capture_ref());
     *database_writable = Some(true);
-    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
+    assert!(focus::page_fits_source(&page, &source));
     (original, source, page)
 }
 

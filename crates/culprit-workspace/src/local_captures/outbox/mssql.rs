@@ -5,7 +5,7 @@ use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 
 use culprit_core::collected_analysis::CollectedAnalysisRecord;
-use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
+use culprit_core::{facts::mssql::resources::pool, local_capture_analysis::MssqlCaptureAnalysis as Analysis};
 use culprit_mssql_portable::capture::LabelledSection;
 pub(super) fn snapshot(
     capture: CompletedSnapshot,
@@ -143,7 +143,7 @@ fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters
         .collect::<Result<Vec<_>>>()?;
     let (rows, references) = rows.into_iter().unzip();
     let engine = capture.source().target.engine();
-    let read = Box::new(capture.source().wait_counter_snapshot(rows, capture.is_read_complete())?);
+    let read = Box::new(pool::wait_counter_snapshot(capture.source(), rows, capture.is_read_complete())?);
     let report = Box::new(culprit_core::analysis::wait_counters::explain(&read, engine.clone())?);
     Ok(LocalWaitCounters {
         engine,

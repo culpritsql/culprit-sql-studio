@@ -1,10 +1,9 @@
-use super::{CollectionDescription, table_memory_context, table_memory_point_fits_source};
-use crate::telemetry::CollectionSelection;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     CapturedOperationalRead, CollectionRequest, ExportedRecord, FocusedRecipeKind, RecipeSelector,
     RecordedOperationalRead, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::telemetry::{CollectionDescription, CollectionSelection};
 use crate::telemetry::{NativeDataset, SnapshotDataset};
 use culprit_model::Counter;
 use culprit_model::SharedResourceKind;
@@ -12,7 +11,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
-use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
+use culprit_mssql::operations::table_memory::{self, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
@@ -85,7 +84,7 @@ fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
     let point = point();
     let source = source();
     assert!(point.is_valid());
-    assert!(table_memory_point_fits_source(&point, &source));
+    assert!(table_memory::point_fits_source(&point, &source));
     assert_eq!(serde_json::from_value::<MssqlTableMemory>(serde_json::to_value(&point).unwrap()).unwrap(), point);
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_TABLE_MEMORY_SOURCE,
@@ -195,7 +194,7 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
                 }
             }
         }
-        assert!(!table_memory_point_fits_source(&point(), &source), "{change}");
+        assert!(!table_memory::point_fits_source(&point(), &source), "{change}");
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             MSSQL_TABLE_MEMORY_SOURCE,
             point().key().unwrap(),
@@ -270,9 +269,9 @@ fn missing_permission_and_unsupported_metadata_preserve_a_valid_unavailable_head
             "unknown" => metadata.memory_optimized = None,
             _ => metadata.layout_available = false,
         }
-        assert!(table_memory_context(&source).is_ok(), "{flag}");
+        assert!(table_memory::recorded_context(&source).is_ok(), "{flag}");
         assert!(source.partition_is_consistent(), "{flag}");
-        assert!(!table_memory_point_fits_source(&point(), &source), "{flag}");
+        assert!(!table_memory::point_fits_source(&point(), &source), "{flag}");
     }
 }
 
@@ -383,10 +382,40 @@ fn a_shared_scan_keeps_every_table_memory_read() {
 fn a_partial_source_with_no_records_does_not_authorize_a_memory_point() {
     let point = point();
     let mut source = source();
-    assert!(table_memory_point_fits_source(&point, &source));
+    assert!(table_memory::point_fits_source(&point, &source));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::observed(MSSQL_TABLE_MEMORY_SOURCE.into(), 0, false)];
     assert!(source.partition_is_consistent());
-    assert!(!table_memory_point_fits_source(&point, &source));
+    assert!(!table_memory::point_fits_source(&point, &source));
+}
+
+#[test]
+fn a_question_that_a_capture_did_not_ask_is_refused_and_the_refusal_names_its_own_place() {
+    use culprit_mssql::{
+        backup_history, columnstore_rowgroups,
+        operations::full_text_populations,
+        request_work::memory,
+        resources::{managed_instance, performance, pool},
+    };
+    let source = source();
+    assert!(table_memory::recorded_context(&source).is_ok());
+    let refusals = [
+        backup_history::recorded_context(&source).unwrap_err(),
+        columnstore_rowgroups::recorded_context(&source).unwrap_err(),
+        full_text_populations::recorded_context(&source).unwrap_err(),
+        memory::recorded_context(&source).unwrap_err(),
+        managed_instance::recorded_history(&source).unwrap_err(),
+        pool::settings::recorded_rows(&source, [], true).map(|_| ()).unwrap_err(),
+        pool::wait_counter_snapshot(&source, Vec::new(), true).unwrap_err(),
+    ];
+    let reason = CollectionStop::InvalidPage.error().code;
+    let mut places = std::collections::BTreeSet::new();
+    for refusal in &refusals {
+        assert_eq!(refusal.code, reason);
+        places.insert(refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()).unwrap());
+    }
+    assert_eq!(places.len(), refusals.len());
+    // The counters are refused by the scope that they were read in, which names no place.
+    assert_eq!(performance::recorded_read(&source).map(|_| ()).unwrap_err().code, reason);
 }

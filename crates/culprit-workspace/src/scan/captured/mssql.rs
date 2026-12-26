@@ -5,12 +5,11 @@ use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCaptur
 use culprit_core::{
     LocalSnapshotReport,
     analysis::{self, labelled},
-    facts::mssql as facts,
+    facts::mssql::{self as facts, operations, resources::processor_capture::ProcessorRead},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
-        self, CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead,
-        CapturedPoolSettingsRead, RecordedManagedInstanceResourceRead, RecordedOperationalRead,
-        RecordedPoolSettingsRead,
+        CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
+        RecordedManagedInstanceResourceRead, RecordedOperationalRead, RecordedPoolSettingsRead,
     },
 };
 use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
@@ -44,7 +43,7 @@ fn retain_unchanged<T: PartialEq>(
 pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| {
-        require_valid(telemetry::cpu_profile_header_is_valid(&read.description))?;
+        require_valid(ProcessorRead::ProcessCpu.matches_source(&read.description))?;
         analysis::instance_resources::explain_captured(read).map(drop)
     },
     append: |snapshot, read| facts::PROCESS_CPU_ORIGINALS.append(snapshot, read),
@@ -53,7 +52,7 @@ pub(in crate::scan) const PROCESS_CPU: Operational = Operational {
 pub(super) const NUMA_NODES: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| {
-        require_valid(telemetry::numa_node_header_is_valid(&read.description))?;
+        require_valid(ProcessorRead::NumaNodes.matches_source(&read.description))?;
         analysis::instance_resources::explain_captured(read).map(drop)
     },
     append: |snapshot, read| facts::NUMA_NODES.append(snapshot, read),
@@ -73,25 +72,25 @@ pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
 
 pub(super) const CDC: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::validate_change_capture(read, MssqlChangeCaptureFamily::Cdc),
+    validate: |read, _| operations::change_capture::validate_capture(read, MssqlChangeCaptureFamily::Cdc),
     append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::Cdc, read),
 };
 
 pub(super) const CHANGE_FEED: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::validate_change_capture(read, MssqlChangeCaptureFamily::ChangeFeed),
+    validate: |read, _| operations::change_capture::validate_capture(read, MssqlChangeCaptureFamily::ChangeFeed),
     append: |snapshot, read| facts::append_change_capture(snapshot, MssqlChangeCaptureFamily::ChangeFeed, read),
 };
 
 pub(in crate::scan) const TABLE_MEMORY: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::table_memory_from_capture(read).map(drop),
+    validate: |read, _| operations::table_memory::explain_capture(read).map(drop),
     append: |snapshot, read| facts::TABLE_MEMORY.append(snapshot, read),
 };
 
 pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| telemetry::full_text_populations_from_capture(read).map(drop),
+    validate: |read, _| operations::full_text_populations::explain_capture(read).map(drop),
     append: |snapshot, read| facts::FULL_TEXT_POPULATIONS.append(snapshot, read),
 };
 

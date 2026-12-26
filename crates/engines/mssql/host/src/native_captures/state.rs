@@ -1,7 +1,7 @@
 //! Archive assertions for installed SQL Server state readers.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::resources::performance::validate_database_performance_identity;
+use culprit_mssql::resources::performance::{self, validate_database_performance_identity};
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -116,7 +116,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
                 }),
             )?;
             let source = captured.source()?;
-            let context = database_performance_context(source)?;
+            let context = performance::recorded_read(source).map(|read| read.into_context())?;
             assert_eq!(context.target.database().unwrap().database, fixture.database());
             assert!(context.target.database().unwrap().incarnation.is_none());
             assert_eq!(context.database_writable, Some(true));

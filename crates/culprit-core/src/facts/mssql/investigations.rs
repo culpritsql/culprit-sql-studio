@@ -78,11 +78,6 @@ impl CollectionDescription {
 }
 
 impl ObservationBody {
-    pub(crate) fn compiler_waiter(&self) -> Option<&CompilerWaiterObservation> {
-        let Self::Engine(EngineFact::Mssql(MssqlFact::CompilerWaiter(point))) = self else { return None };
-        Some(point)
-    }
-
     pub fn page_wait(&self) -> Option<&PageWaitObservation> {
         match self {
             Self::Engine(EngineFact::Mssql(MssqlFact::PageWait(page))) => Some(page),

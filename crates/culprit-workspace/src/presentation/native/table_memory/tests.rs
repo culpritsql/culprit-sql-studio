@@ -3,6 +3,7 @@ use crate::capture_fixtures::table_memory::TableMemoryCase;
 use crate::capture_fixtures::table_memory::table_memory_evidence;
 use crate::reports::mssql::TableMemoryReport;
 use culprit_core::telemetry::TelemetryRecord;
+use culprit_mssql::operations::table_memory;
 fn report(case: TableMemoryCase) -> TableMemoryReport {
     let (source, records) = table_memory_evidence(case);
     let rows = records
@@ -12,7 +13,7 @@ fn report(case: TableMemoryCase) -> TableMemoryReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::telemetry::table_memory_from_original(&source, &rows, true).unwrap()
+    table_memory::explain_rows(&source, &rows, true).unwrap()
 }
 #[test]
 fn selected_table_memory_human_output_keeps_exact_native_metrics_and_every_original_qualification() {
