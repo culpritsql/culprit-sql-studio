@@ -153,7 +153,11 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     .unwrap();
     original.recover().await.unwrap();
     original.begin_remote_epoch(&owner, 0).await.unwrap();
-    let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    let (source, mut rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
+    // One request waits for a lock and one for a page, both long enough for an incident at the first look.
+    let TelemetryRecord::Activity(page) = &mut rows[1] else { panic!("native activity fixture") };
+    let waited = Some(culprit_model::Counter::new(2_000));
+    (page.elapsed_ms, page.wait.as_mut().unwrap().elapsed_ms) = (waited, waited);
     let first = capture_frame(&mut original, NativeFrame { source: source.clone(), rows }).await;
     archive(&store, &owner, &original, &first.capture, &contract).await;
     let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();

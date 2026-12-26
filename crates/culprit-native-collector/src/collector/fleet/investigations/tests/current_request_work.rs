@@ -298,17 +298,15 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
             ));
             assert!(!fixture.backend.recipe.is_valid());
         }
-        if !unqualified {
-            assert!(fixture.prepare(&CancellationToken::new()).await.unwrap().is_empty());
-            let lost = fixture.outbox.delivery().newest_refusals();
-            assert!(!lost.is_empty() && lost.keys().all(|(_, lost)| lost.rule() == Some("investigation.catalog")));
-            assert_eq!(fixture.backend.calls.opened.load(Ordering::SeqCst), 0);
-        } else {
-            let mut runtime = Runtime::from_fixture(fixture).await;
-            assert!(!runtime.enroll().await);
-            assert_eq!(runtime.native_calls(), [2; 5], "two polls and no question");
+        let mut runtime = Runtime::from_fixture(fixture).await;
+        assert!(!runtime.enroll().await);
+        assert_eq!(runtime.native_calls(), [2; 5], "two polls and no question");
+        if unqualified {
             assert_eq!(runtime.fixture.backend.components.load(Ordering::SeqCst), 0);
             assert_eq!(runtime.fixture.backend.verified.load(Ordering::SeqCst), 0);
+        } else {
+            let lost = runtime.fixture.outbox.delivery().newest_refusals();
+            assert!(!lost.is_empty() && lost.keys().all(|(_, lost)| lost.rule() == Some("investigation.catalog")));
         }
     }
 }

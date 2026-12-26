@@ -70,7 +70,7 @@ async fn a_diagnosis_that_the_history_refuses_ends_its_sample_and_nothing_else()
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
         let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
-        for second in [0, 2] {
+        for second in [0, 2, 4] {
             baseline(&mut files, vec![activity("42")], true, second);
         }
         drop(files);
@@ -87,6 +87,8 @@ async fn a_diagnosis_that_the_history_refuses_ends_its_sample_and_nothing_else()
         let subject = CollectionSubject::Database;
         let policies = DiagnosticPolicies::for_activity("fixture", subject, ActivityPolicy::default()).unwrap();
         let cancellation = CancellationToken::new();
+        // One poll alone opens no incident, so nothing of its diagnosis can break a rule.
+        assert_eq!(analyze_pending(&mut outbox, &policies, &cancellation, 1, None).await.unwrap(), 1);
         outbox.files.run(plant(Some(refused))).await.unwrap();
         assert_eq!(analyze_pending(&mut outbox, &policies, &cancellation, 1, None).await.unwrap(), 1);
         let rule = Some("diagnostic.commit.planted".to_owned());

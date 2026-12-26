@@ -48,6 +48,7 @@ async fn prepared_with_fence(qualified: bool, fence: Option<&culprit_evidence::d
     }
     harness.backend.additional_recipes.push(retained);
     let mut runtime = Runtime::from_fixture(harness).await;
+    runtime.baseline_again().await;
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
     let participant = intent.focus.activity_participant().unwrap();

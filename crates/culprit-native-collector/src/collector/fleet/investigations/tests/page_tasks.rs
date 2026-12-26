@@ -271,6 +271,7 @@ async fn every_new_incident_says_why_the_server_does_not_support_the_question_ab
 #[tokio::test]
 async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_retains_independent_task_history() {
     let mut runtime = Runtime::from_fixture(fixture(true, false).await).await;
+    runtime.baseline_again().await;
     let checkpoints =
         runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     let original = checkpoints

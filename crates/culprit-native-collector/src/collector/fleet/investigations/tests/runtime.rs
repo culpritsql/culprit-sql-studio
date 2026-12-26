@@ -52,7 +52,8 @@ impl Runtime {
 
     pub(super) async fn from_fixture(fixture: Harness) -> Self {
         let mut runtime = Self::initialize(fixture).await;
-        if runtime.fixture.runs_long() {
+        // A wait of a second is worth an incident at one look, so the poll of the harness may already have opened one.
+        if runtime.fixture.runs_long() && runtime.issues().await.is_empty() {
             runtime.earlier_baseline().await;
         }
         runtime.baseline().await;
@@ -101,6 +102,12 @@ impl Runtime {
         scheduler.persisted(fixture.journal.initialize_scheduler(state).await.unwrap()).unwrap();
         let investigations = Investigations::new(&fixture.inventory, "one");
         Self { fixture, investigations, scheduler, started, crowded: false }
+    }
+
+    /// Another poll that sees the same.
+    pub(super) async fn baseline_again(&mut self) {
+        self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
+        self.baseline().await;
     }
 
     pub(super) async fn baseline(&mut self) {
