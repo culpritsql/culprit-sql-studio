@@ -54,7 +54,12 @@ fn an_insert_into_a_table_stored_by_columns_needs_memory_that_the_plan_leaves_ou
     let write = |logical, storage| {
         let object = format!(r#"<Object Database="[app]" Schema="[dbo]" Table="[facts]" Storage="{storage}"/>"#);
         let body = object + &scan(1, "staged", "120000");
-        memory_need(&plan(&relop(0, ("Clustered Index Insert", logical), "120000", false, &body))).unwrap()
+        let xml = plan(&relop(0, ("Clustered Index Insert", logical), "120000", false, &body));
+        let need = memory_need(&xml).unwrap();
+        // Whoever compares two plans learns the same.
+        let parsed = super::super::parse(&xml).unwrap().plan.facts;
+        assert_eq!(parsed.memory_desired_is_partial, need.compresses_into.is_some());
+        need
     };
     let need = write("Insert", "ColumnStore");
     assert_eq!((need.compresses_into.as_deref(), need.steps.len()), (Some("dbo.facts"), 0));

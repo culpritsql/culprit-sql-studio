@@ -466,26 +466,7 @@ pub(crate) fn scenarios(
         });
     }
 
-    let grant = |p: &Plan| p.facts().memory_granted_kb.or(p.facts().memory_desired_kb);
-    if let (Some(ga), Some(gb)) = (grant(a), grant(b))
-        && ga.max(gb) >= MEMORY_MIN_KB
-        && ratio_with_floor(ga, gb, 1.0) >= MEMORY_FACTOR
-    {
-        let (more, less, big, small) = if gb > ga { (name_b, name_a, gb, ga) } else { (name_a, name_b, ga, gb) };
-        out.push(Scenario {
-            kind: ScenarioKind::Memory,
-            title: t!(
-                "core.plan_compare.memory.title",
-                plan = more.initial,
-                memory = kb(big),
-                other = less,
-                other_memory = kb(small)
-            ),
-            detail: Some(t!("core.plan_compare.memory.detail")),
-            a: None,
-            b: None,
-        });
-    }
+    out.extend(memory_scenario((a, name_a), (b, name_b)));
     let spills = |p: &Plan| p.has_warning(PlanWarning::Spill);
     if spills(a) != spills(b) {
         let (yes, no) = if spills(b) { (name_b, name_a) } else { (name_a, name_b) };
@@ -498,6 +479,72 @@ pub(crate) fn scenarios(
         });
     }
     out
+}
+
+/// How much memory a run of the plan got, or would get.
+#[derive(Clone, Copy)]
+enum RunMemory {
+    /// What the server reserved for the run.
+    Measured(f64),
+    Planned(f64),
+    /// The plan names only a part, and nobody knows how large the rest is.
+    PartlyPlanned,
+}
+
+impl RunMemory {
+    fn of(plan: &Plan) -> Option<Self> {
+        let facts = plan.facts();
+        match (facts.memory_granted_kb, facts.memory_desired_kb) {
+            (Some(granted), _) => Some(Self::Measured(granted)),
+            _ if facts.memory_desired_is_partial => Some(Self::PartlyPlanned),
+            (None, desired) => desired.map(Self::Planned),
+        }
+    }
+}
+
+/// Only amounts of the same kind are compared. Where they aren't, the reader learns why, because without a word the two
+/// plans would seem to need the same.
+fn memory_scenario((a, name_a): (&Plan, &PlanName<'_>), (b, name_b): (&Plan, &PlanName<'_>)) -> Option<Scenario> {
+    use RunMemory::{Measured, PartlyPlanned, Planned};
+    let reserves = |more: &PlanName<'_>, big: f64, less: &PlanName<'_>, small: f64| {
+        let title = t!(
+            "core.plan_compare.memory.title",
+            plan = more.initial,
+            memory = kb(big),
+            other = less,
+            other_memory = kb(small)
+        );
+        (title, t!("core.plan_compare.memory.detail"))
+    };
+    let mixed = |measured: &PlanName<'_>, got: f64, planned: &PlanName<'_>, desired: f64| {
+        let title = t!(
+            "core.plan_compare.memory.measured.title",
+            plan = measured.initial,
+            memory = kb(got),
+            other = planned.initial,
+            other_memory = kb(desired)
+        );
+        (title, t!("core.plan_compare.memory.measured.detail"))
+    };
+    let partly = |plan: &PlanName<'_>, other: &PlanName<'_>| {
+        let title = t!("core.plan_compare.memory.partial.title", plan = plan.initial, other = other);
+        (title, t!("core.plan_compare.memory.partial.detail"))
+    };
+    let is_worth_a_line = |one: f64, other: f64| one.max(other) >= MEMORY_MIN_KB;
+    let (title, detail) = match (RunMemory::of(a)?, RunMemory::of(b)?) {
+        (Measured(one), Measured(other)) | (Planned(one), Planned(other)) => {
+            if !is_worth_a_line(one, other) || ratio_with_floor(one, other, 1.0) < MEMORY_FACTOR {
+                return None;
+            }
+            if other > one { reserves(name_b, other, name_a, one) } else { reserves(name_a, one, name_b, other) }
+        }
+        (Measured(got), Planned(desired)) if is_worth_a_line(got, desired) => mixed(name_a, got, name_b, desired),
+        (Planned(desired), Measured(got)) if is_worth_a_line(got, desired) => mixed(name_b, got, name_a, desired),
+        (PartlyPlanned, Measured(known) | Planned(known)) if known > 0.0 => partly(name_a, name_b),
+        (Measured(known) | Planned(known), PartlyPlanned) if known > 0.0 => partly(name_b, name_a),
+        _ => return None,
+    };
+    Some(Scenario { kind: ScenarioKind::Memory, title, detail: Some(detail), a: None, b: None })
 }
 
 fn estimate_scenarios(

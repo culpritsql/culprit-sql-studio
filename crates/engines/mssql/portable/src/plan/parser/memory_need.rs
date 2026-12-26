@@ -46,7 +46,7 @@ pub fn memory_need(xml: &str) -> Option<MemoryNeed> {
         Some(MemoryNeed {
             desired_kibibytes: desired.and_then(|value| value.parse().ok()),
             steps,
-            compresses_into: plan.descendants().find_map(compressed),
+            compresses_into: compresses_into(plan),
         })
     })
 }
@@ -69,6 +69,12 @@ fn step(node: Node<'_, '_>) -> Option<MemoryStep> {
         row_bytes: number("AvgRowSize")? as u64,
         tables: tables(node),
     })
+}
+
+/// The table stored by columns that this plan inserts into. On SQL Server 2022, the plan of such an insert said 0 KB and the
+/// server reserved 114,504. Behind a sort it said 87,496, and the server reserved 288,976.
+pub(super) fn compresses_into(plan: Node<'_, '_>) -> Option<String> {
+    plan.descendants().find_map(compressed)
 }
 
 /// An update, a delete and a merge count their memory in the plan like every other statement.

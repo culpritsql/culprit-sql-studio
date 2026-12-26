@@ -392,6 +392,7 @@ fn statement_facts(statement: Node, plan: Node) -> culprit_model::plan::PlanFact
         used_threads: child(plan, "ThreadStat").and_then(|n| number(n, "UsedThreads")).and_then(count),
         cardinality_estimator: number(statement, "CardinalityEstimationModelVersion").and_then(count),
         memory_desired_kb: memory("SerialDesiredMemory"),
+        memory_desired_is_partial: memory_need::compresses_into(plan).is_some(),
         memory_requested_kb: memory("RequestedMemory"),
         memory_granted_kb: memory("GrantedMemory"),
         memory_max_used_kb: memory("MaxUsedMemory"),

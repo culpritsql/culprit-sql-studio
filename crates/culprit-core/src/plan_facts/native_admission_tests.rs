@@ -309,6 +309,7 @@ fn normalized_measurements_and_operator_shape_claim_no_owner() {
         compile_cpu_ms: Some(0.0),
         compile_memory_kb: Some(0.0),
         memory_desired_kb: Some(0.0),
+        memory_desired_is_partial: true,
         memory_requested_kb: Some(0.0),
         memory_granted_kb: Some(0.0),
         memory_max_used_kb: Some(0.0),

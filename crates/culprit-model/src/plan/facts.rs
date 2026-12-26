@@ -72,6 +72,11 @@ pub struct PlanFacts {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
     pub memory_desired_kb: Option<f64>,
+    /// The engine gives a run more memory than its plan names, so the desired amount is only a part of it. A measured
+    /// grant always has the whole.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub memory_desired_is_partial: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
     pub memory_requested_kb: Option<f64>,
