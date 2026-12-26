@@ -145,6 +145,23 @@ fn a_page_waits_for_the_batches_that_fill_it() {
     assert_eq!(finish(&pages).unwrap().records, 7);
 }
 
+#[test]
+fn a_list_that_fills_every_page_of_its_capture_needs_no_other_one_to_end() {
+    let budget = CollectionBudget { page_rows: 2, max_pages: 2, max_snapshot_rows: 4, ..Default::default() };
+    let mut pages = SnapshotPages::new(&budget, &declaration().sources).unwrap();
+    let batch = |rows, complete| ReadBatch { rows: vec!["row".to_owned(); rows], complete };
+    let mut page = |batches: &[(usize, bool)]| {
+        for &(rows, complete) in batches {
+            assert!(pages.needs_batch());
+            pages.admit(batch(rows, complete), decode).unwrap();
+        }
+        let CollectionReadFields::Page { records, next_cursor } = pages.next_page().unwrap() else { panic!("a page") };
+        (records.len(), next_cursor.is_some())
+    };
+    assert_eq!(page(&[(2, false)]), (2, true));
+    assert_eq!(page(&[(2, false), (0, true)]), (2, false));
+}
+
 /// The rows of a table that is gone are too many, and a capture without place for all rows has too few.
 #[test]
 fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {

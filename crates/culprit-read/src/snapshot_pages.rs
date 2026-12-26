@@ -178,6 +178,7 @@ impl<R> KeptRows<R> {
 /// that comes in many small parts doesn't need more pages than a capture may have.
 pub struct SnapshotPages<R> {
     emitted: u32,
+    pages_left: u32,
     rows: KeptRows<R>,
     waiting: SnapshotBuffer<R>,
     native_complete: bool,
@@ -189,6 +190,7 @@ impl<R> SnapshotPages<R> {
         budget.validate()?;
         Ok(Self {
             emitted: 0,
+            pages_left: budget.max_pages,
             rows: KeptRows::new(budget, sources),
             waiting: SnapshotBuffer::of(VecDeque::new(), budget),
             native_complete: false,
@@ -196,8 +198,10 @@ impl<R> SnapshotPages<R> {
         })
     }
 
+    /// The last page that a capture may have is sent only when nothing can follow. If the list ended with it unnoticed,
+    /// its end would need one page more, and the whole capture would be lost.
     pub fn needs_batch(&self) -> bool {
-        !self.native_complete && !self.waiting.has_full_page()
+        !self.native_complete && (self.pages_left <= 1 || !self.waiting.has_full_page())
     }
 
     /// The rows of this batch that fit.
@@ -227,6 +231,7 @@ impl<R> SnapshotPages<R> {
         }
         let batch = self.waiting.next_batch()?;
         self.ended = self.native_complete && self.waiting.is_empty();
+        self.pages_left = self.pages_left.saturating_sub(1);
         self.emitted += u32::try_from(batch.rows.len()).map_err(|_| invalid_source())?;
         let records = batch.rows.into_iter().map(|row| row.record).collect();
         Ok(CollectionReadFields::Page { records, next_cursor: (!self.ended).then(|| self.emitted.to_string()) })
