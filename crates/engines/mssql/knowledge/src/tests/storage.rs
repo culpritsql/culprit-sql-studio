@@ -108,7 +108,7 @@ fn storage_checks_change_their_mind_at_the_stated_values() {
 
     assert_eq!(severity(page_latches(999.0, 10_000.0, Some(600_000.0))), None);
     assert_eq!(severity(page_latches(1_000.0, 9_999.0, Some(600_000.0))), None);
-    assert_eq!(severity(page_latches(1_000.0, 10_000.0, Some(59_999.0))), Some(Low));
+    assert_eq!(severity(page_latches(1_000_000.0, 10_000_000.0, Some(59_999.0))), None, "less than a minute a day");
     assert_eq!(severity(page_latches(1_000.0, 10_000.0, Some(60_000.0))), Some(Medium));
     assert_eq!(severity(page_latches(1_000.0, 10_000.0, Some(600_000.0))), Some(High));
     assert_eq!(severity(page_latches(1_000_000.0, 10_000_000.0, None)), Some(Low), "its days are unknown");
