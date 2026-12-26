@@ -984,6 +984,37 @@ async fn disabled_activity_instrumentation_is_unknown_and_never_a_complete_empty
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert!(activity(&provider).await.0.snapshot.coverage.complete_scope);
 }
+
+/// A source that couldn't be read is something else than one in which nothing was found.
+fn assert_read_and_found(
+    what: &str,
+    complete: &SnapshotRecheck<MysqlSettingsFrame>,
+    records: &[SnapshotRecord<MysqlSnapshotRow>],
+) {
+    assert!(
+        complete.scopes.iter().all(|scope| {
+            matches!(scope, SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. })
+        }),
+        "{what} wasn't read completely: {:?}",
+        complete.scopes
+    );
+    assert!(!records.is_empty(), "{what} is missing in a complete read");
+}
+
+/// InnoDB lists its transactions from a copy, and renews it only after nobody has read it for 100 ms. So a read soon after
+/// another one, such as the last of the test before, doesn't have a transaction that began in between.
+async fn until_innodb_lists_its_transaction(session: &mut mysql_async::Conn) {
+    use mysql_async::prelude::Queryable;
+    const LISTED: &str = "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id=CONNECTION_ID()";
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        if session.query_first::<u64, _>(LISTED).await.unwrap() == Some(1) {
+            return;
+        }
+    }
+    panic!("InnoDB never listed the open transaction");
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn a_populated_replication_channel_and_open_transaction_preserve_scope_without_exporting_credentials() {
@@ -1007,9 +1038,9 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
         ),
     };
     admin.query_drop(setup).await.unwrap();
-    let (_, _, records) = capture(&provider, MysqlSnapshotKind::Replication).await;
+    let (_, complete, records) = capture(&provider, MysqlSnapshotKind::Replication).await;
     admin.query_drop(cleanup).await.unwrap();
-    assert!(!records.is_empty());
+    assert_read_and_found("the replication channel", &complete, &records);
     assert!(records.iter().all(|row| {
         let MysqlSnapshotRow::Replication(point) = &row.record else { return false };
         point.is_valid() && !serde_json::to_string(point).unwrap().contains("private-replication-fixture")
@@ -1017,10 +1048,11 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
     admin.query_drop("USE culprit_smoke").await.unwrap();
     admin.query_drop("START TRANSACTION").await.unwrap();
     admin.query_drop("UPDATE smoke_rows SET value=value WHERE id=1").await.unwrap();
-    let (_, _, records) = capture(&provider, MysqlSnapshotKind::Cleanup).await;
+    until_innodb_lists_its_transaction(&mut admin).await;
+    let (_, complete, records) = capture(&provider, MysqlSnapshotKind::Cleanup).await;
     admin.query_drop("ROLLBACK").await.unwrap();
     admin.disconnect().await.unwrap();
-    assert!(!records.is_empty());
+    assert_read_and_found("the open transaction", &complete, &records);
     assert!(
         records.iter().all(
             |row| matches!(&row.record, MysqlSnapshotRow::Operational(set) if set.scope == MeasurementScope::Server)
