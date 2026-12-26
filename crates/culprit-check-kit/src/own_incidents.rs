@@ -103,6 +103,7 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<Message>;
 
-    /// How far the trouble goes in a row that isn't a fact of the engine. `None` if the engine has no such row.
+    /// How far the trouble goes in a row whose own fact can't say it, because its source decides or because it holds plain
+    /// counters. `None` for every other row.
     fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent>;
 }
