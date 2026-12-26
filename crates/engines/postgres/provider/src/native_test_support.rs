@@ -61,6 +61,11 @@ pub fn connection_spec() -> ConnectionSpec {
         ..Default::default()
     }
 }
+/// How long the server itself says that a session has waited for a lock. A wait that began a moment ago has no time yet.
+const LOCK_WAITED_MS: &str =
+    "SELECT floor(extract(epoch FROM pg_catalog.clock_timestamp()-min(waitstart))*1000)::bigint
+ FROM pg_catalog.pg_locks WHERE pid=$1 AND NOT granted";
+
 pub fn owner() -> String {
     let owner = std::env::var("CULPRIT_SMOKE_OWNER").expect("explicit owned fixture nonce");
     assert!(owner.len() == 24 && owner.bytes().all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase()));

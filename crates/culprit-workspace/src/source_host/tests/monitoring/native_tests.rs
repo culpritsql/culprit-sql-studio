@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{NewConnection, secrets::Memory};
+use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{AuthKind, Environment};
 use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -145,10 +146,18 @@ async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, ev
     );
 }
 
+/// The settings and the statement counters may take their turn while an incident waits for its question or its next poll.
+/// Another poll in between would mean that the first one opened no incident.
+fn only_baselines_may_come_between(events: &[FleetCollectionEvent]) {
+    let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
+    assert!(matches!(schedules.last(), Some(&("postgres.settings" | "postgres.statement-counters"))), "{schedules:?}");
+}
+
 async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: bool) {
     fixture.prepare().await;
     fixture.wait_for_writer().await;
-    // The trigger is the engine's exact native lock-wait point, not an inferred/thresholded wait duration.
+    // A shorter wait opens no incident yet, and the next poll comes a minute later.
+    fixture.wait_until_blocked_for(Duration::from_millis(WaitLimit::WAIT.lasts_ms)).await;
     // Default attention/cadence remain unchanged; the existing controller independently admits LockWait.
     case::require_active(&fixture.cancellation).unwrap();
     let case_name = if recover_at_default_cadence { "builtin-recovery" } else { "builtin-safety" };
@@ -170,11 +179,10 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
         assert_eq!(events[0].schedule, "postgres.activity");
         loop {
             step(&mut runner, &fixture.cancellation, &mut events).await;
-            let event = events.last().unwrap();
-            if event.schedule == "postgres.blocking" {
+            if events.last().unwrap().schedule == "postgres.blocking" {
                 break;
             }
-            assert!(matches!(event.schedule.as_str(), "postgres.settings" | "postgres.statement-counters"));
+            only_baselines_may_come_between(&events);
         }
         fixture.release_and_complete().await;
         if recover_at_default_cadence {
@@ -183,10 +191,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
                 if events.last().unwrap().schedule == "postgres.activity" {
                     break;
                 }
-                assert!(matches!(
-                    events.last().unwrap().schedule.as_str(),
-                    "postgres.settings" | "postgres.statement-counters"
-                ));
+                only_baselines_may_come_between(&events);
             }
             assert!(started.elapsed() >= Duration::from_secs(MIN_ACTIVITY_POLL_SECONDS.into()));
         }
@@ -315,7 +320,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             "installed_default_checks_synthesizer":true,"stored_output_native_queries":0,
             "controller_elapsed_ms": started.elapsed().as_millis().to_string(),
             "default_attention_ms": 30_000, "activity_period_seconds": MIN_ACTIVITY_POLL_SECONDS,
-            "trigger": "native-lock-wait-point", "duration_threshold_exercised": false,
+            "trigger": "lock-wait-limit", "trigger_limit_ms": WaitLimit::WAIT.lasts_ms,
             "source_capture_cap": if recover_at_default_cadence { SOURCE_CAPTURE_CAP } else { SOURCE_CAPTURE_CAP - 1 },
             "source_query_cap_including_each_setup": source_query_cap,
             "native_source_queries_including_setup": source_queries,
