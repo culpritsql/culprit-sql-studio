@@ -80,6 +80,9 @@ impl QueryRead for Read {
             _ => Err(CollectionStop::InvalidPage.error()),
         }
     }
+    fn queries_left(&self) -> u32 {
+        self.query_limit.map_or(u32::MAX, |limit| limit.saturating_sub(self.recorded_count()))
+    }
 }
 
 #[async_trait::async_trait]

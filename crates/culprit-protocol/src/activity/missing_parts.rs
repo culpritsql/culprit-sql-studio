@@ -43,6 +43,8 @@ pub enum AnswerPart {
 pub enum MissingReason {
     /// Its query ran into a time limit, and the server confirmed that it stopped. The next try can still bring it.
     NotInTime,
+    /// The question had sent as many queries as one may, so this one wasn't sent. The next try would end there as well.
+    LimitReached,
     /// The server answered its query with an error, and serves the next one.
     Refused { code: ErrorCode },
     /// The server's list doesn't say whether somebody else with a lock was in the way too.
@@ -52,8 +54,9 @@ pub enum MissingReason {
 }
 
 impl MissingReason {
-    /// A lost connection, a stop that nobody confirmed, another server, a caller who has left and a used up limit end the
-    /// whole question. Those come back as the error that they are.
+    /// A lost connection, a stop that nobody confirmed, another server and a caller who has left end the whole question.
+    /// Those come back as the error that they are. A used up number of queries doesn't: nobody sent the query, so the
+    /// server and what it has said are as they were.
     ///
     /// `refused_only_this_query` says whether the server answered with this error and can go on.
     pub fn of(error: Error, refused_only_this_query: impl FnOnce(&Error) -> bool) -> Result<Self> {
@@ -63,6 +66,7 @@ impl MissingReason {
         // An engine says that a query ran out of time only after its server has confirmed the stop.
         match CollectionStop::from_error(&error) {
             CollectionStop::TimedOut => Ok(Self::NotInTime),
+            CollectionStop::QueryLimit => Ok(Self::LimitReached),
             _ => Err(error),
         }
     }
@@ -71,6 +75,7 @@ impl MissingReason {
         match self {
             Self::NotInTime => ErrorCode::Timeout,
             Self::Refused { code } => code,
+            Self::LimitReached => ErrorCode::QueryFailed,
             Self::UnclearLock | Self::UnlistedHolder => ErrorCode::Unsupported,
         }
     }
@@ -91,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_refusal_and_a_confirmed_stop_at_a_time_limit_cost_nothing_else() {
+    fn a_refusal_a_confirmed_stop_at_a_time_limit_and_an_unsent_query_cost_nothing_else() {
         let denied = Error::new(ErrorCode::PermissionDenied, "fixture denied");
         let refused = MissingReason::of(denied, |_| true).unwrap();
         assert_eq!(refused, MissingReason::Refused { code: ErrorCode::PermissionDenied });
@@ -103,6 +108,9 @@ mod tests {
             MissingReason::Refused { code: ErrorCode::Timeout }
         );
         assert_eq!(MissingReason::of(gave_up, |_| false).unwrap(), MissingReason::NotInTime);
+        let not_sent = MissingReason::of(CollectionStop::QueryLimit.error(), |_| false).unwrap();
+        assert_eq!(not_sent, MissingReason::LimitReached);
+        assert!(!not_sent.lacks_a_right());
     }
 
     #[test]
@@ -114,7 +122,6 @@ mod tests {
             CollectionStop::SourceUnavailable,
             CollectionStop::Pressure,
             CollectionStop::PressureUnavailable,
-            CollectionStop::QueryLimit,
             CollectionStop::ByteLimit,
         ] {
             let error = MissingReason::of(stop.error(), |_| false).unwrap_err();

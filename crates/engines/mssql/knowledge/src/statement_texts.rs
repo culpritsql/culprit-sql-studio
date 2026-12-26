@@ -218,6 +218,7 @@ async fn ask<R: SqlServerSession>(reader: &mut R, asked: &BTreeMap<&WantedText, 
             let reason = match failed {
                 MissingReason::NotInTime => PayloadUnavailable::NotInTime,
                 _ if failed.lacks_a_right() => PayloadUnavailable::Restricted,
+                MissingReason::LimitReached => PayloadUnavailable::NotCollected,
                 MissingReason::Refused { .. } | MissingReason::UnclearLock | MissingReason::UnlistedHolder => {
                     PayloadUnavailable::SourceUnavailable
                 }

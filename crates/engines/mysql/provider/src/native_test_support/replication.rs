@@ -225,4 +225,7 @@ impl QueryRead for ShowRows<'_> {
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         panic!("replication conformance must not dispatch EXPLAIN")
     }
+    fn queries_left(&self) -> u32 {
+        self.reader.queries_left()
+    }
 }

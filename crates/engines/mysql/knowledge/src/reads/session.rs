@@ -101,6 +101,8 @@ pub trait QueryRead: Send {
         row_limit: usize,
     ) -> impl Future<Output = Result<Vec<Rec>>> + Send;
     fn explain(&mut self, sql: &str) -> impl Future<Output = Result<Option<Rec>>> + Send;
+    /// How many queries this reader may still send. One with parameters counts twice, because the server prepares it first.
+    fn queries_left(&self) -> u32;
 }
 
 /// Distinguish exact binary numbers, raw bytes and calendar values before interpreting a field.
@@ -440,8 +442,8 @@ mod tests {
         assert_eq!(reason(failed, Kind::Cancelled, Some(1317)), None, "somebody wants the read to stop");
         assert_eq!(reason(failed, Kind::Unavailable, Some(1053)), None, "the server shuts down");
         assert_eq!(reason(ErrorCode::AuthFailed, Kind::Permission, Some(1045)), None);
-        for stop in [CollectionStop::CancellationUnconfirmed, CollectionStop::QueryLimit, CollectionStop::SourceChanged]
-        {
+        assert_eq!(missing_reason(CollectionStop::QueryLimit.error()).unwrap(), MissingReason::LimitReached);
+        for stop in [CollectionStop::CancellationUnconfirmed, CollectionStop::SourceChanged] {
             assert_eq!(CollectionStop::from_error(&missing_reason(stop.error()).unwrap_err()), stop);
         }
     }

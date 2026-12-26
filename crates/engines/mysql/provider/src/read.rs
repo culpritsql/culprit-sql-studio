@@ -98,6 +98,9 @@ impl QueryRead for Borrowed<'_> {
                 .map_err(crate::connect::map_statement_error)?
         }
     }
+    fn queries_left(&self) -> u32 {
+        u32::MAX
+    }
 }
 
 pub(super) struct Peer {
@@ -292,6 +295,9 @@ impl QueryRead for ReadSession {
         let result = self.finish_active().await;
         drop(owner);
         result
+    }
+    fn queries_left(&self) -> u32 {
+        self.accounting.queries_left()
     }
 }
 

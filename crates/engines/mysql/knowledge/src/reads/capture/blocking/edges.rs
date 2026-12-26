@@ -16,6 +16,8 @@ pub(super) struct Roster {
     unclear: Vec<Edge>,
     /// Whether somebody is in the way whom the server doesn't name.
     unnamed: bool,
+    /// Whether the question had no room to ask who else is in the way.
+    cut_short: bool,
     /// The threads whose own statement said which lock they wait for.
     by_name: BTreeSet<u64>,
 }
@@ -71,6 +73,16 @@ impl Roster {
         }
         Ok(())
     }
+    /// Whether there is room for these queries beside those that the question can't do without.
+    fn has_room(&mut self, reader: &impl QueryRead, queries: u32, kept: u32) -> bool {
+        let fits = reader.queries_left() >= kept.saturating_add(queries);
+        self.cut_short |= !fits;
+        self.limited |= !fits;
+        fits
+    }
+    pub fn cut_short(&self) -> bool {
+        self.cut_short
+    }
     fn waiting_owners(&self) -> BTreeSet<u64> {
         self.edges.iter().filter(|edge| edge.owner_waits).filter_map(|edge| edge.owner_thread).collect()
     }
@@ -109,23 +121,30 @@ pub(super) async fn read<R: QueryRead>(
     focus: RequestOrigin<'_>,
     cap: u32,
     record: Record<'_>,
+    kept: u32,
 ) -> Result<Roster> {
     let root = session_id(&focus.actor.session.id)?;
     let thread = native_thread(focus)?;
     let limit = super::edge_limit(cap);
-    let mut roster =
-        Roster { edges: Vec::new(), limited: false, unclear: Vec::new(), unnamed: false, by_name: BTreeSet::new() };
+    let mut roster = Roster {
+        edges: Vec::new(),
+        limited: false,
+        cut_short: false,
+        unclear: Vec::new(),
+        unnamed: false,
+        by_name: BTreeSet::new(),
+    };
     roster.add(selected::rows(reader, meta, root, limit).await?, &[thread])?;
     if record.is_list {
         roster.add(selected::metadata(reader, meta, &[thread], limit).await?, &[thread])?;
         // Whoever is in front of this request and waits as well says who is at the head.
         let threads = Vec::from_iter(roster.waiting_owners());
-        if !threads.is_empty() {
+        if !threads.is_empty() && roster.has_room(reader, super::ONE_READ, kept) {
             roster.add(selected::metadata(reader, meta, &threads, limit).await?, &threads)?;
         }
     }
     let threads = roster.unlisted_in_get_lock(record.root_in_get_lock.then_some(thread));
-    if !threads.is_empty() {
+    if !threads.is_empty() && roster.has_room(reader, 2 * super::ONE_READ, kept) {
         let answer = selected::by_name(reader, meta, &threads, record.grammar).await?;
         roster.by_name = answer.edges.iter().map(|edge| edge.waiter_thread).collect();
         roster.add(answer, &threads)?;

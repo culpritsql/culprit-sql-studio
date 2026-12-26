@@ -70,6 +70,9 @@ impl crate::reads::session::QueryRead for ScanReader {
     async fn explain(&mut self, _: &str) -> Result<Option<crate::reads::session::Rec>> {
         panic!("the fixture has no recorded statements")
     }
+    fn queries_left(&self) -> u32 {
+        u32::MAX
+    }
 }
 
 #[async_trait::async_trait]

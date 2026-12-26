@@ -77,6 +77,9 @@ impl Accounting {
         let remaining = self.time.remaining().min(Duration::from_millis(self.budget.statement_timeout_ms.into()));
         if remaining.is_zero() { Err(CollectionStop::TimedOut.error()) } else { Ok(remaining) }
     }
+    pub(super) fn queries_left(&self) -> u32 {
+        self.budget.max_queries.saturating_sub(self.queries.load(Ordering::Acquire))
+    }
     pub(super) fn admit(&self) -> Result<()> {
         self.remaining()?;
         let mut queries = self.queries.load(Ordering::Acquire);

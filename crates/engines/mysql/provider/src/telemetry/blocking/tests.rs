@@ -577,16 +577,28 @@ async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries
 }
 #[cfg(test)]
 #[tokio::test]
-async fn a_caller_with_less_than_the_declared_queries_gets_no_answer_with_a_gap() {
-    let mut request = request().await;
-    request.budget.max_queries = 34;
-    let mut reader = reader(&request);
-    reader.io = reader.io.with_query_budget(34, 7);
-    let error = reader.observe().await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-    assert!(reader.verified.is_none());
-    assert_eq!(reader.query_count(), 34);
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+async fn a_caller_with_too_few_queries_for_the_texts_gets_the_whole_chain_without_them() {
+    use culprit_protocol::activity::{AnswerPart, MissingPart, MissingReason};
+    for limit in [32, 33, 34] {
+        let mut request = request().await;
+        request.budget.max_queries = limit;
+        let mut reader = reader(&request);
+        reader.io = reader.io.with_query_budget(limit, 7);
+        if limit == 32 {
+            // The closing bound is missing, so nobody knows whether all of it was one server at one time.
+            let error = reader.observe().await.err().unwrap();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+            assert!(reader.verified.is_none());
+        } else {
+            let capture = observe_blocking(&mut reader).await.unwrap();
+            let texts = MissingPart { part: AnswerPart::Statements, reason: MissingReason::LimitReached };
+            assert_eq!(capture.missing, [texts]);
+            assert_eq!((capture.closure.status, capture.frame.rows.len()), (BlockingClosureStatus::Observed, 2));
+            assert!(reader.verify().await.unwrap());
+        }
+        assert_eq!(reader.query_count(), limit);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
 }
 #[cfg(test)]
 #[tokio::test]

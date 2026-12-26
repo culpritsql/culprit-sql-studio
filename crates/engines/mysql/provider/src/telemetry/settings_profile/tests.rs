@@ -47,6 +47,9 @@ impl QueryRead for Stream {
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         panic!("Settings never explains application SQL")
     }
+    fn queries_left(&self) -> u32 {
+        self.native.queries_left()
+    }
 }
 #[async_trait::async_trait]
 impl OwnedRead for Stream {

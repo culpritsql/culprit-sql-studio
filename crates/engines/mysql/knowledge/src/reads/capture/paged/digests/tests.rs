@@ -125,6 +125,9 @@ impl QueryRead for Server {
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         unreachable!("a read of the digests explains nothing")
     }
+    fn queries_left(&self) -> u32 {
+        u32::MAX
+    }
 }
 
 struct Read {

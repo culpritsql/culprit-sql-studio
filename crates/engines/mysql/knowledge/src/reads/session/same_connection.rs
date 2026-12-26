@@ -35,6 +35,9 @@ impl<R: QueryRead> QueryRead for SameConnection<'_, R> {
         self.check()?;
         Ok(row)
     }
+    fn queries_left(&self) -> u32 {
+        self.reader.queries_left()
+    }
 }
 
 #[cfg(test)]

@@ -264,6 +264,10 @@ impl QueryRead for CatalogReadWithFault<'_> {
     async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
         self.native.explain(sql).await
     }
+
+    fn queries_left(&self) -> u32 {
+        self.native.queries_left()
+    }
 }
 
 #[async_trait::async_trait]

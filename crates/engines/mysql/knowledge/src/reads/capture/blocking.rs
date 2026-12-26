@@ -11,6 +11,13 @@ pub const MAX_QUERIES: u32 = 40 + QUERIES_BY_NAME;
 /// session that everybody waits for. A question of 47 queries took 0.3 to 0.9 seconds on MariaDB 11.8 and MySQL 8.4, on
 /// 8.4 also with 1,000 other sessions that each had such a lock.
 pub const QUERIES_BY_NAME: u32 = 8;
+/// PREPARE and execute.
+const ONE_READ: u32 = 2;
+/// What a question can't do without after its first look at the locks: the sessions, the second look at rows and at listed
+/// locks, the sessions once more, and the closing bound. Whoever is in the way of the request itself stays in the answer
+/// if there is no room for more.
+const KEPT_AT_THE_FIRST_LOOK: u32 = 3 * ONE_READ + KEPT_AT_THE_SECOND_LOOK;
+const KEPT_AT_THE_SECOND_LOOK: u32 = ONE_READ + metadata::ACTIVITY_QUERIES;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
 pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;
@@ -150,12 +157,17 @@ pub async fn capture<R: QueryRead>(
     }
     // Who waits for whom is complete and checked from here on. The texts only add to it.
     let failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
-    // After a query that ran out of time, there can be no connection to ask on.
-    if failed.is_none() && participants::waits_for_prepared(&observed.frame) {
-        let prepared = native::locks::prepared::read(&mut held, before.connection.flavor).await?;
-        participants::name_prepared(&mut observed.frame, &prepared);
+    let mut missing = observed.missing(failed);
+    // After a query that ran out of time, there can be no connection to ask on. After one that wasn't sent, there is.
+    let can_ask = failed.is_none_or(|reason| reason == MissingReason::LimitReached);
+    if can_ask && participants::waits_for_prepared(&observed.frame) {
+        if held.queries_left() == 0 {
+            missing.push(MissingPart { part: AnswerPart::TransactionName, reason: MissingReason::LimitReached });
+        } else {
+            let prepared = native::locks::prepared::read(&mut held, before.connection.flavor).await?;
+            participants::name_prepared(&mut observed.frame, &prepared);
+        }
     }
-    let missing = observed.missing(failed);
     observed.finish(detail, context, budget, missing)
 }
 
@@ -247,6 +259,9 @@ fn unnamed(
     looks: [&participants::Frame; 2],
     focus: RequestOrigin<'_>,
 ) -> Option<MissingReason> {
+    if rosters.iter().any(|roster| roster.cut_short()) {
+        return Some(MissingReason::LimitReached);
+    }
     let has_unnamed = rosters.iter().all(|roster| roster.unnamed());
     let names_somebody = rosters.iter().any(|roster| roster.names_somebody());
     if has_unnamed && !names_somebody {
@@ -295,10 +310,10 @@ async fn observe<R: QueryRead>(
         return Err(without_metadata_locks());
     }
     let record = edges::Record::of(metadata_locks, &root, grammar);
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record).await?;
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, KEPT_AT_THE_FIRST_LOOK).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
     let first = participants::selected(reader, meta, &selection.ids, &root.at).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, record).await?;
+    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, KEPT_AT_THE_SECOND_LOOK).await?;
     let end = participants::selected(reader, meta, &selection.ids, &first.at).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;

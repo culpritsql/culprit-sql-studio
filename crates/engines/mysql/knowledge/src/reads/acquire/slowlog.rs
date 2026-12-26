@@ -610,6 +610,9 @@ mod tests {
         async fn explain(&mut self, _: &str) -> Result<Option<crate::reads::session::Rec>> {
             panic!("log reads cannot plan user SQL")
         }
+        fn queries_left(&self) -> u32 {
+            u32::MAX
+        }
     }
 
     #[test]

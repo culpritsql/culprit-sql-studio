@@ -37,7 +37,9 @@ pub(super) async fn observe<R: QueryRead>(
         return Err(CollectionStop::RowLimit.error());
     }
     let record = edges::Record::of(true, &root, grammar);
-    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record).await?;
+    // Each look at the tickets is a read of its own beside those of a plain question.
+    let (first_kept, last_kept) = (KEPT_AT_THE_FIRST_LOOK + 2 * ONE_READ, KEPT_AT_THE_SECOND_LOOK + ONE_READ);
+    let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, first_kept).await?;
     let first_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
     let mut selected = before.participants(focus, budget.max_snapshot_rows)?;
     let mut ids = selected.ids.into_iter().collect::<BTreeSet<_>>();
@@ -53,7 +55,7 @@ pub(super) async fn observe<R: QueryRead>(
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
     let first = participants::selected(reader, meta, &ids, &first_tickets.at).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, record).await?;
+    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, last_kept).await?;
     let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
     let end = participants::selected(reader, meta, &ids, &last_tickets.at).await?;
     ordered(&root.at, &first_tickets.at)?;

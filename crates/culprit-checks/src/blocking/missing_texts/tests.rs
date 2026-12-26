@@ -157,6 +157,12 @@ fn each_part_that_did_not_come_has_its_reason_and_the_texts_are_not_missed_twice
         "The SQL of these statements wasn't read. This follow-up ran out of time before it had everything."
     );
     assert_eq!(locks, "Culprit's question about the locks of these sessions ran out of time.");
+    assert_eq!(
+        gaps(vec![part(AnswerPart::Statements, MissingReason::LimitReached)], 0),
+        [
+            "Culprit didn't ask about the SQL of these statements, because it had sent as many queries as one question may."
+        ]
+    );
 }
 
 #[test]

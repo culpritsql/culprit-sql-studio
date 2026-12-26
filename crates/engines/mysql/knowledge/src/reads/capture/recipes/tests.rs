@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     activity::SOURCE as ACTIVITY,
+    blocking_capture::BlockingCapture,
     instance as identity, jobs as scheduler,
     lock_capture::{self, SelectedLockFamily},
     operations::GROUP_LAYOUT,
@@ -30,7 +31,9 @@ use crate::{
 };
 use culprit_model::{Error, ErrorCode};
 use culprit_protocol::{
-    CollectionStop, LocalResourceReadScope, NativeReadContext, SourceShutdown, request_work::RequestOrigin,
+    CollectionStop, LocalResourceReadScope, NativeReadContext, SourceShutdown,
+    activity::{ActivityWaitOwner, AnswerPart, MissingPart, MissingReason, TransactionWaitOwner},
+    request_work::RequestOrigin,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -53,6 +56,8 @@ struct Host {
     prepared_owner: bool,
     /// Whoever is in front of the request waits in `GET_LOCK()`, and the server doesn't list who has that lock.
     in_get_lock: bool,
+    /// How many queries a question may send.
+    limit: Option<u32>,
     /// It lists only the metadata locks that somebody took since then.
     late_list: bool,
 }
@@ -142,6 +147,8 @@ struct Session {
     sent: Vec<String>,
     /// How many reads came before this one.
     reads: u32,
+    /// How many queries it counts. One with parameters is prepared first.
+    charged: u32,
 }
 
 impl QueryRead for Session {
@@ -149,15 +156,31 @@ impl QueryRead for Session {
         Some(1)
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, _: usize) -> Result<Vec<Rec>> {
+        self.charge(if parameters.is_empty() { 1 } else { 2 })?;
         self.sent.push(sql.into());
         Ok(self.answer(sql, &parameters)?.into_iter().map(|row| row.selected_by(sql)).collect())
     }
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         unreachable!("a declared read never explains an application statement")
     }
+    fn queries_left(&self) -> u32 {
+        self.host.limit.map_or(u32::MAX, |limit| limit - self.charged)
+    }
 }
 
 impl Session {
+    fn new(host: Host) -> Self {
+        Self { host, sent: vec![], reads: 0, charged: 0 }
+    }
+
+    fn charge(&mut self, queries: u32) -> Result<()> {
+        if self.queries_left() < queries {
+            return Err(CollectionStop::QueryLimit.error());
+        }
+        self.charged += queries;
+        Ok(())
+    }
+
     fn answer(&self, sql: &str, parameters: &[Value]) -> Result<Vec<Rec>> {
         let edges = |family| {
             lock_capture::selected_lock_query(self.host.flavor(), self.host.version, family, 1)
@@ -334,7 +357,7 @@ fn sessions() -> [Rec; 3] {
 /// The request was seen while the server still had its instruments, whatever the read meets now.
 async fn blocked_request(host: &Host, metadata: bool) -> Result<BlockingRequest> {
     let host = Host { version: host.version, instrumented: true, ..Default::default() };
-    let mut session = Session { host, sent: vec![], reads: 0 };
+    let mut session = Session::new(host);
     let frame = activity::capture(&mut session, &host, &CollectionBudget::default()).await?;
     let [waiting] = frame.rows.as_slice() else { return Err(crate::invalid()) };
     let origin = RequestOrigin {
@@ -447,7 +470,7 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
         for version in VERSIONS {
             let (mut declared, mut sent, mut complete_here) = (BTreeSet::new(), BTreeSet::new(), false);
             for host in Host::cases(version).into_iter().filter(|host| read.is_guarded() || !host.profiled) {
-                let mut session = Session { host, sent: vec![], reads: 0 };
+                let mut session = Session::new(host);
                 let result = complete(run(read, &mut session, &host));
                 let row = read.statements(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
                 let covered = check_release(read.approved, Flavor::of_version(version), version).is_ok();
@@ -477,13 +500,70 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
     }
 }
 
+/// The answer to a question about a lock that may send only so many queries, and how many it counted.
+fn answer_within(limit: u32, host: Host, request: &BlockingRequest) -> Result<(BlockingCapture, u32)> {
+    let host = Host { limit: Some(limit), ..host };
+    let mut session = Session::new(host);
+    let budget = CollectionBudget::default();
+    let answer = complete(Box::pin(blocking::capture(&mut session, &host, request, &budget)))?;
+    Ok((answer, session.charged))
+}
+
+/// A person can allow a question fewer queries than it declares, and a new read can be missing in the declared number.
+#[test]
+fn a_question_that_reaches_its_limit_keeps_who_is_in_the_way_and_says_what_it_did_not_ask() {
+    for version in VERSIONS {
+        let usual = Host { version, instrumented: true, ..Default::default() };
+        let request = complete(blocked_request(&usual, false)).unwrap();
+        for host in [usual, Host { in_get_lock: true, ..usual }, Host { in_get_lock: true, late_list: true, ..usual }] {
+            let ask = |limit| answer_within(limit, host, &request);
+            let in_front = |answer: &BlockingCapture| answer.frame.rows[0].wait.as_ref().unwrap().owners.clone();
+            let (whole, needed) = ask(blocking::MAX_QUERIES).unwrap();
+            assert!(!in_front(&whole).is_empty() && needed <= blocking::MAX_QUERIES, "{version}: {needed}");
+            assert!(whole.missing.iter().all(|one| one.reason != MissingReason::LimitReached), "{version}");
+            // The locks and the sessions, each twice and between two bounds. Less than that proves nothing.
+            let without = (1..needed).rev().find(|limit| ask(*limit).is_err()).unwrap();
+            assert!(needed - without > 2, "{version}: only {without} of {needed} are too few");
+            for limit in without + 1..needed {
+                let (answer, sent) = ask(limit).unwrap();
+                assert!(sent <= limit, "{version}: {sent} of {limit}");
+                assert_eq!(in_front(&answer), in_front(&whole), "{version}: {limit} of {needed}");
+                let unasked = answer.missing.iter().any(|one| one.reason == MissingReason::LimitReached);
+                assert!(unasked, "{version}: {limit} of {needed}: {:?}", answer.missing);
+            }
+            for limit in 1..=without {
+                let error = ask(limit).err().unwrap();
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit, "{version}: {limit}");
+            }
+        }
+    }
+}
+
+/// Nobody asked the server, so the answer doesn't say that the server didn't tell.
+#[test]
+fn a_question_without_room_for_the_name_of_a_prepared_transaction_says_that_it_did_not_ask() {
+    let unasked = MissingPart { part: AnswerPart::TransactionName, reason: MissingReason::LimitReached };
+    for version in VERSIONS {
+        let host = Host { version, instrumented: true, prepared_owner: true, ..Default::default() };
+        let request = complete(blocked_request(&host, false)).unwrap();
+        let (whole, needed) = answer_within(blocking::MAX_QUERIES, host, &request).unwrap();
+        let (answer, _) = answer_within(needed - 1, host, &request).unwrap();
+        assert_eq!((whole.missing, answer.missing), (vec![], vec![unasked.clone()]), "{version}: {needed}");
+        let [waiting] = answer.frame.rows.as_slice() else { panic!("{version}: no session works in it") };
+        let [ActivityWaitOwner::Transaction { owner, .. }] = waiting.wait.as_ref().unwrap().owners.as_slice() else {
+            panic!("{version}: one transaction")
+        };
+        assert_eq!((*owner, waiting.session_context.unseen_owners.len()), (TransactionWaitOwner::Prepared, 0));
+    }
+}
+
 /// By that number, a poll that stops at its limit knows whether it still has everybody who waits for a lock.
 #[test]
 fn a_poll_of_every_session_hands_on_how_many_wait_even_if_the_release_cannot_count_them() {
     let mut counted = BTreeSet::new();
     for version in VERSIONS {
         let host = Host { version, instrumented: true, ..Default::default() };
-        let mut session = Session { host, sent: vec![], reads: 0 };
+        let mut session = Session::new(host);
         let poll = complete(activity::capture(&mut session, &host, &CollectionBudget::default())).unwrap();
         let asks = session.sent.iter().any(|sql| sql.contains("AS lock_waiting_sessions"));
         assert_eq!(poll.snapshot.counted.waiting_for_lock, Some(1), "{version}");
