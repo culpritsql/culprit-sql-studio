@@ -34,7 +34,8 @@ fn two_weeks(fixture: &FixtureScan, used_percent: f64, per_day: f64) -> EarlierL
 fn judged(used_percent: u64, per_day: Option<f64>) -> Vec<Finding> {
     let mut fixture = ScanFixture::of(&culprit_clickhouse_portable::PROFILE).admit();
     if let Some(per_day) = per_day {
-        fixture = fixture.with_earlier_levels(two_weeks(&fixture, used_percent as f64, per_day));
+        let earlier = two_weeks(&fixture, used_percent as f64, per_day);
+        fixture = fixture.with_earlier_levels(earlier);
     }
     let point = disk(used_percent);
     let found = findings(&fixture, &bind(fixture.origin(), [&point].into_iter()));

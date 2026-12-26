@@ -798,7 +798,7 @@ mod tests {
                 })
                 .admit();
             let access = EngineAccess::admitted(fixture.scan().engine());
-            assess_with(requires, fixture.base(), access, &Declared, None)
+            assess_with(requires, fixture.base(), access, &Declared, Beside::default())
         };
         let configuration = CONFIGURATION.requires;
         for (group, open) in [

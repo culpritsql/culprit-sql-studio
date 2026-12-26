@@ -196,7 +196,7 @@ mod tests {
         let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec(), &mut budget);
         let (finding, case) =
             with_its_case(row.finding.clone(), text, measured, &looked_at(), who::MEASURED_STATEMENT).unwrap();
-        rows.admit(&row.finding, finding, case, links(&row.inputs)).unwrap();
+        rows.admit(&row.finding, row.identity.clone(), finding, case, links(&row.inputs)).unwrap();
         let saved = rows.finish().remove(0);
         assert!(saved.is_valid());
         assert_eq!(saved.inputs, row.inputs);

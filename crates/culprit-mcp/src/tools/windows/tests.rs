@@ -364,13 +364,14 @@ fn a_window_is_told_in_the_names_of_its_record() {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
+    let places = culprit_checks::cause::Places { own: "a database", server: None };
     for finding in demo.findings {
         let row = DerivedFinding {
             analysis_id: incident.analysis_id.clone(),
             database: incident.database.clone(),
             display: incident.display.clone(),
             advice_engine: None,
-            identity: culprit_checks::cause::identify("a database", &finding, |_| None).unwrap(),
+            identity: culprit_checks::cause::identify(places, &finding, |_| None).unwrap(),
             finding,
             inputs: vec![],
             unlinked_inputs: None,

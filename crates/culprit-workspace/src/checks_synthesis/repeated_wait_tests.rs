@@ -110,9 +110,9 @@ async fn published(member: Option<SharedResourceIdentity>, polls: &[Poll<'_>]) -
         let (source, rows) = saved(poll, member.clone());
         let capture = seal_operational(source, rows).await;
         let original = capture.verified_original().unwrap();
-        let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept)).unwrap();
-        keep(&mut kept, replayed.hours);
-        let output = replayed.diagnosis;
+        let replayed = policy.replay(&[&original], RECORDED_AT, &display(), vec![], after(&kept));
+        let (output, hours) = replayed.map(|replayed| (replayed.diagnosis, replayed.hours)).unwrap();
+        keep(&mut kept, hours);
         output.validate().unwrap();
         assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
         let findings = output.findings.iter().map(|row| {

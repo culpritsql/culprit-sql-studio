@@ -50,8 +50,8 @@ fn published_after(
     }
     let earlier = change.map(|_| saved(before)).unwrap_or_default();
     let diagnosis = replay(Some(&earlier)).diagnosis;
-    let assessments = &diagnosis.description.finding_evaluations.assessments;
-    let of_check = assessments.iter().find(|row| row.check.as_str() == "plan-regression").unwrap();
+    let checks = &diagnosis.description.finding_evaluations.checks;
+    let of_check = checks.iter().find(|row| row.check == "plan-regression").unwrap();
     assert_ne!(of_check.status, CheckStatus::Unavailable, "{of_check:?}");
     let findings = diagnosis.findings.into_iter().map(|row| row.finding);
     let judged = matches!(of_check.status, CheckStatus::Findings | CheckStatus::Assessed);

@@ -58,7 +58,7 @@ impl SequenceCapacityDiagnosis {
 }
 
 pub enum NearLimit<'s> {
-    Sequence { sequence: SequenceCapacity, remaining: u128, severity: Severity, soon: Option<SoonFull> },
+    Sequence { sequence: Box<SequenceCapacity>, remaining: u128, severity: Severity, soon: Option<SoonFull> },
     Partition(ExpiringPartition),
     Int32Key { table: &'s TableStat, column: &'s ColumnInfo, index: &'s IndexStat, rows: f64, severity: Severity },
 }
@@ -95,7 +95,7 @@ impl Diagnosis for SequenceCapacityDiagnosis {
                 let soon = reading(seq).and_then(|reading| scan.soon_full(&reading));
                 let severity = low.max(soon.as_ref().map(|soon| soon.severity))?;
                 let (remaining, _) = seq.remaining()?;
-                Some(NearLimit::Sequence { sequence: seq.clone(), remaining, severity, soon })
+                Some(NearLimit::Sequence { sequence: Box::new(seq.clone()), remaining, severity, soon })
             })
             .collect();
         if !scan.engine().spec().supports_vacuum_and_not_valid_constraints() {

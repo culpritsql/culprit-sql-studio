@@ -191,7 +191,7 @@ impl AnalyticalReadStore for Store {
         request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
-        use culprit_evidence::analytical::evidence::PublishedResourceClock;
+        use culprit_evidence::analytical::evidence::{PublishedResourceClock, PublishedResourceContent};
         self.requests.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
         let mut rows =

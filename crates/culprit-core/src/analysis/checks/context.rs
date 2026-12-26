@@ -7,7 +7,7 @@ use culprit_checks::{
     indexes::{AdmittedCatalog, filter_groups::PreparedScans},
     posture::PostureInput,
 };
-use culprit_model::{EngineRefusal, FindingId, Result};
+use culprit_model::{EngineRefusal, Result};
 
 use super::{indexes::diagnosis, mssql};
 use crate::{Finding, ResolvedSnapshot};
