@@ -67,7 +67,7 @@ pub(super) fn named_update() -> ActivityObservation {
     row
 }
 
-/// The hour in which it ran, with its query and its plan.
+/// The hour in which it ran, with its query and its plan. An hour is only diagnosed if it names who read it.
 async fn read_hour(outbox: &mut Outbox) {
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     let page = |stream| {
@@ -79,7 +79,7 @@ async fn read_hour(outbox: &mut Outbox) {
         }
         rows
     };
-    seal_source_records(&mut lease, source(), page).await;
+    seal_source_records(&mut lease, statement_incidents::owned_source(0), page).await;
     lease.finish().await.unwrap();
 }
 
