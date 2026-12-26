@@ -86,7 +86,7 @@ impl Binding {
 fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> {
     let mut index: DefinitionIndex<'_> = BTreeMap::new();
     for row in input.definitions {
-        let key = (row.context.database_id, row.context.identity.key().map_err(|_| locate_error!(invalid()))?);
+        let key = (row.context.database_id, row.context.identity.proof().map_err(|_| locate_error!(invalid()))?);
         if index.insert(key, (row.statement, row.reference)).is_some() {
             return Err(locate_error!(invalid()));
         }
@@ -254,7 +254,7 @@ fn bind(
     if !sample.measured() || !sample.context.identity.has_sql_handle() {
         return Ok(Binding::unavailable(CompletedSpillStatementBinding::SourceUnverified));
     }
-    let key = (sample.context.database_id, sample.context.identity.key().map_err(|_| locate_error!(invalid()))?);
+    let key = (sample.context.database_id, sample.context.identity.proof().map_err(|_| locate_error!(invalid()))?);
     let Some((definition, reference)) = index.get(&key) else {
         return Ok(Binding::unavailable(CompletedSpillStatementBinding::DefinitionNotObserved));
     };
@@ -332,6 +332,7 @@ mod tests {
             context: CachedStatementContext {
                 database_id: 5,
                 identity: CachedStatementIdentity {
+                    twin: 0,
                     plan_handle: "0x01".into(),
                     sql_handle: "0x02".into(),
                     statement_start_bytes: 0,

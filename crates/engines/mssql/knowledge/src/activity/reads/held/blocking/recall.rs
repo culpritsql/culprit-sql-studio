@@ -122,7 +122,7 @@ impl RecordedWork {
 
 fn code_of(identity: CodeIdentity) -> RequestCode {
     let database = identity.qualifier("database_id").and_then(|id| id.parse().ok());
-    let named = database.and_then(|database| mssql_request_code(identity.handle(), database));
+    let named = database.and_then(|database| mssql_request_code(identity.for_the_server(), database));
     // SQL Server keeps no plan for some statements, and their handle doesn't say what it stands for.
     named.unwrap_or(RequestCode { identity, content: CodeContent::Unknown, phase: CodePhase::Unknown })
 }

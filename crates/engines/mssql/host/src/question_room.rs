@@ -11,7 +11,7 @@ use culprit_core::telemetry::{
     SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, ClientName, Digest, NativeIdentity,
+    CaptureIdentity, CaptureRevision, ClientName, Digest,
     plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION},
 };
 use culprit_mssql::{
@@ -144,8 +144,8 @@ fn poll_of(request: &ActivityRequestFocus) -> NativeReadContext {
 
 /// The names of a request of a poll at their longest.
 fn longest_selector(request: &ActivityRequestFocus) -> ActivityRequestSelector {
-    let statement = NativeIdentity::new("F".repeat(128))
-        .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+    let statement = culprit_mssql_portable::Handle::from("F".repeat(128))
+        .identity("sys.dm_exec_requests.sql_handle")
         .qualified("database_id", i16::MAX.to_string())
         .qualified("statement_start_offset", i32::MAX.to_string())
         .qualified("statement_end_offset", i32::MAX.to_string());

@@ -59,7 +59,7 @@ fn select<'a>(
         .collect::<Vec<_>>();
     for definition in definitions {
         let (receipt, definition) = definition?;
-        let key = definition.context.identity.key()?;
+        let key = definition.context.identity.proof()?;
         if !matches_receipt(receipt, result) || definition_key(receipt) != Some(key.as_str()) {
             return Err(invalid());
         }

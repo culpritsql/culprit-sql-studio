@@ -343,7 +343,8 @@
                       "transaction": null
                     },
                     "statement_identity": {
-                      "id": "original-native-writer-statement-0",
+                      "id": "text",
+                      "original": "original-native-writer-statement-0",
                       "qualifiers": {
                         "native_object": "sys.dm_exec_requests.sql_handle",
                         "statement_end_offset": "-1",
@@ -396,7 +397,8 @@
                       "transaction": null
                     },
                     "statement_identity": {
-                      "id": "original-native-writer-statement-1",
+                      "id": "text",
+                      "original": "original-native-writer-statement-1",
                       "qualifiers": {
                         "native_object": "sys.dm_exec_requests.sql_handle",
                         "statement_end_offset": "-1",
@@ -669,7 +671,8 @@
                       "wait": null,
                       "query_hash": null,
                       "statement_identity": {
-                        "id": "original-native-writer-statement-0",
+                        "id": "text",
+                        "original": "original-native-writer-statement-0",
                         "qualifiers": {
                           "native_object": "sys.dm_exec_requests.sql_handle",
                           "statement_end_offset": "-1",
@@ -693,7 +696,8 @@
                       }
                     },
                     "plan_identity": {
-                      "id": "AABBCC00",
+                      "id": "text",
+                      "original": "AABBCC00",
                       "qualifiers": {
                         "native_object": "sys.dm_exec_requests.plan_handle"
                       }
@@ -790,7 +794,8 @@
                       "wait": null,
                       "query_hash": null,
                       "statement_identity": {
-                        "id": "original-native-writer-statement-1",
+                        "id": "text",
+                        "original": "original-native-writer-statement-1",
                         "qualifiers": {
                           "native_object": "sys.dm_exec_requests.sql_handle",
                           "statement_end_offset": "-1",
@@ -814,7 +819,8 @@
                       }
                     },
                     "plan_identity": {
-                      "id": "AABBCC01",
+                      "id": "text",
+                      "original": "AABBCC01",
                       "qualifiers": {
                         "native_object": "sys.dm_exec_requests.plan_handle"
                       }

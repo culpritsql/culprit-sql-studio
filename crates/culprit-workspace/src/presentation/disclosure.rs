@@ -510,7 +510,8 @@ pub fn query_progress(
     *current_work = None;
     *current_work_report = None;
     *session_context = None;
-    *request_key = request_key.as_deref().map(|name| without_secrets(name).into_owned());
+    // It covers the server's own name of the statement, and that can be made of the text with its values.
+    *request_key = None;
     Ok(())
 }
 

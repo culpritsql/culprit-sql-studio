@@ -9,12 +9,13 @@ pub use report::{
 use super::runtime::CachedStatementContext;
 use culprit_model::redact::public;
 use culprit_model::{
-    Counter, Result,
+    Counter, NativeValue, OriginalName, Result,
     ids::valid_evidence_key as valid_key,
-    plan::{DefinitionPayload, digest},
+    plan::DefinitionPayload,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_mssql_portable::Handle;
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, capture_id};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -74,12 +75,11 @@ impl CacheEntryMemoryFocus {
                     && statement.identity.statement_start_bytes <= i32::MAX as u32
                     && statement.identity.plan_generation.parse::<i64>().is_ok()
                     && statement.database_id == self.statements[0].database_id
-                    && statement.identity.key().is_ok_and(|key| statements.insert(key))
-                    && match entries.insert(
-                        statement.identity.plan_handle.to_ascii_lowercase(),
-                        statement.identity.sql_handle.to_ascii_lowercase(),
-                    ) {
-                        Some(previous) => previous.eq_ignore_ascii_case(&statement.identity.sql_handle),
+                    && statement.identity.proof().is_ok_and(|key| statements.insert(key))
+                    && match entries
+                        .insert(statement.identity.plan_handle.canonical(), statement.identity.sql_handle.canonical())
+                    {
+                        Some(previous) => previous.is_same(&statement.identity.sql_handle),
                         None => true,
                     }
             })
@@ -95,9 +95,8 @@ impl CacheEntryMemoryFocus {
             .map(|statement| statement.identity.key().map(|key| (key, statement)))
             .collect::<Result<Vec<_>>>()?;
         statements.sort_by(|left, right| left.0.cmp(&right.0));
-        serde_json::to_vec(&(&self.context.target, &self.context.partition, self.context.database_writable, statements))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        let statements = statements.into_iter().map(|(_, statement)| statement).collect::<Vec<_>>();
+        capture_id(&(&self.context.target, &self.context.partition, self.context.database_writable, statements))
     }
 
     pub(crate) fn matches_capture(
@@ -158,17 +157,50 @@ impl CacheEntryStatement {
     }
 }
 
-/// Only attributes explicitly marked is_cache_key by the native source are admitted here. Unknown scalar
-/// representations remain None; an absent value never establishes equality or a context difference.
+/// A setting or an ID in whose value one entry differs from another one: `is_cache_key` says so. A type that isn't read
+/// has no value, which never proves that two entries are equal or that they differ.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CacheKeyAttribute {
     pub name: String,
     pub native_type: Option<String>,
-    pub value: Option<String>,
+    pub value: Option<NativeValue>,
 }
 
+/// What the server documents as settings, IDs and states. `objectid` isn't here: for a batch it's a hash of the text.
+const SHOWN_ATTRIBUTES: [&str; 16] = [
+    "set_options",
+    "dbid",
+    "dbid_execute",
+    "user_id",
+    "language_id",
+    "date_format",
+    "date_first",
+    "compat_level",
+    "status",
+    "required_cursor_options",
+    "acceptable_cursor_options",
+    "merge_action_type",
+    "is_replication_specific",
+    "optional_spid",
+    "optional_clr_trigger_dbid",
+    "optional_clr_trigger_objid",
+];
+
 impl CacheKeyAttribute {
+    /// `code` is the handle of the entry's text. If it's a module, `objectid` is the ID that the catalog has for it.
+    pub fn of(code: &Handle, name: String, native_type: Option<String>, value: Option<String>) -> Self {
+        let is_shown = SHOWN_ATTRIBUTES.contains(&name.as_str()) || name == "objectid" && code.is_of_a_module();
+        let value = value.map(|value| {
+            if is_shown {
+                NativeValue::Shown(value)
+            } else {
+                NativeValue::Withheld { original: OriginalName::new(value) }
+            }
+        });
+        Self { name, native_type, value }
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_key(&self.name)
             && self.name.len() <= 128
@@ -176,7 +208,8 @@ impl CacheKeyAttribute {
             && (self.value.is_none() || self.native_type.is_some())
             && self
                 .value
-                .as_deref()
+                .as_ref()
+                .map(NativeValue::for_the_server)
                 .is_none_or(|value| value.len() <= MAX_CACHE_KEY_VALUE_BYTES && !value.contains('\0'))
     }
 }
@@ -185,8 +218,8 @@ impl CacheKeyAttribute {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCacheEntryMemory {
     pub observed_at: String,
-    pub plan_handle: String,
-    pub sql_handle: String,
+    pub plan_handle: Handle,
+    pub sql_handle: Handle,
     /// sys.dm_exec_cached_plans.size_in_bytes for the whole object, counted once for all selected statements.
     pub size_bytes: Counter,
     pub cache_object_type: String,
@@ -211,10 +244,10 @@ impl MssqlCacheEntryMemory {
             && self.statements.len() <= MAX_CACHE_ENTRY_STATEMENTS
             && self.statements.iter().all(|statement| {
                 statement.is_valid()
-                    && statement.context.identity.plan_handle.eq_ignore_ascii_case(&self.plan_handle)
-                    && statement.context.identity.sql_handle.eq_ignore_ascii_case(&self.sql_handle)
+                    && statement.context.identity.plan_handle.is_same(&self.plan_handle)
+                    && statement.context.identity.sql_handle.is_same(&self.sql_handle)
                     && statement.context.database_id == self.statements[0].context.database_id
-                    && statement.context.identity.key().is_ok_and(|key| statements.insert(key))
+                    && statement.context.identity.proof().is_ok_and(|key| statements.insert(key))
             })
     }
 
@@ -224,9 +257,8 @@ impl MssqlCacheEntryMemory {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let point = canonical_time(&self.observed_at)?;
-        serde_json::to_vec(&(point, self.plan_handle.to_ascii_lowercase(), self.sql_handle.to_ascii_lowercase()))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        let statements = self.statements.iter().map(|statement| statement.context.identity.key());
+        capture_id(&(point, statements.collect::<Result<Vec<_>>>()?))
     }
 
     pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
@@ -243,7 +275,7 @@ impl MssqlCacheEntryMemory {
             statements,
         } = self;
         public((observed_at, plan_handle, sql_handle, size_bytes, cache_object_type, object_type, lookup_count));
-        // The attributes of a cached plan are settings and IDs, such as `set_options` and `dbid`.
+        // An attribute that covers a value withholds itself, as the handles do.
         public((reference_count, cache_keys));
         for CacheEntryStatement { context, statement } in statements {
             public(context);

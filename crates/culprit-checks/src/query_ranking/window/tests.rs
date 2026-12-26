@@ -1,7 +1,7 @@
 use super::*;
 use crate::query_ranking::{recognize_statements, tests::OneQueryPerStatement};
 use culprit_model::{
-    NativeQueryIdentity, WaitClass,
+    NativeQueryIdentity, NativeValue, WaitClass,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{RecordedInterval, RecordedQuery, RecordedWork},
@@ -15,7 +15,7 @@ const LOCKS: WorkMeasure = WorkMeasure::Wait { class: WaitClass::Lock };
 
 struct Query {
     query: NativeQueryIdentity,
-    context: BTreeMap<String, String>,
+    context: BTreeMap<String, NativeValue>,
     text: Option<String>,
     work: RecordedWork,
 }

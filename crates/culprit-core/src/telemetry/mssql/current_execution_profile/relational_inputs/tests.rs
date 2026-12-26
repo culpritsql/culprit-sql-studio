@@ -31,6 +31,7 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
     let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT r.id FROM @Rows r" QueryHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="false" EstimateRows="1"><TableScan><Object Table="[@Rows]" Alias="[r]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let context = Box::new(CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0xCCDD".into(),
             sql_handle: "0xAABB".into(),
             statement_start_bytes: 0,

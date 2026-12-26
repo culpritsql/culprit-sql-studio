@@ -17,7 +17,7 @@ pub(crate) fn run_keys(level: u32, request: RunningRequest<'_>) -> Vec<RunKey> {
         }
         RequestWork::Code(code) => {
             let database = code.qualifier("database_id").and_then(|database| database.parse().ok());
-            database.map(|database| (code.handle(), database, false))
+            database.map(|database| (code.for_the_server(), database, false))
         }
         RequestWork::Unnamed => None,
     };

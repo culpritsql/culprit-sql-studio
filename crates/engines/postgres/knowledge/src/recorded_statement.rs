@@ -7,7 +7,7 @@ use crate::family::recorded_statement::{find, identify};
 use culprit_check_kit::recorded_statement::{
     FoundQueries, RecordedName, RecordedPlan, RecordedStatements, SeenRunning, StatementHash, StatementIdentity,
 };
-use culprit_model::{NativePlanIdentity, workload::family::RecordedQuery};
+use culprit_model::{NativePlanIdentity, NativeValue, workload::family::RecordedQuery};
 use std::collections::BTreeMap;
 
 pub struct QueryIds;
@@ -18,7 +18,7 @@ const NUMBERS: &str = "numbers";
 const NAMES: &str = "names";
 const FIRST_VERSION_WITH_NAMES: u32 = 180_000;
 
-pub(crate) fn record_tables_in_id(context: &mut BTreeMap<String, String>, version: u32) {
+pub(crate) fn record_tables_in_id(context: &mut BTreeMap<String, NativeValue>, version: u32) {
     let tables = if version >= FIRST_VERSION_WITH_NAMES { NAMES } else { NUMBERS };
     context.insert(TABLES_IN_ID.into(), tables.into());
 }
@@ -42,8 +42,8 @@ impl RecordedStatements for QueryIds {
     }
 }
 
-fn hash_of<'q>(hash: &'q str, context: &BTreeMap<String, String>) -> StatementHash<'q> {
-    match context.get(TABLES_IN_ID).map(String::as_str) {
+fn hash_of<'q>(hash: &'q str, context: &BTreeMap<String, NativeValue>) -> StatementHash<'q> {
+    match context.get(TABLES_IN_ID).and_then(NativeValue::shown) {
         Some(NUMBERS) => StatementHash::OfTables(hash),
         // The schema in which the server looked up the names isn't recorded.
         _ => StatementHash::OfText { hash, schema: None },
@@ -59,7 +59,7 @@ mod tests {
     fn an_id_says_which_tables_it_means_only_before_version_18() {
         let query = NativeQueryIdentity { query_id: "-42".into(), qualifiers: BTreeMap::new() };
         let names = StatementHash::OfText { hash: "-42", schema: None };
-        let hash = |context: BTreeMap<String, String>| {
+        let hash = |context: BTreeMap<String, NativeValue>| {
             let recorded = RecordedQuery {
                 query: &query,
                 context: &context,

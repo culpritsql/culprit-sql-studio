@@ -330,7 +330,7 @@ async fn changed_member_role_clock_binding_and_unknown_role_preserve_exact_seman
 
     let mut bad_binding = replies(native_rows(), grant_authority(AT));
     bad_binding[4] = Ok(vec![NativeRow::of(&[
-        ("plan_handle", Val::Text(base_focus.statements[0].identity.plan_handle.clone())),
+        ("plan_handle", Val::Text(base_focus.statements[0].identity.plan_handle.for_the_server().into())),
         ("sql_handle", Val::Text("0x0304".into())),
     ])]);
     let (mut source, _) = self::source(bad_binding, &request(base_focus), None);

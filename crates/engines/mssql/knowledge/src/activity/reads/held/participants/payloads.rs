@@ -1,6 +1,7 @@
 //! One selected request/statement/plan payload owner, shared by writer and current-work investigations.
 use crate::activity::reads::held::RequestLocator;
 use crate::query_store::reads::payload::Payload;
+use crate::request_work::original::request_plan;
 use crate::row::NativeRow;
 use crate::row::{boolean, invalid_data};
 use crate::sql_parameter::SqlParameter;
@@ -23,12 +24,7 @@ pub fn attributes(
     let locator = RequestLocator::from_identity(statement).ok_or_else(invalid_data)?;
     let request = key.request.as_ref().ok_or_else(invalid_data)?;
     if !crate::request_work::matches_identity(key, ActivityScopeBasis::RequestDatabase, statement)
-        || plan.qualifiers.get("native_object").map(String::as_str) != Some("sys.dm_exec_requests.plan_handle")
-        || plan.id.is_empty()
-        || plan.id.len() > 128
-        || !plan.id.len().is_multiple_of(2)
-        || !plan.id.bytes().all(|v| v.is_ascii_hexdigit())
-        || plan.id.bytes().all(|v| v == b'0')
+        || request_plan(plan).is_none()
     {
         return Err(invalid_data());
     }
@@ -42,7 +38,7 @@ pub fn attributes(
         locator.start,
         locator.end,
         locator.database,
-        plan.id
+        plan.for_the_server()
     ))
 }
 pub fn parameter(key: &ActivityKey, statement: &NativeIdentity, plan: &NativeIdentity) -> Result<SqlParameter> {

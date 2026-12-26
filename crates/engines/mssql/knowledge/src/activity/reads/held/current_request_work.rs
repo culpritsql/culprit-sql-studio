@@ -13,7 +13,7 @@ use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::execution_profile::projection::OriginalCacheInputs;
 use crate::request_work::original::{
     MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead,
-    redact_showplan_payload_in,
+    redact_showplan_payload_in, request_plan,
 };
 use crate::row::NativeRow;
 use crate::row::{decode_row, integer, invalid_data, optional_code, optional_count, optional_number_id, text};
@@ -77,11 +77,7 @@ impl Selected {
             plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         };
         if !candidate.matches_statement(recorded)
-            || !context
-                .identity
-                .plan_handle
-                .strip_prefix("0x")
-                .is_some_and(|handle| handle.eq_ignore_ascii_case(&plan.id))
+            || !request_plan(plan).is_some_and(|plan| context.identity.plan_handle.is_same(&plan))
         {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -367,7 +363,7 @@ pub fn qualify_cache_inputs(
         (Selected::Unavailable(reason), _) | (_, Selected::Unavailable(reason)) => Selected::Unavailable(reason),
         (Selected::Finished(first), Selected::Finished(last))
             if request_plan.is_some()
-                && first.identity.key()? == last.identity.key()?
+                && first.identity.same_statement(&last.identity)
                 && first.database_id == last.database_id
                 && first.query_hash == last.query_hash =>
         {

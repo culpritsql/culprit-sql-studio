@@ -80,7 +80,8 @@ pub struct QueryProgress<Plan, Work, PageReport> {
     pub current_work_report: Option<Box<crate::reports::current_request_work_report::CurrentRequestWorkReport>>,
     /// Independent session observations carry no request-generation or cached-plan ownership.
     pub session_context: Option<Box<SessionProgressContext>>,
-    /// An opaque cache key from native request ownership, not SQL text or a session number alone.
+    /// An opaque cache key from native request ownership, not SQL text or a session number alone. It covers everything that
+    /// the server says about the request, so a reader without the originals doesn't get it.
     pub request_key: Option<String>,
 }
 

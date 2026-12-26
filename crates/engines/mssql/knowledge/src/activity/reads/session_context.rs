@@ -9,6 +9,7 @@ use crate::row::{
 use crate::sql_time::native_time;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{ActivityKey, ClientName, Counter, Result};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::ActivitySessionContext;
 
 /// Fixed native establishment policy for held request inspection and administrative preflight/final guards.
@@ -98,7 +99,7 @@ fn request(row: &NativeRow) -> Result<MssqlRequestExecution, RowError> {
     Ok(MssqlRequestExecution {
         transaction_id: optional_counter(row, "request_transaction_id")?,
         nest_level: optional_counter(row, "request_nest_level")?,
-        statement_handle: optional_text(row, "request_statement_handle")?,
+        statement_handle: optional_text(row, "request_statement_handle")?.map(Handle::from),
         statement_context: optional_counter(row, "request_statement_context")?,
         plan_hash: optional_text(row, "request_plan_hash")?,
         reserved_memory_bytes: reserved_pages.map(|pages| Counter::new(pages.get().saturating_mul(PAGE_BYTES))),

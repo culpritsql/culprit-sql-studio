@@ -13,7 +13,7 @@ use crate::{
     statements::NativeStatementText,
 };
 use culprit_model::{
-    ActivityScopeBasis, ErrorDetail, GrammarProfile, NativeQueryIdentity, Result, UtcInstant,
+    ActivityScopeBasis, ErrorDetail, GrammarProfile, NativeQueryIdentity, NativeValue, Result, UtcInstant,
     coverage::UnreadAnswer,
     error_detail::StatementProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -96,7 +96,7 @@ impl KnownStatement {
     pub fn bind(self, source: &impl DefinitionSource) -> Result<QueryDefinition> {
         let Self { identity, seen } = self;
         let is_own = identity.qualifiers.get("userid") == Some(&seen.user_id);
-        let another = (!is_own).then(|| (USER_OF_THE_TEXT.to_owned(), seen.user_id));
+        let another = (!is_own).then(|| (USER_OF_THE_TEXT.to_owned(), seen.user_id.into()));
         Ok(QueryDefinition {
             id: identity.definition_id(source)?,
             origin: seen.origin,
@@ -112,7 +112,7 @@ impl KnownStatement {
 }
 
 /// The same ID of two users can mean two tables with one name, each found through the search path of its own user.
-pub fn is_of_another_user(context: &BTreeMap<String, String>) -> bool {
+pub fn is_of_another_user(context: &BTreeMap<String, NativeValue>) -> bool {
     context.contains_key(USER_OF_THE_TEXT)
 }
 

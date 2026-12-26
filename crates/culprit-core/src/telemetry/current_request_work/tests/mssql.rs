@@ -1,7 +1,7 @@
 use super::{
     ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
-    DatabaseIdentity, NativeActivityIdentity, NativeIdentity, SourcePartition, StateSourceCoverage, TelemetryRecord,
-    focus, snapshot, source,
+    DatabaseIdentity, NativeActivityIdentity, SourcePartition, StateSourceCoverage, TelemetryRecord, focus, snapshot,
+    source,
 };
 use crate::telemetry::RequestFocusPolicy;
 use culprit_model::Counter;
@@ -151,12 +151,13 @@ fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request
     let mut input = input();
     edit_mssql_row(&mut input, |row| {
         row.work.request_plan =
-            Some(NativeIdentity::new("CCDD").qualified("native_object", "sys.dm_exec_requests.plan_handle"));
+            Some(culprit_mssql_portable::Handle::from("CCDD").identity("sys.dm_exec_requests.plan_handle"));
         row.work.current_plan = MssqlCurrentRequestPlan::Observed {
             observed_from: "2020-01-01T12:00:00.6Z".into(),
             observed_until: "2020-01-01T12:00:00.8Z".into(),
             context: Box::new(CachedStatementContext {
                 identity: CachedStatementIdentity {
+                    twin: 0,
                     plan_handle: "0xCCDD".into(),
                     sql_handle: "0xAABB".into(),
                     statement_start_bytes: 0,

@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_check_kit::statement_report::{self, CountedServer, DataFileWork};
 use culprit_model::{
-    EngineId, MeasurementScope, Result, WaitClass,
+    EngineId, MeasurementScope, NativeValue, Result, WaitClass,
     native_counters::MAX_EXACT_COUNT,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     t,
@@ -61,7 +61,7 @@ impl CountedServer for Statements {
         parallel_workers(totals)
     }
 
-    fn is_text_of_another_user(context: &BTreeMap<String, String>) -> bool {
+    fn is_text_of_another_user(context: &BTreeMap<String, NativeValue>) -> bool {
         is_of_another_user(context)
     }
 }

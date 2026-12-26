@@ -5,24 +5,14 @@ use culprit_model::{
     NativeIdentity,
     identity::{ActivityKey, ActivityScopeBasis},
 };
+use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{CodeContent, CodeIdentity, CodePhase, NameLookup, RequestCode};
 
 /// The text of a request, whichever of its statements runs.
 fn code(handle: &str, database: u32) -> Option<NativeIdentity> {
-    if handle.is_empty()
-        || handle.len() > 128
-        || !handle.len().is_multiple_of(2)
-        || !handle.bytes().all(|v| v.is_ascii_hexdigit())
-        || handle.bytes().all(|v| v == b'0')
-        || !(1..=i16::MAX as u32).contains(&database)
-    {
-        return None;
-    }
-    Some(
-        NativeIdentity::new(handle.to_ascii_uppercase())
-            .qualified("native_object", "sys.dm_exec_requests.sql_handle")
-            .qualified("database_id", database.to_string()),
-    )
+    let handle = Handle::from(handle);
+    (handle.names_an_entry() && !handle.is_literal() && (1..=i16::MAX as u32).contains(&database))
+        .then(|| handle.identity("sys.dm_exec_requests.sql_handle").qualified("database_id", database.to_string()))
 }
 
 /// The text that a handle stands for. A handle begins with 02 if SQL Server keeps a plan for that text, and with 01 if it
@@ -74,7 +64,7 @@ pub fn mssql_code_phase(code: &RequestCode, command: Option<&str>, wait: Option<
     let ended = match command {
         Some("AWAITING COMMAND") => matches!(code.content, CodeContent::Module { .. }),
         Some("EXECUTE") => {
-            code.identity.handle().starts_with("04") && wait.is_some_and(|wait| wait.starts_with("PAGELATCH_"))
+            code.identity.for_the_server().starts_with("04") && wait.is_some_and(|wait| wait.starts_with("PAGELATCH_"))
         }
         _ => false,
     };
@@ -146,13 +136,10 @@ pub fn decode_statement_identity(identity: &NativeIdentity) -> Option<StatementL
     let (Ok(start), Ok(end), Ok(database)) = (u32::try_from(start), i32::try_from(end), u32::try_from(database)) else {
         return None;
     };
-    let canonical = mssql_request_statement_identity(&identity.id, start, end, database)?;
-    (canonical.qualifiers == identity.qualifiers).then_some(StatementLocator {
-        handle: &identity.id,
-        start,
-        end,
-        database,
-    })
+    let handle = identity.for_the_server();
+    let canonical = mssql_request_statement_identity(handle, start, end, database)?;
+    // The identity of a batch that shows its handle to every reader is refused too.
+    (canonical == *identity).then_some(StatementLocator { handle, start, end, database })
 }
 pub fn matches_identity(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
     scope == ActivityScopeBasis::RequestDatabase

@@ -18,11 +18,30 @@ fn digests_of_texts(record: &Value, found: &mut BTreeSet<String>) {
     }
 }
 
+/// SQL Server's handles hold a hash of the text with its values. The one of a procedure begins with 03 and doesn't.
+fn hash_handles_again(record: &mut Value, value: &str) {
+    match record {
+        Value::Object(fields) => {
+            for name in ["sql_handle", "plan_handle"] {
+                let Some(Value::String(handle)) = fields.get_mut(name) else { continue };
+                if !handle.starts_with("0x03") {
+                    *handle = format!("0x02{}", digest(format!("{handle} with {value}").as_bytes()));
+                }
+            }
+            fields.values_mut().for_each(|field| hash_handles_again(field, value));
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(|row| hash_handles_again(row, value)),
+        _ => {}
+    }
+}
+
 /// The same rows, had each of these texts held `value`. A proof beside a text repeats its digest, so that changes, too.
 fn rows_with(value: &str, records: &[TelemetryRecord]) -> Vec<TelemetryRecord> {
     let mut texts = BTreeSet::new();
-    digests_of_texts(&serde_json::to_value(records).unwrap(), &mut texts);
-    let mut rows = serde_json::to_string(records).unwrap();
+    let mut rows = serde_json::to_value(records).unwrap();
+    hash_handles_again(&mut rows, value);
+    digests_of_texts(&rows, &mut texts);
+    let mut rows = rows.to_string();
     for text in texts {
         rows = rows.replace(&text, &digest(format!("{text} with {value}").as_bytes()));
     }

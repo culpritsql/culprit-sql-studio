@@ -28,6 +28,7 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::{Counter, MeasurementScope, NativeIdentity, Result, SharedResourceKind};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -367,12 +368,13 @@ fn decode(
         [("pool_id", "grant_pool_id"), ("group_id", "grant_group_id"), ("resource_semaphore_id", "grant_semaphore_id")]
     {
         if let Some(value) = optional_counter(row, alias)? {
-            grant.native_properties.insert(name.into(), value);
+            grant.native_properties.insert(name.into(), value.into());
         }
     }
     for (name, alias) in [("sql_handle", "grant_sql_handle"), ("plan_handle", "grant_plan_handle")] {
         if let Some(value) = raw_handle(row, alias)? {
-            grant.native_properties.insert(name.into(), format!("0x{}", value.to_ascii_uppercase()));
+            let handle = Handle::from(format!("0x{}", value.to_ascii_uppercase()));
+            grant.native_properties.insert(name.into(), handle.into());
         }
     }
     if !grant.is_valid() {

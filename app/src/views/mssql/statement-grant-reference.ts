@@ -30,7 +30,7 @@ function sameCapture(left: CaptureIdentity, right: CaptureIdentity): boolean {
 }
 
 function sameEntry(left: CachedStatementIdentity, right: CachedStatementIdentity): boolean {
-  return left.plan_handle === right.plan_handle && left.sql_handle === right.sql_handle
+  return left.plan_handle === right.plan_handle && left.sql_handle === right.sql_handle && left.twin === right.twin
     && left.statement_start_bytes === right.statement_start_bytes && left.statement_end_bytes === right.statement_end_bytes
     && left.created_without_offset === right.created_without_offset && left.plan_generation === right.plan_generation;
 }

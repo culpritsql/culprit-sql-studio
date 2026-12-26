@@ -3,7 +3,7 @@ use culprit_check_kit::recorded_statement::{
     CallLevel, FoundQueries, RecordedName, RecordedPlan, SeenRunning, StatementHash, StatementIdentity, TextKey,
 };
 use culprit_model::{
-    NativePlanIdentity, NativeQueryIdentity, TelemetryInterval, WaitClass,
+    NativePlanIdentity, NativeQueryIdentity, NativeValue, TelemetryInterval, WaitClass,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{RecordedPeriod, RecordedQuery},
@@ -17,7 +17,7 @@ pub(super) struct OneQueryPerStatement;
 impl RecordedStatements for OneQueryPerStatement {
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
         Some(StatementIdentity {
-            hash: StatementHash::OfTables(query.context.get("fingerprint")?),
+            hash: StatementHash::OfTables(query.context.get("fingerprint")?.shown()?),
             text_key: TextKey::NotKept,
             text: query.text,
             told_apart_by: BTreeMap::new(),
@@ -41,7 +41,7 @@ impl RecordedStatements for OneQueryPerStatement {
 
 struct Query {
     query: NativeQueryIdentity,
-    context: BTreeMap<String, String>,
+    context: BTreeMap<String, NativeValue>,
     text: Option<&'static str>,
     work: RecordedWork,
 }
@@ -260,7 +260,7 @@ fn a_sum_of_many_statements_counts_all_of_them_as_left_out() {
 fn a_statement_that_others_called_does_not_count_twice_when_it_is_left_out() {
     // Others have more of each kind of work.
     let mut called = query("inner", work(1.0, 1.0));
-    called.context.insert("called".into(), String::new());
+    called.context.insert("called".into(), "".into());
     let mut queries: Vec<_> = busy(5).into_iter().map(|query| Query { work: work(2.0, 1000.0), ..query }).collect();
     queries.push(called);
     let left_out = |ranked: RankedStatements| {

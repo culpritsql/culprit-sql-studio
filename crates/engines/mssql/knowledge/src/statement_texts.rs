@@ -50,7 +50,7 @@ impl WantedText {
 
     /// The whole text that the client sent, or the whole procedure.
     pub fn batch(code: &CodeIdentity, largest: u32) -> Self {
-        Self { source: Source::Handle(code.handle().to_owned()), start: 0, end: -1, largest }
+        Self { source: Source::Handle(code.for_the_server().to_owned()), start: 0, end: -1, largest }
     }
 
     /// The last batch of an idle session, or the procedure that it called. The two times are those of its last request.

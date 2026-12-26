@@ -5,7 +5,7 @@
 //! same after somebody changed the procedure, and equal hashes only say that two statements are alike.
 use super::taking_part::{SeenAt, rest_of_the_chain};
 use culprit_model::{
-    ActivityKey, Result, UtcInstant,
+    ActivityKey, OriginalDigest, Result, UtcInstant,
     i18n::{Message, MessageValue},
     message,
 };
@@ -38,7 +38,7 @@ pub fn remember_texts<Row>(read: &ChainRead<'_, Row>, watch: &mut PollWatch) -> 
         return Ok(());
     }
     let with_text = read.said.answers.iter().filter(|answer| answer.has_text());
-    let statements = with_text.filter_map(Name::of_answer).map(Name::digest).collect::<Result<_>>()?;
+    let statements = with_text.filter_map(Name::of_answer).map(Name::proof).collect::<Result<_>>()?;
     let read_at = UtcInstant::parse(read.read_at)?;
     watch.remember_texts(EarlierTexts { capture: read.capture.clone(), read_at, statements });
     Ok(())
@@ -71,7 +71,7 @@ pub fn earlier_texts<N: NativeSessionDetails + Clone, L: ActivityLock + Clone>(
     let asked = own.iter().chain(&others.members);
     let names: Vec<_> = asked.map(|one| Name::of(one.work_name(), one.query_hash.as_deref())).collect();
     let everybody_has_a_name = names.iter().all(Option::is_some);
-    let wanted = names.into_iter().flatten().map(Name::digest).collect::<Result<BTreeSet<_>>>()?;
+    let wanted = names.into_iter().flatten().map(Name::proof).collect::<Result<BTreeSet<_>>>()?;
     let known = |read: &EarlierTexts| read.statements.intersection(&wanted).count();
     let best = watch.texts.iter().filter(|read| known(read) > 0).max_by_key(|read| known(read));
     let Some(best) = best else { return Ok(None) };
@@ -112,8 +112,8 @@ impl<'r> Name<'r> {
         Self::of(answer.ran.clone(), answer.query_hash.as_deref())
     }
 
-    fn digest(self) -> Result<String> {
-        culprit_protocol::capture_digest(&("statement-text-v2", &self.work, self.hash))
+    fn proof(self) -> Result<OriginalDigest> {
+        culprit_protocol::capture_digest(&("statement-text-v2", &self.work, self.hash)).map(Into::into)
     }
 }
 

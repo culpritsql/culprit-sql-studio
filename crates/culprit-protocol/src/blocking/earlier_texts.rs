@@ -1,7 +1,7 @@
 //! Reads that brought back the SQL of statements which a poll only names. The next case with one of these statements can
 //! show its text at once.
 use crate::DiagnosticCaptureRef;
-use culprit_model::{UtcInstant, valid_digest};
+use culprit_model::{OriginalDigest, UtcInstant};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -18,14 +18,14 @@ pub struct EarlierTexts {
     pub capture: DiagnosticCaptureRef,
     pub read_at: UtcInstant,
     /// A digest of the name and the hash that the server gave each statement. It is only compared.
-    pub statements: BTreeSet<String>,
+    pub statements: BTreeSet<OriginalDigest>,
 }
 
 impl EarlierTexts {
     pub fn is_valid(&self) -> bool {
         self.capture.is_valid()
             && (1..=crate::activity::MAX_CHAIN_MEMBERS).contains(&self.statements.len())
-            && self.statements.iter().all(|statement| valid_digest(statement))
+            && self.statements.iter().all(OriginalDigest::is_valid)
     }
 }
 
@@ -62,7 +62,7 @@ mod tests {
                 source_scope_id: "2".repeat(64),
             },
             read_at: UtcInstant::parse("2026-11-13T11:00:00Z").unwrap(),
-            statements: statements.iter().map(|name| name.to_string().repeat(64)).collect(),
+            statements: statements.iter().map(|name| name.to_string().repeat(64).into()).collect(),
         }
     }
 

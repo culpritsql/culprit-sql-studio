@@ -549,6 +549,7 @@ fn cached_grant_text_preserves_independent_qualification_and_bounds_entry_explan
         snapshot_key: "read-key".into(),
         observation_key: "entry-key".into(),
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,

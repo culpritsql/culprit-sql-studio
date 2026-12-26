@@ -224,7 +224,8 @@
             },
             "query_hash": null,
             "statement_identity": {
-              "id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+              "id": "text",
+              "original": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
               "qualifiers": {
                 "database_id": "7",
                 "native_object": "sys.dm_exec_requests.sql_handle",
@@ -249,7 +250,8 @@
             }
           },
           "statement_identity": {
-            "id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+            "id": "text",
+            "original": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
             "qualifiers": {
               "database_id": "7",
               "native_object": "sys.dm_exec_requests.sql_handle",

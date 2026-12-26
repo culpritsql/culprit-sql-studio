@@ -11,7 +11,8 @@ use crate::row::{NativeRow, invalid_data, optional_signed_integer, optional_text
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Counter;
-use culprit_model::Result;
+use culprit_model::{OriginalDigest, Result};
+use culprit_mssql_portable::Handle;
 use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
 use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,8 +71,9 @@ pub fn parameters(row: &NativeRow, context: &CachedStatementContext) -> Result<O
 
 #[derive(Default)]
 pub struct Bindings {
-    pairs: BTreeMap<String, String>,
-    admitted: BTreeSet<String>,
+    /// The plan and its text.
+    pairs: BTreeMap<Handle, Handle>,
+    admitted: BTreeSet<OriginalDigest>,
 }
 impl Bindings {
     pub fn observe(&mut self, rows: &[NativeRow]) -> Result<()> {
@@ -84,9 +86,9 @@ impl Bindings {
         if !context.is_valid() || !context.identity.has_plan_handle() || !context.identity.has_sql_handle() {
             return Ok(false);
         }
-        let plan = context.identity.plan_handle.to_ascii_lowercase();
-        let sql = context.identity.sql_handle.to_ascii_lowercase();
-        let key = context.identity.key()?;
+        let plan = context.identity.plan_handle.canonical();
+        let sql = context.identity.sql_handle.canonical();
+        let key = context.identity.proof()?;
         if let Some(previous) = self.pairs.get(&plan)
             && previous != &sql
         {
@@ -103,7 +105,7 @@ impl Bindings {
         Ok(true)
     }
     pub fn contains(&self, context: &CachedStatementContext) -> bool {
-        context.identity.key().is_ok_and(|key| self.admitted.contains(&key))
+        context.identity.proof().is_ok_and(|key| self.admitted.contains(&key))
     }
     pub async fn verify<R: SqlServerSession>(&self, reader: &mut R) -> Result<VerifiedBindings> {
         if self.pairs.is_empty() {
@@ -118,7 +120,7 @@ impl Bindings {
     pub fn parameter(&self) -> SqlParameter {
         let mut selectors = String::from("<plans>");
         for plan in self.pairs.keys() {
-            selectors.push_str(&format!("<plan handle=\"{plan}\"/>"));
+            selectors.push_str(&format!("<plan handle=\"{}\"/>", plan.for_the_server()));
         }
         selectors.push_str("</plans>");
         SqlParameter::Text(selectors)
@@ -130,12 +132,12 @@ impl Bindings {
         let mut seen = BTreeSet::new();
         let mut verified = VerifiedBindings::default();
         for row in rows {
-            let plan = text(&row, "plan_handle")?.to_ascii_lowercase();
+            let plan = Handle::from(text(&row, "plan_handle")?).canonical();
             let Some(expected) = self.pairs.get(&plan) else { return Err(invalid_data()) };
             if !seen.insert(plan.clone()) {
                 return Err(invalid_data());
             }
-            if optional_text(&row, "sql_handle")?.is_some_and(|sql| sql.eq_ignore_ascii_case(expected)) {
+            if optional_text(&row, "sql_handle")?.is_some_and(|sql| expected.is_same(&sql.into())) {
                 verified.pairs.insert(plan, expected.clone());
             }
         }
@@ -158,13 +160,13 @@ impl Bindings {
 
 #[derive(Default)]
 pub struct VerifiedBindings {
-    pairs: BTreeMap<String, String>,
+    pairs: BTreeMap<Handle, Handle>,
 }
 impl VerifiedBindings {
     pub fn contains(&self, context: &CachedStatementContext) -> bool {
         self.pairs
-            .get(&context.identity.plan_handle.to_ascii_lowercase())
-            .is_some_and(|sql| sql.eq_ignore_ascii_case(&context.identity.sql_handle))
+            .get(&context.identity.plan_handle.canonical())
+            .is_some_and(|sql| sql.is_same(&context.identity.sql_handle))
     }
 }
 

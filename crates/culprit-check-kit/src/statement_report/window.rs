@@ -4,7 +4,7 @@
 use super::CountedServer;
 use crate::statement_changes::{ChangedStatement, EntryKey, StatementInterval, entry_key};
 use culprit_model::{
-    NativeQueryIdentity, ObservationBounds, Result,
+    NativeQueryIdentity, NativeValue, ObservationBounds, Result,
     error_detail::DeliveryProblem,
     locate_error,
     plan::DefinitionPayload,
@@ -24,7 +24,7 @@ pub struct Definition<'a> {
     pub identity: &'a NativeQueryIdentity,
     pub origin: StatementOrigin,
     pub sql: &'a DefinitionPayload,
-    pub context: &'a BTreeMap<String, String>,
+    pub context: &'a BTreeMap<String, NativeValue>,
 }
 
 #[derive(Default)]

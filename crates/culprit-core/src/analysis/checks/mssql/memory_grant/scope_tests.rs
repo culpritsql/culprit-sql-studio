@@ -10,6 +10,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
     workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeSet;
 
@@ -195,6 +196,27 @@ fn overlapping_reads_do_not_sum_the_same_qualified_entries_counters() {
     assert_eq!(view.reads.len(), 2);
     assert_eq!(view.entries.len(), 2);
     assert_ne!(view.entries[0].snapshot_key, view.entries[1].snapshot_key);
+}
+
+/// Two reads number their entries on their own, so what everybody sees of two entries can be the same.
+#[test]
+fn two_statements_of_two_reads_that_differ_only_in_their_handles_are_two_findings() {
+    let mut snapshot = snapshot();
+    let grants = &mut snapshot.pressure.as_mut().unwrap().native.grants;
+    let mut again = grants[0].clone();
+    again.capture.observation_id = "grant-read-b".into();
+    again.observations[0].context.identity.plan_handle = "0xAABB".into();
+    let names = [&grants[0], &again].map(|read| read.entry_key(&read.observations[0]).unwrap());
+    assert_eq!(names[0], names[1]);
+    grants.push(again.clone());
+    let ids = memory_grant(&snapshot).iter().map(|finding| finding.id.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(ids, [format!("memory-grant:{}", names[0]), format!("memory-grant:{}-2", names[0])].into());
+
+    // The same statement can have another number in the other read.
+    let same = snapshot.pressure.as_ref().unwrap().native.grants[0].observations[0].context.identity.clone();
+    let grants = &mut snapshot.pressure.as_mut().unwrap().native.grants;
+    grants[1].observations[0].context.identity = CachedStatementIdentity { twin: 1, ..same };
+    assert_eq!(memory_grant(&snapshot).len(), 1);
 }
 
 #[test]

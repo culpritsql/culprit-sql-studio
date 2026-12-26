@@ -15,6 +15,7 @@ const PREFIX: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 fn context(sql: &str) -> CachedStatementContext {
     CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: (PREFIX.encode_utf16().count() * 2).try_into().unwrap(),

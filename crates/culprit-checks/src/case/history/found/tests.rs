@@ -2,7 +2,7 @@ use super::*;
 use crate::blocking::made_up_engine::{receipt, request};
 use culprit_check_kit::recorded_statement::{RecordedPlan, StatementIdentity};
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant,
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, NativeValue, UtcInstant,
     derived_diagnosis::DerivedParticipantRole as Role,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::{StatementOrigin, family::RecordedQuery},
@@ -32,7 +32,7 @@ impl RecordedStatements for Labels {
     fn find(&self, seen: &SeenRunning<'_>, recorded: &[RecordedName<'_>], complete: bool) -> FoundQueries {
         assert_eq!((seen.at, seen.database), (&UtcInstant::parse(SEEN_AT).unwrap(), "shop"));
         let number = seen.code.map(|code| code.id.as_str());
-        let has_label = |one: &RecordedName<'_>| one.context.get(LABEL).map(String::as_str) == seen.query_hash;
+        let has_label = |one: &RecordedName<'_>| one.context.get(LABEL).and_then(NativeValue::shown) == seen.query_hash;
         let labelled: Vec<_> = (0..recorded.len()).filter(|&place| has_label(&recorded[place])).collect();
         let own = labelled.iter().find(|&&place| Some(recorded[place].query.query_id.as_str()) == number);
         match (own, labelled.is_empty(), seen.history_name) {
@@ -83,7 +83,7 @@ fn definition(id: &str, label: &str) -> QueryDefinition {
         monitoring_template_id: None,
         identity: query(id),
         variant_family: None,
-        context: [(LABEL.to_owned(), label.to_owned())].into(),
+        context: [(LABEL.to_owned(), label.into())].into(),
         context_available: true,
         source_text_bytes: None,
         sql: unread(),

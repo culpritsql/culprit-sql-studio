@@ -313,7 +313,7 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
         return Err(culprit_model::locate_error!(invalid()));
     }
     let (from, until) = read.canonical_interval()?;
-    serde_json::to_vec(&(
+    culprit_protocol::capture_id(&(
         "native-cached-statement-read-v1",
         read_id,
         read.target,
@@ -325,8 +325,6 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
         until,
         &snapshot.sources,
     ))
-    .map(|bytes| digest(&bytes))
-    .map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 /// The completed source owner supplies its actual identity. Hashing it neither authenticates a capture nor

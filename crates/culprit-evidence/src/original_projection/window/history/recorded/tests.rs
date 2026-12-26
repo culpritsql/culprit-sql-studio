@@ -19,7 +19,7 @@ fn definition(id: &str, origin: StatementOrigin, text: Option<&str>) -> QueryDef
         monitoring_template_id: None,
         identity: NativeQueryIdentity { query_id: format!("native {id}"), qualifiers: BTreeMap::new() },
         variant_family: None,
-        context: [("handle".into(), format!("handle of {id}"))].into(),
+        context: [("handle".into(), format!("handle of {id}").into())].into(),
         context_available: true,
         source_text_bytes: None,
         sql: match text {
@@ -138,7 +138,7 @@ fn a_query_has_all_its_plans_runs_and_waits() {
     let recorded = hour.recorded().unwrap();
     let [query] = &recorded.queries[..] else { panic!("one query") };
     assert_eq!((query.query.query_id.as_str(), query.text), ("native a", Some(TEXT)));
-    assert_eq!(query.context["handle"], "handle of a");
+    assert_eq!(query.context["handle"], "handle of a".into());
     assert_eq!(query.plans.iter().map(|plan| plan.plan_id.as_str()).collect::<Vec<_>>(), ["41", "42"]);
     assert_eq!((query.work.calls, query.work.elapsed_ms, locks(&query.work)), (5.0, Some(80.0), 30.0));
     assert_eq!(query.work.extent, WorkExtent::Exact);

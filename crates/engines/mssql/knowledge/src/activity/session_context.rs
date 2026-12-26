@@ -79,7 +79,7 @@ pub struct MssqlRequestExecution {
     /// Query Store's handle of the current statement. SQL Server names none while Query Store is off and for a
     /// statement that Query Store doesn't record, such as WAITFOR, and SQL Server 2012 never does. So a missing handle
     /// doesn't say that Query Store lacks the statement.
-    pub statement_handle: Option<String>,
+    pub statement_handle: Option<Handle>,
     /// Query Store's ID of the settings that the statement was compiled with.
     pub statement_context: Option<String>,
     pub plan_hash: Option<String>,
@@ -148,7 +148,7 @@ impl MssqlRequestExecution {
             .into_iter()
             .flatten()
             .all(|id| native_count(id))
-            && self.statement_handle.as_deref().is_none_or(|handle| native_hex(handle, MAX_HANDLE_BYTES))
+            && self.statement_handle.as_ref().is_none_or(|handle| handle.is_valid() && !handle.is_literal())
             && self.plan_hash.as_deref().is_none_or(|hash| native_hex(hash, PLAN_HASH_BYTES))
     }
 }

@@ -1,6 +1,6 @@
 //! Original Query Store identities and already-redacted payloads, before a host names their definitions.
 use culprit_model::{
-    NativePlanIdentity, NativeQueryIdentity,
+    NativePlanIdentity, NativeQueryIdentity, NativeValue,
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::{QueryVariantFamily, StatementOrigin},
 };
@@ -22,7 +22,7 @@ pub struct StoredQuery {
     pub monitoring_template_id: Option<String>,
     pub variant_family: Option<QueryVariantFamily>,
     /// The handles and the name above, and the native settings that it was compiled with.
-    pub context: BTreeMap<String, String>,
+    pub context: BTreeMap<String, NativeValue>,
     pub context_available: bool,
     pub source_text_bytes: Option<usize>,
     pub sql: DefinitionPayload,

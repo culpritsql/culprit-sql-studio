@@ -2619,7 +2619,7 @@ fn cli_query_progress_json_names_the_session_hides_the_statement_and_withholds_c
     assert!(projected["current_work_report"].is_null());
     assert!(projected["plan"]["raw"].is_null());
     assert_eq!(projected["session"], "canary-sess-99");
-    assert_eq!(projected["request_key"], "canary-request-key-77");
+    assert!(projected["request_key"].is_null(), "it covers the server's name of the statement");
 
     let mut foreign = progress;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");

@@ -9,6 +9,7 @@ fn remembered(sql: &str, runs: u64, granted_kb: u64, used_kb: u64) -> StatementG
     StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x01".into(),
                 sql_handle: "0x02".into(),
                 statement_start_bytes: 0,

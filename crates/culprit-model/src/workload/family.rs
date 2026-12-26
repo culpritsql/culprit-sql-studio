@@ -12,7 +12,7 @@ use super::{
     sum_of,
 };
 use crate::{
-    TelemetryInterval,
+    NativeValue, TelemetryInterval,
     identity::{NativePlanIdentity, NativeQueryIdentity},
     native_counters::MAX_EXACT_COUNT,
     valid_digest,
@@ -30,7 +30,7 @@ pub const MAX_FAMILY_PERIODS: usize = 24;
 pub struct RecordedQuery<'a> {
     pub query: &'a NativeQueryIdentity,
     /// What else the source recorded with the definition.
-    pub context: &'a BTreeMap<String, String>,
+    pub context: &'a BTreeMap<String, NativeValue>,
     /// `None` until the source delivered it.
     pub text: Option<&'a str>,
     /// Empty when the source keeps no plans.

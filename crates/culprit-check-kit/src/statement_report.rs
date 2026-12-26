@@ -11,7 +11,7 @@ pub use window::{CounterPoint, Definition, Definitions, Intervals};
 
 use crate::statement_changes::CountedStatements;
 use culprit_model::{
-    EngineId, MeasurementScope, Result,
+    EngineId, MeasurementScope, NativeValue, Result,
     i18n::Message,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, StatementCounter},
     waits::WaitStat,
@@ -75,7 +75,7 @@ pub trait CountedServer: Copy {
         None
     }
     /// Whether a session of another user showed the SQL with this context. The same names can mean other tables for it.
-    fn is_text_of_another_user(_context: &BTreeMap<String, String>) -> bool {
+    fn is_text_of_another_user(_context: &BTreeMap<String, NativeValue>) -> bool {
         false
     }
 }

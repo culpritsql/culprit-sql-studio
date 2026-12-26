@@ -8,14 +8,18 @@ use crate::plan_cache::{
     runtime::read::StatementSource,
 };
 use culprit_mssql_portable::reports::statements::StatementGrantReference;
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Findings, MetricEvidence, MetricValue, Scan,
     Tense, Verdict, Wording, Words, WorstCases, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::{
-    CaptureIdentity, Counter, Fix, Metric, MetricKey, Result, SectionProvenance, Severity, SourceState, Unit,
+    CaptureIdentity, Counter, Fix, Metric, MetricKey, OriginalDigest, Result, SectionProvenance, Severity, SourceState,
+    Unit,
     finding::{
         Actionability, Category, Confidence, FindingFacts, Subject, SubjectKind, VerificationBasis, WorkloadDependency,
     },
@@ -34,6 +38,7 @@ struct RetainedEntry<'a> {
     snapshot_key: String,
     capture: &'a CaptureIdentity,
     entry_key: String,
+    entry_proof: OriginalDigest,
     grant: GrantEntry<'a>,
     qualified: bool,
     state: SourceState,
@@ -111,6 +116,7 @@ fn retained_entries<'a>(read: RetainedGrantRead<'a>, outcome: Option<SourceState
                 snapshot_key: read.snapshot_key.clone(),
                 capture: read.capture,
                 entry_key: entry.entry_key(&read.scope_key).ok()?,
+                entry_proof: entry.entry_proof(&read.scope_key).ok()?,
                 grant: entry,
                 qualified: read.qualified,
                 state: read.coverage.state,
@@ -151,11 +157,17 @@ impl<'a> Diagnosis for MemoryGrantDiagnosis<'a> {
                 .then_with(|| (&left.entry_key, &left.snapshot_key).cmp(&(&right.entry_key, &right.snapshot_key)))
         });
         let mut unique = BTreeSet::new();
+        let mut named = BTreeMap::<&str, u32>::new();
         Ok(cases
             .into_iter()
-            .filter(|(entry, _)| unique.insert(entry.entry_key.as_str()))
+            .filter(|(entry, _)| unique.insert(&entry.entry_proof))
             .map(|(entry, averages)| {
-                let subject_key = entry.entry_key.clone();
+                let before = named.entry(&entry.entry_key).or_default();
+                *before += 1;
+                let subject_key = match *before {
+                    1 => entry.entry_key.clone(),
+                    place => format!("{}-{place}", entry.entry_key),
+                };
                 let subject = Subject { kind: SubjectKind::Query, name: subject_key.clone() };
                 let metrics = metrics(entry.grant.row, averages);
                 let case = RecordedImbalance { entry: entry.clone(), averages };

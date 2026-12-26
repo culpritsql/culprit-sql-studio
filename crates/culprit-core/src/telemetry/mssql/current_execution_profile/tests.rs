@@ -1,7 +1,6 @@
 use super::MssqlCurrentExecutionProfilePoint;
 use crate::telemetry::{ActivityRequestFocus, current_request_work::tests as work};
 use culprit_model::Counter;
-use culprit_model::NativeIdentity;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_mssql::request_work::execution_profile::{
     CurrentExecutionProfileEvidence, ExecutionTaskContext, MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators,
@@ -30,8 +29,7 @@ fn native_point() -> (NativeExecutionPoint, ActivityRequestFocus) {
     };
     let statement = row.statement.clone();
     let mut work = row.work.clone();
-    work.request_plan =
-        Some(NativeIdentity::new("CCDD").qualified("native_object", "sys.dm_exec_requests.plan_handle"));
+    work.request_plan = Some(culprit_mssql_portable::Handle::from("CCDD").identity("sys.dm_exec_requests.plan_handle"));
     let task = |address: u32| MssqlWorkerTask {
         address: format!("{address:016X}"),
         state: "RUNNING".into(),

@@ -111,7 +111,8 @@
         },
         "query_hash": "0123456789ABCDEF",
         "statement_identity": {
-          "id": "46504650",
+          "id": "text",
+          "original": "46504650",
           "qualifiers": {
             "database_id": "7",
             "native_object": "sys.dm_exec_requests.sql_handle",

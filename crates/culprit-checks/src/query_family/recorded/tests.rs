@@ -1,6 +1,8 @@
 use super::*;
 use culprit_check_kit::recorded_statement::{FoundQueries, RecordedName, RecordedPlan, SeenRunning};
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity, plan::DefinitionPayload, workload::family::RecordedWork};
+use culprit_model::{
+    NativePlanIdentity, NativeQueryIdentity, NativeValue, plan::DefinitionPayload, workload::family::RecordedWork,
+};
 
 /// An engine that doesn't exist, so the rule is tested without the names of a real one.
 struct MadeUpEngine {
@@ -14,7 +16,7 @@ const ENGINE: MadeUpEngine = MadeUpEngine { hashes_tables: true, keeps_text_keys
 impl RecordedStatements for MadeUpEngine {
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
         let context = query.context;
-        let recorded = |name: &str| context.get(name).map(String::as_str);
+        let recorded = |name: &str| context.get(name).and_then(NativeValue::shown);
         let hash = recorded("fingerprint")?;
         let differences = [(FamilyDifference::Batch, "script"), (FamilyDifference::Object, "routine")];
         Some(StatementIdentity {
@@ -53,7 +55,7 @@ impl RecordedStatements for MadeUpEngine {
 
 struct Definition {
     query: NativeQueryIdentity,
-    context: BTreeMap<String, String>,
+    context: BTreeMap<String, NativeValue>,
     text: Option<&'static str>,
     calls: f64,
     elapsed_ms: f64,
@@ -341,7 +343,7 @@ struct WithoutHashes;
 
 impl RecordedStatements for WithoutHashes {
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
-        let hash = StatementHash::NotKept { schema: query.context.get("schema")? };
+        let hash = StatementHash::NotKept { schema: query.context.get("schema")?.shown()? };
         Some(StatementIdentity { hash, text_key: TextKey::NotKept, ..ENGINE.identify(query)? })
     }
 

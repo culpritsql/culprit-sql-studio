@@ -4,6 +4,7 @@ use crate::row::{NativeRow, RowError, count, decode_rows, integer, invalid_data,
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{Result, coverage::UnreadCount};
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::CollectionStop;
 
 pub const MAX_APPLICATION_ENTRIES: usize = 10_000;
@@ -163,7 +164,7 @@ async fn selected_entries<R: SqlServerSession>(
         .into_iter()
         .collect::<Vec<_>>();
     let (mut entries, mut unread_counts) = (Vec::new(), Vec::new());
-    let mut identities = std::collections::BTreeSet::new();
+    let (mut identities, mut twins) = (std::collections::BTreeSet::new(), Twins::default());
     for batch in hashes.chunks(MAX_HASH_SELECTORS) {
         let limit = MAX_APPLICATION_ENTRIES - entries.len() + 1;
         let mut parameters = vec![SqlParameter::Integer(limit as i64)];
@@ -173,10 +174,11 @@ async fn selected_entries<R: SqlServerSession>(
         if entries.len() + rows.len() > MAX_APPLICATION_ENTRIES {
             return Err(CollectionStop::RowLimit.error());
         }
-        for entry in decode_rows(&rows, &mut unread_counts, |row| decode(row, layout))? {
-            if !identities.insert(entry.context.identity.key()?) {
+        for mut entry in decode_rows(&rows, &mut unread_counts, |row| decode(row, layout))? {
+            if !identities.insert(entry.context.identity.proof()?) {
                 return Err(invalid_data());
             }
+            twins.number(&mut entry.context.identity)?;
             entries.push(entry);
         }
     }

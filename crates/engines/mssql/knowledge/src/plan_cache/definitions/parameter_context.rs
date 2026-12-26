@@ -1,9 +1,6 @@
 //! Original scalar facts are bound to one retained statement, not an execution count.
 use super::{binding::PayloadBinding, *};
-use culprit_model::plan::{
-    digest,
-    facts::{PlanParameterContext, PlanParameterIssue, redact_parameter_context},
-};
+use culprit_model::plan::facts::{PlanParameterContext, PlanParameterIssue, redact_parameter_context};
 use culprit_model::serialization::json_size;
 
 pub const MAX_MSSQL_PARAMETER_CONTEXT_BYTES: usize = 16 * 1024;
@@ -77,7 +74,7 @@ impl MssqlParameterContextProof {
         value: &MssqlRetainedPlanDefinition,
         context: &PlanParameterContext,
     ) -> Result<OriginalDigest> {
-        serde_json::to_vec(&(
+        culprit_protocol::capture_digest(&(
             "mssql-retained-parameter-context-v1",
             scope,
             &value.context,
@@ -86,8 +83,7 @@ impl MssqlParameterContextProof {
             PayloadBinding::from(&value.batch_plan),
             context,
         ))
-        .map(|bytes| digest(&bytes).into())
-        .map_err(|_| culprit_model::locate_error!(invalid()))
+        .map(Into::into)
     }
 }
 

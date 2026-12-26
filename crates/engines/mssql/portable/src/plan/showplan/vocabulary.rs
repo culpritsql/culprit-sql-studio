@@ -15,6 +15,8 @@ pub(super) enum AttrClass {
     SignedInt,
     Bool,
     HexHash,
+    /// Shown only if it is made of nothing in the text.
+    Handle,
     Version,
     Timestamp,
     Enum(&'static [&'static str]),
@@ -185,7 +187,8 @@ fn statement_attr(attr: &str) -> AttrClass {
         "StatementType" => AttrClass::Enum(STATEMENT_TYPES),
         "StatementOptmLevel" => AttrClass::Enum(&["FULL", "TRIVIAL"]),
         "StatementOptmEarlyAbortReason" => AttrClass::Enum(redaction::EARLY_ABORT_REASONS),
-        "QueryHash" | "QueryPlanHash" | "StatementSqlHandle" | "BatchSqlHandle" => AttrClass::HexHash,
+        "QueryHash" | "QueryPlanHash" => AttrClass::HexHash,
+        "StatementSqlHandle" | "BatchSqlHandle" => AttrClass::Handle,
         "RetrievedFromCache" | "SecurityPolicyApplied" | "BatchModeOnRowStoreUsed" | "ContainsInlineScalarTsqlUdfs" => {
             AttrClass::Bool
         }

@@ -52,7 +52,7 @@ fn execution_scope<Focus: ExecutionFocus>(point: &MssqlCurrentExecutionProfilePo
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    encoded_digest(&(
+    culprit_protocol::capture_id(&(
         "mssql-current-execution-relational-input-scope-v1",
         &point.context,
         point.focus.parent(),
@@ -104,5 +104,5 @@ fn execution_input<Focus: ExecutionFocus>(
 }
 
 fn encoded_digest(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+    culprit_protocol::capture_digest(value)
 }

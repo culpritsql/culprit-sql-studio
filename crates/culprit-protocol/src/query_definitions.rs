@@ -3,7 +3,7 @@
 
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{
-    OriginalDigest, Result,
+    NativeValue, OriginalDigest, Result,
     error_detail::CollectionStop,
     identity::{NativePlanIdentity, NativeQueryIdentity, native_properties_valid},
     native_counters::NativeCounterSet,
@@ -112,7 +112,7 @@ pub struct QueryDefinition {
     #[ts(optional)]
     pub variant_family: Option<culprit_model::workload::QueryVariantFamily>,
     /// Native context settings are opaque source facts, independent of localized labels.
-    pub context: std::collections::BTreeMap<String, String>,
+    pub context: std::collections::BTreeMap<String, NativeValue>,
     pub context_available: bool,
     pub source_text_bytes: Option<String>,
     pub sql: DefinitionPayload,
@@ -137,7 +137,10 @@ impl QueryDefinition {
             && (self.monitoring_template_id.is_none() || self.origin == StatementOrigin::CulpritMonitoring)
             && self.sql.is_valid()
             && self.context.len() <= 32
-            && self.context.iter().all(|(name, value)| name.len() <= 64 && value.len() <= Self::MAX_CONTEXT_VALUE_BYTES)
+            && self
+                .context
+                .iter()
+                .all(|(name, value)| name.len() <= 64 && value.for_the_server().len() <= Self::MAX_CONTEXT_VALUE_BYTES)
     }
 }
 

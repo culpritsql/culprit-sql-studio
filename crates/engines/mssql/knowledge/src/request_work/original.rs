@@ -8,6 +8,7 @@ use culprit_model::{
     time::{ObservationBounds, canonical_time},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::request_work::NativeRequestOrigin;
 use culprit_protocol::{
@@ -18,6 +19,14 @@ use culprit_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// The column that names the plan of a request.
+pub(crate) const REQUEST_PLAN: &str = "sys.dm_exec_requests.plan_handle";
+
+/// The handle of the plan that a request ran with, if this identity is one.
+pub(crate) fn request_plan(plan: &NativeIdentity) -> Option<Handle> {
+    Handle::of(plan, REQUEST_PLAN)
+}
 
 pub(crate) fn redact_showplan_payload(text: &str) -> DefinitionPayload {
     redact_showplan_payload_in(text, culprit_mssql_portable::PROFILE.grammar())
@@ -97,7 +106,7 @@ impl MssqlCurrentRequestPlan {
             Self::NoFinishedRun { .. } | Self::Unavailable { .. } => true,
             Self::Observed { context, .. } => {
                 let identity = &context.identity;
-                identity.sql_handle.strip_prefix("0x").is_some_and(|handle| handle.eq_ignore_ascii_case(&statement.id))
+                identity.sql_handle.is_same(&statement.for_the_server().into())
                     && statement.qualifiers.get("statement_start_offset")
                         == Some(&identity.statement_start_bytes.to_string())
                     && statement.qualifiers.get("statement_end_offset")
@@ -140,25 +149,13 @@ impl MssqlCurrentRequestWork {
             && [self.reads, self.writes, self.logical_reads, self.rows_returned]
                 .into_iter()
                 .all(crate::row::fits_bigint)
-            && self.request_plan.as_ref().is_none_or(|plan| {
-                plan.is_valid()
-                    && plan.qualifiers.get("native_object").map(String::as_str)
-                        == Some("sys.dm_exec_requests.plan_handle")
-                    && !plan.id.is_empty()
-                    && plan.id.len() <= 128
-                    && plan.id.len().is_multiple_of(2)
-                    && plan.id.bytes().all(|v| v.is_ascii_hexdigit())
-                    && !plan.id.bytes().all(|v| v == b'0')
-            })
+            && self.request_plan.as_ref().is_none_or(|plan| plan.is_valid() && request_plan(plan).is_some())
             && self.current_plan.is_valid()
             && match &self.current_plan {
-                MssqlCurrentRequestPlan::Observed { context, .. } => self.request_plan.as_ref().is_some_and(|plan| {
-                    context
-                        .identity
-                        .plan_handle
-                        .strip_prefix("0x")
-                        .is_some_and(|handle| handle.eq_ignore_ascii_case(&plan.id))
-                }),
+                MssqlCurrentRequestPlan::Observed { context, .. } => {
+                    let plan = self.request_plan.as_ref().and_then(request_plan);
+                    plan.is_some_and(|plan| context.identity.plan_handle.is_same(&plan))
+                }
                 MssqlCurrentRequestPlan::NoFinishedRun { .. } => self.request_plan.is_some(),
                 MssqlCurrentRequestPlan::Unavailable { .. } => true,
             }

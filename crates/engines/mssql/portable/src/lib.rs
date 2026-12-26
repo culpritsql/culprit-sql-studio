@@ -8,6 +8,7 @@ mod brief_rules;
 mod calls;
 mod captured_parameters;
 mod dialect;
+mod handle;
 mod hints;
 pub mod index_builds;
 pub mod object_changes;
@@ -23,6 +24,7 @@ mod signal_rules;
 #[cfg(not(target_arch = "wasm32"))]
 mod sql_helpers;
 mod statement_markers;
+pub use handle::Handle;
 pub use statement_markers::mark_mssql_statements;
 
 #[cfg(feature = "native-profile")]

@@ -31,8 +31,8 @@ pub fn native_rows() -> Vec<NativeRow> {
         NativeRow::of(&[
             ("row_kind", Val::Text("entry".into())),
             ("observed_at", Val::Text(AT.into())),
-            ("plan_handle", Val::Text(context.identity.plan_handle.clone())),
-            ("sql_handle", Val::Text(context.identity.sql_handle)),
+            ("plan_handle", Val::Text(context.identity.plan_handle.for_the_server().into())),
+            ("sql_handle", Val::Text(context.identity.sql_handle.for_the_server().into())),
             ("size_in_bytes", Val::Int(32768)),
             ("cacheobjtype", Val::Text("Compiled Plan".into())),
             ("objtype", Val::Text("Proc".into())),
@@ -41,7 +41,7 @@ pub fn native_rows() -> Vec<NativeRow> {
         ]),
         NativeRow::of(&[
             ("row_kind", Val::Text("key".into())),
-            ("plan_handle", Val::Text(context.identity.plan_handle)),
+            ("plan_handle", Val::Text(context.identity.plan_handle.for_the_server().into())),
             ("attribute_name", Val::Text("set_options".into())),
             ("native_type", Val::Text("int".into())),
             ("attribute_value", Val::Text("251".into())),

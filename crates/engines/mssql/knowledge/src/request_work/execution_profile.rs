@@ -473,7 +473,7 @@ pub(crate) fn profile_point_key(
     focus: &impl ExecutionFocus,
     observed_at: &str,
 ) -> Result<String> {
-    serde_json::to_vec(&(
+    culprit_protocol::capture_id(&(
         "mssql-current-execution-profile-v1",
         context,
         focus.parent(),
@@ -481,8 +481,6 @@ pub(crate) fn profile_point_key(
         focus.statement_identity(),
         observed_at,
     ))
-    .map(|bytes| digest(&bytes))
-    .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {

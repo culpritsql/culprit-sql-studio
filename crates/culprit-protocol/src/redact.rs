@@ -4,7 +4,7 @@ use culprit_model::redact::{redact_counter_set, redact_identity, redact_resource
 use culprit_model::resources::{ConnectionOutcomeObservation, ConnectionOutcomeProfile};
 use culprit_model::time::canonical_time;
 use culprit_model::{
-    DatabaseIdentity, GrammarProfile, NativeQueryIdentity, REDACTED_PLACEHOLDER, Result, SourceOutcome,
+    DatabaseIdentity, GrammarProfile, NativeQueryIdentity, NativeValue, REDACTED_PLACEHOLDER, Result, SourceOutcome,
     StateSourceCoverage, error_detail::CollectionStop, hide_secrets,
 };
 
@@ -76,7 +76,7 @@ pub fn redact_shown_statements(shown: &mut ShownStatements, grammar: &GrammarPro
     shown.redact(grammar);
     for definition in &mut shown.definitions {
         redact_statement_identity(&mut definition.identity);
-        hide_secrets(definition.context.values_mut());
+        hide_secrets(definition.context.values_mut().filter_map(NativeValue::shown_mut));
     }
 }
 

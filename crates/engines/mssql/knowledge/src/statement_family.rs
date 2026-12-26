@@ -14,7 +14,7 @@ use culprit_check_kit::{
     workload_family::{FamilyPolicy, SampleSplit},
 };
 use culprit_model::{
-    NativePlanIdentity,
+    NativePlanIdentity, NativeValue,
     workload::family::{FamilyDifference, RecordedQuery},
 };
 
@@ -29,7 +29,7 @@ impl RecordedStatements for QueryStoreStatements {
     fn identify<'q>(&self, recorded: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
         let RecordedQuery { query, context, .. } = *recorded;
         let native = |name: &str| query.qualifiers.get(name).map(String::as_str);
-        let known = |name: &str| context.get(name).map(String::as_str);
+        let known = |name: &str| context.get(name).map(NativeValue::for_the_server);
         let handle = known(STATEMENT_HANDLE);
         let split = recorded.text.map(split_declaration);
         // The statement handle shows that this definition was read with its handles. A missing batch handle then means

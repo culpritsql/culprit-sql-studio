@@ -8,6 +8,8 @@ use culprit_model::plan::{MAX_PLAN_BYTES, is_scanner_identifier, sanitize_sql_ty
 use culprit_model::redact::is_valid_timestamp;
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
+use crate::Handle;
+
 mod vocabulary;
 use vocabulary::{AttrClass, classify_showplan_attr, is_showplan_root};
 
@@ -583,6 +585,10 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
             (!matches!(decoded.trim(), "0" | "1" | "true" | "false" | "TRUE" | "FALSE")).then(|| "…".to_string())
         }
         AttrClass::HexHash => (!is_showplan_hex(decoded)).then(|| "…".to_string()),
+        AttrClass::Handle => {
+            let handle = Handle::from(decoded);
+            (!(handle.is_literal() && handle.is_of_a_module())).then(|| "…".to_string())
+        }
         AttrClass::Version => (!is_dotted_version(decoded)).then(|| "…".to_string()),
         AttrClass::Timestamp => (!is_valid_timestamp(decoded)).then(|| "…".to_string()),
         AttrClass::MemoryFeedback => match redaction::memory_feedback_state(decoded) {

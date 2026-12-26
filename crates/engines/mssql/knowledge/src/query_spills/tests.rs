@@ -46,6 +46,7 @@ fn plan(handle: &str, runs: u64, pages: Option<u64>) -> CachedStatementRuntime {
     CachedStatementRuntime {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: handle.into(),
                 sql_handle: "0x02".into(),
                 statement_start_bytes: 0,
@@ -141,7 +142,8 @@ fn a_read_of_texts_gets_each_reported_statement_once_with_its_worst_plan() {
             ..plan("0x07", 5, Some(PAGES_IN_64_MB))
         },
     ]);
-    let plans: Vec<_> = spilling_statements(&read).iter().map(|one| one.identity.plan_handle.as_str()).collect();
+    let plans: Vec<_> =
+        spilling_statements(&read).iter().map(|one| one.identity.plan_handle.for_the_server()).collect();
     assert_eq!(plans, ["0x05", "0x03"], "the one that spills little isn't read");
 }
 

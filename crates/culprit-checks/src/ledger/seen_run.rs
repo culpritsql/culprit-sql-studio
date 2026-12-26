@@ -39,8 +39,8 @@ pub fn with_run(page: Option<HourPage>, scope: &str, run: &LongRequest) -> Resul
     let second = |at: i64| u16::try_from((at - hour.0 * 3_600).clamp(0, 3_600)).unwrap_or_default();
     let began = began_at(&run.seen_at, run.longest_ms);
     let covered = Covered::part(second(began), second(began.max(run.seen_at.datetime().timestamp()) + 1))?;
-    let input = Digest::json(run)
-        .map_err(|_| culprit_model::Error::internal(culprit_model::t!("collection.invalid_source")))?;
+    let input =
+        Digest::id(run).map_err(|_| culprit_model::Error::internal(culprit_model::t!("collection.invalid_source")))?;
     let mut page = page.filter(|page| page.epoch == SEEN_RUNS).unwrap_or_else(|| HourPage {
         scope: scope.into(),
         source: SOURCE.into(),

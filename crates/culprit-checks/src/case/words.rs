@@ -341,7 +341,8 @@ fn name_of(statement: &DerivedStatement) -> Message {
     match (query, &statement.query_hash, &statement.identity) {
         (Some(query), _, _) => message!("view.case.statement.name.query", id = MessageValue::name(&query.query_id)),
         (None, Some(hash), _) => message!("view.case.statement.name.hash", hash = MessageValue::name(hash)),
-        (None, None, Some(DerivedStatementIdentity::Native(native))) => {
+        // A name that covers the values of the SQL means nothing to a reader.
+        (None, None, Some(DerivedStatementIdentity::Native(native))) if native.original.is_none() => {
             message!("view.case.statement.name.native", id = MessageValue::name(&native.id))
         }
         (None, None, _) => message!("view.case.statement.name.unknown"),

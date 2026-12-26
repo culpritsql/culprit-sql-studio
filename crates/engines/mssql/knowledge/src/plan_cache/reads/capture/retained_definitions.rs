@@ -70,8 +70,8 @@ impl CacheRecipe for RetainedPlans {
         let mut parameters = limit_parameter(limit)?;
         if let Some(context) = &layout.selection {
             parameters.extend([
-                SqlParameter::Text(context.identity.plan_handle.clone()),
-                SqlParameter::Text(context.identity.sql_handle.clone()),
+                SqlParameter::Text(context.identity.plan_handle.for_the_server().into()),
+                SqlParameter::Text(context.identity.sql_handle.for_the_server().into()),
                 SqlParameter::Integer(context.identity.statement_start_bytes.into()),
                 SqlParameter::Integer(context.identity.statement_end_bytes.into()),
             ]);

@@ -1,6 +1,6 @@
 //! What an engine's hashes and keys say about a recorded query. Only its Knowledge knows their names and meaning.
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant,
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, NativeValue, UtcInstant,
     derived_diagnosis::DerivedPlanLink,
     workload::family::{FamilyDifference, RecordedQuery},
 };
@@ -39,7 +39,7 @@ pub struct SeenRunning<'s> {
 pub struct RecordedName<'q> {
     pub query: &'q NativeQueryIdentity,
     /// What else the source recorded with the definition.
-    pub context: &'q BTreeMap<String, String>,
+    pub context: &'q BTreeMap<String, NativeValue>,
 }
 
 /// The places of the queries that fit, from the strongest match to the weakest.

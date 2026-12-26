@@ -3,7 +3,7 @@ use super::DefinitionRead;
 use crate::dataset::LocalResourceRead;
 use crate::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition},
-    runtime::{CachedStatementContext, CachedStatementLocator, CachedStatementRuntime},
+    runtime::{CachedStatementContext, CachedStatementIdentity, CachedStatementLocator, CachedStatementRuntime},
 };
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
@@ -95,6 +95,16 @@ impl CacheRow {
             Self::Definition(_) => matches!(read, CacheRead::Definitions | CacheRead::StatementDefinitions),
             Self::Retained(_) => read == CacheRead::RetainedPlans,
         }
+    }
+
+    pub(crate) fn statement_mut(&mut self) -> &mut CachedStatementIdentity {
+        let context = match self {
+            Self::StatementGrants(row) => &mut row.context,
+            Self::Runtime(row) => &mut row.context,
+            Self::Definition(read) => &mut read.definition.context,
+            Self::Retained(read) => &mut read.definition.context,
+        };
+        &mut context.identity
     }
 }
 /// What a question asks the cache for, and the server that has to answer it.

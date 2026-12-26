@@ -23,8 +23,9 @@ impl CodeIdentity {
         self.0.is_valid()
     }
 
-    pub fn handle(&self) -> &str {
-        &self.0.id
+    /// As the server knows it. Never for a text that somebody reads.
+    pub fn for_the_server(&self) -> &str {
+        self.0.for_the_server()
     }
 
     pub fn qualifier(&self, name: &str) -> Option<&str> {
@@ -33,7 +34,7 @@ impl CodeIdentity {
 
     /// The statement is part of this code: it has the same handle, and more qualifiers that say where it is.
     pub fn contains(&self, statement: &NativeIdentity) -> bool {
-        self.0.id == statement.id
+        (&self.0.id, &self.0.original) == (&statement.id, &statement.original)
             && self.0.qualifiers.iter().all(|(name, value)| statement.qualifiers.get(name) == Some(value))
     }
 }

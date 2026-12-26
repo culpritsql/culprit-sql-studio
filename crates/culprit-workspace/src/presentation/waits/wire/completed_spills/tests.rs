@@ -53,6 +53,7 @@ fn data(count: usize) -> Box<Report> {
             let point = CachedStatementRuntime {
                 context: CachedStatementContext {
                     identity: CachedStatementIdentity {
+                        twin: 0,
                         plan_handle: "0xaabbccdd".into(),
                         sql_handle: "0xeeff0011".into(),
                         statement_start_bytes: 0,

@@ -13,6 +13,7 @@ use culprit_model::{
     Result,
     coverage::{CostliestPart, SourcePart, UnreadCount},
 };
+use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
 use std::convert::Infallible;
 pub mod cached_definitions;
@@ -127,6 +128,7 @@ struct ObservedCache<L> {
     unread_counts: Vec<UnreadCount>,
     /// Another statement follows one that ended.
     goes_on: bool,
+    twins: Twins,
 }
 pub struct CacheCapture<D: CacheRecipe> {
     recipe: D,
@@ -168,7 +170,8 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
         admit(io, &owner).await?;
         let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.selected)).await?;
-        self.observed = Some(ObservedCache { owner, layout, unread_counts: Vec::new(), goes_on: false });
+        self.observed =
+            Some(ObservedCache { owner, layout, unread_counts: Vec::new(), goes_on: false, twins: Twins::default() });
         Ok(CacheHeader { read: D::READ, context })
     }
 
@@ -185,7 +188,8 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CacheRow>> {
-        let ObservedCache { owner, layout, unread_counts, .. } = self.observed.as_mut().ok_or_else(invalid_data)?;
+        let ObservedCache { owner, layout, unread_counts, twins, .. } =
+            self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
         D::AUTHORITY.check_rows(rows, owner)?;
         self.recipe.observe_batch(rows, layout)?;
@@ -193,8 +197,9 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         let partition = if self.focus.is_some() { SourcePartition::Target } else { owner.source_partition()? };
         let origin = || PlanInputOrigin::OriginalCapture { target: &target, partition: &partition };
         let mut kept = Vec::with_capacity(rows.len());
-        for row in decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))? {
+        for mut row in decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))? {
             if self.recipe.keep(&row, layout)? {
+                twins.number(row.statement_mut())?;
                 kept.push(row);
             }
         }

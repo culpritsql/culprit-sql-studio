@@ -1,12 +1,14 @@
 pub mod payloads;
 
 use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, resources::server_name};
+use crate::request_work::original::REQUEST_PLAN;
 use crate::row::NativeRow;
 use crate::row::{invalid_data, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::{CollectionStop, activity::RequestWork};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -193,8 +195,7 @@ impl Check {
     pub fn identities(&self, other: &Self) -> Option<(NativeIdentity, Option<NativeIdentity>)> {
         let statement = self.locator()?.statement()?;
         let plan = self.plan_handle.as_ref().filter(|_| self.same_plan(other)).map(|handle| {
-            let mut identity =
-                NativeIdentity::new(handle).qualified("native_object", "sys.dm_exec_requests.plan_handle");
+            let mut identity = Handle::from(handle.as_str()).identity(REQUEST_PLAN);
             if let Some(hash) = &self.plan_hash {
                 identity = identity.qualified("query_plan_hash", hash);
             }

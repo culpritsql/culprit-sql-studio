@@ -2,6 +2,7 @@
 
 use crate::plan_cache::runtime::CachedStatementContext;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql_portable::Handle;
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{MapAccess, Visitor},
@@ -19,7 +20,7 @@ pub struct MssqlModuleParameters {
     pub object_id: i32,
     pub module_number: i32,
     /// Original batch-text token. It is not a cache-counter generation or an event timestamp.
-    pub sql_handle: String,
+    pub sql_handle: Handle,
     /// Exact native spellings; no universal case folding or inference about unlisted variables.
     #[serde(deserialize_with = "parameters")]
     pub table_parameters: BTreeMap<String, Vec<String>>,
@@ -33,7 +34,7 @@ impl MssqlModuleParameters {
             && self.database_id == context.database_id
             && self.object_id > 0
             && self.module_number == 1
-            && self.sql_handle.eq_ignore_ascii_case(&context.identity.sql_handle)
+            && self.sql_handle.is_same(&context.identity.sql_handle)
             && self.table_parameters.len() <= MAX_TABLE_PARAMETERS
             && self.table_parameters.iter().all(|(name, data_type)| {
                 identifier(name)

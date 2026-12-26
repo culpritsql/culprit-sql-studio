@@ -84,6 +84,7 @@ fn grant_reference() -> StatementGrantReference {
         observation_key: "statement-grant".into(),
         capture: CaptureIdentity { observation_id: "native-capture".into(), revision: None },
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0102".into(),
             sql_handle: "0304".into(),
             statement_start_bytes: 0,

@@ -216,8 +216,8 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
     focus.source = culprit_core::source_id::SESSIONS.into();
     focus.original.database = owner.target.database().map(|database| database.database.clone());
     focus.original_observed_at = "2020-01-01T05:59:59Z".into();
-    let statement_identity = NativeIdentity::new(statement)
-        .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+    let statement_identity = culprit_mssql_portable::Handle::from(statement)
+        .identity("sys.dm_exec_requests.sql_handle")
         .qualified("statement_start_offset", "0")
         .qualified("statement_end_offset", "-1")
         .qualified("database_id", "7");

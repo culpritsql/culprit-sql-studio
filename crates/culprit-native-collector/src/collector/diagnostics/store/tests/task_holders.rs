@@ -3,9 +3,7 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::telemetry::{EngineFocus, MssqlDiagnosticFocus, plan_from_later_row};
-use culprit_model::{
-    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
-};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::capture::{AskedRequests, MAX_ASKED_REQUESTS, can_be_asked};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, NativeReadContext,
@@ -347,8 +345,8 @@ fn a_question_about_a_poll_with_too_many_requests_names_the_ones_that_waited_lon
             actor.key.session.id = (1000 + index).to_string();
             actor.wait.as_mut().unwrap().elapsed_ms = Some(culprit_model::Counter::new(index as u64));
             actor.statement_identity = Some(
-                NativeIdentity::new(format!("{index:0128X}"))
-                    .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+                culprit_mssql_portable::Handle::from(format!("{index:0128X}"))
+                    .identity("sys.dm_exec_requests.sql_handle")
                     .qualified("database_id", "7")
                     .qualified("statement_start_offset", "0")
                     .qualified("statement_end_offset", "-1"),

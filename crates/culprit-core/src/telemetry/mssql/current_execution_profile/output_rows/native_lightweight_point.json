@@ -481,7 +481,8 @@
     "native_database_id": 6,
     "reads": "0",
     "request_plan": {
-      "id": "050006004468463F601950050C00000001000000000000000000000000000000000000000000000000000000",
+      "id": "text",
+      "original": "050006004468463F601950050C00000001000000000000000000000000000000000000000000000000000000",
       "qualifiers": {
         "native_object": "sys.dm_exec_requests.plan_handle",
         "query_plan_hash": "F267A63D408622C0"

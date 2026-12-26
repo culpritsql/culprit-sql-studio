@@ -43,6 +43,7 @@ fn grant_entry(
     StatementGrantStatistics {
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: format!("0x{}", "01".repeat(44)),
                 sql_handle: format!("0x{}", "02".repeat(20)),
                 statement_start_bytes: 0,

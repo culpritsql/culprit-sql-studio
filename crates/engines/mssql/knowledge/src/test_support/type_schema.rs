@@ -97,6 +97,7 @@ pub fn retained() -> MssqlRetainedPlanDefinition {
         parameter_context_proof: None,
         context: CachedStatementContext {
             identity: CachedStatementIdentity {
+                twin: 0,
                 plan_handle: "0x0200".into(),
                 sql_handle: "0x0300".into(),
                 statement_start_bytes: 0,

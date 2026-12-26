@@ -28,7 +28,7 @@ pub(super) fn payload_selectors(focus: &WriterLookup, before: &BTreeMap<usize, R
         let Some((_, Some(plan))) = point.check.identities(&point.check) else { continue };
         let locator = RequestLocator::from_identity(&selected.statement_identity).ok_or_else(invalid_data)?;
         let request = selected.key.request.as_ref().ok_or_else(invalid_data)?;
-        xml.push_str(&format!("<row ordinal=\"{index}\" session=\"{}\" login=\"{}\" request=\"{}\" started=\"{}\" handle=\"{}\" begin=\"{}\" end=\"{}\" database=\"{}\" plan=\"{}\"/>",selected.key.session.id,crate::sql_time::native_time(&selected.key.session.generation)?,request.id,crate::sql_time::native_time(&request.generation)?,locator.handle,locator.start,locator.end,locator.database,plan.id));
+        xml.push_str(&format!("<row ordinal=\"{index}\" session=\"{}\" login=\"{}\" request=\"{}\" started=\"{}\" handle=\"{}\" begin=\"{}\" end=\"{}\" database=\"{}\" plan=\"{}\"/>",selected.key.session.id,crate::sql_time::native_time(&selected.key.session.generation)?,request.id,crate::sql_time::native_time(&request.generation)?,locator.handle,locator.start,locator.end,locator.database,plan.for_the_server()));
         count += 1;
     }
     xml.push_str("</writers>");

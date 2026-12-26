@@ -1,5 +1,5 @@
 //! What a request was doing when a row recorded it: a statement, or code of which the server named no statement.
-use culprit_model::{Digest, NativeIdentity, request_code::CodeIdentity};
+use culprit_model::{Digest, NativeIdentity, OriginalDigest, request_code::CodeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -41,7 +41,8 @@ impl<'a> RequestWork<'a> {
 #[engine_owners(api = culprit_model)]
 pub struct WorkName {
     pub kind: WorkKind,
-    pub sha256: Digest,
+    /// It covers the name that the server gave the work, and that can be made from a text with its values.
+    pub sha256: OriginalDigest,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +65,7 @@ impl WorkName {
             (RequestWork::Unnamed, Some(times)) => (WorkKind::LastRequest, Digest::json(&times)),
             (RequestWork::Unnamed, None) => return None,
         };
-        Some(Self { kind, sha256: sha256.ok()? })
+        Some(Self { kind, sha256: sha256.ok()?.into() })
     }
 }
 
@@ -124,5 +125,23 @@ mod tests {
         assert_eq!(name(None, None, began).unwrap().kind, WorkKind::LastRequest);
         assert_ne!(name(None, None, began), name(None, None, later));
         assert_eq!(name(None, None, None), None);
+    }
+
+    /// Whoever tries texts can compute the server's name of each text, and with it everything that covers the name.
+    #[test]
+    fn no_reader_without_the_originals_can_try_texts_on_the_name_of_their_work() {
+        use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity, advice_sql::for_any_reader};
+        let batch = |handle: &str| NativeIdentity::withheld("batch", handle).qualified("database", "7");
+        let named = |handle| WorkName::of(RequestWork::Statement(&batch(handle)), None).unwrap();
+        let shown = |handle| for_any_reader(|| serde_json::to_string(&named(handle)).unwrap());
+        assert_eq!(shown("02AB"), shown("02CD"));
+        assert_ne!(named("02AB"), named("02CD"), "the server ran another text");
+        let session = NativeActivityIdentity { id: "61".into(), generation: "10:00".into() };
+        let actor = ActivityKey { session, request: None, transaction: None };
+        let key = |handle| {
+            let scope = ActivityScopeBasis::RequestDatabase;
+            crate::request_work::request_work_key(true, &actor, &batch(handle), "shop", scope).unwrap()
+        };
+        assert_eq!(key("02AB"), key("02CD"));
     }
 }

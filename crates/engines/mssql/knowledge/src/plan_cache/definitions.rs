@@ -219,6 +219,7 @@ mod tests {
     fn cached_context(plan_handle: &str) -> CachedStatementContext {
         CachedStatementContext {
             identity: crate::plan_cache::runtime::CachedStatementIdentity {
+                twin: 0,
                 plan_handle: plan_handle.into(),
                 sql_handle: "0xaabb".into(),
                 statement_start_bytes: 0,

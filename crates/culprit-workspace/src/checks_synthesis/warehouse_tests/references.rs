@@ -61,6 +61,7 @@ async fn a_memory_grant_arrives_with_its_keys_and_handles_and_without_the_values
             }),
         },
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,

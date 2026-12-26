@@ -88,8 +88,9 @@ pub fn context_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedSta
     let provenance = crate::statement_origin::read_prefix_in(row, prefix.as_deref(), complete, grammar);
     let value = CachedStatementContext {
         identity: CachedStatementIdentity {
-            plan_handle: text(row, "plan_handle")?,
-            sql_handle: text(row, "sql_handle")?,
+            twin: 0,
+            plan_handle: text(row, "plan_handle")?.into(),
+            sql_handle: text(row, "sql_handle")?.into(),
             statement_start_bytes: crate::row::code(row, "statement_start_offset")?,
             statement_end_bytes: crate::row::code(row, "statement_end_offset")?,
             created_without_offset: crate::sql_time::native_time(&text(row, "creation_time")?)?,

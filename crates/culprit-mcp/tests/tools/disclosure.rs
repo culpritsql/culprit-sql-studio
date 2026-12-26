@@ -1568,6 +1568,7 @@ impl ProviderReads for CanarySweepProvider {
             database_writable: Some(true),
         };
         let identity = CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0x0102".into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,
@@ -2282,9 +2283,10 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
     let raw_capture_id_stats = capture_fixture_stats.manifest.capture.observation_id.clone();
     let s_stats = server(&f, Options::default()).with_local_captures(capture_reader_stats).with_warehouse(delegation);
 
-    let values = [VALUE_CANARY, SQL_LITERAL_CANARY, ENGINE_ERR_CANARY, XEL_CANARY];
+    // The key of a request covers the server's name of its statement, and that can be made of the text with its values.
+    let values = [VALUE_CANARY, SQL_LITERAL_CANARY, ENGINE_ERR_CANARY, XEL_CANARY, REQUEST_KEY_CANARY];
     // A shared answer names what the owner's own answer names.
-    let names = [DATABASE_CANARY, LOGIN_CANARY, FINDING_ID_CANARY, REQUEST_KEY_CANARY];
+    let names = [DATABASE_CANARY, LOGIN_CANARY, FINDING_ID_CANARY];
     // Both lists hold the calls of a tool in the same order.
     let mut named = std::collections::BTreeMap::<&str, std::collections::VecDeque<_>>::new();
     for (tool, _, planted) in &granted_invocations {
@@ -2450,7 +2452,7 @@ async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
 
     // One session has one ID in `live`, `blocking` and `query_progress`.
     assert_eq!(progress_reply["session"], SESSION_CANARY);
-    assert_eq!(progress_reply["request_key"], REQUEST_KEY_CANARY);
+    assert!(progress_reply["request_key"].is_null());
     let live_sessions = live_reply["sessions"].as_array().unwrap();
     let live_waiter = live_sessions.iter().find(|s| s["id"] == SESSION_CANARY).expect("the waiter in live");
     assert_eq!(live_waiter["blocked_by"], BLOCKER_SESSION);

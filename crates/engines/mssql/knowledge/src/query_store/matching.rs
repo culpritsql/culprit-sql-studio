@@ -12,7 +12,8 @@ use crate::{
 };
 use culprit_check_kit::recorded_statement::{FoundQueries, RecordedName, RecordedPlan, SeenRunning};
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, derived_diagnosis::DerivedPlanLink,
+    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, NativeValue, UtcInstant,
+    derived_diagnosis::DerivedPlanLink,
 };
 use culprit_protocol::activity::CodeContent;
 use std::collections::BTreeMap;
@@ -25,8 +26,7 @@ const NO_OBJECT: &str = "0";
 
 /// What Query Store calls the statement of a running request. `None` if SQL Server named none.
 pub fn history_name(request: &MssqlRequestExecution) -> Option<NativeIdentity> {
-    let name = NativeIdentity::new(request.statement_handle.clone()?)
-        .qualified("native_object", "sys.query_store_query_text.statement_sql_handle");
+    let name = request.statement_handle.as_ref()?.identity("sys.query_store_query_text.statement_sql_handle");
     let known = [(CONTEXT, &request.statement_context), (PLAN_HASH, &request.plan_hash)];
     Some(known.into_iter().fold(name, |name, (what, value)| match value {
         Some(value) => name.qualified(what, value.clone()),
@@ -81,10 +81,10 @@ impl<'a> LiveStatement<'a> {
     fn of(seen: &SeenRunning<'a>, object: Option<&'a str>) -> Self {
         Self {
             at: seen.at,
-            statement_handle: seen.history_name.map(|name| name.id.as_str()),
+            statement_handle: seen.history_name.map(NativeIdentity::for_the_server),
             context: seen.history_name.and_then(|name| name.qualifiers.get(CONTEXT)).map(String::as_str),
             object,
-            code_handle: seen.code.map(|code| code.id.as_str()),
+            code_handle: seen.code.map(NativeIdentity::for_the_server),
             query_hash: seen.query_hash,
         }
     }
@@ -102,7 +102,7 @@ struct StoredStatement<'a> {
 
 impl<'a> StoredStatement<'a> {
     fn of(recorded: &RecordedName<'a>) -> Self {
-        let handle = |name: &str| recorded.context.get(name).map(String::as_str);
+        let handle = |name: &str| recorded.context.get(name).map(NativeValue::for_the_server);
         Self {
             identity: recorded.query,
             statement_handle: handle(STATEMENT_HANDLE),

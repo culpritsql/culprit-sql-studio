@@ -4,14 +4,15 @@
 use super::participant::{RequestCapture, RequestObservation};
 use crate::{dataset::MssqlDataset, facts::snapshot::OwnSource};
 use culprit_model::{
-    ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, Result,
+    ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, NativeValue, Result,
     dialect::GrammarProfile,
-    identity::native_properties_valid,
+    identity::MAX_NATIVE_QUALIFIERS,
     ids::valid_evidence_key as valid_key,
-    plan::digest,
     time::{canonical_time, valid_local_time},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, capture_id,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -174,7 +175,7 @@ pub struct ExecutionGrantObservation<Request> {
     pub queue: ExecutionGrantQueue,
     /// Exact native identifiers and other properties can remain useful when they are insufficient to prove a shared
     /// resource link. These source-owned properties do not establish portable units or causal relationships.
-    pub native_properties: std::collections::BTreeMap<String, String>,
+    pub native_properties: std::collections::BTreeMap<String, NativeValue>,
     pub available_columns: Vec<String>,
     pub native_null_columns: Vec<String>,
 }
@@ -281,9 +282,7 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     }
 
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.identity)
-            .map(|value| digest(&value))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        capture_id(&self.identity)
     }
     pub fn is_valid(&self) -> bool {
         let mut columns = BTreeSet::new();
@@ -296,7 +295,8 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
             && self.workload_group.as_ref().is_none_or(NativeIdentity::is_valid)
             && self.workload_group_tempdb.as_ref().is_none_or(|group| group.is_valid() && group.matches_grant(self))
             && self.queue.is_valid()
-            && native_properties_valid(&self.native_properties)
+            && self.native_properties.len() <= MAX_NATIVE_QUALIFIERS
+            && self.native_properties.iter().all(|(name, value)| valid_key(name) && valid_key(value.for_the_server()))
             && self.observed_at.len() <= 64
             && canonical_time(&self.observed_at).is_ok()
             && valid_local_time(&self.requested_without_offset)

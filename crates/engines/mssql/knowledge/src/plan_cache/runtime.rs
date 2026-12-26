@@ -31,7 +31,7 @@ impl CachedStatementContext {
     /// The identity that a request has while it runs this statement.
     pub fn native_statement(&self) -> Option<culprit_model::NativeIdentity> {
         crate::request_work::mssql_request_statement_identity(
-            self.identity.sql_handle.trim_start_matches("0x"),
+            self.identity.sql_handle.for_the_server().trim_start_matches("0x"),
             self.identity.statement_start_bytes,
             self.identity.statement_end_bytes,
             self.database_id,
@@ -50,8 +50,8 @@ impl CachedStatementContext {
         self.is_valid()
             && other.is_valid()
             && self.database_id == other.database_id
-            && self.identity.plan_handle.eq_ignore_ascii_case(&other.identity.plan_handle)
-            && self.identity.sql_handle.eq_ignore_ascii_case(&other.identity.sql_handle)
+            && self.identity.plan_handle.is_same(&other.identity.plan_handle)
+            && self.identity.sql_handle.is_same(&other.identity.sql_handle)
             && self.identity.statement_start_bytes == other.identity.statement_start_bytes
             && self.identity.statement_end_bytes == other.identity.statement_end_bytes
     }

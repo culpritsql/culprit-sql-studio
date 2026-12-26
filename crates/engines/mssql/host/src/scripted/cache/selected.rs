@@ -28,8 +28,8 @@ fn row_of(read: CacheRead, selected: &CachedStatementContext) -> NativeRow {
         &native::frame(read, Some(true)),
         &[
             ("database_id", Val::Int(7)),
-            ("plan_handle", Val::Text(selected.identity.plan_handle.clone())),
-            ("sql_handle", Val::Text(selected.identity.sql_handle.clone())),
+            ("plan_handle", Val::Text(selected.identity.plan_handle.for_the_server().into())),
+            ("sql_handle", Val::Text(selected.identity.sql_handle.for_the_server().into())),
             ("statement_start_offset", Val::Int(selected.identity.statement_start_bytes.into())),
             ("statement_end_offset", Val::Int(selected.identity.statement_end_bytes.into())),
             ("creation_time", Val::Text(selected.identity.created_without_offset.clone())),

@@ -129,8 +129,8 @@ fn retained_entries<'a>(before: &[Entry<'a>], after: &[Entry<'a>]) -> Result<Vec
 }
 
 fn same_incarnation(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
-    left.plan_handle.eq_ignore_ascii_case(&right.plan_handle)
-        && left.sql_handle.eq_ignore_ascii_case(&right.sql_handle)
+    left.plan_handle.is_same(&right.plan_handle)
+        && left.sql_handle.is_same(&right.sql_handle)
         && left.cache_object_type == right.cache_object_type
         && left.object_type == right.object_type
         && set_options::same_original_selection(left, right)
@@ -204,7 +204,6 @@ fn render_retained(entry: Retained<'_>) -> CacheEntryRetainedChange {
         ],
         explanation: t!(
             "view.cache_entry_memory.comparison.retained",
-            plan_handle = &after.1.plan_handle,
             before_bytes = format::digits(before.1.size_bytes.into()),
             after_bytes = format::digits(after.1.size_bytes.into()),
             lookups = format::digits(lookup_delta.to_string())

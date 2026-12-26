@@ -17,7 +17,8 @@ use crate::row::{integer, invalid_data as malformed, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, NativeValue, Result};
+use culprit_mssql_portable::Handle;
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_CURSOR_BYTES, TelemetryStream};
 use culprit_protocol::{NativeReadContext, query_definitions::hydration::HistoryDefinitions};
 use serde::{Deserialize, Serialize};
@@ -329,10 +330,10 @@ impl Definitions {
 
 /// What Query Store recorded with the compiled statement. A column without a value is left out: a statement without a
 /// batch handle uses no temporary table and no table variable.
-fn compilation_context(row: &NativeRow) -> BTreeMap<String, String> {
-    [
-        STATEMENT_HANDLE,
-        BATCH_HANDLE,
+fn compilation_context(row: &NativeRow) -> BTreeMap<String, NativeValue> {
+    let handles =
+        [STATEMENT_HANDLE, BATCH_HANDLE].map(|name| (name, row.str(name).map(|value| Handle::from(value).into())));
+    let settings = [
         OBJECT_NAME,
         "set_options",
         "language_id",
@@ -343,10 +344,10 @@ fn compilation_context(row: &NativeRow) -> BTreeMap<String, String> {
         "acceptable_cursor_options",
         "merge_action_type",
         "default_schema_id",
-    ]
-    .into_iter()
-    .filter_map(|name| row.str(name).map(|value| (name.into(), value)))
-    .collect()
+    ];
+    let settings = settings.map(|name| (name, row.str(name).map(NativeValue::from)));
+    let known = handles.into_iter().chain(settings).filter_map(|(name, value)| Some((name.into(), value?)));
+    known.collect()
 }
 
 fn kind(stream: TelemetryStream) -> Result<Kind> {

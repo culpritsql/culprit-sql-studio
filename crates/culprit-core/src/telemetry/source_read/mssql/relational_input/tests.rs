@@ -10,8 +10,8 @@ use crate::telemetry::{
 };
 use culprit_model::Counter;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
-    SourceContinuity, StateSourceCoverage,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity,
+    StateSourceCoverage,
 };
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};
 use culprit_model::{
@@ -62,6 +62,7 @@ fn capture(id: &str, sequence: &str) -> CaptureIdentity {
 fn cache() -> CachedStatementContext {
     CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0xCCDD".into(),
             sql_handle: "0xAABB".into(),
             statement_start_bytes: 0,
@@ -158,7 +159,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
             logical_reads: None,
             rows_returned: None,
             request_plan: Some(
-                NativeIdentity::new("CCDD").qualified("native_object", "sys.dm_exec_requests.plan_handle"),
+                culprit_mssql_portable::Handle::from("CCDD").identity("sys.dm_exec_requests.plan_handle"),
             ),
             current_plan: MssqlCurrentRequestPlan::Observed {
                 observed_from: "2020-01-01T12:00:01.2Z".into(),

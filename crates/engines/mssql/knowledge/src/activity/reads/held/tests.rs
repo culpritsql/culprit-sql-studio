@@ -411,7 +411,7 @@ fn a_request_without_a_statement_keeps_the_handle_of_its_text_and_never_as_a_sta
     assert!(statement.code.is_none() && matches!(statement.work(), RequestWork::Statement(_)));
     let row = facts(&fixture::without_statement(&metadata(42)));
     let code = row.code.as_ref().unwrap();
-    assert_eq!((code.identity.handle(), &code.content), ("AB".repeat(64).as_str(), &CodeContent::Unknown));
+    assert_eq!((code.identity.for_the_server(), &code.content), ("AB".repeat(64).as_str(), &CodeContent::Unknown));
     assert!(row.statement_identity.is_none() && row.is_valid());
     assert!(code.identity.contains(statement.statement_identity.as_ref().unwrap()));
     let begins = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text("0100AB".into()))]);

@@ -11,7 +11,7 @@ use crate::{
 };
 use culprit_check_kit::statement_report::{self, CountedServer, KeptPlans};
 use culprit_model::{
-    EngineId, MeasurementScope, Result, SharedResourceIdentity, i18n::Message, message,
+    EngineId, MeasurementScope, NativeValue, Result, SharedResourceIdentity, i18n::Message, message,
     runtime_measurement::StatementCounter,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, StatementCounterSample};
@@ -51,7 +51,7 @@ impl CountedServer for NodeStatements {
         DocdbStatementMetrics::from_totals(totals)
     }
 
-    fn is_text_of_another_user(context: &BTreeMap<String, String>) -> bool {
+    fn is_text_of_another_user(context: &BTreeMap<String, NativeValue>) -> bool {
         is_of_another_user(context)
     }
 

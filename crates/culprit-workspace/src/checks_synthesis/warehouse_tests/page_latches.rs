@@ -682,8 +682,8 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             crate::fixture_admission::fixture_engine(engine_ids::MSSQL).grammar(),
         );
         second_writer.statement_identity = Some(
-            NativeIdentity::new("original-native-writer-statement-second")
-                .qualified("native_object", "sys.dm_exec_requests.sql_handle")
+            culprit_mssql_portable::Handle::from("original-native-writer-statement-second")
+                .identity("sys.dm_exec_requests.sql_handle")
                 .qualified("statement_start_offset", "0")
                 .qualified("statement_end_offset", "-1"),
         );
@@ -764,7 +764,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
                 request_state: PageWaitRequestState::SameStatement,
                 request: Some(second_writer.clone()),
                 plan_identity: Some(
-                    NativeIdentity::new("AABBCC02").qualified("native_object", "sys.dm_exec_requests.plan_handle"),
+                    culprit_mssql_portable::Handle::from("AABBCC02").identity("sys.dm_exec_requests.plan_handle"),
                 ),
                 plan: culprit_plans::redact::plan_in(
                     &second_plan_xml,

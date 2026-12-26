@@ -2,7 +2,7 @@
 use super::*;
 use crate::statement_changes::{CountedStatements, ListLimits};
 use culprit_model::{
-    Counter, DatabaseIdentity, NativeIdentity, NativeQueryIdentity, ResetMarker, SharedResourceIdentity,
+    Counter, DatabaseIdentity, NativeIdentity, NativeQueryIdentity, NativeValue, ResetMarker, SharedResourceIdentity,
     SharedResourceKind, UtcInstant, WaitClass,
     plan::DefinitionPayload,
     runtime_measurement::RuntimeMetricUnit,
@@ -81,7 +81,7 @@ impl CountedServer for Tally {
         definition.sql.shown_text().is_some_and(|text| !text.contains("tally_view"))
     }
 
-    fn is_text_of_another_user(context: &BTreeMap<String, String>) -> bool {
+    fn is_text_of_another_user(context: &BTreeMap<String, NativeValue>) -> bool {
         context.contains_key("text-of")
     }
 

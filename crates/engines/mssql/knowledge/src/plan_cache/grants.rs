@@ -6,7 +6,7 @@ use super::runtime::{
 };
 use crate::read_sources::activity::STATEMENT_GRANTS;
 use culprit_model::{
-    CaptureIdentity, Counter, Result, StateSourceCoverage,
+    CaptureIdentity, Counter, OriginalDigest, Result, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     time::{valid_local_time, valid_reset},
@@ -92,6 +92,13 @@ impl<'a> GrantEntry<'a> {
             return None;
         }
         Some(Self { row, observation_key: row.context.identity.key().ok()? })
+    }
+
+    /// Two reads of one cache have the same proof for the same entry only. The key is its name, and another entry of another
+    /// read can have the same one.
+    pub(crate) fn entry_proof(&self, scope_key: &str) -> Result<OriginalDigest> {
+        let context = &self.row.context;
+        culprit_protocol::capture_digest(&(scope_key, context.database_id, context.identity.proof()?)).map(Into::into)
     }
 
     pub(crate) fn entry_key(&self, scope_key: &str) -> Result<String> {

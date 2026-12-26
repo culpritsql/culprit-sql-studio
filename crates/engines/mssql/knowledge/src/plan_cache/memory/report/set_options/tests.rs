@@ -39,6 +39,7 @@ struct Row {
 fn observation(plan: &str, options: Option<&str>) -> Row {
     let statement = CachedStatementContext {
         identity: CachedStatementIdentity {
+            twin: 0,
             plan_handle: plan.into(),
             sql_handle: "0x0304".into(),
             statement_start_bytes: 0,
@@ -125,27 +126,27 @@ fn every_documented_boolean_uses_native_plan_attribute_bits_and_exact_direction(
     ] {
         let (left, mut right) = pair(0, mask);
         right.entry.size_bytes = Counter::new(131_072);
-        let (explanation, investigation) = select(&left.entry, &right.entry).unwrap().render();
+        let (explanation, investigation) = select(&left.entry, &right.entry).unwrap().render([1, 2]);
         assert_eq!(
             explanation,
             t!(
                 "view.cache_entry_memory.context.set_options",
                 options = t!("view.cache_entry_memory.context.set_option_off_on", option = option),
-                left_handle = "0x0102",
-                right_handle = "0x0506",
+                left = "1",
+                right = "2",
                 left_bytes = "9007199254740993",
                 right_bytes = "131072"
             )
         );
         assert_eq!(investigation, t!("view.cache_entry_memory.context.set_options_investigation"));
-        let (explanation, _) = select(&right.entry, &left.entry).unwrap().render();
+        let (explanation, _) = select(&right.entry, &left.entry).unwrap().render([1, 2]);
         assert_eq!(
             explanation,
             t!(
                 "view.cache_entry_memory.context.set_options",
                 options = t!("view.cache_entry_memory.context.set_option_on_off", option = option),
-                left_handle = "0x0506",
-                right_handle = "0x0102",
+                left = "1",
+                right = "2",
                 left_bytes = "131072",
                 right_bytes = "9007199254740993"
             )
@@ -158,7 +159,7 @@ fn all_named_options_keep_full_native_pair_references_without_repeating_each_han
     let (mut left, mut right) = pair(0, 1 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096 | 8192);
     left.entry.plan_handle = format!("0x{}", "01".repeat(64));
     right.entry.plan_handle = format!("0x{}", "02".repeat(64));
-    let (explanation, _) = select(&left.entry, &right.entry).unwrap().render();
+    let (explanation, _) = select(&left.entry, &right.entry).unwrap().render([1, 2]);
     assert_eq!(explanation.matches(&left.entry.plan_handle).count(), 1);
     assert_eq!(explanation.matches(&right.entry.plan_handle).count(), 1);
     for option in [
@@ -197,7 +198,7 @@ fn named_options_keep_pair_links_and_one_exact_whole_footprint_per_multi_stateme
     let rows = [&left, &right];
     let expected_left = rows.iter().find(|row| row.key == difference.left_observation_key).unwrap();
     let expected_right = rows.iter().find(|row| row.key == difference.right_observation_key).unwrap();
-    let (explanation, investigation) = select(&expected_left.entry, &expected_right.entry).unwrap().render();
+    let (explanation, investigation) = select(&expected_left.entry, &expected_right.entry).unwrap().render([1, 2]);
     assert_eq!(difference.explanation, explanation);
     assert_eq!(difference.investigation, investigation);
     for (row, bytes) in [(&left, "9007199254740993"), (&right, "131072")] {

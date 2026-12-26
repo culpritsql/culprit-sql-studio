@@ -1,9 +1,6 @@
 //! Native relational input content bindings and their wire limits.
 use super::{binding::PayloadBinding, *};
-use culprit_model::plan::{
-    digest,
-    facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance},
-};
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::serialization::json_size;
 use serde::{
     Deserializer,
@@ -153,7 +150,7 @@ fn retained_input(
     ))
 }
 fn encoded_digest(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
+    culprit_protocol::capture_digest(value)
 }
 fn available_native(value: &MssqlCachedPayload) -> bool {
     value.is_valid()

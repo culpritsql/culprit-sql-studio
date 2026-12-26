@@ -44,7 +44,7 @@ pub fn request_work_key(
     if !valid {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
-    crate::capture_digest(&(actor, statement_identity, database, scope))
+    crate::capture_id(&(actor, statement_identity, database, scope))
 }
 
 pub fn redact_request_statement(statement: &mut DefinitionPayload, grammar: &culprit_model::GrammarProfile) {

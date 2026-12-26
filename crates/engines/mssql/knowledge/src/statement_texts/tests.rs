@@ -132,7 +132,7 @@ async fn the_last_batch_of_an_idle_session_comes_with_its_handle() {
     let mut reader = FakeRead::new(vec![Ok(vec![last(0, None, Some(batch), Some(handle)), text(1, "SELECT 1")])]);
     let answers = statement_texts(&mut reader, &wanted).await.unwrap().texts;
     assert_eq!(answers[0].text, Ok(batch.into()));
-    assert_eq!(answers[0].code.as_ref().map(|code| code.handle()), Some(handle));
+    assert_eq!(answers[0].code.as_ref().map(|code| code.for_the_server()), Some(handle));
     assert_eq!((answers[1].text.clone(), answers[1].code.clone()), (Ok("SELECT 1".into()), None));
     let SqlParameter::Text(xml) = &reader.calls[0].parameters[0] else { panic!("the sessions are text") };
     let session = "session=\"61\" login=\"2026-12-25T15:21:44.2633333\" began=\"2026-12-25T15:21:45.3900000\" \

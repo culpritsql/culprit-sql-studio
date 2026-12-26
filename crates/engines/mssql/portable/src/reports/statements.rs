@@ -1,4 +1,5 @@
 //! SQL Server statements records shared by interpretation and presentation.
+use crate::Handle;
 use culprit_model::ResetMarker;
 use culprit_model::SourceOutcome;
 use culprit_model::StateSourceCoverage;
@@ -6,13 +7,13 @@ use culprit_model::i18n::Message;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::workload::StatementOrigin;
 use culprit_model::{
-    Counter, Metric, Result,
+    Counter, Metric, OriginalDigest, Result,
     error_detail::CollectionStop,
-    plan::digest,
     time::{canonical_local_time, valid_local_time},
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -155,24 +156,56 @@ pub enum CompletedSpillReference<EvidenceRef> {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct CachedStatementIdentity {
-    pub plan_handle: String,
-    pub sql_handle: String,
+    pub plan_handle: Handle,
+    pub sql_handle: Handle,
     /// Native UTF-16 byte offsets, not Rust/JavaScript character offsets.
     pub statement_start_bytes: u32,
     pub statement_end_bytes: i32,
     pub created_without_offset: String,
     pub plan_generation: String,
+    /// How many statements before it in the same read look the same to a reader who doesn't get their handles. A server can
+    /// compile two batches of the same shape within one tick of its clock. [`Twins`] counts them.
+    #[serde(default, skip_serializing_if = "is_the_first")]
+    #[ts(as = "Option<u32>", optional)]
+    pub twin: u32,
+}
+
+fn is_the_first(twin: &u32) -> bool {
+    *twin == 0
+}
+
+/// Numbers the statements of one read, so that each of them has a key of its own.
+#[derive(Default)]
+pub struct Twins(BTreeMap<String, u32>);
+
+impl Twins {
+    pub fn number(&mut self, statement: &mut CachedStatementIdentity) -> Result<()> {
+        statement.twin = 0;
+        let before = self.0.entry(statement.key()?).or_default();
+        statement.twin = *before;
+        *before += 1;
+        Ok(())
+    }
 }
 
 impl CachedStatementIdentity {
     /// Only two admitted native statement coordinates can identify the same statement.
     pub fn same_statement(&self, other: &Self) -> bool {
-        matches!((self.canonical(), other.canonical()), (Ok(left), Ok(right)) if left == right)
+        matches!((self.proof(), other.proof()), (Ok(left), Ok(right)) if left == right)
     }
 
+    /// The name of its row in one read, made of what every reader sees. Another read can give the same name to another
+    /// statement, so [`Self::same_statement`] compares them.
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.canonical()?)
-            .map(|bytes| digest(&bytes))
+        culprit_model::Digest::id(&self.canonical()?)
+            .map(Into::into)
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    /// Two statements have the same one only if they are the same statement of the same plan. It covers the handles.
+    pub fn proof(&self) -> Result<OriginalDigest> {
+        culprit_model::Digest::json(&Self { twin: 0, ..self.canonical()? })
+            .map(Into::into)
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
@@ -181,8 +214,8 @@ impl CachedStatementIdentity {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut canonical = self.clone();
-        canonical.plan_handle.make_ascii_lowercase();
-        canonical.sql_handle.make_ascii_lowercase();
+        canonical.plan_handle = self.plan_handle.canonical();
+        canonical.sql_handle = self.sql_handle.canonical();
         canonical.created_without_offset = canonical_local_time(&self.created_without_offset)
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         canonical.plan_generation = self
@@ -194,15 +227,15 @@ impl CachedStatementIdentity {
     }
     /// Zero native handles do not qualify the DMV's placeholder counters as measured work.
     pub fn has_plan_handle(&self) -> bool {
-        nonzero_handle(&self.plan_handle)
+        self.plan_handle.names_an_entry()
     }
     /// A zero text token cannot establish original batch or module provenance.
     pub fn has_sql_handle(&self) -> bool {
-        nonzero_handle(&self.sql_handle)
+        self.sql_handle.names_an_entry()
     }
     pub fn is_valid(&self) -> bool {
-        valid_handle(&self.plan_handle)
-            && valid_handle(&self.sql_handle)
+        self.plan_handle.is_literal()
+            && self.sql_handle.is_literal()
             && Counter::from_native_decimal(&self.plan_generation).is_some()
             && valid_local_time(&self.created_without_offset)
             && valid_statement_range(self.statement_start_bytes, self.statement_end_bytes)
@@ -212,24 +245,6 @@ impl CachedStatementIdentity {
 /// Where a statement stands in its text, which has two bytes for each unit. `-1` is the end of the text.
 pub fn valid_statement_range(start: u32, end: i32) -> bool {
     start.is_multiple_of(2) && (end == -1 || u32::try_from(end).is_ok_and(|end| end.is_multiple_of(2) && end >= start))
-}
-
-/// A handle that names a text or a plan. The server writes zeros where it has none.
-pub fn names_an_entry(handle: &str) -> bool {
-    valid_handle(handle) && nonzero_handle(handle)
-}
-
-fn valid_handle(value: &str) -> bool {
-    value.strip_prefix("0x").is_some_and(|hex| {
-        !hex.is_empty()
-            && hex.len() <= 128
-            && hex.len().is_multiple_of(2)
-            && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
-}
-
-fn nonzero_handle(value: &str) -> bool {
-    value.strip_prefix("0x").is_some_and(|hex| hex.bytes().any(|byte| byte != b'0'))
 }
 
 impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
@@ -251,11 +266,12 @@ impl<EvidenceRef> CompletedSpillReference<EvidenceRef> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CachedStatementIdentity, names_an_entry, valid_handle, valid_statement_range};
+    use super::{CachedStatementIdentity, valid_statement_range};
 
     #[test]
     fn statement_comparison_uses_canonical_coordinates_and_never_equates_two_rejected_keys() {
         let original = CachedStatementIdentity {
+            twin: 0,
             plan_handle: "0xBC".into(),
             sql_handle: "0xAD".into(),
             statement_start_bytes: 0,
@@ -264,14 +280,14 @@ mod tests {
             plan_generation: "8".into(),
         };
         let mut current = original.clone();
-        current.plan_handle.make_ascii_lowercase();
+        current.plan_handle = "0xbc".into();
         current.created_without_offset.push_str(".000");
         assert!(original.same_statement(&current));
-        assert_eq!(original.key().unwrap(), current.key().unwrap());
+        assert_eq!(original.proof().unwrap(), current.proof().unwrap());
         current.plan_generation = "9".into();
         assert!(!original.same_statement(&current));
         current.statement_start_bytes = 1;
-        assert!(current.key().is_err());
+        assert!(current.proof().is_err());
         assert!(!current.same_statement(&current));
     }
 
@@ -282,21 +298,6 @@ mod tests {
         }
         for (start, end) in [(1, -1), (7, 8), (0, 7), (0, i32::MAX), (8, 6), (2, 0), (0, -2), (0, i32::MIN)] {
             assert!(!valid_statement_range(start, end), "{start} to {end}");
-        }
-    }
-
-    #[test]
-    fn a_handle_is_whole_bytes_in_hex_and_names_an_entry_unless_it_is_only_zeros() {
-        let longest = format!("0x{}", "aF".repeat(64));
-        for handle in ["0x01", "0x020000009c", longest.as_str()] {
-            assert!(valid_handle(handle) && names_an_entry(handle), "{handle}");
-        }
-        for zeros in ["0x00", "0x0000"] {
-            assert!(valid_handle(zeros) && !names_an_entry(zeros), "{zeros}");
-        }
-        let too_long = format!("{longest}01");
-        for wrong in ["", "0x", "02", "0x1", "0x012", "0x0g", "0X01", " 0x01", "0x01 0", too_long.as_str()] {
-            assert!(!valid_handle(wrong) && !names_an_entry(wrong), "{wrong}");
         }
     }
 }

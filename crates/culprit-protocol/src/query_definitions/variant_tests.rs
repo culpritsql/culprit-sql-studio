@@ -63,7 +63,7 @@ fn unknown_family_metadata_is_omitted_without_creating_a_parent_or_dispatcher() 
 fn a_long_object_name_fits_in_the_context_but_a_text_does_not() {
     let named = |bytes: usize| {
         let mut definition = definition();
-        definition.context.insert("object_name".into(), "x".repeat(bytes));
+        definition.context.insert("object_name".into(), "x".repeat(bytes).into());
         definition
     };
     assert!(named(3 * 257).is_valid());
