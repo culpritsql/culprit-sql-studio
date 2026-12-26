@@ -105,9 +105,7 @@ fn occurrence_summary<'a>(graphs: &[&'a Deadlock]) -> (usize, &'a Deadlock) {
 }
 
 fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profile) -> Vec<DeadlockCase<'s>> {
-    let Some(report) = report.filter(|report| report.has_database_scope()) else {
-        return Vec::new();
-    };
+    let Some(report) = report else { return Vec::new() };
     let note = report.note.as_ref();
     let mut out = Vec::new();
     let mut groups: BTreeMap<DeadlockGroup, Vec<&Deadlock>> = BTreeMap::new();
@@ -196,7 +194,8 @@ impl Diagnosis for DeadlocksDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(cases(scan.base().fields().deadlocks.as_ref(), scan.taken_at().as_str(), scan.engine().spec())
+        let report = scan.base().fields().deadlocks.as_ref().filter(|report| report.is_about(scan.whole_server()));
+        Ok(cases(report, scan.taken_at().as_str(), scan.engine().spec())
             .into_iter()
             .map(|case| decision(case, &scan.server().database))
             .collect())

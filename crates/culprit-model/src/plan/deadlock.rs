@@ -9,7 +9,7 @@ use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
 use crate::redact::public;
-use crate::{LocalizedText, MeasurementScope, catalog_key, hide_secrets, key, t};
+use crate::{LocalizedText, MeasurementScope, SharedResourceIdentity, catalog_key, hide_secrets, key, t};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -519,9 +519,15 @@ impl DeadlockReport {
         }
     }
 
+    /// Whether the report covers what somebody judges by it: this whole server, or one database if there is none. The
+    /// deadlocks of a server aren't those of one database, and those of a database say nothing about its server.
+    pub fn is_about(&self, whole_server: Option<&SharedResourceIdentity>) -> bool {
+        self.scope == Some(whole_server.map_or(MeasurementScope::Database, |_| MeasurementScope::Server))
+    }
+
     /// Only a database-scoped source can establish counts and findings for the snapshot's current database.
     pub fn has_database_scope(&self) -> bool {
-        self.scope == Some(MeasurementScope::Database)
+        self.is_about(None)
     }
 }
 

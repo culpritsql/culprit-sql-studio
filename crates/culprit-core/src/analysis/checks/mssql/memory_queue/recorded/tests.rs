@@ -119,7 +119,7 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
                     &super::super::MemoryQueueCheck,
                     snapshot,
                     culprit_model::engine_access::EngineAccess::admitted(owner),
-                    None,
+                    &culprit_check_kit::Contributions::default(),
                 )
             },
             culprit_model::check_evidence::CheckEvidence::Insufficient(_)
@@ -153,7 +153,7 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
                     &super::super::MemoryQueueCheck,
                     snapshot,
                     culprit_model::engine_access::EngineAccess::admitted(owner),
-                    None,
+                    &culprit_check_kit::Contributions::default(),
                 )
             },
             culprit_model::check_evidence::CheckEvidence::Insufficient(_)

@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
     Capability, Coverage, Engine, Environment, Error, ErrorCode, NativeQueryIdentity, Profile, Roster,
-    SectionProvenance, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceState,
-    TelemetryInterval, UtcInstant,
+    SectionProvenance, ServerInfo, SharedResourceIdentity, SignalScope, SnapshotBase, SnapshotBaseFields, Source,
+    SourceState, TelemetryInterval, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     catalog_key,
     coverage::sources,
@@ -364,6 +364,12 @@ impl FixtureScan {
 
     pub fn with_sampled_hours(mut self, hours: impl IntoIterator<Item = SampledHour>) -> Self {
         self.contributions.sampled_hours = Some(hours.into_iter().collect());
+        self
+    }
+
+    /// All of the evidence is about this server, not about one database.
+    pub fn about_server(mut self, server: SharedResourceIdentity) -> Self {
+        self.contributions.whole_server = Some(server);
         self
     }
 

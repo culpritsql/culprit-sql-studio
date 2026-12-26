@@ -87,9 +87,13 @@ pub(crate) trait KitCheck: Send + Sync {
         &self,
         snapshot: &crate::SnapshotDraft,
         engine: culprit_model::engine_access::EngineAccess,
-        plans_of_day: Option<&culprit_check_kit::PlansOfDay>,
+        contributions: &culprit_check_kit::Contributions,
     ) -> culprit_model::check_evidence::CheckEvidence {
-        let beside = Beside { observed: self.observed(snapshot), plans_of_day };
+        let beside = Beside {
+            observed: self.observed(snapshot),
+            plans_of_day: contributions.plans_of_day.as_ref(),
+            whole_server: contributions.whole_server.as_ref(),
+        };
         crate::analysis::evidence::assess_registered(self.declaration().requires, snapshot, engine, beside)
     }
 

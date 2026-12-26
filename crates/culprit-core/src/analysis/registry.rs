@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::checks::context::CheckContext;
-use culprit_check_kit::{Contributions, PlansOfDay, captured::Captured, engine_policy::AnalysisPolicies};
+use culprit_check_kit::{Contributions, captured::Captured, engine_policy::AnalysisPolicies};
 
 use super::{checks::BuiltinCheck, portable::ScanInputs};
 use crate::SnapshotDraft as Snapshot;
@@ -111,10 +111,10 @@ impl RegisteredCheck {
         &self,
         snapshot: &Snapshot,
         access: EngineAccess,
-        plans_of_day: Option<&PlansOfDay>,
+        contributions: &Contributions,
     ) -> CheckEvidence {
         match &self.0 {
-            Registration::Builtin(check) => check.evidence_in(snapshot, access, plans_of_day),
+            Registration::Builtin(check) => check.evidence_in(snapshot, access, contributions),
             Registration::Extension { check, .. } => check.evidence_in(snapshot, access),
         }
     }

@@ -18,8 +18,8 @@ use culprit_model::workload::{
 };
 use culprit_model::{
     Capability, Counter, Coverage, Environment, FileKind, LocalizedText, MeasurementScope, MissingCapability,
-    NativeIdentity, ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceId, SourceOutcome,
-    SourceState, UtcInstant, message, t,
+    NativeIdentity, ServerInfo, SharedResourceIdentity, SharedResourceKind, SignalScope, SnapshotBase,
+    SnapshotBaseFields, Source, SourceId, SourceOutcome, SourceState, UtcInstant, message, t,
 };
 
 use super::{
@@ -687,6 +687,24 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
     ));
     assert!(matches!(assess_in(&[Requirement::Settings], &base, access), CheckEvidence::Available));
     assert!(matches!(assess_in(&[Requirement::Deadlocks], &base, access), CheckEvidence::Available));
+    // The deadlocks of one database say nothing about the others of its server.
+    let server = SharedResourceIdentity {
+        engine: access.id(),
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let of_server = Beside { whole_server: Some(&server), ..Beside::default() };
+    let judge = |base: &SnapshotBase, beside| {
+        assess_with(&[Requirement::Deadlocks], base, access, &NoEvidenceContribution, beside)
+    };
+    assert!(matches!(judge(&base, of_server), CheckEvidence::Insufficient(_)));
+    let mut recorded = fields();
+    recorded.deadlocks = Some(DeadlockReport { scope: Some(MeasurementScope::Server), ..Default::default() });
+    recorded.sources = vec![outcome(sources::DEADLOCKS, SourceState::Collected, None)];
+    let recorded = assemble(recorded);
+    assert!(matches!(judge(&recorded, of_server), CheckEvidence::Available));
+    assert!(matches!(judge(&recorded, Beside::default()), CheckEvidence::Insufficient(_)));
     assert!(matches!(assess_in(&[Requirement::Source("custom-source")], &base, access), CheckEvidence::Available));
     assert!(matches!(
         assess_in(&[Requirement::Observed(Observation::RequestCounts, &[])], &base, access),

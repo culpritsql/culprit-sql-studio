@@ -17,7 +17,8 @@ use culprit_model::workload::{
     TimelineSource, Workload, share::WorkMeasure,
 };
 use culprit_model::{
-    FindingId, LocalizedText, Profile, ServerInfo, SnapshotBase, Source, SourceOutcome, SourceState, format, message,
+    FindingId, LocalizedText, Profile, ServerInfo, SharedResourceIdentity, SnapshotBase, Source, SourceOutcome,
+    SourceState, format, message,
 };
 
 use crate::{
@@ -648,6 +649,8 @@ pub struct Beside<'a> {
     /// Whether the check's additional observation was made. `None` if the check declares none.
     pub observed: Option<bool>,
     pub plans_of_day: Option<&'a PlansOfDay>,
+    /// The server that all of the evidence is about. `None` for one database.
+    pub whole_server: Option<&'a SharedResourceIdentity>,
 }
 
 /// The registered owner supplies stable evidence rules. Each check independently reports
@@ -1028,7 +1031,7 @@ impl Requirement<'_> {
                 let Some(d) = s.deadlocks() else {
                     return insufficient(message!("evidence.no_deadlocks"));
                 };
-                if !d.has_database_scope() {
+                if !d.is_about(beside.whole_server) {
                     insufficient(message!("evidence.deadlocks.database_scope"))
                 } else if d.recent_only || d.counted.is_some() || d.note.is_some() {
                     insufficient(message!("evidence.deadlock_sample"))
