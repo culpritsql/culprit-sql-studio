@@ -1,12 +1,15 @@
-//! What the alerts tell, by when the analyses arrived in the warehouse. Both stores calculate it from the same deliveries,
-//! which arrive in two steps, so the cases are rows and not whole captures.
-use culprit_evidence::analytical::ranked_answers::MOST_NEW_CASES;
+//! What the alerts tell, by when an incident, a finding or a deadlock arrived in the warehouse for the first time. Both
+//! stores calculate it from the same deliveries, which arrive in two steps, so the cases are rows and not whole captures.
+use culprit_evidence::analytical::{
+    arrivals::{BOTH_TIMES_AFTER_SECONDS, NEWS_HOURS},
+    ranked_answers::MOST_NEW_CASES,
+};
 use culprit_model::plan::digest;
 
 pub const STEPS: usize = 2;
 
-/// One analysis with an incident and a finding of the same case. It judged a read that ended so many minutes before the
-/// cases begin.
+/// An incident and a finding of the same case, from the analysis of a read that ended so many minutes before the cases
+/// begin. Several of one read by the same rules belong to one analysis.
 #[derive(Clone, Copy)]
 struct Delivery {
     case: &'static str,
@@ -15,6 +18,18 @@ struct Delivery {
     is_over: bool,
     rules: Rules,
     score: u32,
+    severity: &'static str,
+    /// Whether the analysis had all inputs that it chose.
+    is_whole: bool,
+    shows: Shows,
+}
+#[derive(Clone, Copy)]
+enum Shows {
+    Both,
+    Incident,
+    Finding,
+    /// It couldn't see the case. That says nothing about a later analysis of the same read.
+    Neither,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Rules {
@@ -24,8 +39,19 @@ pub enum Rules {
     /// The version of Culprit before an update. The views don't show what it wrote any more.
     BeforeTheUpdate,
 }
-const FOUND: Delivery =
-    Delivery { case: "a", read_ended: 90, revision: 1, is_over: false, rules: Rules::Current, score: 50 };
+const FOUND: Delivery = Delivery {
+    case: "a",
+    read_ended: 90,
+    revision: 1,
+    is_over: false,
+    rules: Rules::Current,
+    score: 50,
+    severity: "high",
+    is_whole: true,
+    shows: Shows::Both,
+};
+/// Older than what an alert still tells about a finding or a deadlock.
+const TOO_OLD: u32 = NEWS_HOURS * 60 + 60;
 
 /// What an alert tells after a step: the names of the cases, the worst first, and how many there are in all.
 #[derive(Clone, Copy)]
@@ -36,6 +62,8 @@ struct Told {
 }
 const NOTHING: Told = Told { incidents: &[], findings: &[], cases: 0 };
 const ONE: Told = Told { incidents: &["a"], findings: &["a"], cases: 1 };
+const INCIDENT: Told = Told { findings: &[], ..ONE };
+const FINDING: Told = Told { incidents: &[], ..ONE };
 
 struct Case {
     database: &'static str,
@@ -47,6 +75,7 @@ const MANY: [&str; 12] = ["l", "k", "j", "i", "h", "g", "f", "e", "d", "c", "b",
 
 fn cases() -> Vec<Case> {
     let hour = |case, read_ended, score| Delivery { case, read_ended, score, ..FOUND };
+    let finding = |read_ended, severity| Delivery { read_ended, severity, shows: Shows::Finding, ..FOUND };
     let many = MANY.iter().zip(1..).map(|(case, place)| hour(*case, 60 + place, 100 - place));
     vec![
         Case { database: "an hour that ended long ago", steps: [vec![FOUND], vec![]], told: [ONE, NOTHING] },
@@ -59,6 +88,11 @@ fn cases() -> Vec<Case> {
             database: "judged again after an update",
             steps: [vec![Delivery { rules: Rules::BeforeTheUpdate, ..FOUND }], vec![FOUND]],
             told: [NOTHING, NOTHING],
+        },
+        Case {
+            database: "three cases in one read",
+            steps: [vec![hour("a", 90, 10), hour("b", 90, 20), hour("c", 90, 30)], vec![]],
+            told: [Told { incidents: &["c", "b", "a"], findings: &["c", "b", "a"], cases: 3 }, NOTHING],
         },
         Case { database: "delivered twice", steps: [vec![FOUND], vec![FOUND]], told: [ONE, NOTHING] },
         Case {
@@ -80,10 +114,44 @@ fn cases() -> Vec<Case> {
             told: [NOTHING, ONE],
         },
         Case {
-            // The finding is about another hour, so it's new. The incident is the one that is already known.
-            database: "an incident that goes on",
+            database: "an incident and a finding that go on",
             steps: [vec![FOUND], vec![Delivery { read_ended: 60, revision: 2, ..FOUND }]],
-            told: [ONE, Told { incidents: &[], ..ONE }],
+            told: [ONE, NOTHING],
+        },
+        Case {
+            database: "the first analysis of the read could not see it",
+            steps: [vec![Delivery { rules: Rules::Others, shows: Shows::Neither, ..FOUND }], vec![FOUND]],
+            told: [NOTHING, ONE],
+        },
+        Case {
+            // An incident is told at once, whatever else was missing. A finding waits for an analysis that had everything.
+            database: "the first analysis of the read had only a part",
+            steps: [vec![Delivery { rules: Rules::Others, is_whole: false, ..FOUND }], vec![FOUND]],
+            told: [INCIDENT, FINDING],
+        },
+        Case {
+            database: "a finding that gets worse",
+            steps: [vec![finding(120, "medium")], vec![finding(60, "high")]],
+            told: [NOTHING, FINDING],
+        },
+        Case {
+            // The incident of an old read is told, the finding isn't.
+            database: "a read from before yesterday",
+            steps: [vec![Delivery { read_ended: TOO_OLD, ..FOUND }], vec![]],
+            told: [INCIDENT, NOTHING],
+        },
+        Case {
+            database: "a finding that was too old to be told, and is there again",
+            steps: [vec![finding(TOO_OLD, "high")], vec![finding(60, "high")]],
+            told: [NOTHING, FINDING],
+        },
+        Case {
+            database: HELD_BACK,
+            steps: [
+                vec![Delivery { read_ended: 60, revision: 2, shows: Shows::Incident, ..FOUND }],
+                vec![Delivery { shows: Shows::Incident, ..FOUND }],
+            ],
+            told: [NOTHING, INCIDENT],
         },
         Case {
             database: "many at once",
@@ -93,9 +161,21 @@ fn cases() -> Vec<Case> {
     ]
 }
 
+/// The database with an incident whose second record arrives before its first one.
+const HELD_BACK: &str = "an incident without its first record";
+
+/// The incident that can't be told after the first step, as its database and its `EpisodeId`. An alarm names both.
+pub fn held_back() -> (&'static str, String) {
+    (HELD_BACK, key(&["case", HELD_BACK, FOUND.case]))
+}
+
 /// What a store copies from one published analysis, and what it writes instead.
 pub struct Row {
     pub range_id: String,
+    /// The number of the case in its analysis, from 1. The first one brings the publication along.
+    pub place: usize,
+    /// How many cases the analysis has.
+    pub cases: usize,
     pub resource_id: String,
     pub alias: &'static str,
     pub judged_source_id: String,
@@ -105,6 +185,10 @@ pub struct Row {
     pub lifecycle: &'static str,
     pub rules: Rules,
     pub score: u32,
+    pub severity: &'static str,
+    pub is_whole: bool,
+    pub has_incident: bool,
+    pub has_finding: bool,
 }
 
 fn key(parts: &[&str]) -> String {
@@ -115,14 +199,19 @@ fn key(parts: &[&str]) -> String {
 pub fn arriving(step: usize) -> Vec<Row> {
     let mut rows = Vec::new();
     for case in cases() {
-        for delivery in &case.steps[step] {
+        for (number, delivery) in case.steps[step].iter().enumerate() {
             let rules = match delivery.rules {
                 Rules::Current => "current",
                 Rules::Others => "others",
                 Rules::BeforeTheUpdate => "before",
             };
+            let of_the_analysis =
+                |other: &&Delivery| (other.read_ended, other.rules) == (delivery.read_ended, delivery.rules);
+            let place = case.steps[step][..number].iter().filter(of_the_analysis).count() + 1;
             rows.push(Row {
                 range_id: key(&["analysis", case.database, &delivery.read_ended.to_string(), rules]),
+                place,
+                cases: case.steps[step].iter().filter(of_the_analysis).count(),
                 resource_id: key(&["database", case.database]),
                 alias: case.database,
                 judged_source_id: key(&["scope", case.database]),
@@ -132,6 +221,10 @@ pub fn arriving(step: usize) -> Vec<Row> {
                 lifecycle: if delivery.is_over { "resolved" } else { "active" },
                 rules: delivery.rules,
                 score: delivery.score,
+                severity: delivery.severity,
+                is_whole: delivery.is_whole,
+                has_incident: matches!(delivery.shows, Shows::Both | Shows::Incident),
+                has_finding: matches!(delivery.shows, Shows::Both | Shows::Finding),
             });
         }
     }
@@ -174,6 +267,83 @@ pub fn alarms(others: usize) -> (usize, usize) {
 pub const OVER: (&str, u32, u32) = ("began and ended during an outage", BEGAN, 60);
 /// Every incident of the cases began at the same time.
 pub const BEGAN: u32 = 200;
+
+/// How a deadlock arrives in a step.
+#[derive(Clone, Copy, PartialEq)]
+enum Copied {
+    No,
+    /// The definition of a statement or of a plan is still on its way.
+    WithoutTexts,
+    Whole,
+}
+
+/// A deadlock that happened so many minutes before the cases begin, in a database that has an analysis.
+struct Deadlock {
+    name: &'static str,
+    happened: u32,
+    arrives: [Copied; STEPS],
+    /// The step after which an alert tells it.
+    told: Option<usize>,
+}
+const DEADLOCKS: [Deadlock; 4] = [
+    Deadlock { name: "just now, and read twice", happened: 2, arrives: [Copied::Whole, Copied::Whole], told: Some(0) },
+    Deadlock {
+        name: "its texts come later",
+        happened: 3,
+        arrives: [Copied::WithoutTexts, Copied::Whole],
+        told: Some(0),
+    },
+    Deadlock { name: "held back by an outage", happened: 180, arrives: [Copied::No, Copied::Whole], told: Some(1) },
+    Deadlock { name: "from before yesterday", happened: TOO_OLD, arrives: [Copied::Whole, Copied::No], told: None },
+];
+const WITH_DEADLOCKS: &str = "an hour that ended long ago";
+
+/// What a store copies from one published deadlock, and what it writes instead.
+pub struct DeadlockRow {
+    pub range_id: String,
+    pub resource_id: String,
+    pub source_id: String,
+    pub position: String,
+    pub happened: u32,
+    pub has_texts: bool,
+}
+
+/// All deadlocks that arrive in a step, each with its own read.
+pub fn deadlocks_arriving(step: usize) -> Vec<DeadlockRow> {
+    let arriving = DEADLOCKS.iter().filter(|deadlock| deadlock.arrives[step] != Copied::No);
+    let row = |deadlock: &Deadlock| DeadlockRow {
+        range_id: key(&["deadlocks", deadlock.name, &step.to_string()]),
+        resource_id: key(&["database", WITH_DEADLOCKS]),
+        source_id: key(&["events", WITH_DEADLOCKS]),
+        position: key(&["position", deadlock.name]),
+        happened: deadlock.happened,
+        has_texts: deadlock.arrives[step] == Copied::Whole,
+    };
+    arriving.map(row).collect()
+}
+
+/// The positions of the deadlocks that are new after a step.
+pub fn assert_new_deadlocks(step: usize, mut positions: Vec<String>) {
+    let told = DEADLOCKS.iter().filter(|deadlock| deadlock.told == Some(step));
+    positions.sort();
+    let mut expected: Vec<_> = told.map(|deadlock| key(&["position", deadlock.name])).collect();
+    expected.sort();
+    assert_eq!(positions, expected, "step {step}");
+}
+
+/// What the alarm says about each deadlock: its database, its position, and whether it names both times. It does only if
+/// a reader could take one for the other.
+pub fn assert_deadlock_alarms(mut alarms: Vec<(String, String, bool)>) {
+    let told = DEADLOCKS.iter().filter(|deadlock| deadlock.told.is_some());
+    let says = |deadlock: &Deadlock| {
+        let was_late = deadlock.happened * 60 > BOTH_TIMES_AFTER_SECONDS;
+        (WITH_DEADLOCKS.to_owned(), key(&["position", deadlock.name]), was_late)
+    };
+    alarms.sort();
+    let mut expected: Vec<_> = told.map(says).collect();
+    expected.sort();
+    assert_eq!(alarms, expected);
+}
 
 #[test]
 fn an_analysis_of_the_cases_keeps_its_range_when_it_arrives_again() {

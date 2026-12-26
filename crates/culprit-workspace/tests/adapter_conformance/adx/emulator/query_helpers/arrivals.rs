@@ -2,14 +2,17 @@
 //! of their own, so nothing else in the emulator's tables belongs to them.
 use super::*;
 use crate::adapter_conformance::{
-    arrivals::{Alert, BEGAN, OVER, Row, Rules, STEPS, alarms, arriving, assert_told, databases},
+    arrivals::{
+        Alert, BEGAN, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_deadlock_alarms,
+        assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
+    },
     source_rhythm::{
         COMPLETE, CUT_SHORT, NO_COUNTS, assert_alarms, assert_states, assert_statuses, published, written_counts,
     },
 };
 use culprit_evidence::analytical::query_helpers::{
     QueryHelperAssets,
-    operators::{NAMED_INCIDENT, OTHER_INCIDENTS},
+    operators::{HELD_BACK_INCIDENT, NAMED_INCIDENT, OTHER_INCIDENTS},
 };
 use culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription;
 
@@ -47,12 +50,19 @@ impl<'a> Copies<'a> {
 
     /// Appends a copy of the template's row in `table` for each of `rows`, with other values in some columns.
     fn append(&self, table: &str, names: &str, rows: &str, replaced: &str) {
-        let added = names.split(',').map(|column| column.split(':').next().unwrap()).collect::<Vec<_>>().join(",");
+        self.append_from(&self.template, table, names, rows, replaced);
+    }
+
+    fn append_from(&self, template: &str, table: &str, names: &str, rows: &str, replaced: &str) {
+        // Kusto appends by the order of the columns, and `extend` moves a column that it replaces to the end.
+        let catalog = SchemaCatalog::new().unwrap();
+        let schema = catalog.tables().find(|schema| schema.table() == table).unwrap();
+        let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(",");
         self.emulator.management(
             true,
             &format!(
-                ".append {table} <|\nlet Rows=datatable({names})[{rows}];\n{table} | where RangeId == {} | take 1 | extend CulpritJoin=1\n| join kind=inner (Rows | extend CulpritJoin=1) on CulpritJoin\n| extend RecoveryStoreId={},{replaced}\n| project-away {added},CulpritJoin,CulpritJoin1",
-                text(&self.template),
+                ".append {table} <|\nlet Rows=datatable({names})[{rows}];\n{table} | where RangeId == {} | take 1 | extend CulpritJoin=1\n| join kind=inner (Rows | extend CulpritJoin=1) on CulpritJoin\n| extend RecoveryStoreId={},{replaced}\n| project {columns}",
+                text(template),
                 text(&self.store)
             ),
         );
@@ -76,15 +86,15 @@ impl<'a> Copies<'a> {
 
     /// Lets the copies arrive now. `began` is the time at which the cases begin.
     fn deliver(&self, began: &str, rows: &[Row]) {
-        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string";
-        let rows = rows.iter().map(|row| {
+        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long";
+        let written = |row: &Row| {
             let (rules, tables) = match row.rules {
                 Rules::Current => ("", ""),
                 Rules::Others => ("rules of another version", ""),
                 Rules::BeforeTheUpdate => ("rules of another version", "0000"),
             };
             format!(
-                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\"",
+                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{}",
                 row.range_id,
                 row.resource_id,
                 row.alias,
@@ -93,50 +103,122 @@ impl<'a> Copies<'a> {
                 row.case_id,
                 row.revision,
                 row.lifecycle,
-                row.score
+                row.score,
+                row.severity,
+                row.is_whole,
+                row.place,
+                row.cases
             )
-        });
-        let rows = rows.collect::<Vec<_>>().join(",\n");
+        };
         let ended = format!("datetime({began})-NEnded*1m");
         let shared = format!(
             "RangeId=NRange,ResourceId=NResource,ConnectionAlias=NAlias,JudgedReadUntil={ended},CollectedFrom={ended},CollectedUntil={ended},SchemaDigest=iff(isempty(NTables),SchemaDigest,NTables),ContractId=iff(isempty(NTables),ContractId,NTables)"
         );
         let analysis = format!(
-            "AnalysisId=NRange,RulesVersion=iff(isempty(NRules),RulesVersion,NRules),CaseId=NCase,Score=NScore,OriginalObservedUntil={ended}"
+            "AnalysisId=NRange,RulesVersion=iff(isempty(NRules),RulesVersion,NRules),CaseId=NCase,Score=NScore,OriginalObservedUntil={ended},InputReadComplete=NWhole,RowOrdinal=NPlace"
         );
         let at = |time: &str| format!("format_datetime({time},\"yyyy-MM-ddTHH:mm:ssZ\")");
         let own = [
-            "PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource".to_owned(),
+            r#"PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource,Batches=replace_string(Batches,'"rows":1,',strcat('"rows":',tostring(NCases),','))"#.to_owned(),
             format!(
                 "{analysis},OriginalObservedFrom={ended},EpisodeId=NCase,Revision=todecimal(NRevision),RevisionId=strcat(NCase,tostring(NRevision)),Lifecycle=NLifecycle,OriginalRecordedAt={ended},NativeFirstSeenAt={},NativeLastSeenAt={}",
                 at(&format!("datetime({began})-{BEGAN}m")),
                 at(&ended)
             ),
             format!(
-                "{analysis},OriginalObservedFrom={ended}-1h,FindingId=strcat(NRange,\"/finding\"),Severity=\"high\",Actionability=\"needs-attention\",Inactive=false"
+                "{analysis},OriginalObservedFrom={ended}-1h,FindingId=strcat(NRange,NCase),Severity=NSeverity,Actionability=\"needs-attention\",Inactive=false"
             ),
         ];
         // The publication arrives last, as it does when the collector delivers.
-        for (table, own) in TABLES.iter().zip(own).rev() {
+        let holds: [fn(&Row) -> bool; 3] = [|row| row.place == 1, |row| row.has_incident, |row| row.has_finding];
+        for ((table, own), holds) in TABLES.iter().zip(own).zip(holds).rev() {
+            let rows = rows.iter().filter(|row| holds(row)).map(written).collect::<Vec<_>>().join(",\n");
             self.append(table, names, &rows, &format!("{shared},{own}"));
         }
     }
+
+    /// Lets the copies of the published deadlock `template` arrive now.
+    fn deliver_deadlocks(&self, template: &str, began: &str, rows: &[DeadlockRow]) {
+        let names = "NRange:string,NResource:string,NSource:string,NPosition:string,NHappened:long,NTexts:bool";
+        let rows = rows.iter().map(|row| {
+            format!(
+                "\"{}\",\"{}\",\"{}\",\"{}\",{},{}",
+                row.range_id, row.resource_id, row.source_id, row.position, row.happened, row.has_texts
+            )
+        });
+        let rows = rows.collect::<Vec<_>>().join(",\n");
+        let shared = format!(
+            "RangeId=NRange,ResourceId=NResource,SourceId=NSource,ReferencesComplete=NTexts,CollectedFrom=datetime({began}),CollectedUntil=datetime({began})"
+        );
+        let event = format!(
+            "HasRecordId=true,RecordId=NPosition,EventPosition=NPosition,EventAt=datetime({began})-NHappened*1m"
+        );
+        for (table, own) in
+            [("CulpritDeadlocksV1", event.as_str()), ("CulpritPublishedRangesV1", "PublicationId=NRange")]
+        {
+            self.append_from(template, table, names, &rows, &format!("{shared},{own}"));
+        }
+    }
+
+    /// Which incidents the alarm about missing data names, as their database and their episode.
+    async fn named_as_held_back(&self) -> Vec<(String, String)> {
+        let named = format!(
+            "{}\n| where Kind == {} and Value > 0 and isnotempty(Incident) | project ConnectionAlias,EpisodeId",
+            self.alarm(2),
+            text(HELD_BACK_INCIDENT)
+        );
+        let named = self.strings(named, &["ConnectionAlias", "EpisodeId"]).await;
+        named.into_iter().map(|row| <[String; 2]>::try_from(row).unwrap().into()).collect()
+    }
+}
+
+/// The deadlock that the cases copy.
+async fn published_deadlock(emulator: &Arc<Emulator>) -> String {
+    let (source, row) = crate::capture_fixtures::deadlocks::deadlock("UPDATE dbo.Orders SET Qty = 1".into());
+    let catalog = SchemaCatalog::new().unwrap();
+    let recovery = Recovery::capture("adx:test", catalog.digest(), source, vec![row], 6_109);
+    let scenario = Scenario::new(recovery, emulator.clone()).await;
+    scenario.dispatch(emulator).await;
+    scenario.publish(emulator).await;
+    scenario.range.manifest().range_id.clone()
 }
 
 /// What each alert tells, by the order in which the analyses arrived.
 pub(super) async fn assert_arrivals(
-    emulator: &Emulator,
+    emulator: &Arc<Emulator>,
     template: &CommittedRange,
     description: &DerivedDiagnosisDescription,
 ) {
     let copies = Copies::new(emulator, "Arrivals", template, description);
+    let deadlock = published_deadlock(emulator).await;
     let name = copies.name;
     let began = copies.now().await;
     let mut steps = vec![began.clone()];
     for step in 0..STEPS {
         copies.deliver(&began, &arriving(step));
+        copies.deliver_deadlocks(&deadlock, &began, &deadlocks_arriving(step));
         steps.push(copies.now().await);
+        let (database, episode) = held_back();
+        let expected = if step == 0 { vec![(database.to_owned(), episode)] } else { vec![] };
+        assert_eq!(copies.named_as_held_back().await, expected, "until its first record arrives");
     }
+    for (step, times) in steps.windows(2).enumerate() {
+        let [from, until] = [&times[0], &times[1]];
+        let new =
+            format!("{name}NewDeadlocks(datetime({from}),datetime({until}),datetime({until})) | project EventPosition");
+        let new = copies.strings(new, &["EventPosition"]).await;
+        assert_new_deadlocks(step, new.into_iter().flatten().collect());
+    }
+    let named = format!(
+        "{}\n| project ConnectionAlias,EventPosition,BothTimes=tostring(isnotempty(HappenedAt) and isnotempty(ArrivedAt))",
+        copies.alarm(1)
+    );
+    let named = copies.strings(named, &["ConnectionAlias", "EventPosition", "BothTimes"]).await;
+    let named = named.into_iter().map(|row| {
+        let [database, position, both] = <[String; 3]>::try_from(row).unwrap();
+        (database, position, both.eq_ignore_ascii_case("true"))
+    });
+    assert_deadlock_alarms(named.collect());
 
     let sums = format!(
         "{}\n| summarize Alarms=tostring(count()),Incidents=tostring(tolong(sum(Value))) by Kind | order by Kind asc | project Kind,Alarms,Incidents",
