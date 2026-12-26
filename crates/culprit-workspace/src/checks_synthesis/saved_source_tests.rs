@@ -25,7 +25,7 @@ use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     AnalyzedHour, CollectionTarget, SampleHistoryDescription, SourcePartition,
-    saved_scan::{CaptureSubject, RowUse, RowsBySource, SavedSource, ScanUse},
+    saved_scan::{CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedSource, ScanUse},
 };
 use culprit_yugabyte_knowledge::evidence::{
     YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact,
@@ -236,6 +236,21 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert!(without.is_empty(), "no capture brings it, and nothing says why: {without:#?}");
+}
+
+/// Whoever adds a capture that reads the audit trail takes back the sentence that only a scan does.
+#[test]
+fn no_capture_brings_a_source_that_only_a_scan_reads() {
+    let name = culprit_model::posture::AUDIT_TRAIL_SOURCE;
+    assert!(OnlyLive::of_source(name).is_some());
+    let roster = culprit_portable_roster::builtin_roster();
+    for engine in roster.engines() {
+        for Answer { recipe, source, subject, rows, .. } in answers(engine) {
+            let (brings, _) = supplied(engine, source, subject);
+            assert!(!brings.is_for(&[Requirement::Source(name)]), "{recipe}");
+            assert!(rows.iter().all(|(read, _)| *read != name), "{recipe}");
+        }
+    }
 }
 
 /// The reason why a check never runs on a saved capture stands beside the check, in each capture that it's about.

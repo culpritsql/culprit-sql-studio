@@ -34,7 +34,10 @@ impl RetainedCoverage {
     pub fn read(sources: &[SourceOutcome]) -> impl Iterator<Item = &SourceId> {
         let waits = |outcome: &&SourceOutcome| {
             outcome.state == SourceState::Unavailable
-                && outcome.reason.as_ref().is_some_and(|reason| reason.message() == not_captured())
+                && outcome
+                    .reason
+                    .as_ref()
+                    .is_some_and(|reason| reason.message() == placeholder(outcome.source.as_str()))
         };
         sources.iter().filter(move |outcome| !waits(outcome)).map(|outcome| &outcome.source)
     }
@@ -88,7 +91,7 @@ impl RetainedCoverage {
                 Ok(SourceOutcome {
                     source: SourceId::parse(id)?,
                     state: SourceState::Unavailable,
-                    reason: Some(missing.clone().into()),
+                    reason: Some(placeholder(id).into()),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -132,6 +135,11 @@ impl RetainedCoverage {
     }
 }
 
+/// What an analysis says of a source until a capture brings it.
+fn placeholder(source: &str) -> culprit_model::i18n::Message {
+    OnlyLive::of_source(source).map_or_else(not_captured, OnlyLive::message)
+}
+
 fn not_captured() -> culprit_model::i18n::Message {
     message!("engine.collected_analysis.not_captured")
 }
@@ -140,4 +148,43 @@ fn record_measurement(sources: &mut Vec<SourceOutcome>, id: &str, reason: Option
     let state = if reason.is_some() { SourceState::Partial } else { SourceState::Collected };
     RetainedCoverage::record(sources, SourceOutcome { source: SourceId::parse(id)?, state, reason });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{coverage::sources::TABLES, posture::AUDIT_TRAIL_SOURCE};
+    use culprit_protocol::scan_sources::OptionalSources;
+
+    #[test]
+    fn a_source_that_only_a_scan_reads_says_so_and_is_never_taken_for_read() {
+        const DECLARED: ScanSources = ScanSources {
+            described: &[],
+            archive: &[TABLES, AUDIT_TRAIL_SOURCE],
+            others: &[],
+            retained_plans: None,
+            query_history: None,
+            optional: OptionalSources {
+                request_memory: &[],
+                session_memory: &[],
+                page_wait_targets: &[],
+                task_space: &[],
+                memory_failures: &[],
+                native_failures: &[],
+                shared_resources: &[],
+            },
+            in_app: &[],
+        };
+        let engine = EngineId::from_static("example");
+        let none = None::<&Workload<(), (), (), ()>>;
+        let RetainedCoverage { mut sources, .. } =
+            RetainedCoverage::for_analysis(engine, "shop", none, None, DECLARED.archive, &DECLARED, []).unwrap();
+        let reasons: Vec<_> = sources.iter().map(|row| row.reason.clone().unwrap().message()).collect();
+        assert_eq!(reasons, [not_captured(), OnlyLive::NoSavedAuditTrail.message()]);
+        assert_eq!(RetainedCoverage::read(&sources).count(), 0);
+        for name in DECLARED.archive {
+            record_measurement(&mut sources, name, None).unwrap();
+        }
+        assert!(RetainedCoverage::read(&sources).map(SourceId::as_str).eq(DECLARED.archive.iter().copied()));
+    }
 }

@@ -1647,6 +1647,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     assert_eq!(overdue.finding.severity, Severity::High);
     assert_eq!(overdue.finding.facts.cause, Some(culprit_model::finding::FindingCause::IntegrityCheckAge));
     assert_eq!(overdue.inputs, vec![local_capture.verified_original().unwrap().reference(0).unwrap()]);
+    // The last check and the audit trail are both facts about the upkeep of a server, and only a scan reads the second.
+    let audit = local_gold.description.finding_evaluations.checks.iter().find(|state| state.check == "audit-disabled");
+    let audit = audit.expect("the check says why it can't judge");
+    assert_eq!(audit.status, CheckStatus::Unavailable);
+    assert_eq!(audit.reason, Some(culprit_model::t!("collection.only_live.no_saved_audit_trail")));
 
     let mut azure_props_source = local_source;
     azure_props_source.target = CollectionTarget::Database(azure_db);
@@ -1667,6 +1672,10 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         !azure_gold.findings.iter().any(|row| row.finding.check == "integrity-check-overdue"),
         "Azure SQL Database must never synthesize integrity-check-overdue"
     );
+    for saved in [&local_gold, &azure_gold] {
+        let conclusive = saved.description.finding_evaluations.conclusive_checks(None);
+        assert!(!conclusive.contains("audit-disabled"), "nobody read the setting, so nothing may show it as fine");
+    }
 }
 
 #[test]

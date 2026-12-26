@@ -22,7 +22,7 @@ use culprit_model::{
     message,
     native_counters::NativeCounterSet,
     plan::{DeadlockReport, DefinitionPayload},
-    posture::UpkeepReading,
+    posture::{AUDIT_TRAIL_SOURCE, UpkeepReading},
     replication::NativeReplicationSample,
     resources::{DataIoAccounting, Pressure, Replica, ResourceMetricSample, SequenceCapacity, SpaceUsage},
     wait_resources::{ObservedWaitResource, SharedThing},
@@ -147,14 +147,22 @@ pub enum OnlyLive {
     NoSavedPlans,
     /// No capture of this engine says how often an index was read.
     NoSavedIndexReads,
+    /// No capture of any engine says whether the server keeps an audit trail.
+    NoSavedAuditTrail,
 }
 
 impl OnlyLive {
+    /// Why no collector reads this source, on any engine. `None` for a source that a capture can bring.
+    pub fn of_source(source: &str) -> Option<Self> {
+        (source == AUDIT_TRAIL_SOURCE).then_some(Self::NoSavedAuditTrail)
+    }
+
     pub fn message(self) -> Message {
         match self {
             Self::ApplicationLog => message!("collection.only_live.application_log"),
             Self::NoSavedPlans => message!("collection.only_live.no_saved_plans"),
             Self::NoSavedIndexReads => message!("collection.only_live.no_saved_index_reads"),
+            Self::NoSavedAuditTrail => message!("collection.only_live.no_saved_audit_trail"),
         }
     }
 }
