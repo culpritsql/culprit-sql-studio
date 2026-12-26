@@ -19,7 +19,7 @@ use crate::{
     memory_queue::{self, MemoryQueueDiagnosis, QueuePoint},
     optimizer_index_check::{self, OptimizerIndexes, advisor},
     optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
-    plan_cache::runtime::read::StatementSource,
+    plan_cache::{PlanCacheCheck, runtime::read::StatementSource},
     pressure_checks::{
         allocation::AllocationReading,
         compilation_policy::{self, CompilationPolicyDiagnosis},
@@ -255,13 +255,18 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnChecks for FactIn<Row> {
         Ok(Some(Box::new(crate::config_check::MssqlConfigDiagnosis)))
     }
 
-    /// The plan cache still stands beside `query-family` in the host's own list.
     fn beside<'s>(
-        _: SharedCheck,
-        _: &'static CheckDecl,
-        _: &dyn OwnEvidence<'s, Self>,
+        check: SharedCheck,
+        shared: &'static CheckDecl,
+        evidence: &dyn OwnEvidence<'s, Self>,
     ) -> Result<Option<Box<dyn Check + 's>>> {
-        Ok(None)
+        if check != SharedCheck::QueryFamily {
+            return Ok(None);
+        }
+        let Some(cache) = evidence.facts().recorded.and_then(|recorded| recorded.plan_cache.as_ref()) else {
+            return Ok(None);
+        };
+        Ok(Some(Box::new(PlanCacheCheck::bind(Contributed::new(evidence.origin(), cache), shared))))
     }
 }
 

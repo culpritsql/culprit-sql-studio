@@ -51,16 +51,6 @@ impl NativeCheckEvidence for Mssql {
 }
 
 impl NativeChecks for Mssql {
-    fn query_family_companion<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        base: &'a culprit_model::SnapshotBase,
-    ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
-        source.wire().mssql().and_then(|facts| facts.plan_cache.as_ref()).map(|cache| {
-            Box::new(culprit_mssql::plan_cache::PlanCacheCheck::bind(base, cache)) as Box<dyn culprit_check_kit::Check>
-        })
-    }
-
     fn compiled_plan_statistics<'a>(
         &self,
         plan: &'a culprit_portable_roster::BuiltinPlan,

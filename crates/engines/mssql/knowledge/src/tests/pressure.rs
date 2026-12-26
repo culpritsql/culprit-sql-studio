@@ -1,6 +1,7 @@
 use culprit_check_kit::{
-    Check,
+    Check, Contributed,
     test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+    workload_family,
 };
 use culprit_model::{
     AdviceDisclosure, MeasurementScope, Severity,
@@ -16,6 +17,7 @@ use super::healthy;
 use crate::{
     activity::waits::SYNC_STATS_WAIT,
     memory_queue::MemoryQueueDiagnosis,
+    plan_cache::{PlanCacheCheck, PlanCacheUse},
     pressure_checks::{
         compile_pressure::CompilePressureDiagnosis, sync_stats_refresh::SyncStatsRefreshDiagnosis,
         tier_limit::TierLimitDiagnosis, utilization::signals::refresh,
@@ -219,4 +221,28 @@ fn waits_of_one_scan_say_nothing_about_another() {
     assert_eq!(check.run(&fixture.scan()).unwrap().listed.len(), 1);
     let another = healthy().with(|fields| fields.id = "00000000-0000-0000-0000-000000000002".into()).admit();
     assert!(check.run(&another.scan()).is_err());
+}
+
+/// Plans that were looked up once hold `single_use` MB of a cache of `total` MB.
+fn plans_used_once(single_use: f64, total: f64) -> Vec<Finding> {
+    const MB: f64 = 1024.0 * 1024.0;
+    let cache = PlanCacheUse {
+        single_use_plans: 9_000.0,
+        single_use_bytes: single_use * MB,
+        total_plans: 10_000.0,
+        total_bytes: total * MB,
+    };
+    let fixture = healthy().admit();
+    let cache = Contributed::new(fixture.origin(), &cache);
+    findings(&fixture, &PlanCacheCheck::bind(cache, &workload_family::DECLARATION))
+}
+
+#[test]
+fn plans_that_were_used_once_count_when_they_hold_much_memory_and_much_of_the_cache() {
+    let reports = |found, severity| assert_reports("query-family:plan-cache", severity, found);
+    reports(plans_used_once(256.0, 1024.0), Severity::Low);
+    reports(plans_used_once(512.0, 1024.0), Severity::Medium);
+    assert!(plans_used_once(255.0, 512.0).is_empty(), "too little memory, though it is half of the cache");
+    assert!(plans_used_once(256.0, 1025.0).is_empty(), "less than a quarter of the cache");
+    assert!(plans_used_once(0.0, 0.0).is_empty(), "an empty cache");
 }

@@ -1,46 +1,17 @@
-//! Bind the portable family check and its optional owner plan-cache diagnosis in one registry slot.
+//! The shared rule for statements that are sent with their values in them, with what only the engine of the scan finds
+//! beside it.
 
-use crate::analysis::checks::context::CheckContext;
-use crate::{Finding, ResolvedSnapshot};
-
-use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
+use crate::Finding;
+use crate::analysis::checks::{context::CheckContext, own::WithOwn};
+use culprit_check_kit::{SharedCheck, workload_family::DECLARATION};
 use culprit_checks::query_family::QueryFamilyDiagnosis;
-use culprit_model::SnapshotBase;
 
-check!(QueryFamilyCheck: culprit_check_kit::workload_family::DECLARATION, kit = run);
+check!(QueryFamilyCheck: DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind(context.source, context.base()))
-}
-
-pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> FamilyChecks<'a> {
-    let policy = source.policies().statements_for(source.engine()).family;
-    let companion = crate::native_spec(source.engine()).checks().query_family_companion(source, base);
-    FamilyChecks { base, portable: QueryFamilyDiagnosis::new(policy), companion }
-}
-
-/// The owner companion contribution shares the family slot and follows any statement findings.
-pub(crate) struct FamilyChecks<'a> {
-    base: &'a SnapshotBase,
-    portable: QueryFamilyDiagnosis,
-    companion: Option<Box<dyn PortableCheck + 'a>>,
-}
-
-impl PortableCheck for FamilyChecks<'_> {
-    fn declaration(&self) -> &CheckDecl {
-        self.portable.declaration()
-    }
-
-    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<culprit_check_kit::Findings> {
-        if !std::ptr::eq(scan.base(), self.base) {
-            return Err(culprit_model::EngineRefusal::InvalidSource.into());
-        }
-        let mut findings = self.portable.run(scan)?;
-        if let Some(companion) = &self.companion {
-            findings.extend(companion.run(scan)?);
-        }
-        Ok(findings)
-    }
+    let policy = context.source.policies().statements_for(context.source.engine()).family;
+    let shared = QueryFamilyDiagnosis::new(policy);
+    context.evaluate(&WithOwn::bind(SharedCheck::QueryFamily, &DECLARATION, shared, context)?)
 }
 
 #[cfg(test)]

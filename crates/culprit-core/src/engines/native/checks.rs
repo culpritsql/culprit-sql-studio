@@ -9,15 +9,6 @@ pub trait NativeChecks: Send + Sync {
         Ok(None)
     }
 
-    /// Optional owner-specific plan-cache check sharing the `query-family` slot.
-    fn query_family_companion<'a>(
-        &self,
-        _source: crate::ResolvedSnapshot<'a>,
-        _base: &'a culprit_model::SnapshotBase,
-    ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
-        None
-    }
-
     /// Statistic references recorded in a compiled native plan, if this engine retains them.
     fn compiled_plan_statistics<'a>(
         &self,

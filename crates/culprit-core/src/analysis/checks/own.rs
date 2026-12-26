@@ -6,7 +6,7 @@ use crate::{
     engines::place::{Place, engine_of, engines},
 };
 use culprit_check_kit::{
-    Check, CheckDecl, Contributions, Scan, SharedCheck,
+    Check, CheckDecl, Contributions, Findings, Scan, SharedCheck,
     engine_policy::AnalysisPolicies,
     index_findings::links::CatalogLinks,
     index_remedy::IndexCatalog,
@@ -90,9 +90,39 @@ pub(crate) fn engine_settings_check<'s, Own: OwnIndexAdvice>(
     Own::settings_check(&Evidence { place, context, plans: context.source.plans() })
 }
 
-/// What the engine of this scan finds beside a check that every engine shares. `None` for an engine that has nothing of
-/// its own.
-pub(crate) fn beside<'s>(
+/// A check that every engine shares, with what only the engine of this scan finds beside it.
+pub(crate) struct WithOwn<'s, Shared> {
+    shared: Shared,
+    own: Option<Box<dyn Check + 's>>,
+}
+
+impl<'s, Shared: Check> WithOwn<'s, Shared> {
+    pub(crate) fn bind(
+        check: SharedCheck,
+        declaration: &'static CheckDecl,
+        shared: Shared,
+        context: &CheckContext<'s>,
+    ) -> Result<Self> {
+        Ok(Self { shared, own: beside(check, declaration, context)? })
+    }
+}
+
+impl<Shared: Check> Check for WithOwn<'_, Shared> {
+    fn declaration(&self) -> &CheckDecl {
+        self.shared.declaration()
+    }
+
+    fn run(&self, scan: &Scan<'_>) -> Result<Findings> {
+        let mut findings = self.shared.run(scan)?;
+        if let Some(own) = &self.own {
+            findings.extend(own.run(scan)?);
+        }
+        Ok(findings)
+    }
+}
+
+/// `None` for an engine that has nothing of its own.
+fn beside<'s>(
     check: SharedCheck,
     shared: &'static CheckDecl,
     context: &CheckContext<'s>,
