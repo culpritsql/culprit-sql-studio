@@ -13,7 +13,8 @@ pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequ
         return Err(CollectionStop::InvalidPage.error());
     };
     let point = read.point.map(|point| Box::new(point.map_actors(family_activity::bind_locked_point)));
-    let description = focus.snapshot_description(
+    let description = crate::adapter_capture::read_description(
+        focus,
         SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
         read.context,
         PostgresTransactionMetadata::coverage(point.as_deref()),

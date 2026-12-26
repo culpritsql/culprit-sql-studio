@@ -15,6 +15,7 @@ macro_rules! export_bindings {
 }
 
 pub mod actual;
+pub mod adapter_capture;
 pub mod collector_diagnostics;
 mod collector_outbox;
 pub mod dialect;

@@ -9,7 +9,7 @@ use culprit_mssql::activity::reads::{census_scope::CensusScope, held::telemetry:
 use culprit_protocol::activity::ActivityFrame;
 
 pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObservation> {
-    crate::read_adapter::activity_frame(
+    crate::adapter_capture::activity_frame(
         frame,
         culprit_mssql::ID,
         crate::source_id::SESSIONS,

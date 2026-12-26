@@ -249,18 +249,13 @@ pub fn bind_mysql_current_request(
     read: MysqlCurrentRequestRead,
     focus: Option<Box<ActivityRequestFocus>>,
 ) -> Result<crate::telemetry::CurrentRequestWorkSnapshot> {
-    use crate::telemetry::{CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_mysql_request_work};
+    use crate::telemetry::bind_mysql_request_work;
 
     let origin = focus.as_deref().map(ActivityRequestFocus::request_origin);
     if !valid_current_request_read(&read, origin) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    CurrentRequestWorkSnapshot::from_read(
-        CurrentRequestWorkProfile::MysqlStatementEvent,
-        read,
-        focus,
-        bind_mysql_request_work,
-    )
+    crate::adapter_capture::current_work_snapshot(read, focus, bind_mysql_request_work)
 }
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -286,7 +281,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
             }),
         ),
     };
-    crate::read_adapter::blocking_frame(
+    crate::adapter_capture::blocking_frame(
         request,
         context,
         culprit_mysql_knowledge::ID,
@@ -374,7 +369,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             };
             Ok(FrozenObservation { description, records })
         }
-        FrozenCapture::Activity(frame) => crate::read_adapter::activity_frame(
+        FrozenCapture::Activity(frame) => crate::adapter_capture::activity_frame(
             *frame,
             culprit_mysql_knowledge::ID,
             culprit_mysql_knowledge::activity::SOURCE,
@@ -387,7 +382,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                 .database_request_focus(SnapshotDataset::CurrentRequestWork)
                 .ok_or_else(|| CollectionStop::InvalidPage.error())?;
             let snapshot = bind_mysql_current_request(*read, Some(Box::new(original.clone())))?;
-            Ok(crate::read_adapter::current_work_frame(snapshot))
+            Ok(crate::adapter_capture::current_work_frame(snapshot))
         }
         FrozenCapture::Deadlocks { database, history, events } => {
             let description = CollectionDescription {

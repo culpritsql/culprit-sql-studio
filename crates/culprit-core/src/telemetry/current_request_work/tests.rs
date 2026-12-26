@@ -484,16 +484,11 @@ fn the_current_work_receipt_and_wire_rows_keep_the_original_request_and_populati
         observations: vec![mysql_point()],
     };
     let bind = |read| {
-        CurrentRequestWorkSnapshot::from_read(
-            original.profile,
-            read,
-            original.result.focus.clone(),
-            bind_mysql_request_work,
-        )
+        crate::adapter_capture::current_work_snapshot(read, original.result.focus.clone(), bind_mysql_request_work)
     };
     let snapshot = bind(read.clone()).unwrap();
     assert_eq!(snapshot, original);
-    let frame = crate::read_adapter::current_work_frame(snapshot);
+    let frame = crate::adapter_capture::current_work_frame(snapshot);
     assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
     assert_eq!(frame.records, vec![TelemetryRecord::Operational(original.observations[0].clone())]);
 

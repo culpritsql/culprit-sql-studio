@@ -73,14 +73,14 @@ pub fn bind_yugabyte_progress_snapshot(
     read: culprit_protocol::request_work::FocusedRequestRead<YsqlMaintenanceProgressObservation>,
     focus: &ActivityRequestFocus,
 ) -> Result<MaintenanceProgressSnapshot> {
-    super::request_work::bind_maintenance_read(read, Some(Box::new(focus.clone())), bind_yugabyte_maintenance)
+    MaintenanceProgressSnapshot::from_read(read.bind(Some(Box::new(focus.clone())), bind_yugabyte_maintenance)?)
 }
 pub fn bind_yugabyte_progress(
     read: culprit_protocol::request_work::FocusedRequestRead<YsqlMaintenanceProgressObservation>,
     request: &CollectionRequest,
 ) -> Result<super::FrozenObservation> {
     let captured = bind_yugabyte_progress_snapshot(read, progress_focus(request)?)?;
-    crate::read_adapter::request_work::maintenance_frame(culprit_yugabyte_knowledge::reads::progress::SOURCE, captured)
+    crate::adapter_capture::request_frame(culprit_yugabyte_knowledge::reads::progress::SOURCE, captured.into_read())
         .for_request(request)
 }
 

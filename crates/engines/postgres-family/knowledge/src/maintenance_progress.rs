@@ -4,7 +4,7 @@ use crate::maintenance_command::MaintenanceCommand;
 use culprit_model::StateSourceCoverage;
 use culprit_model::{ActivityKey, Metric, NativeIdentity, Result, i18n::ReportText, message, t, time::canonical_time};
 use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, request_work::FocusedRequestRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -186,7 +186,21 @@ pub struct MaintenanceProgressSnapshot<Focus, Row> {
     pub observations: Vec<Row>,
 }
 
+impl<Focus, Row> MaintenanceProgressSnapshot<Focus, Row> {
+    pub fn into_read(self) -> FocusedRequestRead<Row, Focus> {
+        let Self { context, coverage, result, observations, .. } = self;
+        FocusedRequestRead { context, coverage, outcome: result, observations }
+    }
+}
+
 impl<Focus: ProgressCapture<Row>, Row> MaintenanceProgressSnapshot<Focus, Row> {
+    /// Refuses rows that don't belong to the request or to the source that was read.
+    pub fn from_read(read: FocusedRequestRead<Row, Focus>) -> Result<Self> {
+        let FocusedRequestRead { context, coverage, outcome, observations } = read;
+        let snapshot = Self { source: coverage.source.clone(), context, coverage, result: outcome, observations };
+        snapshot.is_valid().then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+
     pub fn is_valid(&self) -> bool {
         self.is_valid_read(true)
     }

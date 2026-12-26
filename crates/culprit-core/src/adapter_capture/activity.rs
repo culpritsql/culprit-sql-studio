@@ -1,5 +1,5 @@
 //! An original activity capture uses the same population and receipt proof as its reopened frame.
-use super::FrozenObservation;
+use crate::read_adapter::FrozenObservation;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, CollectionDescription, CollectionRequest, SourceObservation,
     TelemetryRecord,
@@ -23,7 +23,8 @@ impl CollectionDescription {
     }
 }
 
-pub(crate) fn activity_frame<Row>(
+/// Everything that one poll saw. `bind` turns the engine's row into Core's.
+pub fn activity_frame<Row>(
     frame: ActivityFrame<Row>,
     owner: EngineId,
     source: impl Into<String>,
@@ -34,7 +35,8 @@ pub(crate) fn activity_frame<Row>(
     activity_rows(description, &frame.context, owner, frame.rows.into_iter().map(bind), None)
 }
 
-pub(crate) fn blocking_frame(
+/// The sessions around one wait, for the request that asked about it.
+pub fn blocking_frame(
     request: &CollectionRequest,
     context: NativeReadContext,
     owner: EngineId,
@@ -54,7 +56,9 @@ fn activity_rows(
     blocking_request: Option<&CollectionRequest>,
 ) -> Result<FrozenObservation> {
     if let Some(request) = blocking_request {
-        description.require_frozen_request(request)?;
+        description
+            .matches_request(request)
+            .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
     }
     let rows: Vec<_> = rows.collect();
     let frame = ActivityFrameEvidence::from_native(&description, &rows, context, owner)?;

@@ -2700,6 +2700,21 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(reader), self.assertRaisesRegex(RuntimeError, r"workspace/src/lib\.rs:1 .*model::time"):
                 BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
 
+    def test_only_an_adapter_builds_a_capture_through_core(self):
+        call = "fn bind() { culprit_core::adapter_capture::activity_frame(); }"
+        self.write("crates/engines/mysql/host/src/lib.rs", call)
+        self.write("crates/culprit-core/src/facts.rs", "use crate::adapter_capture::activity_frame;")
+        self.write("crates/culprit-workspace/src/lib.rs", "// adapter_capture is for the adapters")
+        BOUNDARIES.verify_adapter_capture(self.root)
+        for path, planted in (("crates/culprit-workspace/tests/all.rs", call),
+                              ("crates/engines/mysql/provider/src/lib.rs", "use culprit_core::{adapter_capture as frames};"),
+                              ("crates/engines/mysql/host/src/more.rs", "pub use culprit_core::{Observation, adapter_capture::activity_frame};"),
+                              ("crates/culprit-core/src/telemetry.rs", "pub(crate) use crate::adapter_capture;")):
+            self.write(path, planted)
+            with self.subTest(path), self.assertRaisesRegex(RuntimeError, f"{path}:1 only an engine's host package"):
+                BOUNDARIES.verify_adapter_capture(self.root)
+            (self.root / path).unlink()
+
     def test_a_read_never_drops_its_error(self):
         dropped = ("if let Ok(rows) = query(conn, SQL).await { }", "let Ok(Some((a, b))) = keys(conn).await else { return };",
                    "if wanted && let Ok(rows) = query(conn, |r| r == 1).await && !rows.is_empty() { }",

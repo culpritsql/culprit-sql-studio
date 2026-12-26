@@ -25,10 +25,6 @@ pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<
             crate::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
         ),
     };
-    description.require_frozen_request(request)?;
-
-    Ok(FrozenObservation {
-        description,
-        records: captured.observations.into_iter().map(TelemetryRecord::Operational).collect(),
-    })
+    let records = captured.observations.into_iter().map(TelemetryRecord::Operational).collect();
+    FrozenObservation { description, records }.for_request(request)
 }

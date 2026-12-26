@@ -237,7 +237,7 @@ pub fn bind_activity(
     use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
     use culprit_model::error_detail::CollectionStop;
     let Some(focus) = focus else {
-        return crate::read_adapter::activity_frame(
+        return crate::adapter_capture::activity_frame(
             frame.activity(),
             CURRENT_REQUEST_WORK.owner(),
             CURRENT_REQUEST_WORK.source(),
@@ -249,19 +249,15 @@ pub fn bind_activity(
     }
     let statement = focus.request_origin().recorded_statement()?;
     let read = frame.focused(&focus.original.key, statement)?;
-    let snapshot = CurrentRequestWorkSnapshot::from_read(
-        CurrentRequestWorkProfile::ClickHouseProcess,
-        read,
-        Some(Box::new(focus.clone())),
-        |sample, source| {
+    let snapshot =
+        crate::adapter_capture::current_work_snapshot(read, Some(Box::new(focus.clone())), |sample, source| {
             let (native, key, fact) = sample.into_parts();
             if native != source.as_str() {
                 return Err(CollectionStop::InvalidPage.error());
             }
             Ok(Observation::engine_sample(source, key, fact.into()))
-        },
-    )?;
-    Ok(crate::read_adapter::current_work_frame(snapshot))
+        })?;
+    Ok(crate::adapter_capture::current_work_frame(snapshot))
 }
 
 pub fn operational_observation(

@@ -1,6 +1,7 @@
 //! Bind the selected PostgreSQL reading to the original investigation or independent Live request.
 
-use crate::read_adapter::{FrozenObservation, request_work::bind_maintenance_read};
+use crate::adapter_capture::{current_work_frame, current_work_snapshot, request_frame};
+use crate::read_adapter::FrozenObservation;
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
@@ -33,16 +34,11 @@ pub fn bind_postgres_progress(
 ) -> Result<PostgresProgressRead> {
     let focus = original.cloned().map(Box::new);
     let progress = match read.progress {
-        PostgresProgressFrame::Maintenance(frame) => {
-            BoundPostgresProgress::Maintenance(bind_maintenance_read(frame, focus, bind_postgres_maintenance)?)
-        }
+        PostgresProgressFrame::Maintenance(frame) => BoundPostgresProgress::Maintenance(
+            MaintenanceProgressSnapshot::from_read(frame.bind(focus, bind_postgres_maintenance)?)?,
+        ),
         PostgresProgressFrame::CurrentWork(frame) => {
-            BoundPostgresProgress::CurrentWork(CurrentRequestWorkSnapshot::from_read(
-                CurrentRequestWorkProfile::PostgresCopy,
-                frame,
-                focus,
-                bind_postgres_copy,
-            )?)
+            BoundPostgresProgress::CurrentWork(current_work_snapshot(frame, focus, bind_postgres_copy)?)
         }
     };
     Ok(PostgresProgressRead { progress, actor: read.actor, sql: read.sql })
@@ -70,10 +66,8 @@ pub fn bind_postgres_focused_frame(read: ProgressRead, request: &CollectionReque
     let (_, focus) = postgres_progress_focus(request)?;
     let captured = bind_postgres_progress(read, Some(focus))?.progress;
     let frame = match captured {
-        BoundPostgresProgress::Maintenance(snapshot) => {
-            crate::read_adapter::request_work::maintenance_frame(MAINTENANCE_SOURCE, snapshot)
-        }
-        BoundPostgresProgress::CurrentWork(snapshot) => crate::read_adapter::current_work_frame(snapshot),
+        BoundPostgresProgress::Maintenance(snapshot) => request_frame(MAINTENANCE_SOURCE, snapshot.into_read()),
+        BoundPostgresProgress::CurrentWork(snapshot) => current_work_frame(snapshot),
     };
     frame.for_request(request)
 }

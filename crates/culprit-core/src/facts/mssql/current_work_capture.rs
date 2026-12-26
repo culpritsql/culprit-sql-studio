@@ -19,17 +19,12 @@ pub fn bind_current_work(
     read: NativeCurrentWorkRead,
     focus: &ActivityRequestFocus,
 ) -> Result<CurrentRequestWorkSnapshot> {
-    CurrentRequestWorkSnapshot::from_read(
-        CurrentRequestWorkProfile::MssqlRequest,
-        read,
-        Some(Box::new(focus.clone())),
-        mssql_request_work_observation,
-    )
+    crate::adapter_capture::current_work_snapshot(read, Some(Box::new(focus.clone())), mssql_request_work_observation)
 }
 
 fn bind_current_work_read(read: NativeCurrentWorkRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let captured = bind_current_work(read, current_work_focus(request)?)?;
-    Ok(crate::read_adapter::current_work_frame(captured))
+    Ok(crate::adapter_capture::current_work_frame(captured))
 }
 
 impl CaptureBinding for NativeRequestOrigin {

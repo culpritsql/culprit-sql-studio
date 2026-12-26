@@ -2873,6 +2873,22 @@ def verify_instant_reader(root, rust):
             raise RuntimeError(location(relative, syntax, match.start(), "read an instant with culprit_model::time"))
 
 
+ADAPTER_CAPTURE_USERS = re.compile(r"crates/(?:culprit-core|engines/[^/]+/host)/")
+ADAPTER_CAPTURE_PASSED_ON = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+use\b[^;]*\badapter_capture\b")
+
+
+def verify_adapter_capture(root):
+    """Core builds a capture only for an engine's adapter. Nobody else may call these functions, or give them a second name."""
+    for path in sorted(path for folder in ("crates", "app/src-tauri", "tests") for path in (root / folder).rglob("*.rs")):
+        relative = path.relative_to(root)
+        if "target" in relative.parts or "adapter_capture" not in (text := path.read_text(encoding="utf-8")):
+            continue
+        syntax = mask_tokens(text, literals=True)
+        foreign = None if ADAPTER_CAPTURE_USERS.match(relative.as_posix()) else re.search(r"\badapter_capture\b", syntax)
+        if match := foreign or ADAPTER_CAPTURE_PASSED_ON.search(syntax):
+            raise RuntimeError(location(relative, syntax, match.start(), "only an engine's host package uses culprit_core::adapter_capture"))
+
+
 def _function_body_ranges(syntax, names):
     ranges = []
     pattern = re.compile(rf"\bfn\s+(?:{'|'.join(re.escape(n) for n in names)})\b")
@@ -4644,6 +4660,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_http_agent_boundary(root, rust)
     verify_dropped_reads(root, rust)
     verify_instant_reader(root, rust)
+    verify_adapter_capture(root)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)
     verify_front_door_window_boundary(root, rust)

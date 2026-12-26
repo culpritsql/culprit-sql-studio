@@ -28,6 +28,11 @@ impl CurrentRequestWorkProfile {
     pub const ALL: [Self; 4] =
         [Self::ClickHouseProcess, Self::MysqlStatementEvent, Self::PostgresCopy, Self::MssqlRequest];
 
+    /// Each engine follows a running request in one way.
+    pub(crate) fn of(engine: &EngineId) -> Option<Self> {
+        Self::ALL.into_iter().find(|profile| profile.engine() == *engine)
+    }
+
     pub fn engine(self) -> EngineId {
         match self {
             Self::ClickHouseProcess => CURRENT_REQUEST_WORK.owner(),

@@ -372,6 +372,9 @@ that opens it. [SQL Server](../crates/engines/mssql/host/src/lib.rs),
 [SQLite](../crates/engines/sqlite/host/src/lib.rs) all work this way. A `test-support` feature of such a package may
 bind a driver that a test built itself. Only the tests of Workspace and of the MCP server may switch it on.
 
+A `host/` package turns the finished reads of its provider into captures. Core checks them in
+[`adapter_capture`](../crates/culprit-core/src/adapter_capture.rs), a module that nobody else may use.
+
 | Interface | What the caller can do |
 |---|---|
 | `ProviderReads` | Identify and probe the engine, acquire a scan and its populations, read lock and wait details, inspect stored plans, progress and change history, and check source shutdown. The [change reader](../crates/culprit-workspace/src/changes.rs) accepts this interface. |

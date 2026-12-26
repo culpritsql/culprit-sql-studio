@@ -11,7 +11,7 @@ pub fn bind_yugabyte_activity(
     request: &CollectionRequest,
 ) -> Result<FrozenObservation> {
     let source = frame.snapshot.coverage.source.clone();
-    crate::read_adapter::activity_frame(frame, culprit_yugabyte_portable::ID, source, family_activity::bind_point)?
+    crate::adapter_capture::activity_frame(frame, culprit_yugabyte_portable::ID, source, family_activity::bind_point)?
         .for_request(request)
 }
 
@@ -19,7 +19,7 @@ pub fn bind_postgres_activity(
     frame: ActivityFrame<BackendPoint>,
     request: &CollectionRequest,
 ) -> Result<FrozenObservation> {
-    crate::read_adapter::activity_frame(
+    crate::adapter_capture::activity_frame(
         frame,
         culprit_postgres_knowledge::ID,
         culprit_postgres_knowledge::reads::activity::SOURCE,
