@@ -439,6 +439,7 @@ fn group_rows_bind_the_native_observer_source_and_clock() {
         point: MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
             group_id: group.to_owned(),
             member_id: remote.to_owned(),
+            address: Some("db3:3306".to_owned()),
             observed_at: CLOCK.to_owned(),
             channel: "transactions".to_owned(),
             state: "ONLINE".to_owned(),

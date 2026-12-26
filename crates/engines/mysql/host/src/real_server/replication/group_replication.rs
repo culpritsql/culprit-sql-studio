@@ -63,6 +63,7 @@ async fn owned_group_replication_factory_outbox_preserves_real_member_roles_and_
             MysqlGroupReplicationPoint::Member(member) => {
                 assert_eq!(member.state, "ONLINE");
                 assert!(matches!(member.role.as_deref(), Some("PRIMARY" | "SECONDARY")));
+                assert!(member.address.as_deref().is_some_and(|address| address.contains(':')), "{:?}", member.address);
                 members.insert(member.member_id.clone());
             }
             MysqlGroupReplicationPoint::Statistics(stats) => {

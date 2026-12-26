@@ -39,6 +39,7 @@ pub fn member() -> Rec {
         ("member_id", Value::from(instance_rows::UUID)),
         ("channel", Value::from("group_replication_applier")),
         ("observed_at", Value::from("2026-11-13T10:00:00.123457Z")),
+        ("member_address", Value::from("db1:3306")),
         ("member_state", Value::from("ONLINE")),
         ("member_role", Value::from("PRIMARY")),
         ("member_version", Value::from("8.4.7")),
@@ -77,6 +78,7 @@ fn native_member_identity_role_and_exact_gauges_totals_keep_null_zero_and_wide_u
         let MysqlGroupReplicationPoint::Member(member) = point else { panic!() };
         assert_eq!(member.role.as_deref(), Some("PRIMARY"));
         assert_eq!(member.state, "ONLINE");
+        assert_eq!(member.address.as_deref(), Some("db1:3306"));
         let MysqlGroupReplicationPoint::Statistics(stats) =
             decode(GroupKind::Statistics, &statistics(), &context).unwrap()
         else {

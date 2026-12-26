@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    group_replication::GroupMemberName,
     invalid,
     reads::{Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ServerFeatures, row_text},
 };
@@ -146,7 +147,7 @@ pub struct RecentPause {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct GroupMember {
-    pub id: String,
+    pub name: GroupMemberName,
     /// As the server names it, such as `RECOVERING`.
     pub state: String,
 }

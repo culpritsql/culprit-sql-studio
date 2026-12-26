@@ -62,7 +62,7 @@ pub fn of_group(now: &[&MysqlGroupMember], before: Option<&[&MysqlGroupMember]>)
     let lasting: Vec<_> = absent
         .iter()
         .filter(|member| was_absent(member))
-        .map(|member| GroupMember { id: member.member_id.clone(), state: member.state.clone() })
+        .map(|member| GroupMember { name: member.name(), state: member.state.clone() })
         .collect();
     // A member that isn't online comes first: once it's back, the group may be large enough.
     let is_small = absent.is_empty() && can_lose(now.len()) == 0;
@@ -149,6 +149,7 @@ mod tests {
         MysqlGroupMember {
             group_id: "group".into(),
             member_id: id.into(),
+            address: None,
             channel: "group_replication_applier".into(),
             observed_at: "2026-10-11T12:00:00Z".into(),
             state: state.into(),
@@ -166,7 +167,10 @@ mod tests {
             let found = of_group(&now.iter().collect::<Vec<_>>(), before.as_deref());
             let absent = found.health.unwrap().absent_members.unwrap();
             (
-                absent.into_iter().map(|member| format!("{} {}", member.id, member.state)).collect::<Vec<_>>(),
+                absent
+                    .into_iter()
+                    .map(|member| format!("{} {}", member.name.shown(), member.state))
+                    .collect::<Vec<_>>(),
                 found.unconfirmed,
             )
         };

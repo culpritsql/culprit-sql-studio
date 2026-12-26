@@ -556,7 +556,8 @@ def binding_owners():
             MysqlFact MysqlEventsMetadata
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime EventRunIdentity EventRunTime
-            MysqlReplicationGauge MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
+            MysqlReplicationGauge GroupMemberName MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint
+            MysqlGroupStatistics
             ClusterHealth GroupMember RecentPause MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
             InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),

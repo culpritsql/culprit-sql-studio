@@ -237,6 +237,7 @@ fn membership_failures_require_a_native_adverse_state_in_the_observed_group() {
         let member = MysqlGroupMember {
             group_id: group.into(),
             member_id: "remote-member".into(),
+            address: None,
             channel: "group_replication_applier".into(),
             observed_at: "2020-01-01T00:00:00.5Z".into(),
             state: state.into(),

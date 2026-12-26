@@ -18,7 +18,8 @@ use culprit_protocol::{
 use crate::{
     galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{
-        MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+        GroupMemberName, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
+        MysqlGroupStatistics,
     },
     incidents::{self, GaleraFailure, GroupMemberFailure},
     member_history::{self, ReplicationMemberReading},
@@ -240,10 +241,10 @@ enum ReplicationMemberPoint<'a> {
     Galera(&'a MariadbGaleraPoint),
 }
 
-pub enum ReplicationMemberFailure<'a> {
+pub enum ReplicationMemberFailure {
     /// `members` is how many the whole list has, with this one. `None` if the read doesn't have all of it.
     Group {
-        member: &'a str,
+        member: GroupMemberName,
         failure: GroupMemberFailure,
         members: Option<u32>,
     },
@@ -389,14 +390,14 @@ impl<'a> RecordedReplicationMember<'a> {
         self.canonical_key.then(row)
     }
 
-    pub fn failure(&self) -> Option<ReplicationMemberFailure<'a>> {
+    pub fn failure(&self) -> Option<ReplicationMemberFailure> {
         if !self.canonical_key {
             return None;
         }
         match self.point {
             ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), members, .. } => {
                 Some(ReplicationMemberFailure::Group {
-                    member: &member.member_id,
+                    member: member.name(),
                     failure: incidents::group_failure(member)?,
                     members,
                 })

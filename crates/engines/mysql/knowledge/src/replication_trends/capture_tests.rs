@@ -297,6 +297,7 @@ fn a_failed_member_knows_how_many_the_group_had() {
     let failed = MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
         group_id: "group-native".into(),
         member_id: "remote-member".into(),
+        address: Some("db3:3306".into()),
         channel: "group_replication_applier".into(),
         observed_at: "2020-01-01T00:00:00.5Z".into(),
         state: "UNREACHABLE".into(),
@@ -314,6 +315,8 @@ fn a_failed_member_knows_how_many_the_group_had() {
     let list = |members| StateSourceCoverage::observed(MYSQL_GROUP_MEMBERS_SOURCE.into(), members, true);
     let of_three = incident(list(3));
     assert_eq!(of_three.whole_at(), Some(3));
+    let title = of_three.title().render();
+    assert!(title.contains("db3:3306") && !title.contains("remote-member"), "nobody knows a server by its ID: {title}");
     assert_eq!(of_three.unlisted().len(), 2);
     assert_eq!(
         incident(list(2)).happens_to(),

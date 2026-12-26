@@ -282,6 +282,7 @@
   "view.galera.unsupported": "The selected native Galera status layout or configuration is unavailable on this profile.",
   "view.galera.variable_absent": "Native variable unavailable",
   "view.galera.verify": "Compare another independently qualified observation of the same native node. Establish each counter’s reset interval before calculating a rate; matching UUIDs alone are insufficient.",
+  "view.group_replication.field.address": "Host and port",
   "view.group_replication.field.applier_queue": "Remote transactions awaiting application",
   "view.group_replication.field.certification_queue": "Transactions awaiting certification",
   "view.group_replication.field.channel": "Native channel",

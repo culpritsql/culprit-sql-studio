@@ -62,6 +62,7 @@ fn export_engine_declarations() {
     crate::replication_reports::group_replication::GroupReplicationOrigin::export(&config).unwrap();
     crate::replication_reports::group_replication::GroupReplicationReport::export(&config).unwrap();
     MysqlGroupMember::export(&config).unwrap();
+    crate::group_replication::GroupMemberName::export(&config).unwrap();
     MysqlGroupReplicationMetadata::export(&config).unwrap();
     MysqlGroupReplicationPoint::export(&config).unwrap();
     MysqlGroupStatistics::export(&config).unwrap();

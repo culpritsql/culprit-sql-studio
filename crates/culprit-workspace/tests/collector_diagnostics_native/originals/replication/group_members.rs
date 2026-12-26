@@ -37,7 +37,10 @@ fn a_member_that_the_group_took_out_is_not_back_and_the_incident_says_what_that_
         assert_eq!(gone.lifecycle, DiagnosticLifecycle::Uncertain, "{state}");
         assert_eq!(gone.unseen_end.as_ref().map(|unseen| &unseen.why), Some(&ReadLacks::Row));
         let said = open_end(&gone).iter().map(|said| said.render()).collect::<Vec<_>>();
-        assert!(said[0].starts_with("This server no longer lists c as a member of its group."), "{said:?}");
+        assert!(
+            said[0].starts_with("This server no longer lists c.example:3306 as a member of its group."),
+            "{said:?}"
+        );
         assert_eq!(said[1], "The incident is over as soon as the group has 3 members online again.");
         assert!(said[2].starts_with("The trouble was last seen at"), "{said:?}");
     }
@@ -114,12 +117,12 @@ async fn a_member_that_two_lists_in_a_row_lack_opens_one_incident_that_ends_when
     assert_eq!(native_key, &evidence.baseline().unwrap().native_key, "it's about the member, not about who looked");
     assert_ne!(native_key, &opened.first.native_key);
     let title = condition.investigation_label().render();
-    assert!(title.starts_with("Member c has been missing from its group since a time between"), "{title}");
+    assert!(title.starts_with("Member c.example:3306 has been missing from its group since a time between"), "{title}");
 
     let [still] = still.as_slice() else { panic!("the same incident, not {still:?}") };
     assert_eq!((&still.id, still.lifecycle), (&opened.id, DiagnosticLifecycle::Uncertain));
     let said = open_end(still).iter().map(|said| said.render()).collect::<Vec<_>>();
-    assert!(said[0].starts_with("Its group still runs without c."), "{said:?}");
+    assert!(said[0].starts_with("Its group still runs without c.example:3306."), "{said:?}");
 
     let [back] = back.as_slice() else { panic!("the same incident, not {back:?}") };
     assert_eq!((&back.id, back.lifecycle), (&opened.id, DiagnosticLifecycle::Resolved));

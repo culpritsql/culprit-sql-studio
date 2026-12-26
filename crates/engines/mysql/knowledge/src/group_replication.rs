@@ -75,6 +75,7 @@ pub fn decode_point(
             member_id,
             channel,
             observed_at,
+            address: row.native_text("member_address")?,
             state: row_text(row, "member_state")?,
             role: row.native_text("member_role")?.filter(|value| !value.is_empty()),
             version: row.native_text("member_version")?.filter(|value| !value.is_empty()),
@@ -145,6 +146,9 @@ impl MysqlGroupReplicationMetadata {
 pub struct MysqlGroupMember {
     pub group_id: String,
     pub member_id: String,
+    /// The host and the port that it listens on for clients, as in `db3:3306`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub address: Option<String>,
     pub channel: String,
     pub observed_at: String,
     pub state: String,
@@ -152,6 +156,34 @@ pub struct MysqlGroupMember {
     pub role: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub version: Option<String>,
+}
+
+impl MysqlGroupMember {
+    pub fn name(&self) -> GroupMemberName {
+        GroupMemberName { id: self.member_id.clone(), address: self.address.clone() }
+    }
+}
+
+/// Which member of a group. The ID is made with the data directory, so nobody can tell from it which server that is. The
+/// address is how the servers name it in their logs.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct GroupMemberName {
+    pub id: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub address: Option<String>,
+}
+
+impl GroupMemberName {
+    /// What a person reads.
+    pub fn shown(&self) -> &str {
+        self.address.as_deref().unwrap_or(&self.id)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.id) && self.address.as_deref().is_none_or(valid_key)
+    }
 }
 
 pub fn describes_population(records: u32, sources: &[culprit_model::StateSourceCoverage]) -> bool {
@@ -264,6 +296,7 @@ impl MysqlGroupReplicationPoint {
             && match self {
                 Self::Member(row) => {
                     valid_key(&row.state)
+                        && row.address.as_deref().is_none_or(valid_key)
                         && row.role.as_deref().is_none_or(valid_key)
                         && row.version.as_deref().is_none_or(valid_key)
                 }

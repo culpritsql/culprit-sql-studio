@@ -3,7 +3,7 @@
 //! A group takes out a member that it can't reach after some seconds, and nobody lists it any more. Most reads come too
 //! late to see that it failed, so two lists that lack it are all there is. They don't say why it's gone.
 use crate::{
-    group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MysqlGroupMember, mysql_group_point_key},
+    group_replication::{GroupMemberName, MYSQL_GROUP_MEMBERS_SOURCE, MysqlGroupMember, mysql_group_point_key},
     incidents::group_recovered,
     own_members::only,
 };
@@ -88,7 +88,7 @@ impl GroupList {
         let loss = |row: &ListedMember| GroupMemberLoss {
             group: row.member.group_id.clone(),
             channel: row.member.channel.clone(),
-            member: row.member.member_id.clone(),
+            member: row.member.name(),
             members,
             online,
             listed: row.read(),
@@ -100,7 +100,7 @@ impl GroupList {
 
     /// Whether this is the last list of the loss, or its own row in it.
     pub fn ends(&self, loss: &GroupMemberLoss) -> bool {
-        loss.is_valid() && self.own.read() == loss.still_missing && !self.lists(&loss.member)
+        loss.is_valid() && self.own.read() == loss.still_missing && !self.lists(&loss.member.id)
     }
 }
 
@@ -119,7 +119,7 @@ pub struct GroupListRead {
 pub struct GroupMemberLoss {
     pub group: String,
     pub channel: String,
-    pub member: String,
+    pub member: GroupMemberName,
     /// How many members the group had, with this one.
     pub members: u32,
     /// How many were online in the last of the three lists.
@@ -135,12 +135,13 @@ pub struct GroupMemberLoss {
 impl GroupMemberLoss {
     pub fn is_valid(&self) -> bool {
         let is_member = |identity: &NativeRecordIdentity| {
-            let key = mysql_group_point_key(MYSQL_GROUP_MEMBERS_SOURCE, &self.group, &self.channel, &self.member);
+            let key = mysql_group_point_key(MYSQL_GROUP_MEMBERS_SOURCE, &self.group, &self.channel, &self.member.id);
             matches!(identity, NativeRecordIdentity::Operational { key: own, .. } if key.is_ok_and(|key| key == *own))
         };
         let reads = [&self.listed, &self.missing, &self.still_missing];
         let observer = &self.missing.reference.native_key;
-        [&self.group, &self.channel, &self.member].into_iter().all(|name| valid_key(name))
+        [&self.group, &self.channel].into_iter().all(|name| valid_key(name))
+            && self.member.is_valid()
             && (1..self.members).contains(&self.online)
             && reads.iter().all(|read| read.is_valid())
             && reads.windows(2).all(|pair| pair[1].follows(pair[0]))
@@ -156,14 +157,14 @@ impl GroupMemberLoss {
     pub fn title(&self) -> Message {
         message!(
             "incident.mysql.group.gone",
-            member = &self.member,
+            member = self.member.shown(),
             from = MessageValue::Timestamp(self.listed.observed_at.clone()),
             until = MessageValue::Timestamp(self.missing.observed_at.clone())
         )
     }
 
     pub fn guidance(&self) -> Message {
-        message!("incident.mysql.group.gone.next", member = &self.member)
+        message!("incident.mysql.group.gone.next", member = self.member.shown())
     }
 
     pub fn recorded_details(&self) -> Vec<Message> {
@@ -177,7 +178,7 @@ impl GroupMemberLoss {
     /// What ends the incident, as long as no list has the member again.
     pub fn end(&self) -> Message {
         let members = MessageValue::Count(f64::from(self.members));
-        message!("incident.mysql.group.gone.end", member = &self.member, members = members)
+        message!("incident.mysql.group.gone.end", member = self.member.shown(), members = members)
     }
 }
 

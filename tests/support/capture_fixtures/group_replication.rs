@@ -26,10 +26,11 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 
 const GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 
-fn member_point(id: &str, state: &str, has_role: bool) -> MysqlGroupReplicationPoint {
+fn member_point(id: &str, host: &str, state: &str, has_role: bool) -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
         group_id: GROUP.into(),
         member_id: id.into(),
+        address: Some(format!("{host}.example:3306")),
         channel: "group_replication_applier".into(),
         observed_at: "2020-01-01T00:00:00.4Z".into(),
         state: state.into(),
@@ -52,7 +53,7 @@ fn sample(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
 pub fn group_members_evidence(members: &[(&str, &str)]) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, own) = group_replication_evidence(GroupReplicationCase::OnlineZero);
     let is_statistics = |row: &TelemetryRecord| matches!(row, TelemetryRecord::Operational(row) if row.source == MYSQL_GROUP_STATISTICS_SOURCE);
-    let mut records: Vec<_> = members.iter().map(|(id, state)| sample(member_point(id, state, true))).collect();
+    let mut records: Vec<_> = members.iter().map(|(id, state)| sample(member_point(id, id, state, true))).collect();
     records.extend(own.into_iter().filter(is_statistics));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = records.len() as u32;
@@ -94,7 +95,7 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
             GroupReplicationCase::Unreachable => "UNREACHABLE",
             _ => "ONLINE",
         };
-        points.push(member_point(member, state, case != GroupReplicationCase::NativeNulls));
+        points.push(member_point(member, "db-1", state, case != GroupReplicationCase::NativeNulls));
     }
     if !unavailable && !matches!(case, GroupReplicationCase::Empty | GroupReplicationCase::StatisticsDenied) {
         let value = |n: u64| {

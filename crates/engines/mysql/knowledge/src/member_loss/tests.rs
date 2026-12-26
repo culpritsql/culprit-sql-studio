@@ -28,6 +28,7 @@ fn row(read: u32, group: &str, member: &str, state: &str, is_own: bool, members:
         member: MysqlGroupMember {
             group_id: group.into(),
             member_id: member.into(),
+            address: Some(format!("{member}.example:3306")),
             channel: CHANNEL.into(),
             observed_at: format!("2026-12-26T07:{:02}:00Z", read * 5),
             state: state.into(),
@@ -53,7 +54,7 @@ fn list(read: u32, members: &[(&str, &str)]) -> Option<GroupList> {
 /// Who is missing after three lists.
 fn gone(lists: [&[(&str, &str)]; 3]) -> Vec<String> {
     let [had, first, second] = [0, 1, 2].map(|read| list(read, lists[read as usize]).unwrap());
-    second.losses(&had, &first).into_iter().map(|loss| loss.member).collect()
+    second.losses(&had, &first).into_iter().map(|loss| loss.member.id).collect()
 }
 
 const NOBODY: [&str; 0] = [];
@@ -136,7 +137,7 @@ fn a_loss_says_between_which_reads_it_was_and_that_nobody_knows_why() {
     let [loss] = second.losses(&had, &first).try_into().unwrap();
     assert_eq!((loss.members, loss.online), (3, 2));
     let title = loss.title().render();
-    assert!(title.starts_with("Member c has been missing from its group since a time between"), "{title}");
+    assert!(title.starts_with("Member c.example:3306 has been missing from its group since a time between"), "{title}");
     let details: Vec<_> = loss.recorded_details().iter().map(Message::render).collect();
     assert_eq!(details[0], "The group had 3 members with this one. Online in the last list: 2.");
     assert!(details[1].contains("don't show whether it crashed, lost its connection or was stopped"), "{details:?}");
@@ -171,7 +172,7 @@ fn a_saved_loss_holds_together() {
     };
     assert!(broken(|loss| loss.online = loss.members), "nobody is missing");
     assert!(broken(|loss| loss.online = 0), "somebody made the lists");
-    assert!(broken(|loss| loss.member = "b".into()), "the row is about another member");
+    assert!(broken(|loss| loss.member.id = "b".into()), "the row is about another member");
     assert!(broken(|loss| loss.missing = loss.listed.clone()), "both from one read");
     assert!(broken(|loss| std::mem::swap(&mut loss.missing, &mut loss.still_missing)), "in the wrong order");
     assert!(broken(|loss| loss.still_missing.reference = loss.listed.reference.clone()), "the member is there again");

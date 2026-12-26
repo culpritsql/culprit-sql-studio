@@ -472,7 +472,15 @@ impl GroupLayout {
     }
     /// Every column that a read can use. A server without an optional one returns NULL in its place.
     pub(crate) fn known() -> impl Iterator<Item = (&'static str, &'static str)> {
-        let members = ["CHANNEL_NAME", "MEMBER_ID", "MEMBER_STATE", "MEMBER_ROLE", "MEMBER_VERSION"];
+        let members = [
+            "CHANNEL_NAME",
+            "MEMBER_ID",
+            "MEMBER_HOST",
+            "MEMBER_PORT",
+            "MEMBER_STATE",
+            "MEMBER_ROLE",
+            "MEMBER_VERSION",
+        ];
         let statistics =
             ["CHANNEL_NAME", "MEMBER_ID", "VIEW_ID"].into_iter().chain(GroupCounter::ALL.map(GroupCounter::native));
         members.map(|column| (MEMBERS, column)).into_iter().chain(statistics.map(|column| (STATISTICS, column)))
@@ -481,7 +489,9 @@ impl GroupLayout {
         self.columns.get(table).is_some_and(|set| set.contains(column))
     }
     pub fn members(&self) -> bool {
-        ["CHANNEL_NAME", "MEMBER_ID", "MEMBER_STATE"].into_iter().all(|field| self.has(MEMBERS, field))
+        ["CHANNEL_NAME", "MEMBER_ID", "MEMBER_HOST", "MEMBER_PORT", "MEMBER_STATE"]
+            .into_iter()
+            .all(|field| self.has(MEMBERS, field))
     }
     pub fn statistics(&self) -> bool {
         [
@@ -510,6 +520,8 @@ impl GroupLayout {
         let table = match kind {
             GroupKind::Members => {
                 fields.push("MEMBER_STATE AS member_state".into());
+                // A server that never joined a group has no host here, or no port.
+                fields.push("CONCAT(NULLIF(MEMBER_HOST, ''), ':', MEMBER_PORT) AS member_address".into());
                 fields.push(self.optional(MEMBERS, "MEMBER_ROLE", "member_role"));
                 fields.push(self.optional(MEMBERS, "MEMBER_VERSION", "member_version"));
                 MEMBERS

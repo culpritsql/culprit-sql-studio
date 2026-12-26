@@ -239,7 +239,7 @@ fn absent_words(members: &[GroupMember]) -> Words {
     let count = format::count(members.len() as f64);
     let named = members
         .iter()
-        .map(|member| t!("check.cluster_health.summary.member", member = &member.id, state = &member.state));
+        .map(|member| t!("check.cluster_health.summary.member", member = member.name.shown(), state = &member.state));
     Words {
         title: if joining {
             t!("check.cluster_health.title.joining", n = members.len(), count = &count)

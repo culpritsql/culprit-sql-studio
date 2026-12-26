@@ -16,6 +16,7 @@ fn capture() -> Capture {
     let member = MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
         group_id: stats.group_id().into(),
         member_id: stats.member_id().into(),
+        address: Some("db3:3306".into()),
         channel: stats.channel().into(),
         observed_at: "2020-01-01T00:00:00.4Z".into(),
         state: "ONLINE".into(),
@@ -76,6 +77,7 @@ fn observed_member_role_and_exact_queues_totals_are_visible_without_current_data
     assert_eq!(entry.explanation, t!("view.group_replication.queued"));
     assert_eq!(entry.scope, MeasurementScope::Server);
     assert_eq!(entry.fields.iter().find(|f| f.key == "role").unwrap().value.as_deref(), Some("SECONDARY"));
+    assert_eq!(entry.fields.iter().find(|f| f.key == "address").unwrap().value.as_deref(), Some("db3:3306"));
     assert_eq!(entry.groups[0].fields[0].value.as_deref(), Some("0"));
     assert_eq!(entry.groups[0].fields[1].value.as_deref(), Some("3"));
     assert_eq!(entry.groups[0].fields[2].value, None);

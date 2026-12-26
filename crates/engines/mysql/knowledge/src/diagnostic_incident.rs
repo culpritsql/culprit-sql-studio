@@ -2,6 +2,7 @@
 use crate::{
     admission_history::MysqlConnectionRefusalInterval,
     digest_history::MysqlDigestRegression,
+    group_replication::GroupMemberName,
     incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily, MysqlVerdict},
     innodb_purge::InnodbPurgeBacklog,
     innodb_waits::InnodbWaitInterval,
@@ -53,14 +54,14 @@ pub enum MysqlDiagnosticIncident {
     GaleraNonPrimary,
     GaleraDisconnected,
     GroupMemberUnreachable {
-        member: String,
+        member: GroupMemberName,
         /// How many members the group had, with this one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         members: Option<u32>,
     },
     GroupMemberError {
-        member: String,
+        member: GroupMemberName,
         /// How many members the group had, with this one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -109,15 +110,15 @@ impl MysqlDiagnosticIncident {
             .then_some(Self::ThreadPoolGroupStalled { group: point.group })
     }
 
-    pub fn from_failure(failure: ReplicationMemberFailure<'_>) -> Self {
+    pub fn from_failure(failure: ReplicationMemberFailure) -> Self {
         match failure {
             ReplicationMemberFailure::Galera(GaleraFailure::NonPrimary) => Self::GaleraNonPrimary,
             ReplicationMemberFailure::Galera(GaleraFailure::Disconnected) => Self::GaleraDisconnected,
             ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Error, members } => {
-                Self::GroupMemberError { member: member.into(), members }
+                Self::GroupMemberError { member, members }
             }
             ReplicationMemberFailure::Group { member, failure: GroupMemberFailure::Unreachable, members } => {
-                Self::GroupMemberUnreachable { member: member.into(), members }
+                Self::GroupMemberUnreachable { member, members }
             }
         }
     }
@@ -176,7 +177,7 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::ReplicationMemberChange { interval } => interval.is_valid(),
             Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
             Self::GroupMemberError { member, members } | Self::GroupMemberUnreachable { member, members } => {
-                valid_key(member) && members.is_none_or(|members| members > 1)
+                member.is_valid() && members.is_none_or(|members| members > 1)
             }
             Self::GroupMemberGone { loss } => loss.is_valid(),
         }
@@ -249,8 +250,10 @@ impl NativeIncident for MysqlDiagnosticIncident {
             Self::ReplicationMemberChange { interval } => {
                 Some(vec![interval.condition.name(), interval.after.member.name()])
             }
-            Self::GroupMemberUnreachable { member, .. } | Self::GroupMemberError { member, .. } => Some(vec![member]),
-            Self::GroupMemberGone { loss } => Some(vec![&loss.member]),
+            Self::GroupMemberUnreachable { member, .. } | Self::GroupMemberError { member, .. } => {
+                Some(vec![&member.id])
+            }
+            Self::GroupMemberGone { loss } => Some(vec![&loss.member.id]),
             Self::ChannelStopped(_)
             | Self::ThreadPoolGroupStalled { .. }
             | Self::GaleraNonPrimary

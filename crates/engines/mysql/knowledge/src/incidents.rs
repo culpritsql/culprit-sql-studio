@@ -9,7 +9,7 @@ use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::Inciden
 
 use crate::{
     galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MariadbGaleraPoint},
-    group_replication::{MYSQL_GROUP_REPLICATION_SOURCE, MysqlGroupMember},
+    group_replication::{GroupMemberName, MYSQL_GROUP_REPLICATION_SOURCE, MysqlGroupMember},
     replication_trends::{ChannelMeasurements, ChannelUnit, channel_name, owns_channel_capture},
 };
 
@@ -298,10 +298,10 @@ pub enum GroupMemberFailure {
 }
 
 impl GroupMemberFailure {
-    pub fn title(self, member: &str) -> Message {
+    pub fn title(self, member: &GroupMemberName) -> Message {
         match self {
-            Self::Error => message!("incident.native.group.error", member = member),
-            Self::Unreachable => message!("incident.native.group.unreachable", member = member),
+            Self::Error => message!("incident.native.group.error", member = member.shown()),
+            Self::Unreachable => message!("incident.native.group.unreachable", member = member.shown()),
         }
     }
 
@@ -319,10 +319,10 @@ impl GroupMemberFailure {
 
 /// A group takes out a member that it can't reach for a few seconds, and then no server lists it. A server that left
 /// its group itself doesn't list the others any more.
-pub fn member_left_out(member: &str, members: Option<u32>) -> Vec<Message> {
+pub fn member_left_out(member: &GroupMemberName, members: Option<u32>) -> Vec<Message> {
     let whole =
         |members| message!("incident.mysql.group.whole_again", members = MessageValue::Count(f64::from(members)));
-    [message!("incident.mysql.group.left_out", member = member)].into_iter().chain(members.map(whole)).collect()
+    [message!("incident.mysql.group.left_out", member = member.shown())].into_iter().chain(members.map(whole)).collect()
 }
 
 pub fn group_failure(member: &MysqlGroupMember) -> Option<GroupMemberFailure> {

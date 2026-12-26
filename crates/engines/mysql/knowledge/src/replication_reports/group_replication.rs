@@ -177,6 +177,11 @@ fn entry(
         explanation,
         fields: vec![
             field("member_id", key!("view.group_replication.field.member"), Some(member_id)),
+            field(
+                "address",
+                key!("view.group_replication.field.address"),
+                member.and_then(|member| member.address.as_deref()),
+            ),
             field("channel", key!("view.group_replication.field.channel"), Some(channel)),
             field("state", key!("view.group_replication.field.state"), member.map(|member| member.state.as_str())),
             field("role", key!("view.group_replication.field.role"), member.and_then(|member| member.role.as_deref())),
