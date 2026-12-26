@@ -305,7 +305,7 @@ impl<'a> IncidentExplanations<'a> {
         source_answers::append(&self.originals, episode, roster, &mut case)?;
         let seen = self.originals.resolve(&episode.first)?;
         let seen = seen.and_then(|(poll, position)| match &poll.records()[position].row().record {
-            TelemetryRecord::Activity(actor) => Some((poll, actor)),
+            TelemetryRecord::Activity(actor) => Some((poll, &**actor)),
             _ => None,
         });
         if unexplained {
