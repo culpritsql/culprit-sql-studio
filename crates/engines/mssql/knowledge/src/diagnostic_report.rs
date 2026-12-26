@@ -67,6 +67,11 @@ impl OwnAnswer for MssqlDiagnosticReport {
                 | (Self::CompilationAdmission { .. }, Signal::CompilationAdmission { .. })
         )
     }
+
+    /// Whoever writes to the page is looked for next.
+    fn leads_on_from(&self) -> Option<&DiagnosticEvidenceRef> {
+        if let Self::PageWait { observation, .. } = self { Some(observation) } else { None }
+    }
 }
 
 impl NativeAnswer for MssqlDiagnosticReport {

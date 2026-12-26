@@ -1783,6 +1783,10 @@ macro_rules! engine_diagnoses {
                     _ => false,
                 }
             }
+
+            fn leads_on_from(&self) -> ::std::option::Option<&::culprit_protocol::DiagnosticEvidenceRef> {
+                match self { Self::Mssql(own) => ::culprit_protocol::own_focus::OwnAnswer::leads_on_from(own), }
+            }
         }
 
         impl From<$crate::mssql::diagnostic_report::MssqlDiagnosticReport> for $union {

@@ -1628,6 +1628,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "                    _ => false,",
             "                }",
             "            }",
+            "",
+            *answer("leads_on_from(&self) -> ::std::option::Option<&::culprit_protocol::DiagnosticEvidenceRef>", f"{own}::leads_on_from(own)"),
             "        }",
             *lifts("$union", having),
             "    };",

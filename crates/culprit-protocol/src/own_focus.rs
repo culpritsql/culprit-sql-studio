@@ -16,6 +16,8 @@ pub trait OwnAnswer: NativeAnswer {
 
     /// Whether it is the answer to what this signal asks.
     fn answers(&self, signal: &Self::Signal) -> bool;
+    /// The row that a further question of this engine starts from. `None` if the answer calls for no other.
+    fn leads_on_from(&self) -> Option<&DiagnosticEvidenceRef>;
 }
 
 /// The incident that a question belongs to, as its engine sees it.

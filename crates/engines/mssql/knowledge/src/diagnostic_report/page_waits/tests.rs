@@ -1,6 +1,7 @@
 //! What the answer about one waiter says about the page.
 use super::*;
 use crate::{
+    operations::compiler_receipts::CompilationAdmissionReport,
     request_work::page_waits::{NativePageWait, PageReadOnce, PageWaitObject, PageWaitRecheck},
     test_support::{
         activity::ActivitySource,
@@ -8,6 +9,7 @@ use crate::{
     },
 };
 use culprit_model::NativeIdentity;
+use culprit_protocol::own_focus::OwnAnswer;
 
 /// The table of page 42, as one check of the request found it.
 fn read_once(request: PageWaitRequestState, wait: PageWaitRelation, table: Option<&str>) -> NativePageWait {
@@ -66,5 +68,31 @@ fn only_a_page_that_was_read_after_its_wait_leaves_the_question_open() {
     ] {
         assert!(page.is_valid());
         assert_eq!(result.mapped_page(&source, &writers.page, &page, vec![]), said);
+    }
+}
+
+/// All of them rest on the same row here, so the row alone can't tell which one is about a page.
+#[test]
+fn only_a_page_that_was_found_leads_on_to_its_writers() {
+    let (writers, ..) = writer();
+    let row = || writers.page.clone();
+    let boxed = || Box::new(row());
+    for after_wait in [false, true] {
+        let found = MssqlDiagnosticReport::PageWait { observation: row(), blocking_contexts: vec![], after_wait };
+        assert_eq!(found.leads_on_from(), Some(&row()));
+    }
+    let admission = CompilationAdmissionReport { observation: row(), gateways: vec![] };
+    for last in [
+        MssqlDiagnosticReport::PageWaitWriters {
+            observation: row(),
+            page: boxed(),
+            candidates: vec![],
+            blocking_contexts: vec![],
+        },
+        MssqlDiagnosticReport::PageTaskHolders { observation: row(), page: boxed(), parent: boxed() },
+        MssqlDiagnosticReport::RequestMemory { observation: row(), peers: vec![] },
+        MssqlDiagnosticReport::CompilationAdmission { report: Box::new(admission) },
+    ] {
+        assert_eq!(last.leads_on_from(), None, "{last:?}");
     }
 }
