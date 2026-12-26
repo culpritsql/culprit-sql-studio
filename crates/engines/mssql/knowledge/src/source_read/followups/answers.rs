@@ -30,6 +30,9 @@ use culprit_protocol::{
     source_observation::CollectionSource,
 };
 
+type GrantRow<'a, N, L> = AnswerFact<'a, ExecutionGrantObservation<RequestPoint<N, L>>>;
+type TaskRow<'a, N, L> = AnswerFact<'a, TaskSpaceObservation<RequestPoint<N, L>>>;
+
 impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row>
 where
     RequestPoint<N, L>: Clone + PartialEq,
@@ -123,7 +126,7 @@ where
 
     fn grant_rows<'a, Host: LendsFollowups<Self, N, L>>(
         read: &VerifiedRead<'a, Host>,
-    ) -> Result<Vec<AnswerFact<'a, ExecutionGrantObservation<RequestPoint<N, L>>>>> {
+    ) -> Result<Vec<GrantRow<'a, N, L>>> {
         read.facts_up_to(MAX_REQUEST_MEMORY_OBSERVATIONS, |fact| {
             if let Self::ExecutionGrant(grant) = fact { Some(&**grant) } else { None }
         })
@@ -141,7 +144,7 @@ where
 
     fn task_rows<'a, Host: LendsFollowups<Self, N, L>>(
         read: &VerifiedRead<'a, Host>,
-    ) -> Result<Vec<AnswerFact<'a, TaskSpaceObservation<RequestPoint<N, L>>>>> {
+    ) -> Result<Vec<TaskRow<'a, N, L>>> {
         read.facts_up_to(MAX_TEMPORARY_ANSWER_TASKS, |fact| {
             if let Self::TaskSpace(point) = fact { Some(&**point) } else { None }
         })

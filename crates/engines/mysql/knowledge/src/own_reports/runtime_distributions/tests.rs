@@ -72,7 +72,7 @@ fn a_population_of_another_time_another_scope_or_another_kind_breaks_the_saved_c
     assert!(whole(&|point| point.observed_at = late.clone()).is_err());
     assert!(whole(&|point| point.scope = MeasurementScope::Server).is_err());
     let mut foreign = capture();
-    foreign.rows[1].body = Body::Own(Fact::SessionMemory(Box::new(observation("thread-1"))));
+    foreign.rows[1].body = Body::Own(Box::new(Fact::SessionMemory(Box::new(observation("thread-1")))));
     assert!(read(&foreign, Kept::Everything).is_err(), "a row of another kind");
 }
 

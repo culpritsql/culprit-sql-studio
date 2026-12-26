@@ -111,6 +111,7 @@ mod named {
     use super::*;
 
     #[derive(Clone, Debug, PartialEq)]
+    #[expect(clippy::box_collection, reason = "an engine boxes its facts, and what is lent is inside of the box")]
     pub enum Own {
         Settings(Box<u32>),
         Log(Box<String>),

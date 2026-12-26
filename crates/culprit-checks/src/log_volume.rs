@@ -101,7 +101,8 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
         let compression = (policy.image_compression)(&fields.settings);
         let complete = complete_workload(workload, &fields.sources);
         let storage = scan.policy().and_then(|policy| policy.large_value_storage);
-        Ok(cases(workload, scan.server(), scan.engine(), observed, compression, storage, target, |q| {
+        let savings = LogSavings { compression, storage };
+        Ok(cases(workload, scan.server(), scan.engine(), observed, savings, target, |q| {
             query_stopped(workload, q, complete).is_some()
         })
         .into_iter()
@@ -291,19 +292,26 @@ pub enum ImagesFix {
     Unknown,
 }
 
+/// What this server has to write less log.
+struct LogSavings {
+    /// Whether it compresses the images of its pages.
+    compression: Option<ImageCompression>,
+    /// How it keeps large values in less room.
+    storage: Option<CatalogKey<'static>>,
+}
+
 fn cases<'s>(
     workload: &'s Workload,
     server: &ServerInfo,
     engine: Engine,
     queries: impl Iterator<Item = &'s QueryStat>,
-    compression: Option<ImageCompression>,
-    storage: Option<CatalogKey<'static>>,
+    savings: LogSavings,
     target: impl Fn(&QueryStat) -> Option<(&'s TableStat, bool)>,
     stopped: impl Fn(&QueryStat) -> bool,
 ) -> Vec<LogWrites<'s>> {
     let profile = engine.spec();
     let writes_wal = profile.statement_metrics().log == WriteLog::Wal;
-    let compression = compression.filter(|_| writes_wal);
+    let compression = savings.compression.filter(|_| writes_wal);
     let page_bytes = page_bytes(profile).filter(|_| writes_wal);
     let mut cases: Vec<_> = queries
         .filter_map(|q| {
@@ -372,7 +380,7 @@ fn cases<'s>(
                 bytes,
                 contribution,
                 images,
-                storage,
+                storage: savings.storage,
                 unread_on: target.filter(|_| unread),
                 fix,
                 severity,

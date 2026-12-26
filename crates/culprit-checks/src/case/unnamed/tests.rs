@@ -15,9 +15,11 @@ fn named() -> PreparedTransaction {
     PreparedTransaction::named("'order-7'".into(), ["END WELL", "END BADLY"])
 }
 
+type Owners<'a> = &'a [(&'a str, PreparedTransaction)];
+
 /// What one look showed: sessions that have waited for so long, each for prepared transactions. A server without a name for
 /// one says `0`.
-fn look(at: &str, waits: &[(&str, u64, &[(&str, PreparedTransaction)])]) -> DerivedParticipants {
+fn look(at: &str, waits: &[(&str, u64, Owners<'_>)]) -> DerivedParticipants {
     let mut read = DerivedParticipants::default();
     let mut ids = std::collections::BTreeMap::new();
     for (session, waited, owners) in waits {

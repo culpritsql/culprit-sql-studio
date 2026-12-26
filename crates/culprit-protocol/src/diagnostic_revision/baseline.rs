@@ -352,9 +352,7 @@ where
         let scope = self.scope;
         self.review_absences(is_long, |episode| {
             let history = episode.history();
-            if history.signal.original_span().is_none() {
-                return None;
-            }
+            history.signal.original_span()?;
             let ended = groups.new_process_proof(scope, history).map(Miss::Over);
             let miss = ended.or_else(|| history.is_known_in(scope).then(|| groups.miss(scope, history, &recovered)))?;
             Some(Absence { miss, issue: None })

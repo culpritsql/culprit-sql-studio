@@ -363,7 +363,7 @@ fn damaged_rows(gaps: &[IncidentReadGap]) -> Option<(u32, UtcInstant)> {
     Some((*rows, UtcInstant::parse(from).unwrap()))
 }
 fn revisions(report: &culprit_core::IncidentReadReport) -> BTreeSet<u64> {
-    report.incidents.iter().map(|incident| u64::from(incident.entry.revision.get())).collect()
+    report.incidents.iter().map(|incident| incident.entry.revision.get()).collect()
 }
 const ANALYZED_AT: &str = "2020-01-01T12:01:00Z";
 #[tokio::test]

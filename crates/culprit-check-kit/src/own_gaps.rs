@@ -9,15 +9,18 @@ pub trait OwnGaps<Scan: ?Sized> {
     /// Why the settings of this scan can't be judged, although they were read.
     fn settings_problem(scan: &Scan) -> Option<LocalizedText>;
     /// Why the indexes of the tables that `judged` accepts by schema and name are not known well enough.
-    fn index_catalog_problem(scan: &Scan, judged: &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText>;
+    fn index_catalog_problem(scan: &Scan, judged: Judged<'_>) -> Option<LocalizedText>;
     /// Whether the engine itself counted how often it repeated this statement.
     fn counts_retries(scan: &Scan, query_id: &str) -> bool;
 }
 
+/// Asks for a table and its index whether a rule judges it.
+pub type Judged<'a> = &'a dyn Fn(&str, &str) -> bool;
+
 /// The answers of one engine, for a rule that doesn't know the type of its facts.
 pub struct GapAnswers<Scan: ?Sized> {
     settings_problem: fn(&Scan) -> Option<LocalizedText>,
-    index_catalog_problem: fn(&Scan, &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText>,
+    index_catalog_problem: fn(&Scan, Judged<'_>) -> Option<LocalizedText>,
     counts_retries: fn(&Scan, &str) -> bool,
 }
 
@@ -58,7 +61,7 @@ impl<Scan: ?Sized> EngineEvidence<Scan> {
     }
 
     /// See [`OwnGaps::index_catalog_problem`]. `None` as well if the engine has no answers of its own.
-    pub fn index_catalog_problem(&self, scan: &Scan, judged: &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText> {
+    pub fn index_catalog_problem(&self, scan: &Scan, judged: Judged<'_>) -> Option<LocalizedText> {
         (self.own?.index_catalog_problem)(scan, judged)
     }
 

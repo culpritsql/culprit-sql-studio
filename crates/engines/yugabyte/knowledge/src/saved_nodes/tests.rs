@@ -163,7 +163,7 @@ fn a_node_that_never_answered_is_named() {
 fn an_incident_gets_the_rows_that_it_can_link_to() {
     let silent = NodeResourceRow { status: "timed out".into(), ..row(OTHER) };
     let rows = [read(&silent).1, read(&row(NODE)).1];
-    let left = captured(&rows, vec![measured(2)], |capture| Fact::had_left(capture)).unwrap().unwrap();
+    let left = captured(&rows, vec![measured(2)], Fact::had_left).unwrap().unwrap();
     let [node] = &left.machines[..] else { panic!("{:?}", left.machines) };
     assert_eq!(node.position, 1);
     assert_eq!(node.label.render(), format!("Memory and CPU of node {NODE}"));
@@ -177,5 +177,5 @@ fn an_incident_gets_the_rows_that_it_can_link_to() {
     let missing: Vec<_> = left.missing.iter().map(Message::render).collect();
     assert_eq!(missing, [format!("At {AT}, node {OTHER} gave no numbers.")]);
     let never_asked = vec![StateSourceCoverage::collected("pg_stat_database".into(), 0)];
-    assert!(captured(&[], never_asked, |capture| Fact::had_left(capture)).unwrap().is_none());
+    assert!(captured(&[], never_asked, Fact::had_left).unwrap().is_none());
 }

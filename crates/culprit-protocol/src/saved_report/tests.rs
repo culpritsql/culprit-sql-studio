@@ -365,7 +365,7 @@ fn a_report_about_one_source_of_several_gets_only_its_rows_and_its_outcome() {
     assert_eq!(capture.explain(RiverReport::Mouth, true).unwrap(), mouth(&["south 7"], SourceState::Collected));
 
     // The other source delivered something that the host knows and no engine can be lent.
-    let upper = std::mem::replace(&mut capture.rows[0].fact, None);
+    let upper = capture.rows[0].fact.take();
     assert_eq!(capture.explain(RiverReport::Mouth, true).unwrap(), mouth(&["south 7"], SourceState::Collected));
     assert_refused(capture.explain(RiverReport::Basin, true), DeliveryProblem::Integrity);
     capture.rows[0].fact = upper;

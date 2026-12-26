@@ -490,7 +490,7 @@ async fn a_changed_immutable_manifest_shows_nothing_of_its_capture_and_is_counte
         _ => None,
     });
     assert_eq!(damaged.collect::<Vec<_>>(), [1]);
-    let text = crate::presentation::native::window(&mut report, &culprit_portable_roster::builtin_roster()).unwrap();
+    let text = crate::presentation::native::window(&report, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(text.contains("1 row of the archive is damaged and isn't shown here."), "{text}");
 }
 

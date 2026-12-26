@@ -222,7 +222,6 @@ impl<'a> CatalogCheck<'a> {
     }
 }
 
-#[expect(clippy::large_enum_variant, reason = "only one is there at a time, until its finding is written")]
 pub enum CatalogCase<'a> {
     Duplicate(IndexCase<DuplicateIndex<'a>>),
     Overlapping(IndexCase<OverlappingIndex<'a>>),

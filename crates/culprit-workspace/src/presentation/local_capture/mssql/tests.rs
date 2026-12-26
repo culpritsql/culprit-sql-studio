@@ -225,7 +225,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         // File reanalysis invokes the production pure interpretation without a provider or new dependency.
         let report = workspace.reports().analyze_file(&path).unwrap();
         let own = report.sections.engine_reports().find(|own| own.kind() == own_reports::database_properties::KIND);
-        let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner.clone());
+        let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner);
         let value = own.unwrap().shown(policy).only().unwrap();
         assert_eq!(value["fields_available"], 37);
         assert_eq!(value["fields_presented"], ENTRY_LIMIT);

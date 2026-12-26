@@ -32,6 +32,7 @@ enum AnyProof {
     Another,
 }
 
+#[expect(clippy::large_enum_variant, reason = "a test has one at a time")]
 enum AnyAnswer {
     MadeUp(Answer),
     Another,

@@ -42,6 +42,7 @@ pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 #[serde(bound(
     deserialize = "Dataset: Deserialize<'de>, Settings: Deserialize<'de>, Request: Deserialize<'de>, Blocking: Deserialize<'de>, Scope: Deserialize<'de>, Fact: Deserialize<'de>"
 ))]
+#[expect(clippy::large_enum_variant, reason = "a capture has one")]
 pub enum SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact> {
     Snapshot {
         snapshot: StateSnapshotDescription<Dataset>,

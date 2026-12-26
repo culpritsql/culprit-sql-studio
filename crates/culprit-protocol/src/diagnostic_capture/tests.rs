@@ -173,7 +173,7 @@ fn checkpoint_assembly_requires_each_part_and_rechecks_episode_ownership_and_uni
     let checkpoint = DiagnosticCheckpointPart::assemble(decoded).unwrap();
     assert_eq!(checkpoint.episodes[0].id, "0");
     assert_eq!(checkpoint.episodes[1].id, "1");
-    assert_eq!(checkpoint.recorded, [recorded.clone()]);
+    assert_eq!(checkpoint.recorded, std::slice::from_ref(&recorded));
     assert!(checkpoint.key().is_ok());
     assert!(DiagnosticCheckpointPart::assemble(vec![first.clone()]).is_err());
     let mut other = second.clone();

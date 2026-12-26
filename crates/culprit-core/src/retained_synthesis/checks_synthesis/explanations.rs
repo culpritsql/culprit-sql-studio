@@ -372,7 +372,7 @@ impl<'a> IncidentExplanations<'a> {
             answer.add(CasePart::Opening, said.map(Some))?;
         }
         if let Some((poll, actor)) = seen {
-            answer.observed(actor.code.as_ref().map(|code| culprit_checks::blocking::code_note(code)));
+            answer.observed(actor.code.as_ref().map(culprit_checks::blocking::code_note));
             let owner = roster.require(&poll.source().target.engine())?;
             let log = commit_pipeline::incident_in(&self.originals.usable(), &episode.first, actor, owner);
             if let Some(log) = answer.part(CasePart::Log, log)? {

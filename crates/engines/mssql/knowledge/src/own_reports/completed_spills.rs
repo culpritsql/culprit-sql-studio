@@ -12,13 +12,15 @@ use culprit_check_kit::own_reports::{Refused, ReportContext};
 use culprit_model::{DatabaseIdentity, ServerInfo, locate_error, message};
 use culprit_protocol::own_scan::RowOf;
 
+type CachedRead<'a, Scan> = &'a CachedRuntimeRead<SourceOf<Scan>, RowOf<Scan>>;
+
 /// The read of this scan, and whether nobody knows if it is about the same database. One that is known to be about another
 /// is refused.
 fn read_of<'a, Scan: OwnScan>(
     scan: &'a Scan,
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
-) -> culprit_model::Result<Option<(&'a CachedRuntimeRead<SourceOf<Scan>, RowOf<Scan>>, bool)>> {
+) -> culprit_model::Result<Option<(CachedRead<'a, Scan>, bool)>> {
     let Some(read) = scan::cached_runtime(scan) else { return Ok(None) };
     let unknown = read.unknown_database(server, identity).ok_or_else(|| locate_error!(invalid()))?;
     Ok(Some((read, unknown)))

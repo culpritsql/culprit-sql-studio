@@ -12,6 +12,7 @@ use culprit_model::{Result, StateSourceCoverage, UtcInstant, coverage::SourceSta
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Event history may carry an acquisition time but cannot establish a current population.
+#[expect(clippy::large_enum_variant, reason = "a read has one")]
 pub enum OriginalAcquisition {
     Point(Option<UtcInstant>),
     Snapshot(RecoveryInventory),

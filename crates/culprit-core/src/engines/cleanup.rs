@@ -11,13 +11,16 @@ use culprit_checks::views::cleanup::{explain_scan, finish_scan};
 use culprit_model::{EngineId, Result, cleanup_report::CleanupReport};
 use std::{collections::BTreeSet, sync::LazyLock};
 
+/// A report, or why there is none, and the sources that it refused.
+type Explained = (Result<CleanupReport>, BTreeSet<String>);
+
 pub(crate) struct CleanupEngine {
     engine: EngineId,
     /// Who holds cleanup back, for the check that names them.
     pub(crate) holders: fn(&SnapshotDraft) -> Vec<RetainedCleanup>,
     /// The replication slots that alone hold it back, for the rule that joins their findings.
     pub(crate) lone_slots: fn(&SnapshotDraft) -> Vec<RetentionSlotProof>,
-    explain: fn(&SnapshotDraft) -> Option<(Result<CleanupReport>, BTreeSet<String>)>,
+    explain: fn(&SnapshotDraft) -> Option<Explained>,
     /// Refuse a saved capture that can't answer alone.
     pub(crate) check_saved: fn(&CollectionDescription, &[&Observation]) -> Result<()>,
     /// Whether the report is about this source of a saved capture.

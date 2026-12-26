@@ -16,7 +16,7 @@ pub(super) type Fact = MysqlFact<(), (), ()>;
 
 #[derive(Clone)]
 pub(super) enum Body {
-    Own(Fact),
+    Own(Box<Fact>),
     Distribution(StatementRuntimeDistribution),
 }
 
@@ -29,7 +29,7 @@ pub(super) struct Row {
 
 impl Row {
     pub(super) fn own(source: &str, key: String, fact: Fact) -> Self {
-        Self { source: ObservedSourceId::new(source), key, body: Body::Own(fact) }
+        Self { source: ObservedSourceId::new(source), key, body: Body::Own(Box::new(fact)) }
     }
 
     pub(super) fn fact(&mut self) -> &mut Fact {
@@ -66,7 +66,7 @@ impl Capture {
         let rows = self.rows.iter().map(|row| ReadRow {
             sample: ObservedSample::plain(&row.source, &row.key, self.measured),
             body: match &row.body {
-                Body::Own(fact) => ReadBody::Own(fact),
+                Body::Own(fact) => ReadBody::Own(fact.as_ref()),
                 Body::Distribution(point) => ReadBody::Shared(SharedBody::RuntimeDistribution(point)),
             },
         });
