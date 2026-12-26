@@ -45,22 +45,6 @@ impl NativeSourceScope for Mssql {
 }
 
 impl NativeSamples for Mssql {
-    fn accepts_space(&self) -> bool {
-        true
-    }
-
-    fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
-        culprit_mssql::resources::counter_samples::claims_mssql_counter_set(sample, source)
-    }
-
-    fn valid_portable_counter_set(
-        &self,
-        sample: &culprit_model::native_counters::NativeCounterSet,
-        observed: &culprit_protocol::ObservedSample<'_>,
-    ) -> bool {
-        culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(sample, observed).is_some()
-    }
-
     fn wait_counter_fits_source(
         &self,
         row: &culprit_protocol::wait_semantics::WaitCounterObservation,

@@ -62,7 +62,7 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
     let mut snapshot = source.observation.snapshot().unwrap().clone();
     let names = ["WRITELOG", "PAGEIOLATCH_SH", "RESOURCE_SEMAPHORE", "SOS_SCHEDULER_YIELD", "THREADPOOL", "SLEEP_TASK"];
     let owner = culprit_core::telemetry::fixture::fixture_engine(source.target.engine());
-    let waits = culprit_core::native_spec(owner).wait_rules();
+    let waits = culprit_core::own_policies(&owner.id()).wait_rules;
     rows.truncate(names.len());
     for (record, name) in rows.iter_mut().zip(names) {
         let TelemetryRecord::WaitCounter(row) = record else { unreachable!() };

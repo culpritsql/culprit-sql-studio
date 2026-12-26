@@ -16,6 +16,16 @@ pub use culprit_sqlite_knowledge as sqlite;
 #[doc(hidden)]
 pub use culprit_yugabyte_knowledge as yugabyte;
 
+/// What each engine answers about itself, in the order in which the engines are presented.
+pub static ENGINES: &[&culprit_check_kit::own_policies::OwnEngine] = &[
+    &mssql::own_policies::ENGINE,
+    &postgres::own_policies::ENGINE,
+    &yugabyte::own_policies::ENGINE,
+    &mysql::own_policies::ENGINE,
+    &sqlite::own_policies::ENGINE,
+    &clickhouse::own_policies::ENGINE,
+];
+
 /// Declare the closed union of what the engines recorded, one variant for each of them.
 #[macro_export]
 macro_rules! engine_facts {
@@ -345,6 +355,7 @@ macro_rules! ask_engines {
 }
 
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
+/// Of an engine whose server counts its statements, `$each` gets the type that knows these counters.
 #[macro_export]
 macro_rules! each_engine {
     (failures, [$($union:tt)+], $each:ident) => {
@@ -381,6 +392,13 @@ macro_rules! each_engine {
             $each($crate::postgres::ID, $($union)+::Postgres),
             $each($crate::mysql::ID, $($union)+::Mysql),
             $each($crate::clickhouse::ID, $($union)+::Clickhouse),
+        ]
+    };
+    (counted, $each:ident) => {
+        [
+            $each::<$crate::postgres::synthesis::statement_counters::Statements>(),
+            $each::<$crate::yugabyte::statement_report::NodeStatements>(),
+            $each::<$crate::mysql::digest_history::CountedDigests>(),
         ]
     };
 }

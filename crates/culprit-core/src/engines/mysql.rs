@@ -1,6 +1,6 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
-use super::{NativeEngineSpec, OperationalDashboard, key};
+use super::NativeEngineSpec;
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 #[cfg(test)]
@@ -8,48 +8,34 @@ mod connection_outcome_tests;
 
 pub(super) struct Mysql;
 
-#[cfg(test)]
-pub(crate) use culprit_mysql_knowledge::NON_CONFIG_SETTINGS;
-pub(crate) use culprit_mysql_knowledge::analysis_policy::ANALYSIS_POLICY;
-
 impl NativeEngineSpec for Mysql {
     super::provide_policies! {
-        catalog: NativeCatalogPolicy,
         checks: NativeChecks,
-        cleanup: NativeCleanup,
-        evidence: NativeCheckEvidence,
         incidents: NativeIncidentReports,
         operational: NativeOperationalReports,
-        pressure: NativePressure,
-        replication: NativeReplication,
-        samples: NativeSamples,
         scan: NativeScan,
-        sections: NativeSections,
         session_census: NativeCensus,
-        source_vocabulary: NativeSourceVocabulary,
-        statements: NativeStatementCounters,
     }
 
     super::decline_policies! {
         cached_plans: NativeCachedPlans,
+        catalog: NativeCatalogPolicy,
+        cleanup: NativeCleanup,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
+        evidence: NativeCheckEvidence,
         history: NativeHistory,
+        pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
+        samples: NativeSamples,
+        sections: NativeSections,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
-    }
-
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
-    }
-
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_mysql_portable::PROFILE)
+        statements: NativeStatementCounters,
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -58,48 +44,6 @@ impl NativeEngineSpec for Mysql {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         Some(self)
-    }
-
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
-        None
-    }
-
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_mysql_knowledge::wait_policy::RULES
-    }
-
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_mysql_knowledge::wait_policy::WAITS
-    }
-}
-
-impl super::NativeSections for Mysql {
-    fn operational_dashboard(
-        &self,
-        input: &OperationalDashboard<'_>,
-    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
-        let mut tiles = input.readings.replica_lag(
-            &input.findings,
-            Some(culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name),
-            culprit_model::reports::dashboard::TileStatus::Good,
-            key!("view.dashboard.replication.none_mysql"),
-        );
-        tiles.connection_source = Some(culprit_mysql_knowledge::reads::sources::CONNECTIONS.name);
-        tiles
-    }
-
-    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
-        Some(&culprit_mysql_knowledge::jobs::JOBS_SECTION)
-    }
-}
-
-impl super::NativeSamples for Mysql {
-    fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
-        culprit_mysql_knowledge::reads::native::operational::claims_mysql_counter_set(sample, source)
     }
 }
 
@@ -128,38 +72,6 @@ impl super::NativeOperationalReports for Mysql {
     }
 }
 
-impl super::NativeStatementCounters for Mysql {
-    fn report(&self) -> Option<&dyn super::StatementReport> {
-        use culprit_mysql_knowledge::digest_history::CountedDigests;
-        Some(&super::native::CountedReport::<CountedDigests>::PORTABLE)
-    }
-}
-
-impl super::NativePressure for Mysql {
-    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
-        use culprit_mysql_knowledge::connection_limit_words as connections;
-        culprit_check_kit::worker_queue::WorkerPressureWords {
-            idle: Some(connections::idle),
-            fix: Some(connections::fix),
-            queue: None,
-        }
-    }
-
-    fn connection_outcome_profile(
-        &self,
-        source: &str,
-        counters: &culprit_model::native_counters::NativeCounterSet,
-    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
-        culprit_mysql_knowledge::operations::connection_outcome_profile(source, counters)
-    }
-}
-
-impl super::NativeCleanup for Mysql {
-    fn check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
-        Some(culprit_mysql_knowledge::checks::CLEANUP_CHECK_WORDS)
-    }
-}
-
 impl super::NativeChecks for Mysql {
     fn configuration<'s>(
         &self,
@@ -170,30 +82,7 @@ impl super::NativeChecks for Mysql {
     }
 }
 
-impl super::NativeCatalogPolicy for Mysql {
-    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
-        Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
-            culprit_mysql_knowledge::operations::PARTITION_BOUNDS,
-        ))
-    }
-
-    fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
-        Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
-    }
-}
-impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Mysql {
-    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_mysql_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
-}
-
-impl super::NativeCheckEvidence for Mysql {}
-
 impl super::NativeScan for Mysql {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
-        &culprit_mysql_knowledge::reads::sources::SCAN_SOURCES
-    }
-
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::mysql};
         match opt_in {
@@ -201,46 +90,6 @@ impl super::NativeScan for Mysql {
             NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
             RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }
-    }
-}
-impl super::NativeSourceVocabulary for Mysql {
-    fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
-        culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
-    }
-}
-
-impl super::NativeReplication for Mysql {
-    fn claims_view(&self, source: &str) -> bool {
-        culprit_mysql_knowledge::replication::view_owner(source).is_some()
-    }
-
-    fn known_property(&self) -> Option<fn(&str) -> bool> {
-        Some(culprit_mysql_knowledge::replication::known_property)
-    }
-
-    fn channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
-        Some(&culprit_mysql_knowledge::replication::CHANNEL_TREND)
-    }
-
-    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
-        culprit_check_kit::replication::LagAdvice {
-            stopped: Some(culprit_mysql_knowledge::checks::stopped_replica_advice),
-            ..Default::default()
-        }
-    }
-
-    fn sample_conditions(&self) -> Option<culprit_check_kit::replication::SampleConditions> {
-        Some(culprit_mysql_knowledge::replica_view::conditions)
-    }
-
-    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
-        let (native, sample) = row.native_sample()?;
-        let details = culprit_mysql_knowledge::replica_view::explain(&native, || {
-            let condition =
-                culprit_mysql_knowledge::incidents::MysqlPurgedGtids::from_replication_sample(&row.source, sample)?;
-            Some((condition.explanation(), condition.investigation()))
-        })?;
-        Some((details, None))
     }
 }
 
@@ -342,15 +191,5 @@ impl catalogs::CatalogProjection for culprit_mysql_knowledge::catalog::TableEngi
             catalogs::bindings::catalog_definitions(original),
         );
         catalog.bind_projection(native.dataset, input, projected)
-    }
-}
-
-#[cfg(test)]
-mod settings_policy_tests {
-    use super::{ANALYSIS_POLICY, NON_CONFIG_SETTINGS};
-
-    #[test]
-    fn analysis_policy_uses_knowledge_non_config_settings() {
-        assert_eq!(ANALYSIS_POLICY.non_config_settings, NON_CONFIG_SETTINGS);
     }
 }

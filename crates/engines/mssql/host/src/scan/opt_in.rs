@@ -49,10 +49,10 @@ fn assert_opt_in_contract(opt_in: SnapshotOptIn, default: &Snapshot, opted_in: &
         })
         .map(|outcome| outcome.source.as_str())
         .collect::<Vec<_>>();
-    let mut declared = scan.opt_in_sources(opt_in).to_vec();
+    let mut declared = opt_in.sources_of(&engine_ids::MSSQL).to_vec();
     changed.sort_unstable();
     declared.sort_unstable();
-    assert_eq!(changed, declared, "{opt_in:?} changed sources must match native_spec");
+    assert_eq!(changed, declared, "{opt_in:?} must change the sources that the engine declares");
     for source in &declared {
         if let Some(outcome) = default.sources.iter().find(|item| item.source == *source) {
             assert_eq!(outcome.state, SourceState::NotApplicable, "{opt_in:?} default state for {source}");

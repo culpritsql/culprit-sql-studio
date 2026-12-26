@@ -1367,6 +1367,7 @@ dependencies = [
 name = "culprit-knowledge-roster"
 version = "0.7.3"
 dependencies = [
+ "culprit-check-kit",
  "culprit-clickhouse-knowledge",
  "culprit-mssql",
  "culprit-mysql-knowledge",

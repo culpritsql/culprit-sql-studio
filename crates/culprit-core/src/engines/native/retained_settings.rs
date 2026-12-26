@@ -21,12 +21,6 @@ impl PreparedSettings {
 }
 
 pub trait NativeRetainedSettings: Send + Sync {
-    /// Plain snapshots require an explicit native converter. An acquisition's
-    /// settings format or a declared read takes precedence when present.
-    fn plain_projection(&self) -> Option<crate::engines::PlainSettingProjection> {
-        None
-    }
-
     fn prepare(
         &self,
         _metadata: &NativeSettingsContext,
@@ -44,14 +38,6 @@ pub trait NativeRetainedSettings: Send + Sync {
         _database_writable: Option<bool>,
     ) -> Result<Option<Setting>, DerivedContextIssue> {
         context.project(value).map(Some).ok_or(DerivedContextIssue::PartialCatalog)
-    }
-
-    /// Bind one finding to its original measurement. Engines whose checks
-    /// combine several fields declare those inputs with the check.
-    fn supplies_evidence(&self, setting: &SettingObservation, subject: &str) -> bool {
-        use culprit_model::MeasurementScope;
-        setting.name == subject
-            && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database)
     }
 }
 

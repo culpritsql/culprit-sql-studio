@@ -29,7 +29,7 @@ pub mod source_id {
     /// a shared report.
     pub static ALL: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
         let host = ARCHIVE_FRAMEWORK_SOURCES.into_iter().chain([culprit_model::posture::POSTURE_SOURCE]);
-        <dyn crate::NativeScan>::every_engine().flat_map(|sources| sources.names()).chain(host).collect()
+        crate::engines::every_engine().flat_map(|own| own.sources.names()).chain(host).collect()
     });
 
     /// The names that the app's own code reads, written to `app/src/gen/source-ids.json`: the shared ones and those
@@ -51,7 +51,7 @@ pub mod source_id {
             ("TABLES", TABLES),
             ("WAITS", WAITS),
         ];
-        shared.into_iter().chain(<dyn crate::NativeScan>::every_engine().flat_map(|sources| sources.in_app).copied())
+        shared.into_iter().chain(crate::engines::every_engine().flat_map(|own| own.sources.in_app).copied())
     }
 }
 

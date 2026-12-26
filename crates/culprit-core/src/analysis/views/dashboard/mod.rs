@@ -31,7 +31,7 @@ use culprit_model::finding::DashboardSignalSlot;
 fn readings(s: &crate::SnapshotDraft, access: culprit_model::EngineAccess) -> DashboardReadings<'_> {
     DashboardReadings {
         access,
-        wait_policy: crate::native_spec(access.resolved()).waits().dashboard,
+        wait_policy: crate::own_policies(&access.resolved().id()).waits.dashboard,
         server: &s.server,
         taken_at: &s.taken_at,
         pressure: s.pressure.as_ref().map(|pressure| &pressure.base),
@@ -87,7 +87,6 @@ fn dashboard_with_plans(
         crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
     });
     let assessment = DashboardAnalysis { findings: &observed.findings, plans, indexes: advice };
-    let sections = crate::native_spec(owner).sections();
     Dashboard::worded(|| {
         DashboardReport {
             readings: readings(s, engine),
@@ -107,7 +106,7 @@ fn dashboard_with_plans(
         }
         .render(
             &assessment,
-            sections.operational_dashboard(&observed),
+            observed.tiles(),
             &queries,
             report.findings.iter().map(|finding| &finding.base),
             s.log_failures().map(|failure| failure.count),

@@ -1,16 +1,16 @@
 //! Independent receiver and applier states from the recorded channel.
 
+use culprit_check_kit::own_policies::ReplicationDetails;
 use culprit_check_kit::replication::{Details, NativeSample, counter, measurement, native, property};
-use culprit_model::replication::{ReplicationCondition, ReplicationFieldGroup};
+use culprit_model::replication::{NativeReplicationSample, ReplicationCondition, ReplicationFieldGroup};
 use culprit_model::{MeasurementScope, t};
-use culprit_model::{
-    i18n::{Message, MessageValue},
-    message,
-};
+use culprit_model::{i18n::MessageValue, message};
 
+use crate::incidents::MysqlPurgedGtids;
 use crate::replication::CHANNEL_ROW;
 
-pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(Message, Message)>) -> Option<Details> {
+/// A replica that stopped because its source no longer has the transactions also says so.
+pub fn describe<'a>(sample: &NativeSample, original: &'a NativeReplicationSample) -> Option<ReplicationDetails<'a>> {
     let conditions = conditions(sample)?;
     let channel = match property(sample, "channel") {
         Some("") => message!("view.replication.mysql.default_channel").into(),
@@ -43,14 +43,14 @@ pub fn explain(sample: &NativeSample, purged_history: impl FnOnce() -> Option<(M
         parallel(sample),
         filters(sample),
     ];
-    if let Some((explanation, investigation)) = purged_history() {
-        report.explanation = explanation.into();
-        report.investigation = investigation.render();
+    if let Some(purged) = MysqlPurgedGtids::from_replication_sample(sample.source, original) {
+        report.explanation = purged.explanation().into();
+        report.investigation = purged.investigation().render();
     } else {
         report.investigation = t!("view.replication.mysql.investigate");
     }
     report.verify = t!("view.replication.mysql.verify");
-    Some(report)
+    Some((report, None))
 }
 
 pub fn conditions(sample: &NativeSample) -> Option<Vec<ReplicationCondition>> {

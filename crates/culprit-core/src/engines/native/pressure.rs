@@ -19,20 +19,6 @@ pub trait NativePressure: Send + Sync {
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
         None
     }
-
-    /// Engine-declared worker/connection pressure wording; unregistered engines use neutral portable defaults.
-    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
-        culprit_check_kit::worker_queue::WorkerPressureWords::default()
-    }
-
-    /// Only the native source owner defines connection-counter populations and optional same-read clocks.
-    fn connection_outcome_profile(
-        &self,
-        _source: &str,
-        _counters: &culprit_model::native_counters::NativeCounterSet,
-    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
-        None
-    }
 }
 
 impl NativePressure for super::Portable {}

@@ -17,14 +17,14 @@ pub trait NativeSnapshotRedaction: Send + Sync {
         Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
     }
 
-    /// Whether this engine's readers write a property with this name beside a counter. A shared copy hides others.
-    fn known_counter_property(&self, _name: &str) -> bool {
-        false
-    }
-
-    /// Counters that aren't valid are missing from every source that contributes to them.
-    fn resource_counters(&self, counters: Vec<NativeCounterSet>) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
-        let known = |name: &str| self.known_counter_property(name);
+    /// Counters that aren't valid are missing from every source that contributes to them. A property whose name the
+    /// engine doesn't know is hidden.
+    fn resource_counters(
+        &self,
+        counters: Vec<NativeCounterSet>,
+        known: Option<fn(&str) -> bool>,
+    ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
+        let known = |name: &str| known.is_some_and(|known| known(name));
         culprit_model::redact::redact_resource_counters(counters, known).map_err(|_| {
             vec![SharingGap {
                 source: crate::source_id::RESOURCES,

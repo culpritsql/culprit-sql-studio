@@ -1,4 +1,5 @@
 //! Only an admitted native vocabulary can make a status word or explanation public.
+use culprit_check_kit::own_policies::OwnPolicies;
 use culprit_model::Profile;
 /// Live samples follow the same label and explanation rules as saved signals.
 pub use culprit_model::redact::redact_pressure_signal;
@@ -8,15 +9,12 @@ use culprit_model::resources::Replica;
 
 #[cfg(test)]
 fn replica_status(replica: &mut Replica, profile: &Profile) {
-    let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
-    culprit_model::redact::redact_replica_status(replica, |error| vocabulary.public_statement_error(profile, error));
+    let own = crate::own_policies(profile.id).statement_error;
+    culprit_model::redact::redact_replica_status(replica, |error| own?(profile, error));
 }
 
-pub(super) fn redact(pressure: &mut Pressure, selected: &str, profile: &Profile) {
-    let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
-    culprit_model::redact::redact_pressure(pressure, selected, profile, |error| {
-        vocabulary.public_statement_error(profile, error)
-    });
+pub(super) fn redact(pressure: &mut Pressure, selected: &str, profile: &Profile, own: &OwnPolicies) {
+    culprit_model::redact::redact_pressure(pressure, selected, profile, |error| own.statement_error?(profile, error));
 }
 
 #[cfg(test)]
@@ -186,7 +184,7 @@ mod tests {
             ..Default::default()
         };
         let profile = &culprit_postgres_portable::PROFILE;
-        super::redact(&mut p, "selected", profile);
+        super::redact(&mut p, "selected", profile, crate::own_policies(profile.id));
         assert_eq!(p.oldest_transaction.as_ref().unwrap().state.as_deref(), Some("idle in transaction"));
         assert!(p.replicas[0].is_logical());
         assert_eq!(p.replicas[0].wal_status.as_deref(), Some("lost"));
@@ -204,7 +202,7 @@ mod tests {
         assert_eq!(p.signals[0].label, culprit_model::t!("provider.postgres.signal.connections"));
         assert_eq!(p.signals[1].value, 23.0);
         let once = p.clone();
-        super::redact(&mut p, "selected", profile);
+        super::redact(&mut p, "selected", profile, crate::own_policies(profile.id));
         assert_eq!(once, p);
     }
 
@@ -222,7 +220,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            super::redact(&mut p, "selected", profile);
+            super::redact(&mut p, "selected", profile, crate::own_policies(profile.id));
             assert_eq!(p.oldest_transaction.as_ref().unwrap().state.as_deref(), Some(state), "{state}");
         }
 
@@ -234,7 +232,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        super::redact(&mut value, "selected", profile);
+        super::redact(&mut value, "selected", profile, crate::own_policies(profile.id));
         assert_eq!(value.oldest_transaction.as_ref().unwrap().state, None);
     }
 

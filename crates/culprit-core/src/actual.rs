@@ -112,7 +112,7 @@ pub fn present_query_progress_with(
         progress.page_server_reads_report = Some(Box::new(explain_page_reads(pages, engine)?));
     }
 
-    let waits = crate::native_spec(engine).wait_rules();
+    let waits = crate::own_policies(&engine.id()).wait_rules;
     progress.wait_class = progress.wait.as_deref().and_then(|wait| waits.class(wait));
     progress.summarize_nodes();
     if progress.running != Some(true) {

@@ -9,6 +9,7 @@
 #[cfg(test)]
 export_bindings!(Observation, ObservationBody, DeclaredSample,);
 
+use culprit_check_kit::own_policies::CounterPolicy;
 use culprit_protocol::StatementObservation;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -207,7 +208,7 @@ impl Observation {
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
     ) -> culprit_model::OwnerWalkResult {
         if let ObservationBody::CounterSet(counters) = &self.body
-            && let Some(owner) = <dyn crate::NativeSamples>::claimed_counter_set_owner(counters, &self.source)?
+            && let Some(owner) = crate::engines::counter_sets::owner(counters, &self.source)?
         {
             visitor.claim(&owner)?;
         }
@@ -231,18 +232,14 @@ impl Observation {
         }
     }
 
-    pub(crate) fn is_valid_sample_for(
-        &self,
-        engine: &culprit_model::EngineId,
-        samples: &dyn crate::NativeSamples,
-    ) -> bool {
+    pub(crate) fn is_valid_sample_for(&self, engine: &culprit_model::EngineId, counters: &CounterPolicy) -> bool {
         // The owner walk includes the registered counter-set claim as well as nested native facts.
         if culprit_model::OwnerVisitor::walk(self, &mut |owner| owner == engine).is_err() {
             return false;
         }
         match &self.body {
             ObservationBody::Engine(fact) if fact.engine() != *engine => false,
-            ObservationBody::OperationalSpace(_) if !samples.accepts_space() => false,
+            ObservationBody::OperationalSpace(_) if !counters.samples_space => false,
             // Every other body is checked by its own rule, which names them all.
             _ => self.is_valid_sample(),
         }
@@ -388,7 +385,7 @@ impl ObservationBody {
             Self::CounterSample(counter) => counter.is_valid(),
             Self::RuntimeDistribution(point) => point.distribution.source == source && same_key(point.key()),
             Self::DiagnosticRevision(revision) => revision.id == sample.key && revision.is_valid(),
-            Self::CounterSet(counters) => <dyn crate::NativeSamples>::portable_counter_set_is_valid(counters, sample),
+            Self::CounterSet(counters) => crate::engines::counter_sets::is_valid(counters, sample),
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)
             | Self::StatementCounterBlock(_)

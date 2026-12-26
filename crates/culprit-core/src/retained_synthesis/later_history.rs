@@ -51,7 +51,7 @@ impl<'a> LaterHistory<'a> {
                 _ => {}
             }
         }
-        let (waits, database) = (crate::native_spec(owner).wait_rules(), database.database.as_str());
+        let (waits, database) = (crate::own_policies(&owner.id()).wait_rules, database.database.as_str());
         Ok(Some(Self { owner, engine, waits, database, original, queries, plans, hours: OnceCell::new() }))
     }
 

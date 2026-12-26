@@ -8,7 +8,8 @@ check!(ReplicaLagCheck: culprit_checks::replica_lag::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> ReplicaLagDiagnosis {
     let engine = source.engine();
-    ReplicaLagDiagnosis::bind(engine, <dyn crate::NativeReplication>::for_engine(&engine.id()).lag_advice())
+    let own = crate::engines::replication::policy(&engine.id());
+    ReplicaLagDiagnosis::bind(engine, own.map(|own| own.advice).unwrap_or_default())
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

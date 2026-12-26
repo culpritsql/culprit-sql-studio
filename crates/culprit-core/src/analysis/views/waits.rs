@@ -15,9 +15,9 @@ impl crate::ResolvedSnapshot<'_> {
         let snapshot = self.wire();
         let engine = self.engine();
         let profile = engine.spec();
-        let spec = crate::native_spec(engine);
-        let rules = spec.wait_rules();
-        let report_notes = spec.waits().report_notes;
+        let own = crate::own_policies(&engine.id());
+        let rules = own.wait_rules;
+        let report_notes = own.waits.report_notes;
         culprit_checks::views::waits::explain(WaitsInput {
             engine,
             server: &snapshot.server,
@@ -566,12 +566,13 @@ mod log_governance_tests {
                 wait_type: Some(name.into()),
                 wait_ms: Some(100.0),
                 tasks: Some(1.0),
-                mechanism: crate::native_spec(
-                    culprit_portable_roster::builtin_roster()
+                mechanism: crate::own_policies(
+                    &culprit_portable_roster::builtin_roster()
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
-                        .unwrap(),
+                        .unwrap()
+                        .id(),
                 )
-                .wait_rules()
+                .wait_rules
                 .mechanism(name),
             })
             .collect();
@@ -610,12 +611,13 @@ mod log_governance_tests {
                 wait_type: Some("WRITELOG".into()),
                 wait_ms: Some(100.0),
                 tasks: None,
-                mechanism: crate::native_spec(
-                    culprit_portable_roster::builtin_roster()
+                mechanism: crate::own_policies(
+                    &culprit_portable_roster::builtin_roster()
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
-                        .unwrap(),
+                        .unwrap()
+                        .id(),
                 )
-                .wait_rules()
+                .wait_rules
                 .mechanism("RBIO_RG_STORAGE"),
             }];
             let report = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap().waits().unwrap();

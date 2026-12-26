@@ -44,7 +44,7 @@ impl SnapshotShare<'_> {
             |native| &mut native.wait_counters,
             crate::source_id::WAITS,
             culprit_model::message!("view.wait_counters.invalid"),
-            |read| culprit_protocol::redact::redact_wait_counters(read, self.profile.id, self.wait_rules),
+            |read| culprit_protocol::redact::redact_wait_counters(read, self.profile.id, self.own.wait_rules),
         );
     }
 
@@ -52,7 +52,7 @@ impl SnapshotShare<'_> {
         self.own_read(shared, |native| &mut native.instance_resources);
         let Some(pressure) = &mut shared.pressure else { return };
         let Some(counters) = pressure.native.resource_counters.take() else { return };
-        match self.redaction.resource_counters(counters) {
+        match self.redaction.resource_counters(counters, self.own.counters.known_property) {
             Ok(cleaned) => pressure.native.resource_counters = Some(cleaned),
             Err(gaps) => {
                 for gap in gaps {
@@ -78,7 +78,7 @@ impl SnapshotShare<'_> {
             return;
         };
         let database = &self.original.server.database;
-        pressure::redact(&mut pressure.base, database, self.profile);
+        pressure::redact(&mut pressure.base, database, self.profile, self.own);
         self.own_read(shared, |native| &mut native.retention);
     }
 
@@ -103,12 +103,13 @@ impl SnapshotShare<'_> {
     }
 
     pub(super) fn replication(&self, shared: &mut Snapshot) {
+        let known = self.own.replication.as_ref().and_then(|own| own.known_property);
         project_read(
             shared,
             |native| &mut native.replication,
             crate::source_id::REPLICATION,
             culprit_model::message!("view.replication.invalid"),
-            |read| replication::redact(read, |name| self.replication_property.is_some_and(|known| known(name))),
+            |read| replication::redact(read, |name| known.is_some_and(|known| known(name))),
         );
     }
 }

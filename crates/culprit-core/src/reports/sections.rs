@@ -5,6 +5,7 @@ export_bindings!(SectionSet, ReportSection,);
 
 use super::own::EngineReport;
 use crate::SnapshotDraft;
+use crate::engines::{owns_generic_section, permits_generic_section};
 use culprit_check_kit::own_reports::OwnReport;
 use culprit_check_kit::sections::DetailSection;
 use culprit_checks::views::sections as checks;
@@ -70,8 +71,7 @@ impl ReportSection {
                 {
                     return false;
                 }
-                let sections = crate::engines::native_spec_for_id(&header.provenance.engine).sections();
-                let Some(declaration) = sections.jobs_declaration() else { return false };
+                let Some(declaration) = crate::own_policies(&header.provenance.engine).jobs else { return false };
                 return declaration
                     .checked_title(
                         &culprit_model::i18n::ReportText::from(&header.title),
@@ -114,9 +114,7 @@ impl EngineReport {
 /// Whether the section's engine declares it, with the keys that its values may have. A section that comes from an
 /// extension has no such declaration.
 pub fn is_declared_section(section: &GenericSection) -> bool {
-    crate::engines::native_spec_for_id(&section.header.provenance.engine)
-        .sections()
-        .claims_generic_section(&section.header.id)
+    owns_generic_section(crate::own_policies(&section.header.provenance.engine), &section.header.id)
 }
 
 impl SnapshotDraft {
@@ -198,7 +196,7 @@ impl SectionSet {
 
     pub(crate) fn is_bound_to(&self, snapshot: &SnapshotDraft) -> bool {
         let mut ids = std::collections::BTreeSet::new();
-        let sections = crate::engines::native_spec_for_id(&snapshot.server.engine).sections();
+        let own = crate::own_policies(&snapshot.server.engine);
         self.0.iter().all(|section| {
             let header = section.header();
             let origin = &header.provenance;
@@ -208,7 +206,7 @@ impl SectionSet {
                 && origin.scan_id.as_deref() == Some(snapshot.id.as_str())
                 && origin.taken_at.as_str() == snapshot.taken_at
                 && origin.database == snapshot.identity
-                && sections.permits_generic_section(&header.id)
+                && permits_generic_section(own, &header.id)
         })
     }
 }

@@ -1,5 +1,6 @@
 //! Portable health dashboard tile.
 
+use culprit_check_kit::own_policies::DashboardPolicy;
 use culprit_model::{
     catalog_key,
     finding::DashboardSignalSlot,
@@ -36,16 +37,16 @@ fn one_period(mut words: String) -> String {
 }
 
 impl DashboardReadings<'_> {
-    pub fn replica_lag(
-        &self,
-        findings: &DashboardFindings<'_>,
-        pressure_source: Option<&str>,
-        empty_status: TileStatus,
-        empty_message: &str,
-    ) -> OperationalTiles {
-        let health = self.health(findings, pressure_source);
-        let replication = super::signal_tiles::replication(self, findings, empty_status, empty_message);
-        OperationalTiles::new(health, replication)
+    /// The tiles that every scan can fill, in the way that its engine declares.
+    pub fn tiles(&self, findings: &DashboardFindings<'_>, own: &DashboardPolicy) -> OperationalTiles {
+        OperationalTiles {
+            connection_source: own.connection_source,
+            statistics_warning: own.statistics_warning.and_then(|warning| warning(self.settings)),
+            ..OperationalTiles::new(
+                self.health(findings, own.pressure_source),
+                super::signal_tiles::replication(self, findings, &own.no_replication),
+            )
+        }
     }
 
     fn health(&self, findings: &DashboardFindings<'_>, pressure_source: Option<&str>) -> Tile {

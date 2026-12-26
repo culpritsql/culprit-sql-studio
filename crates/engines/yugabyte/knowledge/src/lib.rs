@@ -20,6 +20,7 @@ pub mod maintenance_progress;
 mod own_answers;
 mod own_commits;
 mod own_incidents;
+pub mod own_policies;
 pub mod own_rows;
 pub mod own_scans;
 mod questions;

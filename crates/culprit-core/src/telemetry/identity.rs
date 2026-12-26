@@ -128,8 +128,7 @@ impl TelemetryRecord {
     // Canonical record reconstruction is a native operation and never issues an admitted handle.
     fn original_profile(source: &CollectionDescription) -> Result<&'static culprit_model::Profile> {
         let id = source.target.engine();
-        crate::engines::native_spec_for_id(&id)
-            .record_profile()
+        culprit_portable_roster::profile_for_id(&id)
             .ok_or_else(|| culprit_model::EngineRefusal::unknown(id.as_str()).into())
     }
 

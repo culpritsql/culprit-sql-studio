@@ -2,17 +2,11 @@
 
 use super::Mssql;
 use crate::engines::{
-    NativeCheckEvidence, NativeChecks, NativeCleanup, NativeCommitPipeline, NativePressure, NativeScan, NativeSections,
-    OperationalDashboard,
+    NativeCheckEvidence, NativeChecks, NativeCleanup, NativeCommitPipeline, NativePressure, NativeScan,
 };
-use culprit_model::key;
 use culprit_mssql_portable::capture::LabelledSection;
 
 impl NativeScan for Mssql {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
-        &culprit_mssql::sources::SCAN_SOURCES
-    }
-
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::mssql};
         match opt_in {
@@ -24,7 +18,7 @@ impl NativeScan for Mssql {
             MemoryFailures => mssql::memory_failures(snapshot).is_some(),
             NativeFailures => mssql::extended_events(snapshot).is_some() || mssql::agent_jobs(snapshot).is_some(),
             SharedResources => {
-                let answers = |source: &str| self.opt_in_sources(SharedResources).contains(&source);
+                let answers = |source: &str| SharedResources.sources_of(&culprit_mssql::ID).contains(&source);
                 snapshot
                     .pressure
                     .as_ref()
@@ -38,12 +32,6 @@ impl NativeScan for Mssql {
             }
             SessionMemory => false,
         }
-    }
-}
-
-impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Mssql {
-    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_mssql::analysis_policy::EVIDENCE_POLICY
     }
 }
 
@@ -198,38 +186,5 @@ impl NativePressure for Mssql {
             &snapshot.pressure.as_ref()?.base,
             crate::analysis::support::app_queries_in(snapshot, access),
         )
-    }
-
-    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
-        culprit_check_kit::worker_queue::WorkerPressureWords {
-            idle: None,
-            fix: None,
-            queue: Some(culprit_mssql::worker_queue::words),
-        }
-    }
-}
-
-impl NativeSections for Mssql {
-    fn generic_sections(&self) -> &'static [&'static culprit_check_kit::sections::GenericDecl] {
-        culprit_mssql::labelled::declarations()
-    }
-
-    fn operational_dashboard(
-        &self,
-        input: &OperationalDashboard<'_>,
-    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
-        let mut tiles = input.readings.replica_lag(
-            &input.findings,
-            Some(culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id),
-            culprit_model::reports::dashboard::TileStatus::Good,
-            key!("view.dashboard.replication.none_mssql"),
-        );
-        tiles.connection_source = Some(culprit_mssql::read_sources::resources::LOGINS.id);
-        tiles.statistics_warning = culprit_mssql::query_store::settings::storage_warning(input.readings.settings);
-        tiles
-    }
-
-    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
-        Some(&culprit_mssql::agent_jobs::JOBS_SECTION)
     }
 }

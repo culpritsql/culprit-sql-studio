@@ -2,10 +2,11 @@ use super::{
     DiagnosticEpisode, FindingContext, IncidentReferences, ReportPartsBuilder, Result, RetainedAccess, TelemetryRecord,
     explanations::Explanation, invalid,
 };
+use crate::Workload;
+use crate::engines::{RankStatements, RetainedStatements, statement_report};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::{LaterHistory, collected_evidence::ranking};
 use crate::telemetry::SourceObservation;
-use crate::{RetainedStatements, Workload, engines::RankStatements};
 use culprit_checks::{case, work_share};
 use culprit_evidence::original_projection::{
     analysis::AnalysisBudget,
@@ -166,7 +167,7 @@ impl Recorded<'_> {
         }
         let originals: Vec<_> = [Some(self.original), self.definitions].into_iter().flatten().collect();
         let counters = CounterRoster::open::<NativeRange>(self.original)?;
-        let Some(report) = crate::native_spec(engine.owner()).statements().report() else { return Ok(None) };
+        let Some(report) = statement_report(&engine.owner().id()) else { return Ok(None) };
         // Without any text there is no report, because nobody knows which entries are one statement.
         let projected = report.project_retained(&counters, &originals, rank)?;
         let Some(RetainedStatements { workload: Some(workload), query_evidence, .. }) = projected else {

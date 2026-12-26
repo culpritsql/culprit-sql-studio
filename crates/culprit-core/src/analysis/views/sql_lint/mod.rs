@@ -52,7 +52,7 @@ fn with_input<R>(
 ) -> culprit_model::Result<R> {
     engine.require_owner(snapshot.server.engine.clone())?;
     let profile = engine.profile();
-    let contribution = crate::engines::native_spec(engine.resolved()).sql_lint_contribution();
+    let contribution = crate::own_policies(&engine.resolved().id()).sql_lint;
     let catalog = catalog(snapshot);
     let observed = workload::observe(&catalog, snapshot.workload.as_ref(), &snapshot.sources, profile, plans);
     run(&catalog, profile, contribution, &observed).map_err(|refusal| Error::invalid(refusal.to_string()))

@@ -11,7 +11,7 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &culprit_model
     ChattyDiagnosis::bind(
         crate::analysis::portable::scan_origin(source, base),
         source.plans(),
-        crate::native_spec(source.engine()).waits().history,
+        crate::own_policies(&source.engine().id()).waits.history,
     )
 }
 

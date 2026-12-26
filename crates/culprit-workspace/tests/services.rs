@@ -529,7 +529,7 @@ fn an_installed_provider_lists_the_sources_its_engine_declares() {
     for owner in roster.engines() {
         let engine = owner.id();
         let sources = culprit_workspace::registry::sources(engine.clone());
-        let declared = culprit_core::native_spec(owner).scan().sources();
+        let declared = culprit_core::own_policies(&owner.id()).sources;
         if sources.is_empty() {
             assert!(
                 matches!(culprit_workspace::registry::registration(engine.clone()), Err(error) if error.code == ErrorCode::Unsupported),
@@ -540,7 +540,7 @@ fn an_installed_provider_lists_the_sources_its_engine_declares() {
         }
         for &opt_in in SnapshotOptIn::ALL {
             assert!(source_id::ALL.contains(opt_in.fallback_source()), "{opt_in:?}");
-            for id in culprit_core::native_spec(owner).scan().opt_in_sources(opt_in) {
+            for id in opt_in.sources_of(&owner.id()) {
                 assert!(
                     declared.described.iter().any(|source| source.name == *id)
                         || [Source::SHARED_RESOURCE_DETAILS.name, Source::CURRENT_REQUEST_MEMORY.name].contains(id),

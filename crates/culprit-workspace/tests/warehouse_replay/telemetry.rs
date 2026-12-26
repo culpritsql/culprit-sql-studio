@@ -88,7 +88,7 @@ async fn wait_capture<'a>(
     let (mut source, _) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     let owner = crate::fixture_admission::fixture_engine(source.target.engine());
-    let waits = culprit_core::native_spec(owner).wait_rules();
+    let waits = culprit_core::own_policies(&owner.id()).wait_rules;
     let rows = values
         .into_iter()
         .map(|(name, total_ms, max_ms)| {

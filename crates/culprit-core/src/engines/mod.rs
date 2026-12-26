@@ -1,7 +1,5 @@
 //! Host registrations for admitted analysis policies and native evidence.
 
-use culprit_model::key;
-
 // List only the policies the engine implements itself. Shared implementations
 // and policies constructed for each request use explicit methods.
 macro_rules! provide_policies {
@@ -28,6 +26,7 @@ macro_rules! decline_policies {
 use decline_policies;
 
 pub(crate) mod clickhouse;
+pub(crate) mod counter_sets;
 pub(crate) use clickhouse::CLICKHOUSE_OPERATIONAL_READ;
 mod inputs;
 #[cfg(test)]
@@ -35,10 +34,13 @@ mod lookup_observer;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;
+mod own_policies;
 pub(crate) mod place;
 pub(crate) mod postgres;
 mod postgres_family;
+pub(crate) mod replication;
 pub(crate) mod sqlite;
+mod statement_reports;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -51,17 +53,14 @@ pub use native::{
     CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCatalogPolicy, NativeCensus, NativeCheckEvidence,
     NativeChecks, NativeCleanup, NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes,
     NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports,
-    NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
-    NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, RankStatements,
-    ReplicationDetails, RetainedJobContext, RetainedStatements, SavedCounters, SharingGap, StatementReport,
-    native_spec,
+    NativePageSummarizer, NativePressure, NativeQueryHistory, NativeRequests, NativeRetainedSettings, NativeSamples,
+    NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters,
+    PreparedSettings, RetainedJobContext, SharingGap, native_spec,
 };
-pub(crate) use native::{native_spec_for_id, recorded_capability_label};
-
-/// Native projection for a plain snapshot that does not carry a settings-format header.
-pub type PlainSettingProjection =
-    fn(&culprit_protocol::settings::SettingObservation) -> Option<culprit_model::catalog::Setting>;
+pub(crate) use native::{EngineEvidence, native_spec_for_id, recorded_capability_label};
+pub use own_policies::own_policies;
+pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};
+pub(crate) use statement_reports::{RankStatements, RetainedStatements, statement_report};
 
 /// Open registry of built-in engine plan-analysis and brief policies. Callers with out-of-tree engines
 /// can extend this set with [`culprit_check_kit::engine_policy::AnalysisPolicies::with_entry`] or build their own.

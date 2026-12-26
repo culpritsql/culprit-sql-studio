@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::{Snapshot, SourceLabels};
 use crate::NativeSnapshotRedaction;
-use culprit_check_kit::partition_tail::PartitionPolicy;
+use culprit_check_kit::{own_policies::OwnPolicies, partition_tail::PartitionPolicy};
 use culprit_model::Engine;
 use culprit_model::redact::HiddenValues;
 use culprit_model::sql::redact_scanned_sql;
@@ -30,8 +30,7 @@ struct SnapshotShare<'a> {
     original: &'a Snapshot,
     profile: &'static culprit_model::Profile,
     redaction: &'a dyn NativeSnapshotRedaction,
-    replication_property: Option<fn(&str) -> bool>,
-    wait_rules: &'static culprit_protocol::wait_semantics::WaitRules,
+    own: &'static OwnPolicies,
     partition: Option<PartitionPolicy>,
     /// The database, schemas, tables, columns and indexes of the scan.
     names: HashSet<&'a str>,
@@ -49,16 +48,15 @@ fn names(scan: &Snapshot) -> HashSet<&str> {
 impl<'a> SnapshotShare<'a> {
     fn new(original: &'a Snapshot, owner: Engine) -> Self {
         let profile = owner.spec();
-        let native = crate::native_spec(owner);
+        let own = crate::own_policies(&owner.id());
         Self {
             original,
             profile,
-            redaction: native.snapshot_redaction(),
-            replication_property: native.replication().known_property(),
-            wait_rules: native.wait_rules(),
-            partition: crate::analysis::partition_tail::admitted(profile, native.catalog().partition_policy()),
+            redaction: crate::native_spec(owner).snapshot_redaction(),
+            own,
+            partition: crate::analysis::partition_tail::admitted(profile, own.partitions),
             names: names(original),
-            labels: SourceLabels::new(profile, native.source_vocabulary(), native.samples()),
+            labels: SourceLabels::new(profile, own),
             hidden: HiddenValues::default(),
         }
     }
@@ -115,7 +113,7 @@ mod tests {
         assert!(!original.waits.is_empty());
         let snapshot = crate::test_support::snapshot(&roster, &original);
         let (shared, _, native, _) = observe_policy(|| crate::redact::redact_snapshot_in(&snapshot).unwrap());
-        assert_eq!(native, 1);
+        assert_eq!(native, 2, "its answers and its redaction are looked up once each, however many rows there are");
         assert_eq!(shared.waits.len(), original.waits.len());
     }
 
@@ -125,6 +123,7 @@ mod tests {
         fn resource_counters(
             &self,
             _counters: Vec<NativeCounterSet>,
+            _known: Option<fn(&str) -> bool>,
         ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
             Err(vec![SharingGap {
                 source: crate::source_id::RESOURCES,

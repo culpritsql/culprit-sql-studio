@@ -46,8 +46,8 @@ impl ReplicationSource for CollectionDescription {
                 header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
                 scope: None,
             } if snapshot.dataset == SnapshotDataset::Replication
-                && <dyn crate::NativeReplication>::for_engine(&self.target.engine())
-                    .channel()
+                && crate::engines::replication::policy(&self.target.engine())
+                    .and_then(|own| own.channel)
                     .is_some_and(|policy| policy.source == self.source.as_str())
                 && self.target.database().is_some()
                 && execution.target == self.target

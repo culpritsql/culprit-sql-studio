@@ -1,15 +1,9 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
-use super::{NativeEngineSpec, OperationalDashboard, key};
+use super::NativeEngineSpec;
 use crate::retained_synthesis::collected_evidence::catalogs;
 
-use culprit_postgres_portable as portable;
-
 pub(super) struct Postgres;
-
-#[cfg(test)]
-pub(crate) use culprit_postgres_knowledge::NON_CONFIG_SETTINGS;
-pub(crate) use culprit_postgres_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Postgres {
     super::provide_policies! {
@@ -18,15 +12,9 @@ impl NativeEngineSpec for Postgres {
         cleanup: NativeCleanup,
         evidence: NativeCheckEvidence,
         incidents: NativeIncidentReports,
-        pressure: NativePressure,
-        replication: NativeReplication,
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
         scan: NativeScan,
-        sections: NativeSections,
-        snapshot_redaction: NativeSnapshotRedaction,
-        source_vocabulary: NativeSourceVocabulary,
-        statements: NativeStatementCounters,
     }
 
     super::decline_policies! {
@@ -36,18 +24,14 @@ impl NativeEngineSpec for Postgres {
         digest: NativeDigest,
         history: NativeHistory,
         operational: NativeOperationalReports,
+        pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         samples: NativeSamples,
+        sections: NativeSections,
+        snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
-    }
-
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
-    }
-
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_postgres_portable::PROFILE)
+        statements: NativeStatementCounters,
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -61,22 +45,6 @@ impl NativeEngineSpec for Postgres {
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         Some(self)
     }
-
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
-        None
-    }
-
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_postgres_knowledge::wait_policy::RULES
-    }
-
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_postgres_knowledge::wait_policy::WAITS
-    }
 }
 
 impl super::NativeRequests for Postgres {
@@ -84,24 +52,6 @@ impl super::NativeRequests for Postgres {
         use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
         let point = observation.point();
         observation.record(Signal::request(point).map(DiagnosticSignal::own), []);
-    }
-}
-
-impl super::NativeSections for Postgres {
-    fn operational_dashboard(
-        &self,
-        input: &OperationalDashboard<'_>,
-    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
-        input.readings.replica_lag(
-            &input.findings,
-            Some(culprit_postgres_knowledge::scan_sources::DATABASE_STATS.name),
-            culprit_model::reports::dashboard::TileStatus::Good,
-            key!("view.dashboard.replication.none_postgres"),
-        )
-    }
-
-    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
-        Some(&culprit_postgres_knowledge::timescale::jobs::JOBS_SECTION)
     }
 }
 
@@ -117,38 +67,6 @@ impl super::NativeIncidentReports for Postgres {
             .enumerate()
             .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
         Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))))
-    }
-}
-
-impl super::NativeStatementCounters for Postgres {
-    fn report(&self) -> Option<&dyn super::StatementReport> {
-        use culprit_postgres_knowledge::synthesis::statement_counters::Statements;
-        Some(&super::native::CountedReport::<Statements>::PORTABLE)
-    }
-}
-
-impl super::NativePressure for Postgres {
-    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
-        use culprit_postgres_knowledge::family::connection_limit_words as connections;
-        culprit_check_kit::worker_queue::WorkerPressureWords {
-            idle: Some(connections::idle),
-            fix: Some(connections::fix),
-            queue: None,
-        }
-    }
-
-    fn connection_outcome_profile(
-        &self,
-        source: &str,
-        counters: &culprit_model::native_counters::NativeCounterSet,
-    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
-        culprit_postgres_knowledge::connection_outcomes::profile(source, counters)
-    }
-}
-
-impl super::NativeSnapshotRedaction for Postgres {
-    fn known_counter_property(&self, name: &str) -> bool {
-        culprit_postgres_knowledge::memory::known_counter_property(name)
     }
 }
 
@@ -227,12 +145,6 @@ impl super::NativeChecks for Postgres {
 }
 
 impl super::NativeCatalogPolicy for Postgres {
-    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
-        Some(culprit_check_kit::partition_tail::PartitionPolicy::TableBloat(
-            culprit_postgres_knowledge::family::partition_bound::BOUNDS,
-        ))
-    }
-
     fn table_ddl_source(
         &self,
         table: &crate::TableStat,
@@ -250,20 +162,14 @@ impl super::NativeCatalogPolicy for Postgres {
         )
     }
 }
-impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Postgres {
-    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
-
+impl super::NativeCheckEvidence for Postgres {
     fn configuration_applicability_problem(
         &self,
         snapshot: &crate::SnapshotDraft,
     ) -> Option<culprit_model::LocalizedText> {
         culprit_postgres_knowledge::settings::settings_problem(&snapshot.postgres_configuration()?, &snapshot.sources)
     }
-}
 
-impl super::NativeCheckEvidence for Postgres {
     fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
         let retention_slots = snapshot
             .pressure
@@ -314,10 +220,6 @@ impl super::NativeRetainedSettings for Postgres {
 }
 
 impl super::NativeScan for Postgres {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
-        &culprit_postgres_knowledge::scan_sources::SCAN_SOURCES
-    }
-
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
         use crate::{SnapshotOptIn::*, facts::postgres};
         match opt_in {
@@ -326,38 +228,6 @@ impl super::NativeScan for Postgres {
             }
             RequestMemory | SessionMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }
-    }
-}
-impl super::NativeSourceVocabulary for Postgres {}
-
-impl super::NativeReplication for Postgres {
-    fn claims_view(&self, source: &str) -> bool {
-        culprit_postgres_knowledge::replication::view_owner(source).is_some()
-    }
-
-    fn known_property(&self) -> Option<fn(&str) -> bool> {
-        Some(culprit_postgres_knowledge::replication::known_property)
-    }
-
-    fn channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
-        Some(&culprit_postgres_knowledge::replication::CHANNEL_TREND)
-    }
-
-    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
-        culprit_check_kit::replication::LagAdvice {
-            inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
-            // Every supported version has pg_stat_replication.replay_lag.
-            measures_seconds: Some(|_| true),
-            ..Default::default()
-        }
-    }
-
-    fn sample_conditions(&self) -> Option<culprit_check_kit::replication::SampleConditions> {
-        Some(culprit_postgres_knowledge::family::replica_view::conditions)
-    }
-
-    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
-        super::postgres_family::describe_replication(row)
     }
 }
 
@@ -423,15 +293,5 @@ impl catalogs::CatalogProjection for culprit_postgres_knowledge::catalog_scan::a
 
     fn finish(self: Box<Self>, catalog: &mut catalogs::CatalogContext) {
         catalog.finish_constraint_issues();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{ANALYSIS_POLICY, NON_CONFIG_SETTINGS};
-
-    #[test]
-    fn analysis_policy_uses_knowledge_non_config_settings() {
-        assert_eq!(ANALYSIS_POLICY.non_config_settings, NON_CONFIG_SETTINGS);
     }
 }

@@ -1,0 +1,59 @@
+//! Whose replication a row shows, and what its engine says about it.
+
+use super::own_policies::{every_engine, owner_of};
+use crate::telemetry::ReplicationObservation;
+use culprit_check_kit::own_policies::{ReplicationDetails, ReplicationPolicy};
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::replication::ReplicationCondition;
+use culprit_model::{EngineId, OwnerWalkResult};
+
+pub(crate) fn policy(engine: &EngineId) -> Option<&'static ReplicationPolicy> {
+    super::own_policies(engine).replication.as_ref()
+}
+
+fn every_policy() -> impl Iterator<Item = &'static ReplicationPolicy> {
+    every_engine().filter_map(|engine| engine.replication.as_ref())
+}
+
+/// The same name of a view qualifies an empty read, a retained row and its exported owner.
+pub(crate) fn view_owner(source: &str) -> OwnerWalkResult<Option<EngineId>> {
+    owner_of(|engine| engine.replication.as_ref().is_some_and(|own| (own.owns_view)(source)))
+}
+
+pub(crate) fn requires_own_fact(source: &str) -> bool {
+    every_policy().any(|own| own.own_facts_only && (own.owns_view)(source))
+}
+
+pub(crate) fn coverage_fits_topology(
+    owner: Option<&EngineId>,
+    source: &StateSourceCoverage,
+    has_topology: bool,
+) -> bool {
+    let fits = |own: Option<&ReplicationPolicy>| {
+        own.and_then(|own| own.topology).map_or(!has_topology, |fits| fits(source, has_topology))
+    };
+    match owner {
+        Some(engine) => fits(policy(engine)),
+        None => !has_topology && every_policy().all(|own| fits(Some(own))),
+    }
+}
+
+/// Conditions are counted for all admitted rows, even outside the display limit.
+pub(crate) fn conditions(own: Option<&ReplicationPolicy>, row: &ReplicationObservation) -> Vec<ReplicationCondition> {
+    if let Some(sample) = row.fact.owner_sample() {
+        return sample.conditions();
+    }
+    let shown = || (own?.rows?.conditions)(&row.native_sample()?.0);
+    shown().unwrap_or_default()
+}
+
+pub(crate) fn describe<'a>(
+    own: Option<&ReplicationPolicy>,
+    row: &'a ReplicationObservation,
+) -> Option<ReplicationDetails<'a>> {
+    if let Some(sample) = row.fact.owner_sample() {
+        return Some((sample.details(), None));
+    }
+    let (native, sample) = row.native_sample()?;
+    (own?.rows?.describe)(&native, sample)
+}

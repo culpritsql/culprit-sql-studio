@@ -45,6 +45,7 @@ pub mod own_commits;
 pub mod own_conditions;
 pub mod own_health;
 pub mod own_incidents;
+pub mod own_policies;
 pub mod own_reports;
 pub mod own_signals;
 pub mod plan_catalog;

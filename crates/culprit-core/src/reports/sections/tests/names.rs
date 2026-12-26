@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 fn sections() -> Vec<&'static str> {
     let roster = culprit_portable_roster::builtin_roster();
-    let owners = roster.engines().map(|engine| crate::engines::native_spec_for_id(&engine.id()));
-    let labelled = owners.flat_map(|owner| owner.sections().generic_sections()).map(|section| section.id);
+    let owners = roster.engines().map(|engine| crate::own_policies(&engine.id()));
+    let labelled = owners.flat_map(|own| (own.generic_sections)()).map(|section| section.id);
     let typed = [SharedDetail::IDS, NativeDetail::IDS].concat();
     [culprit_check_kit::sections::JOBS_SECTION_ID]
         .into_iter()

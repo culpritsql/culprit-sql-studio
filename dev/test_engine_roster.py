@@ -192,6 +192,19 @@ class EngineRosterTests(unittest.TestCase):
         self.assertNotIn("_ =>", every)
         self.assertNotIn("$none", every)
 
+    def test_every_engine_is_in_the_list_of_those_that_answer_for_themselves(self):
+        _, listed = roster.render_knowledge_union(self.manifest).split("pub static ENGINES")
+        for owner in self.manifest.owners:
+            self.assertEqual(listed.count(f"    &{owner.tag.replace('-', '_')}::own_policies::ENGINE,\n"), 1)
+
+    def test_only_an_engine_whose_server_counts_its_statements_has_a_report_of_them(self):
+        _, listed = roster.render_knowledge_union(self.manifest).split("    (counted, $each:ident) => {")
+        listed = listed.split("    };")[0]
+        for owner in self.manifest.owners:
+            tag = owner.tag.replace("-", "_")
+            self.assertEqual(f"$each::<$crate::{tag}::{owner.knowledge.counted}>()," in listed, owner.knowledge.counted is not None)
+            self.assertEqual(listed.count(f"$crate::{tag}::"), 1 if owner.knowledge.counted else 0)
+
     def test_a_group_hands_on_only_the_engines_that_answer_it(self):
         union = roster.render_knowledge_union(self.manifest)
         _, handed_on = union.split("macro_rules! each_engine")

@@ -1,12 +1,10 @@
-//! Catalog and settings policies for live scans and retained reads.
+//! The formats of its settings, for live scans and retained reads.
 
 use super::Mssql;
-use crate::engines::{NativeCatalogPolicy, NativeRetainedSettings, NativeSettings, PlainSettingProjection};
+use crate::engines::NativeSettings;
 use crate::telemetry::NativeSettingsFormat;
 use culprit_mssql::resources::pool::settings;
 use culprit_protocol::{NativeReadContext, SourcePartition};
-
-impl NativeCatalogPolicy for Mssql {}
 
 impl NativeSettings for Mssql {
     fn project(
@@ -51,17 +49,5 @@ impl NativeSettings for Mssql {
         row: &culprit_protocol::settings::SettingObservation,
     ) -> bool {
         settings::setting_fits_source(row, source)
-    }
-}
-
-impl NativeRetainedSettings for Mssql {
-    fn plain_projection(&self) -> Option<PlainSettingProjection> {
-        Some(culprit_mssql::catalog::settings::project_observation)
-    }
-
-    fn supplies_evidence(&self, setting: &culprit_protocol::settings::SettingObservation, subject: &str) -> bool {
-        culprit_mssql::catalog::settings::SettingsCatalog::recorded(setting).is_some_and(|catalog| {
-            culprit_mssql::config_check::subjects::includes_field(subject, catalog, &setting.name)
-        })
     }
 }

@@ -35,13 +35,10 @@ fn native_log_governance_mechanisms_are_source_owned_and_every_class_has_a_disti
         for (name, reason) in names.iter().zip(LogRateGovernanceReason::ALL) {
             let expected = (engine == culprit_portable_roster::engine_ids::MSSQL)
                 .then_some(WaitMechanism::LogRateGovernance(*reason));
-            assert_eq!(crate::engines::native_spec_for_id(&engine).wait_rules().mechanism(name), expected);
+            assert_eq!(crate::own_policies(&engine).wait_rules.mechanism(name), expected);
         }
-        assert_eq!(
-            crate::engines::native_spec_for_id(&engine).wait_rules().mechanism("RBIO_RG_FUTURE_COMPONENT"),
-            None
-        );
-        assert_eq!(crate::engines::native_spec_for_id(&engine).wait_rules().mechanism("WRITELOG"), None);
+        assert_eq!(crate::own_policies(&engine).wait_rules.mechanism("RBIO_RG_FUTURE_COMPONENT"), None);
+        assert_eq!(crate::own_policies(&engine).wait_rules.mechanism("WRITELOG"), None);
     }
 }
 
@@ -51,8 +48,8 @@ fn a_wait_counter_cannot_claim_another_native_mechanism_or_engine() {
     let mut row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
-        mechanism: crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-            .wait_rules()
+        mechanism: crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL)
+            .wait_rules
             .mechanism("RBIO_RG_STORAGE"),
         scope: culprit_model::MeasurementScope::Database,
         reset: culprit_model::time::ResetMarker::Unknown,
@@ -69,9 +66,8 @@ fn a_wait_counter_cannot_claim_another_native_mechanism_or_engine() {
     }
     row.mechanism = None;
     assert!(!row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
-    row.mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-        .wait_rules()
-        .mechanism("RBIO_RG_REPLICA");
+    row.mechanism =
+        crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL).wait_rules.mechanism("RBIO_RG_REPLICA");
     assert!(!row.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
 }
 
@@ -83,17 +79,9 @@ fn client_result_output_has_one_native_mapping_and_keeps_the_shared_network_clas
     assert_eq!(serde_json::to_value(mechanism).unwrap(), serde_json::json!({"kind":"client-result-output"}));
     for engine in roster.engines().map(|owner| owner.id()) {
         let expected = (engine == culprit_portable_roster::engine_ids::MSSQL).then_some(mechanism);
-        assert_eq!(
-            crate::engines::native_spec_for_id(&engine).wait_rules().mechanism("ASYNC_NETWORK_IO"),
-            expected,
-            "{engine:?}"
-        );
+        assert_eq!(crate::own_policies(&engine).wait_rules.mechanism("ASYNC_NETWORK_IO"), expected, "{engine:?}");
         for unknown in ["async_network_io", "ASYNC_NETWORK_IO_FUTURE", "NET_WAIT", "RESOURCE_SEMAPHORE"] {
-            assert_eq!(
-                crate::engines::native_spec_for_id(&engine).wait_rules().mechanism(unknown),
-                None,
-                "{engine:?}: {unknown}"
-            );
+            assert_eq!(crate::own_policies(&engine).wait_rules.mechanism(unknown), None, "{engine:?}: {unknown}");
         }
     }
 }

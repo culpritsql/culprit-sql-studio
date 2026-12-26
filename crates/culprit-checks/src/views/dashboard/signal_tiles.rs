@@ -1,5 +1,6 @@
 //! Portable storage, connections, replication, failures, and query-statistics dashboard tiles.
 
+use culprit_check_kit::own_policies::NoReplication;
 use culprit_check_kit::statement_handle::query_handle;
 use culprit_check_kit::storage::STORAGE_MIN_OPERATIONS;
 use culprit_model::{
@@ -438,8 +439,7 @@ pub fn lag_text(r: &Replica) -> String {
 pub(super) fn replication(
     readings: &super::evidence::DashboardReadings<'_>,
     findings: &DashboardFindings<'_>,
-    empty_status: TileStatus,
-    empty_message: &str,
+    none: &NoReplication,
 ) -> Tile {
     let family = family_in(readings.server, readings.access.profile());
     let replicas = readings.pressure.map_or(&[][..], |pressure| pressure.replicas.as_slice());
@@ -453,7 +453,7 @@ pub(super) fn replication(
             tile.detail = Some(note);
             return tile;
         }
-        return Tile::new(TileKey::Replication, empty_status, i18n::t(empty_message, &[("family", family.into())]));
+        return Tile::new(TileKey::Replication, none.status, i18n::t(none.words, &[("family", family.into())]));
     }
     let (status, takeaway) = match findings.worst(DashboardSignalSlot::ReplicaLag) {
         Some(f) => (severity_status(f.severity), f.sentence()),

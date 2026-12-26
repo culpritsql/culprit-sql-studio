@@ -29,9 +29,7 @@ async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(culprit_postgres_provider::native_test_support::inspection::owner())
-            .scan()
-            .opt_in_sources(SnapshotOptIn::NativeFailures)
+        SnapshotOptIn::NativeFailures.sources_of(&culprit_postgres_portable::ID)
     );
 }
 

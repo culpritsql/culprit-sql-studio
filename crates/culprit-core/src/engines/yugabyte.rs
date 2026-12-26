@@ -1,25 +1,16 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
-use super::{NativeEngineSpec, OperationalDashboard, key};
+use super::{NativeEngineSpec, OperationalDashboard};
 use crate::facts::yugabyte::{node_resources, termination_history};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
-use culprit_yugabyte_portable as portable;
-
 pub(super) struct Yugabyte;
-
-pub(crate) use culprit_yugabyte_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Yugabyte {
     super::provide_policies! {
         catalog: NativeCatalogPolicy,
         checks: NativeChecks,
         evidence: NativeCheckEvidence,
-        pressure: NativePressure,
-        replication: NativeReplication,
-        retained_settings: NativeRetainedSettings,
-        scan: NativeScan,
         sections: NativeSections,
-        source_vocabulary: NativeSourceVocabulary,
         statements: NativeStatementCounters,
     }
 
@@ -32,20 +23,15 @@ impl NativeEngineSpec for Yugabyte {
         history: NativeHistory,
         incidents: NativeIncidentReports,
         operational: NativeOperationalReports,
+        pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
         samples: NativeSamples,
+        scan: NativeScan,
         snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
-    }
-
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_yugabyte_knowledge::family::catalog::EDITOR_CATALOG)
-    }
-
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_yugabyte_portable::PROFILE)
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -59,35 +45,15 @@ impl NativeEngineSpec for Yugabyte {
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
     }
-
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn history_wording(&self) -> Option<culprit_model::workload::HistoryWording> {
-        None
-    }
-
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_yugabyte_knowledge::wait_policy::RULES
-    }
-
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_yugabyte_knowledge::wait_policy::WAITS
-    }
 }
 
 impl super::NativeSections for Yugabyte {
-    fn operational_dashboard(
+    fn own_tiles(
         &self,
         input: &OperationalDashboard<'_>,
-    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
-        let mut tiles = input.readings.replica_lag(
-            &input.findings,
-            None,
-            culprit_model::reports::dashboard::TileStatus::Unavailable,
-            key!("view.dashboard.replication.yugabyte"),
-        );
+    ) -> Option<culprit_checks::views::dashboard::health::OperationalTiles> {
+        let policy = culprit_yugabyte_knowledge::own_policies::ENGINE.policies.dashboard.as_ref()?;
+        let mut tiles = input.readings.tiles(&input.findings, policy);
         let snapshot = input.source.wire();
         if input.readings.pressure.is_none_or(|pressure| pressure.signals.is_empty())
             && let Some(nodes) =
@@ -97,40 +63,17 @@ impl super::NativeSections for Yugabyte {
         }
         tiles.failures =
             culprit_yugabyte_knowledge::dashboard::terminations(termination_history(snapshot), input.readings.sources);
-        tiles
+        Some(tiles)
     }
 }
 
 impl super::NativeStatementCounters for Yugabyte {
-    fn member(
-        &self,
-        identity: &culprit_model::identity::NativeQueryIdentity,
-    ) -> Option<culprit_model::identity::SharedResourceIdentity> {
-        culprit_yugabyte_knowledge::statements::counter_member(identity)
-    }
-
     fn retries(
         &self,
         point: &culprit_protocol::StatementPoint<'_>,
     ) -> Option<(crate::StatementRetryCounts, Vec<culprit_model::Metric>)> {
         let counts = culprit_yugabyte_knowledge::statement_metrics::statement_retries(point)?;
         Some((counts, culprit_yugabyte_knowledge::retries::outcome_metrics(&counts)))
-    }
-
-    fn report(&self) -> Option<&dyn super::StatementReport> {
-        use culprit_yugabyte_knowledge::statement_report::NodeStatements;
-        Some(&super::native::CountedReport::<NodeStatements> { costs: crate::NativeQueryCosts::from })
-    }
-}
-
-impl super::NativePressure for Yugabyte {
-    fn worker_pressure_words(&self) -> culprit_check_kit::worker_queue::WorkerPressureWords {
-        use culprit_yugabyte_knowledge::family::connection_limit_words as connections;
-        culprit_check_kit::worker_queue::WorkerPressureWords {
-            idle: Some(connections::idle),
-            fix: Some(connections::fix),
-            queue: None,
-        }
     }
 }
 
@@ -145,12 +88,6 @@ impl super::NativeChecks for Yugabyte {
 }
 
 impl super::NativeCatalogPolicy for Yugabyte {
-    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
-        Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
-            culprit_yugabyte_knowledge::family::partition_bound::BOUNDS,
-        ))
-    }
-
     fn table_ddl_source(
         &self,
         table: &crate::TableStat,
@@ -170,15 +107,8 @@ impl super::NativeCatalogPolicy for Yugabyte {
         source.docdb().is_some()
     }
 }
-impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Yugabyte {
-    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_yugabyte_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
 
-    fn verifies_index_catalog_sharding(&self) -> bool {
-        true
-    }
-
+impl super::NativeCheckEvidence for Yugabyte {
     fn index_catalog_problem(
         &self,
         snapshot: &crate::SnapshotDraft,
@@ -199,38 +129,6 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
             .and_then(|workload| workload.query(query_id))
             .and_then(qualified_query_retries)
             .is_some_and(|(_, _, counts)| counts.total.is_some())
-    }
-}
-
-impl super::NativeCheckEvidence for Yugabyte {}
-
-impl super::NativeRetainedSettings for Yugabyte {
-    fn plain_projection(&self) -> Option<super::PlainSettingProjection> {
-        Some(culprit_yugabyte_knowledge::settings::project_observation)
-    }
-}
-
-impl super::NativeScan for Yugabyte {
-    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
-        &culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES
-    }
-}
-impl super::NativeSourceVocabulary for Yugabyte {}
-
-impl super::NativeReplication for Yugabyte {
-    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
-        culprit_check_kit::replication::LagAdvice {
-            inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
-            ..Default::default()
-        }
-    }
-
-    fn sample_conditions(&self) -> Option<culprit_check_kit::replication::SampleConditions> {
-        Some(culprit_yugabyte_knowledge::family::replica_view::conditions)
-    }
-
-    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
-        super::postgres_family::describe_replication(row)
     }
 }
 

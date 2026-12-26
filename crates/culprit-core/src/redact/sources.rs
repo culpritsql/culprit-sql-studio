@@ -1,5 +1,6 @@
 //! What a shared scan says about its sources: their names, and which of the words about them are ours.
-use crate::{NativeSourceVocabulary, Observation};
+use crate::Observation;
+use culprit_check_kit::own_policies::OwnPolicies;
 use culprit_model::{
     CollectorNote, EngineId, LocalizedText, Profile, REDACTED_PLACEHOLDER, coverage::SourceOutcome, hide_secrets,
     without_secrets,
@@ -16,30 +17,23 @@ pub fn public_source_name(owner: &EngineId, source: &str) -> bool {
 /// The code and the name of an error that `owner` documents. A shared copy shows them in place of the error's text, in a
 /// finding and in every other sentence.
 pub fn public_error_label(owner: &Profile, error: &str) -> Option<String> {
-    crate::engines::native_spec_for_id(owner.id).source_vocabulary().public_statement_error(owner, error)
+    crate::own_policies(owner.id).statement_error?(owner, error)
 }
 
 pub(crate) struct SourceLabels {
     profile: &'static Profile,
-    vocabulary: &'static dyn NativeSourceVocabulary,
-    samples: &'static dyn crate::NativeSamples,
+    own: &'static OwnPolicies,
 }
 
 impl SourceLabels {
-    pub(super) fn new(
-        profile: &'static Profile,
-        vocabulary: &'static dyn NativeSourceVocabulary,
-        samples: &'static dyn crate::NativeSamples,
-    ) -> Self {
-        Self { profile, vocabulary, samples }
+    pub(super) fn new(profile: &'static Profile, own: &'static OwnPolicies) -> Self {
+        Self { profile, own }
     }
 
     #[cfg(test)]
     pub(crate) fn for_test(owner: &EngineId) -> Self {
         let roster = culprit_portable_roster::builtin_roster();
-        let profile = roster.engines().find(|engine| engine.id() == *owner).unwrap().spec();
-        let native = crate::engines::native_spec_for_id(owner);
-        Self::new(profile, native.source_vocabulary(), native.samples())
+        Self::new(roster.engines().find(|engine| engine.id() == *owner).unwrap().spec(), crate::own_policies(owner))
     }
 
     pub(super) fn grammar(&self) -> &'static culprit_model::GrammarProfile {
@@ -47,7 +41,8 @@ impl SourceLabels {
     }
 
     pub(super) fn statement_error(&self, error: &str) -> String {
-        self.vocabulary.public_statement_error(self.profile, error).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
+        let label = self.own.statement_error.and_then(|label| label(self.profile, error));
+        label.unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
     }
 
     pub(super) fn note(&self, note: &mut CollectorNote) {
@@ -72,7 +67,7 @@ impl ShareRows for SourceLabels {
     type Row = Observation;
 
     fn observation(&mut self, observation: &mut Observation) {
-        if !observation.is_valid_sample_for(self.profile.id, self.samples) {
+        if !observation.is_valid_sample_for(self.profile.id, &self.own.counters) {
             observation.key.clear();
             observation.window = None;
         } else if observation.body.has_provider_sample_key() {

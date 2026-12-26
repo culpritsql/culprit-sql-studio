@@ -113,12 +113,8 @@ impl ConnectionOutcomeSnapshot {
 pub(crate) fn profiles(
     owner: culprit_model::EngineId,
 ) -> impl Fn(&ConnectionOutcomeObservation) -> Option<ConnectionOutcomeProfile> {
-    let policy = std::cell::OnceCell::new();
-    move |row| {
-        policy
-            .get_or_init(|| crate::engines::native_spec_for_id(&owner).pressure())
-            .connection_outcome_profile(&row.source, &row.counters)
-    }
+    let profile = std::cell::OnceCell::new();
+    move |row| (*profile.get_or_init(|| crate::own_policies(&owner).connection_outcomes))?(&row.source, &row.counters)
 }
 
 fn invalid() -> culprit_model::error::Error {

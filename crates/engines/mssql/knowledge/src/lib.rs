@@ -57,6 +57,7 @@ mod own_failures;
 pub mod own_focus;
 mod own_incidents;
 mod own_logs;
+pub mod own_policies;
 mod own_proofs;
 pub mod own_reports;
 pub mod own_rows;

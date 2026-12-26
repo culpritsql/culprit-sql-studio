@@ -1,11 +1,6 @@
 //! Use the admitted catalog layout for table definitions, indexes, drift and advice.
 
 pub trait NativeCatalogPolicy: Send + Sync {
-    /// The catalog layout determines which observations can prove a partition expiry.
-    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
-        None
-    }
-
     /// Choose the source for this table's definition using the selected owner's catalog.
     fn table_ddl_source(
         &self,
@@ -27,12 +22,6 @@ pub trait NativeCatalogPolicy: Send + Sync {
 
     fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
         crate::analysis::checks::own::permits_index_on(snapshot, schema, table)
-    }
-
-    /// Engine-declared message key (`since`, `key`) explaining why an unread index backing a foreign
-    /// key cannot be dropped when the storage engine requires a backing index.
-    fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
-        None
     }
 }
 

@@ -257,19 +257,20 @@ fn signals(
     if row.key.request.is_none() {
         return signals;
     }
-    let owner = crate::engines::native_spec_for_id(&engine);
+    let own = crate::own_policies(&engine);
     if row.scope == ActivityScopeBasis::RequestDatabase
         && row
             .request_wait()
             .and_then(|wait| wait.native_type.as_deref())
-            .is_some_and(|native| owner.wait_rules().mechanism(native) == Some(WaitMechanism::ClientResultOutput))
+            .is_some_and(|native| own.wait_rules.mechanism(native) == Some(WaitMechanism::ClientResultOutput))
     {
         signals.push(DiagnosticSignal::ClientResultOutput {
             key: row.key.clone(),
             statement_identity: row.statement_identity.clone(),
         });
     }
-    owner.requests().observe_waits(RequestWaitObservation { point: row, signals: &mut signals });
+    let native = crate::engines::native_spec_for_id(&engine);
+    native.requests().observe_waits(RequestWaitObservation { point: row, signals: &mut signals });
     signals
 }
 

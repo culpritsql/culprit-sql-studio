@@ -22,7 +22,7 @@ pub trait ReportPartsBuilder: Send + Sync {
 /// Live analysis and retained replay use the same prepared check slots.
 impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
     fn archive_placeholder_sources(&self, owner: Engine) -> &'static [&'static str] {
-        crate::native_spec(owner).scan().sources().archive
+        crate::own_policies(&owner.id()).sources.archive
     }
 
     fn recorded_statements(&self, owner: Engine) -> Option<&'static dyn RecordedStatements> {

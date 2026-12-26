@@ -117,9 +117,9 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
         }
     }
 
-    // Exact row reconstruction and native wait classification each reach the native owner.
+    // Only the classification of the wait asks the engine. The identity of the row needs none of its answers.
     // The retained original does not resolve a new roster handle or inspect a portable profile.
-    assert_eq!(observe(|| focus.matches_original(&source, &original)), (true, 0, 2, 0));
+    assert_eq!(observe(|| focus.matches_original(&source, &original)), (true, 0, 1, 0));
     let mut wrong_row = original;
     let TelemetryRecord::Activity(row) = &mut wrong_row.record else { panic!("expected an Activity original") };
     row.wait.as_mut().unwrap().native_type = Some("SOS_SCHEDULER_YIELD".into());

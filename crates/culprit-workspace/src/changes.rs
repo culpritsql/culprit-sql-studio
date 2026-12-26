@@ -62,7 +62,11 @@ pub(crate) async fn describe_switches(
         switch.from_label = from_label;
         switch.to_label = to_label;
         switch.what = what;
-        change.describe(culprit_core::native_spec(engine).history_wording(), changes.source, changes.min_executions);
+        change.describe(
+            culprit_core::own_policies(&engine.id()).history_wording,
+            changes.source,
+            changes.min_executions,
+        );
     }
     Ok(())
 }
@@ -117,7 +121,7 @@ mod tests {
         let comparison: Changes = compare_queries(
             "shop",
             engine,
-            culprit_core::native_spec(engine).history_wording(),
+            culprit_core::own_policies(&engine.id()).history_wording,
             input,
             &CompareOptions::default(),
         );
@@ -137,7 +141,7 @@ pub(crate) fn compare_in(
     culprit_model::changes::compare_queries(
         connection,
         engine,
-        culprit_core::native_spec(engine).history_wording(),
+        culprit_core::own_policies(&engine.id()).history_wording,
         data,
         options,
     )
@@ -246,7 +250,7 @@ mod comparison_tests {
                     "{:?}",
                     headline(
                         &scoped.queries[0],
-                        culprit_core::native_spec(owner).history_wording(),
+                        culprit_core::own_policies(&owner.id()).history_wording,
                         scoped.source,
                         scoped.min_executions
                     )
@@ -466,7 +470,7 @@ mod comparison_tests {
                     c.status,
                     headline(
                         c,
-                        culprit_core::native_spec(roster.require(&engine).unwrap()).history_wording(),
+                        culprit_core::own_policies(&roster.require(&engine).unwrap().id()).history_wording,
                         source,
                         10.0
                     )

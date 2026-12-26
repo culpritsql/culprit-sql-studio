@@ -502,7 +502,8 @@ fn replica(name: &str) -> Replica {
 
 fn replication_tile(scan: ScanFixture, findings: Vec<Finding<FindingFacts>>) -> Tile {
     let report = Report { scan: scan.admit(), findings };
-    replication(&report.readings(), &report.evidence(), TileStatus::Good, "view.dashboard.replication.in_sync")
+    let none = NoReplication { status: TileStatus::Good, words: "view.dashboard.replication.in_sync" };
+    replication(&report.readings(), &report.evidence(), &none)
 }
 
 /// A copy's delay is its time behind, then the log it still has to apply, then the engine's own word.

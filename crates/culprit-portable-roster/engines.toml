@@ -55,6 +55,7 @@ plan_rules = [
 # verdict is the type of the reasons that its server gives for them, if it gives any.
 # conditions names the type of the troubles that the server's own records show, and of the captures that hold them besides
 # its log, if there are any.
+# counted is the type that knows the counters which the server keeps for each statement, if a saved read of them is reported.
 
 # The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
 # group in its `answers` makes the compiler ask it for every answer of that group.
@@ -139,6 +140,7 @@ gauge = "replication::PostgresReplicationGauge"
 runs = { identity = "timescale::jobs::recorded::TimescaleRunIdentity", diagnostics = "timescale::jobs::recorded::TimescaleRunDiagnostics" }
 incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", family = "incident_history::PostgresIncidentFamily" }
 conditions = { condition = "own_conditions::PostgresOriginalCondition" }
+counted = "synthesis::statement_counters::Statements"
 kept = { table = "timescale::HypertableStorage" }
 
 [[engines]]
@@ -161,6 +163,7 @@ fact = "evidence::YugabyteFact"
 over = ["MaintenanceRead"]
 answers = ["samples", "commits", "maintenance", "wording"]
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
+counted = "statement_report::NodeStatements"
 kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics" }
 
 [[engines]]
@@ -187,6 +190,7 @@ gauge = "replication_trends::MysqlReplicationGauge"
 runs = { identity = "jobs::recorded::EventRunIdentity", time = "jobs::recorded::EventRunTime" }
 incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily", verdict = "incidents::MysqlVerdict" }
 conditions = { condition = "own_conditions::MysqlOriginalCondition" }
+counted = "digest_history::CountedDigests"
 
 [[engines]]
 package = "culprit-sqlite-portable"

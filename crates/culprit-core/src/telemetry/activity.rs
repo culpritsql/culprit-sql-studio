@@ -32,7 +32,7 @@ impl RequestSession for SessionNativeContext {
     }
 
     fn waits_between_statements(engine: &culprit_model::EngineId) -> bool {
-        crate::engines::native_spec_for_id(engine).requests().waits_between_statements()
+        crate::own_policies(engine).waits_between_statements
     }
 }
 

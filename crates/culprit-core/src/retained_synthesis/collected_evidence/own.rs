@@ -284,7 +284,7 @@ pub fn supplied(
     let mut names: Vec<_> = own.iter().map(|source| source.name).collect();
     names.extend(captures.rows(source, subject).iter().map(|(name, _)| *name));
     let mut delivered: BTreeSet<_> = own.iter().flat_map(|source| source.delivers).copied().collect();
-    let sources = crate::native_spec(engine).scan().sources();
+    let sources = crate::own_policies(&engine.id()).sources;
     match source {
         SavedSource::QueryHistory => {
             names.push(sources::WORKLOAD);
@@ -303,7 +303,7 @@ pub fn supplied(
         SavedSource::DeadlockHistory => names.push(sources::DEADLOCKS),
         SavedSource::ResourceHistory | SavedSource::Activity => {}
     }
-    let plan_cache = crate::native_spec(engine).evidence().policy().plan_cache_source;
+    let plan_cache = crate::own_policies(&engine.id()).evidence.plan_cache_source;
     (Captured::new(kind, names.into_iter().map(SourceId::from_static), plan_cache), delivered)
 }
 
@@ -662,7 +662,8 @@ fn write_copies(
     });
     record_sources(&mut snapshot.sources, &header.sources, names, original.is_read_complete())?;
     let before: Vec<_> = before.unwrap_or_default().into_iter().map(|(_, copy)| copy).collect();
-    let advice = <dyn crate::NativeReplication>::for_engine(&snapshot.server.engine).lag_advice();
+    let own = crate::engines::replication::policy(&snapshot.server.engine);
+    let advice = own.map(|own| own.advice).unwrap_or_default();
     let lasting = Lasting::between(&before, now, &snapshot.server, advice);
     let reads: Vec<_> = header.sources.iter().map(|read| read.source.as_str()).collect();
     let gap = if lasting.unconfirmed { Some(missing_confirmation()) } else { source_gap(&snapshot.sources, &reads) };

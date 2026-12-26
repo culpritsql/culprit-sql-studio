@@ -64,12 +64,6 @@ pub trait EvidenceContribution<S: ?Sized = SnapshotBase> {
         EvidencePolicy::default()
     }
 
-    /// Whether this contribution verifies engine-native sharding metadata when
-    /// `Profile::requires_sharding_for_index_catalog()` is true.
-    fn verifies_index_catalog_sharding(&self) -> bool {
-        false
-    }
-
     /// Engine-specific prerequisite for index-catalog completeness on tables matching `judged`.
     fn index_catalog_problem(&self, _source: &S, _judged: &dyn Fn(&str, &str) -> bool) -> Option<LocalizedText> {
         None
@@ -581,6 +575,11 @@ pub fn index_catalog_for_table_with<S: ScanEvidenceSource + ?Sized>(
     }))
 }
 
+/// This read says how the rows are spread over the nodes. Without it nobody can judge an index of such an engine.
+fn reads_table_storage(policy: EvidencePolicy) -> bool {
+    policy.declared.iter().any(|source| source.name == sources::TABLE_STORAGE)
+}
+
 const CATALOG_SOURCES: &[&str] =
     &[sources::TABLES, sources::INDEXES, sources::FOREIGN_KEYS, sources::COLUMNS, sources::CATALOG];
 
@@ -593,7 +592,7 @@ fn catalog_of<S: ScanEvidenceSource + ?Sized>(
     if let Some(reason) = contribution.index_catalog_problem(s, judged) {
         return CheckEvidence::Unavailable(reason);
     }
-    if engine.profile().requires_sharding_for_index_catalog() && !contribution.verifies_index_catalog_sharding() {
+    if engine.profile().requires_sharding_for_index_catalog() && !reads_table_storage(contribution.policy()) {
         return CheckEvidence::Unavailable(message!("evidence.incomplete_coverage").into());
     }
     unread(s, contribution.policy(), CATALOG_SOURCES).unwrap_or(CheckEvidence::Available)

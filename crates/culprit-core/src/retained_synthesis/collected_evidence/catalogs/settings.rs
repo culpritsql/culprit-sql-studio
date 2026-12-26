@@ -16,13 +16,13 @@ impl SettingSource for CollectionDescription {
 
     fn project_setting(&self, value: &SettingObservation, purpose: SettingUse) -> Result<Option<Setting>, Issue> {
         let owner = self.target.engine();
-        let settings = crate::engines::native_spec_for_id(&owner).retained_settings();
         if let Some(context) = self.observation.snapshot_settings_context() {
-            if !context.is_valid_for(owner) {
+            if !context.is_valid_for(owner.clone()) {
                 return Err(Issue::PartialCatalog);
             }
             if purpose == SettingUse::Advice {
                 let role = self.observation.snapshot_acquisition_context().and_then(|ctx| ctx.database_writable);
+                let settings = crate::engines::native_spec_for_id(&owner).retained_settings();
                 return settings.catalog_advice(context, value, role);
             }
             return context.project(value).map(Some).ok_or(Issue::PartialCatalog);
@@ -33,7 +33,7 @@ impl SettingSource for CollectionDescription {
         {
             return Ok(setting);
         }
-        let project = settings.plain_projection().ok_or(Issue::UnqualifiedCatalogScope)?;
+        let project = crate::own_policies(&owner).settings.plain.ok_or(Issue::UnqualifiedCatalogScope)?;
         project(value).map(Some).ok_or(Issue::PartialCatalog)
     }
 }

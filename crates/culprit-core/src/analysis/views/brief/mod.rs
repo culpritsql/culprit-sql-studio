@@ -16,7 +16,7 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit
     let plans = CheckEngines::Admitted(snapshot.roster()).plans();
     let s = &report.wire().snapshot;
     let wait_source =
-        crate::native_spec(owner).waits().history.wait_source(s.workload.as_ref().and_then(Workload::kind));
+        crate::own_policies(&owner.id()).waits.history.wait_source(s.workload.as_ref().and_then(Workload::kind));
     let (owner_rules, all_rules) = snapshot.policies().brief_rules_with_owner(owner);
     let input = BriefInput {
         connection: &s.connection,

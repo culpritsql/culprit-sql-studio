@@ -5,7 +5,6 @@ use super::{
     DiagnosticObservationUpdate, DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence,
     Result, TelemetryRecord, invalid,
 };
-use crate::engines::native_spec_for_id;
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticReport, recorded_history::CapturedHistory};
 use culprit_checks::ledger::{
     AfterHour, Ledger, OpenIncident, after_hour, comes_back, is_known_beside, opening, whole_hour,
@@ -244,7 +243,7 @@ impl OriginalEvidence for HeavyStatementEvidence<'_> {
 
 impl CollectionDescription {
     fn measurement_rules(&self) -> MeasurementRules {
-        let profile = native_spec_for_id(&self.target.engine()).record_profile();
+        let profile = culprit_portable_roster::profile_for_id(&self.target.engine());
         profile.map(MeasurementRules::of).unwrap_or_default()
     }
 

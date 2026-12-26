@@ -241,7 +241,7 @@ pub trait Provider: ProviderReads {
 
     /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        culprit_core::native_spec(self.engine()).editor_catalog_queries()
+        culprit_core::own_policies(&self.engine().id()).editor_catalog
     }
 
     /// The plan of `sql`. A plan carries its facts (`Plan::facts`, each step's `PlanNode::facts`): the inputs every

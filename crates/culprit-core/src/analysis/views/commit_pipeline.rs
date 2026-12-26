@@ -24,8 +24,9 @@ struct CommitPolicy {
 
 impl CommitPolicy {
     fn new(engine: EngineAccess) -> Self {
-        let owner = crate::native_spec(engine.resolved());
-        Self { engine, waits: owner.wait_rules(), samples: owner.commit_pipeline() }
+        let owner = engine.resolved();
+        let waits = crate::own_policies(&owner.id()).wait_rules;
+        Self { engine, waits, samples: crate::native_spec(owner).commit_pipeline() }
     }
 }
 

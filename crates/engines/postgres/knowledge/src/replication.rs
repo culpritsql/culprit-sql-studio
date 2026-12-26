@@ -24,8 +24,8 @@ pub fn sources(standby: bool) -> Vec<String> {
 }
 
 /// Coverage names the measured native view, independently of the capture route.
-pub fn view_owner(name: &str) -> Option<culprit_model::EngineId> {
-    (matches!(name, PRIMARY | STANDBY) || name == slot_source()).then_some(crate::ID)
+pub fn owns_view(name: &str) -> bool {
+    matches!(name, PRIMARY | STANDBY) || name == slot_source()
 }
 
 /// Native field, unit and whether the reader requires an exact integer.

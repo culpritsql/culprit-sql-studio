@@ -81,6 +81,7 @@ class Knowledge:
     incidents: Incidents | None
     conditions: Conditions | None
     runs: Runs | None
+    counted: str | None
     kept: dict[str, str]
 
 
@@ -162,18 +163,18 @@ TYPE_PATH = re.compile(r"(?:[a-z][a-z0-9_]*::)*[A-Z][A-Za-z0-9]*")
 
 def parse_knowledge(tag: str, row: object) -> Knowledge:
     fields = {"package", "fact", "over", "answers"}
-    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs"}:
+    if not isinstance(row, dict) or not fields <= row.keys() <= fields | {"reports", "prepared", "datasets", "histories", "signal", "gauge", "recipe", "focus", "diagnosis", "incidents", "kept", "conditions", "runs", "counted"}:
         raise ValueError(f"{tag}: knowledge must declare {', '.join(sorted(fields))}")
     package, fact, reports = row["package"], row["fact"], row.get("reports")
     prepared, signal, gauge, recipe = row.get("prepared"), row.get("signal"), row.get("gauge"), row.get("recipe")
-    focus, diagnosis = row.get("focus"), row.get("diagnosis")
+    focus, diagnosis, counted = row.get("focus"), row.get("diagnosis"), row.get("counted")
     kept = row.get("kept", {})
     if not isinstance(kept, dict) or not kept.keys() <= set(KEPT):
         raise ValueError(f"{tag}: kept must name types for {', '.join(KEPT)}")
     if package not in (f"culprit-{tag}-knowledge", f"culprit-{tag}"):
         raise ValueError(f"{tag}: knowledge must name the engine's own package")
     for field, path in (("fact", fact), ("reports", reports), ("prepared", prepared), ("signal", signal), ("gauge", gauge), ("recipe", recipe), ("focus", focus),
-                        ("diagnosis", diagnosis),
+                        ("diagnosis", diagnosis), ("counted", counted),
                         *kept.items()):
         if field in {*row, *kept} and (not isinstance(path, str) or not TYPE_PATH.fullmatch(path)):
             raise ValueError(f"{tag}: {field} must be the path of a Rust type")
@@ -209,7 +210,7 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     return Knowledge(package, fact, tuple(row["over"]), tuple(row["answers"]), reports, prepared,
                      Datasets(**datasets) if datasets else None, row.get("histories", False), signal, gauge, recipe, focus, diagnosis,
                      Incidents(**incidents) if incidents else None, Conditions(**conditions) if conditions else None,
-                     Runs(**runs) if runs else None, kept)
+                     Runs(**runs) if runs else None, counted, kept)
 
 
 def parse_owner(row: object) -> Owner:
@@ -564,6 +565,7 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
         "publish.workspace = true",
         "",
         "[dependencies]",
+        'culprit-check-kit = { path = "../culprit-check-kit", default-features = false }',
     ]
     for owner in owners:
         path = f"../{owner.path.removeprefix('crates/').removesuffix('portable')}knowledge"
@@ -597,6 +599,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
         "",
         *(f"#[doc(hidden)]\npub use {owner.knowledge.package.replace('-', '_')} as {owner.tag.replace('-', '_')};"
           for owner in sorted(owners, key=lambda owner: owner.knowledge.package)),
+        "",
+        "/// What each engine answers about itself, in the order in which the engines are presented.",
+        "pub static ENGINES: &[&culprit_check_kit::own_policies::OwnEngine] = &[",
+        *(f"    &{owner.tag.replace('-', '_')}::own_policies::ENGINE," for owner in owners),
+        "];",
         "",
         "/// Declare the closed union of what the engines recorded, one variant for each of them.",
         "#[macro_export]",
@@ -1749,6 +1756,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
     lines.extend([
         "",
         "/// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.",
+        "/// Of an engine whose server counts its statements, `$each` gets the type that knows these counters.",
         "#[macro_export]",
         "macro_rules! each_engine {",
     ])
@@ -1764,6 +1772,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
         lines.extend(f"            $each($crate::{owner.tag.replace('-', '_')}::ID, $($union)+::{owner.variant}),"
                      for owner in owners if getattr(owner.knowledge, group))
         lines.extend(["        ]", "    };"])
+    lines.append("    (counted, $each:ident) => {")
+    lines.append("        [")
+    lines.extend(f"            $each::<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.counted}>(),"
+                 for owner in owners if owner.knowledge.counted)
+    lines.extend(["        ]", "    };"])
     lines.append("}")
     if any(owner.knowledge.reports for owner in owners):
         lines.extend(own_reports())

@@ -407,9 +407,8 @@ fn binding(spec: &ConnectionSpec) -> culprit_model::error::Result<YugabyteBindin
 fn archive_sources_match_provider_coverage() {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap();
-    let declared = culprit_core::native_spec(owner)
-        .scan()
-        .sources()
+    let declared = culprit_core::own_policies(&owner.id())
+        .sources
         .archive
         .iter()
         .copied()

@@ -90,8 +90,7 @@ impl ReportPreparation<'_> {
         declared: &GenericDecl,
         explain: impl FnOnce(&Snapshot) -> Result<Option<GenericSection>>,
     ) {
-        let owner = crate::engines::native_spec_for_id(&self.engine).sections();
-        if !owner.claims_generic_section(declared.id) {
+        if !crate::engines::owns_generic_section(crate::own_policies(&self.engine), declared.id) {
             return;
         }
         let explained =

@@ -1,8 +1,11 @@
 //! Preserve native replication measurements and slot state without inferring a catch-up time.
 
+use culprit_check_kit::own_policies::ReplicationDetails;
 use culprit_check_kit::replication::{Details, NativeSample, counter, measurement, native, property};
 use culprit_model::message;
-use culprit_model::replication::{ReplicationCondition, ReplicationField, ReplicationFieldGroup};
+use culprit_model::replication::{
+    NativeReplicationSample, ReplicationCondition, ReplicationField, ReplicationFieldGroup,
+};
 use culprit_model::{MeasurementScope, t};
 
 #[derive(Clone, Copy)]
@@ -54,7 +57,8 @@ pub fn conditions(sample: &NativeSample) -> Option<Vec<ReplicationCondition>> {
     Some(conditions)
 }
 
-pub fn explain(sample: &NativeSample) -> Option<Details> {
+/// The row of a sender or a slot names its session, so the sample stands beside the details.
+pub fn describe<'a>(sample: &NativeSample, original: &'a NativeReplicationSample) -> Option<ReplicationDetails<'a>> {
     let family = Family::of(sample)?;
     let mut result = match family {
         Family::Sender => sender(sample),
@@ -63,7 +67,7 @@ pub fn explain(sample: &NativeSample) -> Option<Details> {
     };
     result.conditions = conditions(sample)?;
     result.groups.push(observation_context(sample));
-    Some(result)
+    Some((result, Some(original)))
 }
 
 fn sender(sample: &NativeSample) -> Details {

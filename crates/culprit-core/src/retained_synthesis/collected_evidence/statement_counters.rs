@@ -4,7 +4,7 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
-use crate::RetainedStatements;
+use crate::engines::{RetainedStatements, statement_report};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::*;
 use culprit_check_kit::Contributions;
@@ -73,7 +73,7 @@ pub fn analyze_statement_counters_in<'a>(
     if primary.source().target.database().is_none() {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     }
-    let report = crate::native_spec(engine.owner()).statements().report();
+    let report = statement_report(&engine.owner().id());
     let rank = super::ranking(pipeline, engine);
     let projected = report.map(|report| report.project_retained(&counters, originals, &rank)).transpose()?;
     let Some(projected) = projected.flatten() else {

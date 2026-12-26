@@ -119,14 +119,10 @@ impl ReplicationReadContext {
             read_complete,
             |source| {
                 (!source.complete_scope || native.is_none_or(|context| context.partition.is_qualified()))
-                    && <dyn crate::NativeReplication>::view_owner(&source.source).is_ok_and(|claim| {
+                    && crate::engines::replication::view_owner(&source.source).is_ok_and(|claim| {
                         owner.as_ref().zip(claim.as_ref()).is_none_or(|(engine, declared)| declared == engine)
                     })
-                    && <dyn crate::NativeReplication>::coverage_fits_topology(
-                        owner.as_ref(),
-                        source,
-                        topology.is_some(),
-                    )
+                    && crate::engines::replication::coverage_fits_topology(owner.as_ref(), source, topology.is_some())
             },
             |row| {
                 let topology_fits = row.topology_sample().is_none_or(|sample| {

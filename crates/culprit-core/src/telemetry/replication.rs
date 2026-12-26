@@ -3,6 +3,7 @@
 export_bindings!(ReplicationFact, ReplicationObservation,);
 
 use super::{CollectionDescription, Deserialize, Serialize, TS};
+use crate::engines::replication;
 use crate::telemetry::valid_key;
 
 use culprit_model::EngineId;
@@ -57,14 +58,14 @@ impl ReplicationObservation {
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, EngineId>,
     ) -> culprit_model::OwnerWalkResult {
-        if let Some(owner) = <dyn crate::NativeReplication>::view_owner(&self.source)? {
+        if let Some(owner) = replication::view_owner(&self.source)? {
             visitor.claim(&owner)?;
         }
         Ok(())
     }
 
     pub fn is_valid(&self) -> bool {
-        let Ok(owner) = <dyn crate::NativeReplication>::view_owner(&self.source) else { return false };
+        let Ok(owner) = replication::view_owner(&self.source) else { return false };
         valid_key(&self.source)
             && self.fact.is_valid()
             && match self.fact.owner_sample() {
@@ -73,7 +74,7 @@ impl ReplicationObservation {
                         && owner
                             .is_none_or(|engine| culprit_protocol::require_capture_owner(&self.fact, &engine).is_ok())
                 }
-                None => !<dyn crate::NativeReplication>::requires_native_fact(&self.source),
+                None => !replication::requires_own_fact(&self.source),
             }
     }
 

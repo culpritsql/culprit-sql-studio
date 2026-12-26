@@ -19,11 +19,10 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
         captures_of(&execution.target.engine()).names_member(dataset, &execution.target, &execution.partition)
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
-        <dyn crate::NativeReplication>::for_engine(engine).known_property().is_some()
+        crate::engines::replication::policy(engine).is_some_and(|own| own.known_property.is_some())
     }
     fn servers_have_role(engine: &EngineId) -> bool {
-        let statements = crate::engines::native_spec_for_id(engine).statements();
-        statements.report().is_none_or(|report| report.has_role())
+        crate::engines::statement_report(engine).is_none_or(|report| report.has_role())
     }
     fn settings_partition<'a>(
         execution: &'a NativeReadContext,

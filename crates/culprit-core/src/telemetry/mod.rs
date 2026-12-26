@@ -514,7 +514,7 @@ fn unscoped_operational_row_fits(
         });
     }
     if let ObservationBody::CounterSet(sample) = &row.body
-        && !<dyn crate::NativeSamples>::counter_set_fits_owner(sample, row.source.as_str(), &source.target.engine())
+        && !crate::engines::counter_sets::fits_owner(sample, row.source.as_str(), &source.target.engine())
     {
         return Ok(false);
     }

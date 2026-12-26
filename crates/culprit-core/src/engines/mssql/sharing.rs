@@ -12,13 +12,13 @@ impl NativeSnapshotRedaction for Mssql {
         redact::redact_page_server_read_summary(summary)
     }
 
-    fn known_counter_property(&self, name: &str) -> bool {
-        redact::known_counter_property(name)
-    }
-
-    fn resource_counters(&self, counters: Vec<NativeCounterSet>) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
+    fn resource_counters(
+        &self,
+        counters: Vec<NativeCounterSet>,
+        known: Option<fn(&str) -> bool>,
+    ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
         let clerks = counters.iter().any(culprit_mssql::resources::memory_clerks::memory_clerk_candidate);
-        let known = |name: &str| self.known_counter_property(name);
+        let known = |name: &str| known.is_some_and(|known| known(name));
         let cleaned = if redact::valid_performance_counters(&counters) {
             culprit_model::redact::redact_resource_counters(counters, known)
         } else {
@@ -51,5 +51,3 @@ impl NativeSnapshotRedaction for Mssql {
         }
     }
 }
-
-impl crate::engines::NativeSourceVocabulary for Mssql {}

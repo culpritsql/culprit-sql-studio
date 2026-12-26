@@ -8,10 +8,6 @@ pub trait NativeCleanup: Send + Sync {
         Ok(Vec::new())
     }
 
-    fn check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
-        None
-    }
-
     /// Explain this owner's retained cleanup population on a live or replayed snapshot.
     fn explain_snapshot(
         &self,

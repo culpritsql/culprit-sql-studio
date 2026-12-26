@@ -28,9 +28,9 @@ pub struct ReportSections<'a> {
 pub fn declared_titles(roster: &culprit_model::Roster) -> Vec<String> {
     let mut titles = BTreeSet::new();
     for engine in roster.engines() {
-        let sections = culprit_core::native_spec(engine).sections();
-        let generic = sections.generic_sections().iter().map(|section| section.title);
-        let jobs = sections.jobs_declaration().map(|jobs| jobs.title());
+        let own = culprit_core::own_policies(&engine.id());
+        let generic = (own.generic_sections)().iter().map(|section| section.title);
+        let jobs = own.jobs.map(|jobs| jobs.title());
         titles.extend(generic.chain(jobs).map(|title| title.localized().text().to_owned()));
     }
     titles.into_iter().collect()

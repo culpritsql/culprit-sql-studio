@@ -46,6 +46,7 @@ mod own_health;
 pub mod own_histories;
 mod own_incidents;
 mod own_logs;
+pub mod own_policies;
 pub mod own_rows;
 pub mod own_scans;
 mod own_scopes;

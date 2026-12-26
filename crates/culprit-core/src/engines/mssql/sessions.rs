@@ -1,7 +1,7 @@
-//! Session census and replication observations.
+//! Session census.
 
 use super::Mssql;
-use crate::engines::{NativeCensus, NativeReplication, ReplicationDetails};
+use crate::engines::NativeCensus;
 
 impl NativeCensus for Mssql {
     fn session_census_limitation(
@@ -78,38 +78,5 @@ impl NativeCensus for Mssql {
                 append_fields: |fields, sessions| RecentSession::append_group_fields(fields, sessions.iter().copied()),
             }),
         )
-    }
-}
-
-impl NativeReplication for Mssql {
-    fn claims_view(&self, source: &str) -> bool {
-        culprit_mssql::replication::samples::view_owner(source).is_some()
-    }
-
-    fn requires_engine_fact(&self, source: &str) -> bool {
-        self.claims_view(source)
-    }
-
-    fn topology_coverage_valid(
-        &self,
-        source: &culprit_model::coverage::StateSourceCoverage,
-        has_topology: bool,
-    ) -> bool {
-        culprit_mssql::replication::samples::topology_coverage_valid(source, has_topology)
-    }
-
-    fn lag_advice(&self) -> culprit_check_kit::replication::LagAdvice {
-        culprit_check_kit::replication::LagAdvice {
-            measures_seconds: Some(culprit_mssql::replication::measures_seconds),
-            ..Default::default()
-        }
-    }
-
-    fn coverage_limitations(&self, sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
-        culprit_mssql::replication::coverage_limitations(sources)
-    }
-
-    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<ReplicationDetails<'a>> {
-        row.fact.owner_sample().map(|sample| (sample.details(), None))
     }
 }

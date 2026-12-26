@@ -15,7 +15,7 @@ pub struct Case {
 pub fn wait_class(frame: &serde_json::Value) -> serde_json::Value {
     let roster = culprit_portable_roster::builtin_roster();
     let engine = serde_json::from_value(frame["engine"].clone()).unwrap();
-    let waits = culprit_core::native_spec(roster.require(&engine).unwrap()).wait_rules();
+    let waits = culprit_core::own_policies(&roster.require(&engine).unwrap().id()).wait_rules;
     serde_json::json!(frame["wait"].as_str().and_then(|wait| waits.class(wait)))
 }
 

@@ -43,10 +43,9 @@ pub use engines::{
     CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCatalogPolicy, NativeCensus, NativeCheckEvidence,
     NativeChecks, NativeCleanup, NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes,
     NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports,
-    NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
-    NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, ReplicationDetails,
-    RetainedJobContext, RetainedStatements, SharingGap, StatementReport, native_spec,
+    NativePageSummarizer, NativePressure, NativeQueryHistory, NativeRequests, NativeRetainedSettings, NativeSamples,
+    NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters,
+    PreparedSettings, RetainedJobContext, SharingGap, native_spec, own_policies,
 };
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};

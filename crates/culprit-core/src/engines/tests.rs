@@ -1,7 +1,8 @@
 //! Tests for Core native engine spec dispatch and recorded capability labels.
 
 use crate::test_support::granted_advice;
-use culprit_model::{Capability, PartitionTail};
+use culprit_model::identity::{NativeQueryIdentity, SharedResourceIdentity};
+use culprit_model::{Capability, EngineId, PartitionTail};
 use culprit_mysql_knowledge::activity::wait_category as mysql_wait_category;
 use culprit_yugabyte_knowledge::statements::node_member as ysql_node_member;
 
@@ -35,7 +36,7 @@ fn slot_inspection_replays_only_for_owners_of_the_postgres_grammar() {
     let foreign = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
     for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let owner = crate::test_support::engine(&roster, &id);
-        let inspect = super::native_spec_for_id(&id).replication().lag_advice().inspect_slot.unwrap();
+        let inspect = super::replication::policy(&id).unwrap().advice.inspect_slot.unwrap();
         let wire = serde_json::to_vec(&inspect("consumer's_slot")).unwrap();
         let decode = || serde_json::from_slice::<culprit_model::AdviceSql>(&wire);
         let advice = culprit_model::with_engine_advice_fragments(owner, decode).unwrap();
@@ -49,10 +50,13 @@ fn slot_inspection_replays_only_for_owners_of_the_postgres_grammar() {
     }
 }
 
+fn member(engine: &EngineId, identity: &NativeQueryIdentity) -> Option<SharedResourceIdentity> {
+    super::own_policies(engine).statement_member?(identity)
+}
+
 #[test]
 fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fallback() {
     let roster = culprit_portable_roster::builtin_roster();
-    use culprit_model::identity::NativeQueryIdentity;
     let identity = NativeQueryIdentity {
         query_id: "-42".into(),
         qualifiers: [
@@ -66,33 +70,17 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
     for engine in roster.engines().map(|owner| owner.id()) {
         let expected = (engine == culprit_portable_roster::engine_ids::YUGABYTE)
             .then(|| ysql_node_member("0123456789abcdef0123456789abcdef").unwrap());
-        assert_eq!(crate::engines::native_spec_for_id(&engine).statements().member(&identity), expected, "{engine:?}");
+        assert_eq!(member(&engine, &identity), expected, "{engine:?}");
     }
     let mut legacy = identity.clone();
     legacy.qualifiers.remove("toplevel");
-    assert!(
-        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-            .statements()
-            .member(&legacy)
-            .is_some()
-    );
+    assert!(member(&culprit_portable_roster::engine_ids::YUGABYTE, &legacy).is_some());
     legacy.qualifiers.insert("future_native_dimension".into(), "retained".into());
-    assert!(
-        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-            .statements()
-            .member(&legacy)
-            .is_some()
-    );
+    assert!(member(&culprit_portable_roster::engine_ids::YUGABYTE, &legacy).is_some());
     for key in ["node", "userid", "database_oid"] {
         let mut missing = identity.clone();
         missing.qualifiers.remove(key);
-        assert!(
-            crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-                .statements()
-                .member(&missing)
-                .is_none(),
-            "{key}"
-        );
+        assert!(member(&culprit_portable_roster::engine_ids::YUGABYTE, &missing).is_none(), "{key}");
     }
     for (key, value) in [
         ("node", "00000000000000000000000000000000"),
@@ -107,24 +95,12 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
     ] {
         let mut changed = identity.clone();
         changed.qualifiers.insert(key.into(), value.into());
-        assert!(
-            crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-                .statements()
-                .member(&changed)
-                .is_none(),
-            "{key}={value}"
-        );
+        assert!(member(&culprit_portable_roster::engine_ids::YUGABYTE, &changed).is_none(), "{key}={value}");
     }
     for query in ["+42", "042", "9223372036854775808"] {
         let mut changed = identity.clone();
         changed.query_id = query.into();
-        assert!(
-            crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-                .statements()
-                .member(&changed)
-                .is_none(),
-            "{query}"
-        );
+        assert!(member(&culprit_portable_roster::engine_ids::YUGABYTE, &changed).is_none(), "{query}");
     }
 }
 
@@ -151,7 +127,7 @@ fn partition_tail_semantics_are_explicit_for_every_engine_and_shared_with_fronte
             _ => unreachable!("fixture owner outside the built-in roster"),
         };
         assert_eq!(
-            super::native_spec(fixture_owner).catalog().partition_policy().is_some(),
+            super::own_policies(&fixture_owner.id()).partitions.is_some(),
             expected == PartitionTail::FromCatalog,
             "{engine:?}"
         );
@@ -163,7 +139,7 @@ fn partition_tail_semantics_are_explicit_for_every_engine_and_shared_with_fronte
 #[test]
 fn sql_server_native_wait_classes_match_wait_semantics() {
     use culprit_model::waits::WaitClass::*;
-    let native = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL);
+    let native = crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL);
     for (name, expected) in [
         ("RBIO_RG_STORAGE", Some(LogGovernance)),
         ("RBIO_RG_REPLICA", Some(LogGovernance)),
@@ -241,14 +217,14 @@ fn sql_server_native_wait_classes_match_wait_semantics() {
         ("SOS_SCHEDULER_YIELD_IDLE", None),
         ("UNKNOWN_WAIT", None),
     ] {
-        assert_eq!(native.wait_rules().class(name), expected, "{name}");
+        assert_eq!(native.wait_rules.class(name), expected, "{name}");
     }
 }
 
 #[test]
 fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
     use culprit_model::waits::WaitClass;
-    let mysql = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MYSQL);
+    let mysql = crate::own_policies(&culprit_portable_roster::engine_ids::MYSQL);
     for (name, expected, category) in [
         ("wait/synch/mutex/innodb/redo_log_mutex", Some(WaitClass::Latch), "Latch"),
         ("wait/synch/rwlock/innodb/buf_block_lock", Some(WaitClass::Latch), "Latch"),
@@ -256,18 +232,16 @@ fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
         ("wait/io/file/innodb/innodb_data_file", Some(WaitClass::Io), "IO"),
         ("other/redo", None, "Other"),
     ] {
-        assert_eq!(mysql.wait_rules().class(name), expected);
+        assert_eq!(mysql.wait_rules.class(name), expected);
         assert_eq!(mysql_wait_category(name), category);
     }
     assert_eq!(
-        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::POSTGRES)
-            .wait_rules()
-            .class("BufferPin: BufferPin"),
+        crate::own_policies(&culprit_portable_roster::engine_ids::POSTGRES).wait_rules.class("BufferPin: BufferPin"),
         Some(WaitClass::Latch)
     );
     assert_eq!(
-        crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::POSTGRES)
-            .wait_rules()
+        crate::own_policies(&culprit_portable_roster::engine_ids::POSTGRES)
+            .wait_rules
             .commit_stage("BufferPin: BufferPin"),
         None
     );
@@ -278,8 +252,7 @@ fn every_builtin_editor_catalog_uses_tagged_reads_and_quotes_supplemental_table_
     let roster = culprit_portable_roster::builtin_roster();
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
-        let catalog =
-            crate::engines::native_spec_for_id(&engine).editor_catalog_queries().expect("a built-in editor catalog");
+        let catalog = crate::own_policies(&engine).editor_catalog.expect("a built-in editor catalog");
         for sql in [catalog.columns, catalog.databases] {
             assert!(sql.starts_with("/* culprit */ SELECT"), "{engine:?}");
             assert!(culprit_model::sql::reads_only_for_grammar(sql, fixture_owner), "{engine:?}: {sql}");

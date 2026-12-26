@@ -1219,18 +1219,23 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     let sharded_access = EngineAccess::admitted(sharded);
     let base = assemble(fields());
 
-    // Sharded engines fail closed when no sharding-verifying contribution is installed.
+    // Nobody has read how the rows are spread over the nodes.
     assert_eq!(
         index_catalog_with(&base, sharded_access, &NoEvidenceContribution),
         Some(message!("evidence.incomplete_coverage").into())
     );
 
+    const STORAGE: &[Source] = &[Source {
+        name: sources::TABLE_STORAGE,
+        reads: culprit_model::catalog_key!("evidence.no_settings"),
+        delivers: &[],
+    }];
     struct ShardedContribution {
         missing_sharding: bool,
     }
     impl EvidenceContribution<SnapshotBase> for ShardedContribution {
-        fn verifies_index_catalog_sharding(&self) -> bool {
-            true
+        fn policy(&self) -> EvidencePolicy {
+            EvidencePolicy { declared: STORAGE, ..Default::default() }
         }
         fn index_catalog_problem(
             &self,

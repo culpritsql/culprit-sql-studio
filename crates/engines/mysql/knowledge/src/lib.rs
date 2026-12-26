@@ -40,6 +40,7 @@ mod own_failures;
 mod own_health;
 pub mod own_histories;
 mod own_incidents;
+pub mod own_policies;
 pub mod own_rows;
 pub mod own_scans;
 pub mod paged_capture;

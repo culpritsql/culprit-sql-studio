@@ -118,10 +118,9 @@ fn with_profile<R>(
     rebuild: Option<&culprit_checks::refine::RebuildPlanInsights<'_, Finding>>,
     f: impl FnOnce(&SnapshotRefinement<'_>) -> R,
 ) -> R {
-    let owner = engine
-        .map(|access| crate::engines::native_spec(access.resolved()))
-        .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id));
-    let inputs = owner.evidence().refinement_inputs(snapshot);
+    let owner = engine.map_or_else(|| profile.id.clone(), |access| access.resolved().id());
+    let inputs = crate::engines::native_spec_for_id(&owner).evidence().refinement_inputs(snapshot);
+    let own = crate::own_policies(&owner);
     let cx = RefineContext::new(
         core_snapshot(snapshot, snapshot.sizes_before.as_ref()),
         profile,
@@ -132,9 +131,9 @@ fn with_profile<R>(
                 .and_then(|access| policies.dead_explains_bloat_for(access.resolved()))
                 .or_else(|| policies.dead_explains_bloat_for_id(profile.id)),
             statement_rules: engine.map(|access| policies.plan_for_engine(access.resolved())),
-            history: owner.waits().history,
+            history: own.waits.history,
             rebuild_plan_insights: rebuild,
-            fix_refreshes_statistics: owner.sql_lint_contribution().fix_refreshes_statistics,
+            fix_refreshes_statistics: own.sql_lint.fix_refreshes_statistics,
         },
     );
     f(&cx)

@@ -2,6 +2,7 @@
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
 use crate::SnapshotDraft as Snapshot;
+use crate::engines::EngineEvidence;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
 use culprit_model::{LocalizedText, check_evidence::CheckEvidence, engine_access::EngineAccess};
 
@@ -17,13 +18,13 @@ pub(super) fn assess_registered(
     engine: EngineAccess,
     beside: Beside<'_>,
 ) -> CheckEvidence {
-    let contribution = crate::native_spec(engine.resolved()).evidence();
-    culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, contribution, beside)
+    let contribution = EngineEvidence::of(engine.resolved());
+    culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, &contribution, beside)
 }
 
 pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<LocalizedText> {
-    let contribution = crate::native_spec(engine.resolved()).evidence();
-    culprit_check_kit::evidence::requirements::index_catalog_with(s, engine, contribution)
+    let contribution = EngineEvidence::of(engine.resolved());
+    culprit_check_kit::evidence::requirements::index_catalog_with(s, engine, &contribution)
 }
 
 pub fn index_catalog_for_table_in(
@@ -32,8 +33,8 @@ pub fn index_catalog_for_table_in(
     table: &str,
     engine: EngineAccess,
 ) -> Option<LocalizedText> {
-    let contribution = crate::native_spec(engine.resolved()).evidence();
-    culprit_check_kit::evidence::requirements::index_catalog_for_table_with(s, schema, table, engine, contribution)
+    let contribution = EngineEvidence::of(engine.resolved());
+    culprit_check_kit::evidence::requirements::index_catalog_for_table_with(s, schema, table, engine, &contribution)
 }
 
 impl ScanEvidenceSource for Snapshot {

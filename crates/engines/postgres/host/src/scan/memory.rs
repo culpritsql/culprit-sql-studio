@@ -30,7 +30,7 @@ async fn opt_in_spec_matches_shared_memory_scan_coverage() {
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(inspection::owner()).scan().opt_in_sources(SnapshotOptIn::SharedResources)
+        SnapshotOptIn::SharedResources.sources_of(&culprit_postgres_portable::ID)
     );
     assert_eq!(outcomes[0].state, SourceState::Collected);
 }

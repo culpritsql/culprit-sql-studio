@@ -613,8 +613,8 @@ impl<'a> Sample<'a> {
     }
 }
 
-pub fn view_owner(source: &str) -> Option<culprit_model::EngineId> {
-    Selection::declared(source).map(|_| crate::ID)
+pub fn owns_view(source: &str) -> bool {
+    Selection::declared(source).is_some()
 }
 
 pub fn topology_coverage_valid(source: &culprit_model::StateSourceCoverage, has_topology_scope: bool) -> bool {

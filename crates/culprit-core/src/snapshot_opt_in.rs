@@ -1,4 +1,4 @@
-use crate::{NativeScan, SnapshotDraft as Snapshot, source_id};
+use crate::{SnapshotDraft as Snapshot, source_id};
 use culprit_model::snapshot_options::SnapshotOptions;
 
 macro_rules! snapshot_opt_ins {
@@ -25,9 +25,14 @@ macro_rules! snapshot_opt_ins {
                     .filter_map(|(enabled, opt_in)| enabled.then_some(opt_in))
             }
 
-            pub(crate) fn sources(self, declarations: &culprit_protocol::scan_sources::OptionalSources) -> &'static [&'static str] {
+            /// The reads with which this engine answers the option.
+            pub fn sources_of(self, engine: &culprit_model::EngineId) -> &'static [&'static str] {
+                self.sources(crate::own_policies(engine))
+            }
+
+            fn sources(self, own: &culprit_check_kit::own_policies::OwnPolicies) -> &'static [&'static str] {
                 match self {
-                    $(Self::$kind => declarations.$answers),+
+                    $(Self::$kind => own.sources.optional.$answers),+
                 }
             }
         }
@@ -53,8 +58,7 @@ impl SnapshotOptIn {
             Self::NativeFailures => source_id::NATIVE_FAILURES,
             Self::SharedResources => source_id::SHARED_RESOURCE_DETAILS,
             Self::SessionMemory | Self::PageWaitTargets | Self::TaskSpace | Self::MemoryFailures => {
-                let declared =
-                    <dyn NativeScan>::every_engine().find_map(|sources| self.sources(&sources.optional).first());
+                let declared = crate::engines::every_engine().find_map(|own| self.sources(own).first());
                 declared.copied().expect("an engine declares the read behind each scan option")
             }
         }
@@ -62,13 +66,13 @@ impl SnapshotOptIn {
 
     /// A matching source outcome or an engine-owned typed assessment answers an explicit request.
     pub fn is_assessed_in(self, snapshot: &Snapshot, engine: culprit_model::Engine) -> bool {
-        let scan = crate::engines::native_spec_for_id(&engine.id()).scan();
-        let declared = scan.opt_in_sources(self);
+        let engine = engine.id();
+        let declared = self.sources_of(&engine);
         snapshot
             .sources
             .iter()
             .any(|outcome| outcome.source == self.fallback_source() || declared.contains(&outcome.source.as_str()))
-            || scan.has_evidence(self, snapshot)
+            || crate::engines::native_spec_for_id(&engine).scan().has_evidence(self, snapshot)
     }
 }
 

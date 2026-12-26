@@ -333,7 +333,7 @@ fn snapshot(
         workload.as_ref(),
         gap,
         policy.pipeline.archive_placeholder_sources(engine.owner()),
-        crate::native_spec(engine.owner()).scan().sources(),
+        crate::own_policies(&engine.owner().id()).sources,
         policy.pipeline.required_capabilities(engine.roster()).into_iter().map(|one| (one, captures.only_live(one))),
     )?;
     Ok(Snapshot {
@@ -392,7 +392,7 @@ fn described(source: &CollectionDescription, read: impl IntoIterator<Item = Sour
     let kind = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
     let named = header.into_iter().flat_map(|header| &header.sources);
     let named = named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read);
-    let rules = crate::engines::native_spec_for_id(&source.target.engine()).evidence().policy();
+    let rules = crate::own_policies(&source.target.engine()).evidence;
     Captured::new(kind, named, rules.plan_cache_source)
 }
 

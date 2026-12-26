@@ -1,8 +1,7 @@
-//! Both PostgreSQL wire owners use the same session and replication projections.
+//! Both PostgreSQL wire owners use the same session projection.
 //! Knowledge supplies the database facts. Core projects the native union and receipt clock.
-use crate::telemetry::{ActivityObservation, ReplicationObservation, SessionNativeContext};
+use crate::telemetry::{ActivityObservation, SessionNativeContext};
 use culprit_checks::views::session_census::client_groups::{SessionFacts, SessionTimes};
-use culprit_postgres_knowledge::family::replica_view;
 use culprit_protocol::reports::session_census_report::SessionCensusField;
 
 pub(super) struct SessionCensus;
@@ -41,9 +40,4 @@ impl super::NativeCensus for SessionCensus {
             None,
         ))
     }
-}
-
-pub(super) fn describe_replication(row: &ReplicationObservation) -> Option<super::ReplicationDetails<'_>> {
-    let (native, sample) = row.native_sample()?;
-    Some((replica_view::explain(&native)?, Some(sample)))
 }

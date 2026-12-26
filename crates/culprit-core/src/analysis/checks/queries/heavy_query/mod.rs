@@ -32,7 +32,6 @@ pub(crate) fn bind<'a>(
 ) -> culprit_model::Result<HeavyDiagnosis<'a>> {
     let plans = source.plans();
     culprit_check_kit::statement_handle::verify_plan_rows(catalog.base(), source.wire().queries())?;
-    let native = crate::native_spec(source.engine());
     Ok(HeavyDiagnosis::bind(
         plans,
         catalog,
@@ -41,9 +40,9 @@ pub(crate) fn bind<'a>(
             access: source.access(),
             plans,
             policies: source.policies(),
-            catalog: native.catalog(),
+            catalog: crate::native_spec(source.engine()).catalog(),
         }),
-        native.waits().history,
+        crate::own_policies(&source.engine().id()).waits.history,
     ))
 }
 

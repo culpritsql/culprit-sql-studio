@@ -88,8 +88,8 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
             "scope" => another.scope = MeasurementScope::Database,
             "reset" => another.reset = ResetMarker::Generation("other".into()),
             _ => {
-                another.mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-                    .wait_rules()
+                another.mechanism = crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL)
+                    .wait_rules
                     .mechanism("RBIO_RG_STORAGE")
             }
         }
@@ -133,9 +133,8 @@ fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
     read.observations[0] = row();
     read.observations[0].wait_type = "RBIO_RG_STORAGE".into();
     assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_none());
-    read.observations[0].mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-        .wait_rules()
-        .mechanism("RBIO_RG_STORAGE");
+    read.observations[0].mechanism =
+        crate::own_policies(&culprit_portable_roster::engine_ids::MSSQL).wait_rules.mechanism("RBIO_RG_STORAGE");
     assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::POSTGRES).is_none());
     read.sources.push(read.sources[0].clone());
