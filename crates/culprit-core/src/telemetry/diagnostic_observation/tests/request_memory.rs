@@ -224,10 +224,12 @@ fn the_question_about_plans_starts_from_the_answer_that_names_their_statements()
     let asked = update.checkpoint.episodes[0].source_read_focus(question).unwrap().unwrap();
     assert_eq!(asked.prerequisite.observation(), Some(&rows[0].0));
 
-    let original = TelemetryRecord::from(poll.2[0].1.clone());
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &poll.0.target.engine());
+    let original = ExportedRecord::new_in(&poll.0, &poll.1.capture, poll.2[0].1.clone().into(), engine).unwrap();
     let is_confirmed = |source: &CollectionDescription, record: &TelemetryRecord| {
         let row = DiagnosticOriginalRow { reference: &rows[0].0, record };
-        asked.prerequisite.matches_input((&asked.basis, &poll.0, &original), source, &[row])
+        asked.matches_prerequisite_input(&poll.0, &original, source, &[row])
     };
     assert!(is_confirmed(&source, &records[0]));
     assert!(!is_confirmed(&source, &grant_record(&with_plan("03"))), "it runs another plan than the question says");
