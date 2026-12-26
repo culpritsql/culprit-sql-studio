@@ -138,13 +138,22 @@ async fn optional_detail_failure_retains_metadata_with_explicit_unavailability()
     assert_eq!(live.notes.len(), 1);
     assert_eq!(reader.session().closed, 1);
 }
+/// Every stop of the text query ends this reading. Only a question that holds one session until its end may lose just the
+/// texts, and only at a time limit that SQL Server has confirmed. This session doesn't say which one it is, so nothing
+/// proves that it is still there. An answer over its bytes was cut off in the middle, and its rest is still on the way, so
+/// that session takes no other statement either.
 #[tokio::test]
 async fn stopped_or_unconfirmed_reads_close_owned_work_and_never_return_fresh_live_counts() {
-    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::ByteLimit] {
+    for stop in [
+        CollectionStop::Cancelled,
+        CollectionStop::CancellationUnconfirmed,
+        CollectionStop::TimedOut,
+        CollectionStop::ByteLimit,
+    ] {
         let mut reader = reader(vec![Ok(vec![metadata(42)]), Err(ReadError::Stopped(stop))], IdentityDetail::Endpoint);
         let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!(reader.session().closed, 1);
+        assert_eq!((reader.query_count(), reader.session().closed), (2, 1), "nothing follows {stop:?}");
     }
     let mut reader =
         reader(vec![Ok(vec![replace(&metadata(42), &[("session_id", Val::Null)])])], IdentityDetail::Endpoint);

@@ -93,12 +93,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let connection = self.connection_generation();
         let list = metadata_locks::read(self, frame, limit).await;
         // The rest of the chain has to come from the same session.
-        if self.connection_generation() != connection {
-            list?;
-            return Err(CollectionStop::SourceChanged.error());
-        }
         match list {
-            Ok(list) => Ok(Some(list)),
+            Ok(list) => {
+                self.require_blocking_connection(connection)?;
+                Ok(Some(list))
+            }
+            Err(error) if !self.still_holds(connection) => Err(error),
             Err(error) => {
                 missing.push(MissingPart { part: AnswerPart::Locks, reason: missing_reason(error)? });
                 Ok(None)
@@ -117,9 +117,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<Vec<ChainAnswer>> {
         let connection = self.connection_generation();
         // Without the session that read the chain, nobody knows whether another one reaches the same server.
-        let gone = |reader: &Self, failed: Option<MissingReason>| {
-            failed.filter(|_| reader.connection_generation() != connection)
-        };
+        let gone = |reader: &Self, failed: Option<MissingReason>| failed.filter(|_| !reader.still_holds(connection));
         let mut note = |part, failed: Option<MissingReason>| {
             missing.extend(failed.map(|reason| MissingPart { part, reason }));
         };

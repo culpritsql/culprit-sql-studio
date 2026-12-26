@@ -249,6 +249,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }
+    /// Whether this is provably still the session that it was. One that doesn't say which it is proves nothing.
+    ///
+    /// Only then may a read go on after a statement that ran into its time limit. The driver keeps a session for that when
+    /// SQL Server has confirmed the stop.
+    fn still_holds(&self, connection: Option<u64>) -> bool {
+        connection.is_some() && self.connection_generation() == connection
+    }
     /// What SQL Server refused to show costs only that part of an answer. The read goes on if the refusal left it its
     /// connection, and every other error still stops it.
     fn unless_refused<T>(&self, connection: Option<u64>, read: Result<T>) -> Result<Option<T>> {
@@ -408,10 +415,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let (rows, wanted): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
         let connection = self.connection_generation();
         let read = statement_texts(&mut self.io, &wanted).await?;
-        // The rest of the read has to come from the same session.
-        if self.connection_generation() != connection {
-            let is_late = read.failed == Some(MissingReason::NotInTime);
-            return Err(if is_late { CollectionStop::TimedOut } else { CollectionStop::SourceChanged }.error());
+        // A refusal costs only the texts. Whoever needs the same session for the rest checks that there.
+        if read.failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
+            return Err(CollectionStop::TimedOut.error());
         }
         for (index, answer) in rows.into_iter().zip(read.texts) {
             frame.records[index].take_text(answer);

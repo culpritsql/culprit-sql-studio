@@ -7,7 +7,9 @@ use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::{Pinned, refusal};
 use crate::session::{ReadError, ReadResult};
 use culprit_model::ErrorCode;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::SourceShutdown;
+use std::collections::BTreeMap;
 
 const PROCEDURE: &str = "OBJECT: 5:245575913:0 ";
 const LATE: MissingReason = MissingReason::NotInTime;
@@ -30,7 +32,10 @@ fn everything_arrives() -> (Vec<NativeRow>, Vec<ReadResult<Vec<NativeRow>>>) {
     sessions[1] = replace(&sessions[1], &[("wait_resource", Val::Text(PROCEDURE.into()))]);
     let locks = || schema_locks::endpoint(schema_locks::entries());
     let mut replies = schema_locks::replies(locks(), locks());
-    replies.push(Ok(vec![row(0, &recorded("8v"))]));
+    // The lock belongs to the transaction in which the poll saw the idle session.
+    let mut proof = recorded("8v");
+    proof["locks"][0]["owner_id"] = "1066".into();
+    replies.push(Ok(vec![row(0, &proof)]));
     replies.push(Ok(vec![NativeRow::of(&[
         ("ordinal", Val::Int(0)),
         ("name", Val::Text("dbo.close_day".into())),
@@ -41,7 +46,7 @@ fn everything_arrives() -> (Vec<NativeRow>, Vec<ReadResult<Vec<NativeRow>>>) {
     (sessions, replies)
 }
 
-async fn follow_up(sessions: &[NativeRow], replies: Vec<ReadResult<Vec<NativeRow>>>) -> (BlockingRead, u32) {
+async fn ask(sessions: &[NativeRow], replies: Vec<ReadResult<Vec<NativeRow>>>) -> (Result<BlockingRead>, u32) {
     let members = asked(sessions.to_vec()).await;
     let lookup = BlockingLookup {
         recorded: members.iter().filter_map(RecordedWork::of).collect(),
@@ -51,16 +56,27 @@ async fn follow_up(sessions: &[NativeRow], replies: Vec<ReadResult<Vec<NativeRow
     };
     let mut current =
         reader(replies, CollectionBudget::default()).map_fixture_session(|session| session.with_binding(Pinned));
-    let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
-    assert_eq!(current.connection_generation(), Some(1), "one session from the first question to the last");
+    let read = current.capture_focused_blocking_with_profile(&lookup, None).await;
+    if read.is_ok() {
+        assert_eq!(current.connection_generation(), Some(1), "one session from the first question to the last");
+    }
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     (read, current.query_count())
 }
 
-/// Everything in the answer that belongs to this part.
+async fn follow_up(sessions: &[NativeRow], replies: Vec<ReadResult<Vec<NativeRow>>>) -> (BlockingRead, u32) {
+    let (read, queries) = ask(sessions, replies).await;
+    (read.unwrap(), queries)
+}
+
+/// Everything in the answer that belongs to this part. A session whose row shows its text has no answer of its own, so a
+/// session is listed only if this part says something about it.
 fn what_it_says(read: &BlockingRead, part: AnswerPart) -> String {
     let rows = &read.frame.rows;
-    let answers = &read.answers;
+    let by_session = |says: fn(&ChainAnswer) -> Option<String>| {
+        let said = read.answers.iter().filter_map(|answer| Some((&answer.key, says(answer)?)));
+        format!("{:?}", said.collect::<BTreeMap<_, _>>())
+    };
     match part {
         AnswerPart::Locks => {
             let resources = rows.iter().map(|row| row.wait.as_ref().map(|wait| &wait.resources));
@@ -68,12 +84,18 @@ fn what_it_says(read: &BlockingRead, part: AnswerPart) -> String {
         }
         AnswerPart::Statements => {
             let of_rows = rows.iter().map(|row| &row.statement).collect::<Vec<_>>();
-            format!("{of_rows:?} {:?}", answers.iter().map(|one| (&one.statement, &one.code)).collect::<Vec<_>>())
+            let of_answers = by_session(|answer| {
+                let not_asked = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+                let says_it = answer.statement != not_asked || answer.code.is_some();
+                says_it.then(|| format!("{:?} {:?}", answer.statement, answer.code))
+            });
+            format!("{of_rows:?} {of_answers}")
         }
-        AnswerPart::LockTaker => {
-            format!("{:?}", answers.iter().map(|one| (&one.lock, &one.held)).collect::<Vec<_>>())
-        }
-        AnswerPart::ObjectName => format!("{:?}", answers.iter().map(|one| &one.waited_for).collect::<Vec<_>>()),
+        AnswerPart::LockTaker => by_session(|answer| {
+            let says_it = answer.lock.is_some() || answer.held.is_some();
+            says_it.then(|| format!("{:?} {:?}", answer.lock, answer.held))
+        }),
+        AnswerPart::ObjectName => by_session(|answer| answer.waited_for.as_ref().map(|name| format!("{name:?}"))),
     }
 }
 
@@ -115,6 +137,23 @@ async fn a_question_that_runs_out_of_time_or_is_refused_costs_only_its_own_part(
             // Nothing follows the last question, so nobody has to know the state of the session.
             let check = u32::from(reason == LATE && position != 12);
             assert_eq!(queries, 13 + check - u32::from(position == 4), "{case}");
+        }
+    }
+}
+
+/// A caller who has left, a stop that nobody confirmed and an answer that was cut off in the middle leave no session that
+/// could take another statement.
+#[tokio::test]
+async fn any_other_stop_ends_the_question_and_nothing_more_is_sent() {
+    let (sessions, _) = everything_arrives();
+    for (position, _) in QUESTIONS {
+        for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
+            let (_, mut replies) = everything_arrives();
+            replies[position] = Err(ReadError::Stopped(stop));
+            let (read, queries) = ask(&sessions, replies).await;
+            let error = read.err().unwrap_or_else(|| panic!("question {position} goes on after {stop:?}"));
+            assert_eq!(CollectionStop::from_error(&error), stop, "question {position}");
+            assert_eq!(queries as usize, position + 1, "{stop:?}");
         }
     }
 }

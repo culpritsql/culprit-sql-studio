@@ -466,13 +466,17 @@ async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_n
     overflow.fixture_options_mut().budget.max_snapshot_rows = 1;
     assert_eq!(CollectionStop::from_error(&overflow.observe_memory().await.err().unwrap()), CollectionStop::RowLimit);
     assert_eq!(overflow.query_count(), 4);
-    for code in [ErrorCode::Timeout, ErrorCode::ConnectionFailed, ErrorCode::AuthFailed] {
+    let ends_it = |code| (ReadError::Source(Error::new(code, "fixture enrichment failed")), code);
+    let over = (ReadError::Stopped(CollectionStop::TimedOut), CollectionStop::TimedOut.error().code);
+    for (error, code) in
+        [ends_it(ErrorCode::Timeout), ends_it(ErrorCode::ConnectionFailed), ends_it(ErrorCode::AuthFailed), over]
+    {
         let mut reader = reader(vec![
             Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
             Ok(vec![context()]),
             Ok(columns()),
             Ok(vec![row()]),
-            Err(Error::new(code, "fixture enrichment failed").into()),
+            Err(error),
         ]);
         assert_eq!(reader.capture_memory().await.err().unwrap().code, code);
         assert!(reader.capture_memory().await.is_err());
