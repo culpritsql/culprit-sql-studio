@@ -34,7 +34,7 @@ pub(crate) fn profile_source(
     let reader = driver.read_activity(request.budget.clone(), Some(profile.guard), profile.approved?);
     frozen(reader, request)
 }
-fn frozen<R: culprit_pgwire_host::NativeRead + 'static>(
+fn frozen<R: culprit_pgwire_host::NativeRead + culprit_protocol::text_query::TimedQuery + 'static>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
 ) -> Result<Box<TelemetrySource>> {

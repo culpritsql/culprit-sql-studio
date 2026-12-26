@@ -262,6 +262,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         connector: connection.clone(),
         environment: default_spec.environment,
         last_statements: Default::default(),
+        seen: Default::default(),
     };
     assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());
@@ -423,7 +424,7 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
         assert_eq!(wait.identified_resources.len(), usize::from(dated), "{wait:?}");
     }
     assert_eq!(poll.frame.rows.len(), 13, "the poll has no place for the holder");
-    let poll = poll.with_blockers(&mut reader).await;
+    let poll = poll.with_last_question(&mut reader, None).await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(poll.snapshot.coverage.unread_blockers, None);
     // One session waits for the holder's transaction. The others stand behind it, for the row.

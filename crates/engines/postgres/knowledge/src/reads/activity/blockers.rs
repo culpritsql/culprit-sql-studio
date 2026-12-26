@@ -1,4 +1,5 @@
-//! Whom the sessions of a poll wait for, asked once and as the poll's last question.
+//! Whom the sessions of a poll wait for, asked once and as the poll's last question. A poll that needn't ask it asks for
+//! the SQL of new statements instead.
 //!
 //! PostgreSQL names the blockers of one session at a time, and nobody else can take or release a lock while it looks. So
 //! a poll asks only for the first session that waits for each lock, and only if a wait is worth it.
@@ -17,6 +18,7 @@ use crate::{
     family::{
         activity::{ActivityRow, DetailTarget, detail_target, target_params},
         activity_point::BackendPoint,
+        statement_texts,
     },
 };
 use culprit_check_kit::incident_limit::WaitLimit;
@@ -25,7 +27,8 @@ use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, TransactionWaitOwner,
     activity::{ActivityBlockingStatus, ActivityFrame, MAX_ACTIVITY_NATIVE_ROWS},
-    text_query::{ArrayParameter, QueryRead, Row},
+    query_definitions::seen::SeenStatements,
+    text_query::{ArrayParameter, QueryRead, Row, TimedQuery},
 };
 use std::collections::BTreeSet;
 
@@ -34,7 +37,10 @@ const MAX_ASKED: usize = 12;
 /// One wait can't have more owners in a poll.
 pub(in crate::reads) const MAX_BLOCKERS: usize = 64;
 
-/// A poll after its closing check, with what the question for the blockers needs to know.
+/// The first release that names the statement of a session as `pg_stat_statements` does.
+pub(in crate::reads) const NAMED_STATEMENTS: u32 = 140_000;
+
+/// A poll after its closing check, with what its last question needs to know.
 pub struct Polled {
     pub frame: ActivityFrame<BackendPoint>,
     pub(super) version: u32,
@@ -60,8 +66,13 @@ struct Answer {
 }
 
 impl Polled {
-    /// Adds the blockers. The poll is complete without them, so it only says it if they couldn't be read.
-    pub async fn with_blockers<R: QueryRead>(mut self, reader: &mut R) -> ActivityFrame<BackendPoint> {
+    /// Asks the poll's last question. The poll is complete without the answer, so it only says it if there's none.
+    /// Whom a session waits for comes before the SQL of a statement, which the next poll can still ask for.
+    pub async fn with_last_question<R: TimedQuery>(
+        mut self,
+        reader: &mut R,
+        seen: Option<&dyn SeenStatements>,
+    ) -> ActivityFrame<BackendPoint> {
         let asked = if self.is_worth_asking() { self.first_in_line() } else { vec![] };
         if !asked.is_empty() {
             match self.read(reader, &asked).await {
@@ -70,6 +81,8 @@ impl Polled {
                 Ok(None) => (),
                 Err(error) => self.frame.snapshot.coverage.unread_blockers = Some(UnreadAnswer::because_of(&error)),
             }
+        } else if let Some(seen) = seen.filter(|_| self.version >= NAMED_STATEMENTS) {
+            statement_texts::learn(reader, seen, PROFILE.grammar(), &mut self.frame).await;
         }
         self.frame
     }

@@ -31,7 +31,7 @@ impl PostgresProvider {
         guard: Option<NativeProfileGuard>,
         approved: Option<Releases>,
     ) -> ActivityReader {
-        ActivityReader::new(self.connector.clone(), budget, guard, approved)
+        ActivityReader::new(self.connector.clone(), budget, guard, approved, self.seen_statements())
     }
     pub fn read_pages(
         &self,

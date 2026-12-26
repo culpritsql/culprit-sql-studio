@@ -27,6 +27,12 @@ impl MeteredQuery for After {
     }
 }
 
+impl TimedQuery for After {
+    fn shorten_statements(&mut self, _: std::time::Duration) {
+        panic!("the check at the end reads nothing")
+    }
+}
+
 #[async_trait::async_trait]
 impl NativeRead for After {
     fn metrics(&self) -> Option<ClientReadMetrics> {

@@ -11,9 +11,12 @@ use culprit_model::{
 use culprit_postgres_provider::native_test_support::inspection as activity;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, CollectionBudget, CollectionSubject,
-    NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream, collector_fleet::ActivityPolicy,
+    CollectionTarget, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+    collector_fleet::ActivityPolicy,
+    query_definitions::seen::{SeenStatement, SeenStatements},
+    text_query::TimedQuery,
 };
-async fn capture<R: QueryRead>(
+async fn capture<R: TimedQuery>(
     io: &mut R,
     host: &str,
     port: u16,
@@ -21,7 +24,7 @@ async fn capture<R: QueryRead>(
 ) -> Result<FrozenObservation> {
     capture_with_profile(io, host, port, request, None).await
 }
-async fn capture_with_profile<R: QueryRead>(
+async fn capture_with_profile<R: TimedQuery>(
     io: &mut R,
     host: &str,
     port: u16,
@@ -39,7 +42,7 @@ async fn capture_with_profile<R: QueryRead>(
             approved?,
         )
         .await?
-        .with_blockers(io)
+        .with_last_question(io, None)
         .await,
         request,
     )
@@ -66,6 +69,9 @@ impl QueryRead for Read {
     ) -> Result<Vec<Row>> {
         self.query(sql, limit).await
     }
+}
+impl TimedQuery for Read {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
 }
 fn metadata(at: &str, started: &str, visible: bool) -> Row {
     metadata_with_role(at, started, visible, Some(Some("f")))
@@ -250,18 +256,24 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
     assert_eq!(native.coverage.unread_blockers, None, "the wait had ended when the server was asked");
 }
 
-/// Its sixth answer never comes, and giving up on it costs the connection.
-struct TooSlowForBlockers(Read);
+/// Its sixth answer is the last one, and can cost the connection.
+struct SixAnswers {
+    io: Read,
+    ends: bool,
+}
+impl TimedQuery for SixAnswers {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
 #[async_trait::async_trait]
-impl QueryRead for TooSlowForBlockers {
+impl QueryRead for SixAnswers {
     fn connection_generation(&self) -> Option<u64> {
         (!self.connection_ended()).then_some(1)
     }
     fn connection_ended(&self) -> bool {
-        self.0.calls.len() == 6
+        self.ends && self.io.calls.len() == 6
     }
     async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
-        self.0.query(sql, limit).await
+        self.io.query(sql, limit).await
     }
     async fn query_array_rows(
         &mut self,
@@ -269,16 +281,16 @@ impl QueryRead for TooSlowForBlockers {
         _: culprit_pgwire_host::ArrayParameter,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        self.0.query(sql, limit).await
+        self.io.query(sql, limit).await
     }
 }
-impl culprit_protocol::text_query::MeteredQuery for TooSlowForBlockers {
+impl culprit_protocol::text_query::MeteredQuery for SixAnswers {
     fn queries(&self) -> u32 {
-        self.0.calls.len() as u32
+        self.io.calls.len() as u32
     }
 }
 #[async_trait::async_trait]
-impl culprit_pgwire_host::read::NativeRead for TooSlowForBlockers {
+impl culprit_pgwire_host::read::NativeRead for SixAnswers {
     fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         None
     }
@@ -300,7 +312,8 @@ async fn a_poll_is_kept_whole_if_asking_for_the_blockers_takes_too_long() {
     let mut io = reader(vec![waits, actor("12", "idle", Some("2020-01-01T05:31:00.000000Z"))], true);
     io.replies.push_back(Err(CollectionStop::TimedOut.error()));
     let request = request(500);
-    let mut source = frozen(ActivityReader::fixture(TooSlowForBlockers(io), request.budget.clone()), &request).unwrap();
+    let mut source =
+        frozen(ActivityReader::fixture(SixAnswers { io, ends: true }, request.budget.clone()), &request).unwrap();
     let description = source.describe().await.unwrap();
     let poll = description.observation.activity().unwrap();
     assert_eq!((poll.observations, poll.native_rows), (2, 2));
@@ -314,6 +327,45 @@ async fn a_poll_is_kept_whole_if_asking_for_the_blockers_takes_too_long() {
     assert_eq!(records.len(), 2);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!((source.close().await, source.query_count()), (SourceShutdown::Quiescent, 6));
+}
+/// Knows no statement, and nobody may give it one here.
+struct Forgetful;
+#[async_trait::async_trait]
+impl SeenStatements for Forgetful {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Ok(vec![None; ids.len()])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        panic!("the server gave no answer")
+    }
+}
+
+#[tokio::test]
+async fn a_poll_is_kept_whole_if_nobody_can_read_the_sql_of_its_statements() {
+    let denied = Error::new(ErrorCode::PermissionDenied, "permission denied");
+    for (failure, ends, reason) in [
+        (denied, false, CollectionStop::SourceUnavailable),
+        (CollectionStop::TimedOut.error(), true, CollectionStop::TimedOut),
+        (CollectionStop::SourceChanged.error(), true, CollectionStop::SourceChanged),
+    ] {
+        let shown = [("query_id".to_owned(), Some("7".to_owned()))];
+        let known = ["observed_at", "pid", "backend_start", "database_oid", "database", "backend_type", "state"];
+        let idle = actor("12", "idle", Some("2020-01-01T05:31:00.000000Z"));
+        let row = Row::from_fields(known.map(|name| (name.to_owned(), idle.text(name))).into_iter().chain(shown));
+        let mut io = reader(vec![row], true);
+        io.replies.push_back(Err(failure));
+        let request = request(500);
+        let reader = ActivityReader::fixture(SixAnswers { io, ends }, request.budget.clone());
+        let mut source = frozen(reader.remembering(std::sync::Arc::new(Forgetful)), &request).unwrap();
+        let description = source.describe().await.unwrap();
+        let poll = description.observation.activity().unwrap();
+        assert_eq!((poll.observations, poll.coverage.fully_observed()), (1, true), "{reason:?}");
+        assert_eq!(poll.coverage.unread_texts, Some(UnreadAnswer::Stopped(reason)));
+        let read = source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap();
+        assert!(matches!(&read, CollectionRead::Page { records, next_cursor: None, .. } if records.len() == 1));
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "{reason:?}");
+        assert_eq!((source.close().await, source.query_count()), (SourceShutdown::Quiescent, 6));
+    }
 }
 #[tokio::test]
 async fn hidden_or_disabled_rows_cannot_become_fabricated_idle_sessions_or_complete_absence() {

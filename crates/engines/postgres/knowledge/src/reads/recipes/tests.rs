@@ -28,9 +28,10 @@ use crate::{
 };
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_protocol::{
-    CollectionSubject, LocalResourceReadScope, NativeReadContext,
+    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
+    query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
-    text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row},
+    text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row, TimedQuery},
 };
 use std::collections::BTreeSet;
 
@@ -157,6 +158,22 @@ impl MeteredQuery for Session {
     }
 }
 
+impl TimedQuery for Session {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
+
+/// A store that has forgotten every statement.
+struct Forgetful;
+#[async_trait::async_trait]
+impl SeenStatements for Forgetful {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Ok(vec![None; ids.len()])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        Ok(())
+    }
+}
+
 impl Session {
     fn answer(&self, sql: &str) -> Vec<Row> {
         let version = self.host.version;
@@ -189,6 +206,7 @@ impl Session {
             _ if sql.contains("pg_stat_progress") || sql.contains("query_bytes") || sql.contains("snapshot_rows") => {
                 vec![]
             }
+            _ if self.host.second && is(backend_activity::poll_sql(version, 1)) => vec![calm_session(version)],
             _ if sql.contains("pg_stat_activity") || sql.contains("pg_stat_get_activity") => {
                 vec![session("42", version)]
             }
@@ -223,6 +241,26 @@ fn session(pid: &str, version: u32) -> Row {
         ("native_overflowed", Some("true")),
         ("native_slrus", Some(&if version >= 160_000 { cache_rows::slrus(version) } else { "[]".into() })),
     ])
+}
+
+/// Session 42 waits for nobody. A server that names statements says which one it runs.
+fn calm_session(version: u32) -> Row {
+    const COLUMNS: [&str; 11] = [
+        "observed_at",
+        "pid",
+        "backend_type",
+        "backend_start",
+        "query_start",
+        "transaction_start",
+        "database_oid",
+        "database",
+        "state",
+        "elapsed_ms",
+        "transaction_ms",
+    ];
+    let session = session("42", version);
+    let named = ("query_id".to_owned(), (version >= 140_000).then(|| "7".to_owned()));
+    Row::from_fields(COLUMNS.map(|name| (name.to_owned(), session.text(name))).into_iter().chain([named]))
 }
 
 /// What session 42 waits for, and that session 43 holds it. The read asks this from 14 on.
@@ -323,7 +361,8 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
     match read.route {
         Route::Activity => {
             let poll = activity::capture(session, HOST, PORT, &budget, profile, None).await?;
-            assert_eq!(poll.with_blockers(session).await.snapshot.coverage.unread_blockers, None);
+            let coverage = poll.with_last_question(session, Some(&Forgetful)).await.snapshot.coverage;
+            assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
             Ok(())
         }
         Route::MaintenanceProgress | Route::CurrentRequestWork => {

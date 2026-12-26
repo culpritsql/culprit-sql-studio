@@ -7,9 +7,13 @@ use culprit_postgres_knowledge::{
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
-    CollectionBudget, NativeReadContext, SourceShutdown, activity::ActivityFrame, text_query::ReadBinding,
+    CollectionBudget, NativeReadContext, SourceShutdown,
+    activity::ActivityFrame,
+    query_definitions::seen::SeenStatements,
+    text_query::{ReadBinding, TimedQuery},
 };
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
+use std::sync::Arc;
 
 pub struct ActivityReader<R = ReadSession> {
     io: R,
@@ -18,6 +22,7 @@ pub struct ActivityReader<R = ReadSession> {
     budget: CollectionBudget,
     profile: Option<NativeProfileGuard>,
     approved: Option<Releases>,
+    seen: Option<Arc<dyn SeenStatements>>,
     observed: Option<Observed>,
 }
 
@@ -25,7 +30,7 @@ pub struct ActivityReader<R = ReadSession> {
 struct Observed {
     context: NativeReadContext,
     generation: Option<u64>,
-    /// The question for the blockers cost the connection. Nothing was read after it, so the poll stays verified.
+    /// The poll's last question cost the connection. Nothing was read after it, so the poll stays verified.
     ended: bool,
 }
 
@@ -35,6 +40,7 @@ impl ActivityReader {
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
         approved: Option<Releases>,
+        seen: Option<Arc<dyn SeenStatements>>,
     ) -> Self {
         let host = connector.host.clone();
         let port = connector.port;
@@ -42,17 +48,22 @@ impl ActivityReader {
         if let Some(guard) = &profile {
             io = io.with_profile(guard.clone());
         }
-        Self { io, host, port, budget, profile, approved, observed: None }
+        Self { io, host, port, budget, profile, approved, seen, observed: None }
     }
 }
 #[cfg(any(test, feature = "native-test-support"))]
 impl<R> ActivityReader<R> {
     pub fn fixture(io: R, budget: CollectionBudget) -> Self {
-        Self { io, host: "fixture.invalid".into(), port: 9, budget, profile: None, approved: None, observed: None }
+        let host = "fixture.invalid".into();
+        Self { io, host, port: 9, budget, profile: None, approved: None, seen: None, observed: None }
+    }
+    pub fn remembering(mut self, seen: Arc<dyn SeenStatements>) -> Self {
+        self.seen = Some(seen);
+        self
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> NativeFrozenCapture for ActivityReader<R> {
+impl<R: NativeRead + TimedQuery> NativeFrozenCapture for ActivityReader<R> {
     type Frame = ActivityFrame<BackendPoint>;
     type Work = ClientReadMetrics;
     async fn observe(&mut self) -> Result<Self::Frame> {
@@ -60,7 +71,7 @@ impl<R: NativeRead> NativeFrozenCapture for ActivityReader<R> {
         let binding = self.profile.as_ref().map(|guard| guard as &dyn ReadBinding);
         let poll = capture(&mut self.io, &self.host, self.port, &self.budget, binding, self.approved).await?;
         let generation = self.io.connection_generation();
-        let frame = poll.with_blockers(&mut self.io).await;
+        let frame = poll.with_last_question(&mut self.io, self.seen.as_deref()).await;
         self.observed =
             Some(Observed { context: frame.context.clone(), generation, ended: self.io.connection_ended() });
         Ok(frame)

@@ -1,8 +1,8 @@
 //! One held PostgreSQL session brackets the unfiltered client population with metadata and member probes.
 mod blockers;
 
-pub(super) use blockers::MAX_BLOCKERS;
 pub use blockers::Polled;
+pub(super) use blockers::{MAX_BLOCKERS, NAMED_STATEMENTS};
 
 use super::{
     native::{
@@ -32,14 +32,15 @@ pub const SOURCE: &str = "pg_stat_activity";
 /// The `backend_type` of the sessions that a poll counts.
 const POPULATION: &str = "client backend";
 
-/// The session's own setup, two database and member bounds, one activity frame, and one question for the blockers.
+/// The session's own setup, two database and member bounds, one activity frame, and one question for the blockers or for
+/// the SQL of new statements.
 /// Orders and counts take 1 to 3 ms more with 680 sessions. If somebody waits for a lock, the poll also goes once through
 /// the server's locks: 11 to 13 ms with 5 waiting sessions and 40,000 locks, and never more than the family's limit.
 pub(super) const LIMIT: CollectionBudget =
     CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 7, ..TELEMETRY };
 
-/// Polls the sessions and checks at the end that it was the same server all the time. `Polled::with_blockers` comes after
-/// it: if that question takes too long, it costs the connection, and the poll no longer needs one.
+/// Polls the sessions and checks at the end that it was the same server all the time. `Polled::with_last_question` comes
+/// after it: if that question takes too long, it costs the connection, and the poll no longer needs one.
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
     host: &str,

@@ -6,6 +6,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, NativeReadContext, SourcePartition,
     activity::{ActivityPopulation, ActivitySnapshotDescription, CountedSessions, PreviousRequest},
+    query_definitions::seen::SeenStatement,
 };
 use std::future::Future;
 
@@ -18,6 +19,8 @@ const DATABASE: &str = "42";
 struct Server {
     reply: Option<Result<Vec<Row>>>,
     asked: Vec<String>,
+    /// Set if the question may be the one for the SQL of statements.
+    texts: bool,
 }
 
 #[async_trait::async_trait]
@@ -26,10 +29,19 @@ impl QueryRead for Server {
         panic!("a poll asks for blockers with its targets only: {sql}")
     }
     async fn query_array_rows(&mut self, _: &str, targets: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        let ArrayParameter::Text(targets) = targets else {
+            assert!(self.texts, "the targets are texts");
+            return self.reply.take().expect("a poll asks once");
+        };
         assert_eq!(limit, MAX_BLOCKERS);
-        let ArrayParameter::Text(targets) = targets else { panic!("the targets are texts") };
         self.asked = targets.chunks(3).map(|target| target[0].clone()).collect();
         self.reply.take().expect("a poll asks once")
+    }
+}
+
+impl TimedQuery for Server {
+    fn shorten_statements(&mut self, _: std::time::Duration) {
+        assert!(self.texts, "the question for the blockers has the poll's own limit");
     }
 }
 
@@ -160,8 +172,8 @@ fn idle_holder(pid: &str) -> Row {
 }
 
 fn ask(poll: Polled, reply: Result<Vec<Row>>) -> (ActivityFrame<BackendPoint>, Vec<String>) {
-    let mut server = Server { reply: Some(reply), asked: vec![] };
-    let frame = ready(poll.with_blockers(&mut server));
+    let mut server = Server { reply: Some(reply), asked: vec![], texts: false };
+    let frame = ready(poll.with_last_question(&mut server, None));
     assert!(frame.snapshot.is_valid(), "{:?}", frame.snapshot);
     assert!(frame.rows.iter().all(BackendPoint::is_valid));
     assert_eq!(frame.snapshot.observations as usize, frame.rows.len());
@@ -357,4 +369,43 @@ fn a_question_without_a_usable_answer_leaves_the_poll_as_it_was_and_says_so() {
     let (frame, asked) = ask(poll(rows(), 2), Ok(vec![row(&[("observed_at", Some(ASKED)), ("owner_pid", None)])]));
     assert_eq!((asked.len(), frame.snapshot.coverage.unread_blockers), (1, None));
     assert_eq!(frame.rows, rows());
+}
+
+/// Remembers no statement, and counts how often a poll asked for one.
+#[derive(Default)]
+struct Forgetful(std::sync::Mutex<usize>);
+
+#[async_trait::async_trait]
+impl SeenStatements for Forgetful {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        *self.0.lock().unwrap() += 1;
+        Ok(vec![None; ids.len()])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        panic!("nobody showed a statement")
+    }
+}
+
+#[test]
+fn a_poll_asks_for_the_sql_of_a_statement_only_if_no_wait_needs_the_question() {
+    let runs = |query_id| point(&session("9", &[("query_id", query_id)]));
+    let waits = |ms| vec![runs(Some("7")), waiting(5, Some("tuple"), Some(ms))];
+    for (rows, version, asks_for_sql, asks_for_blockers) in [
+        (vec![runs(Some("7"))], 140_000, true, false),
+        (vec![runs(Some("7"))], 130_000, false, false),
+        (vec![runs(None)], 180_000, false, false),
+        (waits(999), 180_000, true, false),
+        (waits(1_000), 180_000, false, true),
+    ] {
+        let sessions = rows.len() as u32;
+        let mut poll = poll(rows, sessions);
+        poll.version = version;
+        let seen = Forgetful::default();
+        let mut server = Server { reply: Some(Ok(vec![])), asked: vec![], texts: true };
+        let frame = ready(poll.with_last_question(&mut server, Some(&seen)));
+        let asked = (*seen.0.lock().unwrap() == 1, !server.asked.is_empty());
+        assert_eq!(asked, (asks_for_sql, asks_for_blockers), "{version}, {sessions} sessions");
+        let coverage = frame.snapshot.coverage;
+        assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
+    }
 }

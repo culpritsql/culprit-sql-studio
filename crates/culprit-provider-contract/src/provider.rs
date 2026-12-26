@@ -17,6 +17,7 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::ResourceDiscoveryRequest;
 use culprit_protocol::lost_read::{ReadCheck, RecordedSession, RecordedSessions, SessionJournal};
+use culprit_protocol::query_definitions::seen::SeenStatements;
 use culprit_protocol::{
     RecordedStatement, RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget, SourceShutdown,
 };
@@ -103,6 +104,10 @@ pub trait TelemetryProvider: Send + Sync {
     /// Write every new session to this journal before its first read, until another operation brings its own.
     /// An engine that can't be asked about a session has nothing to write.
     fn journal_sessions(&self, _journal: std::sync::Arc<dyn SessionJournal>) {}
+
+    /// Keep the SQL that sessions show of their statements here, until another operation brings its own store. An engine
+    /// whose counters bring their SQL along has nothing to keep.
+    fn remember_statements(&self, _seen: std::sync::Arc<dyn SeenStatements>) {}
 
     /// A read on these sessions was lost, and nobody knows whether it still runs. Ask the server, over connections of
     /// your own. An engine that can't be asked answers `ReadCheck::unknown(EndUnknown::Unsupported)`.
