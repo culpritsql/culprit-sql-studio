@@ -148,9 +148,7 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         assert_eq!(value["original_read_bounds"], json!({"from":native.observed_from,"until":native.observed_until}));
         assert_eq!(value["native_sources"].as_array().unwrap().len(), native.sources.len());
         let title_key = match kind {
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ) => "view.database_properties.title",
+            kind if kind == own(MssqlReportKind::DatabaseProperties) => "view.database_properties.title",
             LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
                 culprit_mssql_portable::capture::LabelledSection::SuspectPages,
             )) => "view.suspect_pages.title",
@@ -256,18 +254,8 @@ async fn compact_performance_and_property_reports_keep_native_unavailable_and_pa
             ),
             performance_counter_evidence(PerformanceCounterCase::NativePartial),
         ),
-        (
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
-            database_properties_evidence(DatabasePropertiesCase::Denied),
-        ),
-        (
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
-            database_properties_evidence(DatabasePropertiesCase::NativePartial),
-        ),
+        (own(MssqlReportKind::DatabaseProperties), database_properties_evidence(DatabasePropertiesCase::Denied)),
+        (own(MssqlReportKind::DatabaseProperties), database_properties_evidence(DatabasePropertiesCase::NativePartial)),
     ] {
         let expected = source.observation.snapshot().unwrap().sources[0].state;
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;

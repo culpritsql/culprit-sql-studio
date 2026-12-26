@@ -1,12 +1,11 @@
 use super::fixture::Fixture;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{SourceObservation, TelemetryStream};
 
-use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
+use crate::capture_fixtures::{database_properties::DatabasePropertiesCase, own_reports, storage::StorageCase};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_model::coverage::SourceState;
-use culprit_workspace::collected_resources;
+use culprit_model::{ErrorCode, StateSourceCoverage, coverage::SourceState};
 
 #[tokio::test]
 async fn database_properties_replay_keeps_original_native_namespace_codes_unknowns_and_pure_meanings() {
@@ -16,20 +15,17 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
-        let analysis =
-            collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+        let analysis = own_reports::database_properties::replayed(&capture);
+        let report = own_reports::database_properties::only(&analysis.report);
         assert_eq!(analysis.context.source, source);
-        assert_eq!(analysis.report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
-        assert_eq!(analysis.report.read_complete, Some(true));
+        assert_eq!(report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
+        assert_eq!(report.read_complete, Some(true));
         let read =
             DatabasePropertiesRead::from_rows(&source, rows.iter().map(|record| record.operational().unwrap()), true)
                 .unwrap();
-        let expected = culprit_mssql::catalog::database_properties::explain(
-            &read,
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
+        // A scan makes the same report from the fact that a saved capture gives it.
+        let expected = culprit_mssql::catalog::database_properties::explain(&read).unwrap();
+        assert_eq!(serde_json::to_value(report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);
         if case == DatabasePropertiesCase::Exact {
             assert_eq!(analysis.report.fields.len(), 37);
@@ -201,6 +197,27 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
     }
 }
 
+/// One capture answers several questions of the same poll. The host keeps the rows of its storage itself.
+#[test]
+fn properties_are_the_same_in_a_capture_that_also_asked_other_sources() {
+    let (mut source, mut rows) =
+        crate::capture_fixtures::database_properties::database_properties_evidence(DatabasePropertiesCase::Exact);
+    let alone = own_reports::database_properties::explained(&source, &rows);
+    let (storage, files) = crate::capture_fixtures::storage::storage_evidence(StorageCase::Exact);
+    assert!(files.iter().any(|row| row.operational().unwrap().body.engine_fact().is_none()));
+
+    let mut header = source.observation.snapshot().unwrap().clone();
+    let log_rates = culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
+    header.sources.insert(0, StateSourceCoverage::unavailable(log_rates.into(), ErrorCode::PermissionDenied, None));
+    header.sources.extend(storage.observation.snapshot().unwrap().sources.iter().cloned());
+    header.records += u32::try_from(files.len()).unwrap();
+    assert!(header.is_valid());
+    source.observation = SourceObservation::plain_snapshot(header);
+    rows.extend(files);
+    let beside = own_reports::database_properties::explained(&source, &rows);
+    assert_eq!(serde_json::to_value(beside).unwrap(), serde_json::to_value(alone).unwrap());
+}
+
 #[tokio::test]
 async fn missing_property_body_preserves_original_source_count_and_partial_read_without_hydration() {
     let (source, rows) =
@@ -211,13 +228,13 @@ async fn missing_property_body_preserves_original_source_count_and_partial_read_
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis =
-        collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
+    let analysis = own_reports::database_properties::replayed(&capture);
+    let report = own_reports::database_properties::only(&analysis.report);
     assert_eq!(analysis.context.source, source);
-    assert_eq!(analysis.report.native_source.as_ref().unwrap().records, 1);
-    assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-    assert_eq!(analysis.report.read_complete, Some(false));
-    assert!(analysis.report.fields.is_empty());
-    assert!(analysis.report.observed_at.is_none());
+    assert_eq!(report.native_source.as_ref().unwrap().records, 1);
+    assert_eq!(report.source_state, Some(SourceState::Partial));
+    assert_eq!(report.read_complete, Some(false));
+    assert!(report.fields.is_empty());
+    assert!(report.observed_at.is_none());
     assert_eq!(fixture.recovery_object_reads(), opened);
 }

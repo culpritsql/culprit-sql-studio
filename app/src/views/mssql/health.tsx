@@ -47,7 +47,7 @@ export function mssqlHealthState(report: Report) {
   const storage = sectionBody(report, "native", "storage");
   const storageRead = storageReadOf(report.snapshot);
   const storageIssue = observationReadIssue(SOURCE_IDS.FILE_CAPACITY, sources, Boolean(storageRead));
-  const databaseProperties = sectionBody(report, "native", "database_properties");
+  const databaseProperties = ownReport(report, "mssql", "database_properties");
   const databasePropertiesRead = databasePropertiesReadOf(report.snapshot);
   const databasePropertiesRecorded = sources.some((source) => source.source === SOURCE_IDS.DATABASE_PROPERTIES);
   const databasePropertiesIssue = observationReadIssue(SOURCE_IDS.DATABASE_PROPERTIES, sources, Boolean(databasePropertiesRead || databasePropertiesRecorded));

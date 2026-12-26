@@ -19,7 +19,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("instance_resources", "schedulers, nodes and processor use, each with its own read time"),
     ("storage", "a second block that counts the files, with its own source and limits"),
     ("performance_counters", "each entry has a second level of native details, and the ratios come below"),
-    ("database_properties", "each meaning stands beside the engine's own code and description"),
     ("managed_instance_resources", "a history of intervals with decimals, and why a value is missing"),
     ("completed_spills", "the statement of each entry"),
     ("page_server_reads", "the statement of each entry, and several measures per entry"),

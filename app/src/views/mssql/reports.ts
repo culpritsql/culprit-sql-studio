@@ -8,7 +8,7 @@ type OwnBody<K extends MssqlReport["kind"]> = Extract<MssqlReport, { kind: K }>[
 
 export type CdcReport = OwnBody<"cdc">[number];
 export type ChangeFeedReport = OwnBody<"change_feed">[number];
-export type DatabasePropertiesReport = NativeBody<"database_properties">;
+export type DatabasePropertiesReport = OwnBody<"database_properties">;
 export type FullTextPopulationReport = OwnBody<"full_text_populations">[number];
 export type IndexConfigurationReport = OwnBody<"index_configuration">[number];
 export type IndexedViewsReport = OwnBody<"indexed_views">[number];

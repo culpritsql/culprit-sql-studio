@@ -1,10 +1,5 @@
 //! Concrete report inputs bound to the workspace capture protocol.
 
-pub(crate) type DatabasePropertiesReport = culprit_mssql_portable::reports::catalog::DatabasePropertiesReport<
-    culprit_protocol::CollectionTarget,
-    culprit_protocol::ObservationReadContext,
->;
-
 pub(crate) type PerformanceCounterReport =
     culprit_mssql_portable::reports::performance::PerformanceCounterReport<culprit_protocol::ObservationReadContext>;
 

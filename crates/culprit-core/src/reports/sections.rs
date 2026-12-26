@@ -304,7 +304,6 @@ details! {
         instance_resources => InstanceResources(Box<culprit_mssql::resources::instance::report::InstanceResourceReport>) via sql_server,
         storage => Storage(Box<culprit_mssql::resources::space::report::StorageReport>) via sql_server,
         performance_counters => PerformanceCounters(Vec<culprit_mssql::resources::performance::report::PerformanceCounterReport>) via sql_server,
-        database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>) via sql_server,
         managed_instance_resources => ManagedInstanceResources(Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>) via sql_server,
         completed_spills => CompletedSpills(Box<culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport>) via sql_server,
         page_server_reads => PageServerReads(Box<crate::page_server_read_report::PageServerReadReport>) via sql_server,

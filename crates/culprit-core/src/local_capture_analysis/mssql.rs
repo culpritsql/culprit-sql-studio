@@ -4,14 +4,9 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotDataset as Dataset;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{Result, engine_access::EngineAccess};
-use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
-use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
 use culprit_mssql::labelled::labelled;
 use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport;
 use culprit_mssql::resources::performance::report::PerformanceCounterReport;
-use culprit_mssql::{
-    catalog::database_properties::DatabasePropertiesObservation, operations::current::points::CurrentPoint,
-};
 use culprit_mssql::{
     query_store::compilation::report::CompilationReport, resources::instance::report::InstanceResourceReport,
 };
@@ -27,13 +22,6 @@ pub(crate) fn section_datasets(section: LabelledSection) -> &'static [Dataset] {
         LabelledSection::ALL.iter().filter_map(|&section| Some((section, bound(section)?))).collect()
     });
     DATASETS.iter().find(|(known, _)| *known == section).map_or(&[], |(_, dataset)| std::slice::from_ref(dataset))
-}
-
-fn database_properties(input: OperationalRows<'_>, access: EngineAccess) -> Result<DatabasePropertiesReport> {
-    let source = input.selected(DatabasePropertiesObservation::SOURCE)?;
-    let native = DatabasePropertiesRead::from_rows(input.source, source.into_rows(), input.read_complete)
-        .map_err(invalid_receipt)?;
-    culprit_mssql::catalog::database_properties::explain(&native, access.resolved()).map_err(invalid_receipt)
 }
 
 fn performance_counters(input: OperationalRows<'_>, access: EngineAccess) -> Result<PerformanceCounterReport> {
@@ -59,8 +47,6 @@ native_analyses!(
     snapshots {
         PerformanceCounters(PerformanceCounterReport) => &[Dataset::Operational, Dataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))];
             performance_counters_in(All, performance_counters, owner = access),
-        DatabaseProperties(DatabasePropertiesReport) => &[Dataset::Operational];
-            database_properties_in(All, database_properties, owner = access),
         InstanceResources(InstanceResourceReport) => &[
                 Dataset::Operational,
                 Dataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)),

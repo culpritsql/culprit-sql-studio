@@ -2,7 +2,7 @@ import type { DatabasePropertiesReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
-import { healthReportFixture, nativeSection } from "./health-report";
+import { healthReportFixture, ownSection } from "./health-report";
 
 /** Controlled display values only; native code interpretation and validation stay in the Rust view. */
 export function databasePropertiesReport(): DatabasePropertiesReport {
@@ -42,6 +42,6 @@ export function databasePropertiesReport(): DatabasePropertiesReport {
 export function databasePropertiesHealthReport(view: DatabasePropertiesReport | null = databasePropertiesReport()): Report {
   return healthReportFixture({ snapshot: { id: "database-properties-test", server: { engine: "mssql" }, resources: [], pressure: null,
     sources: [{ source: "database-properties", state: view ? "partial" : "unavailable", reason: null }] },
-    sections: view ? [nativeSection({ kind: "database_properties", body: view })] : [],
+    sections: view ? [ownSection({ engine: "mssql", report: { kind: "database_properties", body: view } })] : [],
   });
 }

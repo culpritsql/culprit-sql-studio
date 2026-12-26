@@ -1,12 +1,16 @@
 //! Selected-database catalog facts retain their native clock and scope independently of current scan ownership.
 use crate::{
-    facts::{MssqlFact, snapshot::SnapshotSample},
+    facts::{
+        MssqlFact,
+        snapshot::{FactIn, SnapshotSample},
+    },
     operations::current::points::CurrentPoint,
 };
 use culprit_model::{Error, Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
 use culprit_protocol::captured_snapshot::OperationalSource;
 use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
+use culprit_protocol::{own_rows::HostRow, saved_report::OwnRead};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -351,11 +355,24 @@ impl DatabasePropertiesRead {
         Row: SnapshotSample<NativeFact = MssqlFact<Request, Source, Row>> + 'row,
     {
         let (coverage, observation) = DatabasePropertiesObservation::recorded(source, rows)?;
-        let context = ObservationReadContext::Native { context: Box::new(source.operational_context()?) };
+        Self::at(source.operational_context()?, coverage, observation, read_complete)
+    }
+
+    pub fn from_read<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<Self> {
+        let (coverage, observation) = DatabasePropertiesObservation::lent(read)?;
+        Self::at(read.context.clone(), coverage, observation, read.is_complete())
+    }
+
+    fn at(
+        context: NativeReadContext,
+        source: StateSourceCoverage,
+        observation: Option<DatabasePropertiesObservation>,
+        read_complete: bool,
+    ) -> Result<Self> {
         let read = Self {
-            target: source.target_partition().0.clone(),
-            context,
-            source: coverage,
+            target: context.target.clone(),
+            context: ObservationReadContext::Native { context: Box::new(context) },
+            source,
             observation: observation.map(Box::new),
             read_complete,
         };

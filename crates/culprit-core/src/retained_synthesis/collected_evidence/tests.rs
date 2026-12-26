@@ -38,6 +38,7 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, Tel
 use std::sync::Arc;
 
 use crate::test_support::captures::{self, ReadOnlyFixture};
+use crate::test_support::{DATABASE_PROPERTIES, own_report};
 
 #[tokio::test]
 async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_archives() {
@@ -126,7 +127,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
             assert_eq!(snapshot.source_outcome(id).unwrap().state, *state);
         }
         let sections = &report.sections;
-        assert_eq!(sections.database_properties().is_some(), owns_sections);
+        assert_eq!(own_report(sections, DATABASE_PROPERTIES).is_some(), owns_sections);
         assert_eq!(sections.section("memory_clerks").is_some(), owns_sections);
         assert_eq!(sections.instance_resources().is_some(), owns_sections);
         assert_eq!(sections.performance_counters().is_some_and(|reports| !reports.is_empty()), owns_sections);
@@ -1848,7 +1849,7 @@ async fn an_operational_source_label_cannot_select_another_engines_storage_proje
         // The same label brings SQL Server's storage projection only into SQL Server's own capture.
         let own_storage = owner.id() == mssql.id();
         assert_eq!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_some(), own_storage);
-        assert!(own_storage || report.sections.database_properties().is_none());
+        assert!(own_storage || own_report(&report.sections, DATABASE_PROPERTIES).is_none());
 
         let refused = DeliveryProblem::Integrity.error().detail;
         let other = if own_storage { postgres } else { mssql };

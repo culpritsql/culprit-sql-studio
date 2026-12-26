@@ -88,8 +88,7 @@ async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_
         assert_eq!(context.records.len(), rows.len());
         assert_eq!(serde_json::to_value(registered).unwrap(), serde_json::to_value(direct.report).unwrap());
         assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(direct.context).unwrap());
-        assert!(read(MssqlCaptureAnalysis::DatabaseProperties).is_err());
-        assert!(collected_resources::database_properties_in(&capture, &roster).is_err());
+        assert!(crate::capture_fixtures::own_reports::database_properties::explain(&capture).is_err());
         assert!(read(MssqlCaptureAnalysis::Section(LabelledSection::TempdbMetadataMemory)).is_err());
         assert!(section(&capture, LabelledSection::TempdbMetadataMemory).is_err());
     }

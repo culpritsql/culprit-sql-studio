@@ -36,7 +36,6 @@ pub trait EvidencePresenter {
 
 mod activity;
 mod capacity;
-mod catalog;
 mod operations;
 mod queries;
 mod sections;
@@ -95,7 +94,6 @@ fn present_selected(
         Some(Analysis::WaitCounters) => view.wait_counters(),
         Some(Analysis::Tuning) => view.tuning(),
         Some(Analysis::Cleanup) => view.cleanup(),
-        Some(Analysis::DatabaseProperties) => view.database_properties(),
         Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),
         Some(Analysis::InstanceResources) => view.instance_resources(),

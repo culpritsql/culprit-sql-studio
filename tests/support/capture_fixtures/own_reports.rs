@@ -69,6 +69,7 @@ own_reports! {
     cdc => Cdc(Vec<culprit_mssql::operations::cdc::CdcReport>),
     change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>),
     columnstore_rowgroups => ColumnstoreRowgroups(Box<culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport>),
+    database_properties => DatabaseProperties(Box<culprit_mssql::catalog::database_properties::DatabasePropertiesReport>),
     full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
     index_configuration => IndexConfiguration(Vec<culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport>),
     indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>),

@@ -7,6 +7,7 @@ mod backup_history;
 mod cdc;
 mod change_feed;
 mod columnstore_rowgroups;
+mod database_properties;
 mod full_text_populations;
 mod index_configuration;
 mod indexed_views;

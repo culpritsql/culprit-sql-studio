@@ -65,7 +65,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             cases::counter_ratios::counter_ratio_evidence(cases::counter_ratios::CounterRatioCase::Exact)
         }
         Analysis::PerformanceCounters => performance_counter_evidence(PerformanceCounterCase::Exact),
-        Analysis::DatabaseProperties => database_properties_evidence(DatabasePropertiesCase::Exact),
         Analysis::InstanceResources => instance_resource_evidence(InstanceResourceCase::Exact),
         Analysis::ManagedInstanceResources => managed_instance_resource_case(ManagedInstanceResourceCase::Complete),
         Analysis::Storage => storage_evidence(StorageCase::Exact),
@@ -77,6 +76,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "columnstore-rowgroups" => columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
             "cdc" => cdc_evidence(CdcCase::ErrorAndProgress),
             "change-feed" => change_feed_evidence(ChangeFeedCase::ProgressAndError),
+            "database-properties" => database_properties_evidence(DatabasePropertiesCase::Exact),
             "full-text-populations" => full_text_population_evidence(FullTextPopulationCase::Processing),
             "index-configuration" => index_configuration_evidence(IndexConfigurationCase::Mixed),
             "indexed-views" => indexed_views_evidence(IndexedViewsCase::Present),

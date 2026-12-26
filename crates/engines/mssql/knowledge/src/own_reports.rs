@@ -6,7 +6,7 @@ mod columnstore_rowgroups;
 pub mod compiler_admission;
 pub mod completed_spills;
 pub mod counter_ratios;
-pub mod database_properties;
+mod database_properties;
 pub mod full_text_populations;
 pub mod index_configuration;
 pub mod indexed_views;
@@ -29,6 +29,7 @@ mod task_space;
 use crate::{
     backup_history::BackupHistoryReport,
     catalog::{
+        database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesReport},
         indexes::{configuration_report::IndexConfigurationReport, indexed_views_report::IndexedViewsReport},
         tables::{TableFullTextReport, TableTemporalReport},
     },
@@ -92,6 +93,12 @@ culprit_check_kit::own_reports! {
             text: columnstore_rowgroups::text,
             shown: columnstore_rowgroups::shown,
         },
+        database_properties => DatabaseProperties(Box<DatabasePropertiesReport>) {
+            own_screen: "each meaning stands beside the engine's own code and description",
+            header: report_sections::database_properties,
+            text: database_properties::text,
+            shown: database_properties::shown,
+        },
         full_text_populations => FullTextPopulations(Vec<FullTextPopulationReport>) {
             own_screen: "each saved read is about one index, with every filling that was running then",
             header: report_sections::full_text_populations,
@@ -144,6 +151,7 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
         ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
         ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
+        ReportDecl { slot: slot::DATABASE_PROPERTIES, explain: database_properties::scanned },
         ReportDecl { slot: slot::INDEX_CONFIGURATION, explain: index_configuration::scanned },
         ReportDecl { slot: slot::INDEXED_VIEWS, explain: indexed_views::scanned },
         ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
@@ -210,6 +218,18 @@ where
                 json: columnstore_rowgroups::local,
             }),
             explain: columnstore_rowgroups::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::DatabaseProperties,
+            datasets: &[DatasetFields::Operational],
+            place: ReportPlace::Database,
+            sources: ReadSources::Only(DATABASE_PROPERTIES_SOURCE),
+            archive: Archive::Original("database-properties"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Refused,
+                json: database_properties::local,
+            }),
+            explain: database_properties::saved,
         },
         SavedReportDecl {
             kind: MssqlReportKind::FullTextPopulations,
@@ -296,7 +316,10 @@ where
             MssqlReportKind::TableMemory => Some(|scan, read| SavedOriginals::TableMemory.append(scan, read)),
             // A scan reads its tables itself.
             MssqlReportKind::TableFullText | MssqlReportKind::TableTemporal => None,
-            MssqlReportKind::BackupHistory | MssqlReportKind::ColumnstoreRowgroups | MssqlReportKind::TaskSpace => None,
+            MssqlReportKind::BackupHistory
+            | MssqlReportKind::DatabaseProperties
+            | MssqlReportKind::ColumnstoreRowgroups
+            | MssqlReportKind::TaskSpace => None,
         }
     }
 }

@@ -77,9 +77,7 @@ async fn table_action_cannot_read_past_its_original_byte_budget_or_borrow_an_ope
                 route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
-                analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties
-                ),
+                analysis: own_reports::database_properties::ANALYSIS,
                 operation: guard.handle()
             })
             .await

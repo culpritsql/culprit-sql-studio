@@ -153,3 +153,11 @@ pub(crate) fn failing_hour(query: NativeQueryIdentity) -> (RecordedHour, Ledger)
     let hour = RecordedHour::new(CollectedQueryPopulation::Unpartitioned, from, until);
     (RecordedHour { heavy: vec![heavy], ..hour }, ledger)
 }
+
+/// The report of this kind, where the scan has one.
+pub(crate) fn own_report(sections: &crate::SectionSet, kind: crate::EngineReportKind) -> Option<&crate::EngineReport> {
+    sections.engine_reports().find(|own| own.kind() == kind)
+}
+
+pub(crate) const DATABASE_PROPERTIES: crate::EngineReportKind =
+    crate::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::DatabaseProperties);

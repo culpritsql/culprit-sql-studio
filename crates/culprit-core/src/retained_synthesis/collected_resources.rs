@@ -17,7 +17,7 @@ mod state;
 use super::activity;
 use state::CapturedState;
 mod blocking;
-pub use crate::local_capture_analysis::mssql::{database_properties_in, performance_counters_in};
+pub use crate::local_capture_analysis::mssql::performance_counters_in;
 pub use blocking::blocking_in;
 mod cached_plans;
 pub use cached_plans::cached_plans_in;

@@ -1,6 +1,7 @@
-use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::{ReadOnlyFixture, own_reports};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_core::retained_synthesis::collected_resources::engine_report_in;
 use culprit_core::{source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::original_projection::state::CapturedRows;
@@ -52,19 +53,14 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    let full = culprit_portable_roster::builtin_roster();
-    let owner_only = culprit_core::retained_synthesis::collected_resources::database_properties_in(
-        &archive,
-        &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
-    )
-    .unwrap();
-    let every_engine =
-        culprit_core::retained_synthesis::collected_resources::database_properties_in(&archive, &full).unwrap();
+    let explain = |roster: &Roster| engine_report_in(&archive, roster, own_reports::database_properties::KIND);
+    let owner_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner_only = explain(&owner_only).unwrap();
+    let every_engine = explain(&culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(serde_json::to_vec(&owner_only).unwrap(), serde_json::to_vec(&every_engine).unwrap());
 
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
-    let error =
-        culprit_core::retained_synthesis::collected_resources::database_properties_in(&archive, &excluded).unwrap_err();
+    let error = explain(&excluded).unwrap_err();
     assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mssql"));

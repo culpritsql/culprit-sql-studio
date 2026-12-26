@@ -53,8 +53,6 @@ pub use blocking::blocking;
 mod connection_outcomes;
 mod instance_resources;
 pub use instance_resources::instance_resources;
-mod database_properties;
-pub use database_properties::database_properties;
 mod counter_ratios;
 mod performance_counters;
 pub use performance_counters::{performance_counters, populations as performance_counter_populations};

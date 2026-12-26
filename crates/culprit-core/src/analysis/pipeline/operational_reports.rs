@@ -252,6 +252,8 @@ pub fn shared_sections(shared: &mut Snapshot, owner: Engine, roster: &Roster) ->
 mod tests {
     use super::{Snapshot, context};
     use crate::analysis::labelled::explain_scan;
+    use crate::test_support::{DATABASE_PROPERTIES, own_report};
+    use culprit_check_kit::own_reports::ReportBody;
     use culprit_model::EngineId;
     use culprit_model::coverage::{SourceOutcome, SourceState};
     use culprit_mssql_portable::capture::LabelledSection;
@@ -289,7 +291,7 @@ mod tests {
             assert!(reports.instance_resources().is_none());
             assert!(reports.performance_counters().unwrap_or_default().is_empty());
             assert!(reports.section("memory_clerks").is_none());
-            assert!(reports.database_properties().is_none());
+            assert!(own_report(&reports, DATABASE_PROPERTIES).is_none());
             assert!(reports.section(culprit_mssql::suspect_pages::SOURCE).is_none());
         }
     }
@@ -344,7 +346,7 @@ mod tests {
             instance.into_iter().next().unwrap().unwrap(),
             reports.into_iter().collect::<Result<Vec<_>, _>>().unwrap(),
             explain_scan(LabelledSection::MemoryClerks, &raw).unwrap().unwrap(),
-            culprit_mssql::own_reports::database_properties::scanned(&context(&raw, access), &raw).unwrap().unwrap(),
+            culprit_mssql::catalog::database_properties::missing_original(SourceState::Unavailable),
             explain_scan(LabelledSection::SuspectPages, &raw).unwrap().unwrap(),
         );
         assert_eq!(unavailable.0.source_state, SourceState::Unavailable);
@@ -363,7 +365,7 @@ mod tests {
                 reports.instance_resources().unwrap(),
                 reports.performance_counters().unwrap_or_default(),
                 reports.section("memory_clerks").unwrap(),
-                reports.database_properties().unwrap(),
+                ReportBody(own_report(&reports, DATABASE_PROPERTIES).unwrap()),
                 section,
             );
             assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);

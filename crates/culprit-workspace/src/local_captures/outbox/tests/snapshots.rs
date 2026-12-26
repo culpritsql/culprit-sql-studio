@@ -9,6 +9,7 @@ mod change_feed;
 use crate::capture_fixtures::{
     change_feed::{ChangeFeedCase, change_feed_evidence},
     database_properties::{DatabasePropertiesCase, database_properties_evidence},
+    own_reports,
     performance_counters::{
         PerformanceCounterCase,
         database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
@@ -216,18 +217,12 @@ async fn native_counter_and_database_property_visibility_remain_separate_from_fu
         let result = analyze(
             &reader(&fixture, CompletedCaptureBudget::default()),
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
+            own_reports::database_properties::ANALYSIS,
         )
         .await
         .unwrap();
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::DatabaseProperties(
-            report,
-        )) = result.report()
-        else {
-            panic!()
-        };
+        let LocalSnapshotReport::Engine(report) = result.report() else { panic!() };
+        let report = own_reports::database_properties::only(report);
         assert_eq!(report.source_state, Some(expected));
         assert_eq!(report.read_complete, Some(true));
         if expected == SourceState::Unavailable {
@@ -245,7 +240,7 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
         LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
         ),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties),
+        own_reports::database_properties::ANALYSIS,
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
             culprit_mssql_portable::capture::LabelledSection::ConfiguredLogRates,
         )),
@@ -373,9 +368,7 @@ async fn selected_database_counters_reuse_one_original_local_reader_and_keep_the
         assert_eq!(fixture.manifest.source_queries, 0);
         for other in [
             LocalCaptureAnalysisKind::Storage,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
-            ),
+            own_reports::database_properties::ANALYSIS,
             LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
         ] {
             assert_eq!(

@@ -1,26 +1,24 @@
 use super::*;
+use crate::capture_fixtures::database_properties::{DatabasePropertiesCase, database_properties_evidence};
 use culprit_model::t;
-
-use crate::capture_fixtures::database_properties::DatabasePropertiesCase;
-use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
+use culprit_mssql::catalog::database_properties::{DatabasePropertiesRead, DatabasePropertiesReport};
 
 fn replay(case: DatabasePropertiesCase) -> (DatabasePropertiesRead, DatabasePropertiesReport) {
-    let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
+    let (source, rows) = database_properties_evidence(case);
     let read =
         DatabasePropertiesRead::from_rows(&source, rows.iter().map(|record| record.operational().unwrap()), true)
             .unwrap();
-    let report = culprit_mssql::catalog::database_properties::explain(
-        &read,
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-    )
-    .unwrap();
-    (read, report)
+    (read, own_reports::database_properties::explained(&source, &rows))
+}
+
+fn words(report: &DatabasePropertiesReport) -> String {
+    text(own_reports::database_properties::finished(report.clone()))
 }
 
 #[test]
 fn text_retains_native_code_unknown_zero_clock_and_original_source_without_configuration_advice() {
     let (_, report) = replay(DatabasePropertiesCase::UnknownCodes);
-    let rendered = database_properties(&report);
+    let rendered = words(&report);
     assert!(rendered.contains("255"));
     assert!(rendered.contains("ONLINE"));
     assert!(rendered.contains(&t!("view.database_properties.unknown")));
@@ -39,7 +37,7 @@ fn a_native_no_record_sentinel_and_unknown_metadata_keep_distinct_plain_text_val
         (DatabasePropertiesCase::UnknownValues, t!("view.database_properties.unknown")),
     ] {
         let (read, report) = replay(case);
-        let rendered = database_properties(&report);
+        let rendered = words(&report);
         assert!(rendered.contains(&t!(
             "view.counter_ratios.cli.metric",
             label = t!("view.database_properties.field.last_good_checkdb"),
@@ -66,7 +64,7 @@ fn canonical_auto_shrink_configuration_and_unknown_are_rendered_without_a_shrink
         (DatabasePropertiesCase::UnknownValues, t!("view.database_properties.unknown")),
     ] {
         let (_, report) = replay(case);
-        let text = database_properties(&report);
+        let text = words(&report);
         assert!(text.contains(&t!(
             "view.counter_ratios.cli.metric",
             label = t!("view.database_properties.field.auto_shrink"),
@@ -104,7 +102,7 @@ fn canonical_standby_and_delayed_durability_states_are_present_without_restore_o
             report.fields.iter().find(|field| field.key == key).unwrap().value.as_deref(),
             Some(expected.as_str())
         );
-        let text = database_properties(&report);
+        let text = words(&report);
         assert!(text.contains(&t!("view.counter_ratios.cli.metric", label = label, value = expected)));
         assert!(!text.contains("ALTER DATABASE"));
         assert!(!text.contains("RESTORE LOG"));
@@ -119,7 +117,7 @@ fn canonical_service_broker_configuration_and_unknown_render_without_enablement_
         (DatabasePropertiesCase::UnknownValues, t!("view.database_properties.unknown")),
     ] {
         let (_, report) = replay(case);
-        let rendered = database_properties(&report);
+        let rendered = words(&report);
         assert!(rendered.contains(&t!(
             "view.counter_ratios.cli.metric",
             label = t!("view.database_properties.field.broker_enabled"),
@@ -135,7 +133,7 @@ fn canonical_service_broker_configuration_and_unknown_render_without_enablement_
 fn canonical_catalog_features_keep_their_exact_field_values_and_limits_in_plain_text() {
     for case in DatabasePropertiesCase::ALL {
         let (_, report) = replay(case);
-        let rendered = database_properties(&report);
+        let rendered = words(&report);
         assert!(rendered.contains(&t!("view.database_properties.limit.features")));
         for command in ["ALTER DATABASE", "sp_replicationdboption", "DBCC", "fixture.invalid"] {
             assert!(!rendered.contains(command));

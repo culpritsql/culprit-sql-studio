@@ -25,7 +25,6 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
         | MssqlCaptureAnalysis::InstanceResources => true,
         MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::PerformanceCounters
-        | MssqlCaptureAnalysis::DatabaseProperties
         | MssqlCaptureAnalysis::Compilation
         | MssqlCaptureAnalysis::RequestMemory
         | MssqlCaptureAnalysis::CompletedSpills => false,
@@ -52,10 +51,6 @@ pub(super) fn snapshot_with(
             Some(policy) => wire::instance_resources::value_with(report, policy),
             None => wire::instance_resources::local_operator_value(report),
         },
-        MssqlSnapshotReport::DatabaseProperties(report) => {
-            super::requires_query_grant(policy)?;
-            database_properties(report)
-        }
         MssqlSnapshotReport::Compilation(report) => {
             super::requires_query_grant(policy)?;
             compilation(analysis, report)
@@ -69,27 +64,6 @@ pub(super) fn snapshot_with(
             return completed_spills(analysis, report);
         }
     })
-}
-
-fn database_properties(report: &crate::reports::mssql::DatabasePropertiesReport) -> Value {
-    let origin_fields_available = report.origin_fields().count();
-    let origin_limit = crate::reports::mssql::DatabasePropertiesReport::MAX_ORIGIN_FIELDS;
-    json!({
-        "title":report.title,"summary":report.summary,"source_state":report.source_state,
-        "read_complete":report.read_complete,"observed_at":report.observed_at,"limitations":report.limitations,
-        "fields":report.fields.iter().take(ENTRY_LIMIT).map(database_property_field).collect::<Vec<_>>(),
-        "native_origin_fields":report.origin_fields().take(origin_limit).map(database_property_field).collect::<Vec<_>>(),
-        "native_origin_fields_available":origin_fields_available,
-        "native_origin_fields_limited":origin_fields_available>origin_limit,
-        "fields_available":report.fields.len(),
-        "fields_presented":report.fields.len().min(ENTRY_LIMIT),"fields_omitted":report.fields.len().saturating_sub(ENTRY_LIMIT),
-        "fields_limited":report.fields.len()>ENTRY_LIMIT,
-    })
-}
-
-fn database_property_field(field: &culprit_mssql_portable::reports::catalog::DatabasePropertyField) -> Value {
-    json!({"key":field.key,"label":field.label,"value":field.value,
-        "native_code":field.native_code,"native_description":field.native_description})
 }
 
 fn compilation(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::CompilationReport) -> Value {

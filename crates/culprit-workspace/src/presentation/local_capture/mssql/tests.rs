@@ -1,4 +1,6 @@
 use super::*;
+use crate::capture_fixtures::own_reports;
+use culprit_check_kit::own_reports::OwnReport;
 use culprit_core::telemetry::*;
 use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
@@ -182,6 +184,8 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
     let path = directory.0.join("snapshot.json");
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     for (native, expected) in [
         (Some("2019-12-28T23:10:00.003"), Some("2019-12-28T23:10:00.003".to_owned())),
         (Some("1900-01-01T00:00:00.000"), Some(culprit_model::t!("view.database_properties.checkdb_not_recorded"))),
@@ -219,8 +223,10 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
         .unwrap();
         std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
         // File reanalysis invokes the production pure interpretation without a provider or new dependency.
-        let report = workspace.reports().analyze_file(&path).unwrap().sections.database_properties().unwrap().clone();
-        let value = database_properties(&report);
+        let report = workspace.reports().analyze_file(&path).unwrap();
+        let own = report.sections.engine_reports().find(|own| own.kind() == own_reports::database_properties::KIND);
+        let policy = culprit_model::disclosure::SqlDisclosure::redacted(owner.clone());
+        let value = own.unwrap().shown(policy).only().unwrap();
         assert_eq!(value["fields_available"], 37);
         assert_eq!(value["fields_presented"], ENTRY_LIMIT);
         assert_eq!(value["fields_omitted"], 32);

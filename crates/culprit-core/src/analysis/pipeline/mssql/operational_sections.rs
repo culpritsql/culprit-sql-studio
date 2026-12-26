@@ -34,8 +34,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::COUNTER_RATIOS.bind(|report| report.scanned(own::counter_ratios::scanned, NativeDetail::CounterRatios)),
     slot::MANAGED_INSTANCE_RESOURCES
         .bind(|report| report.scanned(own::managed_instance::scanned, NativeDetail::ManagedInstanceResources)),
-    slot::DATABASE_PROPERTIES
-        .bind(|report| report.scanned(own::database_properties::scanned, NativeDetail::DatabaseProperties)),
     slot::STORAGE.bind(|report| report.scanned(own::storage::scanned, NativeDetail::Storage)),
     slot::INSTANCE_RESOURCES
         .bind(|report| report.scanned(own::instance_resources::scanned, NativeDetail::InstanceResources)),

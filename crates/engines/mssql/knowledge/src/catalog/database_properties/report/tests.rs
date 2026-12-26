@@ -4,12 +4,8 @@ use crate::catalog::database_properties::{
     DatabasePropertyCode, IntegrityCheck, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     MssqlDatabaseReplicaRoleUnavailable,
 };
-use culprit_model::{Engine, Roster, SourceState, StateSourceCoverage};
+use culprit_model::{SourceState, StateSourceCoverage};
 use culprit_protocol::ObservationReadContext;
-
-fn owner() -> Engine {
-    Roster::new([&culprit_mssql_portable::PROFILE], &[]).unwrap().require(&crate::ID).unwrap()
-}
 
 fn read() -> DatabasePropertiesRead {
     let point: DatabasePropertiesObservation = serde_json::from_str(include_str!(concat!(
@@ -41,7 +37,7 @@ fn unavailable_properties_still_require_the_original_database_owner() {
         None,
     );
     read.observation = None;
-    assert_eq!(explain(&read, owner()).unwrap().source_state, Some(SourceState::Unavailable));
+    assert_eq!(explain(&read).unwrap().source_state, Some(SourceState::Unavailable));
     read.target = culprit_model::DatabaseIdentity::server(
         culprit_model::EngineId::from_static("test-extension"),
         "sample",
@@ -52,7 +48,7 @@ fn unavailable_properties_still_require_the_original_database_owner() {
     .into();
     assert!(read.is_valid());
     let expected: culprit_model::Error = culprit_model::EngineRefusal::InvalidSource.into();
-    let refused = explain(&read, owner()).unwrap_err();
+    let refused = explain(&read).unwrap_err();
     assert_eq!(refused.code, expected.code);
     assert_eq!(refused.message, expected.message);
 }
@@ -63,7 +59,7 @@ fn one_interpretation_preserves_native_codes_zero_unknown_and_independent_connec
     point.updateability = Some("READ_ONLY".into());
     point.catalog_state.code = Some(255);
     point.auto_update_statistics_async = None;
-    let report = explain(&read, owner()).unwrap();
+    let report = explain(&read).unwrap();
     assert_eq!(report.fields.len(), 37);
     assert_eq!(field(&report, "catalog_read_only").value.as_deref(), Some(t!("view.database_properties.no").as_str()));
     assert_eq!(
@@ -82,7 +78,7 @@ fn body_read_gaps_and_unavailable_or_inapplicable_sources_never_become_measured_
     let mut read = read();
     read.observation = None;
     read.read_complete = false;
-    let report = explain(&read, owner()).unwrap();
+    let report = explain(&read).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(report.native_source.as_ref().unwrap().records, 1);
     assert!(report.fields.is_empty());
@@ -96,10 +92,10 @@ fn body_read_gaps_and_unavailable_or_inapplicable_sources_never_become_measured_
     ] {
         read.source = source.clone();
         read.read_complete = true;
-        assert_eq!(explain(&read, owner()).unwrap().source_state, Some(source.state));
+        assert_eq!(explain(&read).unwrap().source_state, Some(source.state));
     }
     read.source = StateSourceCoverage::collected(DATABASE_PROPERTIES_SOURCE.into(), 1);
-    assert!(explain(&read, owner()).is_err(), "read-complete must not hide a missing original body");
+    assert!(explain(&read).is_err(), "read-complete must not hide a missing original body");
 }
 
 #[test]
@@ -179,7 +175,7 @@ fn last_recorded_checkdb_is_informational_primary_reported_metadata_with_unknown
         let point = read.observation.as_mut().unwrap();
         point.last_good_checkdb_without_offset = native.map(str::to_owned);
         point.updateability = Some("READ_ONLY".into());
-        let report = explain(&read, owner()).unwrap();
+        let report = explain(&read).unwrap();
         let check = field(&report, "last_good_checkdb_without_offset");
         assert_eq!(check.value, expected);
         assert_eq!(check.label, t!("view.database_properties.field.last_good_checkdb"));
@@ -199,7 +195,7 @@ fn auto_shrink_remains_recorded_configuration_with_an_explicit_unknown_and_no_ne
     ] {
         let mut original = read();
         original.observation.as_mut().unwrap().auto_shrink = native;
-        let report = explain(&original, owner()).unwrap();
+        let report = explain(&original).unwrap();
         let property = field(&report, "auto_shrink");
         assert_eq!(property.label, t!("view.database_properties.field.auto_shrink"));
         assert_eq!(property.value, expected);
@@ -226,7 +222,7 @@ fn standby_and_delayed_durability_are_independent_catalog_facts_not_role_transac
         let point = read.observation.as_mut().unwrap();
         point.in_standby = standby;
         point.delayed_durability = DatabasePropertyCode { code, description: Some("DISABLED".into()) };
-        let report = explain(&read, owner()).unwrap();
+        let report = explain(&read).unwrap();
         assert_eq!(
             field(&report, "in_standby").value,
             standby.map(|value| if value {
@@ -253,7 +249,7 @@ fn service_broker_enablement_remains_informational_in_partial_sources_without_me
         let mut original = read();
         original.observation.as_mut().unwrap().broker_enabled = native;
         original.source = StateSourceCoverage::observed(DATABASE_PROPERTIES_SOURCE.into(), 1, false);
-        let report = explain(&original, owner()).unwrap();
+        let report = explain(&original).unwrap();
         let broker = field(&report, "broker_enabled");
         assert_eq!(broker.label, t!("view.database_properties.field.broker_enabled"));
         assert_eq!(broker.value, expected);
@@ -287,7 +283,7 @@ fn independent_feature_and_replication_bits_are_recorded_configuration_even_with
             value[selected] = serde_json::to_value(native).unwrap();
             original.observation = Some(Box::new(serde_json::from_value(value).unwrap()));
             original.source = StateSourceCoverage::observed(DATABASE_PROPERTIES_SOURCE.into(), 1, false);
-            let report = explain(&original, owner()).unwrap();
+            let report = explain(&original).unwrap();
             let property = field(&report, selected);
             let enabled_wording =
                 matches!(selected, "encrypted" | "change_feed_enabled" | "accelerated_recovery_enabled");
@@ -327,7 +323,7 @@ fn containment_interpretation_uses_only_the_original_native_code_and_retains_unk
         let mut original = read();
         original.observation.as_mut().unwrap().containment =
             DatabasePropertyCode { code, description: Some("PARTIAL".into()) };
-        let report = explain(&original, owner()).unwrap();
+        let report = explain(&original).unwrap();
         let property = field(&report, "containment");
         assert_eq!(property.value, expected);
         assert_eq!(property.native_code, code.map(|value| value.to_string()));
@@ -342,7 +338,7 @@ fn original_catalog_id_and_created_or_renamed_time_do_not_borrow_current_or_utc_
     let point = original.observation.as_mut().unwrap();
     point.catalog_database_id = "42".into();
     let created = point.catalog_created_without_offset.clone();
-    let report = explain(&original, owner()).unwrap();
+    let report = explain(&original).unwrap();
     assert_eq!(report.native_database_id.as_deref(), Some("5"));
     assert_eq!(field(&report, "native_database_id").value.as_deref(), Some("5"));
     assert_eq!(field(&report, "catalog_database_id").value.as_deref(), Some("42"));
@@ -351,7 +347,7 @@ fn original_catalog_id_and_created_or_renamed_time_do_not_borrow_current_or_utc_
     assert!(field(&report, "local_replica_role").value.is_none());
     assert!(!serde_json::to_string(&report).unwrap().contains("age_seconds"));
     original.observation.as_mut().unwrap().catalog_created_without_offset = None;
-    assert!(field(&explain(&original, owner()).unwrap(), "catalog_created_without_offset").value.is_none());
+    assert!(field(&explain(&original).unwrap(), "catalog_created_without_offset").value.is_none());
 }
 
 #[test]
@@ -373,7 +369,7 @@ fn original_local_role_and_native_null_are_separate_from_updateability_and_geo_o
                 group_database_id: "71bd65c3-bd16-4d08-b5ae-d72e3bf2f6d4".into(),
                 is_primary: native,
             });
-        let report = explain(&original, owner()).unwrap();
+        let report = explain(&original).unwrap();
         assert_eq!(field(&report, "local_replica_role").value, expected);
         assert_eq!(
             field(&report, "local_replica_role_source").value.as_deref(),
@@ -386,7 +382,7 @@ fn original_local_role_and_native_null_are_separate_from_updateability_and_geo_o
     }
     original.observation.as_mut().unwrap().local_replica_role =
         Some(MssqlDatabaseReplicaRole::NotInAvailabilityGroup { observed_at: at });
-    let report = explain(&original, owner()).unwrap();
+    let report = explain(&original).unwrap();
     assert_eq!(field(&report, "local_replica_role").value, Some(t!("view.database_properties.role.not_in_group")));
     assert_eq!(field(&report, "local_replica_role_source").value.as_deref(), Some("sys.databases"));
 }
@@ -407,7 +403,7 @@ fn role_denial_layout_and_missing_or_ambiguous_rows_leave_other_original_propert
             reason,
             native_error_number: (reason == R::PermissionDenied).then_some(229),
         });
-        let report = explain(&original, owner()).unwrap();
+        let report = explain(&original).unwrap();
         assert!(field(&report, "local_replica_role").value.is_none());
         assert!(report.limitations.contains(&expected));
         assert_eq!(field(&report, "catalog_database_id").value.as_deref(), Some("5"));

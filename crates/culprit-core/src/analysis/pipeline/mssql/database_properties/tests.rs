@@ -1,5 +1,6 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::pipeline::operational_reports;
+use crate::test_support::{DATABASE_PROPERTIES, own_report};
 use culprit_model::StateSourceCoverage;
 use culprit_mssql::catalog::database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, MssqlDatabaseReplicaRole,
@@ -35,7 +36,7 @@ fn read() -> DatabasePropertiesRead {
 fn properties(mut snapshot: Snapshot) -> serde_json::Value {
     let access = crate::analysis::test_engine_access(&snapshot);
     let sections = operational_reports::explain(&mut snapshot, access).unwrap();
-    serde_json::to_value(sections.database_properties().unwrap()).unwrap()
+    serde_json::to_value(own_report(&sections, DATABASE_PROPERTIES).unwrap()).unwrap()
 }
 
 #[test]
