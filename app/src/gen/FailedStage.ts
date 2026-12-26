@@ -14,6 +14,10 @@ stage: string,
  */
 broken: string | null, 
 /**
+ * It's broken because its work takes longer than it may. So no code is wrong, but this machine is too slow for it.
+ */
+out_of_time: boolean, 
+/**
  * How many are to be tried again.
  */
 resting: number, given_up_today: number, 

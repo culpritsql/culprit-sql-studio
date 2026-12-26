@@ -3,4 +3,4 @@
 /**
  * What the statement of an answer is in its case. The first ones say most.
  */
-export type AnsweredStatementKind = "responsible" | "supported" | "possible" | "suffered" | "current" | "previous";
+export type AnsweredStatementKind = "responsible" | "supported" | "supported-batch" | "possible" | "suffered" | "current" | "previous";

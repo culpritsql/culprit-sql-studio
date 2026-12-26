@@ -3,6 +3,7 @@ import type { Actionability } from "./Actionability";
 import type { DigestDetail } from "./DigestDetail";
 import type { PlanBaseline } from "./PlanBaseline";
 import type { Severity } from "./Severity";
+import type { StatementId } from "./StatementId";
 import type { VerificationBasis } from "./VerificationBasis";
 
 export type DigestFinding = { 
@@ -43,6 +44,11 @@ count?: number | null,
  * In `since.again` only: how many happened since the previous digest's scan.
  */
 count_since?: number | null, 
+/**
+ * The statement, if the finding only says how much of the recorded work it did. Whichever check says that in the next
+ * digest, it's the same finding.
+ */
+recorded_work?: StatementId, 
 /**
  * The originating check, for evidence-aware comparisons of saved digests.
  */

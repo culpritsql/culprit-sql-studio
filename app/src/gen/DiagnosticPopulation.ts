@@ -3,4 +3,4 @@ import type { ActivityPopulation } from "./ActivityPopulation";
 import type { CollectedQueryPopulation } from "./CollectedQueryPopulation";
 import type { TelemetryRange } from "./TelemetryRange";
 
-export type DiagnosticPopulation<Source> = { "kind": "activity", population: ActivityPopulation, } | { "kind": "source", source: Source, range: TelemetryRange, } | { "kind": "query-history", history: CollectedQueryPopulation, };
+export type DiagnosticPopulation<Source> = { "kind": "activity", population: ActivityPopulation, } | { "kind": "source", source: Source, range: TelemetryRange, } | { "kind": "query-history", history: CollectedQueryPopulation, } | { "kind": "counted-history", history: CollectedQueryPopulation, };

@@ -2,7 +2,8 @@
 import type { NativeIdentity } from "./NativeIdentity";
 
 /**
- * The server's handle of a batch or a procedure. It is no statement: counters, plans and Query Store are kept for each
+ * The server's handle of a batch or a procedure, or the name of a batch that its source shows without one. It is no
+ * statement: counters, plans and Query Store are kept for each
  * statement, so this has a type of its own, and nothing there can be looked up with it.
  */
 export type CodeIdentity = NativeIdentity;

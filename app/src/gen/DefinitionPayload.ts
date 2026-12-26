@@ -9,7 +9,7 @@ export type DefinitionPayload = { "state": "available", text: string, sha256: Sh
  */
 recompile_on_execution?: boolean, 
 /**
- * The source keeps only the beginning of a long text, and this one fills its room. So it can look like another
- * query, and only an ID from the source says which one it is.
+ * Only the beginning of a long text, which filled the room of its source or of the case that it was saved with. So
+ * it can look like another query, and only an ID from the source says which one it is.
  */
-cut_by_source?: boolean, } | { "state": "unavailable", reason: PayloadUnavailable, };
+is_cut?: boolean, } | { "state": "unavailable", reason: PayloadUnavailable, };

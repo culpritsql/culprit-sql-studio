@@ -17,4 +17,9 @@ omitted_entries: number, omitted_edges: number, omitted_shared_waits: number,
  * Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
  * stay.
  */
-omits_looks: boolean, };
+omits_looks: boolean, 
+/**
+ * Some texts were too long for the case and have only their beginning here. The rows that are linked beside them have
+ * more.
+ */
+shortens_texts: boolean, };

@@ -15,7 +15,8 @@ score: number,
  */
 waiting: DerivedWaiting | null, 
 /**
- * Every kind of recorded work of which the statement did most, the largest share first, each with both amounts.
+ * Every kind of recorded work of which the statement did most, the largest share first, each with both amounts. If
+ * somebody was seen waiting, it's the part that the statement had of all such waiting in that hour, however small.
  */
 shares: Array<RecordedShare>, 
 /**

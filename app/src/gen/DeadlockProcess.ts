@@ -11,6 +11,16 @@ id: string,
  */
 session: string | null, victim: boolean, statement: string | null, 
 /**
+ * What the server calls every statement of this shape. Its query history has the statement that waited under the same
+ * hash, with its whole text.
+ */
+query_hash?: string, 
+/**
+ * The server had no text of the statement that waited. Then `statement` is all that the session sent, or the call around
+ * it.
+ */
+is_only_batch?: boolean, 
+/**
  * Stored procedure or function the statement ran in.
  */
 procedure: string | null, login: ClientName | null, host: ClientName | null, application: ClientName | null, database: string | null, isolation: string | null, 

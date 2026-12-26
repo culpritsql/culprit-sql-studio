@@ -3,7 +3,7 @@ import type { Counter } from "./Counter";
 
 export type MssqlIoWaitPoint = { 
 /**
- * All native tasks sampled before I/O-family classification, including the cap + 1 witness.
+ * The native tasks with an I/O-related or unknown wait, including the cap + 1 witness.
  */
 population_rows: number, unknown_types: number, observed_rows: number, unknown_durations: number, 
 /**
