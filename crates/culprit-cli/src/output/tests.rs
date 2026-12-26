@@ -1196,7 +1196,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             limitations: vec![],
         },
     ]));
-    r.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(
+    r.put_engine_fixture(culprit_mssql::own_reports::MssqlReport::CompilerAdmission(Box::new(
         culprit_mssql_portable::reports::admission::CompilerAdmissionReport {
             source_state: Some(culprit_model::coverage::SourceState::Collected),
             source_reason: None,

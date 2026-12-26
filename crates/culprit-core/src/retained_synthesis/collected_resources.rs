@@ -25,7 +25,6 @@ pub use mssql::cache_entry_memory::{cache_entry_memory, cache_entry_memory_in};
 pub mod cleanup;
 pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
-pub use mssql::compiler_admission::{compiler_admission, compiler_admission_in};
 pub use mssql::completed_spills::{completed_spills, completed_spills_in};
 pub use mssql::labelled_sections::labelled_section_in;
 pub use mssql::tuning::{tuning, tuning_in};

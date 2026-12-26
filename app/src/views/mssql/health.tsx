@@ -42,7 +42,7 @@ export function mssqlHealthState(report: Report) {
   const taskReport = ownReport(report, "mssql", "task_space");
   const taskIssue = observationReadIssue(tasks?.source ?? SOURCE_IDS.TASK_SPACE, sources, report.snapshot.scan_request?.collect_task_space === true);
   const compilerAdmission = compilerAdmissionRead(report.snapshot);
-  const compilerAdmissionReport = sectionBody(report, "native", "compiler_admission");
+  const compilerAdmissionReport = ownReport(report, "mssql", "compiler_admission");
   const compilerAdmissionIssue = observationReadIssue(compilerAdmission?.source ?? SOURCE_IDS.COMPILATION_GATEWAYS, sources);
   const storage = sectionBody(report, "native", "storage");
   const storageRead = storageReadOf(report.snapshot);

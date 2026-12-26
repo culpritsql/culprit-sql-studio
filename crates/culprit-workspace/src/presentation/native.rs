@@ -371,22 +371,6 @@ pub fn collected_compilation(
     text
 }
 
-pub fn compiler_admission(report: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport) -> String {
-    render_explanations(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &report.limitations,
-        },
-        report
-            .waiters
-            .iter()
-            .map(|entry| (entry.title.as_str(), entry.explanation.as_str()))
-            .chain(report.gateways.iter().map(|entry| (entry.title.as_str(), entry.explanation.as_str()))),
-    )
-}
-
 pub fn maintenance(report: &culprit_protocol::maintenance::MaintenanceReport) -> String {
     native_work_summary(
         Summary {
@@ -605,23 +589,6 @@ pub fn statement_work(report: &StatementWorkReport) -> String {
 
 fn render<'a>(report: Summary<'_, impl AsRef<str>>, titles: impl Iterator<Item = &'a str>) -> String {
     render_summary(report, |text| crate::presentation::text::append_brief_titles(text, titles))
-}
-
-fn render_explanations<'a>(
-    report: Summary<'_, impl AsRef<str>>,
-    entries: impl Iterator<Item = (&'a str, &'a str)>,
-) -> String {
-    let entries = entries
-        .take(crate::presentation::text::BRIEF_FINDING_LIMIT)
-        .map(|(title, explanation)| t!("evidence.cli.observation_entry", title = title, explanation = explanation))
-        .collect::<Vec<_>>();
-    render_summary(report, |text| {
-        crate::presentation::text::append_brief_details(
-            text,
-            entries.iter().map(String::as_str),
-            OBSERVATION_DETAIL_CHARS,
-        );
-    })
 }
 
 #[cfg(test)]

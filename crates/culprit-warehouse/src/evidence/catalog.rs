@@ -140,7 +140,6 @@ catalog! {
     CacheEntryMemory => "cache-entry-memory", Related(WarehousePrimary::CacheEntryMemory);
     CachedPlans => "cached-plans", Scoped(EvidenceFamily::ObjectDefinitions);
     Compilation => "compilation", Related(WarehousePrimary::QueryCompilation);
-    CompilerAdmission => "compiler-admission", Originals(EvidenceFamily::OperationalSamples);
     Maintenance => "maintenance", Originals(EvidenceFamily::ActivityObservations);
     MaintenanceProgress => "maintenance-progress", Originals(EvidenceFamily::OperationalSamples);
     MaintenanceBlocking => "maintenance-blocking", Related(WarehousePrimary::MaintenanceProgress);

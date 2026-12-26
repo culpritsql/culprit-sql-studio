@@ -7,7 +7,7 @@ use crate::request_work::{
 use crate::{
     facts::{
         MssqlFact,
-        snapshot::{OwnRow, RequestIn, SnapshotSample},
+        snapshot::{FactRow, RequestIn, SnapshotSample},
     },
     operations::compiler_receipts::{CompilationAdmissionReport, CompilerInput, CompilerPoint},
     read_sources::query_store::COMPILATION_GATEWAYS,
@@ -94,10 +94,10 @@ impl CompilerRead {
     }
 }
 
-impl<Row: OwnRow> CompilerEvidence for Row {
-    type Request = RequestIn<Row>;
+impl<Row: FactRow> CompilerEvidence for Row {
+    type Request = RequestIn<Row::Kept>;
 
-    fn compiler_sample(&self) -> Option<CompilerInput<'_, RequestIn<Row>>> {
+    fn compiler_sample(&self) -> Option<CompilerInput<'_, Self::Request>> {
         if let Some(SharedBody::Counters(counters)) = self.shared_body() {
             return Some(CompilerInput::Gateway(counters));
         }

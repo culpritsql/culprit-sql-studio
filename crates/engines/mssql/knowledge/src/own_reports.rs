@@ -3,7 +3,7 @@
 mod backup_history;
 pub mod change_capture;
 mod columnstore_rowgroups;
-pub mod compiler_admission;
+mod compiler_admission;
 pub mod completed_spills;
 mod counter_ratios;
 mod database_properties;
@@ -58,7 +58,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::{
     capture::MssqlDataset,
-    reports::{performance::CounterRatioReport, task_space::TaskSpaceReport},
+    reports::{admission::CompilerAdmissionReport, performance::CounterRatioReport, task_space::TaskSpaceReport},
 };
 use culprit_protocol::{
     DatasetFields,
@@ -100,6 +100,12 @@ culprit_check_kit::own_reports! {
             header: report_sections::columnstore_rowgroups,
             text: columnstore_rowgroups::text,
             shown: columnstore_rowgroups::shown,
+        },
+        compiler_admission => CompilerAdmission(Box<CompilerAdmissionReport>) {
+            own_screen: "each entry is joined to its recorded request or gateway",
+            header: report_sections::compiler_admission,
+            text: compiler_admission::text,
+            shown: compiler_admission::shown,
         },
         counter_ratios => CounterRatios(Box<CounterRatioReport>) {
             own_screen: "each entry has its own clock, its own object and a list of what is wrong with it",
@@ -182,6 +188,7 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
     const REPORTS: &'static [ReportDecl<Scan, MssqlReport>] = &[
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
         ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
+        ReportDecl { slot: slot::COMPILER_ADMISSION, explain: compiler_admission::scanned },
         ReportDecl { slot: slot::COUNTER_RATIOS, explain: counter_ratios::scanned },
         ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
         ReportDecl { slot: slot::DATABASE_PROPERTIES, explain: database_properties::scanned },
@@ -261,6 +268,16 @@ where
             }),
             window: None,
             explain: columnstore_rowgroups::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::CompilerAdmission,
+            datasets: &[DatasetFields::Operational, compiler_admission::GATEWAYS],
+            place: OF_THE_SERVER,
+            sources: ReadSources::Only(compiler_admission::SOURCES),
+            archive: Archive::Masked("compiler-admission"),
+            local: None,
+            window: None,
+            explain: compiler_admission::saved,
         },
         SavedReportDecl {
             kind: MssqlReportKind::CounterRatios,
@@ -430,6 +447,7 @@ where
             | MssqlReportKind::TableFullText
             | MssqlReportKind::TableTemporal => None,
             MssqlReportKind::BackupHistory
+            | MssqlReportKind::CompilerAdmission
             | MssqlReportKind::CounterRatios
             | MssqlReportKind::DatabaseProperties
             | MssqlReportKind::ColumnstoreRowgroups

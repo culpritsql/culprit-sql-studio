@@ -8,7 +8,6 @@ use culprit_core::{
     telemetry::StatementCounterSnapshot,
 };
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, t};
-use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
 use culprit_protocol::reports::{
     connection_outcome_report::ConnectionOutcomeReport, wait_counter_report::WaitCounterReport,
 };
@@ -16,7 +15,6 @@ use culprit_protocol::reports::{
 /// The precomputed drill-downs with the same authority on both saved routes.
 enum WaitDetail<'a> {
     Compilation(&'a CompilationReport),
-    CompilerAdmission(&'a CompilerAdmissionReport),
     PageWaits(&'a PageWaitReport),
     Cleanup(&'a CleanupReport),
 }
@@ -25,7 +23,6 @@ impl WaitDetail<'_> {
     fn key(&self) -> &'static str {
         match self {
             Self::Compilation(_) => "query_compilation",
-            Self::CompilerAdmission(_) => "compiler_admission",
             Self::PageWaits(_) => "page_waits",
             Self::Cleanup(_) => "cleanup",
         }
@@ -36,7 +33,6 @@ fn details<'a>(report: &ResolvedReport<'a>) -> impl Iterator<Item = WaitDetail<'
     let report = report.wire();
     [
         report.sections.query_compilation().map(WaitDetail::Compilation),
-        report.sections.compiler_admission().map(WaitDetail::CompilerAdmission),
         report.sections.page_waits().map(WaitDetail::PageWaits),
         report.sections.cleanup().map(WaitDetail::Cleanup),
     ]

@@ -93,15 +93,6 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
         )
     }
 
-    pub(super) fn compiler_admission(&mut self) -> Result<()> {
-        let analysis = resources::compiler_admission_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| wire::compiler_admission_value(&analysis.report, policy),
-            || native::compiler_admission(&analysis.report),
-        )
-    }
-
     fn query_fragment<'a>(&mut self, fragment: impl Fn() -> Fragment<'a>) -> Result<()> {
         self.output.emit_projected(|| fragment().public_json(), || native::query_history_fragment(fragment()))
     }

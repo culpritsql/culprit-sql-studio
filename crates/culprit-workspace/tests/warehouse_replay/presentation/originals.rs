@@ -44,7 +44,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         ),
         Analysis::CachedPlans => object_definition_evidence_cases().remove(0),
         Analysis::Compilation => query_compilation_evidence(),
-        Analysis::CompilerAdmission => cases::investigations::compiler_admission::compiler_admission_evidence(),
         Analysis::Maintenance => activity_original(),
         Analysis::MaintenanceProgress => maintenance_progress_original(),
         Analysis::MaintenanceBlocking => {
@@ -67,6 +66,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             "columnstore-rowgroups" => columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States),
             "cdc" => cdc_evidence(CdcCase::ErrorAndProgress),
             "change-feed" => change_feed_evidence(ChangeFeedCase::ProgressAndError),
+            "compiler-admission" => cases::investigations::compiler_admission::compiler_admission_evidence(),
             "counter-ratios" => {
                 cases::counter_ratios::counter_ratio_evidence(cases::counter_ratios::CounterRatioCase::Exact)
             }

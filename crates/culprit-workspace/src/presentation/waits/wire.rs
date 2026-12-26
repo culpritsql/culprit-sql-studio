@@ -21,7 +21,6 @@ use culprit_model::{hide_secrets, without_secrets};
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
-const COMPILER_ADMISSION_ENTRIES: usize = 5;
 const CLEANUP_ENTRIES: usize = 5;
 const CLEANUP_BOUNDARY_REFERENCES: usize = 5;
 const PARTICIPANT_ENTRIES: usize = 5;
@@ -40,8 +39,6 @@ pub mod source_acquisitions;
 pub mod statement_work;
 pub mod wait_counters;
 
-#[cfg(test)]
-mod compiler_admission_tests;
 #[cfg(test)]
 mod engine_report_tests;
 #[cfg(test)]
@@ -235,8 +232,6 @@ pub(crate) fn redacted_sections(report: &Report) -> Value {
     let sections = &report.sections;
     response["query_compilation"] =
         json!(sections.query_compilation().map(|report| compilation_value(report, policy).unwrap()));
-    response["compiler_admission"] =
-        json!(sections.compiler_admission().map(|report| compiler_admission_value(report, policy)));
     response["page_waits"] = json!(sections.page_waits().map(|report| page_waits_value(report, policy)));
     write_engine_reports(&mut response, sections, policy);
     response["cleanup"] = json!(sections.cleanup().map(|report| cleanup_value(report, policy)));
@@ -299,9 +294,6 @@ impl RetainedWaits<'_> {
             let key = detail.key();
             match detail {
                 WaitDetail::Compilation(compilation) => response[key] = compilation_value_with(compilation, policy)?,
-                WaitDetail::CompilerAdmission(admission) => {
-                    response[key] = compiler_admission_value_with(admission, policy)
-                }
                 WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy),
                 WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy),
             }
@@ -382,35 +374,6 @@ pub fn compilation_value_with(
         value["definition_read"] = json!(definitions);
     }
     Ok(value)
-}
-
-pub fn compiler_admission_value(
-    admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
-    policy: SqlDisclosure,
-) -> Value {
-    compiler_admission_value_with(admission, policy)
-}
-
-pub fn compiler_admission_value_with(
-    admission: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport,
-    policy: SqlDisclosure,
-) -> Value {
-    json!({
-        "title": admission.title, "summary": admission.summary,
-        "source_state": admission.source_state,
-        "source_reason": shown_reason(admission.source_reason.as_ref(), policy),
-        "waiters_retained": admission.waiters.len(), "gateways_retained": admission.gateways.len(),
-        "waiters": admission.waiters.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": without_secrets(&entry.observation_key).into_owned(),
-            "title": entry.title, "explanation": entry.explanation,
-            "investigation": entry.investigation, "verify": entry.verify,
-        })).collect::<Vec<_>>(),
-        "gateways": admission.gateways.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": without_secrets(&entry.observation_key).into_owned(),
-            "title": entry.title, "explanation": entry.explanation,
-        })).collect::<Vec<_>>(),
-        "limitations": admission.limitations,
-    })
 }
 
 pub fn page_waits_value(pages: &crate::reports::mssql::PageWaitReport, policy: SqlDisclosure) -> Value {

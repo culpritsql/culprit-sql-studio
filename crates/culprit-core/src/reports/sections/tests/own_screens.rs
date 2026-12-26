@@ -22,7 +22,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("request_memory", "each entry is joined to its recorded request"),
     ("page_waits", "each entry is joined to its recorded request and page"),
     ("query_compilation", "the statement of each entry, and what changed since the read before"),
-    ("compiler_admission", "each entry is joined to its recorded request or gateway"),
 ];
 
 #[test]

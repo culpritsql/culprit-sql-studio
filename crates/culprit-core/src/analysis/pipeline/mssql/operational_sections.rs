@@ -25,8 +25,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::PAGE_WAITS.bind(|report| report.scanned(own::page_waits::scanned, NativeDetail::PageWaits)),
     slot::QUERY_COMPILATION
         .bind(|report| report.scanned(own::query_compilation::scanned, NativeDetail::QueryCompilation)),
-    slot::COMPILER_ADMISSION
-        .bind(|report| report.scanned(own::compiler_admission::scanned, NativeDetail::CompilerAdmission)),
     slot::MANAGED_INSTANCE_RESOURCES
         .bind(|report| report.scanned(own::managed_instance::scanned, NativeDetail::ManagedInstanceResources)),
     slot::STORAGE.bind(|report| report.scanned(own::storage::scanned, NativeDetail::Storage)),

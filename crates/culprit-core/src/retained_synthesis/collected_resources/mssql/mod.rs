@@ -1,6 +1,5 @@
 pub(super) mod cache_entry_memory;
 pub(super) mod compilation;
-pub(super) mod compiler_admission;
 pub(super) mod completed_spills;
 pub(super) mod labelled_sections;
 pub(super) mod managed_instance_resources;

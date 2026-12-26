@@ -10,7 +10,7 @@ import { openAbout, openEvidence } from "./evidence";
 async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, view: CompilerAdmissionReport | null, source: SourceOutcome) {
   await waitForReport(page);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready report is required");
     const report = structuredClone(state.report.report);
@@ -22,7 +22,7 @@ async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, vi
     ];
     report.snapshot.sources = [source];
     removeDetail(report, "compiler_admission");
-    if (view) setNative(report, { kind: "compiler_admission", body: view });
+    if (view) setOwn(report, { engine: "mssql", report: { kind: "compiler_admission", body: view } });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }
