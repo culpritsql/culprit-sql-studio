@@ -1254,6 +1254,17 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
 mod tests {
     use super::*;
 
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn a_check_is_named_by_both_of_its_words() {
+        for (sql, kind) in
+            [("CHECK TABLE orders EXTENDED", Some(MaintenanceKind::IntegrityCheck)), ("DROP TABLE orders", None)]
+        {
+            let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
+            assert_eq!(named, kind, "{sql}");
+        }
+    }
+
     #[test]
     fn only_a_named_user_lock_can_belong_to_the_session() {
         let can = |state| PROFILE.lock_can_belong_to_session(state, None);

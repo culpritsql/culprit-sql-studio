@@ -844,6 +844,24 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn a_backup_and_a_check_are_named_by_both_of_their_words() {
+        use culprit_model::MaintenanceKind::*;
+        for (sql, kind) in [
+            ("BACKUP DATABASE shop TO DISK = 'shop.bak'", Some(Backup)),
+            ("BACKUP LOG shop TO DISK = 'shop.trn'", Some(Backup)),
+            ("BACKUP CERTIFICATE shop_cert TO FILE = 'shop.cer'", None),
+            ("DROP DATABASE shop", None),
+            ("DBCC CHECKDB (shop)", Some(IntegrityCheck)),
+            ("DBCC CHECKCONSTRAINTS (orders)", Some(IntegrityCheck)),
+            ("DBCC FREEPROCCACHE", None),
+        ] {
+            let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
+            assert_eq!(named, kind, "{sql}");
+        }
+    }
+
     #[test]
     fn a_definition_shows_its_name_and_hides_its_body() {
         for (sql, shown) in [

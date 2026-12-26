@@ -23,7 +23,7 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
     let policy = view.policy();
     let context = plan.facts.parameter_context.as_ref().filter(|context| context.is_valid())?;
     let cx = Cx::new(plan, &policy);
-    if !cx.node_ids_unique || !cx.nodes.iter().any(|node| node.has_run()) {
+    if !cx.nodes.iter().any(|node| node.has_run()) {
         return None;
     }
     let lookup_nodes: std::collections::BTreeSet<u32> = cx

@@ -894,6 +894,10 @@ mod tests {
     }
 
     fn with_facts<T>(root: PlanNode, facts: PlanFacts, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
+        with_kind(PlanKind::Estimated, root, facts, ask)
+    }
+
+    fn with_kind<T>(kind: PlanKind, root: PlanNode, facts: PlanFacts, ask: impl FnOnce(PlanInput<'_>) -> T) -> T {
         let policy = crate::redact::test_plan_policy();
         let profile = PlanProfile {
             plan_work_threshold: |_| Some(1_000.0),
@@ -903,7 +907,7 @@ mod tests {
         let plan = Plan {
             engine: policy.id.clone(),
             statement: None,
-            kind: PlanKind::Estimated,
+            kind,
             total_cost: 1.0,
             root,
             warnings: Vec::new(),
@@ -956,6 +960,36 @@ mod tests {
         assert_eq!(shared(note(sampled(Some(50.0))).unwrap().into_message()), format!("{source} {stops}"));
         let planted = shared(message!("insight.note.sample_limit", rows = "SECRET-7"));
         assert!(planted.contains("LIMIT of") && !planted.contains("SECRET-7"), "{planted}");
+    }
+
+    /// Only a plan that has run shows with which values it ran.
+    #[test]
+    fn values_other_than_the_compiled_ones_count_only_in_a_plan_that_has_run() {
+        use culprit_model::plan::{PlanParameter, PlanParameterComparison, PlanParameterContext};
+        use culprit_model::plan_facts::PlanParameterValueState::Recorded;
+        let other = PlanParameter {
+            name: Some("@customer".into()),
+            data_type: Some("int".into()),
+            compiled: Recorded,
+            runtime: Recorded,
+            comparison: PlanParameterComparison::DifferentRepresentation,
+            integer_values_equal: Some(false),
+        };
+        let context = PlanParameterContext {
+            retrieved_from_cache: Some(true),
+            parameters: vec![other],
+            uses: Vec::new(),
+            issues: Vec::new(),
+        };
+        let findings = |kind, runs| {
+            let mut scan = step(1, "Index Scan", NodeKind::Seek, Some(1.0), Vec::new());
+            (scan.act_rows, scan.act_executions) = (Some(1.0), runs);
+            let facts = PlanFacts { parameter_context: Some(context.clone()), ..Default::default() };
+            with_kind(kind, scan, facts, |plan| parameters::context(&Cx::from_input(plan)).len())
+        };
+        assert_eq!(findings(PlanKind::Actual, Some(1.0)), 1);
+        assert_eq!(findings(PlanKind::Actual, None), 0);
+        assert_eq!(findings(PlanKind::Estimated, Some(1.0)), 0);
     }
 
     #[test]

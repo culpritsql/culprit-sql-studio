@@ -657,6 +657,20 @@ fn has_established_session_generation(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "native-profile")]
+    #[test]
+    fn maintenance_is_named_by_its_first_two_words() {
+        for (sql, kind) in [
+            ("OPTIMIZE TABLE shop.orders FINAL", Some(MaintenanceKind::TableOptimize)),
+            ("CHECK TABLE shop.orders", Some(MaintenanceKind::IntegrityCheck)),
+            ("CHECK ALL TABLES", Some(MaintenanceKind::IntegrityCheck)),
+            ("DROP TABLE shop.orders", None),
+        ] {
+            let named = culprit_model::sql::maintenance_statement_for_grammar(sql, &GRAMMAR).unwrap();
+            assert_eq!(named, kind, "{sql}");
+        }
+    }
+
     #[test]
     fn a_definition_shows_its_name_and_hides_its_body() {
         for (sql, shown) in [
