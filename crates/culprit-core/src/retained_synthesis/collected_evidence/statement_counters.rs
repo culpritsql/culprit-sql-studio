@@ -1,6 +1,8 @@
 //! Guarded statement-counter points join same-owner SQL definitions by exact native entry identity.
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
 
+mod kept_plans;
+
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
@@ -17,8 +19,9 @@ use culprit_evidence::original_projection::{
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::{NativeQueryIdentity, ledger::EarlierPages, locate_error};
 use culprit_protocol::{
-    AnalyzedHour, RecordedText, StatementCounterRead, derived_diagnosis::DerivedFindingScope,
-    query_definitions::QueryDefinition,
+    AnalyzedHour, RecordedText, StatementCounterRead,
+    derived_diagnosis::DerivedFindingScope,
+    query_definitions::{NativeRetainedPlan, QueryDefinition},
 };
 
 impl StatementRecord for TelemetryRecord {
@@ -35,6 +38,12 @@ impl StatementRecord for TelemetryRecord {
         let Self::ObjectDefinition(record) = self else { return None };
         let ObjectDefinitionFact::Statement(definition) = &record.fact else { return None };
         Some(definition)
+    }
+
+    fn retained_plan(&self) -> Option<&NativeRetainedPlan> {
+        let Self::ObjectDefinition(record) = self else { return None };
+        let ObjectDefinitionFact::RetainedPlan(plan) = &record.fact else { return None };
+        Some(plan)
     }
 }
 
@@ -79,7 +88,11 @@ pub fn analyze_statement_counters_in<'a>(
     let Some(projected) = projected.flatten() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let RetainedStatements { mut workload, mut ranked, limitations: observed, gap, query_evidence } = projected;
+    let RetainedStatements { mut workload, mut ranked, limitations: mut observed, gap, mut query_evidence } = projected;
+    if let (Some(kept), Some(workload)) = (report.and_then(|report| report.kept_plans()), &mut workload) {
+        let plans = kept_plans::Attached { kept, counters: &counters, originals, engine };
+        plans.attach(workload, &mut query_evidence, &mut observed)?;
+    }
     let ranked = super::ranked_of(workload.as_mut(), ranked.as_mut());
     let mut hour = match primary.source().counted_history() {
         Some(history) => super::hour_of(primary, &history.population, ranked, earlier)?,

@@ -11,6 +11,7 @@ use culprit_model::{
     runtime_measurement::RuntimeMetricKey,
     workload::Spread,
 };
+use culprit_protocol::query_definitions::PlanDefinition;
 
 impl Plan<'_> {
     pub(in super::super) fn parse<F: NativePlanFacts>(
@@ -27,6 +28,15 @@ impl Plan<'_> {
         limitations.push(Limitation::new(Some(self.id.to_owned()), Limit::PlanUnavailable));
         Ok(None)
     }
+}
+
+/// The plan of a definition, with its values hidden. What it lacks is a limitation.
+pub fn read_plan<F: NativePlanFacts>(
+    definition: &PlanDefinition,
+    parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
+    limitations: &mut Vec<Limitation>,
+) -> Result<Option<PlanWire<F>>> {
+    Plan::from(definition).parse(parse, limitations)
 }
 
 pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, R, W>(

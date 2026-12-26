@@ -281,6 +281,13 @@ impl StatementEvidence {
         Ok(())
     }
 
+    /// The plan of a query comes after what was measured.
+    pub fn add_plan(&mut self, id: &str, plan: DiagnosticEvidenceRef) -> Result<()> {
+        let (_, inputs) = self.entries.get_mut(id).ok_or_else(|| locate_error!(invalid()))?;
+        inputs.push(plan);
+        Ok(())
+    }
+
     /// The row with the text of a query.
     pub fn definition(&self, query: &NativeQueryIdentity) -> Option<&DiagnosticEvidenceRef> {
         self.entries.values().find(|(known, _)| known.identity == *query).map(|(known, _)| &known.reference)

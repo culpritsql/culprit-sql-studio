@@ -58,6 +58,7 @@ impl CountedServer for Tally {
     const SOURCE: &'static str = "tally_view";
     const SCOPE: MeasurementScope = MeasurementScope::Database;
     const HAS_ROLE: bool = false;
+    const KEPT_PLANS: Option<KeptPlans> = None;
     type Statements = Self;
     type Owner<'a> = ();
     type Costs = Infallible;

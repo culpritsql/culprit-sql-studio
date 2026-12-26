@@ -1,7 +1,7 @@
 //! Choose a unique definition read or a preceding, disjoint counter roster.
 //! Ties stay ambiguous regardless of the order in which the originals arrived.
 mod roster;
-pub use roster::{CounterRoster, SelectedDefinitions, StatementRecord};
+pub use roster::{CounterRoster, SelectedDefinitions, SelectedPlans, StatementRecord};
 
 use super::{
     OriginalProjection,
@@ -15,17 +15,18 @@ use culprit_protocol::{DatasetFields, NativeReadContext, RetainedRecord};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Companion {
     Definitions,
+    KeptPlans,
     PrecedingCounters,
 }
 
 type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 
 impl Companion {
-    /// A list of texts may lack some of them, because each statement without one says so itself. Nobody can see from the
-    /// counters which ones are missing.
+    /// A list of texts or plans may lack some of them, because each statement shows whether it has one. Nobody can see
+    /// from the counters which ones are missing.
     fn accepts(self, read: &StateSourceCoverage) -> bool {
         let ended_well = read.state == SourceState::Partial && read.stopped.is_none() && read.error_code.is_none();
-        read.complete_scope || self == Self::Definitions && ended_well
+        read.complete_scope || self != Self::PrecedingCounters && ended_well
     }
 
     /// The caller orders originals with the primary capture first. A second interval can
@@ -43,6 +44,7 @@ impl Companion {
         let Some(ReadOwner::CatalogAcquisition(context)) = series.owner else { return Ok(None) };
         let dataset = match self {
             Self::Definitions => DatasetFields::StatementDefinitions,
+            Self::KeptPlans => DatasetFields::RetainedPlans,
             Self::PrecedingCounters => DatasetFields::StatementCounters,
         };
         let mut candidates = CompanionSelection::new(context, self)?;
@@ -98,7 +100,7 @@ struct CompanionSelection<'a> {
 impl<'a> CompanionSelection<'a> {
     fn new(primary: &'a NativeReadContext, kind: Companion) -> Result<Self> {
         let cutoff = match kind {
-            Companion::Definitions => parse_utc_instant(&primary.observed_until)?,
+            Companion::Definitions | Companion::KeptPlans => parse_utc_instant(&primary.observed_until)?,
             Companion::PrecedingCounters => parse_utc_instant(&primary.observed_from)?,
         };
         Ok(Self { primary, kind, cutoff, earlier: None, later: None })
@@ -114,7 +116,7 @@ impl<'a> CompanionSelection<'a> {
         let until = parse_utc_instant(&candidate.observed_until)?;
         if until <= self.cutoff {
             Candidate::offer(&mut self.earlier, until, position, |best| until > best);
-        } else if self.kind == Companion::Definitions {
+        } else if self.kind != Companion::PrecedingCounters {
             let from = parse_utc_instant(&candidate.observed_from)?;
             Candidate::offer(&mut self.later, from, position, |best| from < best);
         }
@@ -195,6 +197,7 @@ mod tests {
         for (coverage, texts, counters) in [(read(true), true, true), (costliest, true, false), (stopped, false, false)]
         {
             assert_eq!(Companion::Definitions.accepts(&coverage), texts, "{coverage:?}");
+            assert_eq!(Companion::KeptPlans.accepts(&coverage), texts, "{coverage:?}");
             assert_eq!(Companion::PrecedingCounters.accepts(&coverage), counters, "{coverage:?}");
         }
     }

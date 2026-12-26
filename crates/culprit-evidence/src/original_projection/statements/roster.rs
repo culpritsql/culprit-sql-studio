@@ -11,12 +11,14 @@ use crate::{
         state::{SnapshotEnvelope, delivered_sources},
     },
 };
-use culprit_model::{NativeQueryIdentity, Result, derived_diagnosis::CollectedAnalysisLimit, locate_error};
+use culprit_model::{
+    NativeQueryIdentity, Result, StateSourceCoverage, derived_diagnosis::CollectedAnalysisLimit, locate_error,
+};
 use culprit_protocol::{
     DatasetFields, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, StatementCapture, StatementContribution,
     StatementCounterRead, StatementCounterRow, StatementQueryMetrics, TelemetryStream,
     derived_diagnosis::DefinedQuery,
-    query_definitions::{DefinitionSource, QueryDefinition},
+    query_definitions::{DefinitionSource, NativeRetainedPlan, QueryDefinition},
 };
 use std::collections::HashSet;
 
@@ -28,6 +30,7 @@ pub trait StatementRecord: RetainedRecord {
         read_complete: bool,
     ) -> Result<StatementCounterRead<'a>>;
     fn statement_definition(&self) -> Option<&QueryDefinition>;
+    fn retained_plan(&self) -> Option<&NativeRetainedPlan>;
 }
 
 pub struct CounterRoster<'a, Row: RetainedRecord> {
@@ -143,6 +146,15 @@ where
         Ok(Some(SelectedDefinitions { counters: self, entries, preceding }))
     }
 
+    /// The plans that the same server had kept, from the read closest to this one. `view` is where it keeps them.
+    pub fn kept_plans<D>(&self, view: &str, originals: &[Original<'a, Row>]) -> Result<Option<SelectedPlans<'a, Row>>>
+    where
+        D: EvidenceDomain<Row = Row, Source = Row::Source>,
+    {
+        let kept = Companion::KeptPlans.select(self.original, view, originals)?;
+        kept.map(SelectedPlans::open::<D>).transpose()
+    }
+
     /// The SQL that came with the counters themselves.
     fn shown(&self) -> Result<Vec<SelectedDefinition<'a, Row>>> {
         let Some((record, shown)) = self.read.shown() else { return Ok(vec![]) };
@@ -235,5 +247,47 @@ where
             )?;
         }
         Ok(evidence)
+    }
+}
+
+/// Every record of a capture of kept plans is one.
+pub struct SelectedPlans<'a, Row: RetainedRecord> {
+    original: Original<'a, Row>,
+    plans: Vec<&'a NativeRetainedPlan>,
+    is_complete: bool,
+}
+
+impl<'a, Row: StatementRecord> SelectedPlans<'a, Row>
+where
+    Row::Source: CatalogSource + DefinitionSource,
+{
+    fn open<D>(original: Original<'a, Row>) -> Result<Self>
+    where
+        D: EvidenceDomain<Row = Row, Source = Row::Source>,
+    {
+        verified_range::<D>(original)?;
+        let sources = delivered_sources(original).ok_or_else(|| locate_error!(invalid()))?;
+        let is_complete = sources.iter().all(StateSourceCoverage::fully_observed);
+        let plan = |row: &'a OriginalProjectionRecord<'a, ExportedRecord<Row>>| {
+            let plan = row.row().record.retained_plan().filter(|plan| plan.is_valid());
+            let plan = plan.ok_or_else(|| locate_error!(invalid()))?;
+            plan.definition.require_source(original.source())?;
+            Ok(plan)
+        };
+        let plans = original.records().iter().map(plan).collect::<Result<_>>()?;
+        Ok(Self { original, plans, is_complete })
+    }
+
+    pub fn plans(&self) -> impl ExactSizeIterator<Item = &'a NativeRetainedPlan> + '_ {
+        self.plans.iter().copied()
+    }
+
+    /// Whether these are all that the server had. Otherwise a newer one can be missing.
+    pub fn is_complete(&self) -> bool {
+        self.is_complete
+    }
+
+    pub fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
+        self.original.reference(position)
     }
 }

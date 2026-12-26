@@ -217,14 +217,9 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
 /// the check is unavailable, and nobody notices that it always is.
 #[test]
 fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
-    // No capture brings these, and none of them says why. No line can be added: a check comes with its capture, or with
-    // the reason why only a live scan can run it.
-    const WITHOUT_A_REASON: &[(&str, Capability, &[&str])] =
-        &[("yugabyte", Capability::QueryPlans, &["filtered-scan", "plan-insights", "plan-warnings"])];
-
     let roster = culprit_portable_roster::builtin_roster();
     let pipeline = Pipeline::builtin();
-    let (mut without, mut wrong) = (BTreeMap::<_, BTreeSet<String>>::new(), Vec::new());
+    let (mut without, mut wrong) = (Vec::new(), Vec::new());
     for engine in roster.engines() {
         let id = engine.id();
         let judged = answers(engine)
@@ -238,23 +233,14 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
                     captures.iter().any(|(brings, delivers)| check.reads(brings) && delivers.contains(&capability));
                 match (brought, captures_of(&id).only_live(capability)) {
                     (true, Some(reason)) => wrong.push(format!("{} runs on {id} in spite of {reason:?}", info.id)),
-                    (false, None) => {
-                        without.entry((id.to_string(), capability)).or_default().insert(info.id.to_string());
-                    }
+                    (false, None) => without.push(format!("{} on {id} needs {capability:?}", info.id)),
                     (true, None) | (false, Some(_)) => {}
                 }
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    let without: Vec<(_, _, Vec<_>)> = without
-        .iter()
-        .map(|((engine, needs), checks)| (&**engine, *needs, checks.iter().map(|check| &**check).collect()))
-        .collect();
-    let mut expected: Vec<(_, _, Vec<_>)> =
-        WITHOUT_A_REASON.iter().map(|(engine, needs, checks)| (*engine, *needs, checks.to_vec())).collect();
-    expected.sort();
-    assert_eq!(without, expected);
+    assert!(without.is_empty(), "no capture brings it, and nothing says why: {without:#?}");
 }
 
 /// The reason why a check never runs on a saved capture stands beside the check, in each capture that it's about.

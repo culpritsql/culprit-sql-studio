@@ -25,6 +25,7 @@ impl CountedServer for Statements {
     const SOURCE: &'static str = STATEMENTS;
     const SCOPE: MeasurementScope = MeasurementScope::Database;
     const HAS_ROLE: bool = true;
+    const KEPT_PLANS: Option<statement_report::KeptPlans> = None;
     const PLANNING: Option<&'static str> = Some("postgres.planning-duration");
     type Statements = Work;
     type Owner<'a> = StatementOwner<'a>;

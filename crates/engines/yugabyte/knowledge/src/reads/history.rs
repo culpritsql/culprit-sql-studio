@@ -2,11 +2,14 @@
 use crate::reads::probe::Probe;
 use crate::{
     DocdbRead,
+    paged_capture::PLAN_CACHE,
     plan_capture::{authorize_plan_history, decode_stored, plan_bodies_sql, stored_plan_sql},
     scan::YugabyteWorkload as Workload,
 };
 use culprit_model::{
     Coverage, Error, Result,
+    i18n::{Message, MessageValue},
+    message,
     workload::{PlanHistory, PlanHistoryKind, PlanVariant},
 };
 use culprit_protocol::CollectionStop;
@@ -14,26 +17,38 @@ use culprit_protocol::text_query::ArrayParameter;
 use culprit_protocol::text_query::NoticeRead;
 use std::collections::BTreeMap;
 
+/// What a report calls the plans of one node, or of all nodes together.
+pub fn label(scope: &'static str, node: &str) -> Message {
+    message!(
+        "model.observation.source.ysql",
+        relation = MessageValue::keyword(PLAN_CACHE),
+        scope = MessageValue::keyword(scope),
+        node = node,
+        limited = MessageValue::keyword("no"),
+        role = ""
+    )
+}
+
+pub fn note(is_complete: bool) -> Message {
+    let note = message!("provider.yugabyte.plan_history.note");
+    if is_complete {
+        return note;
+    }
+    Message::paragraph(vec![note, message!("provider.yugabyte.plan_history.partial")])
+}
+
 pub fn authorize(probe: &Probe) -> Result<()> {
     authorize_plan_history(probe.statement_role.is_some())
 }
 
 pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mut Workload, coverage: &mut Coverage) {
-    let source_message = culprit_model::message!(
-        "model.observation.source.ysql",
-        relation = culprit_model::i18n::MessageValue::keyword("yb_pg_stat_plans"),
-        scope = culprit_model::i18n::MessageValue::keyword(if probe.global {
-            "cluster"
-        } else if probe.node.is_some() {
-            "node"
-        } else {
-            "unknown"
-        }),
-        node = probe.node.as_deref().unwrap_or_default(),
-        limited = culprit_model::i18n::MessageValue::keyword("no"),
-        role = ""
-    );
-    let note_message = culprit_model::message!("provider.yugabyte.plan_history.note");
+    let scope = match &probe.node {
+        _ if probe.global => "cluster",
+        Some(_) => "node",
+        None => "unknown",
+    };
+    let source_message = label(scope, probe.node.as_deref().unwrap_or_default());
+    let note_message = note(true);
     for q in &mut workload.queries {
         q.plans.clear();
         q.plan_history = Some(PlanHistory {

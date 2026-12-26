@@ -60,7 +60,7 @@ pub use native::{
 pub(crate) use native::{EngineEvidence, native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};
-pub(crate) use statement_reports::{RankStatements, RetainedStatements, statement_report};
+pub(crate) use statement_reports::{RankStatements, RetainedStatements, SavedCounters, statement_report};
 
 /// Open registry of built-in engine plan-analysis and brief policies. Callers with out-of-tree engines
 /// can extend this set with [`culprit_check_kit::engine_policy::AnalysisPolicies::with_entry`] or build their own.

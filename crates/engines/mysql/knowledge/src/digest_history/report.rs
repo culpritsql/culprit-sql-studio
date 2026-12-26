@@ -4,7 +4,7 @@
 //! than the hour is long, and a statement that is still running is missing from it.
 use super::{CountedDigests, LOCK_TIME_METRIC, MYSQL_DIGEST_SOURCE, ROWS_EXAMINED_KEY, matches_schema, reading};
 use crate::{invalid, reads::native::statements::lock_waits};
-use culprit_check_kit::statement_report::{CountedServer, Definition};
+use culprit_check_kit::statement_report::{CountedServer, Definition, KeptPlans};
 use culprit_model::{
     EngineId, MeasurementScope, Result, WaitClass,
     plan::DefinitionPayload,
@@ -21,6 +21,7 @@ impl CountedServer for CountedDigests {
     const SOURCE: &'static str = MYSQL_DIGEST_SOURCE;
     const SCOPE: MeasurementScope = MeasurementScope::Database;
     const HAS_ROLE: bool = true;
+    const KEPT_PLANS: Option<KeptPlans> = None;
     type Statements = Self;
     /// The default database of the sessions that ran them.
     type Owner<'a> = &'a str;

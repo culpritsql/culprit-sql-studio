@@ -286,13 +286,9 @@ pub fn supplied(
     let mut delivered: BTreeSet<_> = own.iter().flat_map(|source| source.delivers).copied().collect();
     let sources = crate::own_policies(&engine.id()).sources;
     match source {
-        SavedSource::QueryHistory => {
+        SavedSource::QueryHistory | SavedSource::Snapshot(SnapshotDataset::StatementCounters) => {
             names.push(sources::WORKLOAD);
             delivered.extend(sources.history_delivers(sources.retained_plans.is_some()));
-        }
-        SavedSource::Snapshot(SnapshotDataset::StatementCounters) => {
-            names.push(sources::WORKLOAD);
-            delivered.extend(sources.history_delivers(false));
         }
         SavedSource::Snapshot(dataset) => {
             kind = canonical_sources(&dataset);
@@ -319,6 +315,12 @@ pub fn needs_statements(source: &CollectionDescription) -> bool {
     let saved = SavedSource::of(source.observation.collection()).zip(CaptureSubject::of(&source.target));
     let captures = captures_of(&source.target.engine());
     saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject))
+}
+
+/// Whether the reports of this engine show its statements with the plans that the server kept. Elsewhere such a capture
+/// answers a question about one statement.
+pub fn shows_kept_plans(source: &CollectionDescription) -> bool {
+    crate::engines::statement_report(&source.target.engine()).is_some_and(|report| report.kept_plans().is_some())
 }
 
 /// What this engine declares about which of its saved catalogs are of one database. `catalog::qualify` decides with it.

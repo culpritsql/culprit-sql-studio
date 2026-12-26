@@ -210,7 +210,7 @@ impl<D: NativeDatasetRules> DatasetFields<D> {
         use RetainedPointFamily::*;
         match self {
             Self::Operational | Self::Cleanup | Self::Replication | Self::MaintenanceProgress => Some(Commit),
-            Self::StatementCounters | Self::StatementDefinitions => Some(Statement),
+            Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans => Some(Statement),
             Self::Native(native) => native.retained_point_family(),
             _ => None,
         }

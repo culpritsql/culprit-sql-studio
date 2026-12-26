@@ -1,8 +1,10 @@
 //! What the statements of a server did, for its report: from the saved counters of a server that keeps one entry for each
 //! statement, and the SQL that belongs to them.
+mod kept_plans;
 mod projection;
 mod recorded;
 mod window;
+pub use kept_plans::{KeptPlans, LastPlans};
 pub use projection::{Population, project_population};
 pub use recorded::recorded;
 pub use window::{CounterPoint, Definition, Definitions, Intervals};
@@ -27,6 +29,8 @@ pub trait CountedServer: Copy {
     const SCOPE: MeasurementScope;
     /// Whether a server can hold a copy of the database that nobody may write to. If so, a read has to say it.
     const HAS_ROLE: bool;
+    /// The plans that the server keeps beside the counters. `None` if it keeps none, or if they name no statement.
+    const KEPT_PLANS: Option<KeptPlans>;
     /// The counter of the time that the server spent on plans.
     const PLANNING: Option<&'static str> = None;
     /// What tells the entries of the server apart.

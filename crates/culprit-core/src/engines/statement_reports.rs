@@ -2,7 +2,7 @@
 
 use crate::NativeQueryCosts;
 use crate::evidence::{NativeProjection, NativeRange};
-use culprit_check_kit::statement_report::{CountedServer, CounterPoint, Population};
+use culprit_check_kit::statement_report::{CountedServer, CounterPoint, KeptPlans, Population};
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_model::EngineId;
 use culprit_model::workload::{
@@ -13,7 +13,7 @@ use std::convert::Infallible;
 use std::marker::PhantomData;
 
 /// The counters of one saved read.
-type SavedCounters<'a> =
+pub(crate) type SavedCounters<'a> =
     culprit_evidence::original_projection::statements::CounterRoster<'a, crate::telemetry::TelemetryRecord>;
 
 /// Finds the statements behind the work of one interval.
@@ -33,6 +33,9 @@ pub(crate) struct RetainedStatements {
 pub(crate) trait StatementReport: Send + Sync {
     /// Whether its servers can hold a copy of the database that nobody may write to.
     fn has_role(&self) -> bool;
+
+    /// The plans that its servers keep beside the counters, if the report can say which statement used them.
+    fn kept_plans(&self) -> Option<KeptPlans>;
 
     /// Project guarded retained statement-counter points joined with same-owner SQL definitions.
     fn project_retained<'a>(
@@ -71,6 +74,10 @@ where
 {
     fn has_role(&self) -> bool {
         Server::HAS_ROLE
+    }
+
+    fn kept_plans(&self) -> Option<KeptPlans> {
+        Server::KEPT_PLANS
     }
 
     fn project_retained<'a>(

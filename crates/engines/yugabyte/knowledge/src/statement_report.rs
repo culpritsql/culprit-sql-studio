@@ -4,10 +4,12 @@
 //! node's work, and nobody adds them up over nodes.
 use crate::{
     family::{statement_selection::Work, statement_texts::is_of_another_user},
+    paged_capture::PLAN_CACHE,
+    reads::history,
     statement_metrics::DocdbStatementMetrics,
     statements::{SOURCE, counter_member},
 };
-use culprit_check_kit::statement_report::{self, CountedServer};
+use culprit_check_kit::statement_report::{self, CountedServer, KeptPlans};
 use culprit_model::{
     EngineId, MeasurementScope, Result, SharedResourceIdentity, i18n::Message, message,
     runtime_measurement::StatementCounter,
@@ -25,6 +27,11 @@ impl CountedServer for NodeStatements {
     const SCOPE: MeasurementScope = MeasurementScope::Node;
     /// Every node writes.
     const HAS_ROLE: bool = false;
+    const KEPT_PLANS: Option<KeptPlans> = Some(KeptPlans {
+        source: PLAN_CACHE,
+        label: |context| history::label("node", node_of(context).unwrap_or_default()),
+        note: history::note,
+    });
     type Statements = Work;
     /// The database and the node.
     type Owner<'a> = (&'a str, SharedResourceIdentity);
@@ -49,15 +56,14 @@ impl CountedServer for NodeStatements {
     }
 
     fn source_label(context: &NativeReadContext) -> Option<Message> {
-        let SourcePartition::InstanceLocal { member: Some(node), .. } = &context.partition else { return None };
-        Some(message!(
-            "model.workload.source.ysql",
-            scope = "node",
-            node = node.native.id.as_str(),
-            limited = "no",
-            role = ""
-        ))
+        let node = node_of(context)?;
+        Some(message!("model.workload.source.ysql", scope = "node", node = node, limited = "no", role = ""))
     }
+}
+
+fn node_of(context: &NativeReadContext) -> Option<&str> {
+    let SourcePartition::InstanceLocal { member: Some(node), .. } = &context.partition else { return None };
+    Some(node.native.id.as_str())
 }
 
 #[cfg(test)]

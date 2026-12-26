@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
+use culprit_core::retained_synthesis::collected_evidence::shows_kept_plans;
 use culprit_model::locate_error;
 use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
 use culprit_protocol::replication_pressure::{ReplicationSource, replication_series};
@@ -94,7 +95,8 @@ pub(super) fn retain(
     from: &str,
     until: &str,
 ) -> Result<()> {
-    if dataset(source).is_none() {
+    let Some(dataset) = dataset(source) else { return Ok(()) };
+    if dataset == SnapshotDataset::RetainedPlans && !shows_kept_plans(source) {
         return Ok(());
     }
     let Some(scope) = retained_scope(source)? else { return Ok(()) };

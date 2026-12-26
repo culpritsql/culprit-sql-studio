@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub mod index;
 mod measurements;
 mod query;
+pub use query::read_plan;
 mod recorded;
 
 use recorded::{Measurement, recorded};
