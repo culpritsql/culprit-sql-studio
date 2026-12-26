@@ -19,6 +19,8 @@ mod connection_admission;
 mod innodb_waits;
 #[path = "purge_backlog.rs"]
 mod purge_backlog;
+#[path = "row_queues.rs"]
+mod row_queues;
 
 /// As many new errors between two reads as an incident needs.
 const NEW_ERRORS: u32 = 10;

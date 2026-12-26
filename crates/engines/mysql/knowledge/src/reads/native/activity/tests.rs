@@ -398,7 +398,8 @@ fn every_server_is_asked_how_many_wait_now_beside_its_list() {
         let counter =
             format!("FROM {status} WHERE VARIABLE_NAME IN ('Innodb_row_lock_current_waits','Threads_running')");
         assert!(sql(true).contains(&counter), "{version}");
-        assert!(!sql(false).contains("row_waits_"), "{version}: this poll doesn't read the list");
+        assert!(sql(false).contains(&counter), "{version}: any login may ask for the counter");
+        assert!(!sql(false).contains("row_waits_listed"), "{version}: this poll doesn't read the list");
     }
 }
 

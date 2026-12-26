@@ -324,7 +324,7 @@ pub(in crate::reads::capture) fn row_edge(blocking: impl Into<Value>, thread: im
 }
 
 /// The server was told to do without the list, because 1,001 sessions wait for a row.
-fn without_the_list(row: Rec) -> Rec {
+pub(in crate::reads::capture) fn without_the_list(row: Rec) -> Rec {
     row.with_fields(&[("row_waits_now", 1_001u64.into()), ("row_waits_listed", Value::Null)])
 }
 
@@ -341,7 +341,7 @@ fn waits_for_a_row(edges: impl Fn() -> Vec<Rec>, sessions: impl Fn() -> Vec<Rec>
     seen
 }
 
-fn updating() -> Rec {
+pub(in crate::reads::capture) fn updating() -> Rec {
     waiter().with_fields(&[("state", "updating".into())])
 }
 
@@ -491,7 +491,7 @@ fn a_question_that_did_without_the_list_says_that_nobody_knows_who_has_the_row()
 }
 
 /// What the server answers if nobody is in front of the session.
-fn only_numbers() -> Rec {
+pub(in crate::reads::capture) fn only_numbers() -> Rec {
     row_edge(Value::Null, Value::Null).with_fields(&[
         ("session", Value::Null),
         ("requesting_native_thread", Value::Null),

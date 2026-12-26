@@ -36,6 +36,7 @@ impl DiagnosticAnalysisIssue {
             | Self::EvidenceUnavailable
             | Self::ConnectionUnproven
             | Self::NoRoute
+            | Self::AskedByAnother
             | Self::Interrupted
             | Self::Capacity => false,
         }
@@ -83,6 +84,7 @@ impl DiagnosticAnalysisIssue {
             | Self::EvidenceUnavailable
             | Self::ConnectionUnproven
             | Self::NoRoute
+            | Self::AskedByAnother
             | Self::Capacity => false,
         }
     }
@@ -124,6 +126,7 @@ impl DiagnosticAnalysisIssue {
             | Self::EvidenceUnavailable
             | Self::ConnectionUnproven
             | Self::NoRoute
+            | Self::AskedByAnother
             | Self::GivenUp { .. }
             | Self::Capacity => true,
             Self::Refused { .. } | Self::SourceUnavailable { .. } => self.may_be_asked_again(),

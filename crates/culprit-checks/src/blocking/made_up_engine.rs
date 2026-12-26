@@ -16,11 +16,12 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
-    TelemetryStream,
+    TelemetryStream, UnknownWaitOwner,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
         ActivityWait, ActivityWaitClass, BlockingClosureDescription, BlockingClosureStatus, ChainRead, CountedWaiters,
         MemoryQueue, NativeSessionDetails, QueryMemory, RequestPoint, RunKey, RunningRequest, TransactionLog,
+        UnnamedWaiters,
     },
     batch_id,
     blocking::{BlockingClassifier, Contended, HeadKind},
@@ -128,6 +129,7 @@ pub(crate) struct Details {
     query_memory: Option<Vec<QueryMemory>>,
     transaction_log: Option<TransactionLog>,
     waiters: Option<CountedWaiters>,
+    unnamed: Option<UnnamedWaiters>,
     unseen: BTreeMap<String, DerivedUnseen>,
     began_with_request: bool,
 }
@@ -152,6 +154,10 @@ impl NativeSessionDetails for Details {
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         self.waiters
+    }
+
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
+        self.unnamed
     }
 
     fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
@@ -300,6 +306,14 @@ pub(super) fn with_log<Lock>(point: Point<Lock>, bytes: u64, of_current_statemen
 pub(crate) fn waited_for<Lock>(point: Point<Lock>, at_least: u32, longest_ms: u64) -> Point<Lock> {
     let longest_ms = (at_least > 0).then(|| Counter::new(longest_ms));
     let details = Details { waiters: Some(CountedWaiters { at_least, longest_ms }), ..details_of(&point) };
+    with_details(point, details)
+}
+
+/// The server only counted those who wait for a lock, and this request stands for all of them.
+pub(crate) fn stands_for<Lock>(point: Point<Lock>, at_least: u32) -> Point<Lock> {
+    let waiters = CountedWaiters { at_least, longest_ms: None };
+    let unnamed = Some(UnnamedWaiters { waiters, holder: UnknownWaitOwner::LongQueue });
+    let details = Details { unnamed, ..details_of(&point) };
     with_details(point, details)
 }
 

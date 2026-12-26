@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     SourceWorkState,
+    blocking::SeenQueue,
     collector_fleet::DiagnosticAnalysisIssue,
     source_read::{ReadFocus, SourceReadStages},
 };
@@ -149,6 +150,7 @@ where
             latest,
             recovery,
             recurrence,
+            queue,
             whole_hour,
             answers,
             earlier_texts,
@@ -168,7 +170,10 @@ where
         } else {
             (analysis, issue) == (&next.analysis, &next.issue)
         };
+        // The rest of it only recognizes the queue in the next poll.
+        let known_head = |queue: &Option<SeenQueue>| queue.as_ref().and_then(|queue| queue.head.clone());
         general_question
+            && known_head(queue) == known_head(&next.queue)
             && source_reads.say_the_same(&next.source_reads)
             && (id, scope, signal, lifecycle, report)
                 == (&next.id, &next.scope, &next.signal, &next.lifecycle, &next.report)

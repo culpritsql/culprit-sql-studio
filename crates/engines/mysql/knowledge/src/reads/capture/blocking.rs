@@ -18,6 +18,8 @@ const ONE_READ: u32 = 2;
 /// if there is no room for more.
 const KEPT_AT_THE_FIRST_LOOK: u32 = 3 * ONE_READ + KEPT_AT_THE_SECOND_LOOK;
 const KEPT_AT_THE_SECOND_LOOK: u32 = ONE_READ + metadata::IDENTITY_QUERIES;
+/// The status text, the session in front, and what it ran.
+const IN_A_LONG_QUEUE: u32 = 1 + 2 * ONE_READ;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
 pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;
@@ -56,18 +58,20 @@ use super::profile::CaptureHost;
 use crate::reads::{
     native::{
         self,
+        activity::row_waits::{read_status, show_status},
         metadata::{self, Metadata},
     },
-    session::{QueryRead, Rec, SameConnection, Value},
+    session::{QueryRead, Rec, SameConnection, Value, missing_reason},
 };
 use crate::{
     activity::MysqlActivityPoint,
     blocking_capture::{BlockingCapture, BlockingDetail as Detail},
     innodb_transactions::gaps::ListGap,
+    lock_capture::status_holder::LockingTransaction,
     read_request::{BlockingRequest, blocking_session_id as session_id, native_thread},
 };
 use culprit_model::{
-    ObservationBounds, Result,
+    Counter, ObservationBounds, Result,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -92,6 +96,8 @@ struct Observation {
     unnamed: Option<MissingReason>,
     /// Whether the transactions of some sessions are missing, because the list of them isn't whole.
     gap: Option<ListGap>,
+    /// Whether the locks were read without the whole list.
+    gap_of_locks: Option<ListGap>,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -158,8 +164,11 @@ pub async fn capture<R: QueryRead>(
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    // Who waits for whom is complete and checked from here on. The texts only add to it.
-    let failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
+    // Who waits for whom is complete and checked from here on. What follows only adds to it.
+    let mut failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
+    if failed.is_none() && matches!(observed.gap_of_locks, Some(ListGap::LeftOut { .. })) {
+        failed = Box::pin(in_a_long_queue(&mut held, &before, focus, budget, grammar, &mut observed)).await?;
+    }
     let mut missing = observed.missing(failed);
     // After a query that ran out of time, there can be no connection to ask on. After one that wasn't sent, there is.
     let can_ask = failed.is_none_or(|reason| reason == MissingReason::LimitReached);
@@ -330,6 +339,7 @@ async fn observe<R: QueryRead>(
             status: BlockingClosureStatus::NotRead,
             unnamed: None,
             gap: None,
+            gap_of_locks: None,
         });
     }
     if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
@@ -347,6 +357,7 @@ async fn observe<R: QueryRead>(
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
     let unnamed = missing_holder([&rosters.before, &rosters.after], [&root, &end], focus);
+    let gap_of_locks = rosters.before.gap().or(rosters.after.gap());
     let (frame, status) =
         edges::correlate(root, first.clone(), &end, rosters, selection.limited, focus, budget.max_snapshot_rows)?;
     let gap = participants::missing_transactions([&first, &end], &frame);
@@ -355,11 +366,66 @@ async fn observe<R: QueryRead>(
         status,
         unnamed,
         gap,
+        gap_of_locks,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,
     })
 }
+
+/// So many wait for a row that the server was told to do without its lists. Its status text says who can have it, and one
+/// more look has what that session ran. It comes last, because on MySQL 5.7 nobody can limit its time on the server.
+async fn in_a_long_queue<R: QueryRead>(
+    reader: &mut R,
+    meta: &Metadata,
+    focus: RequestOrigin<'_>,
+    budget: &CollectionBudget,
+    grammar: &culprit_model::GrammarProfile,
+    observed: &mut Observation,
+) -> Result<Option<MissingReason>> {
+    if reader.queries_left() < IN_A_LONG_QUEUE {
+        return Ok(Some(MissingReason::LimitReached));
+    }
+    let status = match read_status(reader).await {
+        Ok(Some(status)) => status,
+        Ok(None) => return Ok(None),
+        Err(error) => return missing_reason(error).map(Some),
+    };
+    let (root, frame) = (session_id(&focus.actor.session.id)?, &mut observed.frame);
+    if !status.waiting.iter().any(|one| one.session == Some(root)) {
+        return Ok(None);
+    }
+    let mut failed = None;
+    let candidate = status.only_candidate();
+    let ahead = candidate.and_then(|one| one.session).filter(|ahead| *ahead != root);
+    if let Some(ahead) = ahead.filter(|ahead| !frame.rows.iter().any(|row| row.key.session.id == ahead.to_string())) {
+        let mut holder = match participants::selected(reader, meta, &[ahead], &frame.at).await {
+            Ok(holder) => holder,
+            Err(error) => return missing_reason(error).map(Some),
+        };
+        failed = participants::add_texts(reader, &mut holder, focus, budget, grammar).await?;
+        holder.rows.iter_mut().zip(candidate).for_each(|(row, one)| add_from_the_text(row, one));
+        let room = (budget.max_snapshot_rows as usize).saturating_sub(frame.rows.len());
+        frame.rows.extend(holder.rows.into_iter().take(room));
+    }
+    show_status(&status, &mut frame.rows);
+    if candidate.is_some() {
+        observed.unnamed = None;
+    }
+    Ok(failed)
+}
+
+/// What the text says about the transaction of the session in front. The server's list would say it as well.
+fn add_from_the_text(row: &mut MysqlActivityPoint, transaction: &LockingTransaction) {
+    if row.open_transactions.is_none() {
+        row.open_transactions = Some(1);
+        row.transaction_age_ms = transaction.age_seconds.map(|seconds| Counter::new(seconds.saturating_mul(1_000)));
+        if row.idle {
+            row.key.transaction = transaction.number.map(|number| number.to_string());
+        }
+    }
+}
+
 fn ordered(before: &str, after: &str) -> Result<()> {
     ObservationBounds::new(before, after).map(|_| ()).ok_or_else(|| CollectionStop::SourceChanged.error())
 }

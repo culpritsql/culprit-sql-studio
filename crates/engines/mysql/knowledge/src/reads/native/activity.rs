@@ -1,5 +1,5 @@
-//! Current foreground metadata and who has a transaction open or waits for a row. No SQL text and no walk over the locks
-//! precedes baseline persistence.
+//! Current foreground metadata and who has a transaction open or waits for a row. No SQL text precedes baseline persistence.
+//! For whom somebody waits is the last question of a poll. It's asked about a few of them, never with a walk over all locks.
 use super::*;
 use crate::reads::{capture::recipes::rights::PROCESS, session::Value};
 use crate::{
@@ -26,13 +26,15 @@ use culprit_protocol::{
         MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest,
     },
 };
-use std::collections::BTreeSet;
+use row_waits::{RowWaits, TooMany, Waiter};
+use std::collections::BTreeMap;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod test_support;
 #[cfg(test)]
 mod tests;
 
 pub mod payload;
+pub mod row_waits;
 pub use crate::activity::{
     MysqlActivityPoint, SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
 };
@@ -45,6 +47,8 @@ pub struct Frame {
     pub counted: CountedSessions,
     pub at: String,
     pub coverage: StateSourceCoverage,
+    /// What the poll still has to ask.
+    pub row_waits: RowWaits,
 }
 pub async fn observe<R: QueryRead>(
     reader: &mut R,
@@ -63,7 +67,8 @@ pub async fn observe<R: QueryRead>(
     let at =
         rows.first().map(|row| text(row, "observed_at")).transpose()?.unwrap_or_else(|| meta.connection.at.clone());
     let at = canonical_time(&at)?;
-    let unlisted = if gaps::can_ask_threads(server.flavor, &server.version) {
+    let can_ask_threads = gaps::can_ask_threads(server.flavor, &server.version);
+    let unlisted = if can_ask_threads {
         unlisted_waiters(reader, rows.get(..limit).unwrap_or(&rows), &mut earlier.unlisted).await?
     } else {
         // Whoever is missing in the list seems to run. So this poll doesn't show that a wait is over.
@@ -75,6 +80,7 @@ pub async fn observe<R: QueryRead>(
         UnlistedWaiters { stopped, ..UnlistedWaiters::default() }
     };
     let mut observations = Vec::new();
+    let mut waiters = Vec::new();
     let mut fully_represented = true;
     for row in rows.iter().take(limit) {
         if row.native_text("db")?.as_deref() != Some(meta.connection.database_name.as_str())
@@ -86,8 +92,14 @@ pub async fn observe<R: QueryRead>(
             return Err(invalid());
         }
         if let Some(mut observation) = decode(row, &meta.connection.database_name, instrumented)? {
-            if unlisted.threads.contains(&integer(row, "thread_id")?) {
+            let unlisted = unlisted.threads.get(&integer(row, "thread_id")?);
+            if unlisted.is_some() {
                 wait_for_a_row(&mut observation);
+            }
+            let listed = OpenTransaction::from_native(row)?.filter(|transaction| transaction.waits_for_a_row);
+            if unlisted.is_some() || listed.is_some() {
+                let listed = listed.and_then(|transaction| transaction.id?.parse().ok());
+                waiters.push(Waiter { at: observations.len(), transaction: unlisted.copied().or(listed) });
             }
             validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
             fully_represented &= observation.idle || observation.key.request.is_some();
@@ -97,6 +109,20 @@ pub async fn observe<R: QueryRead>(
         }
     }
     ActivityIndex::new(&observations)?;
+    let surplus = rows.first().map(gaps::surplus).transpose()?.flatten();
+    // MySQL 8 was asked about everybody whom its list can lack.
+    let lists_everybody = surplus.is_some_and(|surplus| surplus == 0 || can_ask_threads && !unlisted.missing);
+    if meta.process_wide && instrumented && lists_everybody && unlisted.stopped.is_none() {
+        // Whoever waits in `GET_LOCK()` isn't called blocked here, but doesn't run on either.
+        let runs_on = |row: &&mut MysqlActivityPoint| {
+            row.waiting_on_lock != Some(true) && !crate::activity::waits_for_the_application(&row.state)
+        };
+        observations.iter_mut().filter(runs_on).for_each(|row| row.blocking_status = ActivityBlockingStatus::Known);
+    }
+    let too_many = rows.first().map(ListGap::too_many).transpose()?.flatten();
+    // MySQL 8 always makes its list, so only a login that may not see it does without.
+    let too_many = too_many.filter(|_| !can_ask_threads || !meta.process_wide);
+    let too_many = too_many.map(|waiting| TooMany { waiting, may_ask: meta.process_wide });
     let limited = rows.len() > limit;
     let complete = meta.process_wide && instrumented && fully_represented && !limited && unlisted.stopped.is_none();
     let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
@@ -127,7 +153,8 @@ pub async fn observe<R: QueryRead>(
     if counted.is_empty() && every_session && unlisted.stopped.is_none() {
         counted = CountedSessions::of_all(&observations);
     }
-    Ok(Frame { observations, native_rows, counted, at, coverage })
+    let row_waits = RowWaits::new(waiters, too_many);
+    Ok(Frame { observations, native_rows, counted, at, coverage, row_waits })
 }
 
 /// How many requests are asked at most whether they wait after all. That's 60 ms of CPU for the server.
@@ -138,7 +165,8 @@ const ASKED_AGAIN_AFTER_PS: u64 = 1_000_000_000_000;
 /// The threads that wait for a row although the list of InnoDB's transactions doesn't have them.
 #[derive(Default)]
 struct UnlistedWaiters {
-    threads: BTreeSet<u64>,
+    /// Each with the transaction in which it waits.
+    threads: BTreeMap<u64, u64>,
     /// The server counts more waits than it lists.
     missing: bool,
     /// Why somebody else of these sessions can wait unseen for longer than a second.
@@ -178,10 +206,10 @@ async fn unlisted_waiters<R: QueryRead>(
     let threads: Vec<_> = asked.iter().map(|(_, thread)| Value::UInt(*thread)).collect();
     let sql = gaps::waiting_threads_query(threads.len());
     let answers = reader.read(&sql, threads, asked.len()).await?;
-    let mut threads = BTreeSet::new();
+    let mut threads = BTreeMap::new();
     for answer in &answers {
-        if answer.unsigned("waits")?.is_some() {
-            threads.insert(integer(answer, "thread_id")?);
+        if let Some(transaction) = answer.unsigned("waits")? {
+            threads.insert(integer(answer, "thread_id")?, transaction);
         }
     }
     earlier.asked(!threads.is_empty());

@@ -1,6 +1,6 @@
 //! What InnoDB's list of the transactions lacks. The list is a copy, so it can be old, it's cut at 16 MiB, and some servers are
 //! told to do without it. A counter of the server says how many wait, but not who.
-use super::lists::InnodbLists;
+use super::lists::{InnodbLists, LONG_QUEUE};
 use crate::{
     lock_capture::RowLockList,
     reads::{Flavor, NativeEvidenceRow},
@@ -11,6 +11,34 @@ use culprit_model::Result;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EarlierPolls {
     pub(crate) unlisted: UnlistedWaits,
+    pub(crate) status: StatusTexts,
+}
+
+/// Whether the status text of InnoDB came in time while the list was left out.
+///
+/// The server can't limit the time of that statement. If the client gives up, its session is gone and the poll with it. So
+/// after an answer that didn't come, some polls do without it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusTexts {
+    polls_without: u32,
+}
+
+impl StatusTexts {
+    const POLLS_WITHOUT: u32 = 20;
+
+    /// Counts as unanswered until [`Self::answered`].
+    pub(crate) fn may_ask(&mut self) -> bool {
+        if self.polls_without > 0 {
+            self.polls_without -= 1;
+            return false;
+        }
+        self.polls_without = Self::POLLS_WITHOUT;
+        true
+    }
+
+    pub(crate) fn answered(&mut self) {
+        self.polls_without = 0;
+    }
 }
 
 pub(super) const NOW: &str = "row_waits_now";
@@ -39,6 +67,16 @@ pub(crate) fn waits_now_and_listed(lists: InnodbLists) -> String {
     format!("{} AS {NOW},{} AS {LISTED}", waits_now(lists.flavor()), lists.listed())
 }
 
+/// The same for a read that may not see the list.
+pub(crate) fn only_waits_now(flavor: Flavor) -> String {
+    format!("{} AS {NOW}", waits_now(flavor))
+}
+
+/// How many more wait than the list has. `None` if nobody asked for both numbers, or without the list.
+pub(crate) fn surplus(row: &impl NativeEvidenceRow) -> Result<Option<u64>> {
+    Ok(now_and_listed(row)?.map(|(now, listed)| now.saturating_sub(listed)))
+}
+
 /// How many wait, in an answer that says it.
 pub(crate) fn waiting(row: &impl NativeEvidenceRow) -> Result<Option<u64>> {
     if row.has_column(NOW) { row.unsigned(NOW) } else { Ok(None) }
@@ -46,7 +84,7 @@ pub(crate) fn waiting(row: &impl NativeEvidenceRow) -> Result<Option<u64>> {
 
 /// How many wait now, and how many of them the list has. `None` in a read that didn't ask, or without the list.
 fn now_and_listed(row: &impl NativeEvidenceRow) -> Result<Option<(u64, u64)>> {
-    let Some(now) = waiting(row)? else { return Ok(None) };
+    let Some(now) = waiting(row)?.filter(|_| row.has_column(LISTED)) else { return Ok(None) };
     Ok(row.unsigned(LISTED)?.map(|listed| (now, listed)))
 }
 
@@ -63,6 +101,16 @@ pub enum ListGap {
 }
 
 impl ListGap {
+    /// How many wait if they are too many for the list, or for this login, which may not see it.
+    pub(crate) fn too_many(row: &impl NativeEvidenceRow) -> Result<Option<u32>> {
+        if row.has_column(LISTED) {
+            let gap = Self::of(row)?;
+            return Ok(gap.and_then(|gap| if let Self::LeftOut { waiting } = gap { Some(waiting) } else { None }));
+        }
+        let waiting = waiting(row)?.filter(|waiting| *waiting > u64::from(LONG_QUEUE));
+        Ok(waiting.map(|waiting| u32::try_from(waiting).unwrap_or(u32::MAX)))
+    }
+
     /// `None` if the list is whole, or if the read didn't ask for both numbers.
     pub(crate) fn of(row: &impl NativeEvidenceRow) -> Result<Option<Self>> {
         let count = |count| u32::try_from(count).unwrap_or(u32::MAX);
@@ -98,7 +146,7 @@ impl UnlistedWaits {
 
     /// Whether this poll has to ask who they are.
     pub(crate) fn has_to_ask(&mut self, row: &impl NativeEvidenceRow) -> Result<bool> {
-        let surplus = now_and_listed(row)?.map_or(0, |(now, listed)| now.saturating_sub(listed));
+        let surplus = surplus(row)?.unwrap_or(0);
         if surplus == 0 || surplus > self.surplus {
             *self = Self { surplus, in_vain: 0 };
         }
@@ -114,15 +162,25 @@ impl UnlistedWaits {
     }
 }
 
-/// Which of these threads wait for a row, from the list of locks, which is always new. Bind the threads.
+/// The transactions in which these threads wait for a row, from the list of locks, which is always new. Bind the threads.
+///
+/// The thread beside a lock on a row can be another one, after the session whose rows split its page. So the first question
+/// also looks at the lock on the table. Such an entry of somebody else hides who waits, so the second one begins with the
+/// table. It misses a session that prepared a transaction and waits in the next one. Tried on 8.0.46 and 8.4.11.
 ///
 /// Asked for all of them at once, the server puts every waiter together with everybody ahead of it: 0.6 s of CPU with 1,000
-/// waiters for one row. One thread costs 2 to 3 ms.
+/// waiters for one row. One thread costs 2 to 4 ms.
 pub fn waiting_threads_query(threads: usize) -> String {
     let threads = vec!["?"; threads].join(",");
     format!(
-        "/* culprit */ SELECT t.THREAD_ID AS thread_id,(SELECT 1 FROM performance_schema.data_lock_waits w
-        WHERE w.REQUESTING_THREAD_ID=t.THREAD_ID LIMIT 1) AS waits
+        "/* culprit */ SELECT t.THREAD_ID AS thread_id,COALESCE(
+        (SELECT w.REQUESTING_ENGINE_TRANSACTION_ID FROM performance_schema.data_lock_waits w
+          WHERE w.REQUESTING_THREAD_ID=t.THREAD_ID AND (SELECT o.THREAD_ID FROM performance_schema.data_locks o
+            WHERE o.ENGINE_TRANSACTION_ID=w.REQUESTING_ENGINE_TRANSACTION_ID AND o.ENGINE=w.ENGINE AND o.LOCK_TYPE='TABLE'
+            LIMIT 1)=t.THREAD_ID LIMIT 1),
+        (SELECT w.REQUESTING_ENGINE_TRANSACTION_ID FROM performance_schema.data_lock_waits w
+          WHERE w.REQUESTING_ENGINE_TRANSACTION_ID=(SELECT o.ENGINE_TRANSACTION_ID FROM performance_schema.data_locks o
+            WHERE o.THREAD_ID=t.THREAD_ID AND o.LOCK_TYPE='TABLE' LIMIT 1) LIMIT 1)) AS waits
         FROM performance_schema.threads t WHERE t.THREAD_ID IN ({threads})"
     )
 }

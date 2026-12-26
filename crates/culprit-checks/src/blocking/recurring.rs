@@ -67,7 +67,7 @@ impl<'a, Wait, S, L> SharedWait<'a, Wait, ActivityPoint<S, L>> {
 pub(super) fn is_normal_for_a_moment(contended: &Contended) -> bool {
     match contended {
         Contended::Client(_) => true,
-        Contended::Resource(_) | Contended::Shortage(_) => false,
+        Contended::Resource(_) | Contended::Shortage(_) | Contended::Unnamed(_) => false,
     }
 }
 

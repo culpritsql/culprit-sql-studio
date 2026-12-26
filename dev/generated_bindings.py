@@ -196,7 +196,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityCaptureHeader DiagnosisRefusal DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
-    CaseLink Contended EarlierTexts EndedCase LongRequest LongRun LongRuns PausingRequest PollWatch RecordedCrowd RunKey ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
+    CaseLink Contended EarlierTexts EndedCase LongRequest LongRun LongRuns PausingRequest PollWatch RecordedCrowd RunKey SeenQueue ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
     EarlierIncident EndedStatement NotFollowed Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry QueryIdGeneration IntervalRecording PartlyRecorded
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
@@ -206,7 +206,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CounterName NoEarlier NumberKind PackedDistribution PackedEarlier PackedNumber PackedStatement StatementCounterBlock
     ShownStatements StatementPopulation StatementsSince UnlistedStatements
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
-    ActivityWaitClass ActivityWaitOwner BlockingObservation CountedWaiters TransactionWaitOwner UnknownWaitOwner
+    ActivityWaitClass ActivityWaitOwner BlockingObservation CountedWaiters TransactionWaitOwner UnknownWaitOwner UnnamedWaiters
     BlockingClosureDescription BlockingClosureStatus
     ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint PreviousRequest ActivityWait ActivityCounters CountedSessions RequestResourceCounters LockWait RetainedActualPlanRequest AskedChain AskedWait ChainMember EndedRequest WorkKind WorkName ChainAnswer ChainAnswers LockTaker HeldLock LockedObject HeldLockMode MissingPart AnswerPart MissingReason
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork

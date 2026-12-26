@@ -10,7 +10,7 @@ use culprit_model::{ActivityKey, MeasurementScope, UtcInstant};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
     activity::SessionKind,
-    blocking::{LongRequest, PollWatch},
+    blocking::{CaseLink, LongRequest, PollWatch, SeenQueue},
     diagnostic_revision::Recurrence,
 };
 use std::collections::BTreeSet;
@@ -27,20 +27,48 @@ pub(in crate::telemetry) fn lock_waits<'a>(frame: &ActivityFrameEvidence<'a>) ->
 /// What each case is about, and the request that shows it in this poll.
 pub(super) type Seen<'a> = SharedWait<'a, DiagnosticSignal, ActivityObservation>;
 
+/// What this poll says about the incidents that began when nobody knew for whom their requests waited.
+#[derive(Default)]
+pub(super) struct UnnamedQueues<'e> {
+    queues: Vec<(DiagnosticSignal, SeenQueue)>,
+    /// Those that turned out to be about the same as another one, each with the signal of the one that goes on.
+    joined: Vec<(&'e DiagnosticEpisode, DiagnosticSignal)>,
+}
+
+impl<'e> UnnamedQueues<'e> {
+    pub(super) fn of(&self, signal: &DiagnosticSignal) -> Option<&SeenQueue> {
+        self.queues.iter().find(|(known, _)| known == signal).map(|(_, queue)| queue)
+    }
+
+    /// Those that end now, with the incident in which each of them goes on.
+    pub(super) fn joined(&self, ongoing: &[&'e DiagnosticEpisode]) -> Vec<(&'e DiagnosticEpisode, CaseLink)> {
+        let link = |(episode, signal): &(&'e DiagnosticEpisode, DiagnosticSignal)| {
+            let other = ongoing.iter().find(|other| other.signal == *signal)?;
+            let (id, first_seen_at) = (other.id.clone(), other.first_seen_at.clone());
+            Some((*episode, CaseLink { id, first_seen_at, is_named: true }))
+        };
+        self.joined.iter().filter_map(link).collect()
+    }
+}
+
 /// One case for everything that others wait for behind the same session.
 pub(super) fn behind_sessions<'a, 'e>(
     frame: &ActivityFrameEvidence<'a>,
     waits: &LockWaits<'a>,
     ongoing: impl Iterator<Item = &'e DiagnosticEpisode>,
-) -> Vec<Seen<'a>> {
-    let signal = |case: WaitCase<'a, &DiagnosticEpisode, ActivityObservation>| {
+) -> (Vec<Seen<'a>>, UnnamedQueues<'e>) {
+    let mut unnamed = UnnamedQueues::default();
+    let signal = |case: WaitCase<'a, &'e DiagnosticEpisode, ActivityObservation>| {
         let signal = match case.continues {
             Some(episode) => episode.signal.clone(),
             None => DiagnosticSignal::LockWait { key: case.shown_by.key.clone(), head: case.head },
         };
+        unnamed.queues.extend(case.queue.map(|queue| (signal.clone(), queue)));
+        unnamed.joined.extend(case.joined.into_iter().map(|episode| (episode, signal.clone())));
         Seen { wait: signal, shown_by: case.shown_by, waiting: case.waiting, counted: case.counted }
     };
-    waits.cases(ongoing.filter_map(|episode| open_case(episode, frame))).into_iter().map(signal).collect()
+    let seen = waits.cases(ongoing.filter_map(|episode| open_case(episode, frame))).into_iter().map(signal).collect();
+    (seen, unnamed)
 }
 
 /// One case for everybody who waits for the same, and one for all runs of the same work that take too long. It goes on
@@ -124,10 +152,14 @@ impl DiagnosticEpisode {
             let sees_all = frame.sees_all(SessionKind::Waits);
             return nobody_waits_for(frame.index(), sees_all, &contended, self.last_shown_by());
         }
-        match open_case(self, frame).filter(|case| case.head.is_some()) {
-            Some(case) => waits.exclude(&case),
-            None => self.signal.has_ended(frame),
+        let Some(case) = open_case(self, frame) else { return self.signal.has_ended(frame) };
+        if self.goes_on_in.is_some() {
+            return waits.show(&case);
         }
+        if case.head.is_some() || case.queue.is_some() {
+            return waits.exclude(&case);
+        }
+        self.signal.has_ended(frame)
     }
 
     /// One more poll saw somebody wait for the same as this case, or a request that this case is about take too long.
@@ -169,5 +201,13 @@ fn open_case<'e>(
     let ago = UtcInstant::parse(&frame.native().at).ok().map(|at| at.datetime() - episode.last_seen_at.datetime());
     let last_shown_ms_ago = ago.and_then(|ago| u64::try_from(ago.num_milliseconds()).ok()).unwrap_or(0);
     let last_shown_by = episode.last_shown_by();
-    Some(OpenCase { id: episode, request: key, head: head.as_ref(), last_shown_by, last_shown_ms_ago })
+    Some(OpenCase {
+        id: episode,
+        request: key,
+        head: head.as_ref(),
+        queue: episode.queue.as_ref(),
+        first_seen_at: &episode.first_seen_at,
+        last_shown_by,
+        last_shown_ms_ago,
+    })
 }

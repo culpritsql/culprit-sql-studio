@@ -96,3 +96,37 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
     }
     Rec::from_values(values)
 }
+
+/// A value of the application that only the server's status text has.
+#[cfg(test)]
+pub const MARKED: &str = "MARKED VALUE";
+
+/// The text around these transactions, as MariaDB prints it, or MySQL.
+#[cfg(test)]
+pub fn status(product: &str, transactions: &[String]) -> Vec<Rec> {
+    let list = transactions.concat().replace("MariaDB thread", &format!("{product} thread"));
+    let text = format!("LIST OF TRANSACTIONS FOR EACH SESSION:\n{list}--------\nEND OF INNODB MONITOR OUTPUT\n");
+    vec![Rec::from_values(vec![("status", text.as_str().into())])]
+}
+
+#[cfg(test)]
+pub fn waits_in_the_text(session: u64, row: u64) -> String {
+    let id = 400 + session;
+    format!(
+        "---TRANSACTION {id}, ACTIVE 7 sec starting index read\nLOCK WAIT 2 lock struct(s), heap size 1128, 1 row lock(s)\n\
+         MariaDB thread id {session}, OS thread handle 1, query id 28 client app Updating\nUPDATE items SET n='{MARKED}'\n\
+         ------- TRX HAS BEEN WAITING 7000000 us FOR THIS LOCK TO BE GRANTED:\n\
+         RECORD LOCKS space id 5 page no 3 n bits 72 index PRIMARY of table `shop`.`items` trx id {id} lock_mode X waiting\n\
+         Record lock, heap no {row} PHYSICAL RECORD: n_fields 5; compact format; info bits 0\n 1: len 5; hex 00; asc {MARKED};;\n\
+         ------------------\n"
+    )
+}
+
+#[cfg(test)]
+pub fn has_rows_in_the_text(session: u64) -> String {
+    format!(
+        "---TRANSACTION {}, ACTIVE 90 sec\n2 lock struct(s), heap size 1128, 1 row lock(s), undo log entries 3\n\
+         MariaDB thread id {session}, OS thread handle 1, query id 26 client app\n",
+        400 + session
+    )
+}

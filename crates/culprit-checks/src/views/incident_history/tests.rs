@@ -427,6 +427,7 @@ fn a_question_that_nobody_asked_says_why_in_plain_words() {
             "This question was not asked. None of the saved connections has reached the server or the database of this \
              incident since it was last seen. The collector asks as soon as one does.",
         ),
+        (Issue::AskedByAnother, "This question was not asked here. The incident in which this one goes on asks it."),
     ];
     for (issue, sentence) in sentences {
         assert_eq!(issue_message(&issue).render(), sentence);

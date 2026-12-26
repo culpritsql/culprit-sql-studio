@@ -391,8 +391,16 @@ fn whom_a_request_waits_for_can_follow_from_the_others_next_to_it() {
     let index = index(&rows);
     let behind_40 = head("40", None);
     let request = &rows[0].key;
-    let case =
-        OpenCase { id: (), request, head: Some(&behind_40), last_shown_by: Some(request), last_shown_ms_ago: 60_000 };
+    let first_seen_at = &culprit_model::UtcInstant::parse("2026-11-13T11:00:00Z").unwrap();
+    let case = OpenCase {
+        id: (),
+        request,
+        head: Some(&behind_40),
+        queue: None,
+        first_seen_at,
+        last_shown_by: Some(request),
+        last_shown_ms_ago: 60_000,
+    };
     assert!(Waits::for_locks(&index, true).exclude(&case), "it waits for somebody else");
 }
 

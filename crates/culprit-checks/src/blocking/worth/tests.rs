@@ -387,3 +387,26 @@ fn an_open_case_of_a_client_goes_on_whatever_the_request_does() {
         assert!(polls.last.as_ref().unwrap().short.still.is_empty(), "nobody has to recognize it any more");
     }
 }
+
+/// The server only counted those who wait for a lock, and one request stands for them. The read has none of them.
+fn long_queue(polls: &mut Polls, seconds: u32, at_least: u32) -> usize {
+    let at = UtcInstant::parse(&format!("2026-11-13T11:{:02}:{:02}Z", seconds / 60, seconds % 60)).unwrap();
+    let mut watch = watched(polls.last.as_ref(), &"a".repeat(64), &at, false);
+    let stands_for_all = request::<std::convert::Infallible>("51");
+    let counted = Some(CountedWaiters { at_least, longest_ms: None });
+    let seen = SharedWait { waiting: vec![], counted, ..SharedWait::of_one(ALONE, &stands_for_all) };
+    let opened = worth_a_case(vec![seen], |_| false, |_, _| false, false, polls.last.as_ref(), &mut watch).cases.len();
+    polls.last = Some(watch);
+    opened
+}
+
+#[test]
+fn a_queue_that_only_the_server_counted_opens_a_case_in_the_second_of_two_polls_in_a_row() {
+    let mut polls = Polls::default();
+    assert_eq!((long_queue(&mut polls, 0, 201), long_queue(&mut polls, 60, 201)), (0, 1));
+    let mut polls = Polls::default();
+    assert_eq!(long_queue(&mut polls, 0, 201), 0);
+    assert_eq!(polls.after(60, false, &[], false), NOTHING);
+    assert_eq!(long_queue(&mut polls, 120, 201), 0, "the poll in between saw no such queue");
+    assert_eq!(long_queue(&mut polls, 180, 201), 1);
+}

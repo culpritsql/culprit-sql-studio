@@ -19,7 +19,7 @@ use culprit_model::{
     message,
     plan::ActivityClient,
 };
-use culprit_protocol::activity::CountedWaiters;
+use culprit_protocol::activity::{CountedWaiters, UnknownWaitOwner};
 use culprit_protocol::blocking::{ClientWait, Contended, KnownClient};
 use culprit_protocol::derived_diagnosis::{
     participants::{
@@ -121,6 +121,44 @@ fn waits_of_one_page_count_everybody_and_nobody_twice() {
     let mut few = case([waited("75", FIRST, Some(1_000)), waited("76", FIRST, Some(1_000))]);
     few.share(shared(&[1])).unwrap();
     assert_eq!(cost(&few), (Some(2), Some(3_000), 10.0));
+}
+
+/// The server counted everybody who waits, or named them without the one they wait for.
+#[test]
+fn a_long_queue_says_how_many_wait_and_why_nobody_knows_who_has_the_lock() {
+    let counted = |reason, waiters: u32, longest_ms: Option<u64>| {
+        let mut queue = Case::default();
+        let evidence = vec![made_up_engine::receipt(&made_up_engine::request("75"))];
+        queue
+            .share(DerivedSharedWait {
+                observed_at: FIRST.into(),
+                waited_for: Contended::Unnamed(reason),
+                object: None,
+                object_kind: None,
+                being_changed: None,
+                object_seen_at: None,
+                by_type: vec![DerivedWaitCount { wait_type: "ROW_LOCK".into(), waiters }],
+                longest_ms: longest_ms.map(Counter::new),
+                evidence,
+            })
+            .unwrap();
+        queue.judge(ANYBODY)
+    };
+    let judged = counted(UnknownWaitOwner::LongQueue, 480, Some(12_000));
+    assert_eq!(judged.verdict.status, Status::Unestablished);
+    let said = headline(&judged).unwrap();
+    assert_eq!(said, "480 sessions wait for a lock. The longest had waited 12.0 s. Who has the lock isn't known.");
+    let not_asked = "So many sessions waited that asking the server who had the lock would have made everybody else wait \
+                     too. Culprit doesn't ask then.";
+    let reasons =
+        |judged: &JudgedCase| judged.verdict.confidence.reasons.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(reasons(&judged).iter().any(|reason| reason == not_asked), "{:?}", reasons(&judged));
+
+    let judged = counted(UnknownWaitOwner::LongQueueAndNoRight, 480, None);
+    assert_eq!(headline(&judged).unwrap(), "480 sessions wait for a lock. Who has it isn't known.");
+    let no_right = "this login may not read it. The missing parts of this reading name the right that it needs.";
+    let said = reasons(&judged);
+    assert!(said.iter().any(|reason| reason.starts_with(not_asked) && reason.ends_with(no_right)), "{said:?}");
 }
 
 /// One of the requests whose rows nobody takes.

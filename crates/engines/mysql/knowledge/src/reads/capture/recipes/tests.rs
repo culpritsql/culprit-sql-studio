@@ -8,13 +8,13 @@ use crate::{
         lists::InnodbLists,
     },
     instance as identity, jobs as scheduler,
-    lock_capture::{self, SelectedLockFamily},
+    lock_capture::{self, RowLockList, SelectedLockFamily},
     member_log::MemberLogRequest,
     operations::GROUP_LAYOUT,
     read_request::BlockingRequest,
     reads::{
         capture::{
-            blocking::tests::{edge, row_edge, waiter},
+            blocking::tests::{edge, only_numbers, row_edge, updating, waiter, without_the_list},
             events::tests::STATUS,
             paged::PagedRead,
             profile::{CaptureHost, CaptureProfile, Release, Releases, check_release},
@@ -29,16 +29,22 @@ use crate::{
             scheduled_events::test_support as events,
             session_memory::tests as memory,
         },
-        session::{QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Scope, SessionHost, Target, Value},
+        session::{
+            QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Scope, SessionHost, Target, Value,
+            selected_columns::take_never_selected,
+        },
         sources,
         testing::{Read, complete},
     },
     session_memory, workload,
 };
-use culprit_model::{Error, ErrorCode};
+use culprit_model::{Counter, Error, ErrorCode, plan::DefinitionPayload};
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SourceShutdown,
-    activity::{ActivityWaitOwner, AnswerPart, MissingPart, MissingReason, TransactionWaitOwner},
+    activity::{
+        ActivityBlockingStatus, ActivityWaitOwner, AnswerPart, MissingPart, MissingReason, PreviousRequest,
+        TransactionWaitOwner,
+    },
     list_parts::Took,
     request_work::RequestOrigin,
 };
@@ -70,11 +76,15 @@ struct Host {
     late_list: bool,
     /// Many wait for a row, and the server's list of the transactions doesn't have them all.
     short_list: bool,
+    /// Somebody waits for a row, and the list has everybody who does.
+    row_wait: bool,
+    /// So many wait for a row that the server was told to do without its list.
+    left_out: bool,
 }
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 11] {
+    fn cases(version: &'static str) -> [Self; 13] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -88,11 +98,19 @@ impl Host {
             Self { in_get_lock: true, ..usual },
             Self { in_get_lock: true, late_list: true, ..usual },
             Self { short_list: true, ..usual },
+            Self { row_wait: true, ..usual },
+            // MySQL 8 lists them without holding anybody up, so it's never told to do without.
+            Self { left_out: usual.is_dear(), ..usual },
         ]
     }
 
     fn server(&self) -> Server<'static> {
         Server { flavor: self.flavor(), version: self.version, profiled: self.profiled }
+    }
+
+    /// Whether a list of InnoDB's locks holds everybody up on this server.
+    fn is_dear(&self) -> bool {
+        RowLockList::of(self.flavor(), self.version) == RowLockList::InnoDb
     }
 
     fn member(&self) -> &'static str {
@@ -243,6 +261,12 @@ impl Session {
             }
             _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
+            lock_capture::LATEST_INNODB_STATUS_SQL if self.host.left_out => {
+                let product = if self.host.flavor() == Flavor::Mysql { "MySQL" } else { "MariaDB" };
+                actor::status(product, &[actor::waits_in_the_text(1, 2), actor::has_rows_in_the_text(2)])
+            }
+            _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) && self.host.left_out => vec![],
+            _ if edges(SelectedLockFamily::Data) && self.host.left_out => vec![without_the_list(only_numbers())],
             _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) && self.host.in_get_lock => {
                 let asks_for_the_request = parameters == [Value::UInt(101)];
                 asks_for_the_request.then(|| in_get_lock(edge())).into_iter().collect()
@@ -258,18 +282,35 @@ impl Session {
             _ if sql.contains("IS_USED_LOCK") => vec![],
             _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
             _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
-                vec![if without_list { waiter().with_fields(&[("state", "updating".into())]) } else { waiter() }]
+                let waits_for_a_row = without_list || self.host.left_out;
+                vec![if waits_for_a_row { updating() } else { waiter() }]
             }
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
                 .into_iter()
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
+                .map(|row| if self.host.left_out { without_the_list(row) } else { row })
                 .collect(),
             _ if sql.contains("e.THREAD_ID IN (") && self.host.in_get_lock => {
                 vec![actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]
             }
             _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
+            _ if asks_for_queues(sql) => vec![behind_the_second()],
             _ if sql == gaps::waiting_threads_query(1) => {
                 vec![named("thread_id", 101u64).with_fields(&[("waits", 1u64.into())])]
+            }
+            _ if sql.contains("t.PROCESSLIST_COMMAND NOT IN ('Daemon'")
+                && (self.host.row_wait || self.host.left_out) =>
+            {
+                let queue = if self.host.row_wait { (1u64, 1u64.into()) } else { (1_500, Value::Null) };
+                let row = waiter().with_fields(&[
+                    ("state", "updating".into()),
+                    ("elapsed_ps", 40_000_000_000_000u64.into()),
+                    ("sessions", 1u64.into()),
+                    ("lock_waiting_sessions", 0u64.into()),
+                    ("row_waits_now", queue.0.into()),
+                    ("row_waits_listed", queue.1),
+                ]);
+                vec![if self.host.row_wait { actor::in_transaction(row, 421, 45_000, Some(40_000)) } else { row }]
             }
             _ if sql.contains("AS lock_waiting_sessions") && self.host.short_list => {
                 vec![waiter().with_fields(&[
@@ -373,6 +414,32 @@ impl Session {
             ("quantile_99", 20u64.into()),
         ])
     }
+}
+
+/// Whether the poll asks for whom everybody waits.
+fn asks_for_queues(sql: &str) -> bool {
+    [
+        (RowLockList::PerformanceSchema, Flavor::Mysql),
+        (RowLockList::InnoDb, Flavor::Mysql),
+        (RowLockList::InnoDb, Flavor::Mariadb),
+    ]
+    .into_iter()
+    .any(|(list, flavor)| shape(&list.queues_sql(flavor, 1)) == shape(sql))
+}
+
+fn behind_the_second() -> Rec {
+    Rec::from_values(vec![
+        ("waiter", 421u64.into()),
+        ("blocking", 2u64.into()),
+        ("blocking_transaction_id", 420u64.into()),
+        ("blocking_transaction_state", "RUNNING".into()),
+        ("blocking_native_thread", 102u64.into()),
+        ("waits_too", 0u64.into()),
+        ("place", "5:3:2".into()),
+        ("resource", "RECORD".into()),
+        ("object", "shop.items".into()),
+        ("index_name", "PRIMARY".into()),
+    ])
 }
 
 fn named(field: &str, name: impl Into<Value>) -> Rec {
@@ -529,7 +596,14 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
             let (mut declared, mut sent, mut complete_here) = (BTreeSet::new(), BTreeSet::new(), false);
             for host in Host::cases(version).into_iter().filter(|host| read.is_guarded() || !host.profiled) {
                 let mut session = Session::within(host, allowed(read));
+                take_never_selected();
                 let result = complete(run(read, &mut session, &host));
+                let missing = take_never_selected();
+                assert!(
+                    missing.is_empty(),
+                    "{} reads {missing:?} of {version}, and its statements select none",
+                    read.id
+                );
                 assert!(!session.allowance.refused(), "{} needs more queries than it may send to {version}", read.id);
                 let row = read.statements(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
                 let covered = check_release(read.approved, Flavor::of_version(version), version).is_ok();
@@ -565,6 +639,40 @@ fn answer_within(limit: u32, host: Host, request: &BlockingRequest) -> Result<(B
     let budget = blocking::bounded_budget(&CollectionBudget::default());
     let answer = complete(Box::pin(blocking::capture(&mut session, &host, request, &budget)))?;
     Ok((answer, limit - session.allowance.left()))
+}
+
+/// 1,001 sessions wait for a row, so the server is told to do without its lists. The text says who has the row, and the
+/// answer still has what that session ran. A value from the text stands nowhere.
+#[test]
+fn a_question_about_a_long_queue_names_who_has_the_row_and_what_it_ran() {
+    for version in VERSIONS {
+        let usual = Host { version, instrumented: true, ..Default::default() };
+        if !usual.is_dear() {
+            continue;
+        }
+        let request = complete(blocked_request(&usual, false)).unwrap();
+        let (answer, needed) = answer_within(LOCK_QUERIES, Host { left_out: true, ..usual }, &request).unwrap();
+        assert!(needed <= LOCK_QUERIES, "{version}: {needed}");
+        let [waiter, holder] = answer.frame.rows.as_slice() else { panic!("both on {version}") };
+        let wait = waiter.wait.as_ref().unwrap();
+        let session = ActivityWaitOwner::Session { id: "2".into(), generation: Some("102".into()) };
+        assert_eq!((wait.owners.as_slice(), wait.elapsed_ms), ([session].as_slice(), Some(Counter::new(7_000))));
+        let status = if usual.flavor() == Flavor::Mysql {
+            ActivityBlockingStatus::OnlyCandidate
+        } else {
+            ActivityBlockingStatus::Known
+        };
+        assert_eq!(waiter.blocking_status, status, "{version}");
+        assert_eq!((holder.key.session.id.as_str(), holder.open_transactions), ("2", Some(1)));
+        assert_eq!(holder.transaction_age_ms, Some(Counter::new(90_000)));
+        let Some(PreviousRequest::Statement { text: DefinitionPayload::Available { text, .. } }) = &holder.previous
+        else {
+            panic!("what it ran last")
+        };
+        assert!(text.contains("UPDATE shop.items"), "{text}");
+        assert!(answer.missing.iter().all(|one| one.part != AnswerPart::Locks), "{:?}", answer.missing);
+        assert!(!format!("{:?} {:?}", answer.frame.rows, answer.missing).contains(actor::MARKED));
+    }
 }
 
 /// A person can allow a question fewer queries than it declares, and a new read can be missing in the declared number.

@@ -44,8 +44,10 @@ impl<R: crate::read::OwnedRead> NativeFrozenCapture for ActivityReader<R> {
         self.verified = None;
         self.generation = None;
         let mut earlier = self.earlier_polls.get().map_or_else(EarlierPolls::default, |earlier| *earlier);
-        let captured = capture(&mut self.io, self.connector.as_ref(), &self.budget, &mut earlier).await?;
+        let captured = capture(&mut self.io, self.connector.as_ref(), &self.budget, &mut earlier).await;
+        // A poll that failed says which question it had better not ask again.
         self.earlier_polls.set(Arc::new(earlier));
+        let captured = captured?;
         self.generation = self.io.connection_generation();
         self.verified = Some(captured.context.clone());
         Ok(FrozenCapture::Activity(Box::new(captured)))

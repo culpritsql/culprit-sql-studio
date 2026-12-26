@@ -781,7 +781,7 @@ async fn whoever_has_a_flushed_table_open_is_named_and_not_the_flush() {
 
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
-async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_without_a_lock_walk() {
+async fn the_poll_sees_who_waits_for_a_row_and_who_has_it() {
     use mysql_async::prelude::Queryable;
     let provider = fixture();
     let mut owner = provider.connector.connect_unconfigured().await.unwrap();
@@ -833,12 +833,16 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     assert_names_the_idle_owner(&answer, waiter, &owner_id);
     assert!(waiter.key.request.is_some());
     assert!(waiter.statement_identity.is_some());
-    assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Unknown);
+    assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Known);
     assert_eq!(waiter.waiting_on_lock, Some(true));
     let wait = waiter.wait.as_ref().unwrap();
     assert_eq!(wait.native_type.as_deref(), Some("LOCK WAIT"));
     assert!(wait.elapsed_ms.is_some_and(|elapsed| elapsed.get() < 8_000), "{:?}", wait.elapsed_ms);
-    assert!(wait.owners.is_empty() && wait.identified_resources.is_empty(), "who holds the row is another question");
+    let [ActivityWaitOwner::Session { id, generation }] = wait.owners.as_slice() else { panic!("{:?}", wait.owners) };
+    assert_eq!(*id, owner_id, "the poll asks last who has the row");
+    let has_it = frame.rows.iter().find(|row| row.key.session.id == owner_id).unwrap();
+    assert_eq!(generation.as_deref(), Some(has_it.key.session.generation.as_str()));
+    assert_eq!(wait.identified_resources.len(), 1, "whoever waits for the same row belongs together");
     let live_waiter = live.sessions.iter().find(|row| row.id == waiter_id).unwrap();
     assert_eq!(live_waiter.waiting_on_lock, Some(true));
     assert!(live_waiter.wait_ms.is_some_and(|elapsed| elapsed < 8_000.0), "{:?}", live_waiter.wait_ms);

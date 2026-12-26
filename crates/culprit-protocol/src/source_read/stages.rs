@@ -251,6 +251,22 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         !self.lifecycle.has_ended() && !self.signal.is_capture_point()
     }
 
+    /// Nobody asks its general question any more, for this reason. One that is being read right now still gets its answer.
+    pub(crate) fn stop_asking_in_general(&mut self, issue: &DiagnosticAnalysisIssue) {
+        use DiagnosticAnalysisStatus::{Deferred, Partial, Pending, Unresolved};
+        match self.analysis {
+            Pending | Deferred => {
+                (self.analysis, self.issue) = (Unresolved, Some(issue.unless_refused(self.issue.as_ref())));
+            }
+            // What the answer lacked stays the reason.
+            Partial if !self.brought_something() => {
+                self.analysis = Unresolved;
+                self.issue.get_or_insert_with(|| issue.clone());
+            }
+            _ => {}
+        }
+    }
+
     fn end_without_proof(
         &mut self,
         lifecycle: DiagnosticLifecycle,
@@ -260,17 +276,8 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
     where
         Signal: RevisionSignal,
     {
-        use DiagnosticAnalysisStatus::{Deferred, Partial, Pending, Unresolved};
-        match self.analysis {
-            Pending | Deferred if asks_in_general => {
-                (self.analysis, self.issue) = (Unresolved, Some(issue.unless_refused(self.issue.as_ref())));
-            }
-            // What the answer lacked stays the reason.
-            Partial if asks_in_general && !self.brought_something() => {
-                self.analysis = Unresolved;
-                self.issue.get_or_insert_with(|| issue.clone());
-            }
-            _ => {}
+        if asks_in_general {
+            self.stop_asking_in_general(issue);
         }
         self.source_reads.stop_unasked(issue, self.lifecycle)?;
         if self.can_end() {

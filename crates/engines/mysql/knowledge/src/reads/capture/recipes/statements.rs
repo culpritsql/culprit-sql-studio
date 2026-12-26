@@ -4,7 +4,7 @@ use crate::{
     activity as sessions, galera as cluster, group_replication as group,
     innodb_transactions::{gaps, lists::InnodbLists},
     instance, jobs as scheduler,
-    lock_capture::{self, SelectedLockFamily},
+    lock_capture::{self, RowLockList, SelectedLockFamily},
     metadata_locks as tickets,
     native_failures::error_log as log,
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
@@ -60,16 +60,29 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
     if gaps::can_ask_threads(server.flavor, server.version) {
         statements.push(gaps::waiting_threads_query(native::activity::ASKED_AGAIN));
     }
+    let list = RowLockList::of(server.flavor, server.version);
+    statements.push(list.queues_sql(server.flavor, list.rounds()[0]));
+    if list == RowLockList::InnoDb {
+        statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
+    }
     Ok(statements)
 }
 
 pub(super) fn metadata_locks(read: &ReadDeclaration, server: Server<'_>) -> Statements {
-    let mut statements = blocking(read, server)?;
+    let mut statements = who_blocks_whom(read, server)?;
     statements.push(tickets::ticket_query(locks::ticket_limit(&read.budget())));
     Ok(statements)
 }
 
 pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let mut statements = who_blocks_whom(read, server)?;
+    if RowLockList::of(server.flavor, server.version) == RowLockList::InnoDb {
+        statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
+    }
+    Ok(statements)
+}
+
+fn who_blocks_whom(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let participants = read.budget().max_snapshot_rows;
     let edges = locks::edge_limit(participants) + 1;
     let mut statements = instrumented_context(server);

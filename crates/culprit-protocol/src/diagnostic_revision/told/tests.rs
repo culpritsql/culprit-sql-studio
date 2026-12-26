@@ -1,7 +1,9 @@
 //! Each test takes an incident through the steps that the collector writes, and asks which of them a reader gets.
 use super::*;
 use crate::{
-    CollectionTarget, DiagnosticAnalysisStatus as Status, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    ActivityWaitOwner, CollectionTarget, DiagnosticAnalysisStatus as Status, DiagnosticEvidenceRef,
+    DiagnosticLifecycle,
+    blocking::WaitHead,
     diagnostic_revision::{DiagnosticReferences, HistoryOf, Miss, primary_investigation_progress},
     source_read::{
         SourceReadStage, SourceReadStageState as State,
@@ -309,6 +311,22 @@ fn every_other_change_of_an_incident_is_news() {
         assert!(Told::of(incident(Signal::Waits)).step(change, None), "{name}");
     }
     assert!(!Told::of(incident(Signal::Waits)).step(|_| (), None), "nothing changed");
+}
+
+#[test]
+fn whom_a_queue_waits_for_is_news_once_and_how_the_next_poll_recognizes_it_is_not() {
+    let queue = |lock: &str, session: Option<&str>| SeenQueue {
+        head: session.map(|id| WaitHead {
+            owner: ActivityWaitOwner::Session { id: id.into(), generation: Some("1".into()) },
+            transaction: None,
+        }),
+        lock: Some(lock.repeat(64)),
+        only_counted: false,
+    };
+    let mut told = Told::of(incident(Signal::Waits));
+    assert!(!told.step(|next| next.queue = Some(queue("a", None)), None), "it still isn't known who it is");
+    assert!(told.step(|next| next.queue = Some(queue("a", Some("61"))), None));
+    assert!(!told.step(|next| next.queue = Some(queue("b", Some("61"))), None));
 }
 
 #[test]

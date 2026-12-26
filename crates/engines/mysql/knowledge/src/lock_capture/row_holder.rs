@@ -38,14 +38,26 @@ impl RowLockList {
     }
 }
 
+/// The session that works in the transaction `a.trx`, 0 if none does, or `NULL` if nobody knows. `a.listed` is the one that
+/// InnoDB's list has for it.
+///
+/// The thread beside a lock on a row can also be that of a session that waits for it. A lock on the table is only made by
+/// the session that works in the transaction. If that thread is in another transaction by now, this one was prepared for a
+/// two-phase commit, or it has just ended. Where the server doesn't record transactions, both lists have to name the same
+/// session.
+pub(super) const WHOSE: &str = "CASE WHEN a.listed=0 THEN 0 ELSE (SELECT CASE
+     WHEN x.THREAD_ID IS NULL THEN IF(t.PROCESSLIST_ID=a.listed, a.listed, NULL)
+     WHEN x.STATE<>'ACTIVE' OR o.EVENT_ID<x.EVENT_ID THEN NULL
+     WHEN x.XA_STATE='PREPARED' THEN 0 ELSE t.PROCESSLIST_ID END
+   FROM performance_schema.data_locks o STRAIGHT_JOIN performance_schema.threads t ON t.THREAD_ID=o.THREAD_ID
+   LEFT JOIN performance_schema.events_transactions_current x ON x.THREAD_ID=o.THREAD_ID
+   WHERE o.ENGINE_TRANSACTION_ID=a.trx AND o.ENGINE=a.engine AND o.LOCK_TYPE='TABLE' LIMIT 1) END";
+
 /// `mine` are the locks that the session waits for. The thread beside one of them is the one that made the entry. That's
 /// another one after a page was split, because the session whose rows split it moves the locks. So the transaction has to be
 /// the session's.
 ///
-/// `owned` says whose the transactions in front are. The thread beside a lock on a row can also be that of a session that
-/// waits for it. A lock on the table is only made by the session that works in the transaction. If that thread is in another
-/// transaction by now, this one was prepared for a two-phase commit, or it has just ended. Where the server doesn't record
-/// transactions, both lists have to name the same session.
+/// `owned` says whose the transactions in front are.
 ///
 /// The joins are in the order in which the server can find each row by its key. With 1,000 sessions in one queue, this took
 /// 15 ms of CPU for the first and 65 ms for the last of them.
@@ -67,13 +79,7 @@ fn by_the_locks(gaps: &str, lookahead: usize) -> String {
    JOIN performance_schema.data_locks g ON g.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID AND g.ENGINE=w.ENGINE
    LEFT JOIN {transactions} b ON b.trx_id=w.BLOCKING_ENGINE_TRANSACTION_ID
    ORDER BY waits_too LIMIT {lookahead}),
- owned AS (SELECT a.*, CASE WHEN a.listed=0 THEN 0 ELSE (SELECT CASE
-     WHEN x.THREAD_ID IS NULL THEN IF(t.PROCESSLIST_ID=a.listed, a.listed, NULL)
-     WHEN x.STATE<>'ACTIVE' OR o.EVENT_ID<x.EVENT_ID THEN NULL
-     WHEN x.XA_STATE='PREPARED' THEN 0 ELSE t.PROCESSLIST_ID END
-   FROM performance_schema.data_locks o STRAIGHT_JOIN performance_schema.threads t ON t.THREAD_ID=o.THREAD_ID
-   LEFT JOIN performance_schema.events_transactions_current x ON x.THREAD_ID=o.THREAD_ID
-   WHERE o.ENGINE_TRANSACTION_ID=a.trx AND o.ENGINE=a.engine AND o.LOCK_TYPE='TABLE' LIMIT 1) END AS session
+ owned AS (SELECT a.*, {WHOSE} AS session
    FROM ahead a LIMIT {lookahead})
 SELECT me.session, f.session AS blocking, f.trx AS blocking_transaction_id, f.state AS blocking_transaction_state,
   l.LOCK_MODE AS mode, l.LOCK_TYPE AS resource, CONCAT(l.OBJECT_SCHEMA, '.', l.OBJECT_NAME) AS object, l.INDEX_NAME AS index_name,

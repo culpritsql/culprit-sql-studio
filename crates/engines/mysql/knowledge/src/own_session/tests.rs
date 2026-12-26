@@ -10,6 +10,7 @@ fn thread(database: Option<&str>) -> MysqlSessionContext {
         thread_name: Some("thread/sql/one_connection".into()),
         last_statement_ms: None,
         unseen_owners: Default::default(),
+        unnamed_waiters: None,
     }
 }
 

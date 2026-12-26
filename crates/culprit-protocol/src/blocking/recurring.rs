@@ -5,7 +5,7 @@ use super::{
     long_runs::{LongRequest, MAX_LONG_REQUESTS},
     spoken_for::{MAX_SPOKEN_FOR, SpokenFor},
 };
-use crate::{ActivityWaitClass, DiagnosticCaptureRef, activity::ActivityCounters};
+use crate::{ActivityWaitClass, DiagnosticCaptureRef, UnknownWaitOwner, activity::ActivityCounters};
 use culprit_model::{
     ActivityKey, Counter, UtcInstant, identity::valid_activity_label, valid_digest,
     wait_resources::ObservedWaitResource,
@@ -133,6 +133,9 @@ pub enum Contended {
     Shortage(ActivityWaitClass),
     /// One client that doesn't take its rows.
     Client(ClientWait),
+    /// Locks that the read doesn't name, because the server only counted those who wait. With why nobody knows who has
+    /// them.
+    Unnamed(UnknownWaitOwner),
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -266,7 +269,7 @@ impl Contended {
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Resource(resource) => resource.is_valid(),
-            Self::Shortage(_) => true,
+            Self::Shortage(_) | Self::Unnamed(_) => true,
             Self::Client(client) => client.is_valid(),
         }
     }
@@ -275,7 +278,7 @@ impl Contended {
     pub fn hide_value(&mut self) {
         match self {
             Self::Resource(resource) => resource.hide_value(),
-            Self::Shortage(_) | Self::Client(_) => {}
+            Self::Shortage(_) | Self::Client(_) | Self::Unnamed(_) => {}
         }
     }
 
@@ -283,7 +286,7 @@ impl Contended {
     pub fn resource(&self) -> Option<&ObservedWaitResource> {
         match self {
             Self::Resource(resource) => Some(resource),
-            Self::Shortage(_) | Self::Client(_) => None,
+            Self::Shortage(_) | Self::Client(_) | Self::Unnamed(_) => None,
         }
     }
 }

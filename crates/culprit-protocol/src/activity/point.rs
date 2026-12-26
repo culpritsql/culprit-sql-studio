@@ -15,7 +15,8 @@ use ts_rs::TS;
 use super::{
     ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
     ActivityWaitClass, ActivityWaitOwner, CodeIdentity, CodePhase, CountedWaiters, MAX_QUESTION_TEXT_BYTES,
-    PreviousRequest, QueryMemory, RequestCode, RequestWork, RunKey, RunningRequest, TransactionLog, WorkName,
+    PreviousRequest, QueryMemory, RequestCode, RequestWork, RunKey, RunningRequest, TransactionLog, UnnamedWaiters,
+    WorkName,
 };
 
 /// Only native sessions whose engine is fixed by their type grant unscoped generation authority.
@@ -51,6 +52,11 @@ pub trait ActivitySession {
     }
     /// How many statements wait for this session. `None` if the server didn't count them.
     fn counted_waiters(&self) -> Option<CountedWaiters> {
+        None
+    }
+    /// So many sessions wait for a lock, says the server, but this read couldn't find out who. Only the one request that
+    /// stands for all of them has it. It can be one of them, and nobody knows whether it is.
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
         None
     }
     /// Why this read has no row of the session or the transaction that the request waits for, by its native ID. `None` if
@@ -188,6 +194,7 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             Contended::Resource(resource) => wait.identified_resources.contains(resource),
             Contended::Shortage(class) => wait.class == Some(*class),
             Contended::Client(client) => self.wait_for_client().as_ref() == Some(client),
+            Contended::Unnamed(_) => false,
         })
     }
 
@@ -218,6 +225,14 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         Session: ActivitySession,
     {
         self.session_context.counted_waiters()
+    }
+
+    /// See [`ActivitySession::unnamed_waiters`].
+    pub fn unnamed_waiters(&self) -> Option<UnnamedWaiters>
+    where
+        Session: ActivitySession,
+    {
+        self.session_context.unnamed_waiters()
     }
 
     /// When a session that runs nothing began and ended its last request.
@@ -455,6 +470,10 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         self.as_deref().and_then(S::counted_waiters)
+    }
+
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
+        self.as_deref().and_then(S::unnamed_waiters)
     }
 
     fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {

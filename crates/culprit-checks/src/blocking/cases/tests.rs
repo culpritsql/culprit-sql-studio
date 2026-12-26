@@ -1,9 +1,12 @@
 use super::*;
 use crate::blocking::made_up_engine::{
-    Point, idle_session, in_transaction, index, request, session_owner, waited_for, waits_on,
+    Point, idle_session, in_transaction, index, request, session_owner, stands_for, waited_for, waits_on,
 };
 use crate::blocking::{ListedSessions, stopped_waiting};
-use culprit_model::{ActivityScopeBasis, Counter, MaintenanceKind, StatementMaintenance};
+use culprit_model::{
+    ActivityScopeBasis, Counter, MaintenanceKind, NativeIdentity, StatementMaintenance,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner, collector_fleet::ActivityPolicy,
 };
@@ -32,13 +35,26 @@ fn unnamed() -> Option<ActivityWaitOwner> {
     Some(ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::Other })
 }
 
+/// It waits for this lock, and nobody knows who has it.
+fn for_lock(id: &str, lock: &str) -> Point {
+    let mut row = waiter(id, None, 1_000);
+    let native = NativeIdentity::new(lock);
+    row.wait.as_mut().unwrap().identified_resources =
+        vec![ObservedWaitResource { kind: WaitResourceKind::DataLock, native }];
+    row
+}
+
 /// What stays of a case between two reads.
 #[derive(Clone, Debug, PartialEq)]
 struct Case {
     id: usize,
     request: ActivityKey,
     head: Option<WaitHead>,
+    queue: Option<SeenQueue>,
+    since: UtcInstant,
     shown_by: ActivityKey,
+    /// The others that went on in this one with the last read.
+    joined: Vec<usize>,
 }
 
 impl Case {
@@ -57,6 +73,8 @@ fn open(case: &Case) -> OpenCase<'_, &Case> {
         id: case,
         request: &case.request,
         head: case.head.as_ref(),
+        queue: case.queue.as_ref(),
+        first_seen_at: &case.since,
         last_shown_by: Some(&case.shown_by),
         last_shown_ms_ago: A_MINUTE_MS,
     }
@@ -69,12 +87,14 @@ fn read(rows: &[Point], before: &[Case]) -> Vec<Case> {
     let mut last = before.iter().map(|case| case.id).max().unwrap_or(0);
     let mut kept = Vec::new();
     for case in cases {
-        let shown_by = case.shown_by.key.clone();
+        let (shown_by, queue) = (case.shown_by.key.clone(), case.queue);
+        let joined = case.joined.iter().map(|other| other.id).collect();
         kept.push(match case.continues {
-            Some(before) => Case { shown_by, ..before.clone() },
+            Some(before) => Case { shown_by, queue, joined, ..before.clone() },
             None => {
                 last += 1;
-                Case { id: last, request: shown_by.clone(), head: case.head, shown_by }
+                let since = UtcInstant::parse(&format!("2026-11-13T11:00:{last:02}Z")).unwrap();
+                Case { id: last, request: shown_by.clone(), head: case.head, queue, since, shown_by, joined }
             }
         });
     }
@@ -208,11 +228,128 @@ fn a_request_that_waits_for_somebody_unknown_stops_waiting_when_a_complete_read_
 }
 
 /// Some servers name no blocker in the same read. No waiter is lost then.
+/// This server says neither for whom they wait nor for what, so nothing shows that they belong together.
 #[test]
-fn waiters_without_a_named_blocker_are_a_case_each() {
+fn a_few_waiters_of_whom_the_server_says_nothing_more_are_a_case_each() {
     let first = read(&[waiter("60", None, 1), waiter("61", None, 2)], &[]);
     assert_eq!(first.iter().map(Case::told).collect::<Vec<_>>(), [(1, "60", None, "60"), (2, "61", None, "61")]);
     assert_eq!(only(&read(&[waiter("61", None, 3)], &first)).id, 2);
+}
+
+#[test]
+fn many_waiters_of_whom_the_server_says_nothing_more_open_only_a_few_cases() {
+    let rows: Vec<_> = (60..200).map(|id| waiter(&id.to_string(), None, id)).collect();
+    let first = read(&rows, &[]);
+    let opened: Vec<_> = first.iter().map(|case| case.request.session.id.as_str()).collect();
+    assert_eq!(opened, ["195", "196", "197", "198", "199"], "those that waited longest");
+    assert_eq!(read(&rows, &first).len(), 5, "the next read opens no further ones beside them");
+    let named: Vec<_> = (60..200).map(|id| behind(&id.to_string(), "51")).collect();
+    assert_eq!((only(&read(&named, &first)).id, only(&read(&named, &first)).joined.len()), (1, 4));
+}
+
+/// The server didn't answer in time for whom they wait, or the read had no room for that question.
+#[test]
+fn a_read_that_learns_nothing_about_a_known_queue_opens_no_case_for_those_who_can_be_in_it() {
+    let named: Vec<_> = (60..200).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]).collect();
+    let first = read(&named, &[]);
+    let nothing: Vec<_> = (60..200).map(|id| waiter(&id.to_string(), None, 5_000)).collect();
+    let second = read(&nothing, &first);
+    assert_eq!((only(&second).id, only(&second).head.is_some()), (1, true));
+    // Nobody who showed the case waits any more. The others can be behind the same session.
+    let third = read(&nothing[100..], &second);
+    assert!(third.iter().all(|case| case.id == 1), "{third:?}");
+    // Now the server says that it's somebody else.
+    let other = read(&[behind("300", "52"), idle("52", "9002")], &second);
+    assert_eq!(only(&other).id, 2);
+}
+
+#[test]
+fn whoever_waits_for_the_same_lock_is_one_case_although_nobody_knows_who_has_it() {
+    let two_locks = |first: &str, second: &str| {
+        let of = |lock: &'static str, id: &str| (0..3).map(|n| for_lock(&format!("{id}{n}"), lock)).collect::<Vec<_>>();
+        [of("7:3:2", first), of("7:3:9", second)].concat()
+    };
+    let first = read(&two_locks("6", "7"), &[]);
+    assert_eq!(first.iter().map(|case| (case.id, case.head.is_none())).collect::<Vec<_>>(), [(1, true), (2, true)]);
+    // Nobody who waited then waits now.
+    let next = read(&two_locks("8", "9"), &first);
+    assert_eq!(next.iter().map(|case| (case.id, case.joined.len())).collect::<Vec<_>>(), [(1, 0), (2, 0)]);
+}
+
+#[test]
+fn cases_that_turn_out_to_have_one_head_become_one_and_the_oldest_goes_on() {
+    let first = read(&[waiter("60", None, 1), waiter("61", None, 2), waiter("62", None, 3)], &[]);
+    assert_eq!(first.len(), 3);
+    let rows = [behind("60", "51"), behind("61", "51"), behind("62", "51"), idle("51", "9001")];
+    let named = read(&rows, &first);
+    let case = only(&named);
+    assert_eq!((case.id, case.joined.as_slice(), case.head.is_none()), (1, &[2, 3][..], true));
+    assert_eq!(case.queue.as_ref().unwrap().head.as_ref().unwrap().owner, session("51"));
+    // From now on it goes on with its head, whoever waits then.
+    let later = read(&[behind("70", "51"), idle("51", "9001")], &named);
+    assert_eq!((only(&later).id, only(&later).joined.len()), (1, 0));
+    let other = read(&[behind("70", "51"), idle("51", "9002")], &later);
+    assert_eq!(only(&other).id, 2, "the next transaction has a case of its own");
+}
+
+#[test]
+fn a_case_with_a_known_head_takes_in_those_that_had_none() {
+    let mut open = read(&[behind("60", "51"), waiter("61", None, 5), idle("51", "9001")], &[]);
+    open.sort_by_key(|case| Reverse(case.id));
+    let next = read(&[behind("60", "51"), behind("61", "51"), idle("51", "9001")], &open);
+    assert!(only(&next).head.is_some());
+    assert_eq!(only(&next).joined.len(), 1);
+}
+
+#[test]
+fn a_read_that_left_somebody_out_joins_no_cases() {
+    let first = read(&[waiter("60", None, 1), waiter("61", None, 2)], &[]);
+    let rows = [behind("60", "51"), behind("61", "51"), idle("51", "9001")];
+    let cases = Waits::for_locks(&index(&rows), false).cases(first.iter().map(open));
+    assert_eq!(
+        cases.iter().map(|case| (case.continues.map(|one| one.id), case.joined.len())).collect::<Vec<_>>(),
+        [(Some(1), 0), (Some(2), 0)]
+    );
+}
+
+/// Those who wait are more than the read may ask about, and the server only counts them.
+fn only_counted(id: &str, at_least: u32) -> Vec<Point> {
+    vec![stands_for(request(id), at_least), idle("51", "9001")]
+}
+
+#[test]
+fn a_queue_that_the_server_only_counts_is_one_case_and_goes_on_when_the_names_are_back() {
+    let first = read(&only_counted("60", 400), &[]);
+    assert!(only(&first).queue.as_ref().unwrap().only_counted);
+    let again = read(&only_counted("61", 500), &first);
+    assert_eq!(only(&again).told(), (1, "60", None, "61"), "another request can stand for them");
+    let mut rows: Vec<_> = (100..250).map(|id| behind(&id.to_string(), "51")).collect();
+    rows.extend([idle("51", "9001"), behind("90", "52"), idle("52", "9002")]);
+    let named = read(&rows, &again);
+    let told: Vec<_> = named.iter().map(|case| (case.id, case.shown_by.session.id.as_str())).collect();
+    assert_eq!(told, [(1, "100"), (2, "90")], "it goes on with the longest queue, and the other one is new");
+    assert_eq!(named[0].queue.as_ref().unwrap().head.as_ref().unwrap().owner, session("51"));
+}
+
+#[test]
+fn a_case_goes_on_while_the_server_only_counts_those_who_wait() {
+    let first = read(&[behind("60", "51"), idle("51", "9001")], &[]);
+    let counted = read(&only_counted("60", 400), &first);
+    assert_eq!((only(&counted).id, only(&counted).head.is_some()), (1, true));
+    let named = read(&[behind("60", "51"), idle("51", "9001")], &counted);
+    assert_eq!(only(&named).id, 1);
+}
+
+#[test]
+fn a_count_belongs_to_none_of_two_cases() {
+    let rows = [behind("60", "51"), idle("51", "9001"), behind("70", "52"), idle("52", "9002")];
+    let first = read(&rows, &[]);
+    assert_eq!(first.len(), 2);
+    assert_eq!(
+        read(&only_counted("60", 400), &first),
+        [],
+        "nobody knows to which, and a third one would say nothing new"
+    );
 }
 
 #[test]

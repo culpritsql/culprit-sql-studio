@@ -2293,6 +2293,9 @@ macro_rules! engine_sessions {
             fn counted_waiters(&self) -> ::std::option::Option<::culprit_protocol::activity::CountedWaiters> {
                 match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::counted_waiters(own), }
             }
+            fn unnamed_waiters(&self) -> ::std::option::Option<::culprit_protocol::activity::UnnamedWaiters> {
+                match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::unnamed_waiters(own), }
+            }
             fn unseen_owner(&self, owner: &str) -> ::std::option::Option<&::culprit_model::derived_diagnosis::DerivedUnseen> {
                 match self { Self::Mssql(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), Self::Postgres(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), Self::Mysql(own) => ::culprit_protocol::activity::NativeSessionDetails::unseen_owner(own, owner), }
             }

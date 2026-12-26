@@ -65,7 +65,7 @@ fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
             visibility(),
         ])
         .with_native_phases()
-        .with_query_budget(20, 7),
+        .with_query_budget(bounded_budget(&CollectionBudget::default()).max_queries, 7),
         connector: connector(),
         verified: None,
         budget: bounded_budget(&CollectionBudget::default()),
@@ -75,9 +75,8 @@ fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
 }
 #[cfg(test)]
 #[tokio::test]
-async fn the_complete_native_phase_ledger_fits_twenty_and_frozen_paging_runs_no_optional_work() {
+async fn a_quiet_poll_asks_nothing_optional_and_paging_asks_nothing_at_all() {
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
-    assert_eq!(reader.budget.max_queries, 20 + 2, "a poll can also ask who waits that InnoDB's list doesn't have");
     let frame = observe_frame(&mut reader).await;
     assert_eq!(reader.query_count(), 20, "includes PREPARE, EXECUTE and all seven native setup phases");
     assert!(frame.snapshot.coverage.complete_scope);

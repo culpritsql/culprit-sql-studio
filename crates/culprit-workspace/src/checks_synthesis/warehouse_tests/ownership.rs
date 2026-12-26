@@ -341,6 +341,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
                     thread_name: None,
                     last_statement_ms: None,
                     unseen_owners: Default::default(),
+                    unnamed_waiters: None,
                 })
             } else {
                 SessionNativeContext::Postgres(BackendSample {

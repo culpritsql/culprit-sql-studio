@@ -5,6 +5,7 @@ use culprit_model::{
     ActivityKey,
     derived_diagnosis::{DerivedTransactionStart, DerivedUnseen},
     identity::valid_activity_label,
+    valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -38,6 +39,34 @@ impl WaitHead {
     /// Whether this is the row of the session itself, and not of somebody who waits for it.
     pub fn is_session_of(&self, key: &ActivityKey) -> bool {
         self.owner.session().as_ref() == Some(&key.session)
+    }
+}
+
+/// What the polls found out about those who wait, if none of them knew for whom when their incident opened. A later poll
+/// recognizes them by it, whoever of them waits then.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct SeenQueue {
+    /// Whom they waited for, as the first poll that knew it says.
+    pub head: Option<WaitHead>,
+    /// What the server calls the lock that the last poll saw them wait for, as a digest. It's only compared.
+    pub lock: Option<String>,
+    /// So far the server only counted those who wait, so nobody knows who of them was there.
+    pub only_counted: bool,
+}
+
+impl SeenQueue {
+    pub fn is_valid(&self) -> bool {
+        (self.only_counted != (self.head.is_some() || self.lock.is_some()))
+            && self.head.as_ref().is_none_or(WaitHead::is_valid)
+            && self.lock.as_deref().is_none_or(valid_digest)
+    }
+
+    /// A poll can find out for whom they wait, but none of them takes it back. The lock can change only with a new poll.
+    pub fn may_become(&self, next: &Self, seen_again: bool) -> bool {
+        (seen_again || self == next) && self.head.as_ref().is_none_or(|head| next.head.as_ref() == Some(head))
     }
 }
 

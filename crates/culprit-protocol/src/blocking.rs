@@ -37,7 +37,7 @@ pub use recurring::{
 pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits, ShortWait};
 pub use shortage::LiveShortage;
 pub use spoken_for::{CaseLink, MAX_SPOKEN_FOR, SampledWait, SpokenFor};
-pub use waits::{WaitHead, WaitNode, WaitPlace, WaitPosition};
+pub use waits::{SeenQueue, WaitHead, WaitNode, WaitPlace, WaitPosition};
 
 /// The authenticated owner and stream membership are established when the native frame is opened.
 /// Only a settled original and complete read can support additional same-point lock conclusions.

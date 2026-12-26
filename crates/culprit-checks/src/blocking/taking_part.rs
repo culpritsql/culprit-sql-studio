@@ -486,7 +486,7 @@ fn waited(position: WaitPosition) -> Option<bool> {
     }
 }
 
-impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
+impl<'a, N: NativeSessionDetails, L> Candidate<'a, RequestPoint<N, L>> {
     fn waiting(row: &'a RequestPoint<N, L>) -> Self {
         Self { waits: Some(true), ..Self::alone(row) }
     }
@@ -497,7 +497,7 @@ impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
             party: session_party(&row.key.session),
             row: Some(row),
             requests: Vec::new(),
-            roles: vec![if is_own_request(row) { Role::Affected } else { Role::Context }],
+            roles: vec![if is_affected(row) { Role::Affected } else { Role::Context }],
             part: None,
             waits: None,
             unseen: None,
@@ -528,6 +528,11 @@ impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
     fn label(&self) -> (ActivityWaitOwner, Option<ActivityKey>) {
         (self.party.clone(), self.row.map(|row| row.key.clone()))
     }
+}
+
+/// Nobody knows whether the request that stands for those whom the server only counted waits itself.
+fn is_affected<N: NativeSessionDetails, L>(row: &RequestPoint<N, L>) -> bool {
+    is_own_request(row) && row.unnamed_waiters().is_none()
 }
 
 /// The IDs of the listed ones: a blocker by its session, a request by its key.
@@ -808,6 +813,9 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, C: BlockingClassi
         shared.sort_by_key(|(resource, rows)| (Reverse(rows.len()), &resource.native.id));
         let resources = shared.into_iter().map(|(resource, rows)| (Contended::Resource(resource.clone()), rows));
         let shared: Vec<_> = self.of_the_client().into_iter().chain(resources).collect();
+        if let Some(only_counted) = self.only_counted() {
+            taken.share(only_counted)?;
+        }
         taken.omitted_shared_waits = count(shared.len().saturating_sub(MAX_SHARED_WAITS));
         for (waited_for, rows) in shared.into_iter().take(MAX_SHARED_WAITS) {
             let mut by_type: BTreeMap<&str, u32> = BTreeMap::new();
@@ -837,6 +845,24 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, C: BlockingClassi
             })?;
         }
         Ok(())
+    }
+
+    /// Those whom the server only counted. The request that stands for them says so.
+    fn only_counted(&self) -> Option<DerivedSharedWait> {
+        let mut rows = self.candidates.iter().filter_map(|one| one.row);
+        let (row, unnamed) = rows.find_map(|row| Some((row, row.unnamed_waiters()?)))?;
+        let receipt = (*self.seen.receipts.get(&row.key)?).clone();
+        Some(DerivedSharedWait {
+            observed_at: self.seen.at.into(),
+            waited_for: Contended::Unnamed(unnamed.holder),
+            object: None,
+            object_seen_at: None,
+            object_kind: None,
+            being_changed: None,
+            by_type: vec![DerivedWaitCount { wait_type: "lock".into(), waiters: unnamed.waiters.at_least }],
+            longest_ms: unnamed.waiters.longest_ms,
+            evidence: vec![receipt],
+        })
     }
 
     /// Everybody whose rows the client of this case doesn't take. One of them is enough to say who the client is.

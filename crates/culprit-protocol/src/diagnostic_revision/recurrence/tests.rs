@@ -85,6 +85,7 @@ fn open() -> History {
         can_be_named_later: false,
         has_every_text: false,
         goes_on_in: None,
+        queue: None,
         moments: None,
         not_followed: None,
         unseen_end: None,

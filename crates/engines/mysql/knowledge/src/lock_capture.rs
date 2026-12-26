@@ -23,7 +23,9 @@ use crate::{
     reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text},
 };
 
+pub(crate) mod queues;
 mod row_holder;
+pub(crate) mod status_holder;
 
 pub const LATEST_INNODB_STATUS_SQL: &str = "SHOW ENGINE INNODB STATUS";
 pub use crate::reads::session::VERSION_SQL;
@@ -283,10 +285,15 @@ impl Blocker {
     /// `None` if the server's list has nobody for the lock, or names the session that waits for it. The transaction can
     /// have ended while the server put its lists together.
     fn decode(row: &impl NativeEvidenceRow, waiter: u64) -> Result<Option<Self>> {
+        Ok(Self::named_by(row)?.filter(|blocker| *blocker != Self::Session(waiter)))
+    }
+
+    /// Whoever the answer names, also if that is the session that waits.
+    fn named_by(row: &impl NativeEvidenceRow) -> Result<Option<Self>> {
         match row.unsigned("blocking")? {
             None => return Ok(None),
             Some(0) => {}
-            Some(session) => return Ok((session != waiter).then_some(Self::Session(session))),
+            Some(session) => return Ok(Some(Self::Session(session))),
         }
         let Some(id) = row.unsigned("blocking_transaction_id")?.filter(|id| *id > 0) else { return Ok(None) };
         // After a crash, the server ends what was open then. Whatever else has no session was prepared.

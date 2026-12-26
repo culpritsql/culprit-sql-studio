@@ -7,7 +7,9 @@ use super::{
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, SourcePartition,
-    activity::ActivityRequestFocus, blocking::CaseLink, diagnostic_scope::DiagnosticScope,
+    activity::ActivityRequestFocus,
+    blocking::{CaseLink, SeenQueue},
+    diagnostic_scope::DiagnosticScope,
 };
 use crate::{
     NativeRecordIdentity, capture_id,
@@ -41,6 +43,7 @@ pub enum TransitionViolation {
     SourceRead,
     KeptAnswer,
     GoesOnIn,
+    Queue,
     EarlierIncident,
     Investigation,
     Told,
@@ -105,6 +108,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub goes_on_in: Option<CaseLink>,
+    /// Only of an incident about a lock that began when nobody knew for whom they waited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub queue: Option<SeenQueue>,
     /// When it happened. Only of a trouble that was a single moment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -234,6 +241,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             has_every_text: false,
             can_be_named_later: false,
             goes_on_in: None,
+            queue: None,
             moments: None,
             not_followed: None,
             unseen_end: None,
@@ -375,6 +383,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
+            && self.queue.as_ref().is_none_or(SeenQueue::is_valid)
             && self.following_is_consistent()
             && self.moments_are_consistent()
             && kept_answers::are_valid(&self.answers)
@@ -633,6 +642,14 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if !recurrence_follows {
             return Err(TransitionViolation::Recurrence);
         }
+        let queue_follows = match (&self.queue, &next.queue) {
+            (Some(before), Some(after)) => before.may_become(after, seen_again),
+            (Some(_), None) => false,
+            (None, after) => seen_again || after.is_none(),
+        };
+        if !queue_follows {
+            return Err(TransitionViolation::Queue);
+        }
         let happened_again = match (&self.moments, &next.moments) {
             (Some(before), Some(after)) if before.may_become(after, seen_again) => seen_again,
             (None, None) => false,
@@ -762,6 +779,7 @@ mod tests {
             can_be_named_later: false,
             has_every_text: false,
             goes_on_in: None,
+            queue: None,
             moments: None,
             not_followed: None,
             unseen_end: None,

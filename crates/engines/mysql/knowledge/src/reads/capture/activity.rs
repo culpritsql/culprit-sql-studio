@@ -3,8 +3,9 @@ use culprit_protocol::CollectionBudget;
 const MAX_BASELINE_ROWS: u32 = 500;
 // PREPARE and EXECUTE each consume one native phase: seven owned setup phases, five metadata phases at
 // each bound, one consumer read and two phases for the selected-database frame. Two more only if the server counts more
-// waits for rows than it lists, or if its last list was cut.
-const MAX_BASELINE_QUERIES: u32 = 22;
+// waits for rows than it lists, or if its last list was cut. Four more only if somebody waits for a row: for whom, and once
+// more if there are more than ten queues.
+const MAX_BASELINE_QUERIES: u32 = 26;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.intersection(&CollectionBudget::ordinary_read());
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
@@ -85,5 +86,9 @@ pub async fn capture<R: QueryRead>(
     if !snapshot.is_valid() {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(ActivityFrame { context, snapshot, rows: frame.observations })
+    let mut polled = ActivityFrame { context, snapshot, rows: frame.observations };
+    let sessions = polled.snapshot.native_rows;
+    polled.snapshot.coverage.unread_blockers =
+        frame.row_waits.ask(reader, &before, earlier, &mut polled.rows, sessions).await;
+    Ok(polled)
 }

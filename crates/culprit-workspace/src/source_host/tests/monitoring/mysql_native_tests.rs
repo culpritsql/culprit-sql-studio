@@ -46,7 +46,7 @@ const BASELINES: [&str; 5] =
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
     match schedule {
-        "mysql.activity" => 22,
+        "mysql.activity" => 26,
         "mysql.deadlock-history" => 25,
         "mysql.settings" => 18,
         // A long list needs more statements than the configured budget allows here.
@@ -55,16 +55,16 @@ fn query_limit(schedule: &str) -> u32 {
         _ => panic!("unselected native schedule"),
     }
 }
-/// Most reads use their whole limit. A poll asks for the waits for rows only if the server lists fewer than it counts. A
-/// server without a deadlock is not asked for its time zone. A question about a lock looks for the head of a queue only if
-/// there is one, and it has nobody else's text to read if the chain has ended. A short list of tables or indexes comes with
-/// one statement and not in parts.
+/// Most reads use their whole limit. A poll asks for the waits for rows only if the server lists fewer than it counts, and
+/// for whoever has the rows only if somebody waits. A server without a deadlock is not asked for its time zone. A question
+/// about a lock looks for the head of a queue only if there is one, and it has nobody else's text to read if the chain has
+/// ended. A short list of tables or indexes comes with one statement and not in parts.
 fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::CollectionManifest) {
     let limit = query_limit(schedule);
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
     let sent = manifest.source_queries;
     let is_expected = match schedule {
-        "mysql.activity" => sent == 20 || sent == limit,
+        "mysql.activity" => (20..=limit).contains(&sent),
         "mysql.deadlock-history" | "mysql.blocking" => sent <= limit,
         // Which tables there are, and their rows.
         "mysql.tables" | "mysql.indexes" => sent == 20,

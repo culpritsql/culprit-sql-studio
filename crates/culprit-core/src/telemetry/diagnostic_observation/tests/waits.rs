@@ -10,13 +10,15 @@ use crate::telemetry::{
 };
 use culprit_checks::blocking::remember_texts;
 use culprit_model::{
-    ActivityKey, Counter, EngineId, MeasurementScope, NativeActivityIdentity, plan::DefinitionPayload,
+    ActivityKey, Counter, EngineId, MeasurementScope, NativeActivityIdentity, identity::SessionLifecycle,
+    plan::DefinitionPayload,
 };
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
-    activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions, CountedWaiters},
+    activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions, CountedWaiters, UnnamedWaiters},
     blocking::{CaseLink, WaitHead},
     collector_fleet::DiagnosticAnalysisIssue,
 };
@@ -180,10 +182,10 @@ fn sessions_that_one_blocks_without_a_lock_are_one_case_as_well() {
     assert_eq!(next.checkpoint.episodes.len(), 2, "the one that opened the case keeps it");
 }
 
-/// The polls of these engines don't say who waits for whom, and MariaDB's is the one of MySQL. Each waiter then stays a
-/// case of its own, and none is lost.
+/// A poll without an answer about the locks doesn't say who waits for whom, and nothing else shows that they belong
+/// together. A few waiters then stay a case each, and none is lost.
 #[test]
-fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
+fn a_few_waiters_of_whom_a_poll_knows_nothing_more_are_a_case_each() {
     let engines: [(EngineId, u16, &str); 3] = [
         (POSTGRES, 5432, "2020-01-01T11:50:00.000001Z"),
         (YUGABYTE, 5433, "2020-01-01T11:50:00.000001Z"),
@@ -211,6 +213,104 @@ fn engines_whose_poll_names_no_blocker_keep_a_case_for_each_waiter() {
         assert_eq!(ended.signal.activity_key().unwrap().session.id, "60");
         assert_eq!(ended.issue, Some(DiagnosticAnalysisIssue::NativeContextGone), "nothing is left to ask about");
     }
+}
+
+fn of_mysql(mut row: ActivityObservation) -> ActivityObservation {
+    row.key.session.generation = "17".into();
+    if let Some(request) = &mut row.key.request {
+        request.generation = "17".into();
+    }
+    for owner in row.wait.iter_mut().flat_map(|wait| &mut wait.owners) {
+        if let ActivityWaitOwner::Session { generation, .. } = owner {
+            *generation = Some("17".into());
+        }
+    }
+    row
+}
+
+fn polled(minute: u64, rows: Vec<ActivityObservation>) -> Poll {
+    frame_for(minute, rows.into_iter().map(of_mysql).collect(), true, MYSQL, 3306)
+}
+
+fn known_holder(episode: &DiagnosticEpisode) -> Option<&ActivityWaitOwner> {
+    episode.queue.as_ref()?.head.as_ref().map(|head| &head.owner)
+}
+
+#[test]
+fn incidents_that_turn_out_to_have_one_holder_go_on_in_the_oldest_one() {
+    let nobody_known = |id: &str| {
+        let mut row = waiter(id, None, 1_000);
+        row.blocking_status = ActivityBlockingStatus::Unknown;
+        row
+    };
+    let first = observe(&polled(1, vec![nobody_known("60")]), None);
+    let rows = ["60", "61", "62"].map(nobody_known).to_vec();
+    let second = observe(&polled(2, rows), Some(&first.checkpoint));
+    assert_eq!(second.checkpoint.episodes.len(), 3);
+    let queue: Vec<_> = (61..80).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]).collect();
+    let named = observe(&polled(3, queue.clone()), Some(&second.checkpoint));
+    let case = only(&named.checkpoint.episodes);
+    assert_eq!(case.id, only(&first.checkpoint.episodes).id);
+    let ended: Vec<_> = named.revisions.iter().map(|one| &one.episode).filter(|one| one.id != case.id).collect();
+    assert_eq!(ended.len(), 2);
+    for episode in ended {
+        assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
+        let Some(CaseLink { id, first_seen_at, is_named: true }) = &episode.goes_on_in else {
+            panic!("where it goes on")
+        };
+        assert_eq!((id, first_seen_at), (&case.id, &case.first_seen_at));
+    }
+    let holder = ActivityWaitOwner::Session { id: "51".into(), generation: Some("17".into()) };
+    assert_eq!(known_holder(case), Some(&holder));
+    let next = observe(&polled(4, queue), Some(&named.checkpoint));
+    assert_eq!((next.checkpoint.episodes.len(), &only(&next.checkpoint.episodes).id), (1, &case.id));
+}
+
+/// More wait for a row than the poll may ask about, and it has no text that names them either.
+fn only_counted(row: ActivityObservation, at_least: u32) -> ActivityObservation {
+    let mut row = of_mysql(row);
+    (row.wait, row.waiting_on_lock) = (None, None);
+    row.blocking_status = ActivityBlockingStatus::Unknown;
+    let waiters = CountedWaiters { at_least, longest_ms: None };
+    let unnamed = UnnamedWaiters { waiters, holder: UnknownWaitOwner::LongQueue };
+    row.session_context = Some(Box::new(ActivitySessionContext {
+        lifecycle: SessionLifecycle::Running,
+        login_age_ms: None,
+        last_request_end_age_ms: None,
+        client_library: None,
+        client_process_id: None,
+        native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
+            default_database: None,
+            request_schema: None,
+            thread_type: None,
+            thread_name: None,
+            last_statement_ms: None,
+            unseen_owners: Default::default(),
+            unnamed_waiters: Some(unnamed),
+        }))),
+    }));
+    row
+}
+
+#[test]
+fn a_queue_that_was_only_counted_goes_on_with_its_names_as_the_same_incident() {
+    let first = observe(&polled(1, vec![only_counted(actor(), 250)]), None);
+    assert_eq!(first.checkpoint.episodes, [], "one poll alone opens nothing");
+    let second = observe(&polled(2, vec![only_counted(actor(), 260)]), Some(&first.checkpoint));
+    let counted = only(&second.checkpoint.episodes);
+    assert!(head(counted).is_none() && known_holder(counted).is_none());
+    let queue: Vec<_> = (60..200).map(|id| behind(&id.to_string(), "51")).chain([idle("51", "9001")]).collect();
+    let named = observe(&polled(3, queue), Some(&second.checkpoint));
+    let case = only(&named.checkpoint.episodes);
+    assert_eq!((&case.id, case.lifecycle), (&counted.id, DiagnosticLifecycle::Active));
+    assert!(matches!(known_holder(case), Some(ActivityWaitOwner::Session { id, .. }) if id == "51"));
+    // It passes the limit once more, and somebody else stands for them.
+    let mut other = actor();
+    other.key.session.id = "300".into();
+    let again = observe(&polled(4, vec![only_counted(other, 300)]), Some(&named.checkpoint));
+    assert_eq!(only(&again.checkpoint.episodes).id, case.id);
+    let over = observe(&polled(5, vec![]), Some(&again.checkpoint));
+    assert_eq!(over.checkpoint.episodes, []);
 }
 
 /// The read stopped at its limit. The server had 700 sessions and counted them before that.

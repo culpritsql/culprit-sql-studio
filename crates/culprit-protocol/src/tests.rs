@@ -369,6 +369,7 @@ fn export_protocol_declarations() {
     crate::activity::QueryMemory::export(&config).unwrap();
     crate::activity::MemoryQueue::export(&config).unwrap();
     crate::blocking::LiveShortage::export(&config).unwrap();
+    crate::activity::UnnamedWaiters::export(&config).unwrap();
     ActivityCondition::export(&config).unwrap();
     ActivityDetailStatus::export(&config).unwrap();
     crate::activity::AnswerPart::export(&config).unwrap();
@@ -873,6 +874,7 @@ fn export_protocol_declarations() {
     blocking::UsualRunOf::export(&config).unwrap();
     blocking::WaitCrowd::export(&config).unwrap();
     blocking::WaitHead::export(&config).unwrap();
+    blocking::SeenQueue::export(&config).unwrap();
     blocking::WaitRecurrence::export(&config).unwrap();
     blocking::WatchMark::export(&config).unwrap();
     blocking::BlockNode::<()>::export(&config).unwrap();

@@ -23,11 +23,14 @@ use culprit_model::{
     },
 };
 use culprit_protocol::{
-    EvidenceOrigin,
+    EvidenceOrigin, UnknownWaitOwner,
     blocking::{Contended, KnownClient},
     derived_diagnosis::{
         CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting,
-        participants::{DerivedEndCount, DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity},
+        participants::{
+            DerivedEndCount, DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity,
+            DerivedWaitBlocker,
+        },
         responsibility::Responsibility,
     },
 };
@@ -111,7 +114,10 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
         (Status::Unestablished, _) if ends.iter().any(|end| is_unnamed(end.entry)) => {
             vec![message!("view.case.who.unnamed_prepared")]
         }
-        (Status::Unestablished, Responsibility::OneOf { unknown, .. }) => vec![words::status(status), unknown()],
+        (Status::Unestablished, Responsibility::OneOf { unknown, .. }) => {
+            let not_asked = not_asked_for_the_holder(&case.participants).map(words::long_queue);
+            vec![words::status(status), not_asked.unwrap_or_else(unknown)]
+        }
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
         // Its title names what has to change.
         (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
@@ -328,6 +334,9 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring, exactly(ring.len()))));
     }
     let ends = judged.ends();
+    if ends.is_empty() && not_asked_for_the_holder(case).is_some() {
+        return long_queue(waits);
+    }
     let place = |role: Role| match role {
         Role::HeadBlocker => 3,
         Role::LastKnownBlocker => 2,
@@ -451,6 +460,33 @@ fn waited_for(who: Message, had_a_part: bool, waiting: Option<(u32, bool)>, long
     }
 }
 
+/// Why nobody asked who has the lock, if that is so because very many wait.
+fn not_asked_for_the_holder(case: &DerivedParticipants) -> Option<UnknownWaitOwner> {
+    let of_waits = case.edges.iter().filter_map(|edge| match &edge.blocker {
+        DerivedWaitBlocker::Unknown { reason, .. } => Some(*reason),
+        DerivedWaitBlocker::Participant { .. } => None,
+    });
+    let of_counts = case.shared_waits.iter().filter_map(|wait| match &wait.waited_for {
+        Contended::Unnamed(reason) => Some(*reason),
+        Contended::Resource(_) | Contended::Shortage(_) | Contended::Client(_) => None,
+    });
+    of_waits.chain(of_counts).filter(|reason| reason.is_long_queue()).max()
+}
+
+/// How many wait, if nobody could be asked for whom.
+fn long_queue(waits: &Waits) -> Option<Message> {
+    let most = waits.moments.values().max_by_key(|moment| moment.requests)?;
+    Some(match waits.longest_ms {
+        Some(longest) => message!(
+            "view.case.headline.long_queue_for",
+            n = most.requests,
+            count = most.requests,
+            longest = MessageValue::Duration(longest.get() as f64)
+        ),
+        None => message!("view.case.headline.long_queue", n = most.requests, count = most.requests),
+    })
+}
+
 /// Who has to act if a client doesn't take its rows: the application name that its connections give, how many of its
 /// requests waited at once, from which hosts they came and how many statements they ran. Two programs can give the same
 /// name, such as the one of their driver, so nothing here says that it's one application. `None` if the case is about
@@ -458,7 +494,7 @@ fn waited_for(who: Message, had_a_part: bool, waiting: Option<(u32, bool)>, long
 fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
     let of_a_client = case.shared_waits.iter().filter_map(|wait| match &wait.waited_for {
         Contended::Client(wait_for) => Some((waiters(wait), &wait_for.client)),
-        Contended::Resource(_) | Contended::Shortage(_) => None,
+        Contended::Resource(_) | Contended::Shortage(_) | Contended::Unnamed(_) => None,
     });
     let (requests, client) = of_a_client.max_by_key(|(requests, _)| *requests)?;
     let waited = match client {

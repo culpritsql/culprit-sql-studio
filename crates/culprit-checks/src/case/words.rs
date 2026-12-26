@@ -18,7 +18,7 @@ use culprit_model::{
     },
 };
 use culprit_protocol::{
-    ActivityWaitOwner,
+    ActivityWaitOwner, UnknownWaitOwner,
     activity::CountedWaiters,
     blocking::{ClientWait, Contended, KnownClient},
     derived_diagnosis::{
@@ -696,6 +696,15 @@ fn being_changed(changed: Option<bool>) -> Option<Message> {
     (changed == Some(true)).then(|| message!("view.case.wait.being_changed"))
 }
 
+/// Why nobody asked who has the lock while so many waited.
+pub(super) fn long_queue(reason: UnknownWaitOwner) -> Message {
+    let not_asked = message!("view.case.who.long_queue");
+    if reason == UnknownWaitOwner::LongQueueAndNoRight {
+        return Message::paragraph(vec![not_asked, message!("view.case.who.long_queue_no_right")]);
+    }
+    not_asked
+}
+
 /// How many waited for one thing at one moment.
 pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
     let waiters = waiters(wait);
@@ -704,6 +713,9 @@ pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
     let resource = match &wait.waited_for {
         Contended::Resource(resource) => MessageValue::name(&resource.native.id),
         Contended::Shortage(_) => MessageValue::list(&types().collect::<Vec<_>>()),
+        Contended::Unnamed(_) => {
+            return message!("view.case.shared_wait.unnamed", n = waiters, count = waiters, at = at);
+        }
         Contended::Client(ClientWait { client: KnownClient::Program { login, application }, .. }) => {
             return message!(
                 "view.case.shared_wait.client",

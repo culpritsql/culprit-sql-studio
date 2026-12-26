@@ -394,9 +394,11 @@ pub struct DiagnosticEpisode(
 );
 
 impl DiagnosticEpisode {
-    /// See [`DiagnosticSignal::can_be_shown_by`]. A case about work that takes too long goes on with every run of it.
+    /// See [`DiagnosticSignal::can_be_shown_by`]. A case about work that takes too long goes on with every run of it, and
+    /// one of a queue with whoever waits in it.
     pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
-        self.repeated_runs().is_some() && request.request.is_some() || self.signal.can_be_shown_by(request)
+        let by_any_request = self.repeated_runs().is_some() || self.queue.is_some();
+        by_any_request && request.request.is_some() || self.signal.can_be_shown_by(request)
     }
 
     /// `None` as well for a case about one request that nobody can recognize.
@@ -406,7 +408,7 @@ impl DiagnosticEpisode {
 
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
         self.signal.matches_reference(reference)
-            || self.repeated_runs().is_some()
+            || (self.repeated_runs().is_some() || self.queue.is_some())
                 && matches!(&reference.native_key, NativeRecordIdentity::Activity(key) if self.can_be_shown_by(key))
     }
 }

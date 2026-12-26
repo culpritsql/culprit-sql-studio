@@ -706,6 +706,9 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
             locate_error!(invalid(), "delivery.staged_diagnostics.original_other_case_kept")
         }
         TransitionViolation::Told => locate_error!(invalid(), "delivery.staged_diagnostics.original_told_as_before"),
+        TransitionViolation::Queue => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_queue_goes_on")
+        }
         TransitionViolation::EarlierIncident => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_earlier_incident_kept")
         }

@@ -172,9 +172,11 @@ impl DiagnosticEpisode {
             Some(Recurrence::Runs(_)) => self.signal.is_only_slow(),
             None => true,
         };
+        let has_queue = || matches!(self.signal, DiagnosticSignal::LockWait { head: None, .. });
         let had_part = || self.signal.heavy_statement().is_some_and(|opened| opened.so_far.is_some());
         self.signal.is_valid()
             && is_about_signal
+            && (self.queue.is_none() || has_queue())
             && (self.whole_hour.is_empty() || had_part())
             && self.signal.counter_interval().is_none_or(|opened| opened.evidence().after == &self.first)
             && self.observations_are_consistent()

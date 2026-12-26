@@ -107,7 +107,7 @@ pub fn observe_diagnostic_activity<'l>(
     // Without an actual native member/generation, these are private capture-local points only. Keeping one
     // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
     if scope.partition.continuity_gap().is_none() {
-        let mut cases = waits::behind_sessions(&frame, &waits, batch.ongoing());
+        let (mut cases, unnamed) = waits::behind_sessions(&frame, &waits, batch.ongoing());
         let mut of_requests = Vec::new();
         let blocked = |key: &ActivityKey| DiagnosticSignal::Activity {
             key: key.clone(),
@@ -161,6 +161,9 @@ pub fn observe_diagnostic_activity<'l>(
                     let (id, first_seen_at) = (episode.id.clone(), episode.first_seen_at.clone());
                     lock_case = Some(LockCase { id, first_seen_at, waiting: waiting.clone(), counted });
                 }
+                if let Some(queue) = unnamed.of(&signal) {
+                    episode.queue = Some(queue.clone());
+                }
                 episode.count_sample(&waiting, &long, &watch);
                 if episode.signal.asks_about_others() {
                     episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
@@ -187,6 +190,12 @@ pub fn observe_diagnostic_activity<'l>(
             if is_followed {
                 lock_cases.extend(lock_case);
                 focuses.extend(question);
+            }
+        }
+        for (episode, other) in unnamed.joined(&ongoing) {
+            if lock_cases.iter().any(|case| case.id == other.id) {
+                let proof = DiagnosticRecoveryProof::CompleteScope { capture: input.clone() };
+                batch.goes_on_in(episode, other, proof);
             }
         }
         speak_for(&mut watch, &lock_cases, rows.iter().map(|row| row.observation));

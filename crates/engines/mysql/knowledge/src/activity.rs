@@ -76,7 +76,8 @@ const EVERY_SESSION: &str = "every_session";
 pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u32, transactions: bool) -> String {
     let states = LOCK_WAIT_STATES.iter().map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",");
     let mut waits = format!("t.PROCESSLIST_STATE IN ({states})");
-    let (mut columns, mut join, mut holds) = (String::new(), String::new(), String::new());
+    let columns;
+    let (mut join, mut holds) = (String::new(), String::new());
     if transactions {
         let lists = InnodbLists::of(flavor, version);
         let gaps = innodb_transactions::gaps::waits_now_and_listed(lists);
@@ -84,6 +85,8 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         join = innodb_transactions::join("t.PROCESSLIST_ID", lists);
         waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
         holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
+    } else {
+        columns = format!(", {}", innodb_transactions::gaps::only_waits_now(flavor));
     }
     let oldest = if transactions { "trx.trx_started, " } else { "" };
     let (mut count, mut window) = (String::new(), String::new());

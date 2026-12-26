@@ -516,6 +516,7 @@ fn invalid_activity_key_refuses_session_generation_authority_even_with_native_co
             thread_name: Some("thread/sql/one_connection".into()),
             last_statement_ms: None,
             unseen_owners: Default::default(),
+            unnamed_waiters: None,
         }))),
     }));
 

@@ -11,7 +11,8 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner,
     activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
-    blocking::{BlockingClassifier, WaitHead, WaitNode, WaitPlace, WaitPosition},
+    blocking::{BlockingClassifier, SeenQueue, WaitHead, WaitNode, WaitPlace, WaitPosition},
+    capture_digest,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +51,8 @@ pub(super) struct WaitGroup<'a, Row> {
     pub(super) edges: Vec<WaitEdge<'a, Row>>,
     /// The waiting requests of this database, whoever waited longest first. The others are only context.
     pub(super) affected: Vec<&'a Row>,
+    /// The request that stands for those who wait, if the server only counted them. It's the only one then.
+    pub(super) stands_for_all: Option<&'a Row>,
 }
 
 pub(super) struct WaitEdge<'a, Row> {
@@ -69,6 +72,7 @@ impl<'a, S: ActivitySession, L: ActivityLock> Waits<'a, ActivityPoint<S, L>> {
                     && index.has_session_generation_authority(&row.key.session)
         };
         let mut groups = groups(index, sees_every_waiter, waits_for_lock);
+        groups.extend(index.by_key().values().find_map(|row| WaitGroup::of_unnamed(index, row)));
         groups.retain(|group| group.shown_by().is_some());
         let complete = sees_every_waiter && index.by_key().values().all(|row| known(row));
         Self { groups, complete, counts: Counts::NotNeeded }
@@ -302,25 +306,67 @@ fn counted_for<S: ActivitySession, L>(rows: &[&ActivityPoint<S, L>]) -> Option<C
 }
 
 impl<'a, S: ActivitySession, L: ActivityLock> WaitGroup<'a, ActivityPoint<S, L>> {
-    /// The request that waited longest. If the server only counted those who wait, the session that they wait for.
+    /// Those whom the server counted without a word about who they are.
+    fn of_unnamed(index: &ActivityIndex<'a, ActivityPoint<S, L>>, row: &'a ActivityPoint<S, L>) -> Option<Self> {
+        let stands_for_all = row.unnamed_waiters().is_some()
+            && is_own_request(row)
+            && index.has_session_generation_authority(&row.key.session);
+        stands_for_all.then(|| Self { stands_for_all: Some(row), ..Self::empty() })
+    }
+
+    /// The request that waited longest. If the server only counted those who wait, the session that they wait for, or the
+    /// request that stands for all of them.
     pub(super) fn shown_by(&self) -> Option<&'a ActivityPoint<S, L>> {
         let is_waited_for = |row: &&ActivityPoint<S, L>| {
             is_of_this_database(row) && row.counted_waiters().is_some_and(|waiters| waiters.at_least > 0)
         };
         let mut waited_for = self.nodes.iter().filter_map(WaitNode::row).filter(is_waited_for);
-        self.affected.first().copied().or_else(|| waited_for.next())
+        self.affected.first().copied().or_else(|| waited_for.next()).or(self.stands_for_all)
     }
 
     /// How many wait for the one in this group for whom most do. Others can wait for it only behind that one, so the
     /// numbers of two of them are never added up.
     pub(super) fn counted(&self) -> Option<CountedWaiters> {
-        self.nodes.iter().filter_map(|node| counted_for(&node.rows)).reduce(CountedWaiters::and)
+        let of_a_session = self.nodes.iter().filter_map(|node| counted_for(&node.rows)).reduce(CountedWaiters::and);
+        of_a_session.or_else(|| Some(self.stands_for_all?.unnamed_waiters()?.waiters))
+    }
+
+    /// How many wait, by the server's count or by the names in the read.
+    pub(super) fn waiters(&self) -> usize {
+        self.counted().map_or(0, |waiters| waiters.at_least as usize).max(self.affected.len())
+    }
+
+    /// What names the lock for which whoever waited longest waits. `None` if the read doesn't say.
+    pub(super) fn lock(&self) -> Option<String> {
+        let lock = self.affected.iter().find_map(|row| locks_waited_for(row).next())?;
+        capture_digest(&("lock-waited-for-v1", lock)).ok()
+    }
+
+    /// Whom they wait for. `None` if the read doesn't say, or if they wait for each other.
+    pub(super) fn known_head(&self) -> Option<WaitHead> {
+        self.heads().first().copied().cloned().or_else(|| self.out_of_sight())
+    }
+
+    /// Whether the read says nothing by which somebody else could be recognized who waits for the same.
+    pub(super) fn is_about_one_waiter(&self) -> bool {
+        self.known_head().is_none() && self.recognized_by(None).is_none()
+    }
+
+    /// What a later read can recognize a case without a head by. `known` is what the reads before this one found out.
+    pub(super) fn recognized_by(&self, known: Option<&SeenQueue>) -> Option<SeenQueue> {
+        let named = known.and_then(|known| known.head.clone());
+        let head = named.or_else(|| self.known_head());
+        // The server can name the lock in one read and only count those who wait in the next one.
+        let lock = self.lock().or_else(|| known.and_then(|known| known.lock.clone()));
+        let only_counted = head.is_none() && lock.is_none();
+        let is_counted = self.stands_for_all.is_some() || known.is_some_and(|known| known.only_counted);
+        (!only_counted || is_counted).then_some(SeenQueue { head, lock, only_counted })
     }
 }
 
 impl<'a, Row> WaitGroup<'a, Row> {
     fn empty() -> Self {
-        Self { nodes: Vec::new(), edges: Vec::new(), affected: Vec::new() }
+        Self { nodes: Vec::new(), edges: Vec::new(), affected: Vec::new(), stands_for_all: None }
     }
 
     pub(super) fn node(&self, party: &ActivityWaitOwner) -> Option<&WaitNode<'a, Row>> {

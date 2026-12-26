@@ -621,6 +621,27 @@ fn many_waits_for_one_thing_are_counted_together() {
 }
 
 #[test]
+fn many_waits_that_the_server_only_counted_say_that_they_have_no_names() {
+    let told = |waiters| {
+        let wait = DerivedSharedWait {
+            observed_at: AT.into(),
+            waited_for: Contended::Unnamed(UnknownWaitOwner::LongQueue),
+            object: None,
+            object_kind: None,
+            being_changed: None,
+            object_seen_at: None,
+            by_type: vec![DerivedWaitCount { wait_type: "ROW_LOCK".into(), waiters }],
+            longest_ms: None,
+            evidence: vec![receipt()],
+        };
+        shared_wait(&wait).render()
+    };
+    let counted = "waited for a lock. The server only counted them, so this reading has no names.";
+    assert_eq!(told(480), format!("At {AT}, 480 sessions {counted}"));
+    assert_eq!(told(1), format!("At {AT}, 1 session {counted}"));
+}
+
+#[test]
 fn many_waits_for_one_client_say_who_it_is() {
     let told = |client, waiters| {
         let wait = DerivedSharedWait {

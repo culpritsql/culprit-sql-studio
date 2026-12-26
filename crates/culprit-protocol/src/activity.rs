@@ -51,7 +51,7 @@ pub use counted::{CountedSessions, SessionKind};
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
 mod counted_waiters;
-pub use counted_waiters::CountedWaiters;
+pub use counted_waiters::{CountedWaiters, UnnamedWaiters};
 mod context;
 pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
@@ -98,6 +98,16 @@ pub enum UnknownWaitOwner {
     LatchTransition,
     UntrackedLatch,
     Other,
+    /// So many wait that asking for the holder would make everybody else on the server wait too.
+    LongQueue,
+    /// The same, and this login lacks the right to read what else says it.
+    LongQueueAndNoRight,
+}
+impl UnknownWaitOwner {
+    /// Whether nobody asked for the holder because so many wait.
+    pub fn is_long_queue(self) -> bool {
+        matches!(self, Self::LongQueue | Self::LongQueueAndNoRight)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

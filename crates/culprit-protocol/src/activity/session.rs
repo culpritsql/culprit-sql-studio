@@ -1,5 +1,5 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
-use super::{ActivitySession, CountedWaiters, QueryMemory, RunKey, RunningRequest};
+use super::{ActivitySession, CountedWaiters, QueryMemory, RunKey, RunningRequest, UnnamedWaiters};
 use culprit_model::{
     ActivityKey, ClientName, Counter, NativeIdentity,
     derived_diagnosis::DerivedUnseen,
@@ -50,6 +50,10 @@ pub trait NativeSessionDetails: Sized {
     }
     /// How many statements wait for this session. `None` if the server didn't count them.
     fn counted_waiters(&self) -> Option<CountedWaiters> {
+        None
+    }
+    /// How many wait for a lock whom this read can't name. See [`ActivitySession::unnamed_waiters`].
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
         None
     }
     /// Why this read has no row of the session or the transaction that the request waits for, by its native ID. `None` if
@@ -150,6 +154,10 @@ impl<S: BareSession> ActivitySession for S {
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         NativeSessionDetails::counted_waiters(self)
+    }
+
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
+        NativeSessionDetails::unnamed_waiters(self)
     }
 
     fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
@@ -286,6 +294,10 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn counted_waiters(&self) -> Option<CountedWaiters> {
         self.native.as_deref().and_then(Native::counted_waiters)
+    }
+
+    fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
+        self.native.as_deref().and_then(Native::unnamed_waiters)
     }
 
     fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {

@@ -16,6 +16,8 @@ pub fn read_version(rows: &[Rec]) -> Result<String> {
 }
 
 mod same_connection;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod selected_columns;
 pub use same_connection::SameConnection;
 
 /// What an error of one query costs the question that it belongs to.
@@ -183,12 +185,16 @@ impl From<f64> for Value {
 pub struct Rec {
     columns: Vec<String>,
     values: Vec<Value>,
+    /// The columns of the statement that answered, if a test knows it.
+    #[cfg(any(test, feature = "native-test-support"))]
+    selected: Option<std::collections::BTreeSet<String>>,
 }
 
 impl Rec {
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn with_fields(&self, fields: &[(&str, Value)]) -> Self {
-        let mut row = Self { columns: self.columns.clone(), values: self.values.clone() };
+        let mut row =
+            Self { columns: self.columns.clone(), values: self.values.clone(), selected: self.selected.clone() };
         for (name, value) in fields {
             if let Some(index) = row.columns.iter().position(|column| column == name) {
                 row.values[index] = value.clone();
@@ -204,27 +210,30 @@ impl Rec {
         Self {
             columns: values.iter().map(|(name, _)| name.to_ascii_lowercase()).collect(),
             values: values.into_iter().map(|(_, value)| value).collect(),
+            selected: None,
         }
     }
 
     /// A server sends only the columns that a query selects. Commands such as `SHOW` name their columns themselves.
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn selected_by(mut self, sql: &str) -> Self {
-        let sql = sql.to_ascii_lowercase();
-        let words = || sql.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_');
-        if !words().any(|word| word == "select") || sql.contains("select *") || sql.contains(".*") {
-            return self;
+        self.selected = selected_columns::of(sql);
+        if let Some(selected) = &self.selected {
+            let answer = self.columns.into_iter().zip(self.values);
+            (self.columns, self.values) = answer.filter(|(name, _)| selected.contains(name)).unzip();
         }
-        let selected = |column: &String| words().any(|word| word == column);
-        let (columns, values) = self.columns.into_iter().zip(self.values).filter(|(name, _)| selected(name)).unzip();
-        (self.columns, self.values) = (columns, values);
         self
     }
 
     /// Native metadata and values must be paired and have unambiguous ASCII-insensitive names.
     pub fn from_native(mut columns: Vec<String>, values: Vec<Value>) -> Result<Self> {
         columns.iter_mut().for_each(|column| column.make_ascii_lowercase());
-        let row = Self { columns, values };
+        let row = Self {
+            columns,
+            values,
+            #[cfg(any(test, feature = "native-test-support"))]
+            selected: None,
+        };
         let names: std::collections::BTreeSet<_> = row.columns.iter().collect();
         if names.len() != row.columns.len() || row.columns.len() != row.values.len() {
             return Err(invalid_native_row());
@@ -233,9 +242,16 @@ impl Rec {
     }
 
     fn native_value(&self, name: &str) -> Result<Option<&Value>> {
-        let name = name.to_ascii_lowercase();
-        let index = self.columns.iter().position(|column| *column == name).ok_or_else(invalid_native_row)?;
+        let index = self.index_of(name).ok_or_else(invalid_native_row)?;
         Ok(self.values.get(index).filter(|value| !matches!(value, Value::Null)))
+    }
+    fn index_of(&self, name: &str) -> Option<usize> {
+        let name = name.to_ascii_lowercase();
+        #[cfg(any(test, feature = "native-test-support"))]
+        if self.selected.as_ref().is_some_and(|selected| !selected.contains(&name)) {
+            selected_columns::note(&name);
+        }
+        self.columns.iter().position(|column| *column == name)
     }
     pub fn has_column(&self, name: &str) -> bool {
         self.columns.iter().any(|column| column.eq_ignore_ascii_case(name))
@@ -278,8 +294,7 @@ impl Rec {
     }
 
     fn value(&self, name: &str) -> Option<&Value> {
-        let name = name.to_ascii_lowercase();
-        let index = self.columns.iter().position(|c| *c == name)?;
+        let index = self.index_of(name)?;
         self.values.get(index).filter(|v| !matches!(v, Value::Null))
     }
 

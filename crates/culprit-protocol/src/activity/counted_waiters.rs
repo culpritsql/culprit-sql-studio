@@ -1,4 +1,5 @@
 //! How many statements wait for a session, as the server counts them.
+use super::UnknownWaitOwner;
 use culprit_model::Counter;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +15,17 @@ pub struct CountedWaiters {
     pub at_least: u32,
     /// How long the one had waited that waited longest.
     pub longest_ms: Option<Counter>,
+}
+
+/// So many sessions wait for a lock, says the server, but the read couldn't find out who.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct UnnamedWaiters {
+    pub waiters: CountedWaiters,
+    /// Why nobody knows whom they wait for.
+    pub holder: UnknownWaitOwner,
 }
 
 impl CountedWaiters {

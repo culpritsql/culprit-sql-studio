@@ -30,6 +30,7 @@ pub(super) async fn observe<R: QueryRead>(
             status: BlockingClosureStatus::NotRead,
             unnamed: None,
             gap: None,
+            gap_of_locks: None,
         });
     }
     // One guard row and one native lookahead are inside the unchanged caller/native response-row ceiling.
@@ -100,6 +101,7 @@ pub(super) async fn observe<R: QueryRead>(
         status,
         unnamed,
         gap,
+        gap_of_locks: None,
     })
 }
 fn lock_actor(row: &MysqlActivityPoint) -> LockActor<'_> {

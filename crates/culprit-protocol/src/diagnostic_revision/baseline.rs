@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
+    DiagnosticLifecycle, DiagnosticRecoveryProof, MAX_DIAGNOSTIC_EPISODES,
     blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
     collector_diagnostics::may_go,
     collector_fleet::DiagnosticAnalysisIssue,
@@ -240,6 +240,15 @@ where
         let mut next = episode.clone();
         change(&mut next);
         self.follow(episode.history().id.clone(), &episode.history().signal, Ok(next));
+    }
+
+    /// This input shows that an incident is about the same as another one, which speaks for both from now on.
+    pub fn goes_on_in(&mut self, episode: &Episode, other: CaseLink, proof: DiagnosticRecoveryProof) {
+        let mut joined = episode.clone();
+        joined.history_mut().goes_on_in = Some(other);
+        joined.history_mut().stop_asking_in_general(&DiagnosticAnalysisIssue::AskedByAnother);
+        let next = self.absent(&joined, Absence { miss: Miss::Over(proof), issue: None }, |_, _| false);
+        self.follow(episode.history().id.clone(), &episode.history().signal, next);
     }
 
     fn observed(

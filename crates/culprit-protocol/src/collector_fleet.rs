@@ -501,6 +501,8 @@ pub enum DiagnosticAnalysisIssue {
     ConnectionUnproven,
     /// None of the saved connections has led to the place of the incident for some time, so there is nobody to ask.
     NoRoute,
+    /// The incident turned out to be about the same as another one, which has the question.
+    AskedByAnother,
     Interrupted,
     Capacity,
 }

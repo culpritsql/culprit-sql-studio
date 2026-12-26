@@ -558,6 +558,7 @@ export function sharedWaitWords(wait: DerivedSharedWait): string {
   switch (waited_for.kind) {
     case "client": return clientWords(waited_for.data.client, args);
     case "resource": return resourceWords(wait, { ...args, resource: name(waited_for.data.native.id) });
+    case "unnamed": return t("view.case.shared_wait.unnamed", args);
     // The server names only the kind of wait.
     case "shortage": return resourceWords(wait, { ...args, resource: name(by_type.map((type) => type.wait_type).join(", ")) });
   }
