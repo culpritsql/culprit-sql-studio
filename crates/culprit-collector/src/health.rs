@@ -2,6 +2,7 @@
 mod failing;
 mod http;
 mod readiness;
+mod refused_steps;
 mod synthesis;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -76,6 +77,7 @@ struct State {
     stale_input: Option<StaleInput>,
     failed_work: failing::FailedWork,
     refused_diagnoses: BTreeMap<(String, RefusalCause), u64>,
+    refused_steps: refused_steps::RefusedSteps,
     unusable_evidence: BTreeMap<(String, EvidenceProblem), u64>,
     undelivered: Option<Undelivered>,
     /// What the warehouse lacks for the rows, in words.
@@ -335,6 +337,7 @@ impl CollectorHealth {
                 stale_input: None,
                 failed_work: Default::default(),
                 refused_diagnoses: BTreeMap::new(),
+                refused_steps: Default::default(),
                 unusable_evidence: BTreeMap::new(),
                 undelivered: None,
                 missing_columns: None,
@@ -582,7 +585,10 @@ impl CollectorHealth {
     /// How many samples of this connection ended without findings, and why.
     pub fn refused_diagnosis(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
         self.with(|state| {
-            state.refused_diagnoses.insert((connection.to_owned(), refusal.cause()), samples);
+            let before = state.refused_diagnoses.insert((connection.to_owned(), refusal.cause()), samples);
+            if before != Some(samples) {
+                state.refused_steps.note(connection, refusal, Instant::now());
+            }
         })
     }
     /// One more sample of this connection can't be used, and why.

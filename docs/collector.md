@@ -2510,8 +2510,8 @@ These hard bounds do not establish production overhead under representative load
 After the native source has settled and its capture is sealed, the same source-independent diagnostic worker runs
 for fleet collection, the standalone monitor and offline recovery. It references original rows by capture, manifest,
 stream and ordinal instead of copying native evidence into an inline incident stream. Episode lifecycle
-(`active`, `uncertain`, `resolved`, `no-longer-observed`) is independent of analysis status (`pending`, `deferred`, `collecting`, `partial`,
-`analyzed`, `unresolved`). Recovery closes an open question about the request itself, because it can't be read any more. Questions about
+(`active`, `uncertain`, `resolved`, `no-longer-observed`, `not-followed`) is independent of analysis status (`pending`,
+`deferred`, `collecting`, `partial`, `analyzed`, `unresolved`). Recovery closes an open question about the request itself, because it can't be read any more. Questions about
 recorded work can stay pending. Failed or partial absence cannot clear
 an episode. Absence-based recovery requires the matching native source, epoch, population and measurement scope;
 an old epoch is not declared healthy when a different source generation is observed.
@@ -3431,6 +3431,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
 | `diagnosis-returning` | 200 | The last diagnosis of some databases, or some of their captures, is only in the archive and is on its way back. The text counts them. They are read, and their new captures wait for their diagnosis. |
 | `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
+| `incident-not-followed` | 200 | An incident couldn't take a sample within the last hour, because its step breaks a rule of Culprit. The text names the connection, the kind of incident and the rule. See [what a sample can lack](#overdue-and-failing-reads). |
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
@@ -3635,7 +3636,8 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   the question this is a failed try, and the collector asks again.
 - `incident-not-followed`: the sample couldn't open one incident, or couldn't bring an open one up to date, which is a
   fault in Culprit. An open incident stays as it was. Everything else in the sample is diagnosed, and the next sample
-  tries again. The event names the broken rule in `rule` and the newest incident that it hit in `incident`.
+  tries again. The event names the broken rule in `rule`, the newest incident that it hit in `incident` and what opens
+  such an incident in `opened_by`. After three samples in a row [nobody follows it any more](#overdue-and-failing-reads).
 - `incident-forgotten`: the saved incidents of a database had no room left, and an incident had to go while the server was
   being asked about it. Nobody uses that answer. What was found before stays in the archive. Incidents that are over or
   uncertain go first, so this only happens when none of those is left. The event names the newest such incident in
@@ -3669,6 +3671,15 @@ An uncertain incident from before a server restart or a failover never ends by i
 database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
 One that the server is being asked about stays until no other can go. Then the oldest of these leaves too, and the
 collector says so with the reason `incident-forgotten`, because nobody uses the answer.
+
+An incident whose steps break a rule of Culprit can't take new samples. After three samples in a row that would have
+changed it, it ends as `not-followed`. A sample that has nothing to say about it doesn't count, and one that fits starts
+the count again. This end doesn't mean that the trouble is over: the incident names the rule and the last sample that it
+shows, and its open questions end without an answer.
+
+If the trouble goes on, it opens a new incident. That one says in `earlier` which incident was about the same trouble, when
+it was first seen and since when nobody follows it. If the new one breaks a rule too within a day, it stays open, and each
+sample names it. Otherwise one cause would open and end an incident every few samples.
 
 The incidents of a database that no connection of the collector reads any more end as `no-longer-observed`. That happens
 after somebody restored the database under another ID, for example, or took it out of the collector's settings. It doesn't mean that the

@@ -63,6 +63,7 @@ reason_codes! {
     ArchiveBehind, "archive-behind", false;
     DiagnosisReturning, "diagnosis-returning", false;
     DiagnosisStale, "diagnosis-stale", false;
+    IncidentNotFollowed, "incident-not-followed", false;
     AnalysisFailed, "analysis-failed", false;
     AnalysisWaits, "analysis-waits", false;
     WorkFailing, "work-failing", false;
@@ -138,6 +139,7 @@ impl State {
         if self.stale_input.is_some() {
             reasons.push(Reason::new(ReasonCode::DiagnosisStale, t!("collector.ready.diagnosis_stale")));
         }
+        reasons.extend(self.refused_steps.reasons(now));
         reasons.extend(self.failed_work.reasons());
         reasons.extend(self.restarts());
         reasons.extend(self.synthesis.iter().flat_map(|synthesis| synthesis.reasons(now)));

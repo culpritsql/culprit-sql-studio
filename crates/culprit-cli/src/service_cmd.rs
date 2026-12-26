@@ -492,6 +492,9 @@ impl ServiceReporter for Reporter<'_> {
             {
                 event["incident"] = incident.as_str().into();
             }
+            if let Some(kind) = refusal.opened_by() {
+                event["opened_by"] = kind.into();
+            }
             return self.out.event(event);
         }
         // The name of the database itself, when only the archive knows this sample.
@@ -529,9 +532,10 @@ impl ServiceReporter for Reporter<'_> {
                 samples = culprit_model::format::count(samples as f64),
                 rule = refusal.rule().unwrap_or("unknown")
             ),
-            DiagnosisRefusal::Unfollowed { incident, .. } => culprit_model::t!(
+            DiagnosisRefusal::Unfollowed { incident, opened_by, .. } => culprit_model::t!(
                 "outbox.diagnosis_refused_unfollowed",
                 connection = connection,
+                kind = opened_by,
                 incident = incident,
                 samples = culprit_model::format::count(samples as f64),
                 rule = refusal.rule().unwrap_or("unknown")
@@ -1260,17 +1264,25 @@ mod tests {
     fn an_incident_that_was_not_followed_or_lost_its_next_step_is_named_with_the_rule() {
         use super::*;
         let (incident, rule) = (String::from("blocking-1"), Some(String::from("source.rs:7")));
-        for (refusal, reason) in [
-            (DiagnosisRefusal::Incident { incident: incident.clone(), rule: rule.clone() }, "incident-not-planned"),
-            (DiagnosisRefusal::Unfollowed { incident, rule }, "incident-not-followed"),
+        let opened_by = String::from("LockWait");
+        for (refusal, reason, kind) in [
+            (
+                DiagnosisRefusal::Incident { incident: incident.clone(), rule: rule.clone() },
+                "incident-not-planned",
+                None,
+            ),
+            (DiagnosisRefusal::Unfollowed { incident, opened_by, rule }, "incident-not-followed", Some("LockWait")),
         ] {
             let output = tempfile::tempfile().unwrap();
             let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
             Reporter::new(&out).diagnosis_refused("orders", &refusal, 2).unwrap();
-            let expected = serde_json::json!({
+            let mut expected = serde_json::json!({
                 "kind":"diagnosis-refused","connection":"orders","reason":reason,"samples":2,
                 "rule":"source.rs:7","incident":"blocking-1"
             });
+            if let Some(kind) = kind {
+                expected["opened_by"] = kind.into();
+            }
             assert_eq!(read_events(output), [expected]);
         }
     }

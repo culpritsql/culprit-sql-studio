@@ -27,7 +27,7 @@ This version is about one question: something is wrong with a database, so who i
 
 ### Collector
 
-- **A failure costs only itself.** A damaged capture, a question without an answer or an analysis that fails no longer holds up the rest. The collector tries it again a few times, then gives it up and says so. One wrong connection no longer prevents the start.
+- **A failure costs only itself.** A damaged capture, a question without an answer or an analysis that fails no longer holds up the rest. The collector tries it again a few times, then gives it up and says so. The same goes for an incident that Culprit can't bring up to date because of a fault of its own: the others of that poll go on, and this one says that nobody follows it any more. One wrong connection no longer prevents the start.
 - **Lost reads.** If the connection breaks during a read, the collector asks the server whether the read has ended, and goes on by itself when the answer is clear.
 - **Crowded servers.** If there are more sessions, statements, settings or tables than a read can take, it keeps the most important ones and says that there are more. Until now, it often kept nothing.
 - **SQL of PostgreSQL's and YugabyteDB's statements.** The collector learns it from the sessions that run them. It doesn't read the text file of `pg_stat_statements` for that.
