@@ -4,7 +4,7 @@ use super::{DAYS_WITH_HOURS, HeavyHour, heavy_hour::database_key};
 use culprit_check_kit::{DAYS_WITH_A_REPLACED_PLAN, PlansOfDay};
 use culprit_model::{
     Digest, NativePlanIdentity, UtcInstant,
-    ledger::{EarlierPages, HourPage, OlderHours, PlanInHour, PlansOfQueries, UtcHour},
+    ledger::{EarlierPages, HourPage, LastingQueryIds, OlderHours, PlanInHour, PlansOfQueries, UtcHour},
     workload::{PlanVariant, QueryStat, share::WorkMeasure},
 };
 use std::collections::{BTreeMap, btree_map::Entry};
@@ -18,7 +18,11 @@ const _: () = assert!(DAYS_WITH_HOURS > DAYS_WITH_A_REPLACED_PLAN);
 
 /// Puts the plans of the queries that took enough of the hour on its page. If one plan of a query can't be described, none
 /// is kept: it could be the one that ran beside the others.
-pub fn keep_plans<P, C, R, W>(page: &mut HourPage, queries: &[QueryStat<P, C, PlanVariant<R>, W>]) {
+pub fn keep_plans<P, C, R, W>(
+    page: &mut HourPage,
+    queries: &[QueryStat<P, C, PlanVariant<R>, W>],
+    ids: &LastingQueryIds,
+) {
     let Some(whole) = page.entries.get(&database_key(WorkMeasure::Elapsed)).map(|whole| whole.size()) else { return };
     for query in queries {
         let plans = query.workload_plans();
@@ -28,8 +32,8 @@ pub fn keep_plans<P, C, R, W>(page: &mut HourPage, queries: &[QueryStat<P, C, Pl
         }
         let described: Option<BTreeMap<_, _>> =
             plans.iter().map(|plan| Some((Digest::parse(&plan.id).ok()?, in_hour(plan)?))).collect();
-        if let (Ok(id), Some(plans)) = (Digest::parse(&query.id), described) {
-            page.plans.insert(id, plans);
+        if let (Some(id), Some(plans)) = (ids.get(&query.id), described) {
+            page.plans.insert(id.clone(), plans);
         }
     }
 }
@@ -119,6 +123,7 @@ pub fn plans_of_day<P, C, V, W>(
     page: &HourPage,
     earlier: &EarlierPages,
     queries: &[QueryStat<P, C, V, W>],
+    ids: &LastingQueryIds,
 ) -> PlansOfDay {
     let window = HeavyHour::LIMIT.window(page.hour);
     let is_before = |hour: &&HourPage| {
@@ -145,7 +150,7 @@ pub fn plans_of_day<P, C, V, W>(
         join(&mut day, [(query.clone(), replaced)].into());
     }
     let of = |query: &QueryStat<P, C, V, W>| {
-        let plans = day.get(&Digest::parse(&query.id).ok()?)?;
+        let plans = day.get(ids.get(&query.id)?)?;
         Some((query.id.clone(), plans.iter().map(|(id, plan)| variant(query, id, plan)).collect()))
     };
     queries.iter().filter_map(of).collect()

@@ -4,8 +4,8 @@ use culprit_model::{
     Digest, Result, UtcInstant, WaitClass,
     cause::CauseSubject,
     ledger::{
-        BusiestHours, Combined, Covered, DayPage, HourPage, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut,
-        PlanInHour, PlansOfQueries, TextRules, UtcDay, UtcHour,
+        BusiestHours, Combined, Covered, DayPage, HourPage, HoursOfDay, LastingQueryId, LedgerKey, LedgerMeasure,
+        LedgerValue, LeftOut, PlanInHour, PlansOfQueries, TextRules, UtcDay, UtcHour,
     },
     locate_error,
     workload::{
@@ -113,7 +113,7 @@ pub fn write_plans(page: &HourPage) -> Option<Vec<u8>> {
     let mut out = Writer(Vec::new());
     out.count(page.plans.len());
     for (query, plans) in &page.plans {
-        out.digest(query);
+        out.digest(&query.0);
         out.count(plans.len());
         for (id, plan) in plans {
             out.digest(id);
@@ -142,7 +142,7 @@ fn read_plans(saved: &[u8], hour: UtcHour) -> Result<PlansOfQueries> {
     for _ in 0..from.whole()? {
         let query = from.digest()?;
         let plans = (0..from.whole()?).map(|_| Ok((from.digest()?, from.plan(hour)?))).collect::<Result<_>>()?;
-        queries.insert(query, plans);
+        queries.insert(LastingQueryId(query), plans);
     }
     if from.0.is_empty() { Ok(queries) } else { Err(locate_error!(super::integrity())) }
 }

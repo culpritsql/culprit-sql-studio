@@ -71,7 +71,7 @@ fn plans(queries: usize, hour: i64) -> PlansOfQueries {
             last: at(59),
             is_forced: Some(false),
         };
-        (id.clone(), [(id, plan)].into())
+        (LastingQueryId(id.clone()), [(id, plan)].into())
     };
     (0..queries).map(of).collect()
 }

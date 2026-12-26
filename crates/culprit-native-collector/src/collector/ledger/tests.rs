@@ -130,7 +130,8 @@ fn after_a_day_an_hour_keeps_only_the_plans_that_another_one_replaced() {
             last: ended,
             is_forced: Some(false),
         };
-        let plans = [(Digest::sha256(b"query"), [(Digest::sha256(plan.as_bytes()), ran)].into())].into();
+        let query = LastingQueryId(Digest::sha256(b"query"));
+        let plans = [(query, [(Digest::sha256(plan.as_bytes()), ran)].into())].into();
         HourPage { plans, ..whole(hour, 1.0) }
     };
     let with_plans = |journal: &Journal| {

@@ -6,7 +6,7 @@ use crate::tests::queries::plan as variant_of;
 use culprit_check_kit::test_support::ScanFixture;
 use culprit_model::{
     NativeQueryIdentity,
-    ledger::{Covered, LedgerMeasure},
+    ledger::{Covered, LastingQueryId, LedgerMeasure},
 };
 
 fn id(name: &str) -> String {
@@ -37,19 +37,32 @@ fn query(name: &str, plans: Vec<PlanVariant>) -> QueryStat {
     scan.base().fields().workload.as_ref().unwrap().queries.iter().find(|query| query.id == id(name)).unwrap().clone()
 }
 
-/// The whole of the hour is a second long.
+const NAMES: [&str; 3] = ["large", "limit", "small"];
+
+fn lasting(name: &str) -> LastingQueryId {
+    LastingQueryId(Digest::sha256(format!("{name} in every hour").as_bytes()))
+}
+
+fn ids() -> LastingQueryIds {
+    NAMES.map(|name| (id(name), lasting(name))).into()
+}
+
 fn kept(covered: Covered, queries: &[QueryStat]) -> HourPage {
+    kept_as(covered, queries, &ids())
+}
+
+/// The whole of the hour is a second long.
+fn kept_as(covered: Covered, queries: &[QueryStat], ids: &LastingQueryIds) -> HourPage {
     let minute = covered.parts()[0].0 as u32 / 60;
     let mut page = page(minute, covered, &[(database_key(WorkMeasure::Elapsed), sum(1_000.0))]);
     page.measured.insert(LedgerMeasure::Work(WorkMeasure::Elapsed));
-    keep_plans(&mut page, queries);
+    keep_plans(&mut page, queries, ids);
     assert!(page.is_valid());
     page
 }
 
 fn names(page: &HourPage) -> Vec<&str> {
-    let names = ["large", "limit", "small"].into_iter();
-    names.filter(|name| page.plans.contains_key(id(name).as_str())).collect()
+    NAMES.into_iter().filter(|name| page.plans.contains_key(&lasting(name))).collect()
 }
 
 #[test]
@@ -62,7 +75,7 @@ fn a_page_keeps_all_plans_of_the_queries_that_took_enough_of_the_hour() {
     ];
     let page = kept(Covered::whole(), &queries);
     assert_eq!(names(&page), ["large", "limit"]);
-    let large = &page.plans[id("large").as_str()];
+    let large = &page.plans[&lasting("large")];
     assert_eq!(large.len(), 2);
     let first = &large[id("a").as_str()];
     assert_eq!((first.native_id.as_str(), first.runs, first.elapsed_ms), (id("a").as_str(), 5.0, 500.0));
@@ -78,7 +91,7 @@ fn a_query_with_a_plan_that_cannot_be_described_has_none() {
     assert_eq!(of(vec![]), 0);
     // Nobody knows how much of the hour it was.
     let mut page = page(1, Covered::whole(), &[]);
-    keep_plans(&mut page, &[query("large", vec![ran("a", 5.0, 100.0, (1, 9))])]);
+    keep_plans(&mut page, &[query("large", vec![ran("a", 5.0, 100.0, (1, 9))])], &ids());
     assert!(page.plans.is_empty());
 }
 
@@ -92,7 +105,7 @@ fn the_day_has_the_runs_of_each_plan_in_all_of_its_hours() {
     };
     let of = |hours: Vec<HourPage>| {
         let earlier = EarlierPages { hours, ..EarlierPages::default() };
-        let mut plans = plans_of_day(&hour, &earlier, std::slice::from_ref(&now)).remove(&now.id).unwrap();
+        let mut plans = plans_of_day(&hour, &earlier, std::slice::from_ref(&now), &ids()).remove(&now.id).unwrap();
         plans.sort_by(|one, other| one.total_time_ms.total_cmp(&other.total_time_ms));
         plans.into_iter().map(|plan| (plan.executions, plan.mean_time_ms, plan.cpu_time_ms)).collect::<Vec<_>>()
     };
@@ -112,11 +125,26 @@ fn the_day_has_the_runs_of_each_plan_in_all_of_its_hours() {
 }
 
 #[test]
+fn a_query_that_has_another_id_in_each_hour_is_still_the_same() {
+    let now = query("large", vec![ran("slow", 10.0, 60.0, (30, 59))]);
+    let before = query("small", vec![ran("fast", 20.0, 4.0, (1, 9))]);
+    let same = [(now.id.clone(), lasting("large")), (before.id.clone(), lasting("large"))].into();
+    let compared = |ids: &LastingQueryIds| {
+        let hour = kept_as(Covered::whole(), std::slice::from_ref(&now), ids);
+        let hours = vec![at(hour.hour.0 - 1, kept_as(Covered::whole(), std::slice::from_ref(&before), ids))];
+        let earlier = EarlierPages { hours, ..EarlierPages::default() };
+        plans_of_day(&hour, &earlier, std::slice::from_ref(&now), ids).remove(&now.id).map(|plans| plans.len())
+    };
+    assert_eq!((compared(&same), compared(&ids())), (Some(2), Some(1)));
+    assert_eq!(compared(&LastingQueryIds::new()), None, "nobody knows what it's called in other hours");
+}
+
+#[test]
 fn a_plan_of_the_day_has_the_numbers_of_the_server() {
     let now = query("large", vec![ran("slow", 10.0, 60.0, (30, 59))]);
     let mut hour = kept(Covered::whole(), std::slice::from_ref(&now));
     hour.plans.values_mut().flat_map(BTreeMap::values_mut).for_each(|plan| plan.native_id = "47".into());
-    let day = plans_of_day(&hour, &EarlierPages::default(), std::slice::from_ref(&now));
+    let day = plans_of_day(&hour, &EarlierPages::default(), std::slice::from_ref(&now), &ids());
     let [plan] = day[&now.id].as_slice() else { panic!("{day:?}") };
     assert_eq!((plan.native_id(), plan.id.as_str(), now.native_id()), ("47", id("slow").as_str(), "3"));
     assert_eq!((plan.first_seen.as_deref(), plan.is_forced), (Some("2030-05-06T04:30:00Z"), Some(false)));
@@ -131,7 +159,7 @@ fn parts_of_an_hour_say_nothing_that_one_of_them_does_not_know() {
     let joined = |forced, cpu| {
         let mut first = of(part(0, 1_800), Some(false), Some(1.0), (1, 20));
         take(&mut first, of(part(1_800, 3_600), forced, cpu, (31, 50)));
-        first.plans[id("large").as_str()][id("a").as_str()].clone()
+        first.plans[&lasting("large")][id("a").as_str()].clone()
     };
     let plan = joined(Some(true), Some(2.0));
     assert_eq!((plan.runs, plan.elapsed_ms, plan.cpu_ms, plan.is_forced), (10.0, 1_000.0, Some(3.0), Some(true)));
@@ -184,7 +212,7 @@ fn a_slower_plan_is_compared_with_the_one_before_it_for_days() {
         let now = query("large", vec![ran_in(hour, name, 5.0, mean_ms)]);
         let page = at(hour, kept(Covered::whole(), std::slice::from_ref(&now)));
         let earlier = read_earlier(&Saved(pages.clone(), vec![]), ["database-1"], page.hour).unwrap();
-        let day = plans_of_day(&page, &earlier, std::slice::from_ref(&now)).remove(&now.id).unwrap();
+        let day = plans_of_day(&page, &earlier, std::slice::from_ref(&now), &ids()).remove(&now.id).unwrap();
         let fast = day.iter().find(|plan| plan.id == id("fast"));
         if hour >= change {
             let fast = fast.unwrap_or_else(|| panic!("nothing to compare with after {} hours", hour - change));
@@ -217,7 +245,7 @@ fn the_plan_of_now_has_only_the_runs_of_the_day() {
         let older =
             OlderHours { scope, source, epoch: epoch.into(), amounts, read, large_so_far, statements, plans, days };
         let earlier = EarlierPages { older: vec![older], ..EarlierPages::default() };
-        let plans = plans_of_day(&hour, &earlier, std::slice::from_ref(&now)).remove(&now.id).unwrap();
+        let plans = plans_of_day(&hour, &earlier, std::slice::from_ref(&now), &ids()).remove(&now.id).unwrap();
         plans.iter().map(|plan| plan.executions).sum::<f64>()
     };
     let before = |name, minutes| ran(name, 20.0, 4.0, minutes);

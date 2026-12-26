@@ -3,8 +3,7 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{
-    QueryStat, SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*,
-    telemetry::CollectionDescription,
+    SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, telemetry::CollectionDescription,
 };
 use culprit_check_kit::{Contributions, captured::Captured};
 use culprit_checks::{ledger, query_ranking::rank_statements};
@@ -12,7 +11,10 @@ use culprit_evidence::original_projection::analysis::{
     AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
 };
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
-use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
+use culprit_evidence::original_projection::window::{
+    history::index::{HistoryInput, QueryHistory},
+    scope::QuerySource,
+};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
     Environment, LocalizedText, SourceId, UtcInstant,
@@ -187,12 +189,13 @@ fn analyze_populations(
 ) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
     let capture = history.original();
     policy.catalogs.require_primary(capture)?;
+    let source = history.source();
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let parse = RetainedAccess::plan_parser(roster);
     let rank = ranking(policy.pipeline, engine);
     Ok(history
         .prepare(engine.owner(), move |text| parse(engine.owner(), text), rank)?
-        .map(move |prepared| finish_population(capture, prepared?, &policy, engine, &mut inspect)))
+        .map(move |prepared| finish_population(capture, source, prepared?, &policy, engine, &mut inspect)))
 }
 
 /// The rule that finds the statements behind the work of one interval. `None` if the engine can't say which queries are one
@@ -209,6 +212,7 @@ type PreparedPopulation = culprit_evidence::original_projection::window::Prepare
 
 fn finish_population(
     capture: &NativeProjection<'_>,
+    source: QuerySource<'_>,
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
@@ -225,10 +229,14 @@ fn finish_population(
     } = prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let ranked = ranked_of(workload.as_mut(), ranked.as_mut());
-    let hour = hour_of(capture, &population, ranked, policy.earlier)?;
-    let plans_of_day = hour.as_ref().zip(policy.earlier).zip(workload.as_ref());
-    let plans_of_day =
-        plans_of_day.map(|((hour, earlier), work)| ledger::plans_of_day(&hour.page, earlier, &work.queries));
+    let mut hour = hour_of(capture, &population, ranked, policy.earlier)?;
+    let mut plans_of_day = None;
+    if let (Some(hour), Some(work)) = (&mut hour, &workload) {
+        let ids = source.lasting_ids(&population, &query_inputs)?;
+        ledger::keep_plans(&mut hour.page, &work.queries, &ids);
+        let of_day = |earlier| ledger::plans_of_day(&hour.page, earlier, &work.queries, &ids);
+        plans_of_day = policy.earlier.map(of_day);
+    }
     let gap = RetainedCoverage::gap(partial, None);
     let mut snapshot = snapshot(capture, &capture.source().target, workload, gap, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
@@ -263,17 +271,14 @@ fn finish_population(
     })
 }
 
-/// The statements of an interval and its queries.
-type Ranked<'r> = (&'r mut RankedStatements, &'r [QueryStat]);
-
 /// An interval in which nothing ran has a ranking without a workload.
 fn ranked_of<'r>(
     workload: Option<&'r mut Workload>,
     without_workload: Option<&'r mut RankedStatements>,
-) -> Option<Ranked<'r>> {
+) -> Option<&'r mut RankedStatements> {
     match workload {
-        Some(workload) => Some((workload.contributors.as_mut()?, &workload.queries)),
-        None => Some((without_workload?, &[])),
+        Some(workload) => workload.contributors.as_mut(),
+        None => without_workload,
     }
 }
 
@@ -282,10 +287,10 @@ fn ranked_of<'r>(
 fn hour_of(
     capture: &NativeProjection<'_>,
     population: &CollectedQueryPopulation,
-    ranked: Option<Ranked<'_>>,
+    ranked: Option<&mut RankedStatements>,
     earlier: Option<&EarlierPages>,
 ) -> Result<Option<AnalyzedHour>> {
-    let Some((ranked, queries)) = ranked else { return Ok(None) };
+    let Some(ranked) = ranked else { return Ok(None) };
     let source = capture.source();
     let ([period], Some(recorded)) = (ranked.whole.as_slice(), source.recorded_in(population)) else {
         return Ok(None);
@@ -299,7 +304,6 @@ fn hour_of(
         ..own::read_of(capture)?
     };
     let Some(mut page) = ledger::page_of(read, ranked)? else { return Ok(None) };
-    ledger::keep_plans(&mut page, queries);
     let Some(hour) = page.hour.start() else { return Ok(None) };
     let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
     let until = page.hour.end().map_or(read.clone(), |end| read.min(end));

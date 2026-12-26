@@ -1,7 +1,8 @@
 use super::invalid;
 use culprit_model::{
-    Result,
+    Digest, Result,
     derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation},
+    ledger::{LastingQueryId, LastingQueryIds},
     locate_error,
     runtime_measurement::{NativeMeasurementKey, StatementReferences},
 };
@@ -56,6 +57,19 @@ impl QuerySource<'_> {
         self.window_key(population, &input.references, first)
     }
 
+    /// What names these queries in every interval, and not only in the one that they were read in.
+    pub fn lasting_ids(
+        self,
+        population: &CollectedQueryPopulation,
+        inputs: &[CollectedQueryInput],
+    ) -> Result<LastingQueryIds> {
+        let of = |input: &CollectedQueryInput| {
+            let id = Digest::parse(&self.query_key(population, input)?)?;
+            Ok((input.query_id.clone(), LastingQueryId(id)))
+        };
+        inputs.iter().map(of).collect()
+    }
+
     /// The common key can omit a plan only for true cohort members.
     pub(super) fn representative(input: &CollectedQueryInput) -> Result<&NativeMeasurementKey> {
         let first = input.measurements.first().ok_or_else(|| locate_error!(invalid()))?;
@@ -91,3 +105,6 @@ impl QuerySource<'_> {
         self.scoped_id("collected-runtime-plan-v1", references)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -50,7 +50,8 @@ fn plans() -> PlansOfQueries {
     let forced = PlanInHour { is_forced: Some(true), logical_reads: None, ..measured.clone() };
     let id = |name: &str| Digest::sha256(name.as_bytes());
     let two = [(id("fast"), measured), (id("slow"), unknown)].into();
-    [(id("one"), two), (id("two"), [(id("forced"), forced)].into())].into()
+    let query = |name| LastingQueryId(id(name));
+    [(query("one"), two), (query("two"), [(id("forced"), forced)].into())].into()
 }
 
 fn statement() -> StatementId {

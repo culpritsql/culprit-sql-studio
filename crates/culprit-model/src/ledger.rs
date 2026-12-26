@@ -387,8 +387,16 @@ impl PlanInHour {
     }
 }
 
-/// The plans of each query. Both have the ID of their definition, which stays the same from hour to hour.
-pub type PlansOfQueries = BTreeMap<Digest, BTreeMap<Digest, PlanInHour>>;
+/// Names a query in every hour of its source. The ID that a query has in the analysis of one hour can't do that, because it
+/// also names the hour.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LastingQueryId(pub Digest);
+
+/// By the ID that each query has in the analysis of one hour.
+pub type LastingQueryIds = BTreeMap<String, LastingQueryId>;
+
+/// The plans of each query. A plan has the ID of its definition, which stays the same from hour to hour.
+pub type PlansOfQueries = BTreeMap<LastingQueryId, BTreeMap<Digest, PlanInHour>>;
 
 /// What one source read about one hour.
 #[derive(Clone, Debug, PartialEq)]

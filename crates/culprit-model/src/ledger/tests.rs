@@ -171,7 +171,7 @@ fn a_plan_needs_runs_that_ended_in_their_order() {
                 is_forced: None,
             };
             change(&mut plan);
-            page.plans.insert(Digest::sha256(b"query"), [(Digest::sha256(b"plan"), plan)].into());
+            page.plans.insert(LastingQueryId(Digest::sha256(b"query")), [(Digest::sha256(b"plan"), plan)].into());
         })
     };
     assert!(of(&|_| ()) && of(&|plan| plan.last = at(1)));
@@ -179,7 +179,7 @@ fn a_plan_needs_runs_that_ended_in_their_order() {
     assert!(!of(&|plan| plan.native_id.clear()));
     assert!(!of(&|plan| plan.runs = 0.0) && !of(&|plan| plan.elapsed_ms = f64::NAN));
     assert!(!of(&|plan| plan.cpu_ms = Some(-1.0)) && !of(&|plan| plan.logical_reads = Some(f64::INFINITY)));
-    assert!(!valid(|page| _ = page.plans.insert(Digest::sha256(b"query"), BTreeMap::new())));
+    assert!(!valid(|page| _ = page.plans.insert(LastingQueryId(Digest::sha256(b"query")), BTreeMap::new())));
 }
 
 #[test]
