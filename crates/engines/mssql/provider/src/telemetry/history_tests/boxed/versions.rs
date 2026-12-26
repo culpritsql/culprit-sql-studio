@@ -157,6 +157,16 @@ async fn metadata_only_counters_then_redacted_bodies_then_verified_reuse() {
     assert!(warm.take_missing().unwrap().is_empty());
 }
 
+/// Nobody asks the server again for the text of something that it no longer has.
+#[tokio::test]
+async fn a_scheduled_read_names_what_was_removed_and_asks_for_no_body_of_it() {
+    let index = HistoryDefinitions::new(Arc::new(Index::default()));
+    let (_, rows) = counters(&index, removed(&query()), removed(&plan(1))).await;
+    let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    assert_eq!(payloads(&rows), (&missing, &missing));
+    assert!(index.take_missing().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn changed_xml_needs_a_fresh_header_and_restricted_or_reassigned_bodies_never_enter_the_cache() {
     let index = HistoryDefinitions::new(Arc::new(Index::default()));

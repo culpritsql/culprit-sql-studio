@@ -37,6 +37,10 @@ pub fn decode(row: &NativeRow) -> Result<Option<QueryVariantFamily>> {
         }
         return Ok(None);
     }
+    // Query Store can remove the parent or its dispatcher plan before the variant. Then nobody knows the family.
+    if ["parent_context_settings_id", "dispatcher_query_id"].into_iter().any(|name| row.str(name).is_none()) {
+        return Ok(None);
+    }
     let decode = || {
         let variant = super::identity::query_identity(row)?;
         if variant.query_id != integer(row, "family_variant_id")?.to_string() {
