@@ -1,4 +1,4 @@
-use super::super::tests::{context, granted_policy, redacted_policy};
+use super::super::tests::{granted_policy, redacted_policy};
 use super::*;
 use culprit_model::StateSourceCoverage;
 use culprit_protocol::ObservationReadContext;
@@ -6,9 +6,9 @@ use culprit_protocol::ObservationReadContext;
 fn report() -> DatabasePropertiesReport {
     let point =
         include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../fixtures/database-properties.native.json"));
-    let context = context();
+    let database = culprit_model::DatabaseIdentity::server(crate::ID, "sample", "private-host.invalid", 1433, None);
     let read = DatabasePropertiesRead {
-        target: context.target.clone(),
+        target: database.into(),
         context: ObservationReadContext::Collector {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
