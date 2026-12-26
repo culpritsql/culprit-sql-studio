@@ -7252,6 +7252,7 @@
   "provider.mysql.live.progress": "{state} · {percent}%",
   "provider.mysql.live.progress_stage": "{state} · stage {stage} of {stages}, {percent}%",
   "provider.mysql.live.source_note": "{source}: {message}",
+  "provider.mysql.live.unresolved_application_lock": "A session waits for a lock that an application takes with GET_LOCK(), and it isn't known who has the lock. performance_schema.metadata_locks names the session if the server was already listing these locks when it took this one. A session without a named blocker can still be blocked.",
   "provider.mysql.live.unresolved_metadata_lock": "A metadata-lock wait is visible but its holder could not be resolved. Check performance_schema.metadata_locks, metadata-lock instrumentation and this login's visibility; an unresolved blocker is not an unblocked session.",
   "provider.mysql.lock_mode.gap": "{mode} (gap)",
   "provider.mysql.lock_mode.insert_intention": "{mode} (insert intention)",

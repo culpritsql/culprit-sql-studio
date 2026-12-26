@@ -1,6 +1,7 @@
 //! Process-list reads and native action authority share the same held database identity.
 use super::deadlocks::{BlockingEvidence, LastStatements};
 use crate::{
+    activity::APPLICATION_LOCK_STATE,
     innodb_transactions::waits_for_a_row,
     reads::{
         Flavor,
@@ -152,6 +153,8 @@ struct ProjectedSession {
     session: Session,
     wait_class: Option<&'static str>,
     unresolved_metadata: bool,
+    /// Whether it waits in `GET_LOCK()`, and nobody is named who has the lock.
+    unresolved_application_lock: bool,
 }
 impl LiveRows {
     pub fn project(
@@ -164,6 +167,7 @@ impl LiveRows {
         let mut sessions = Vec::new();
         let mut wait_counts: Vec<(String, u32)> = Vec::new();
         let mut unresolved_metadata = false;
+        let mut unresolved_application = false;
         for row in &self.rows {
             if row.text("info").is_some_and(|sql| {
                 culprit_model::workload::StatementOrigin::from_sql_for_grammar(&sql, grammar).0.is_culprit()
@@ -173,6 +177,7 @@ impl LiveRows {
             let point = self.project_session(row, &blocking, &last_statements, grammar);
             sessions.push(point.session);
             unresolved_metadata |= point.unresolved_metadata;
+            unresolved_application |= point.unresolved_application_lock;
             if let Some(category) = point.wait_class {
                 match wait_counts.iter_mut().find(|(kind, _)| kind == category) {
                     Some((_, count)) => *count += 1,
@@ -182,6 +187,10 @@ impl LiveRows {
         }
         if unresolved_metadata && blocking.lists_table_locks {
             blocking.notes.push(unresolved_metadata_lock());
+        }
+        // The note about the list speaks only of tables, so this one stands beside it.
+        if unresolved_application {
+            blocking.notes.push(unresolved_application_lock());
         }
         LiveReply {
             notes: blocking.notes,
@@ -220,6 +229,7 @@ impl LiveRows {
         let waiting_on_lock = native::activity::waiting_on_lock(wait.as_deref(), blocked || row_wait);
         let raw_wait = wait.as_deref().unwrap_or_default().to_ascii_lowercase();
         let unresolved_metadata = !blocked && raw_wait.contains("metadata lock");
+        let unresolved_application_lock = !blocked && raw_wait.eq_ignore_ascii_case(APPLICATION_LOCK_STATE);
         let wait_class = active.then_some(if waiting_on_lock == Some(true) {
             "Lock"
         } else if raw_wait.starts_with("waiting") {
@@ -239,7 +249,11 @@ impl LiveRows {
         let session = Session {
             resource_usage: None,
             progress_eligible: None,
-            blocking_status: blocking.likely.contains(&id).then_some(ActivityBlockingStatus::OnlyCandidate),
+            blocking_status: if unresolved_application_lock {
+                Some(ActivityBlockingStatus::Unknown)
+            } else {
+                blocking.likely.contains(&id).then_some(ActivityBlockingStatus::OnlyCandidate)
+            },
             sql_context: sql.as_ref().map(|_| SessionStatementContext::of_statement(current.is_some())),
             code: None,
             activity_key: None,
@@ -275,7 +289,7 @@ impl LiveRows {
             state,
             id,
         };
-        ProjectedSession { session, wait_class, unresolved_metadata }
+        ProjectedSession { session, wait_class, unresolved_metadata, unresolved_application_lock }
     }
 }
 /// A process-list state with MariaDB's progress report, when the statement has one (ALTER TABLE, LOAD DATA, …).
@@ -302,6 +316,10 @@ fn progress_label(state: String, progress: Option<f64>, stage: Option<f64>, max:
 
 fn unresolved_metadata_lock() -> ReportText {
     message!("provider.mysql.live.unresolved_metadata_lock").into()
+}
+
+fn unresolved_application_lock() -> ReportText {
+    message!("provider.mysql.live.unresolved_application_lock").into()
 }
 
 #[cfg(test)]
@@ -412,6 +430,36 @@ mod tests {
         assert_eq!(waits("RUNNING", Some("7"), false), lock(None));
         assert_eq!(waits("RUNNING", Some("7"), true), lock(Some(ActivityBlockingStatus::OnlyCandidate)));
         assert_eq!(waits("RUNNING", None, false), (None, None, vec![("Running".to_owned(), 1)]));
+    }
+
+    /// The process list only says that it waits. Without the note it looks like a session that works.
+    #[test]
+    fn a_session_that_waits_in_get_lock_leaves_a_note_unless_somebody_is_named_who_has_the_lock() {
+        for (blocker, lists_table_locks) in [(None, true), (None, false), (Some("7"), true)] {
+            let row = vec![
+                ("id", "8".into()),
+                ("command", "Query".into()),
+                ("state", "User lock".into()),
+                ("info", "SELECT GET_LOCK('order 4711', 30)".into()),
+            ];
+            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let blocking = BlockingEvidence {
+                blockers: blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect(),
+                likely: HashSet::new(),
+                locks: vec![],
+                resources: HashMap::new(),
+                notes: vec![],
+                lists_table_locks,
+            };
+            let grammar = culprit_mysql_portable::PROFILE.grammar();
+            let seen =
+                live.project("2026-01-01T00:00:00Z".into(), blocking, LastStatements::found(HashMap::new()), grammar);
+            let unknown = blocker.is_none().then_some(ActivityBlockingStatus::Unknown);
+            let session = &seen.sessions[0];
+            assert_eq!((session.blocked_by.as_deref(), session.blocking_status), (blocker, unknown));
+            let missing = blocker.is_none().then(unresolved_application_lock);
+            assert_eq!(seen.notes, Vec::from_iter(missing), "{blocker:?} {lists_table_locks}");
+        }
     }
 
     #[test]
