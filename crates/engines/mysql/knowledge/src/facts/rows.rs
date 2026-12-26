@@ -3,12 +3,10 @@
 use super::MysqlFact;
 use crate::jobs::MysqlScheduledEvent;
 use culprit_protocol::{
-    activity::{ActivityBlockingFocusResult, RequestPoint},
+    activity::ActivityBlockingFocusResult,
     captured_snapshot::CapturedSnapshotRead,
-    own_rows::{HostRow, LendsMut},
+    own_rows::{HostRow, LendsMut, RequestIn},
 };
-
-type RequestIn<Row> = RequestPoint<<Row as HostRow>::Session, <Row as HostRow>::Lock>;
 
 /// MySQL's facts with the types of the host that keeps them in this row.
 pub type FactIn<Row> =

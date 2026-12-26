@@ -328,7 +328,7 @@ fn counter_comparisons_require_same_reset_and_increasing_counts() {
 #[test]
 fn galera_donor_and_historical_flow_control_do_not_become_outages() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::MYSQL);
-    culprit_core::facts::mysql::set_cluster_health(
+    culprit_core::facts::mysql::scan::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
             ready: Some(true),
@@ -350,7 +350,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
         Actionability::Information
     );
-    culprit_core::facts::mysql::cluster_health_mut(&mut s).unwrap().ready = Some(false);
+    culprit_core::facts::mysql::scan::cluster_health_mut(&mut s).unwrap().ready = Some(false);
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

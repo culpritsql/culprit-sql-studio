@@ -308,7 +308,7 @@ fn a_draft_never_lends_a_foreign_failure_read_before_admission() {
     let mut snapshot = mysql_snapshot_with_failures();
     snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(snapshot.native_failures_fact().is_err());
-    assert!(crate::facts::mysql::error_log(&snapshot).is_none());
+    assert!(crate::facts::mysql::scan::error_log(&snapshot).is_none());
 }
 
 #[test]

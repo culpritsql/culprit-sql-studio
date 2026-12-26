@@ -37,10 +37,10 @@ impl NativeEngineSpec for Mysql {
 
 impl super::NativeScan for Mysql {
     fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
-        use crate::{SnapshotOptIn::*, facts::mysql};
+        use crate::{SnapshotOptIn::*, facts::mysql::scan};
         match opt_in {
-            SessionMemory => mysql::session_memory(snapshot).is_some(),
-            NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
+            SessionMemory => scan::session_memory(snapshot).is_some(),
+            NativeFailures => scan::error_log(snapshot).is_some() || scan::scheduled_events(snapshot).is_some(),
             RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
         }
     }

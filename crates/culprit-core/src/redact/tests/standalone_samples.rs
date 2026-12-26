@@ -2,7 +2,7 @@
 use super::{SnapshotDraft, redact_snapshot_in};
 use crate::{
     Observation, ObservationBody, ResolvedSnapshot,
-    facts::{EngineFact, MysqlFact, mysql},
+    facts::{EngineFact, MysqlFact, mysql::scan},
 };
 use culprit_check_kit::incident_limit::FailureWeight;
 use culprit_model::{
@@ -65,17 +65,17 @@ fn a_bare_row_does_not_hide_the_owning_reads_redacted_failure_evidence() {
         vec![error_row()],
     )
     .unwrap();
-    mysql::set_error_log(&mut snapshot, Some(read)).unwrap();
+    scan::set_error_log(&mut snapshot, Some(read)).unwrap();
     snapshot.observations.push(error_sample());
 
     let shared = share(&snapshot);
-    let read = mysql::error_log(&shared).expect("the owning read remains available");
+    let read = scan::error_log(&shared).expect("the owning read remains available");
     assert!(read.is_valid());
     assert_eq!(read.observations.len(), 1);
     assert!(matches!(read.observations[0].incident_weight(), Some(FailureWeight::Once(_))));
     assert_eq!(read.observations[0].message, None);
     assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
-    assert_eq!(mysql::error_log(&snapshot).unwrap().observations, [error_row()]);
+    assert_eq!(scan::error_log(&snapshot).unwrap().observations, [error_row()]);
 }
 
 #[test]

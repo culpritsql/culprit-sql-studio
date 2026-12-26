@@ -217,13 +217,13 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
     let mut foreign: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     let original = foreign.observations.clone();
-    assert!(crate::facts::mysql::set_error_log(&mut foreign, Some(snapshot(vec![]))).is_err());
+    assert!(crate::facts::mysql::scan::set_error_log(&mut foreign, Some(snapshot(vec![]))).is_err());
     assert_eq!(foreign.observations, original, "a rejected replacement preserves the existing observations");
 
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
-    crate::facts::mysql::set_error_log(&mut snap, Some(snapshot(vec![]))).unwrap();
-    assert!(crate::facts::mysql::error_log(&snap).is_some());
+    crate::facts::mysql::scan::set_error_log(&mut snap, Some(snapshot(vec![]))).unwrap();
+    assert!(crate::facts::mysql::scan::error_log(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("native_failures").is_none());
 }
 

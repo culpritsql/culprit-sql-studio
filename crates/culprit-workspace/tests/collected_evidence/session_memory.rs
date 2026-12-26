@@ -60,7 +60,7 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
         state: coverage.state,
         reason: None,
     });
-    culprit_core::facts::mysql::set_session_memory(
+    culprit_core::facts::mysql::scan::set_session_memory(
         &mut scan,
         Some(SessionMemorySnapshot {
             source: coverage.source.clone(),

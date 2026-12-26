@@ -1,42 +1,7 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
-use crate::facts::singleton::snapshot_field;
-use culprit_mysql_knowledge::{
-    jobs::MysqlEventsSnapshot, native_failures::error_log::MysqlErrorLogSnapshot, session_memory::SessionMemorySnapshot,
-};
-
-use crate::facts::EngineFact;
-use crate::{Observation, SnapshotDraft as Snapshot};
-use culprit_mysql_knowledge::galera::ClusterHealth;
+/// The facts of a scan, by the names that MySQL gives them.
+pub use culprit_mysql_knowledge::facts::scan;
 
 /// Bind the owner's native catalog to the host's record, receipt and selected request carriers.
-pub type MysqlFact = culprit_mysql_knowledge::facts::rows::FactIn<Observation>;
-
-snapshot_field!(Mysql, MysqlFact::ClusterHealth(ClusterHealth) => cluster_health,
-    edit cluster_health_mut,
-    set set_cluster_health(ClusterHealth)
-);
-
-pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot<Observation>, bool)> {
-    match snapshot.jobs_fact().ok()?? {
-        EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete }) => {
-            Some((snapshot.as_ref(), *read_complete))
-        }
-        _ => None,
-    }
-}
-
-snapshot_field!(Mysql, MysqlFact::ErrorLog(MysqlErrorLogSnapshot) => error_log,
-    via EngineFact::is_native_failures_fact,
-    set set_error_log(MysqlErrorLogSnapshot)
-);
-
-snapshot_field!(Mysql, MysqlFact::SessionMemorySnapshot(SessionMemorySnapshot) => session_memory,
-    set set_session_memory(SessionMemorySnapshot)
-);
-
-impl From<MysqlErrorLogSnapshot> for EngineFact {
-    fn from(snapshot: MysqlErrorLogSnapshot) -> Self {
-        MysqlFact::ErrorLog(Box::new(snapshot)).into()
-    }
-}
+pub type MysqlFact = culprit_mysql_knowledge::facts::rows::FactIn<crate::Observation>;

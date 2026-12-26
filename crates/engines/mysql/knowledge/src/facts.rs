@@ -1,5 +1,6 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
 pub mod rows;
+pub mod scan;
 mod source;
 
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};

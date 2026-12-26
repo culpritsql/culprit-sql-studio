@@ -29,7 +29,7 @@ pub(super) fn galera_node(in_cluster: bool, flow_control_paused: f64) -> Snapsho
         flow_control_paused: Some(flow_control_paused),
         ..Default::default()
     };
-    crate::facts::mysql::set_cluster_health(&mut scan, Some(health)).unwrap();
+    crate::facts::mysql::scan::set_cluster_health(&mut scan, Some(health)).unwrap();
     scan.set_sequences(vec![sequence("events", 1_000)]);
     scan
 }
