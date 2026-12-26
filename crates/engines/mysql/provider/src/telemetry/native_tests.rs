@@ -2,6 +2,7 @@ use super::*;
 use culprit_model::SharedResourceKind;
 use culprit_model::{
     MeasurementScope, ObservationBounds, SourceState,
+    error::SourceRefusal,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     snapshot_options::SnapshotOptions,
@@ -14,6 +15,7 @@ use culprit_mysql_knowledge::{
     blocking_capture::BlockingCapture,
     catalog::Kind,
     frozen_capture::FrozenCapture,
+    lock_capture::{METADATA_INSTRUMENT, METADATA_INSTRUMENT_SQL},
     read_request::{BlockingRequest, CaptureSelection},
     reads::capture::blocking::bounded_budget,
     resource_discovery::InstanceRead,
@@ -397,7 +399,7 @@ async fn follow_up(
     provider: &crate::MysqlProvider,
     frame: &ActivityFrame<MysqlActivityPoint>,
     asked: &MysqlActivityPoint,
-) -> Box<BlockingCapture> {
+) -> culprit_model::Result<Box<BlockingCapture>> {
     let origin = RequestOrigin {
         target: &frame.context.target,
         partition: &frame.context.partition,
@@ -410,8 +412,11 @@ async fn follow_up(
     let request = BlockingRequest::from_origin(culprit_mysql_knowledge::activity::SOURCE, origin, None).unwrap();
     let selection = CaptureSelection::Blocking(Box::new(request));
     let mut reader = frozen_reader(provider, selection, &bounded_budget(&CollectionBudget::default()));
-    let FrozenCapture::Blocking(answer) = read_frozen(&mut reader).await else { panic!("native blocking capture") };
-    answer
+    let frame = reader.observe().await;
+    assert_eq!(reader.verify().await.unwrap(), frame.is_ok());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let FrozenCapture::Blocking(answer) = frame? else { panic!("native blocking capture") };
+    Ok(answer)
 }
 
 /// The follow-up has everybody's text, and of the idle one that holds the row also when its last statement ran.
@@ -508,8 +513,19 @@ impl LockScene {
         session
     }
 
+    /// Whether the server lists its table locks, and what it did before. MariaDB and MySQL 5.7 do it only when somebody
+    /// turns it on.
+    async fn list_locks(admin: &mut mysql_async::Conn, on: bool) -> bool {
+        use mysql_async::prelude::Queryable;
+        let before: Option<String> = admin.query_first(METADATA_INSTRUMENT_SQL).await.unwrap();
+        let wanted = if on { "YES" } else { "NO" };
+        let sql = "UPDATE performance_schema.setup_instruments SET ENABLED=? WHERE NAME='wait/lock/metadata/sql/mdl'";
+        admin.exec_drop(sql, (wanted,)).await.unwrap();
+        before.as_deref() == Some("YES")
+    }
+
     /// The question about the request, once a poll sees it waiting.
-    async fn asked(provider: &crate::MysqlProvider, id: &str) -> Box<BlockingCapture> {
+    async fn asked(provider: &crate::MysqlProvider, id: &str) -> culprit_model::Result<Box<BlockingCapture>> {
         for _ in 0..100 {
             let (frame, _) = activity(provider).await;
             let waits = |row: &&MysqlActivityPoint| row.key.session.id == id && row.waiting_on_lock == Some(true);
@@ -551,7 +567,7 @@ impl LockScene {
                 session.query_drop(sql).await.unwrap();
                 session.disconnect().await.unwrap();
             });
-            let answer = Self::asked(provider, &id).await;
+            let answer = Self::asked(provider, &id).await.unwrap();
             let scene = format!("{:?}, then {:?} {:?}, then {}", self.holder, self.before, self.first, self.request);
             let status = (answer.closure.status, answer.missing.as_slice());
             assert_eq!(status, (BlockingClosureStatus::Observed, [].as_slice()), "{scene}");
@@ -591,6 +607,7 @@ async fn whoever_keeps_others_from_a_table_or_from_all_of_them_is_named_with_the
     const LOCK_WRITE: &str = "LOCK TABLES culprit_table_locks WRITE";
     let provider = fixture();
     let mut admin = LockScene::connect(&provider).await;
+    let listed = LockScene::list_locks(&mut admin, true).await;
     for sql in [
         "DROP TABLE IF EXISTS culprit_table_locks",
         "CREATE TABLE culprit_table_locks(id INT PRIMARY KEY, value INT)",
@@ -635,11 +652,12 @@ async fn whoever_keeps_others_from_a_table_or_from_all_of_them_is_named_with_the
         LockScene { holder, bystander: true, before, first, request }.check(&provider).await;
     }
     admin.query_drop("DROP TABLE culprit_table_locks").await.unwrap();
+    LockScene::list_locks(&mut admin, listed).await;
     admin.disconnect().await.unwrap();
 }
 
-/// The server never adds a lock to its list that somebody took before it began to keep one. MariaDB and MySQL 5.7 begin
-/// only when somebody turns it on.
+/// MariaDB and MySQL 5.7 list these locks only when somebody turns it on, so there the answer says what to turn on. The
+/// server never adds a lock to its list that somebody took before.
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nobody_is_blamed_for_it() {
@@ -648,30 +666,35 @@ async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nob
     let mut admin = LockScene::connect(&provider).await;
     let mut holder = LockScene::connect(&provider).await;
     let mut waiter = LockScene::connect(&provider).await;
-    let list_locks = |enabled: &str| {
-        format!(
-            "UPDATE performance_schema.setup_instruments SET ENABLED='{enabled}' WHERE NAME='wait/lock/metadata/sql/mdl'"
-        )
-    };
     admin.query_drop("CREATE TABLE IF NOT EXISTS culprit_early_lock(id INT PRIMARY KEY)").await.unwrap();
-    admin.query_drop(list_locks("NO")).await.unwrap();
+    let listed = LockScene::list_locks(&mut admin, false).await;
     holder.query_drop("LOCK TABLES culprit_early_lock READ").await.unwrap();
-    admin.query_drop(list_locks("YES")).await.unwrap();
     let id = waiter.id().to_string();
     let waiting = tokio::spawn(async move {
         waiter.query_drop("DELETE FROM culprit_early_lock").await.unwrap();
         waiter.disconnect().await.unwrap();
     });
+    let not_listed = LockScene::asked(&provider, &id).await;
+    let live_not_listed = provider.live().await.unwrap();
+    LockScene::list_locks(&mut admin, true).await;
     let answer = LockScene::asked(&provider, &id).await;
     let live = provider.live().await.unwrap();
     holder.disconnect().await.unwrap();
     waiting.await.unwrap();
     admin.query_drop("DROP TABLE culprit_early_lock").await.unwrap();
+    LockScene::list_locks(&mut admin, listed).await;
     admin.disconnect().await.unwrap();
+
+    let refused = not_listed.err().expect("without the list nobody can say who has the table");
+    let expected = SourceRefusal::switched_off(METADATA_INSTRUMENT);
+    assert_eq!(refused.diagnostic().and_then(|cause| cause.refusal.as_ref()), Some(&expected));
+    let answer = answer.unwrap();
     assert_eq!(answer.missing, [MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnlistedHolder }]);
     assert_eq!(answer.frame.rows.len(), 1, "nobody else is named");
-    let live_waiter = live.sessions.iter().find(|row| row.id == id).expect("the request that waits");
-    assert_eq!((live_waiter.waiting_on_lock, live_waiter.blocked_by.as_ref()), (Some(true), None));
+    for live in [live_not_listed, live] {
+        let waiter = live.sessions.iter().find(|row| row.id == id).expect("the request that waits");
+        assert_eq!((waiter.waiting_on_lock, waiter.blocked_by.as_ref()), (Some(true), None));
+    }
 }
 
 /// The `FLUSH` waits for whoever has the table open, and so does everybody who comes later. MariaDB lets them all go on.
@@ -686,6 +709,7 @@ async fn whoever_has_a_flushed_table_open_is_named_and_not_the_flush() {
     if version.contains("MariaDB") {
         return;
     }
+    let listed = LockScene::list_locks(&mut admin, true).await;
     for sql in
         ["CREATE TABLE IF NOT EXISTS culprit_flushed(id INT PRIMARY KEY)", "REPLACE INTO culprit_flushed VALUES (1)"]
     {
@@ -707,7 +731,7 @@ async fn whoever_has_a_flushed_table_open_is_named_and_not_the_flush() {
                 session.query_drop(sql).await.unwrap();
                 session.disconnect().await.unwrap();
             }));
-            let answer = LockScene::asked(&provider, &id).await;
+            let answer = LockScene::asked(&provider, &id).await.unwrap();
             let status = (answer.closure.status, answer.missing.as_slice());
             assert_eq!(status, (BlockingClosureStatus::Observed, [].as_slice()), "{flush}: {sql}");
             let row = answer.frame.rows.iter().find(|row| row.key.session.id == id).expect("whoever waits");
@@ -728,6 +752,7 @@ async fn whoever_has_a_flushed_table_open_is_named_and_not_the_flush() {
         }
     }
     admin.query_drop("DROP TABLE culprit_flushed").await.unwrap();
+    LockScene::list_locks(&mut admin, listed).await;
     admin.disconnect().await.unwrap();
 }
 
@@ -763,7 +788,7 @@ async fn the_poll_sees_who_waits_for_a_row_and_who_has_a_transaction_open_withou
     let (frame, _) = activity(&provider).await;
     let live = provider.live().await.unwrap();
     let asked = frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request");
-    let answer = follow_up(&provider, &frame, asked).await;
+    let answer = follow_up(&provider, &frame, asked).await.unwrap();
     owner.query_drop("ROLLBACK").await.unwrap();
     let _ = owner.disconnect().await;
     blocked.await.unwrap().unwrap();

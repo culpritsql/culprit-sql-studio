@@ -8,6 +8,7 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
 };
+use culprit_mysql_knowledge::{blocking_capture::MAX_NATIVE_DEPTH, reads::capture::blocking::MAX_QUERIES};
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use culprit_native_collector::collector::{
     fleet::{FleetJournal, FleetRunner},
@@ -46,12 +47,12 @@ fn query_limit(schedule: &str) -> u32 {
         "mysql.activity" => 20,
         "mysql.deadlock-history" => 25,
         "mysql.settings" => 18,
-        "mysql.blocking" => 35,
+        "mysql.blocking" => MAX_QUERIES,
         _ => panic!("unselected native schedule"),
     }
 }
-/// Every read uses its whole limit, except that a server without a deadlock is not asked for its time zone, and a chain that
-/// has ended by the time of the question has nobody else whose text is unknown.
+/// Every read uses its whole limit, except that a server without a deadlock is not asked for its time zone. A question about
+/// a lock looks for the head of a queue only if there is one, and it has nobody else's text to read if the chain has ended.
 fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::CollectionManifest) {
     let limit = query_limit(schedule);
     assert_eq!(manifest.request.budget.max_queries, limit, "{schedule}");
@@ -327,7 +328,7 @@ fn verify_original(
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
     assert!(!snapshot.coverage.complete_scope, "one selected hop cannot be a database census");
-    assert_eq!(result.closure.max_depth, 1);
+    assert_eq!(result.closure.max_depth, MAX_NATIVE_DEPTH);
     let original=baseline.rows.iter().find(|row|matches!(&row.row.record,TelemetryRecord::Activity(actor) if actor.key.session.id==fixture.waiter_id.to_string())).unwrap();
     let TelemetryRecord::Activity(victim) = &original.row.record else { panic!() };
     assert_eq!(result.focus.parent, original.reference);
