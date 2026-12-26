@@ -150,8 +150,7 @@ fn a_wait_of_another_statement_says_nothing_about_this_one() {
     // Session 71 ran query 51 while the other one waited for it.
     let mut other_side = seen(5, "71", Some(40), None);
     other_side.taken =
-        with_later_history(&other_side.taken, |entry, _| Some(exactly("51")).filter(|_| !entry.is(Role::Affected)))
-            .unwrap();
+        with_later_history(&other_side.taken, |entry, _| (!entry.is(Role::Affected)).then(|| exactly("51"))).unwrap();
     assert!(who_held_it_up(&case_of(&held_up(), UPDATE, &[other_side])).is_empty());
 }
 
