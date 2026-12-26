@@ -18,7 +18,7 @@ default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "au
 auth-aws = ["dep:culprit-auth-aws"]
 auth-azure = ["dep:culprit-auth-azure", "dep:culprit-http", "dep:ureq"]
 mssql = ["dep:culprit-mssql-provider"]
-postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host", "culprit-native-collector?/postgres"]
+postgres = ["dep:culprit-postgres-host", "culprit-native-collector?/postgres"]
 yugabyte = ["dep:culprit-yugabyte-host"]
 mysql = ["dep:culprit-mysql-host"]
 sqlite = ["dep:culprit-sqlite-host"]
@@ -35,11 +35,11 @@ warehouse-clickhouse = ["evidence", "culprit-store-registry/warehouse-clickhouse
 evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-store-registry/evidence-azure"]
 evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-store-registry/evidence-s3"]
 # Explicit ignored-test fixture only. Normal/default/no-default source and desktop dependencies are unchanged.
-postgres-native-tests = ["collector", "postgres", "culprit-postgres-provider/native-test-support"]
+postgres-native-tests = ["collector", "postgres"]
 mysql-native-tests = ["collector", "mysql"]
 mssql-native-tests = ["collector", "mssql", "culprit-mssql-provider/native-test-support"]
 connection-tls-tests = [
-    "postgres", "culprit-postgres-provider/native-test-support",
+    "postgres",
     "mysql",
     "mssql", "culprit-mssql-provider/native-test-support",
     "clickhouse",
@@ -95,7 +95,6 @@ culprit-cloud.workspace = true
 culprit-admission.workspace = true
 culprit-provider-contract.workspace = true
 culprit-read.workspace = true
-culprit-pgwire-host = { workspace = true, optional = true }
 culprit-auth.workspace = true
 culprit-auth-aws = { workspace = true, optional = true }
 culprit-auth-azure = { workspace = true, optional = true }
@@ -113,7 +112,7 @@ culprit-blob-azure = { workspace = true, optional = true, default-features = fal
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
 culprit-mssql-provider = { workspace = true, optional = true }
-culprit-postgres-provider = { workspace = true, optional = true }
+culprit-postgres-host = { workspace = true, optional = true }
 culprit-clickhouse-host = { workspace = true, optional = true }
 culprit-yugabyte-host = { workspace = true, optional = true }
 culprit-mysql-host = { workspace = true, optional = true }

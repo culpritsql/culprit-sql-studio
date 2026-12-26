@@ -129,10 +129,8 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
             "CULPRIT_PG_REPLICATION_NONCE": self.nonce,
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
         }
-        for crate, selection in selected_tests or [("culprit-workspace", "registry::postgres::telemetry::native_tests::replication::")]:
-            installed = crate == "culprit-workspace" and selection.startswith("registry::postgres::")
-            self.primary.test(crate, selection, library=installed or crate != "culprit-workspace", environment=environment,
-                              test_features=("postgres-native-tests",) if installed else ())
+        for crate, selection in selected_tests or [("culprit-postgres-host", "telemetry::native_tests::replication::")]:
+            self.primary.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
 
 
 class PostgresReadableRecovery(PostgresReplication):
@@ -158,7 +156,7 @@ class PostgresReadableRecovery(PostgresReplication):
         }
         tests = selected_tests or [
             ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"),
-            ("culprit-workspace", "registry::postgres::telemetry::native_tests::standby_errors::"),
+            ("culprit-postgres-host", "telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
             features = ()

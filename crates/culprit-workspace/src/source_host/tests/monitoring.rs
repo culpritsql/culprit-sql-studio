@@ -697,6 +697,8 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
+    let declared = culprit_postgres_host::declaration();
+    let approved = declared.builtin_safety.unwrap();
     let registration = ProviderRegistration::new(
         engine_ids::POSTGRES,
         Arc::new(move |_, _| {
@@ -704,13 +706,10 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::postgres::recipes::declarations(),
+        declared.recipes,
     )
     .unwrap()
-    .with_builtin_safety(
-        culprit_postgres_provider::component_version(),
-        Arc::new(crate::registry::postgres::verify_builtin_safety),
-    )
+    .with_builtin_safety(approved.component, approved.verifier)
     .unwrap()
     .with_profile_selectors(vec![RecipeSelector::Collection(TelemetryCollection::Activity)])
     .unwrap();
@@ -1214,6 +1213,8 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
+    let declared = culprit_postgres_host::declaration();
+    let approved = declared.builtin_safety.unwrap();
     let registration = ProviderRegistration::new(
         engine_ids::POSTGRES,
         Arc::new(move |_, _| {
@@ -1221,15 +1222,12 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        crate::registry::postgres::recipes::declarations(),
+        declared.recipes,
     )
     .unwrap()
-    .with_builtin_safety(
-        culprit_postgres_provider::component_version(),
-        Arc::new(crate::registry::postgres::verify_builtin_safety),
-    )
+    .with_builtin_safety(approved.component, approved.verifier)
     .unwrap()
-    .with_profile_selectors(crate::registry::postgres::recipes::profile_selectors())
+    .with_profile_selectors(declared.profile_selectors)
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)

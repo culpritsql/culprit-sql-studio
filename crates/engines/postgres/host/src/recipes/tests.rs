@@ -1,0 +1,315 @@
+use super::super::fixtures::foreign_dataset;
+use super::*;
+use culprit_core::telemetry::SnapshotInput;
+use culprit_model::{
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::{
+    timescale::jobs::evidence::MAX_TIMESCALE_JOB_OBSERVATIONS, transaction_metadata::MAX_TRANSACTION_METADATA_BACKENDS,
+};
+use culprit_postgres_provider::native_test_support::inspection;
+use culprit_protocol::RecipePurpose;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::recipes::{RecipeSubject, recipe_catalog_is_valid};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
+};
+
+fn driver() -> PostgresProvider {
+    PostgresProvider::new(&ConnectionSpec {
+        engine: Some(engine_ids::POSTGRES),
+        host: "fixture.invalid".into(),
+        port: Some(9),
+        ..Default::default()
+    })
+    .unwrap()
+}
+fn subject(kind: RecipeSubject) -> CollectionSubject {
+    match kind {
+        RecipeSubject::Database => CollectionSubject::Database,
+        RecipeSubject::Shared(kind) => CollectionSubject::Shared {
+            resource: SharedResourceIdentity {
+                engine: engine_ids::POSTGRES,
+                kind,
+                namespace: NativeIdentity::new("native-network"),
+                native: NativeIdentity::new("native-instance"),
+            },
+        },
+    }
+}
+
+/// The saved question of an investigation.
+fn saved(question: &str) -> CollectionSelection {
+    serde_json::from_str(question).unwrap()
+}
+
+fn request(registration: &Registration, budget: CollectionBudget) -> CollectionRequest {
+    CollectionRequest {
+        subject: subject(registration.subject),
+        selection: match registration.route {
+            Route::Blocking => {
+                let source = crate::fixtures::original_source();
+                let mut original = crate::fixtures::original_focus().original;
+                original.waiting_on_lock = Some(true);
+                CollectionSelection::focused_blocking(crate::fixtures::focus_from(&source, original))
+            }
+            Route::MaintenanceProgress => CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::MaintenanceProgress,
+                crate::fixtures::original_focus(),
+            ),
+            Route::CurrentRequestWork => CollectionSelection::focused_request_snapshot(
+                SnapshotDataset::CurrentRequestWork,
+                crate::fixtures::original_focus(),
+            ),
+            Route::ReadableSecondaryRecovery => {
+                saved(include_str!("../../../../../../fixtures/retained/postgres_secondary_recovery_question.json"))
+            }
+            Route::TransactionMetadata => {
+                saved(include_str!("../../../../../../fixtures/retained/postgres_transaction_metadata_question.json"))
+            }
+            _ => match collection(registration.route) {
+                TelemetryCollection::Activity => CollectionSelection::plain_activity(),
+                TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
+                _ => panic!("the catalog contains only implemented current sources"),
+            },
+        },
+        budget,
+    }
+}
+
+#[test]
+fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cost_qualification() {
+    let declarations = crate::recipes::declarations();
+    assert!(recipe_catalog_is_valid(&declarations));
+    assert_eq!(declarations.len(), REGISTRATIONS.len());
+    let driver = driver();
+    for (registration, descriptor) in REGISTRATIONS.iter().zip(declarations) {
+        let request = request(registration, CollectionBudget::default());
+        assert_eq!(descriptor, bind_descriptor(registration));
+        assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
+        assert!(descriptor.accepts(&request));
+        assert_eq!(REGISTRATIONS.iter().filter(|route| accepts(route, &request)).count(), 1);
+        let source = open(&driver, &request).unwrap();
+        assert_eq!(source.query_count(), 0, "{}", descriptor.id);
+        assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
+        drop(source);
+        assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
+    }
+}
+
+#[test]
+fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_source() {
+    let driver = driver();
+    for (dataset, kind) in [
+        (foreign_dataset("mssql", "page-wait-targets"), RecipeSubject::Database),
+        (foreign_dataset("mysql", "runtime-distributions"), RecipeSubject::Database),
+        (foreign_dataset("mssql", "task-space"), RecipeSubject::Database),
+        (SnapshotDataset::NativeFailures, RecipeSubject::Database),
+        (SnapshotDataset::RetainedPlans, RecipeSubject::Database),
+        (SnapshotDataset::StatementCounters, RecipeSubject::Shared(SharedResourceKind::Instance)),
+        (SnapshotDataset::Operational, RecipeSubject::Shared(SharedResourceKind::Pool)),
+    ] {
+        let request = CollectionRequest {
+            subject: subject(kind),
+            selection: CollectionSelection::plain_snapshot(dataset),
+            budget: CollectionBudget::default(),
+        };
+        assert!(REGISTRATIONS.iter().all(|route| !accepts(route, &request)));
+        assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
+        assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
+    }
+    let mut wrong_engine = subject(RecipeSubject::Shared(SharedResourceKind::Instance));
+    let CollectionSubject::Shared { resource } = &mut wrong_engine else { panic!() };
+    resource.engine = engine_ids::YUGABYTE;
+    let request = CollectionRequest {
+        subject: wrong_engine,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        budget: CollectionBudget::default(),
+    };
+    assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
+    assert!(
+        declarations()
+            .iter()
+            .all(|recipe| !matches!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Mssql(_))))
+    );
+}
+
+#[test]
+fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_valid_caller_budgets() {
+    let maximum = CollectionBudget::upper_limits();
+    maximum.validate().unwrap();
+    for registration in REGISTRATIONS {
+        let request = request(registration, maximum.clone());
+        let bounded = bounded_request(registration, &request);
+        bounded.validate().unwrap();
+        if matches!(registration.route, Route::Activity) {
+            assert_eq!(bounded.budget.max_queries, 6);
+            assert_eq!(bounded.budget.max_snapshot_rows, 500);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+        } else if matches!(registration.route, Route::Snapshot(Recipe::Statements)) {
+            assert_eq!(bounded.budget.max_queries, 7);
+            assert_eq!(bounded.budget.max_snapshot_rows, 5000);
+            assert_eq!(bounded.budget.page_rows, 500);
+            assert_eq!(bounded.budget.page_bytes, 512 * 1024);
+            assert_eq!(bounded.budget.total_bytes, 8 * 1024 * 1024);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5000);
+        } else if matches!(registration.route, Route::Snapshot(Recipe::Definitions)) {
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
+            assert!(matches!(bind_descriptor(registration).admission, RecipeAdmission::Unqualified));
+            assert_eq!(bounded.budget.max_queries, 6);
+            assert_eq!(bounded.budget.max_snapshot_rows, 5000);
+            assert_eq!(bounded.budget.page_rows, 500);
+            assert_eq!(bounded.budget.page_bytes, 512 * 1024);
+            assert_eq!(bounded.budget.total_bytes, 16 * 1024 * 1024);
+            assert_eq!(bounded.budget.max_sql_bytes, 16 * 1024);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5000);
+        } else if matches!(registration.route, Route::Snapshot(Recipe::Settings)) {
+            assert_eq!(bounded.budget.max_queries, 6);
+            assert_eq!(bounded.budget.max_snapshot_rows, inspection::settings::capture_rows());
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+        } else if matches!(registration.route, Route::Blocking) {
+            assert!(bounded.budget.max_queries < maximum.max_queries);
+            assert!(bounded.budget.max_snapshot_rows < maximum.max_snapshot_rows);
+            assert_eq!(bounded.budget.page_bytes, bounded.budget.total_bytes);
+        } else if matches!(registration.route, Route::Jobs) {
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
+            assert_eq!(bounded.budget.max_snapshot_rows, MAX_TIMESCALE_JOB_OBSERVATIONS as u32);
+            assert_eq!(bounded.budget.max_queries, 9);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+        } else if matches!(registration.route, Route::CurrentRequestWork) {
+            assert_eq!(bounded.budget.max_queries, 8);
+            assert_eq!(bounded.budget.max_snapshot_rows, 1);
+            assert_eq!(bounded.budget.page_rows, 1);
+            assert_eq!(bounded.budget.max_sql_bytes, MAX_CURRENT_REQUEST_WORK_SQL_BYTES as u32);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
+        } else if matches!(registration.route, Route::ReadableSecondaryRecovery) {
+            assert_eq!(bounded.budget.max_queries, 9);
+            assert_eq!((bounded.budget.max_snapshot_rows, bounded.budget.page_rows), (1, 1));
+            assert_eq!(bounded.budget.page_bytes, 64 * 1024);
+            assert_eq!(bounded.budget.total_bytes, 256 * 1024);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
+        } else if matches!(registration.route, Route::TransactionMetadata) {
+            assert_eq!(bounded.budget.max_queries, 12);
+            assert_eq!(bounded.budget.max_snapshot_rows, MAX_TRANSACTION_METADATA_BACKENDS as u32);
+            assert_eq!(bounded.budget.page_rows, MAX_TRANSACTION_METADATA_BACKENDS as u32);
+            assert_eq!(bounded.budget.page_bytes, bounded.budget.total_bytes);
+            assert_eq!(bounded.budget.total_bytes, 1024 * 1024);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+            assert_eq!(bind_descriptor(registration).purpose, RecipePurpose::Investigation);
+        } else if matches!(registration.route, Route::MaintenanceProgress) {
+            assert_eq!(bounded.budget.max_queries, 11);
+            assert_eq!(bounded.budget.max_snapshot_rows, 1);
+            assert_eq!(bounded.budget.page_rows, 1);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+        } else {
+            assert_eq!(bounded.budget, maximum, "{}", registration.id);
+            assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
+        }
+        assert_eq!(bind_descriptor(registration).budget, bounded.budget);
+        assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
+    }
+}
+
+#[test]
+fn invalid_activity_deadlines_are_rejected_before_profile_intersection() {
+    let driver = driver();
+    let activity = REGISTRATIONS.iter().find(|registration| matches!(registration.route, Route::Activity)).unwrap();
+    // A one-second profile would hide this inversion if it ran before request validation.
+    let budget = CollectionBudget { statement_timeout_ms: 2_001, total_timeout_ms: 2_000, ..Default::default() };
+    let invalid = request(activity, budget);
+    assert_eq!(open(&driver, &invalid).err().unwrap().code, ErrorCode::InvalidInput);
+    assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
+}
+
+#[test]
+fn every_stricter_caller_dimension_survives_catalog_and_source_construction() {
+    let strict = CollectionBudget {
+        page_rows: 1,
+        max_snapshot_rows: 1,
+        page_bytes: 1024,
+        total_bytes: 2048,
+        max_sql_bytes: 1024,
+        max_plan_bytes: 1024,
+        max_pages: 1,
+        max_queries: 2,
+        statement_timeout_ms: 10,
+        total_timeout_ms: 20,
+    };
+    strict.validate().unwrap();
+    for registration in REGISTRATIONS {
+        let request = request(registration, strict.clone());
+        assert_eq!(bounded_request(registration, &request).budget, strict, "{}", registration.id);
+        assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
+    }
+}
+
+#[test]
+fn shared_resource_discovery_uses_the_same_native_subject_registrations() {
+    let CollectionSubject::Shared { resource } = subject(RecipeSubject::Shared(SharedResourceKind::Instance)) else {
+        panic!()
+    };
+    assert_eq!(collections_for(&resource), vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)]);
+    for collection in collections_for(&resource) {
+        assert!(crate::recipes::declarations().iter().any(|recipe| {
+            recipe.selector == RecipeSelector::Collection(collection)
+                && recipe.subjects == vec![RecipeSubject::Shared(SharedResourceKind::Instance)]
+        }));
+    }
+    let mut unsupported = resource.clone();
+    unsupported.kind = SharedResourceKind::Pool;
+    assert!(collections_for(&unsupported).is_empty());
+    unsupported = resource;
+    unsupported.engine = engine_ids::YUGABYTE;
+    assert!(collections_for(&unsupported).is_empty());
+}
+
+#[test]
+fn maintenance_progress_requires_an_original_focus_before_any_native_constructor() {
+    let driver = driver();
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::MaintenanceProgress),
+        budget: CollectionBudget::default(),
+    };
+    assert!(REGISTRATIONS.iter().all(|route| !accepts(route, &request)));
+    let error = open(&driver, &request).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+    assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
+}
+
+#[test]
+fn current_work_cannot_construct_an_unfocused_foreign_or_changed_native_event() {
+    let registration = REGISTRATIONS.iter().find(|entry| matches!(entry.route, Route::CurrentRequestWork)).unwrap();
+    let mut request = request(registration, CollectionBudget::default());
+    let CollectionSelection::Snapshot {
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), .. }),
+        ..
+    } = &mut request.selection
+    else {
+        panic!()
+    };
+    focus.original.key.request.as_mut().unwrap().generation = "2026-11-15T09:00:01Z".into();
+    assert!(open(&driver(), &request).is_err());
+    request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::CurrentRequestWork),
+        budget: CollectionBudget::default(),
+    };
+    assert!(request.validate().is_err());
+    assert!(open(&driver(), &request).is_err());
+    assert_eq!(driver().source_shutdown(), SourceShutdown::Quiescent);
+}

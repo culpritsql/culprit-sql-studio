@@ -469,8 +469,8 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         self.assertEqual(calls[0].args, ("culprit-workspace", "source_host::tests::monitoring::native_tests::readable_secondary::"))
         self.assertEqual(calls[0].kwargs["test_features"],
                          ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"))
-        self.assertEqual(calls[1].args, ("culprit-workspace", "registry::postgres::telemetry::native_tests::standby_errors::"))
-        self.assertEqual(calls[1].kwargs["test_features"], ("postgres-native-tests",))
+        self.assertEqual(calls[1].args, (smoke.POSTGRES_HOST, "telemetry::native_tests::standby_errors::"))
+        self.assertEqual(calls[1].kwargs["test_features"], ())
         self.assertTrue(all(call.kwargs["library"] for call in calls))
         for call in calls:
             environment = call.kwargs["environment"]
@@ -1155,12 +1155,12 @@ class NativeSelection(unittest.TestCase):
                 run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
         with patch.object(database, "test") as run:
             database.verify([
-                ("culprit-workspace", "registry::postgres::scan::memory::live_"),
+                (smoke.POSTGRES_HOST, "scan::memory::live_"),
                 ("culprit-mysql-host", "real_server::operational::"),
                 ("culprit-workspace", "live_providers::live_registered_provider"),
             ])
-            self.assertEqual(run.call_args_list[0].args, ("culprit-workspace", "registry::postgres::scan::memory::live_"))
-            self.assertEqual(run.call_args_list[0].kwargs, {"test_features": ("postgres-native-tests",)})
+            self.assertEqual(run.call_args_list[0].args, (smoke.POSTGRES_HOST, "scan::memory::live_"))
+            self.assertEqual(run.call_args_list[0].kwargs, {"library": True, "skip": None})
             self.assertEqual(run.call_args_list[1].args, ("culprit-mysql-host", "real_server::operational::"))
             self.assertEqual(run.call_args_list[1].kwargs, {"library": True, "skip": None})
             self.assertEqual(run.call_args_list[2].args, ("culprit-workspace", "live_providers::live_registered_provider"))
@@ -1224,7 +1224,7 @@ class NativeSelection(unittest.TestCase):
             run.assert_called_once_with("culprit-mysql-host", selection, library=True, skip=None)
 
     def test_postgres_selections_admit_only_requested_optional_modules(self):
-        prefix = "registry::postgres::telemetry::"
+        prefix = "telemetry::"
         native = prefix + "native_tests::"
         optional = {native + name + "::" for name in (
             "replication", "jobs", "maintenance_waits", "metadata_queue", "short_blocker", "subscription", "cleanup", "standby_errors",
@@ -1237,7 +1237,7 @@ class NativeSelection(unittest.TestCase):
             database.test_environment = Mock(return_value={})
             for selection, admitted in cases:
                 with self.subTest(fixture=name, selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                    database.test("culprit-workspace", selection)
+                    database.test(smoke.POSTGRES_HOST, selection)
                     self.assertCountEqual(run_tests.call_args.kwargs["skip"], optional - {admitted})
 
     def test_default_verification_keeps_installed_and_absent_job_cases_on_their_own_fixtures(self):
@@ -1247,8 +1247,8 @@ class NativeSelection(unittest.TestCase):
             database.verify()
             selections = [call.args[1] for call in database.test.call_args_list if "jobs::" in call.args[1]]
             expected = {
-                "timescale": ["registry::postgres::telemetry::native_tests::jobs::compatibility::", "registry::postgres::telemetry::native_tests::jobs::limits::"],
-                "postgres": ["registry::postgres::telemetry::native_tests::jobs::absent::"],
+                "timescale": ["telemetry::native_tests::jobs::compatibility::", "telemetry::native_tests::jobs::limits::"],
+                "postgres": ["telemetry::native_tests::jobs::absent::"],
             }.get(fixture.name, [])
             with self.subTest(fixture=fixture.name):
                 self.assertEqual(selections, expected)
@@ -1256,8 +1256,8 @@ class NativeSelection(unittest.TestCase):
     def test_explicit_fixture_selection_does_not_add_a_second_default_jobs_run(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "timescale"))
         database.test = Mock()
-        database.verify([("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::limits::")])
-        database.test.assert_called_once_with("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::limits::", test_features=("postgres-native-tests",))
+        database.verify([(smoke.POSTGRES_HOST, "telemetry::native_tests::jobs::limits::")])
+        database.test.assert_called_once_with(smoke.POSTGRES_HOST, "telemetry::native_tests::jobs::limits::", library=True, skip=None)
 
 
     def test_mssql_query_history_runs_on_dedicated_empty_catalog_fixture_and_leaves_shared_smoke_workload_intact(self):

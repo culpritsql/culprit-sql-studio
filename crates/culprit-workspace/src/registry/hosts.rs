@@ -2,6 +2,8 @@
 use super::Declare;
 
 pub(super) const HOSTS: &[Declare] = &[
+    #[cfg(feature = "postgres")]
+    culprit_postgres_host::declaration,
     #[cfg(feature = "yugabyte")]
     culprit_yugabyte_host::declaration,
     #[cfg(feature = "mysql")]

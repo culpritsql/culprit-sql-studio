@@ -97,6 +97,7 @@ MSSQL_FULL_TEXT_TESTS = (
 MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
                      "owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles")
 MSSQL_STOP_MEASUREMENT = "read::native_tests::stops::a_stopped_read_says_how_it_ended"
+POSTGRES_HOST = "culprit-postgres-host"
 YUGABYTE_HOST = "culprit-yugabyte-host"
 YUGABYTE_SINGLE_MODULES = ("real_server::native_tests::", "real_server::database_tests::")
 YUGABYTE_CLUSTER_MODULE = "real_server::cluster_tests::"
@@ -106,16 +107,16 @@ OPTIONAL_NATIVE_MODULES = {
     "culprit-postgres-provider": (RESTART_TEST,),
     "culprit-mysql-provider": (RESTART_TEST,),
     "culprit-yugabyte-provider": (RESTART_TEST,),
-    "culprit-workspace": (
-        "registry::postgres::telemetry::native_tests::replication::",
-        "registry::postgres::telemetry::native_tests::jobs::",
-        "registry::postgres::telemetry::native_tests::maintenance_waits::",
-        "registry::postgres::telemetry::native_tests::metadata_queue::",
-        "registry::postgres::telemetry::native_tests::short_blocker::",
-        "registry::postgres::telemetry::native_tests::subscription::",
-        "registry::postgres::telemetry::native_tests::cleanup::",
-        "registry::postgres::telemetry::native_tests::standby_errors::",
-        "registry::postgres::telemetry::transaction_metadata::native_tests::",
+    POSTGRES_HOST: (
+        "telemetry::native_tests::replication::",
+        "telemetry::native_tests::jobs::",
+        "telemetry::native_tests::maintenance_waits::",
+        "telemetry::native_tests::metadata_queue::",
+        "telemetry::native_tests::short_blocker::",
+        "telemetry::native_tests::subscription::",
+        "telemetry::native_tests::cleanup::",
+        "telemetry::native_tests::standby_errors::",
+        "telemetry::transaction_metadata::native_tests::",
     ),
     "culprit-mssql-provider": (
         MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST, MSSQL_STOP_MEASUREMENT,
@@ -123,14 +124,16 @@ OPTIONAL_NATIVE_MODULES = {
 }
 # These need PostgreSQL 18, which the plain fixture is, and a directory for their receipts.
 POSTGRES_18_TESTS = (
-    "registry::postgres::telemetry::native_tests::maintenance_waits::",
-    "registry::postgres::telemetry::native_tests::metadata_queue::",
-    "registry::postgres::telemetry::transaction_metadata::native_tests::",
-    "registry::postgres::telemetry::settings_profile::native_tests::",
-    "registry::postgres::telemetry::statement_profile::native_tests::",
-    "registry::postgres::scan::recorded::",
-    "registry::postgres::scan::settings::",
-    "registry::postgres::scan::blocking::native_tests::",
+    "telemetry::native_tests::maintenance_waits::",
+    "telemetry::native_tests::metadata_queue::",
+    "telemetry::transaction_metadata::native_tests::",
+    "telemetry::settings_profile::native_tests::",
+    "telemetry::statement_profile::native_tests::",
+    "scan::recorded::",
+    "scan::settings::",
+    "scan::blocking::native_tests::",
+)
+POSTGRES_18_INCIDENT_TESTS = (
     "checks_synthesis::explanations::context_tests::native_commit_pipeline::",
     "checks_synthesis::explanations::context_tests::native_transaction_metadata::",
 )
@@ -707,9 +710,7 @@ SELECT 1;"""
     def verify(self, selected_tests=None):
         if selected_tests:
             for crate, selection in selected_tests:
-                if crate == "culprit-workspace" and selection.startswith("registry::postgres::"):
-                    self.test(crate, selection, test_features=("postgres-native-tests",))
-                elif crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
+                if crate == "culprit-workspace" and self.fixture.engine == "mssql" and (
                         selection.startswith(("registry::mssql::", "checks_synthesis::", "unsettled::"))
                         or selection == MSSQL_STRICT_WRITER):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
@@ -724,26 +725,29 @@ SELECT 1;"""
         if fixture.engine == "postgres":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-postgres-provider", "read::native_tests::")
-            self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::", test_features=("postgres-native-tests",))
-            self.test("culprit-workspace", "registry::postgres::scan::memory::live_", test_features=("postgres-native-tests",))
-            self.test("culprit-workspace", "registry::postgres::scan::cleanup::live_", test_features=("postgres-native-tests",))
+            self.test(POSTGRES_HOST, "telemetry::native_tests::")
+            self.test(POSTGRES_HOST, "scan::memory::live_")
+            self.test(POSTGRES_HOST, "scan::cleanup::live_")
             self.test("culprit-postgres-provider", "wire::tests::live_table_preview")
             self.test("culprit-postgres-provider", "interactive_tests::wire::live::")
             if fixture.name == "timescale":
-                self.test("culprit-workspace", "registry::postgres::scan::timescale::live_", test_features=("postgres-native-tests",))
-                self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::compatibility::", test_features=("postgres-native-tests",))
-                self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::limits::", test_features=("postgres-native-tests",))
+                self.test(POSTGRES_HOST, "scan::timescale::live_")
+                self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::compatibility::")
+                self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::limits::")
             else:
                 self.test("culprit-postgres-provider", "wire::tests::live_postgres_hypothetical_")
                 if fixture.name == "postgres":
-                    self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::absent::", test_features=("postgres-native-tests",))
-                    features = ("postgres-native-tests",)
-                    for selection in POSTGRES_18_TESTS + POSTGRES_MONITORING_TESTS:
+                    self.test(POSTGRES_HOST, "telemetry::native_tests::jobs::absent::")
+                    selected = [(POSTGRES_HOST, selection, ()) for selection in POSTGRES_18_TESTS]
+                    selected += [("culprit-workspace", selection, ("postgres-native-tests",))
+                                 for selection in POSTGRES_18_INCIDENT_TESTS]
+                    selected += [("culprit-workspace", selection, POSTGRES_COLLECTOR_FEATURES)
+                                 for selection in POSTGRES_MONITORING_TESTS]
+                    for crate, selection, features in selected:
                         with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
                             environment = {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory,
                                            "CULPRIT_NATIVE_PG_SETTINGS_EXPECTED_AUTOVACUUM": "on"}
-                            self.test("culprit-workspace", selection, environment=environment,
-                                      test_features=POSTGRES_COLLECTOR_FEATURES if selection in POSTGRES_MONITORING_TESTS else features)
+                            self.test(crate, selection, environment=environment, test_features=features)
         elif fixture.engine == "mysql":
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-mysql-host", MYSQL_OPERATIONAL_TESTS)
@@ -1293,7 +1297,7 @@ def main():
         fixture = next(f for f in FIXTURES if f.name == "postgres")
         options = ("-c", "logging_collector=on", "-c", "log_destination=jsonlog")
         with Database(replace(fixture, options=options)) as database:
-            database.verify(args.test or [("culprit-workspace", "registry::postgres::telemetry::native_tests::short_blocker::")])
+            database.verify(args.test or [(POSTGRES_HOST, "telemetry::native_tests::short_blocker::")])
         count += 1
     if "postgres-activity-cost" in args.fixtures:
         fixture = next(f for f in FIXTURES if f.name == "postgres")
@@ -1323,14 +1327,14 @@ SELECT pg_create_logical_replication_slot('held_catalog', 'pgoutput');
 SET synchronous_commit = off;
 DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END LOOP; END $$;
 """, timeout=180)
-            for crate, selection in args.test or [("culprit-workspace", "registry::postgres::telemetry::native_tests::cleanup::native_vacuum_horizon")]:
+            for crate, selection in args.test or [(POSTGRES_HOST, "telemetry::native_tests::cleanup::native_vacuum_horizon")]:
                 run_tests(database.commands, crate, selection, database.test_environment())
         count += 1
     if "postgres-subscription-errors" in args.fixtures:
         fixture = replace(next(f for f in FIXTURES if f.name == "postgres"), name="postgres-subscription-errors")
         with Database(fixture) as database:
             seed_subscription_failure(database)
-            for crate, selection in args.test or [("culprit-workspace", "registry::postgres::telemetry::native_tests::subscription::native_subscription_error_intervals")]:
+            for crate, selection in args.test or [(POSTGRES_HOST, "telemetry::native_tests::subscription::native_subscription_error_intervals")]:
                 run_tests(database.commands, crate, selection, database.test_environment())
         count += 1
     if "mssql-agent" in args.fixtures:

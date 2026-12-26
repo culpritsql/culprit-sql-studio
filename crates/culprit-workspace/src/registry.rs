@@ -6,8 +6,6 @@ mod hosts;
 pub(crate) mod mssql;
 #[cfg(all(test, feature = "mysql-native-tests"))]
 pub(crate) mod mysql_server_tests;
-#[cfg(feature = "postgres")]
-pub(crate) mod postgres;
 
 use crate::{Provider, ProviderRegistration};
 use culprit_model::{
@@ -16,11 +14,11 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-#[cfg(any(feature = "mssql", feature = "postgres"))]
+#[cfg(feature = "mssql")]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{connection::ConnectionSpec, recipes::DeclaredReads};
 use culprit_provider_contract::ProviderDeclaration;
-#[cfg(any(feature = "mssql", feature = "postgres"))]
+#[cfg(feature = "mssql")]
 use std::sync::Arc;
 
 /// What the package of an engine's adapter says about itself.
@@ -33,8 +31,6 @@ type Installed = (EngineId, DeclaredReads, fn() -> Result<ProviderRegistration>)
 const INSTALLED: &[Installed] = &[
     #[cfg(feature = "mssql")]
     (engine_ids::MSSQL, culprit_mssql_provider::capture_recipes::DECLARED_READS, mssql_registration),
-    #[cfg(feature = "postgres")]
-    (engine_ids::POSTGRES, culprit_postgres_provider::recipes::DECLARED_READS, postgres_registration),
 ];
 
 fn installed(engine: &EngineId) -> Option<&'static Installed> {
@@ -139,31 +135,6 @@ pub(crate) fn driver_registration(
     }
     let (_, reads, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
     Ok(register().map_err(DriverSelectionError::Registration)?.with_rights(reads.rights))
-}
-
-#[cfg(feature = "postgres")]
-fn postgres_registration() -> Result<ProviderRegistration> {
-    let registration = ProviderRegistration::new(
-        engine_ids::POSTGRES,
-        Arc::new(|spec, context| {
-            let driver = culprit_postgres_provider::PostgresProvider::new_in(
-                spec,
-                driver_owner(spec, &context, engine_ids::POSTGRES)?,
-                culprit_pgwire_host::observe(&context),
-            )?;
-            context.complete_reader_coverage();
-            Ok(Box::new(postgres::PostgresBinding(driver)))
-        }),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        postgres::declarations(),
-    )?;
-    let registration = registration.with_builtin_safety(
-        culprit_postgres_provider::component_version(),
-        Arc::new(postgres::verify_builtin_safety),
-    )?;
-    #[cfg(feature = "collector")]
-    let registration = registration.with_profile_selectors(postgres::recipes::profile_selectors())?;
-    Ok(registration)
 }
 
 #[cfg(feature = "mssql")]
@@ -324,8 +295,6 @@ mod tests {
         let catalogs: &[(EngineId, Catalog)] = &[
             #[cfg(feature = "mssql")]
             (engine_ids::MSSQL, mssql::recipes::declarations),
-            #[cfg(feature = "postgres")]
-            (engine_ids::POSTGRES, postgres::declarations),
         ];
         for (engine, catalog) in catalogs {
             assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
@@ -505,15 +474,17 @@ mod tests {
 #[cfg(all(test, feature = "postgres", feature = "collector"))]
 mod builtin_safety_tests {
     use culprit_model::plan::digest;
+    use culprit_portable_roster::engine_ids;
     use culprit_protocol::CollectionSubject;
     use culprit_protocol::RecipePurpose;
 
     use super::*;
     use crate::SourceProfileAdmission;
     use culprit_core::telemetry::*;
+    use std::sync::Arc;
     #[test]
     fn selected_registration_admits_only_declared_builtin_readers_and_rejects_forged_policies() {
-        let registration = postgres_registration().unwrap();
+        let registration = registration(engine_ids::POSTGRES).unwrap();
         for recipe in registration
             .telemetry_recipes()
             .iter()

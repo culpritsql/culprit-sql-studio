@@ -105,6 +105,7 @@ presentation_rank = 1
 comparison_rank = 2
 sql_syntax = "postgres"
 products = ["postgres", "timescale"]
+host = true
 
 [engines.knowledge]
 package = "culprit-postgres-knowledge"

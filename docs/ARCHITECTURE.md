@@ -367,9 +367,10 @@ knows no other engine, and Workspace alone depends on it. It hands over one
 Workspace finds it through a [generated list](../crates/culprit-workspace/src/registry/hosts.rs), which a Cargo feature
 with the engine's tag switches on. Workspace also checks, once for every engine, that a connection belongs to the engine
 that opens it. [SQLite](../crates/engines/sqlite/host/src/lib.rs),
-[ClickHouse](../crates/engines/clickhouse/host/src/lib.rs), [MySQL](../crates/engines/mysql/host/src/lib.rs) and
-[YugabyteDB](../crates/engines/yugabyte/host/src/lib.rs) work this way. The adapters of PostgreSQL and SQL Server are
-still a part of Workspace.
+[ClickHouse](../crates/engines/clickhouse/host/src/lib.rs), [MySQL](../crates/engines/mysql/host/src/lib.rs),
+[PostgreSQL](../crates/engines/postgres/host/src/lib.rs) and
+[YugabyteDB](../crates/engines/yugabyte/host/src/lib.rs) work this way. SQL Server's adapter is still a part of
+Workspace.
 
 | Interface | What the caller can do |
 |---|---|

@@ -1762,6 +1762,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-postgres-host"
+version = "0.7.3"
+dependencies = [
+ "async-trait",
+ "culprit-admission",
+ "culprit-core",
+ "culprit-model",
+ "culprit-native-collector",
+ "culprit-pgwire",
+ "culprit-pgwire-host",
+ "culprit-portable-roster",
+ "culprit-postgres-knowledge",
+ "culprit-postgres-portable",
+ "culprit-postgres-provider",
+ "culprit-protocol",
+ "culprit-provider-contract",
+ "culprit-read",
+ "futures-util",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
+ "tokio-util",
+]
+
+[[package]]
 name = "culprit-postgres-knowledge"
 version = "0.7.3"
 dependencies = [
@@ -2060,6 +2086,7 @@ dependencies = [
  "culprit-pgwire-host",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-postgres-host",
  "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-postgres-provider",
