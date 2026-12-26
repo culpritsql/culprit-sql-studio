@@ -106,7 +106,7 @@ impl LocalResourceRead {
             | DatasetFields::CheckConstraints
             | DatasetFields::Objects
             | DatasetFields::Triggers => Some(Self::Catalog),
-            DatasetFields::Cleanup => Some(Self::Measurement),
+            DatasetFields::Operational | DatasetFields::Cleanup => Some(Self::Measurement),
             DatasetFields::Native(native) => row(native).local,
             _ => None,
         }

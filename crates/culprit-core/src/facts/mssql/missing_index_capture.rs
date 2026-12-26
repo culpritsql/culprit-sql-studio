@@ -39,10 +39,7 @@ fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
         observed_until: frame.window.observed_until.into_string(),
         sources: vec![frame.coverage],
     };
-    let observation = match local_database_writable {
-        Some(writable) => SourceObservation::local_resource(snapshot, writable),
-        None => SourceObservation::plain_snapshot(snapshot),
-    };
+    let observation = SourceObservation::snapshot_with_role(snapshot, local_database_writable);
     Ok(FrozenObservation {
         records,
         description: CollectionDescription {

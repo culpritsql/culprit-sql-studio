@@ -3,6 +3,7 @@ use super::{queues::QueueSample, storage::OperationalRows};
 use crate::{
     catalog::database_properties::DatabasePropertiesObservation,
     cleanup::capture::CleanupRow,
+    dataset::LocalResourceRead,
     request_work::compiler::GatewaySample,
     resources::{
         instance::MssqlInstanceResourceObservation, log_rates::ConfiguredLogRateLimits,
@@ -134,6 +135,13 @@ impl OperationalFrame {
             OPERATIONAL_CAPTURE_SOURCE
         }
     }
+
+    /// Only the counters of one database on one known server have a role. A server or a pool has none of its own, and in
+    /// Azure SQL Database the capture doesn't name the server.
+    pub fn local_database_writable(&self) -> Option<bool> {
+        let NativeReadContext { target, partition, database_writable, .. } = &self.context;
+        database_writable.filter(|_| LocalResourceRead::Measurement.accepts_partition(target, partition))
+    }
 }
 
 #[cfg(test)]
@@ -192,5 +200,31 @@ mod tests {
             frame(CollectionTarget::Shared(pool_id), Some(authority)).capture_source(),
             MSSQL_POOL_OPERATIONAL_SOURCE
         );
+    }
+
+    #[test]
+    fn only_the_counters_of_a_database_on_a_known_server_have_a_role() {
+        let instance = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("ns"),
+            native: NativeIdentity::new("inst"),
+        };
+        let database: CollectionTarget = DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into();
+        let on = |member: Option<&SharedResourceIdentity>| SourcePartition::InstanceLocal {
+            member: member.cloned(),
+            epoch: Some(culprit_model::plan::digest(b"start")),
+        };
+        for writable in [Some(true), Some(false), None] {
+            let role = |target: &CollectionTarget, partition| {
+                let mut frame = frame(target.clone(), None);
+                (frame.context.partition, frame.context.database_writable) = (partition, writable);
+                frame.local_database_writable()
+            };
+            assert_eq!(role(&database, on(Some(&instance))), writable);
+            assert_eq!(role(&database, on(None)), None);
+            assert_eq!(role(&database, SourcePartition::Target), None);
+            assert_eq!(role(&CollectionTarget::Shared(instance.clone()), on(Some(&instance))), None);
+        }
     }
 }

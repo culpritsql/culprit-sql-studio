@@ -63,6 +63,14 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
+    /// A completed snapshot with the role of its database, if it has one and the reader knows it.
+    pub fn snapshot_with_role(snapshot: StateSnapshotDescription<Dataset>, database_writable: Option<bool>) -> Self {
+        match database_writable {
+            Some(writable) => Self::local_resource(snapshot, writable),
+            None => Self::plain_snapshot(snapshot),
+        }
+    }
+
     pub fn local_resource(snapshot: StateSnapshotDescription<Dataset>, database_writable: bool) -> Self {
         Self::Snapshot {
             snapshot,

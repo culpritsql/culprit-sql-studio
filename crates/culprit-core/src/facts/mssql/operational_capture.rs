@@ -52,7 +52,7 @@ impl CaptureBinding for OperationalRequest {
 }
 
 fn bind_frame(frame: OperationalFrame) -> Result<FrozenObservation> {
-    let source = frame.capture_source();
+    let (source, writable) = (frame.capture_source(), frame.local_database_writable());
     let mut observations = Vec::new();
     for batch in frame.batches {
         observations.extend(super::bind_operational_batch(batch)?);
@@ -82,7 +82,7 @@ fn bind_frame(frame: OperationalFrame) -> Result<FrozenObservation> {
                 super::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
             )
         }
-        None => SourceObservation::plain_snapshot(snapshot),
+        None => SourceObservation::snapshot_with_role(snapshot, writable),
     };
     let description = CollectionDescription {
         target: frame.context.target,

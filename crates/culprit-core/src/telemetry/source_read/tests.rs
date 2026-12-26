@@ -41,6 +41,7 @@ use culprit_protocol::{
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef};
 mod log_rates;
 mod single_source;
+mod starts;
 mod temporary;
 mod transaction_metadata;
 
