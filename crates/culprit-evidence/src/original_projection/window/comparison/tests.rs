@@ -128,26 +128,43 @@ fn missing_overlapping_and_invalid_intervals_do_not_acquire_a_complete_denominat
     );
 }
 
-#[test]
-fn an_empty_measured_population_and_an_unavailable_period_are_distinct() {
-    let mut gaps = vec![];
-    let middle = "2020-01-01T09:00:00Z";
-    let chosen = periods(&[START, middle, END], &mut gaps).unwrap().unwrap();
-    let empty = |interval: TelemetryInterval| PreparedPopulation::<Workload> {
+/// All its measurements were read, and there are none.
+fn empty(interval: TelemetryInterval) -> PreparedPopulation<Workload> {
+    let none = std::iter::empty();
+    PreparedPopulation {
         population: Population::Unpartitioned,
-        totals: CapturedTotals::from_measurements::<()>(
-            &interval,
-            std::iter::empty(),
-            Default::default(),
-            |_| unreachable!(),
-        )
-        .unwrap(),
+        totals: CapturedTotals::from_measurements::<()>(&interval, none, Default::default(), |_| unreachable!())
+            .unwrap(),
         query_inputs: vec![],
         workload: None,
         ranked: None,
         partial: false,
         limitations: vec![],
-    };
+    }
+}
+
+#[test]
+fn only_a_source_that_recorded_all_the_time_and_was_read_proves_that_nothing_ran() {
+    use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
+    use culprit_protocol::{IntervalRecording, PartlyRecorded};
+    let mut hour = empty(input("1", START, END).interval);
+    assert!(hour.nothing_ran(IntervalRecording::Throughout));
+    for because in [PartlyRecorded::NothingOlder, PartlyRecorded::Stopped] {
+        assert!(!hour.nothing_ran(IntervalRecording::MaybePartly { because }), "{because:?}");
+    }
+    hour.limitations = vec![CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::WaitWithoutRuntime)];
+    assert!(!hour.nothing_ran(IntervalRecording::Throughout), "something waited");
+    hour.limitations = vec![CollectedAnalysisLimitation::new(None, CollectedAnalysisLimit::WaitCaptureDisabled)];
+    assert!(hour.nothing_ran(IntervalRecording::Throughout), "the waits were never needed");
+    hour.totals = None;
+    assert!(!hour.nothing_ran(IntervalRecording::Throughout), "its measurements weren't all read");
+}
+
+#[test]
+fn an_empty_measured_population_and_an_unavailable_period_are_distinct() {
+    let mut gaps = vec![];
+    let middle = "2020-01-01T09:00:00Z";
+    let chosen = periods(&[START, middle, END], &mut gaps).unwrap().unwrap();
     let before = empty(input("1", START, middle).interval);
     let mut after = empty(input("2", middle, END).interval);
     let data = chosen.measurements(&before, &after, &mut gaps).unwrap().unwrap();

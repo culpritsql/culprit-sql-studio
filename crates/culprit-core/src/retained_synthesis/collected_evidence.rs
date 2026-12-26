@@ -219,6 +219,7 @@ fn finish_population(
     engine: RetainedAccess<'_>,
     inspect: &mut dyn FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
+    let without_rows = prepared.workload.is_none() && !prepared.nothing_ran(source.history.recording);
     let PreparedPopulation {
         population,
         totals,
@@ -248,7 +249,7 @@ fn finish_population(
     limitations.extend(observations);
     // Somebody who asks about a window of time gets every check. What's published for a capture is about that capture.
     let captured = (policy.origin == AnalysisOrigin::RetainedInput)
-        .then(|| captured(capture.source(), &snapshot, policy.catalogs));
+        .then(|| captured(capture.source(), &snapshot, policy.catalogs, without_rows.then_some(sources::WORKLOAD)));
     let contributions = Contributions { captured, plans_of_day, ..Contributions::default() };
     let report = engine.run_with_contributions(policy.pipeline, snapshot, &contributions)?;
     let report = finish_retained_report(report, policy.origin, &mut limitations);
@@ -372,19 +373,23 @@ fn snapshot(
 }
 
 /// What the capture brought itself, for the choice of its checks. `beside` are the sources of the catalogs that came with
-/// it, or `None` if the snapshot has nothing but this capture and its companions of the same kind.
-fn captured(source: &CollectionDescription, snapshot: &Snapshot, beside: &catalogs::CatalogContext) -> Captured {
+/// it. `without_rows` is what the capture is about although it brought nothing usable of it, so the checks that need it say
+/// that they had nothing. An hour in which nothing ran has no such gap.
+fn captured(
+    source: &CollectionDescription,
+    snapshot: &Snapshot,
+    beside: &catalogs::CatalogContext,
+    without_rows: Option<&'static str>,
+) -> Captured {
     let companions: Vec<_> = beside.sources().collect();
     let read = RetainedCoverage::read(&snapshot.sources).filter(|source| !companions.contains(source)).cloned();
-    described(source, read)
+    described(source, read.chain(without_rows.map(SourceId::from_static)))
 }
 
-/// The kind of the capture and the sources that its own description names, with those that were `read`. A query history is
-/// about the statements also if none of its rows could be used, so their checks say that they had nothing.
+/// The kind of the capture and the sources that its own description names, with those that were `read`.
 fn described(source: &CollectionDescription, read: impl IntoIterator<Item = SourceId>) -> Captured {
     let header = source.observation.snapshot();
-    let of_statements = source.query_history().map_or(&[][..], |_| &[sources::WORKLOAD][..]);
-    let kind = header.map_or(of_statements, |header| canonical_sources(&header.dataset));
+    let kind = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
     let named = header.into_iter().flat_map(|header| &header.sources);
     let named = named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read);
     let rules = crate::engines::native_spec_for_id(&source.target.engine()).evidence().policy();

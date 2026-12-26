@@ -105,7 +105,7 @@ pub fn analyze_statement_counters_in<'a>(
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::StatementCounters, catalogs.settings_complete());
     limitations.extend(observed);
-    let captured = Some(super::captured(primary.source(), &snapshot, catalogs));
+    let captured = Some(super::captured(primary.source(), &snapshot, catalogs, None));
     let contributions = Contributions { captured, ..Contributions::default() };
     let report = engine.run_with_contributions(pipeline, snapshot, &contributions)?;
     let report = finish_retained_report(report, AnalysisOrigin::RetainedInput, &mut limitations);
