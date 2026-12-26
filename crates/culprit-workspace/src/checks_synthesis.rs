@@ -144,6 +144,8 @@ mod repeated_wait_tests;
 #[cfg(test)]
 mod sampled_share_tests;
 #[cfg(test)]
+mod saved_mysql_tests;
+#[cfg(test)]
 mod saved_source_tests;
 #[cfg(test)]
 mod saved_storage_tests;

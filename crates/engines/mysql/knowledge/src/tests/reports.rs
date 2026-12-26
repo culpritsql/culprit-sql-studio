@@ -12,7 +12,9 @@ use culprit_model::{
 };
 
 use crate::{
-    checks::{ClusterHealthDiagnosis, ConfigDiagnosis, RowLockWaitsDiagnosis},
+    checks::{
+        ClusterHealthDiagnosis, ConfigDiagnosis, RowLockWaitsDiagnosis, metadata_lock_waits::MetadataLockWaitsDiagnosis,
+    },
     galera::ClusterHealth,
     histograms::{HistogramDiagnosis, HistogramQuery, HistogramStep},
 };
@@ -98,6 +100,19 @@ fn rows_that_statements_wait_for_report() {
     assert_eq!(severity(row_locks(10.0 * MINUTE, BUSY, 0.5)), Some(Severity::Medium));
     assert_eq!(severity(row_locks(10.0 * MINUTE, BUSY, 0.49)), Some(Severity::Low), "no statement mostly waits");
     assert_eq!(severity(row_locks(MINUTE, 0.0, 0.5)), Some(Severity::Medium), "all of the database's time");
+}
+
+/// Nothing says what was waited for, and GET_LOCK waits here too. So it stays a small finding.
+#[test]
+fn definitions_that_sessions_wait_for_report() {
+    let waited = |ms_an_hour: f64| {
+        let fixture = healthy().signal(signal_id::METADATA_LOCK_TIME, ms_an_hour, SignalUnit::Milliseconds).admit();
+        findings(&fixture, &MetadataLockWaitsDiagnosis)
+    };
+    assert_reports("metadata-lock-waits:server", Severity::Low, waited(60_000.0));
+
+    assert_eq!(severity(waited(59_999.0)), None);
+    assert_eq!(severity(waited(3_600_000.0)), Some(Severity::Low));
 }
 
 /// MySQL guessed that a condition on `orders.status` keeps this percentage of the table.

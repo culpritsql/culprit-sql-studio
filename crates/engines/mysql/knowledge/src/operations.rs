@@ -229,13 +229,29 @@ pub fn connection_outcome_profile(source: &str, counters: &NativeCounterSet) -> 
     })
 }
 
+/// The waits for the definition of a table.
+pub const METADATA_LOCKS: &str = "wait/lock/metadata/sql/mdl";
+
+/// The name of the waits for the definition of a table, on a server that measures them. A read of the waits has their
+/// row even if there was none, so that nothing was waited for is something it can say.
+macro_rules! measured_metadata_locks {
+    () => {
+        "(SELECT NAME FROM performance_schema.setup_instruments
+            WHERE NAME='wait/lock/metadata/sql/mdl' AND ENABLED='YES' AND TIMED='YES')"
+    };
+}
+pub(crate) use measured_metadata_locks;
+
 /// The counters of waits, files and tables start with the most expensive ones, so a limit leaves out the cheapest.
-pub const WAITS_QUERY: &str =
+pub const WAITS_QUERY: &str = concat!(
     "SELECT w.EVENT_NAME AS event, w.COUNT_STAR AS tasks, w.SUM_TIMER_WAIT AS wait_ps, i.TIMED AS timed
     FROM performance_schema.events_waits_summary_global_by_event_name w
     LEFT JOIN performance_schema.setup_instruments i ON i.NAME=w.EVENT_NAME
-    WHERE w.COUNT_STAR>0 AND w.EVENT_NAME NOT IN ('idle','wait/io/table/sql/handler')
-    ORDER BY w.SUM_TIMER_WAIT DESC, w.COUNT_STAR DESC, w.EVENT_NAME";
+    WHERE (w.COUNT_STAR>0 OR w.EVENT_NAME=",
+    measured_metadata_locks!(),
+    ") AND w.EVENT_NAME NOT IN ('idle','wait/io/table/sql/handler')
+    ORDER BY w.SUM_TIMER_WAIT DESC, w.COUNT_STAR DESC, w.EVENT_NAME"
+);
 pub const FILES_QUERY: &str = "SELECT FILE_NAME AS file_name, EVENT_NAME AS event_name,
     COUNT_READ AS read_count, SUM_TIMER_READ AS read_ps, SUM_NUMBER_OF_BYTES_READ AS read_bytes,
     COUNT_WRITE AS write_count, SUM_TIMER_WRITE AS write_ps, SUM_NUMBER_OF_BYTES_WRITE AS write_bytes
@@ -378,7 +394,7 @@ impl WaitRow {
         self.wait_ps.filter(|_| self.timed == Some(true))
     }
     pub fn is_valid(&self) -> bool {
-        label(&self.event) && self.tasks.get() > 0
+        label(&self.event) && (self.tasks.get() > 0 || self.event == METADATA_LOCKS)
     }
 }
 

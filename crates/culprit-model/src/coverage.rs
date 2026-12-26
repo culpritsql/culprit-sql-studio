@@ -26,6 +26,8 @@ pub mod sources {
     pub const PARTITIONS: &str = "partitions";
     pub const STATISTICS: &str = "statistics";
     pub const TABLE_STORAGE: &str = "table storage";
+    /// The rows written to each table, on an engine that counts them apart from the tables.
+    pub const TABLE_WRITES: &str = "table-writes";
     pub const WORKLOAD: &str = "workload";
     pub const QUERY_FAMILIES: &str = "query_families";
     pub const QUERY_WAITS: &str = "query_waits";

@@ -41,6 +41,7 @@ These are examples; `culprit checks` lists the current checks. [Engine parity](p
 | `query-spills` | SQL Server statements in the plan cache that ran at least five times and wrote 64 MB a run to tempdb, because their reserved memory didn't suffice |
 | `terminated-queries` | Queries that YugabyteDB ended itself: a crash or a kill counts at once, the limit for temporary files from five times |
 | `damaged-pages` | Pages that SQL Server couldn't read, or read with the wrong content, and that nobody has restored or repaired since |
+| `metadata-lock-waits` | MySQL and MariaDB sessions that waited a minute an hour or more for metadata locks, often because an open transaction holds up a change to a table |
 | `disk-space` | Local disks of a ClickHouse server that are 80% full, or that will be full within a month at the speed of the last days |
 | `unindexed-fk` | Foreign keys with no index on the referencing columns |
 | `unused-index` | Indexes maintained on every write but never read, or never read on the server that was scanned |

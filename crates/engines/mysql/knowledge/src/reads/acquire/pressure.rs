@@ -11,6 +11,7 @@ use culprit_model::{
 };
 
 use crate::instance::grantee;
+use crate::operations::METADATA_LOCKS;
 use crate::reads::Flavor;
 use crate::reads::session::{QueryRead, TAG, Value, query, query_one, query_with};
 use crate::reads::sources;
@@ -27,9 +28,18 @@ async fn wait_totals(conn: &mut impl QueryRead) -> Result<HashMap<String, (f64, 
     Ok(decode_wait_totals(&query(conn, WAIT_TOTALS_SQL).await?))
 }
 
-/// Server-wide wait totals since startup, folded into categories, each with its biggest event.
-pub async fn waits(conn: &mut impl QueryRead) -> Result<Vec<WaitReading>> {
-    Ok(fold(wait_totals(conn).await?.into_iter().map(|(e, (ms, n))| (e, ms, n))))
+/// Server-wide wait totals since startup.
+pub struct Waits {
+    /// Folded into categories, each with its biggest event.
+    pub categories: Vec<WaitReading>,
+    /// How long sessions waited for the definitions of tables, if the server measures that.
+    pub metadata_lock_ms: Option<f64>,
+}
+
+pub async fn waits(conn: &mut impl QueryRead) -> Result<Waits> {
+    let totals = wait_totals(conn).await?;
+    let metadata_lock_ms = totals.get(METADATA_LOCKS).map(|(ms, _)| *ms);
+    Ok(Waits { categories: fold(totals.into_iter().map(|(e, (ms, n))| (e, ms, n))), metadata_lock_ms })
 }
 
 async fn status(conn: &mut impl QueryRead) -> Result<HashMap<String, f64>> {
@@ -72,7 +82,12 @@ async fn history_length(conn: &mut impl QueryRead) -> Result<Option<f64>> {
 }
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
-pub async fn collect(conn: &mut impl QueryRead, flavor: Flavor, login: &str) -> (Pressure, Coverage) {
+pub async fn collect(
+    conn: &mut impl QueryRead,
+    flavor: Flavor,
+    login: &str,
+    metadata_lock_ms: Option<f64>,
+) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
     let running_statements =
         coverage.read(&sources::RUNNING_STATEMENTS, running_statements(conn, login).await).flatten();
@@ -83,7 +98,14 @@ pub async fn collect(conn: &mut impl QueryRead, flavor: Flavor, login: &str) -> 
     };
     let history_length = coverage.read(&sources::UNDO_HISTORY, history_length(conn).await).flatten();
     let oldest_transaction = coverage.read(&sources::OPEN_TRANSACTIONS, oldest_transaction(conn).await).flatten();
-    let readings = PressureReadings { status, running_statements, connections, history_length, oldest_transaction };
+    let readings = PressureReadings {
+        status,
+        running_statements,
+        connections,
+        history_length,
+        oldest_transaction,
+        metadata_lock_ms,
+    };
     (readings.into_pressure(), coverage)
 }
 
@@ -202,7 +224,7 @@ mod tests {
                 Ok(vec![]),
                 Ok(vec![]),
             ]);
-            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
+            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
             assert!(reader.replies.is_empty());
             assert_eq!(reader.queries[0].1[0], Value::from("'observer'@'%'"));
             let [signal] = pressure.signals.as_slice() else { panic!("expected only the running statements") };
@@ -221,7 +243,7 @@ mod tests {
             replies.extend((0..sessions_asked).map(|_| Ok(vec![Rec::from_values(vec![("n", Value::UInt(1))])])));
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
+            let (pressure, _) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
             assert!(reader.replies.is_empty());
             let compared = pressure.signals.iter().any(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(compared, max > 0, "a limit of {max}");
@@ -236,7 +258,7 @@ mod tests {
             Ok(vec![]),
             Ok(vec![]),
         ]);
-        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
+        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
         assert!(reader.replies.is_empty());
         let [signal] = pressure.signals.as_slice() else { panic!("expected the observed process list count") };
         assert_eq!(signal.key, signal_id::THREADS_RUNNING);
@@ -274,7 +296,7 @@ mod tests {
             }
             replies.extend([Ok(vec![]), Ok(vec![])]);
             let mut reader = Read::with(replies);
-            let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
+            let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
             assert!(reader.replies.is_empty());
             let used = pressure.signals.iter().find(|signal| signal.key == signal_id::CONNECTIONS);
             assert_eq!(used.map(|signal| signal.value), connections);
@@ -326,7 +348,7 @@ mod tests {
         let refused = || Err(Error::invalid("PROCESS privilege needed"));
         let counters = Rec::from_values(vec![("Variable_name", "Questions".into()), ("Value", "7".into())]);
         let mut reader = Read::with(vec![refused(), Ok(vec![counters]), refused(), refused(), Ok(vec![])]);
-        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN));
+        let (pressure, coverage) = complete(collect(&mut reader, Flavor::Mysql, LOGIN, None));
         assert!(reader.replies.is_empty());
         assert!(pressure.signals.iter().all(|signal| signal.key != signal_id::HISTORY_LENGTH));
         let (_, _, _, outcomes) = coverage.into_parts();

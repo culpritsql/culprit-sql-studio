@@ -384,6 +384,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     tier-limit                 mssql
     checkpoint-pressure        postgres
     row-lock-waits             mysql
+    metadata-lock-waits        mysql
     storage-capacity           mssql
     log-reuse-blocked          mssql
     sequence-capacity          mssql postgres mysql

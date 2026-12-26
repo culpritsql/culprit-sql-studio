@@ -105,6 +105,8 @@ checkpoint-pressure  Requested checkpoints
                   PostgreSQL · The server's requested checkpoints, with the possible causes and the evidence needed before changing WAL settings.
 row-lock-waits    Transactions waiting for row locks
                   MySQL/MariaDB · InnoDB row-lock waits add up to real time (a minute an hour or more across the server), from long transactions or updates that scan instead of using an index.
+metadata-lock-waits  Sessions waiting for metadata locks
+                  MySQL/MariaDB · Waits for metadata locks add up to real time (a minute an hour or more across the server), often because an open transaction holds up a change to a table.
 storage-capacity  Files and logs near their allocation limits
                   SQL Server · Current database file and transaction-log capacity, log reuse reasons, and shared tempdb allocation. Autogrowth room is distinguished from a hard limit.
 log-reuse-blocked  Transaction log reuse held back near capacity

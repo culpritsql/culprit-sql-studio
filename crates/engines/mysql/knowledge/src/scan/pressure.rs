@@ -8,6 +8,7 @@ use crate::{
     activity::wait_category,
     innodb_transactions::waits_for_a_row,
     instance::PROCESS_WIDE,
+    operations::measured_metadata_locks,
     reads::{Flavor, ScanRow},
     server_clock,
 };
@@ -23,9 +24,13 @@ use culprit_model::{
 
 pub const PICOS_PER_MS: f64 = 1e9;
 
-pub const WAIT_TOTALS_SQL: &str = "SELECT EVENT_NAME AS event, COUNT_STAR AS tasks, SUM_TIMER_WAIT AS wait_ps
+pub const WAIT_TOTALS_SQL: &str = concat!(
+    "SELECT EVENT_NAME AS event, COUNT_STAR AS tasks, SUM_TIMER_WAIT AS wait_ps
    FROM performance_schema.events_waits_summary_global_by_event_name
-  WHERE SUM_TIMER_WAIT > 0 AND EVENT_NAME NOT IN ('idle', 'wait/io/table/sql/handler')";
+  WHERE (SUM_TIMER_WAIT > 0 OR EVENT_NAME = ",
+    measured_metadata_locks!(),
+    ") AND EVENT_NAME NOT IN ('idle', 'wait/io/table/sql/handler')"
+);
 
 pub const STATUS_NAMES: &[&str] = &[
     "Uptime",
@@ -526,6 +531,33 @@ mod tests {
         }
     }
 
+    /// Without that row a healthy server would look like one that doesn't measure.
+    #[test]
+    fn both_reads_of_the_waits_have_the_metadata_locks_even_if_nobody_waited() {
+        use crate::operations::{METADATA_LOCKS, WAITS_QUERY};
+        for query in [WAITS_QUERY, WAIT_TOTALS_SQL] {
+            assert!(query.contains(&format!("NAME='{METADATA_LOCKS}' AND ENABLED='YES' AND TIMED='YES'")), "{query}");
+        }
+    }
+
+    /// A server that doesn't measure the waits for definitions says nothing about them, and neither does the first hour.
+    #[test]
+    fn metadata_locks_are_healthy_below_a_minute_an_hour_and_unknown_without_a_measurement() {
+        use culprit_model::resources::SignalStatus;
+        let status = |waited: Option<f64>, seconds| {
+            let status = Some(map(&[("Uptime", seconds)]));
+            let pressure = PressureReadings { status, metadata_lock_ms: waited, ..Default::default() }.into_pressure();
+            pressure.signals.first().map(|signal| (signal.key.clone(), signal.value, signal.status))
+        };
+        let measured = |value, status| Some((signal_id::METADATA_LOCK_TIME.to_string(), value, status));
+        assert_eq!(status(Some(0.0), 7_200.0), measured(0.0, SignalStatus::Good));
+        assert_eq!(status(Some(119_998.0), 7_200.0), measured(59_999.0, SignalStatus::Good));
+        assert_eq!(status(Some(120_000.0), 7_200.0), measured(60_000.0, SignalStatus::Watch));
+        assert_eq!(status(Some(7_200_000.0), 7_200.0), measured(3_600_000.0, SignalStatus::Watch));
+        assert_eq!(status(Some(120_000.0), 3_599.0), None);
+        assert_eq!(status(None, 7_200.0), None);
+    }
+
     // What the scan's pressure signals say, word for word: their messages come from locales/en.json.
     #[test]
     fn pressure_signals_say_what_they_measure_in_english() {
@@ -557,6 +589,7 @@ mod tests {
                 seconds: 90.0,
                 ..OpenTransaction::default()
             }),
+            metadata_lock_ms: Some(600.0),
         }
         .into_pressure();
         let healthy = |s: &str| Some(s.to_string());
@@ -580,6 +613,11 @@ mod tests {
                 ("row-lock-waits".into(), "Row-lock waits".into(), None),
                 ("row-lock-time".into(), "Time waiting for row locks since start (whole server)".into(), None),
                 ("row-lock-avg".into(), "Average row-lock wait".into(), healthy("under 50 ms is healthy")),
+                (
+                    "metadata-lock-time".into(),
+                    "Waiting for metadata locks, in an average hour".into(),
+                    healthy("under a minute an hour is healthy")
+                ),
                 ("connections".into(), "Connections in use".into(), healthy("under 80% of max_connections is healthy")),
                 (
                     "max-used-connections".into(),

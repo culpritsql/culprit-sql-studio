@@ -1,7 +1,7 @@
 //! Interpret each MySQL or MariaDB pressure signal using only the readings it needs.
 use std::collections::HashMap;
 
-use crate::operations::INNODB_HISTORY_LENGTH;
+use crate::{checks::MINUTE_MS, operations::INNODB_HISTORY_LENGTH};
 use culprit_model::{
     SignalScope, message,
     native_counters::{NativeCounterSet, counter_number},
@@ -21,6 +21,8 @@ pub(crate) struct PressureReadings {
     /// Server-wide undo logs awaiting purge, independent of the oldest open transaction.
     pub history_length: Option<f64>,
     pub oldest_transaction: Option<OpenTransaction>,
+    /// How long sessions waited for the definitions of tables since the server started. `None` if it doesn't measure it.
+    pub metadata_lock_ms: Option<f64>,
 }
 
 pub(crate) struct ConnectionLimit {
@@ -67,6 +69,7 @@ impl PressureReadings {
             self.row_lock_waits(uptime_hours),
             self.row_lock_time(),
             self.average_row_lock_time(),
+            self.metadata_lock_time(uptime_hours),
             self.connections_in_use(),
             self.peak_connections(),
             self.peak_age(),
@@ -194,6 +197,23 @@ impl PressureReadings {
         Some(average.graded(
             message!("provider.mysql.signal.row_lock_avg.healthy"),
             SignalThresholds::AtLeast { watch: 50.0, bad: 500.0 },
+        ))
+    }
+
+    /// The time in an average hour. Nothing says anything about an hour before one has passed.
+    fn metadata_lock_time(&self, uptime_hours: Option<f64>) -> Option<Signal> {
+        let hours = uptime_hours.filter(|hours| *hours >= MIN_HOURS_FOR_LOCK_RATE)?;
+        let waited = Signal::new(
+            signal_id::METADATA_LOCK_TIME,
+            message!("provider.mysql.signal.metadata_lock_time"),
+            self.metadata_lock_ms? / hours,
+            SignalUnit::Milliseconds,
+            SignalScope::SinceStartup,
+        );
+        // GET_LOCK waits here too, and an application may queue with it on purpose. So no amount is bad for sure.
+        Some(waited.graded(
+            message!("provider.mysql.signal.metadata_lock_time.healthy"),
+            SignalThresholds::AtLeast { watch: MINUTE_MS, bad: f64::INFINITY },
         ))
     }
 

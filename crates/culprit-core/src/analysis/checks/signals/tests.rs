@@ -1,11 +1,12 @@
 use super::{
     BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, HotUpdatesCheck,
     JitOverheadCheck, LargeRowsCheck, LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck,
-    MissingHistogramCheck, PlanningTimeCheck, ReplicaLagCheck, Severity, SlowStorageCheck, TableBloatCheck,
-    UntrustedConstraintCheck, operational_errors, restate_large_rows, sequence_capacity,
+    PlanningTimeCheck, ReplicaLagCheck, Severity, SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck,
+    operational_errors, restate_large_rows, sequence_capacity,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::mysql::missing_histogram::MissingHistogramCheck;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, WaitStat};
 use culprit_check_kit::{

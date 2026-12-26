@@ -209,7 +209,8 @@ check_table! {
         Shared::NetworkWait => pressure::NetworkWaitCheck,
         Mssql::TierLimit => pressure::TierLimitCheck,
         Postgres::CheckpointPressure => pressure::CheckpointPressureCheck,
-        Mysql::RowLockWaits => pressure::RowLockWaitsCheck,
+        Mysql::RowLockWaits => mysql::row_lock_waits::RowLockWaitsCheck,
+        Mysql::MetadataLockWaits => mysql::row_lock_waits::MetadataLockWaitsCheck,
     }
     SIGNALS {
         Mssql::StorageCapacity => mssql::storage_capacity::StorageCapacityCheck,
@@ -233,7 +234,7 @@ check_table! {
         Mssql::LockEscalations => signals::LockEscalationsCheck,
         Mssql::LastPageInsert => signals::LastPageInsertCheck,
         Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
-        Mysql::MissingHistogram => signals::MissingHistogramCheck,
+        Mysql::MissingHistogram => mysql::missing_histogram::MissingHistogramCheck,
         Postgres::HotUpdates => signals::HotUpdatesCheck,
         Shared::TableBloat => signals::TableBloatCheck,
         Shared::LargeRows => signals::LargeRowsCheck,

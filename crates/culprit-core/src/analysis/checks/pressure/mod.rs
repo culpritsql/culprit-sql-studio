@@ -44,7 +44,6 @@ pub(crate) use crate::analysis::checks::mssql::sync_stats_refresh::SyncStatsRefr
 pub(crate) use crate::analysis::checks::mssql::tier_limit::TierLimitCheck;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mssql::tier_limit::tier_limit;
-pub(crate) use crate::analysis::checks::mysql::row_lock_waits::RowLockWaitsCheck;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::mysql::row_lock_waits::row_lock_waits;
 pub(crate) use crate::analysis::checks::postgres::checkpoint_pressure::CheckpointPressureCheck;

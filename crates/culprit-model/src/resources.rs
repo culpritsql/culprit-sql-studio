@@ -368,6 +368,7 @@ pub mod signal_id {
         ROW_LOCK_AVG = "row-lock-avg";
         ROW_LOCK_WAITS = "row-lock-waits";
         ROW_LOCK_TIME = "row-lock-time";
+        METADATA_LOCK_TIME = "metadata-lock-time";
         CHECKPOINTS = "checkpoints";
         CHECKPOINTS_REQUESTED = "checkpoints-requested";
         COMPILES_PER_BATCH = "compiles-per-batch";

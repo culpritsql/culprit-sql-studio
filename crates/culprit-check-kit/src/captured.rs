@@ -3,7 +3,7 @@
 //! A capture is judged together with the tables, indexes and settings that were saved last. They explain what the checks
 //! find. A check that is only about them has nothing new to say, so it waits for the capture that brings them.
 
-use crate::evidence::requirements::Requirement;
+use crate::evidence::requirements::{Requirement, TableMeasure};
 use culprit_model::{EngineOwners, SourceId, coverage::same_source, coverage::sources};
 
 /// What is saved beside other captures.
@@ -64,6 +64,9 @@ impl Captured {
             Requirement::IndexCatalog => companion(&[sources::INDEXES, sources::TABLES, sources::CATALOG]),
             Requirement::ForeignKeys => companion(&[sources::FOREIGN_KEYS, sources::CATALOG]),
             Requirement::IndexHistory => companion(&[sources::INDEXES, sources::CATALOG]),
+            Requirement::Tables(TableMeasure::Writes) if named(&[sources::TABLE_WRITES]) => {
+                Some(Brought { a_companion: true, brought: true })
+            }
             Requirement::Tables(_) => {
                 companion(&[sources::TABLES, sources::TABLE_STORAGE, sources::PARTITIONS, sources::CATALOG])
             }
@@ -102,7 +105,7 @@ struct Brought {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::requirements::{Observation, QueryMeasure, TableMeasure};
+    use crate::evidence::requirements::{Observation, QueryMeasure};
 
     fn is_for(brought: &[&'static str], requirements: &[Requirement<'_>]) -> bool {
         Captured::new(&[], brought.iter().map(|name| SourceId::from_static(name))).is_for(requirements)
@@ -140,6 +143,9 @@ mod tests {
         assert!(!is_for(&[sources::INDEXES], &constraint) && is_for(&[sources::CONSTRAINTS], &constraint));
         assert!(is_for(&[sources::SETTINGS], &setting) && !is_for(&[sources::TABLES], &setting));
         assert!(is_for(&["table_storage"], &[Requirement::Tables(TableMeasure::Bloat)]), "however the name is written");
+        let written =
+            |measure| is_for(&[sources::TABLE_WRITES], &[Requirement::IndexCatalog, Requirement::Tables(measure)]);
+        assert!(written(TableMeasure::Writes) && !written(TableMeasure::Bloat), "only the writes were counted apart");
     }
 
     #[test]

@@ -19,13 +19,15 @@ use culprit_model::{
 
 use crate::galera::{ClusterHealth, GroupMember, RecentPause};
 
-const MINUTE_MS: f64 = 60_000.0;
+/// From here on it's worth a finding when sessions wait for locks, in an hour and over the whole server.
+pub(crate) const MINUTE_MS: f64 = 60_000.0;
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
     Subject { kind, name: name.into() }
 }
 
 mod config;
+pub mod metadata_lock_waits;
 pub use config::ConfigDiagnosis;
 
 fn counter_hours(hours: Option<f64>) -> Option<f64> {

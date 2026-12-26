@@ -166,6 +166,8 @@
   "provider.mysql.signal.max_used_connections": "Busiest moment",
   "provider.mysql.signal.max_used_connections.healthy": "under 90% of max_connections is healthy",
   "provider.mysql.signal.max_used_connections_ago": "Since the busiest moment",
+  "provider.mysql.signal.metadata_lock_time": "Waiting for metadata locks, in an average hour",
+  "provider.mysql.signal.metadata_lock_time.healthy": "under a minute an hour is healthy",
   "provider.mysql.signal.oldest_transaction": "Oldest transaction to inspect for locks or a retained read view",
   "provider.mysql.signal.oldest_transaction.healthy": "seconds or minutes, not hours",
   "provider.mysql.signal.row_lock_avg": "Average row-lock wait",

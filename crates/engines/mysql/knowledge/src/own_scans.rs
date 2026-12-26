@@ -9,12 +9,12 @@ use crate::{
         MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint,
     },
     incidents::group_recovered,
-    operations::{FILES, GLOBAL_STATUS, INNODB_METRICS, TABLE_IO, TRANSACTIONS, WAITS},
+    operations::{FILES, GLOBAL_STATUS, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS},
     paged_capture::MysqlSnapshotKind,
-    reads::sources::{CLUSTER_HEALTH, FILE_LATENCY},
+    reads::sources::{CLUSTER_HEALTH, FILE_LATENCY, TABLE_WRITES},
     saved_cluster::{self, Lasting},
     scan::{
-        pressure::{oldest_saved_transaction, readings::PressureReadings},
+        pressure::{PICOS_PER_MS, oldest_saved_transaction, readings::PressureReadings},
         project_channel,
         signals::file_io,
     },
@@ -26,7 +26,7 @@ use culprit_model::{
     derived_diagnosis::EvidenceUse,
     error_detail::DeliveryProblem,
     locate_error,
-    native_counters::{MeasurementValue, NativeCounterSet},
+    native_counters::{MeasurementValue, NativeCounterSet, counter_number},
     resources::{FileIo, Pressure, Replica},
 };
 use culprit_protocol::{
@@ -37,7 +37,7 @@ use culprit_protocol::{
         ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
     },
 };
-use std::convert::Infallible;
+use std::{collections::HashMap, convert::Infallible};
 
 impl<Observed, Read, Focus, Source, Row: SavedRow + 'static> SavedScans<Source, Row>
     for MysqlFact<Observed, Read, Focus>
@@ -87,7 +87,7 @@ where
 
     fn supplies(source: SavedSource<MysqlCaptureDataset>) -> &'static [DeclaredSource] {
         match source {
-            SavedSource::Snapshot(Operational) => &[FILE_LATENCY],
+            SavedSource::Snapshot(Operational) => &[FILE_LATENCY, TABLE_WRITES],
             SavedSource::Snapshot(Native(MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)) => {
                 &[CLUSTER_HEALTH]
             }
@@ -116,8 +116,8 @@ const DECIDED: &[(&str, RowUse)] = &[
     (GLOBAL_STATUS, RowUse::Judged(&[SharedCheck::WorkerPressure.name(), MysqlCheck::RowLockWaits.name()])),
     (INNODB_METRICS, RowUse::Judged(&[SharedCheck::HeldCleanup.name()])),
     (FILES, RowUse::Judged(&[SharedCheck::SlowStorage.name()])),
-    (WAITS, RowUse::AwaitsCheck(&[])),
-    (TABLE_IO, RowUse::AwaitsCheck(&[])),
+    (WAITS, RowUse::Judged(&[MysqlCheck::MetadataLockWaits.name()])),
+    (TABLE_IO, RowUse::Judged(&[SharedCheck::OverIndexed.name()])),
     (MYSQL_GROUP_MEMBERS_SOURCE, RowUse::Judged(&[MysqlCheck::ClusterHealth.name()])),
     (MYSQL_GROUP_STATISTICS_SOURCE, RowUse::Judged(&[MysqlCheck::ClusterHealth.name()])),
 ];
@@ -194,18 +194,25 @@ fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {
     project_channel(&row.measurements)
 }
 
-/// The row locks since the start, the undo logs that wait for purge, and how long each file took.
+/// The waits for locks since the start, the undo logs that wait for purge, how long each file took, and the rows
+/// written to each table.
 fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
 ) -> Result<ScanParts<Own, Infallible>> {
-    let readings =
+    let mut readings =
         PressureReadings::from_saved(capture.counters_of(GLOBAL_STATUS), capture.counters_of(INNODB_METRICS));
+    let locks = capture.counters_of(WAITS).find(|waits| waits.identity.id == METADATA_LOCKS);
+    readings.metadata_lock_ms = locks.and_then(|locks| Some(rounded(locks, "wait-time")? / PICOS_PER_MS));
     let invalid = || locate_error!(DeliveryProblem::Integrity.error());
     let sources = &capture.source.operational_header().ok_or_else(invalid)?.sources;
     let outcomes = sources.iter().map(|read| {
         let rows = capture.rows().filter(|row| row.sample().source.as_str() == read.source).count();
-        // A live scan reads the files under the name that all engines share.
-        let name = if read.source == FILES { FILE_LATENCY.name } else { read.source.as_str() };
+        // What a live scan calls these reads.
+        let name = match read.source.as_str() {
+            FILES => FILE_LATENCY.name,
+            TABLE_IO => TABLE_WRITES.name,
+            own => own,
+        };
         read_outcome(&StateSourceCoverage { source: name.into(), ..read.clone() }, rows, capture.complete)
     });
     let mut parts = ScanParts::new(ScanSources::Explained(outcomes.collect::<Result<_>>()?));
@@ -218,18 +225,37 @@ fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
         parts.about = storage_rows("", files.iter().map(|(row, file)| (*row, file)));
         parts.pressure.get_or_insert_default().keep_files(files.into_iter().map(|(_, file)| file).collect());
     }
+    let tables = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == TABLE_IO);
+    let mut written = HashMap::new();
+    for (position, table) in tables.filter_map(|&(position, row)| Some((position, row.counters()?))) {
+        let schema = table.identity.qualifiers.get("schema").ok_or_else(invalid)?;
+        parts.about.push((format!("{schema}.{}", table.identity.id), position));
+        let rows = |name| counter_number(table, name);
+        written.insert(table.identity.id.clone(), (rows("inserts"), rows("updates"), rows("deletes")));
+    }
+    if !written.is_empty() {
+        parts.catalog = Some(Box::new(move |catalog| {
+            catalog.each_table(&mut |table| {
+                if let Some(rows) = written.get(&table.name) {
+                    (table.inserts, table.updates, table.deletes) = *rows;
+                }
+            });
+        }));
+    }
     Ok(parts)
 }
 
 fn saved_file(counters: &NativeCounterSet) -> FileIo {
     let event = counters.properties.get("event_name").map_or("", String::as_str);
-    // Picoseconds outgrow the numbers that a float holds exactly within hours. An average doesn't need the last digits.
-    file_io(&counters.identity.id, event, |name| {
-        match counters.counters.iter().find(|counter| counter.key == name)?.value {
-            MeasurementValue::Integer(count) => Some(count.get() as f64),
-            MeasurementValue::Real(value) => Some(value),
-        }
-    })
+    file_io(&counters.identity.id, event, |name| rounded(counters, name))
+}
+
+/// Picoseconds outgrow the numbers that a float holds exactly within hours. An average doesn't need the last digits.
+fn rounded(counters: &NativeCounterSet, name: &str) -> Option<f64> {
+    match counters.counters.iter().find(|counter| counter.key == name)?.value {
+        MeasurementValue::Integer(count) => Some(count.get() as f64),
+        MeasurementValue::Real(value) => Some(value),
+    }
 }
 
 fn cleanup<Own, Source, Row: SavedRow>(

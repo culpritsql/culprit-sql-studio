@@ -63,7 +63,7 @@ pub const TABLES: Source = Source {
 };
 /// performance_schema's I/O summary per table: rows inserted, updated and deleted.
 pub const TABLE_WRITES: Source = Source {
-    name: "table-writes",
+    name: culprit_model::coverage::sources::TABLE_WRITES,
     reads: culprit_model::catalog_key!("provider.mysql.source.table_writes"),
     delivers: &[],
 };
