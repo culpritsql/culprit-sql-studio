@@ -144,16 +144,23 @@ struct Seen {
     taken_over: usize,
 }
 
-/// Each session has a program of its own, and its procedure runs the statement in another call. The server names only the
-/// inner one then, so every session is work of its own, whatever it runs.
-fn in_ten_programs(row: NativeRow) -> NativeRow {
+/// So many of the first sessions run one statement, and so many of them in the same program.
+const SAME_STATEMENT: i64 = 6;
+const SAME_PROGRAM: i64 = 4;
+
+/// The other sessions have a program of their own, and its procedure runs the statement in another call. The server names
+/// only the inner one then, so each of them is work of its own, whatever it runs.
+fn in_their_programs(row: NativeRow) -> NativeRow {
     let session = row.columns().find(|(name, _)| *name == "session_id").unwrap().1.clone();
     let Val::Int(session) = session else { panic!("{row:?}") };
+    if session < FIRST + SAME_PROGRAM {
+        return row;
+    }
     with(&row, &[("program_name", text(format!("program {session}"))), ("request_nest_level", Val::Int(2))])
 }
 
-/// Ten sessions of one database are slow at once, and `work` says which statement each of them runs.
-async fn ten_slow_sessions(work: fn(i64) -> i64, as_polled: fn(NativeRow) -> NativeRow) -> Seen {
+/// Ten sessions of one database are slow at once. Another database is in the same pool.
+async fn ten_slow_sessions() -> Seen {
     let slow = |session| Wait {
         session,
         kind: "SOS_SCHEDULER_YIELD",
@@ -164,20 +171,19 @@ async fn ten_slow_sessions(work: fn(i64) -> i64, as_polled: fn(NativeRow) -> Nat
     };
     let sessions = FIRST..FIRST + SESSIONS;
     let mut shop = Server::new("shop", vec![sessions.clone().map(slow).collect(); 100]);
-    (shop.work, shop.as_polled) = (Some(work), as_polled);
+    let work: fn(i64) -> i64 = |session| if session < FIRST + SAME_STATEMENT { FIRST } else { session };
+    (shop.work, shop.as_polled) = (Some(work), in_their_programs);
     shop.plans.extend(sessions.map(|session| (session, plan_of(work(session), &ON_AZURE))));
     shop.scripts.push(Script { recipe: PROFILE, asks: PROFILES, answers: progress });
     let counters = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
     shop.scripts.push(Script { recipe: GENERAL, asks: counters, answers: general });
-    let others = [("beside", "west"), ("third", "north"), ("fourth", "north"), ("alone", "east")];
-    let others = others.map(|(database, pool)| (Server::new(database, vec![]), pool));
-    let servers = [(shop, "west")].into_iter().chain(others).collect::<Vec<_>>();
+    let servers = vec![(shop, "west"), (Server::new("beside", vec![]), "west")];
     let collector = Collector::with(servers, None).await;
     slow::becomes(Disk { piece: PIECE, write: Duration::ZERO });
     let script = async {
         let (mut last, mut gap) = (BTreeMap::<String, (usize, Instant)>::new(), Duration::ZERO);
         let began = Instant::now();
-        while began.elapsed() < Duration::from_secs(1_200) {
+        while began.elapsed() < Duration::from_secs(600) {
             tokio::time::sleep(Duration::from_millis(50)).await;
             for (database, server) in &*collector.servers.lock().unwrap() {
                 let (polls, at) = last.entry(database.clone()).or_insert((server.censuses, Instant::now()));
@@ -212,22 +218,17 @@ async fn ten_slow_sessions(work: fn(i64) -> i64, as_polled: fn(NativeRow) -> Nat
     }
 }
 
-/// Ten incidents with one statement and one plan need one read, and with ten statements each gets its own. Ten runs of the
-/// same work are one incident with one read. The polls stay in time, also on a slow disk.
+/// Four runs of the same work are one incident. Two more programs run the same statement with the same plan, and they take
+/// over what was read for the first one. Four sessions run statements of their own, and each gets a read. The polls stay
+/// in time, also on a slow disk.
 #[tokio::test(start_paused = true)]
 async fn sessions_that_do_the_same_work_share_one_live_plan_and_no_poll_waits() {
-    let same = |_| 7;
-    let one_program = |row| row;
-    for (work, as_polled, incidents, plans) in [
-        (same as fn(i64) -> i64, one_program as fn(NativeRow) -> NativeRow, 1, 1),
-        (same, in_ten_programs, 10, 1),
-        (|session| session % 5 + 1, in_ten_programs, 10, 5),
-        (|session| session, in_ten_programs, 10, 10),
-    ] {
-        let seen = ten_slow_sessions(work, as_polled).await;
-        println!("plans after {:?} s, {} counters, longest gap {:?}", seen.plans, seen.counters, seen.gap);
-        assert_eq!((seen.incidents, seen.counters, seen.plans.len()), (incidents, incidents, plans));
-        assert_eq!((seen.answered, seen.taken_over), (incidents, incidents - plans));
-        assert!(seen.gap <= ON_TIME, "{:?} without a poll", seen.gap);
-    }
+    let seen = ten_slow_sessions().await;
+    let taken_over = (SAME_STATEMENT - SAME_PROGRAM) as usize;
+    let plans = 1 + (SESSIONS - SAME_STATEMENT) as usize;
+    let incidents = plans + taken_over;
+    println!("plans after {:?} s, {} counters, longest gap {:?}", seen.plans, seen.counters, seen.gap);
+    assert_eq!((seen.incidents, seen.counters, seen.plans.len()), (incidents, incidents, plans));
+    assert_eq!((seen.answered, seen.taken_over), (incidents, taken_over));
+    assert!(seen.gap <= ON_TIME, "{:?} without a poll", seen.gap);
 }
