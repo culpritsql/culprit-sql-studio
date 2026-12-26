@@ -123,15 +123,52 @@ impl LockPair {
     }
 }
 
-pub struct RowLockLayout {
-    pub sql: &'static str,
+/// Where a server lists who waits for a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowLockList {
+    /// MySQL from 8.0 on names the threads.
+    PerformanceSchema,
+    /// MariaDB and MySQL 5.7 name the transactions, and those name their sessions.
+    InnoDb,
 }
 
-pub fn row_waits(flavor: Flavor, version: &str) -> RowLockLayout {
-    if flavor == Flavor::Mysql && culprit_model::version_at_least(version, [8, 0, 0]) {
-        RowLockLayout { sql: LOCK_WAITS_SQL }
-    } else {
-        RowLockLayout { sql: INNODB_LOCK_WAITS_SQL }
+impl RowLockList {
+    pub fn of(flavor: Flavor, version: &str) -> Self {
+        let has_data_locks = flavor == Flavor::Mysql && flavor.version_at_least(version, [8, 0, 0]);
+        if has_data_locks { Self::PerformanceSchema } else { Self::InnoDb }
+    }
+
+    pub fn sql(self) -> &'static str {
+        match self {
+            Self::PerformanceSchema => LOCK_WAITS_SQL,
+            Self::InnoDb => INNODB_LOCK_WAITS_SQL,
+        }
+    }
+
+    /// What finds the rows of one waiting session: its thread or its own number.
+    pub fn waiter(self, session: u64, thread: u64) -> u64 {
+        match self {
+            Self::PerformanceSchema => thread,
+            Self::InnoDb => session,
+        }
+    }
+
+    /// Who one session waits for, with the threads and transactions of both. Bind its `waiter`.
+    fn selected_sql(self, lookahead: usize) -> Result<String> {
+        let (columns, joins, selector) = match self {
+            Self::PerformanceSchema => (
+                "w.REQUESTING_THREAD_ID AS requesting_native_thread,w.BLOCKING_THREAD_ID AS blocking_native_thread,w.REQUESTING_ENGINE_TRANSACTION_ID AS requesting_transaction_id,w.BLOCKING_ENGINE_TRANSACTION_ID AS blocking_transaction_id,",
+                "",
+                "w.REQUESTING_THREAD_ID",
+            ),
+            Self::InnoDb => (
+                "wt.THREAD_ID AS requesting_native_thread,bt.THREAD_ID AS blocking_native_thread,r.trx_id AS requesting_transaction_id,b.trx_id AS blocking_transaction_id,",
+                " JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID=r.trx_mysql_thread_id JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=b.trx_mysql_thread_id",
+                "r.trx_mysql_thread_id",
+            ),
+        };
+        let projected = self.sql().strip_prefix("SELECT ").ok_or_else(invalid)?;
+        Ok(format!("SELECT {columns}{projected}{joins} WHERE {selector}=? LIMIT {lookahead}"))
     }
 }
 
@@ -234,29 +271,13 @@ pub fn selected_lock_query(
  WHERE p.OWNER_THREAD_ID=? AND p.OBJECT_TYPE='TABLE' AND p.LOCK_STATUS='PENDING' AND p.OWNER_THREAD_ID<>g.OWNER_THREAD_ID
  AND (p.LOCK_TYPE='EXCLUSIVE' OR g.LOCK_TYPE='EXCLUSIVE') AND wt.PROCESSLIST_ID>0 AND bt.PROCESSLIST_ID>0 LIMIT {lookahead}"
         )),
-        SelectedLockFamily::Data => {
-            let layout = row_waits(flavor, version);
-            let (columns, joins, selector) = match flavor {
-                Flavor::Mysql => (
-                    "w.REQUESTING_THREAD_ID AS requesting_native_thread,w.BLOCKING_THREAD_ID AS blocking_native_thread,w.REQUESTING_ENGINE_TRANSACTION_ID AS requesting_transaction_id,w.BLOCKING_ENGINE_TRANSACTION_ID AS blocking_transaction_id,",
-                    "",
-                    "w.REQUESTING_THREAD_ID",
-                ),
-                Flavor::Mariadb => (
-                    "wt.THREAD_ID AS requesting_native_thread,bt.THREAD_ID AS blocking_native_thread,r.trx_id AS requesting_transaction_id,b.trx_id AS blocking_transaction_id,",
-                    " JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID=r.trx_mysql_thread_id JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=b.trx_mysql_thread_id",
-                    "r.trx_mysql_thread_id",
-                ),
-            };
-            let projected = layout.sql.strip_prefix("SELECT ").ok_or_else(invalid)?;
-            Ok(format!("SELECT {columns}{projected}{joins} WHERE {selector}=? LIMIT {lookahead}"))
-        }
+        SelectedLockFamily::Data => RowLockList::of(flavor, version).selected_sql(lookahead),
     }
 }
 
 pub fn decode_selected_edge(
     row: &impl NativeEvidenceRow,
-    flavor: Flavor,
+    list: RowLockList,
     family: SelectedLockFamily,
 ) -> Result<SelectedLockEdge> {
     let pair = decode_lock_row(row)?;
@@ -279,7 +300,7 @@ pub fn decode_selected_edge(
         }
     };
     if matches!(family, SelectedLockFamily::Data)
-        && flavor == Flavor::Mariadb
+        && list == RowLockList::InnoDb
         && owner_transaction.as_deref().is_none_or(|id| id == "0")
     {
         return Err(invalid());
@@ -408,6 +429,31 @@ pub(crate) fn inflated_lock_time(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only MySQL from 8.0 on has the threads in the list. MySQL 5.7 was asked for them too and refused the read.
+    #[test]
+    fn each_release_is_asked_who_waits_for_a_row_with_the_columns_of_its_own_list() {
+        for (version, list) in [
+            ("8.4.6", RowLockList::PerformanceSchema),
+            ("8.0.11", RowLockList::PerformanceSchema),
+            ("5.7.44-log", RowLockList::InnoDb),
+            ("11.8.9-MariaDB", RowLockList::InnoDb),
+            ("5.5.5-10.6.24-MariaDB", RowLockList::InnoDb),
+        ] {
+            let flavor = Flavor::of_version(version);
+            assert_eq!(RowLockList::of(flavor, version), list, "{version}");
+            let sql = selected_lock_query(flavor, version, SelectedLockFamily::Data, 3).unwrap();
+            let names_threads = list == RowLockList::PerformanceSchema;
+            assert_eq!(sql.contains("FROM performance_schema.data_lock_waits w"), names_threads, "{version}: {sql}");
+            assert_eq!(sql.contains("w.REQUESTING_THREAD_ID"), names_threads, "{version}: {sql}");
+            assert_eq!(sql.contains("w.BLOCKING_ENGINE_TRANSACTION_ID"), names_threads, "{version}: {sql}");
+            assert_eq!(sql.contains("r.trx_id AS requesting_transaction_id"), !names_threads, "{version}: {sql}");
+            let (selector, bound) =
+                if names_threads { ("w.REQUESTING_THREAD_ID", 70) } else { ("r.trx_mysql_thread_id", 7) };
+            assert!(sql.ends_with(&format!(" WHERE {selector}=? LIMIT 3")), "{version}: {sql}");
+            assert_eq!(list.waiter(7, 70), bound, "{version}");
+        }
+    }
 
     #[test]
     fn deadlock_notes_and_lock_modes_say_what_they_are_in_english() {

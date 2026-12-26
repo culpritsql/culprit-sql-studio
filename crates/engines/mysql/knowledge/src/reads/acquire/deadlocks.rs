@@ -88,7 +88,7 @@ async fn wait_pairs(
 ) -> Result<Vec<locks::LockPair>> {
     let version = version?.ok_or_else(crate::reads::native::invalid)?;
     let version = crate::reads::native::text(&version, "version")?;
-    locks::decode(query(conn, locks::row_waits(Flavor::of_version(&version), &version).sql).await?)
+    locks::decode(query(conn, locks::RowLockList::of(Flavor::of_version(&version), &version).sql()).await?)
 }
 
 pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<locks::LiveLockWait>> {
