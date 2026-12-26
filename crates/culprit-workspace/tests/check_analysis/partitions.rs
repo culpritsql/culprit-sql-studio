@@ -82,10 +82,9 @@ fn unused_hypertable_index_advice_describes_the_generated_locking_behavior() {
 #[test]
 fn a_duplicate_on_a_partitioned_table_says_first_who_waits_for_its_drop() {
     let mut s = snapshot();
-    let mut events = partition(&s, "events");
-    (events.partition_of, events.kind) = (None, Some("partitioned".into()));
+    s.tables.iter_mut().find(|table| table.name == "events").unwrap().kind = Some("partitioned".into());
     let month = partition(&s, "events_2026_08");
-    s.tables.extend([events, month]);
+    s.tables.push(month);
     for name in ["events_tenant_idx", "events_tenant_idx1"] {
         let mut index = index(&s, "events", name, &["tenant_id"]);
         index.reads = Some(500.0);

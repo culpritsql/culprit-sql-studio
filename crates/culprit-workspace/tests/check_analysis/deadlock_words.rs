@@ -241,7 +241,7 @@ fix: Make the read skip the lookup: Add the columns the read needs to ix_custome
 sql: ALTER DATABASE [culprit_demo] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
 verify: Re-scan tomorrow: no new key-lookup deadlocks on shop.customers.
 verify: Live › Deadlocks shows the graph of each one, with both statements.
-caveat: When it happened is unknown, so it may be from long ago: InnoDB keeps its most recent deadlock until the next one, however old. Check the error log (innodb_print_all_deadlocks) before acting on it."#,
+caveat: When it happened is unknown, so it may be from long ago."#,
     );
 }
 

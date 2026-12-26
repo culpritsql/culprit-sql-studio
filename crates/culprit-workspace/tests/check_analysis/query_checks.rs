@@ -720,7 +720,7 @@ fn sql_servers_recommendation_tells_the_regression_in_another_language() {
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     });
     let f = find(&report.findings, "tuning-advice:force:8").unwrap();
-    assert!(f.summary.contains("Chronologie de Query Store : jusqu’au "), "{}", f.summary);
+    assert!(f.summary.contains("Chronologie (Query Store) : jusqu’au "), "{}", f.summary);
 }
 
 // A heavy statement's title says what it cost in place of its share, whatever language the report is said in.
