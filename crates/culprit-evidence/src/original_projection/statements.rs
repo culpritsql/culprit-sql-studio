@@ -9,7 +9,7 @@ use super::{
     state::SnapshotEnvelope,
 };
 use chrono::{DateTime, Utc};
-use culprit_model::{Result, parse_utc_instant};
+use culprit_model::{Result, SourceState, StateSourceCoverage, parse_utc_instant};
 use culprit_protocol::{DatasetFields, NativeReadContext, RetainedRecord};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,6 +21,13 @@ enum Companion {
 type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 
 impl Companion {
+    /// A list of texts may lack some of them, because each statement without one says so itself. Nobody can see from the
+    /// counters which ones are missing.
+    fn accepts(self, read: &StateSourceCoverage) -> bool {
+        let ended_well = read.state == SourceState::Partial && read.stopped.is_none() && read.error_code.is_none();
+        read.complete_scope || self == Self::Definitions && ended_well
+    }
+
     /// The caller orders originals with the primary capture first. A second interval can
     /// start at a previous capture, but the original primary can never serve as its own input.
     fn select<'a, Row: RetainedRecord>(
@@ -51,7 +58,7 @@ impl Companion {
             // The outer capture name differs between counters and SQL definitions.
             // Compare the covered native view before choosing the closest observation.
             let [coverage] = header.sources.as_slice() else { continue };
-            if header.dataset != dataset || coverage.source != native_view || !coverage.complete_scope {
+            if header.dataset != dataset || coverage.source != native_view || !self.accepts(coverage) {
                 continue;
             }
             let Some(scope) = source.catalog_scope() else { continue };
@@ -174,6 +181,22 @@ mod tests {
         fallback.offer(8, &context(12, 13)).unwrap();
         fallback.offer(9, &context(11, 12)).unwrap();
         assert_eq!(fallback.selected(), Some(9));
+    }
+
+    #[test]
+    fn a_list_of_texts_may_lack_some_but_the_counters_may_not() {
+        use culprit_model::{
+            coverage::{CostliestPart, SourcePart},
+            error_detail::CollectionStop,
+        };
+        let read = |complete| StateSourceCoverage::observed("test_statements".into(), 5, complete);
+        let costliest = read(true).with_part(Some(SourcePart::Costliest(CostliestPart { read: 5, of: 9 })));
+        let stopped = StateSourceCoverage { stopped: Some(CollectionStop::RowLimit), ..read(false) };
+        for (coverage, texts, counters) in [(read(true), true, true), (costliest, true, false), (stopped, false, false)]
+        {
+            assert_eq!(Companion::Definitions.accepts(&coverage), texts, "{coverage:?}");
+            assert_eq!(Companion::PrecedingCounters.accepts(&coverage), counters, "{coverage:?}");
+        }
     }
 
     #[test]

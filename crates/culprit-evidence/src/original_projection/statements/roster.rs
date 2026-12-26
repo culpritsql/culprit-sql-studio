@@ -8,7 +8,7 @@ use crate::{
         finding::StatementEvidence,
         invalid,
         references::verified_range,
-        state::{SnapshotEnvelope, complete_catalog},
+        state::{SnapshotEnvelope, delivered_sources},
     },
 };
 use culprit_model::{NativeQueryIdentity, Result, derived_diagnosis::CollectedAnalysisLimit, locate_error};
@@ -165,7 +165,7 @@ where
     D: EvidenceDomain<Row = Row, Source = Row::Source>,
 {
     verified_range::<D>(original)?;
-    if !complete_catalog(original) {
+    if delivered_sources(original).is_none() {
         return Err(locate_error!(invalid()));
     }
     let entry = |(record, row): (usize, &'a OriginalProjectionRecord<'a, ExportedRecord<Row>>)| {
