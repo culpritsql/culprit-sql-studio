@@ -120,10 +120,10 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
     <>
       {head}
       <div className="actual-missing">
-        <div className="am-title">{settingOff ? t("ui.actual_run.setting_off") : state.error.message}</div>
+        <div className="am-title">{settingOff ? t("ui.actual_run.setting_off", { engine: serverName(engine, product) }) : state.error.message}</div>
         <p className="am-body">
           {populationUnverified || identityUnverified ? state.error.hint : settingOff ? (
-            tx("ui.actual_run.setting_explain", {}, { setting: <span className="mono">LAST_QUERY_PLAN_STATS</span> })
+            tx("ui.actual_run.setting_explain", { engine: serverName(engine, product) }, { setting: <span className="mono">LAST_QUERY_PLAN_STATS</span> })
           ) : evidencePresentation(engine).retained_actual_plans ? (
             state.error.hint
           ) : (

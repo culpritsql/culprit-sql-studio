@@ -25,6 +25,7 @@ import { MarkButton } from "./MarkButton";
 import { shownConnection } from "../lib/store";
 import { rangeLabel, when } from "./TimeChart";
 import { useResource } from "../lib/use-resource";
+import { engineLabel } from "../lib/engines";
 
 const GROUPS: { status: ChangeStatus; label: () => string; hint: () => string; tone: string }[] = [
   { status: "regressed", label: () => t("ui.what_changed.group.regressed"), hint: () => t("ui.what_changed.group.regressed_hint"), tone: "high" },
@@ -81,9 +82,10 @@ export function sentence(c: QueryChange, changes: Changes): string {
     if (!s) return t("ui.what_changed.sentence.changed", { direction, ratio });
     const at = s.at ? when(Date.parse(s.at)) : null;
     if (named) {
+      const engine = engineLabel(changes.engine);
       return at != null
-        ? t("ui.what_changed.sentence.switched_named_at", { direction, ratio, at, from: s.from, to: s.to })
-        : t("ui.what_changed.sentence.switched_named", { direction, ratio, from: s.from, to: s.to });
+        ? t("ui.what_changed.sentence.switched_named_at", { direction, ratio, engine, at, from: s.from, to: s.to })
+        : t("ui.what_changed.sentence.switched_named", { direction, ratio, engine, from: s.from, to: s.to });
     }
     return at != null ? t("ui.what_changed.sentence.switched_at", { direction, ratio, at }) : t("ui.what_changed.sentence.switched", { direction, ratio });
   };

@@ -2,7 +2,7 @@ import { Clock, Cpu, Database, Gauge, HardDrive, Scale, TriangleAlert, Users } f
 import type { ReactNode } from "react";
 import { useViewer } from "./host.js";
 import type { Translate } from "./messages.js";
-import { actualFacts, estRowsForRuns, measuredRunWords } from "./plan.js";
+import { actualFacts, estRowsForRuns, measuredRunWords, planEngineName } from "./plan.js";
 import type { ViewerPlan } from "./viewer-plan.js";
 
 function where(t: Translate, node: { op: string; object: string | null }): string {
@@ -121,7 +121,7 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
         </p>
       )}
       {memory && (
-        <div className="as-memory" title={t("ui.actual_summary.memory_hint")}>
+        <div className="as-memory" title={t("ui.actual_summary.memory_hint", { engine: planEngineName(plan) })}>
           <span className="as-label">{t("ui.actual_summary.memory")}</span>
           <span className="as-bar" aria-hidden>
             <span style={{ width: `${Math.min(100, (memory.used / memory.granted) * 100)}%` }} />
@@ -153,7 +153,7 @@ export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id
       )}
       {!f.timed && (
         <div className="as-note">
-          <TriangleAlert size={12} /> {f.lastRunAt ? t("ui.actual_summary.untimed_past") : t("ui.actual_summary.untimed_run")}
+          <TriangleAlert size={12} /> {f.lastRunAt ? t("ui.actual_summary.untimed_past", { engine: planEngineName(plan) }) : t("ui.actual_summary.untimed_run")}
         </div>
       )}
       {callouts.length > 0 && (
