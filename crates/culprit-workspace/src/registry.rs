@@ -8,8 +8,6 @@ pub(crate) mod mssql;
 pub(crate) mod mysql_server_tests;
 #[cfg(feature = "postgres")]
 pub(crate) mod postgres;
-#[cfg(feature = "yugabyte")]
-mod yugabyte;
 
 use crate::{Provider, ProviderRegistration};
 use culprit_model::{
@@ -18,11 +16,11 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte"))]
+#[cfg(any(feature = "mssql", feature = "postgres"))]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{connection::ConnectionSpec, recipes::DeclaredReads};
 use culprit_provider_contract::ProviderDeclaration;
-#[cfg(any(feature = "mssql", feature = "postgres", feature = "yugabyte"))]
+#[cfg(any(feature = "mssql", feature = "postgres"))]
 use std::sync::Arc;
 
 /// What the package of an engine's adapter says about itself.
@@ -37,8 +35,6 @@ const INSTALLED: &[Installed] = &[
     (engine_ids::MSSQL, culprit_mssql_provider::capture_recipes::DECLARED_READS, mssql_registration),
     #[cfg(feature = "postgres")]
     (engine_ids::POSTGRES, culprit_postgres_provider::recipes::DECLARED_READS, postgres_registration),
-    #[cfg(feature = "yugabyte")]
-    (engine_ids::YUGABYTE, culprit_yugabyte_provider::recipes::DECLARED_READS, yugabyte_registration),
 ];
 
 fn installed(engine: &EngineId) -> Option<&'static Installed> {
@@ -143,24 +139,6 @@ pub(crate) fn driver_registration(
     }
     let (_, reads, register) = installed(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
     Ok(register().map_err(DriverSelectionError::Registration)?.with_rights(reads.rights))
-}
-
-#[cfg(feature = "yugabyte")]
-fn yugabyte_registration() -> Result<ProviderRegistration> {
-    ProviderRegistration::new(
-        engine_ids::YUGABYTE,
-        Arc::new(|spec, context| {
-            let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
-                spec,
-                driver_owner(spec, &context, engine_ids::YUGABYTE)?,
-                culprit_pgwire_host::observe(&context),
-            )?;
-            context.complete_reader_coverage();
-            Ok(Box::new(yugabyte::YugabyteBinding(driver)))
-        }),
-        crate::ProviderConstructionPolicy::DeferredNativeWork,
-        yugabyte::declarations(),
-    )
 }
 
 #[cfg(feature = "postgres")]
@@ -348,8 +326,6 @@ mod tests {
             (engine_ids::MSSQL, mssql::recipes::declarations),
             #[cfg(feature = "postgres")]
             (engine_ids::POSTGRES, postgres::declarations),
-            #[cfg(feature = "yugabyte")]
-            (engine_ids::YUGABYTE, yugabyte::declarations),
         ];
         for (engine, catalog) in catalogs {
             assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");

@@ -19,7 +19,7 @@ auth-aws = ["dep:culprit-auth-aws"]
 auth-azure = ["dep:culprit-auth-azure", "dep:culprit-http", "dep:ureq"]
 mssql = ["dep:culprit-mssql-provider"]
 postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host", "culprit-native-collector?/postgres"]
-yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
+yugabyte = ["dep:culprit-yugabyte-host"]
 mysql = ["dep:culprit-mysql-host"]
 sqlite = ["dep:culprit-sqlite-host"]
 clickhouse = ["dep:culprit-clickhouse-host"]
@@ -115,7 +115,7 @@ culprit-store-clickhouse = { workspace = true, optional = true, default-features
 culprit-mssql-provider = { workspace = true, optional = true }
 culprit-postgres-provider = { workspace = true, optional = true }
 culprit-clickhouse-host = { workspace = true, optional = true }
-culprit-yugabyte-provider = { workspace = true, optional = true }
+culprit-yugabyte-host = { workspace = true, optional = true }
 culprit-mysql-host = { workspace = true, optional = true }
 culprit-sqlite-host = { workspace = true, optional = true }
 culprit-notify = { workspace = true, optional = true }

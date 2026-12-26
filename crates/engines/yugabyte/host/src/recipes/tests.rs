@@ -1,5 +1,5 @@
-use super::super::focus_fixture::{foreign_dataset, original_focus};
 use super::*;
+use crate::focus_fixture::{foreign_dataset, original_focus};
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,

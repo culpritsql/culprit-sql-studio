@@ -126,6 +126,7 @@ presentation_rank = 2
 comparison_rank = 3
 sql_syntax = "postgres"
 products = ["yugabyte"]
+host = true
 
 [engines.knowledge]
 package = "culprit-yugabyte-knowledge"

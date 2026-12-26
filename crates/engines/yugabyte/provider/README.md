@@ -14,13 +14,13 @@ Read YugabyteDB YSQL and DocDB diagnostics for Culprit.
 ## How it fits
 
 The provider returns native YSQL and DocDB observations and settles each PostgreSQL wire session.
-Workspace installs the interactive and telemetry routes. Its YugabyteDB binding passes the settled facts
-to Core for snapshot composition and paged delivery.
+The [host package](../host/src/lib.rs) declares the interactive and telemetry routes to Workspace. It passes the settled
+facts to Core for snapshot composition and paged delivery.
 
 ## Main entry points
 
 - [`YugabyteProvider`](src/lib.rs): provider construction and operation dispatch.
-- [Workspace recipes](../../../culprit-workspace/src/registry/yugabyte/recipes.rs) declare and open the installed telemetry routes.
+- [Host recipes](../host/src/recipes.rs) declare and open the installed telemetry routes.
 - [Plan capture](../knowledge/src/plan_capture.rs) retains the native DocDB plan.
 - [Knowledge reads](../knowledge/src/reads.rs) own source projections and decoders.
 - [`sources`](../knowledge/src/scan_sources.rs): native sources and their permissions.

@@ -97,9 +97,9 @@ MSSQL_FULL_TEXT_TESTS = (
 MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
                      "owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles")
 MSSQL_STOP_MEASUREMENT = "read::native_tests::stops::a_stopped_read_says_how_it_ended"
-YUGABYTE_REGISTRY = "registry::yugabyte::"
-YUGABYTE_SINGLE_MODULES = (YUGABYTE_REGISTRY + "native_tests::", YUGABYTE_REGISTRY + "database_tests::")
-YUGABYTE_CLUSTER_MODULE = YUGABYTE_REGISTRY + "cluster_tests::"
+YUGABYTE_HOST = "culprit-yugabyte-host"
+YUGABYTE_SINGLE_MODULES = ("real_server::native_tests::", "real_server::database_tests::")
+YUGABYTE_CLUSTER_MODULE = "real_server::cluster_tests::"
 # Restarts the server. It runs last, because Docker gives the restarted container another port.
 RESTART_TEST = "restarted_server_has_ended_a_cut_read"
 OPTIONAL_NATIVE_MODULES = {
@@ -693,7 +693,7 @@ SELECT 1;"""
     def test(self, crate, selection, *, library=True, skip=None, environment=None, test_features=()):
         skips = [skip] if isinstance(skip, str) else list(skip or [])
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
-        if self.fixture.engine == "yugabyte" and crate == "culprit-workspace" and library:
+        if self.fixture.engine == "yugabyte" and crate == YUGABYTE_HOST:
             skips.append(YUGABYTE_CLUSTER_MODULE)
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
@@ -714,7 +714,7 @@ SELECT 1;"""
                         or selection == MSSQL_STRICT_WRITER):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
-                    library = crate != "culprit-workspace" or selection.startswith(YUGABYTE_REGISTRY)
+                    library = crate != "culprit-workspace"
                     self.test(crate, selection, library=library, skip=None)
             return
         fixture = self.fixture
@@ -775,7 +775,7 @@ SELECT 1;"""
         else:
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             for module in YUGABYTE_SINGLE_MODULES:
-                self.test("culprit-workspace", module)
+                self.test(YUGABYTE_HOST, module)
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
             self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
@@ -1176,7 +1176,7 @@ class YugabyteCluster:
                                        "-X", "-v", "ON_ERROR_STOP=1", "-U", "yugabyte", "-d", database), input=sql)
 
     def verify(self, selected_tests=None):
-        for crate, selection in selected_tests or [("culprit-workspace", YUGABYTE_CLUSTER_MODULE)]:
+        for crate, selection in selected_tests or [(YUGABYTE_HOST, YUGABYTE_CLUSTER_MODULE)]:
             run_tests(self.commands, crate, selection, self.environment, library=True, skip=YUGABYTE_SINGLE_MODULES)
 
     def close(self):

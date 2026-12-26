@@ -431,9 +431,9 @@ fn fixture_owner() -> Engine {
 #[tokio::test]
 #[ignore = "requires the seeded disposable three-node cluster and CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
-    use crate::{TelemetryProvider, TelemetryRequest};
     use culprit_core::telemetry::*;
     use culprit_protocol::SourceShutdown;
+    use culprit_provider_contract::{TelemetryProvider, TelemetryRequest};
     let _fixture = CLUSTER.lock().await;
     let mut sources = Vec::new();
     for endpoint in [Endpoint::First, Endpoint::Second] {

@@ -1627,8 +1627,8 @@ class YugabyteSelections(unittest.TestCase):
             ("culprit-workspace", "live_providers::live_registered_provider", False),
             ("culprit-workspace", "live_providers::live_measured_plan_", False),
             ("culprit-workspace", "live_providers::native_telemetry_", False),
-            ("culprit-workspace", "registry::yugabyte::native_tests::", True),
-            ("culprit-workspace", "registry::yugabyte::database_tests::", True),
+            (smoke.YUGABYTE_HOST, "real_server::native_tests::", True),
+            (smoke.YUGABYTE_HOST, "real_server::database_tests::", True),
             ("culprit-yugabyte-provider", "wire_tests::live_ysql_", True),
             ("culprit-yugabyte-provider", "interactive_tests::wire::live::", True),
             ("culprit-workspace", "services::live_native_", False),
@@ -1637,22 +1637,22 @@ class YugabyteSelections(unittest.TestCase):
         self.assertEqual([case[:3] for case in defaults], expected)
         self.assertEqual(self.selections(self.database, [case[:2] for case in expected]), defaults)
 
-    def test_cluster_defaults_and_explicit_filters_use_the_workspace_library(self):
-        cluster = "registry::yugabyte::cluster_tests::"
+    def test_cluster_defaults_and_explicit_filters_use_the_host_package(self):
+        cluster = "real_server::cluster_tests::"
         defaults = self.selections(self.cluster)
-        self.assertEqual([case[:3] for case in defaults], [("culprit-workspace", cluster, True)])
-        self.assertEqual(self.selections(self.cluster, [("culprit-workspace", cluster)]), defaults)
+        self.assertEqual([case[:3] for case in defaults], [(smoke.YUGABYTE_HOST, cluster, True)])
+        self.assertEqual(self.selections(self.cluster, [(smoke.YUGABYTE_HOST, cluster)]), defaults)
         case = cluster + "live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces"
-        self.assertEqual(self.selections(self.cluster, [("culprit-workspace", case)])[0][:3],
-                         ("culprit-workspace", case, True))
+        self.assertEqual(self.selections(self.cluster, [(smoke.YUGABYTE_HOST, case)])[0][:3],
+                         (smoke.YUGABYTE_HOST, case, True))
 
-    def test_broad_registry_filter_keeps_each_live_module_on_its_own_fixture(self):
-        prefix = "registry::yugabyte::"
+    def test_a_broad_filter_keeps_each_live_module_on_its_own_fixture(self):
+        prefix = "real_server::"
         for fixture, modules in ((self.database, ["native_tests", "database_tests"]),
                                  (self.cluster, ["cluster_tests"])):
             with self.subTest(fixture=type(fixture).__name__):
-                [selection] = self.selections(fixture, [("culprit-workspace", prefix)])
-                self.assertEqual(selection[:3], ("culprit-workspace", prefix, True))
+                [selection] = self.selections(fixture, [(smoke.YUGABYTE_HOST, prefix)])
+                self.assertEqual(selection[:3], (smoke.YUGABYTE_HOST, prefix, True))
                 admitted = [name for name in ("native_tests", "database_tests", "cluster_tests")
                             if not any(skip in prefix + name + "::" for skip in selection[3])]
                 self.assertEqual(admitted, modules)

@@ -1,23 +1,48 @@
 //! Bind settled Yugabyte operations and owner-native plans at provider registration.
-use crate::{Provider, ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{
     LiveState, SnapshotAcquisition,
     facts::yugabyte::{bind_plan, bind_progress, bind_sessions},
 };
 use culprit_model::{
-    ServerInfo,
+    Engine, ServerInfo,
     error::Result,
     interactive::{ExplainMode, ResultSet},
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_yugabyte_provider::{YugabyteProvider, component_version};
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_provider_contract::{
+    Provider, ProviderConstructionPolicy, ProviderDeclaration, ProviderReadContext, ProviderReads, TelemetryProvider,
+    TelemetryRequest,
+};
+use culprit_yugabyte_provider::{YugabyteProvider, component_version, recipes::DECLARED_READS};
 
-pub(super) struct YugabyteBinding(pub(super) YugabyteProvider);
+pub fn declaration() -> ProviderDeclaration {
+    ProviderDeclaration {
+        engine: culprit_portable_roster::engine_ids::YUGABYTE,
+        reads: DECLARED_READS,
+        construction: ProviderConstructionPolicy::DeferredNativeWork,
+        open: |spec, owner, context| Ok(Box::new(YugabyteBinding::open(spec, owner, context)?)),
+        recipes: recipes::declarations(),
+        // None of its reads is approved to run on its own, so none belongs to the default schedule either.
+        builtin_safety: None,
+        profile_selectors: Vec::new(),
+    }
+}
+
+struct YugabyteBinding(YugabyteProvider);
+
+impl YugabyteBinding {
+    fn open(spec: &ConnectionSpec, owner: Engine, context: ProviderReadContext) -> Result<Self> {
+        let driver = YugabyteProvider::new_in(spec, owner, culprit_pgwire_host::observe(&context))?;
+        context.complete_reader_coverage();
+        Ok(Self(driver))
+    }
+}
 
 #[async_trait::async_trait]
 impl ProviderReads for YugabyteBinding {
-    fn engine(&self) -> culprit_model::Engine {
+    fn engine(&self) -> Engine {
         self.0.engine()
     }
     fn collector_version(&self) -> culprit_model::ComponentVersion {
@@ -79,7 +104,7 @@ impl Provider for YugabyteBinding {
 }
 
 mod recipes;
-pub(super) use recipes::declarations;
+
 #[async_trait::async_trait]
 impl TelemetryProvider for YugabyteBinding {
     fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
@@ -96,19 +121,14 @@ impl TelemetryProvider for YugabyteBinding {
         recipes::open(&self.0, request)
     }
 }
-#[cfg(test)]
-mod native_tests;
 
 #[cfg(test)]
 mod focus_fixture;
 #[cfg(test)]
 mod idle_blocker;
-
-#[cfg(test)]
-mod cluster_tests;
-#[cfg(test)]
-mod database_tests;
 #[cfg(test)]
 mod maintenance_progress;
 #[cfg(test)]
 mod progress_source;
+#[cfg(test)]
+mod real_server;

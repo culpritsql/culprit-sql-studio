@@ -70,11 +70,11 @@ fn bounded_request(registration: &Registration, request: &CollectionRequest) -> 
     request.within(&registration.limit)
 }
 
-pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
+pub(super) fn declarations() -> Vec<RecipeDescriptor> {
     REGISTRATIONS.iter().map(bind_descriptor).collect()
 }
 
-pub(crate) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+pub(super) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let registration =

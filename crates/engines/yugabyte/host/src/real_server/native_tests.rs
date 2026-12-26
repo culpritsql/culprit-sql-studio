@@ -1,6 +1,5 @@
-use super::focus_fixture::foreign_dataset;
-use super::{YugabyteBinding, YugabyteProvider};
-use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
+use super::YugabyteBinding;
+use crate::focus_fixture::foreign_dataset;
 use culprit_core::telemetry::*;
 use culprit_model::error::ErrorCode;
 use culprit_model::{
@@ -11,6 +10,9 @@ use culprit_model::{Environment, MeasurementScope};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{ActivityBlockingStatus, ActivityPopulation, CollectionBudget, SourceShutdown};
+use culprit_provider_contract::{ProviderReads, TelemetryProvider, TelemetryRequest};
+use culprit_yugabyte_provider::YugabyteProvider;
+
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
