@@ -1,7 +1,7 @@
 //! Render recorded controller history without replaying native decisions or reopening originals.
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::{Result, format, locate_error, t};
+use culprit_model::{Result, UtcInstant, format, locate_error, t};
 use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
@@ -316,6 +316,11 @@ fn evidence_links<E: ReportedEpisode>(
     }
     evidence
 }
+/// Nobody saw this trouble end. Its answer says so too, because it still tells what to do.
+pub fn no_longer_observed(last_seen_at: &UtcInstant) -> Message {
+    let last = MessageValue::Timestamp(last_seen_at.to_string());
+    message!("view.incident_history.no_longer_observed", last = last)
+}
 fn recorded_reasons<E: ReportedEpisode>(
     revision: &DiagnosticRevision<E, E::Intent>,
     mut reasons: Vec<Message>,
@@ -324,8 +329,7 @@ fn recorded_reasons<E: ReportedEpisode>(
 ) -> Vec<Message> {
     let episode = revision.episode.history();
     if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
-        let last = MessageValue::Timestamp(episode.last_seen_at.to_string());
-        reasons.push(message!("view.incident_history.no_longer_observed", last = last));
+        reasons.push(no_longer_observed(&episode.last_seen_at));
     }
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));

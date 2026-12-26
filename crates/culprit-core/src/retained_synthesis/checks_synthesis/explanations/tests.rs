@@ -1,4 +1,6 @@
-use super::{DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord};
+use super::{
+    DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord,
+};
 use crate::telemetry::{EngineSignal, SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -244,4 +246,12 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     let explanation = IncidentExplanations::new(&[&poll]).for_episode_in(&episode, &roster).unwrap().explanation;
     let told = explanation.victim_summary.expect("the poll names the wait").render();
     assert!(told.contains("7:1:4144") && told.contains("PAGELATCH_EX"), "{told}");
+
+    // Once nobody reads its database any more, the answer is the same and says that nobody has looked since.
+    let mut unobserved = episode.clone();
+    unobserved.lifecycle = DiagnosticLifecycle::NoLongerObserved;
+    let last = IncidentExplanations::new(&[&poll]).for_episode_in(&unobserved, &roster).unwrap().explanation;
+    let nobody_looked = culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at);
+    assert!(!explanation.limitations.contains(&nobody_looked) && last.limitations.contains(&nobody_looked));
+    assert_eq!((&last.action, &last.claims), (&explanation.action, &explanation.claims));
 }

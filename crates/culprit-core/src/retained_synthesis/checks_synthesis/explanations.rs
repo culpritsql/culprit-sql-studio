@@ -172,6 +172,7 @@ impl<'a> IncidentExplanations<'a> {
             alone => alone?,
         };
         case.go_without_evidence();
+        say_if_unobserved(episode, &mut case);
         Ok((case.judge(episode.signal.responsible()), earlier))
     }
 
@@ -332,6 +333,7 @@ impl<'a> IncidentExplanations<'a> {
         for sentence in whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now()).chain(goes_on) {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
+        say_if_unobserved(episode, &mut case);
         Ok(case.judge(episode.signal.responsible()))
     }
 
@@ -405,6 +407,13 @@ impl<'a> IncidentExplanations<'a> {
 /// An incident about one task starts at its page. The request belongs to the poll that the page was read for.
 fn opened_in(episode: &DiagnosticEpisode) -> &DiagnosticEvidenceRef {
     episode.signal.task_point().map_or(&episode.first, |point| point.parent)
+}
+
+/// The trouble may still be there, so the answer keeps what to do about it. But nobody has looked since.
+fn say_if_unobserved(episode: &DiagnosticEpisode, case: &mut CaseExplanation) {
+    if episode.lifecycle == DiagnosticLifecycle::NoLongerObserved {
+        case.add_limitation(culprit_checks::views::incident_history::no_longer_observed(&episode.last_seen_at));
+    }
 }
 
 fn from_report<'a>(
