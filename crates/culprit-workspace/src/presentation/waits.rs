@@ -1,9 +1,8 @@
 //! Select retained wait drill-downs for the shared presentation boundary.
 
-use crate::reports::mssql::CompletedSpillReport;
-use crate::reports::mssql::PageWaitReport;
-use crate::reports::mssql::PerformanceCounterReport;
-use crate::reports::mssql::{CompilationReport, InstanceResourceReport};
+use crate::reports::mssql::{
+    CompilationReport, CompletedSpillReport, InstanceResourceReport, PageWaitReport, PerformanceCounterReport,
+};
 use culprit_core::{
     Report, ResolvedReport, StatementWorkReport,
     facts::mssql::{own_reports, scan},

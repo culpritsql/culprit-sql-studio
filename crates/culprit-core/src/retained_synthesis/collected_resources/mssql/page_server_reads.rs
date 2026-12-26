@@ -1,5 +1,5 @@
 //! Original runtime and optional definitions keep independent authenticated source/row/read contexts.
-use super::{CollectionDescription, EvidenceCapture, Result, TelemetryRecord, invalid};
+use super::super::{CollectionDescription, EvidenceCapture, Result, TelemetryRecord, admit_selected, invalid};
 use crate::page_server_read_report::CollectedPageServerReadsAnalysis;
 use culprit_evidence::original_projection::query_history::QueryDefinitionSelection;
 use culprit_model::locate_error;
@@ -14,10 +14,10 @@ pub fn page_server_reads_in(
     roster: &culprit_model::Roster,
 ) -> Result<CollectedPageServerReadsAnalysis> {
     roster.require(&capture.source().target.engine())?;
-    super::admit_selected(capture, roster)?;
+    admit_selected(capture, roster)?;
     if let Some(definitions) = definitions {
         roster.require(&definitions.source().target.engine())?;
-        super::admit_selected(definitions, roster)?;
+        admit_selected(definitions, roster)?;
     }
     page_server_reads(capture, definitions)
 }
