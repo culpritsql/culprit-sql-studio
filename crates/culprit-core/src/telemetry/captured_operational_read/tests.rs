@@ -183,7 +183,7 @@ fn all_original_sources_positions_and_exact_values_survive_roundtrip_without_nat
 }
 
 #[test]
-fn checking_all_operational_rows_selects_the_sample_policy_once() {
+fn checking_all_operational_rows_looks_up_no_policy_for_each_row() {
     use culprit_model::lookup_observer::observe_policy;
     use culprit_protocol::captured_snapshot::CapturedPopulation;
 
@@ -192,7 +192,7 @@ fn checking_all_operational_rows_selects_the_sample_policy_once() {
     let (result, _, native, _) =
         observe_policy(|| original.description.validate_population(&original.observations, original.read_complete));
     result.unwrap();
-    assert_eq!(native, 1);
+    assert_eq!(native, 0);
 }
 
 #[test]

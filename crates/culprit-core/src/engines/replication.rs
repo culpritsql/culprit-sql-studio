@@ -17,7 +17,8 @@ fn every_policy() -> impl Iterator<Item = &'static ReplicationPolicy> {
 
 /// The same name of a view qualifies an empty read, a retained row and its exported owner.
 pub(crate) fn view_owner(source: &str) -> OwnerWalkResult<Option<EngineId>> {
-    owner_of(|engine| engine.replication.as_ref().is_some_and(|own| (own.owns_view)(source)))
+    let owner = owner_of(|engine| engine.replication.as_ref().is_some_and(|own| (own.owns_view)(source)))?;
+    Ok(owner.map(|engine| engine.id().clone()))
 }
 
 pub(crate) fn requires_own_fact(source: &str) -> bool {

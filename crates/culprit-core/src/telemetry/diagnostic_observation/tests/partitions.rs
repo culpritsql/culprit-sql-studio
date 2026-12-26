@@ -150,7 +150,7 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
     request.original = row.as_ref().clone();
     *unsupported.basis = receipt;
     assert!(unsupported.is_valid());
-    assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 0, 2, 0));
+    assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 0, 1, 0));
 }
 
 #[test]

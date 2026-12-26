@@ -2,7 +2,7 @@
 
 use super::native::registry;
 use culprit_check_kit::evidence::requirements::EvidencePolicy;
-use culprit_check_kit::own_policies::{CounterPolicy, OwnPolicies, SettingPolicy, is_named_after};
+use culprit_check_kit::own_policies::{CounterPolicy, OwnEngine, OwnPolicies, SettingPolicy, is_named_after};
 use culprit_check_kit::{sql_lint::SqlLintContribution, wait_policy::WaitPolicy};
 use culprit_model::{EngineId, OwnerWalkResult};
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
@@ -58,9 +58,8 @@ pub(crate) fn every_engine() -> impl Iterator<Item = &'static OwnPolicies> {
 }
 
 /// Whose it is. Nobody's may still be valid, but two engines that claim the same must fail.
-pub(crate) fn owner_of(claims: impl Fn(&OwnPolicies) -> bool) -> OwnerWalkResult<Option<EngineId>> {
-    let owner = registry::builtin().claimant(|entry| claims(&entry.own.policies))?;
-    Ok(owner.map(|entry| entry.id().clone()))
+pub(crate) fn owner_of(claims: impl Fn(&OwnPolicies) -> bool) -> OwnerWalkResult<Option<&'static OwnEngine>> {
+    Ok(registry::builtin().claimant(|entry| claims(&entry.own.policies))?.map(|entry| entry.own))
 }
 
 /// Whether the engine declares this section of labels and values.
