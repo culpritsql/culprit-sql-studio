@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, RetainedRecord,
-    derived_diagnosis::{DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription},
+    derived_diagnosis::{DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, JUDGED_INPUT},
     replication_pressure::ReplicationSource,
 };
 use std::collections::BTreeMap;
@@ -67,7 +67,7 @@ where
                 ChangeInput::Settings(settings) => settings.comparison.evaluation(),
                 ChangeInput::Replication(pair) => pair.evaluation(),
                 ChangeInput::Jobs(jobs) => {
-                    DerivedChangeEvaluation::JobExecutions { input: 0, assessment: jobs.assessment.clone() }
+                    DerivedChangeEvaluation::JobExecutions { input: JUDGED_INPUT, assessment: jobs.assessment.clone() }
                 }
             })
             .collect()

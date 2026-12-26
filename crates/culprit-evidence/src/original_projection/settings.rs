@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, RetainedRecord, SourcePartition, StateSnapshotDescription,
-    derived_diagnosis::DerivedChangeEvaluation,
+    derived_diagnosis::{DerivedChangeEvaluation, JUDGED_INPUT},
     settings::SettingObservation,
     synthesis_catalog::{CatalogCutoff, CatalogRole},
 };
@@ -74,7 +74,7 @@ impl<'a, D: RetainedRecord> Candidates<'a, D> {
             self.selected.issue(Issue::UnqualifiedCatalogScope);
             return Ok(());
         };
-        let role = if input == 0 { CatalogRole::Primary } else { CatalogRole::Companion };
+        let role = if input == usize::from(JUDGED_INPUT) { CatalogRole::Primary } else { CatalogRole::Companion };
         match self.cutoff.admit(original.collected_until(), role) {
             Ok(until) => self.records.push(Candidate {
                 original,

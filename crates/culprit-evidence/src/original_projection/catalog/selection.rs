@@ -17,6 +17,7 @@ use crate::{
 use culprit_model::{Result, Roster, derived_diagnosis::DerivedContextIssue as Issue, locate_error};
 use culprit_protocol::{
     CatalogHeads, DatasetFields, RetainedRecord, StateSnapshotDescription,
+    derived_diagnosis::JUDGED_INPUT,
     settings::SettingObservation,
     synthesis_catalog::{CatalogPolicy, CatalogRole, SavedNumbers, SavedObject},
 };
@@ -58,17 +59,17 @@ where
     /// Non-catalog captures are outside this analysis, even when present in the same batch.
     pub fn standalone(primary: Original<'a, D::Row>, originals: &'a [Original<'a, D::Row>]) -> Result<Self> {
         let header = primary.source().catalog_snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        if originals.first().is_some_and(|head| head.original() != primary.original()) {
+        if originals.get(usize::from(JUDGED_INPUT)).is_some_and(|head| head.original() != primary.original()) {
             return Err(locate_error!(invalid()));
         }
         let inputs = Self { primary, originals, role: CatalogRole::Primary };
-        let requested = Candidate { input: 0, original: primary, header };
+        let requested = Candidate { input: JUDGED_INPUT.into(), original: primary, header };
         for candidate in std::iter::once(requested).chain(inputs.candidates()) {
             let source = candidate.original.source();
             let scope = source.catalog_scope().ok_or_else(|| locate_error!(invalid()))?;
             if !source.target().is_valid()
                 || source.target().database().is_none()
-                || (candidate.input == 0 && !scope.partition.is_qualified())
+                || (candidate.input == usize::from(JUDGED_INPUT) && !scope.partition.is_qualified())
                 || !candidate.header.is_valid()
                 || candidate.original.records().len() > candidate.header.records as usize
             {
@@ -121,7 +122,12 @@ where
             } else {
                 Self::authenticate(primary)?;
             }
-            settings.consider(0, primary, header, qualify(&policy, primary.source(), primary.source()))?;
+            settings.consider(
+                JUDGED_INPUT.into(),
+                primary,
+                header,
+                qualify(&policy, primary.source(), primary.source()),
+            )?;
         }
         let selection = inputs.rank(policy, roster, Some(&mut settings))?;
         Ok(ReplayCatalog { selection, changes: settings.finish()?, primary_settings })

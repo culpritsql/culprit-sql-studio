@@ -34,7 +34,7 @@ pub use case::{
     CaseVerdict, DefinedQuery, DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
 };
 pub use changes::DerivedChange;
-pub use description::DerivedDiagnosisDescription;
+pub use description::{DerivedDiagnosisDescription, JUDGED_INPUT};
 pub use evaluation::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
 
 pub const MAX_DERIVED_REFERENCES: usize = 256;

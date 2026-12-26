@@ -3,7 +3,7 @@ use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
 use culprit_model::{CaptureIdentity, Result, Roster, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, MAX_SYNTHESIS_CAPTURES,
-    ReferenceCoverage, ReplaySource, RetainedRecord, TelemetryStream,
+    ReferenceCoverage, ReplaySource, RetainedRecord, TelemetryStream, derived_diagnosis::JUDGED_INPUT,
 };
 
 pub mod activity;
@@ -44,7 +44,7 @@ impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
     where
         D::Source: ReplaySource,
     {
-        let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
+        let primary = *originals.get(usize::from(JUDGED_INPUT)).ok_or_else(|| locate_error!(invalid()))?;
         if originals.len() > MAX_SYNTHESIS_CAPTURES {
             return Err(locate_error!(invalid()));
         }
@@ -61,6 +61,12 @@ impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
 
     pub fn primary(&self) -> &'a OriginalProjection<'a, D> {
         self.primary
+    }
+
+    /// What the judged one is compared with. Each has its number among the inputs of the analysis.
+    pub fn others(&self) -> impl Iterator<Item = (usize, &'a OriginalProjection<'a, D>)> + use<'a, D> {
+        let numbered = self.originals.iter().copied().enumerate();
+        numbered.filter(|(input, _)| *input != usize::from(JUDGED_INPUT))
     }
 
     pub fn all(&self) -> &'a [&'a OriginalProjection<'a, D>] {

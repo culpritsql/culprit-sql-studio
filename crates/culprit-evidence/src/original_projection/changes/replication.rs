@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     capture_digest,
-    derived_diagnosis::DerivedChangeEvaluation,
+    derived_diagnosis::{DerivedChangeEvaluation, JUDGED_INPUT},
     replication_pressure::{
         ReplicationMeasurement, ReplicationReadings, ReplicationSource, qualified_context, replication_history,
         replication_series,
@@ -36,7 +36,7 @@ where
     Row::Source: ReplicationSource<Record = Row>,
 {
     let originals = selection.all();
-    let candidates = originals.iter().enumerate().skip(1).map(|(index, original)| (index, original.source()));
+    let candidates = selection.others().map(|(index, original)| (index, original.source()));
     let series = replication_series(selection.primary().source(), candidates)?;
     Ok(series.preceding.first().map(|&index| originals[index]))
 }
@@ -48,10 +48,8 @@ where
     pub(super) fn select(selection: &SelectedOriginals<'a, Row>) -> Result<Option<Self>> {
         let after = selection.primary();
         let originals = selection.all();
-        let history = replication_history(
-            after.source(),
-            originals.iter().enumerate().skip(1).map(|(index, original)| (index, original.source())),
-        )?;
+        let candidates = selection.others().map(|(index, original)| (index, original.source()));
+        let history = replication_history(after.source(), candidates)?;
         let Some(&index) = history.preceding.first() else { return Ok(None) };
         let before = originals[index];
         if !before.is_read_complete() || !after.is_read_complete() {
@@ -71,7 +69,7 @@ where
     pub(super) fn evaluation(&self) -> DerivedChangeEvaluation {
         DerivedChangeEvaluation::Replication {
             previous_input: self.previous_index,
-            current_input: 0,
+            current_input: JUDGED_INPUT,
             observed_after: self.observed_after.clone(),
             observed_until: self.observed_until.clone(),
         }

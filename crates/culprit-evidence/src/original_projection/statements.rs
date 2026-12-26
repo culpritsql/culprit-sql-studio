@@ -48,7 +48,7 @@ impl Companion {
             Self::PrecedingCounters => DatasetFields::StatementCounters,
         };
         let mut candidates = CompanionSelection::new(context, self)?;
-        for (position, &candidate) in originals.iter().enumerate().skip(1) {
+        for (position, &candidate) in originals.iter().enumerate() {
             let source = candidate.source();
             if candidate.capture() == primary.capture()
                 || source.target() != primary.source().target()

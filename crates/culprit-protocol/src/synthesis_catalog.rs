@@ -5,6 +5,7 @@ mod policy;
 
 pub use policy::{CatalogPolicy, SavedNumbers, SavedObject, TableNumber};
 
+use crate::derived_diagnosis::JUDGED_INPUT;
 use chrono::{DateTime, Utc};
 use culprit_model::{
     Result,
@@ -69,7 +70,7 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
     pub fn with_primary(original: &'a Original, dataset: Dataset, until: &str) -> Result<Self> {
         let mut heads = Self::as_of(until)?;
         heads.primary = Some(dataset);
-        heads.offer(CatalogCandidate { original, dataset, input: 0, until: heads.as_of.at });
+        heads.offer(CatalogCandidate { original, dataset, input: JUDGED_INPUT, until: heads.as_of.at });
         Ok(heads)
     }
 

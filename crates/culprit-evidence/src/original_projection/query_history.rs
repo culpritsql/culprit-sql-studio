@@ -46,7 +46,7 @@ where
     };
     let Some(wanted) = database(selection.primary())? else { return Ok(None) };
     let mut newest = None;
-    for &original in selection.all().iter().skip(1) {
+    for (_, original) in selection.others() {
         if original.source().history_scope().is_none() || database(original)?.as_ref() != Some(&wanted) {
             continue;
         }

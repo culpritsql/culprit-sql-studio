@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     AnalyzedHour, AssessedChecks, EvaluationSink,
     blocking::SeenWait,
-    derived_diagnosis::{DerivedFindingScope, participants::DerivedWhen},
+    derived_diagnosis::{DerivedFindingScope, JUDGED_INPUT, participants::DerivedWhen},
 };
 
 pub(super) struct FindingContext<'a> {
@@ -47,7 +47,7 @@ impl FindingContext<'_> {
     ) -> Result<()> {
         self.evaluations.record(AssessedChecks {
             owner: self.engine.owner(),
-            input: 0,
+            input: JUDGED_INPUT,
             scope,
             assessments: &report.assessments,
             locked: &report.locked,
@@ -79,7 +79,7 @@ impl FindingContext<'_> {
     pub fn record_counter_gap(&mut self, limitations: Vec<CollectedAnalysisLimit>) -> Result<()> {
         self.evaluations.record(AssessedChecks {
             owner: self.engine.owner(),
-            input: 0,
+            input: JUDGED_INPUT,
             scope: DerivedFindingScope::StatementCounters,
             assessments: &[],
             locked: &[],
