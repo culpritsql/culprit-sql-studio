@@ -23,7 +23,6 @@ mod singleton;
 pub mod sqlite;
 
 use culprit_protocol::source_observation::SampleScope;
-use culprit_protocol::source_read::ReadQuestion;
 pub(crate) use singleton::validate_snapshot_facts;
 pub mod yugabyte;
 

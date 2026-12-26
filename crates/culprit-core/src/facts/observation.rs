@@ -1,5 +1,5 @@
 //! Select the native proof carried by a recorded scope. Shared framing lives in Protocol.
-use super::{EngineFact, ask, mssql::MssqlHostFact, mysql::MysqlRecords, postgres::PostgresRecords};
+use super::{EngineFact, ask};
 use crate::telemetry::{
     ActivityBlockingFocusResult, ActivityObservation, ActivityRequestFocus, CollectionDescription, FocusedRecipeKind,
     NativeDataset, SnapshotDataset, SourceReadQuestion, StateSnapshotDescription, TelemetryCollection,

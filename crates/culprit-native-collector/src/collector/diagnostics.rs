@@ -223,10 +223,11 @@ impl NativeQueue<'_> {
     async fn failed(
         &mut self,
         SelectedInput { observation, target }: SelectedInput,
-        connection: &str,
+        connection: Option<&str>,
         error: &Error,
     ) -> Result<DiagnosticTurn> {
-        let failed = Failed { group: target.as_deref(), ..Failed::new(Stage::Analysis, &observation).of(connection) };
+        let failed = Failed { group: target.as_deref(), ..Failed::new(Stage::Analysis, &observation) };
+        let failed = connection.map_or(failed, |connection| failed.of(connection));
         if !self.outbox.records().failed(failed, error).await?.is_given_up() {
             return Ok(DiagnosticTurn::Resting);
         }
@@ -310,7 +311,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
             Err(error) if is_its_own(&error) => {
                 self.outbox.release_original_histories().await?;
                 match self.selected.take() {
-                    Some(selected) => self.failed(selected, &connection, &error).await,
+                    Some(selected) => self.failed(selected, Some(&connection), &error).await,
                     None => Err(error),
                 }
             }

@@ -4,7 +4,7 @@ use super::{Captured, ORDERS, heavy, hour_of_day, query, reopened};
 use crate::telemetry::DiagnosticRecoveryProof;
 use crate::{
     ObservationBody,
-    telemetry::{DiagnosticEpisode, ExportedRecord, OriginalEvidence, SourceObservation, TelemetryRecord},
+    telemetry::{ExportedRecord, OriginalEvidence, SourceObservation, TelemetryRecord},
     test_support::captures,
 };
 use culprit_model::{
