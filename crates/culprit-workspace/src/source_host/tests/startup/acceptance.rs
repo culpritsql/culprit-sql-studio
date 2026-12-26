@@ -329,7 +329,8 @@ async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_tra
         assert_eq!(with_role(&case, "head-blocker"), ["71"], "{holder:?}");
         let pages = collector.told_about(SHOP, 1).await;
         let [answer] = answers(&pages)[..] else { panic!("one wait, one case: {}", list(&pages)) };
-        let shown = sql(answer).unwrap_or_else(|| panic!("{holder:?}: {answer:?}\n{:#}", parsed(&case, "Participants")));
+        let shown =
+            sql(answer).unwrap_or_else(|| panic!("{holder:?}: {answer:?}\n{:#}", parsed(&case, "Participants")));
         assert!(shown.contains("dbo.stock_days"), "{holder:?}: {answer:?}");
         assert_eq!(role(answer) == Some(AnsweredStatementKind::Supported), holder == Holder::LastBatch, "{answer:?}");
     }
