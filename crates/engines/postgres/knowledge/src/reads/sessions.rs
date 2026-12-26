@@ -59,6 +59,7 @@ pub async fn live(
     if let Some(walk) = &walk {
         let names = native::activity::name_locks(reader, &mut frame, meta.version, &walk.asked);
         parts.ask(AnswerPart::ObjectName, names).await?;
+        native::activity::name_prepared(reader, &mut frame, &mut parts).await?;
         notes.extend(walk.status.is_limited().then(|| limited_walk(walk)));
     }
     let keys = frame.observations().into_iter().map(|row| row.key).collect();

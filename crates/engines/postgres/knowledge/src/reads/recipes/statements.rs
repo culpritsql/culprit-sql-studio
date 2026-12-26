@@ -4,7 +4,7 @@ use crate::reads::{native, progress::maintenance as views};
 use crate::{
     backend_activity, family,
     instance::{self, MetadataCatalogs},
-    maintenance_progress, relation_locks,
+    maintenance_progress, prepared_transactions, relation_locks,
     replication::ReplayPauseAccess,
     request_work::copy,
     retention, secondary_recovery, transaction_metadata,
@@ -19,6 +19,7 @@ pub(super) fn activity(read: &Registration, version: u32) -> Result<Vec<String>>
     statements.extend([
         backend_activity::poll_sql(version, read.limit.max_snapshot_rows as usize + 1),
         backend_activity::poll_blockers_sql(version, crate::reads::activity::MAX_BLOCKERS),
+        prepared_transactions::holders_sql(),
     ]);
     if family::statement_texts::sessions_name_statements(version) {
         statements.push(family::statement_texts::sql());
@@ -31,6 +32,7 @@ pub(super) fn blocking(read: &Registration, version: u32) -> Result<Vec<String>>
     statements.extend([
         backend_activity::blocking_edges_sql(),
         backend_activity::blocking_owner_context_sql(version, &[ACTOR_PID].into()),
+        prepared_transactions::holders_sql(),
     ]);
     if version >= native::activity::blocking::MIN_LOCK_VERSION {
         statements.push(relation_locks::focused_locks_sql());

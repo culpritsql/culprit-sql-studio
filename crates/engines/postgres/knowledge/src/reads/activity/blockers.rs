@@ -20,12 +20,13 @@ use crate::{
         activity_point::BackendPoint,
         statement_texts,
     },
+    prepared_transactions,
 };
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{Result, SourceState, UtcInstant, coverage::UnreadAnswer, time::canonical_time};
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
-    ActivityWaitOwner, CollectionStop, TransactionWaitOwner,
+    ActivityWaitOwner, CollectionStop,
     activity::{ActivityBlockingStatus, ActivityFrame, MAX_ACTIVITY_NATIVE_ROWS},
     query_definitions::seen::SeenStatements,
     text_query::{ArrayParameter, QueryRead, Row, TimedQuery},
@@ -73,7 +74,10 @@ impl Polled {
         let asked = if self.is_worth_asking() { self.first_in_line() } else { vec![] };
         if !asked.is_empty() {
             match self.read(reader, &asked).await {
-                Ok(Some(answer)) => self.attach(&asked, answer),
+                Ok(Some(answer)) => {
+                    self.attach(&asked, answer);
+                    self.name_prepared(reader).await;
+                }
                 // Nobody of them waits any more.
                 Ok(None) => (),
                 Err(error) => self.frame.snapshot.coverage.unread_blockers = Some(UnreadAnswer::because_of(&error)),
@@ -82,6 +86,13 @@ impl Polled {
             statement_texts::learn(reader, seen, PROFILE.grammar(), &mut self.frame).await;
         }
         self.frame
+    }
+
+    async fn name_prepared<R: QueryRead>(&mut self, reader: &mut R) {
+        let unnamed = prepared_transactions::behind_unnamed(self.frame.rows.iter_mut());
+        if prepared_transactions::name(reader, unnamed).await.is_err() {
+            prepared_transactions::not_answered(prepared_transactions::behind_unnamed(self.frame.rows.iter_mut()));
+        }
     }
 
     fn waiting(&self) -> impl Iterator<Item = &BackendPoint> {
@@ -138,8 +149,7 @@ impl Polled {
             None => None,
         };
         let owner = if pid == 0 {
-            // PostgreSQL doesn't say which prepared transaction it is.
-            ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared }
+            prepared_transactions::any()
         } else {
             let generation = point.as_ref().map(|point| point.key.session.generation.clone());
             ActivityWaitOwner::Session { id: pid.to_string(), generation }

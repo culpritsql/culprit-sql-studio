@@ -1,5 +1,7 @@
 //! Follow only native blocker identities reached from this database's observed waiters.
 use super::*;
+use crate::{family::session::parts::Parts, prepared_transactions};
+use culprit_protocol::activity::AnswerPart;
 pub mod capture;
 pub mod relation_locks;
 #[cfg(test)]
@@ -158,10 +160,7 @@ impl Closure {
             let mut waits = Vec::new();
             for owner in owners.pids {
                 if owner == 0 {
-                    waits.push(ActivityWaitOwner::Transaction {
-                        native_id: "0".into(),
-                        owner: TransactionWaitOwner::Prepared,
-                    });
+                    waits.push(prepared_transactions::any());
                     continue;
                 }
                 let mut generation = None;
@@ -258,6 +257,16 @@ pub async fn observe_blocking<R: QueryRead, D: DatabaseOid + ?Sized>(
         not_asked: closure.pending.len() + closure.postponed.len(),
         asked: closure.visited,
     })
+}
+
+/// Says which prepared transactions the sessions of `frame` wait for, if they wait for one.
+pub async fn name_prepared<R: QueryRead>(reader: &mut R, frame: &mut ActivityFrame, parts: &mut Parts) -> Result<()> {
+    let rows = frame.records.iter_mut().filter_map(|row| row.facts.as_mut());
+    let waiting = prepared_transactions::behind_unnamed(rows);
+    if !waiting.is_empty() {
+        parts.ask(AnswerPart::TransactionName, prepared_transactions::name(reader, waiting)).await?;
+    }
+    Ok(())
 }
 
 fn by_pid(frame: &ActivityFrame) -> Result<BTreeMap<u32, usize>> {

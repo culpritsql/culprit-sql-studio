@@ -114,6 +114,9 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             status = BlockingClosureStatus::LockEvidenceLimit;
         }
     }
+    if waits {
+        native_activity::name_prepared(reader, &mut frame, &mut parts).await?;
+    }
     if is_there {
         let keys = frame.observations().into_iter().map(|row| row.key).collect::<BTreeSet<_>>();
         let per_statement = (detail_budget(budget) / keys.len().max(1)).min(budget.max_sql_bytes as usize);
@@ -243,9 +246,10 @@ fn visible_actor(frame: &native_activity::ActivityFrame) -> Result<Option<&crate
 }
 
 /// The session's own setup, two database and member bounds, two actor reads, eight paired closure reads, the
-/// locks, the selected SQL and the progress of maintenance.
+/// locks, the selected SQL and the progress of maintenance. One more names the prepared transactions, and only if a chain
+/// ends with one.
 pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
-    max_queries: 26,
+    max_queries: 27,
     max_snapshot_rows: MAX_BLOCKING_PARTICIPANTS,
     page_rows: MAX_BLOCKING_PARTICIPANTS,
     total_bytes: 1024 * 1024,

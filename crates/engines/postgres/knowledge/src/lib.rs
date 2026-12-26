@@ -57,6 +57,7 @@ pub mod own_scans;
 mod own_schedule;
 mod own_scopes;
 pub mod paged_capture;
+mod prepared_transactions;
 pub mod recorded_statement;
 pub mod redact;
 pub mod relation_locks;

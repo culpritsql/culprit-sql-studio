@@ -609,6 +609,22 @@ pub enum DerivedUnseen {
     /// A transaction that somebody prepared for a two-phase commit, so that no session works in it. `name` is what the
     /// server calls it, if it was asked and said so.
     Prepared { name: Option<String> },
+    /// Such a transaction too. The server was asked which one it is, and nobody can say it.
+    PreparedUnnamed { why: UnnamedTransaction },
+}
+
+/// Why nobody can say which prepared transaction has a lock.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum UnnamedTransaction {
+    /// The server lists more than one that fits.
+    OneOfSeveral,
+    /// It ended before the server was asked.
+    Ended,
+    /// The server didn't answer the question.
+    NotAnswered,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

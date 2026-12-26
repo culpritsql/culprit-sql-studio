@@ -180,7 +180,11 @@ fn groups<'a, S: ActivitySession, L: ActivityLock>(
         group.nodes.push(node(index, party, waiting.contains(&at), behind, complete));
     }
     for (at, owner) in nameless {
-        groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty).nodes.push(owner);
+        let group = groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty);
+        match group.nodes.iter_mut().find(|node| node.party == owner.party) {
+            Some(marker) => marker.waiters += 1,
+            None => group.nodes.push(owner),
+        }
     }
     for (at, waiter) in waiters.into_iter().filter(|(_, waiter)| is_own_request(waiter)) {
         groups.entry(parties.root(at)).or_insert_with(WaitGroup::empty).affected.push(waiter);

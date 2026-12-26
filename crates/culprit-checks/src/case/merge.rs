@@ -56,6 +56,7 @@ impl Case {
             };
             self.join_part(part)?;
         }
+        self.name_prepared()?;
         self.settle();
         self.drop_innocent_parts();
         // Both may have left out the same ones, so their sum could count one twice.
@@ -165,7 +166,7 @@ impl Case {
 }
 
 /// What one reading doesn't know contradicts nothing.
-fn agree<T: PartialEq>(one: &Option<T>, other: &Option<T>) -> bool {
+pub(super) fn agree<T: PartialEq>(one: &Option<T>, other: &Option<T>) -> bool {
     one.as_ref().zip(other.as_ref()).is_none_or(|(one, other)| one == other)
 }
 
@@ -222,7 +223,7 @@ fn detail(entry: &DerivedParticipant) -> u8 {
 
 /// Whether the two readings disagree about one and the same moment. That a session waits now and was the head before is a
 /// change, and both hold.
-fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<bool> {
+pub(super) fn absorb(known: &mut DerivedParticipant, later: DerivedParticipant) -> Result<bool> {
     if detail(&later) > detail(known) {
         known.actor = later.actor;
     }

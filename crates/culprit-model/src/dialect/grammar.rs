@@ -601,11 +601,13 @@ impl GrammarProfile {
 
 impl GrammarProfile {
     pub fn setting_literal(&self, value: &str) -> Option<String> {
+        if is_unsigned_decimal(value) { Some(value.to_owned()) } else { self.text_literal(value) }
+    }
+
+    /// This text as the server reads it back, whatever is in it. `None` if the server has no way to write it.
+    pub fn text_literal(&self, value: &str) -> Option<String> {
         if matches!(self.setting_text_literal, SettingTextLiteral::EscapePrefixRejectNul) && value.contains('\0') {
             return None;
-        }
-        if is_unsigned_decimal(value) {
-            return Some(value.to_owned());
         }
         if matches!(self.setting_text_literal, SettingTextLiteral::HexOnUnsafeBytes)
             && value.contains(['\\', '\0', '\u{1a}'])

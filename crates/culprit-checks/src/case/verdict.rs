@@ -2,7 +2,7 @@
 //! a hypothesis.
 use super::{
     Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, end_counts::held_together, looks::waiters,
-    still_waiting::StillWaiting, words,
+    still_waiting::StillWaiting, unnamed::is_unnamed, words,
 };
 use culprit_check_kit::{severity_score, share_score};
 use culprit_model::{
@@ -94,6 +94,10 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
     let mut ends = case.ends();
     ends.sort_by_key(|end| Reverse(end.status()));
     let mut reasons = match (status, rule) {
+        // That's more than not knowing who it was.
+        (Status::Unestablished, _) if ends.iter().any(|end| is_unnamed(end.entry)) => {
+            vec![message!("view.case.who.unnamed_prepared")]
+        }
         (Status::Unestablished, Responsibility::OneOf { unknown, .. }) => vec![words::status(status), unknown()],
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
         // Its title names what has to change.

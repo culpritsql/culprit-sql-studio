@@ -7,7 +7,7 @@ use culprit_model::{
     derived_diagnosis::{
         AnsweredStatementKind, DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis,
         DerivedObjectKind, DerivedPartKind, DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState,
-        DerivedUnseen, DerivedWaitBasis,
+        DerivedUnseen, DerivedWaitBasis, UnnamedTransaction,
     },
     finding::Confidence,
     i18n::{Message, MessageValue},
@@ -240,6 +240,13 @@ pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
             message!("view.case.unseen.prepared_as", name = MessageValue::name(name))
         }
         DerivedUnseen::Prepared { name: None } => message!("view.case.unseen.prepared"),
+        DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::OneOfSeveral } => {
+            message!("view.case.unseen.prepared_one_of_several")
+        }
+        DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::Ended } => message!("view.case.unseen.prepared_ended"),
+        DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::NotAnswered } => {
+            message!("view.case.unseen.prepared_not_answered")
+        }
     });
     let mut roles: Vec<Message> = Vec::new();
     for role in participant.all_roles() {

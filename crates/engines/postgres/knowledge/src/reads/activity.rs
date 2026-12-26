@@ -33,11 +33,11 @@ pub const SOURCE: &str = "pg_stat_activity";
 const POPULATION: &str = "client backend";
 
 /// The session's own setup, two database and member bounds, one activity frame, and one question for the blockers or for
-/// the SQL of new statements.
+/// the SQL of new statements. One more names the prepared transactions, and only if one of them blocks somebody.
 /// Orders and counts take 1 to 3 ms more with 680 sessions. If somebody waits for a lock, the poll also goes once through
 /// the server's locks: 11 to 13 ms with 5 waiting sessions and 40,000 locks, and never more than the family's limit.
 pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 7, ..TELEMETRY };
+    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 8, ..TELEMETRY };
 
 /// Polls the sessions and checks at the end that it was the same server all the time. `Polled::with_last_question` comes
 /// after it: if that question takes too long, it costs the connection, and the poll no longer needs one.

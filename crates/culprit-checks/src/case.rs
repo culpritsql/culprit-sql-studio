@@ -48,6 +48,7 @@ pub mod scan;
 mod still_waiting;
 #[cfg(test)]
 mod tests;
+mod unnamed;
 mod verdict;
 pub mod words;
 pub use culprit_check_kit::who;

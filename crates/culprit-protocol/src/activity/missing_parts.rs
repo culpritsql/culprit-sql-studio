@@ -31,6 +31,8 @@ pub enum AnswerPart {
     ObjectName,
     /// How far the maintenance is that waits here.
     Progress,
+    /// Which transaction without a session has the lock.
+    TransactionName,
 }
 
 /// Why a part is missing although the question went on.
