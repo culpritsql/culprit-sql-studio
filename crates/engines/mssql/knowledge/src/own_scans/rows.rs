@@ -43,8 +43,9 @@ const DECIDED: &[(&str, RowUse)] = &[
     (sources::COMPILATION_QUEUE.name, AwaitsCheck(&[MssqlCheck::CompileQueue.name()])),
     (sources::AVAILABILITY_GROUP_STATE.name, Judged(COPIES)),
     (sources::GEO_REPLICATION_LINKS.name, Judged(COPIES)),
+    (MSSQL_AZURE_REPLICA_STATE_SOURCE, Judged(COPIES)),
+    // Which copies a database has and whom each one follows. Nothing in it says how late one is.
     (MSSQL_HYPERSCALE_REPLICAS_SOURCE, AwaitsCheck(COPIES)),
-    (MSSQL_AZURE_REPLICA_STATE_SOURCE, AwaitsCheck(COPIES)),
     (sources::TUNING_OPTIONS.name, TUNING),
     (sources::TUNING_RECOMMENDATIONS.name, TUNING),
     (sources::FORCED_PLANS.name, TUNING),

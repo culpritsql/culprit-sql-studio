@@ -343,6 +343,7 @@ fn copy<Session, Lock, Source, Row>(fact: CopyFact<'_, Fact<Session, Lock, Sourc
     match fact {
         CopyFact::Own(MssqlFact::AvailabilityGroup(row)) => row.scan_summary(),
         CopyFact::Own(MssqlFact::GeoLink(row)) => row.scan_summary(),
+        CopyFact::Own(MssqlFact::AzureReplicaState(row)) => row.scan_summary(),
         _ => None,
     }
 }

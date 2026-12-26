@@ -168,7 +168,6 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
     // the reason why it needs none. A line without a check is a source that no check exists for.
     const AWAITS_CHECK: &[(&str, &str, &[&str])] = &[
         ("clickhouse", "system.disks", &["clickhouse-health"]),
-        ("mssql", "azure-local-database-replica-state", &["replica-lag"]),
         ("mssql", "compilation queue", &["compile-queue"]),
         ("mssql", "hyperscale-replica-topology", &["replica-lag"]),
         ("mssql", "memory grants", &["memory-queue"]),
@@ -522,6 +521,21 @@ async fn judged_after(check: &str, before: Option<Capture>, now: Capture) -> (Ve
     (titles, state.status, state.reason.clone().unwrap_or_default())
 }
 
+/// What a readable copy in Azure SQL Database says about itself.
+fn azure_copy(lag: u64) -> Capture {
+    let (source, mut rows) = replication_evidence(ReplicationCase::MssqlAzureLocalState);
+    for row in &mut rows {
+        let TelemetryRecord::Replication(row) = row else { panic!("a copy") };
+        let ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AzureReplicaState(copy))) = &mut row.fact else {
+            panic!("a copy")
+        };
+        copy.progress.is_primary = Some(false);
+        copy.progress.secondary_lag_seconds = Some(Counter::new(lag));
+        copy.progress.redo_queue_kb = None;
+    }
+    (source, rows)
+}
+
 #[tokio::test]
 async fn a_saved_late_copy_is_reported_only_when_the_capture_before_shows_it_too() {
     let judged = async |before, now| {
@@ -533,10 +547,11 @@ async fn a_saved_late_copy_is_reported_only_when_the_capture_before_shows_it_too
     // The rows of the copies that were seen never prove that all are fine.
     let nothing_to_say = without_a_finding(t!("evidence.incomplete_coverage"));
 
-    let cases: [fn() -> Capture; 3] = [
+    let cases: [fn() -> Capture; 4] = [
         || replication_evidence(ReplicationCase::PostgresSlots),
         || replication_evidence(ReplicationCase::MySqlChannel),
         || geo_link(7200),
+        || azure_copy(7200),
     ];
     for (case, late) in cases.into_iter().enumerate() {
         assert_eq!(judged(None, late()).await, unconfirmed, "case {case}");
