@@ -207,11 +207,7 @@ fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_w
 }
 #[test]
 fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_originals_or_an_unknown_subject() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let permits = |snapshot: &Snapshot, schema: &str, table: &str| {
-        let engine = roster.require(&snapshot.server.engine).unwrap();
-        crate::native_spec(engine).catalog().permits_table_index_advice(snapshot, schema, table)
-    };
+    let permits = crate::analysis::checks::own::permits_index_on;
     let mut snapshot = current();
     let table = snapshot.tables[0].clone();
     snapshot.tables = vec![table];

@@ -106,7 +106,7 @@ mod telemetry_model {
             &self,
             engine: &culprit_model::EngineId,
         ) -> culprit_checks::indexes::catalog::KeyLayout<'_> {
-            crate::engines::native_spec_for_id(engine).catalog().index_key_layout(self)
+            crate::engines::own_catalog::own_catalog(engine).key_layout(self)
         }
     }
 

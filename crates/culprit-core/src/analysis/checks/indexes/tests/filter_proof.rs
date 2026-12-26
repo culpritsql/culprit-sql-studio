@@ -219,9 +219,7 @@ fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring()
                 snapshot.workload.as_ref(),
                 access.profile(),
                 &IndexCatalogRows::from_snapshot(&snapshot),
-                |schema, table| {
-                    crate::native_spec(access.resolved()).catalog().permits_table_index_advice(&snapshot, schema, table)
-                },
+                |schema, table| crate::analysis::checks::own::permits_index_on(&snapshot, schema, table),
             )
         };
         let selected = PlanReading::application(position, query, plan.portable()).map(select).unwrap_or_default();

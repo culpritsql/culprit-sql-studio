@@ -7,7 +7,6 @@ pub(super) struct Yugabyte;
 
 impl NativeEngineSpec for Yugabyte {
     super::provide_policies! {
-        catalog: NativeCatalogPolicy,
         checks: NativeChecks,
         evidence: NativeCheckEvidence,
         sections: NativeSections,
@@ -80,27 +79,6 @@ impl super::NativeChecks for Yugabyte {
         scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
         crate::analysis::checks::postgres::invalid_index_check(source, scans)
-    }
-}
-
-impl super::NativeCatalogPolicy for Yugabyte {
-    fn table_ddl_source(
-        &self,
-        table: &crate::TableStat,
-        primary_key: Option<&crate::IndexStat>,
-    ) -> culprit_model::catalog::TableDdlSource {
-        culprit_yugabyte_knowledge::schema::table_ddl_source(
-            table.docdb(),
-            primary_key.map(|pk| (&pk.base, pk.docdb())),
-        )
-    }
-
-    fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
-        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb())
-    }
-
-    fn permits_drift_index(&self, _target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
-        source.docdb().is_some()
     }
 }
 

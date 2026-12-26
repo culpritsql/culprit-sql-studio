@@ -434,6 +434,16 @@ macro_rules! each_engine {
             $each::<$crate::mysql::session_context::MysqlSessionContext>($crate::mysql::ID),
         ]
     };
+    (catalog, $each:ident) => {
+        [
+            $each::<$crate::mssql::own_catalog::Catalog>($crate::mssql::ID),
+            $each::<$crate::postgres::own_catalog::Catalog>($crate::postgres::ID),
+            $each::<$crate::yugabyte::own_catalog::Catalog>($crate::yugabyte::ID),
+            $each::<$crate::mysql::own_catalog::Catalog>($crate::mysql::ID),
+            $each::<$crate::sqlite::own_catalog::Catalog>($crate::sqlite::ID),
+            $each::<$crate::clickhouse::own_catalog::Catalog>($crate::clickhouse::ID),
+        ]
+    };
 }
 
 /// Declare the closed union of the reports that only their own engine has, and what they answer.

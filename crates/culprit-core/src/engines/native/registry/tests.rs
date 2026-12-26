@@ -40,7 +40,6 @@ impl NativeEngineSpec for Seventh {
 
     crate::engines::decline_policies! {
         cached_plans: NativeCachedPlans,
-        catalog: NativeCatalogPolicy,
         checks: NativeChecks,
         cleanup: NativeCleanup,
         commit_pipeline: NativeCommitPipeline,

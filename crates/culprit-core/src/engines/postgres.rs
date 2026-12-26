@@ -7,7 +7,6 @@ pub(super) struct Postgres;
 
 impl NativeEngineSpec for Postgres {
     super::provide_policies! {
-        catalog: NativeCatalogPolicy,
         checks: NativeChecks,
         cleanup: NativeCleanup,
         evidence: NativeCheckEvidence,
@@ -140,24 +139,6 @@ impl super::NativeChecks for Postgres {
     }
 }
 
-impl super::NativeCatalogPolicy for Postgres {
-    fn table_ddl_source(
-        &self,
-        table: &crate::TableStat,
-        _primary_key: Option<&crate::IndexStat>,
-    ) -> culprit_model::catalog::TableDdlSource {
-        culprit_postgres_knowledge::timescale::table_ddl_source(table.kind.as_deref())
-    }
-
-    fn permits_drift_index(&self, target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
-        culprit_postgres_knowledge::timescale::permits_drift_index(
-            target.and_then(|table| table.kind.as_deref()),
-            target.and_then(crate::TableStat::hypertable),
-            source.is_unique,
-            &source.key_names(),
-        )
-    }
-}
 impl super::NativeCheckEvidence for Postgres {
     fn configuration_applicability_problem(
         &self,

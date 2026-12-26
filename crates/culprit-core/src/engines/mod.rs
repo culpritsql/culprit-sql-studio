@@ -34,11 +34,11 @@ mod lookup_observer;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;
+pub(crate) mod own_catalog;
 mod own_policies;
 pub(crate) mod place;
 pub(crate) mod postgres;
 pub(crate) mod replication;
-pub(crate) mod sqlite;
 mod statement_reports;
 #[cfg(test)]
 mod tests;
@@ -49,9 +49,9 @@ pub(crate) mod yugabyte;
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use native::{
-    CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCatalogPolicy, NativeCheckEvidence, NativeChecks,
-    NativeCleanup, NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec,
-    NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports, NativePageSummarizer,
+    CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCheckEvidence, NativeChecks, NativeCleanup,
+    NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
+    NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports, NativePageSummarizer,
     NativePressure, NativeQueryHistory, NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan,
     NativeSections, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters,
     PreparedSettings, RetainedJobContext, SharingGap, native_spec,

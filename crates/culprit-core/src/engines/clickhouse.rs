@@ -3,7 +3,7 @@ use super::{NativeEngineSpec, OperationalDashboard};
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
 use culprit_checks::views::dashboard::health::OperationalTiles;
-use culprit_clickhouse_knowledge::{guidance, health};
+use culprit_clickhouse_knowledge::health;
 
 pub(super) struct ClickHouse;
 
@@ -17,7 +17,6 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
 
 impl NativeEngineSpec for ClickHouse {
     super::provide_policies! {
-        catalog: NativeCatalogPolicy,
         sections: NativeSections,
     }
 
@@ -67,15 +66,5 @@ impl super::NativeSections for ClickHouse {
             family_in(&snapshot.server, input.source.engine().spec()),
         );
         Some(OperationalTiles::new(health, replication))
-    }
-}
-
-impl super::NativeCatalogPolicy for ClickHouse {
-    fn table_ddl_source(
-        &self,
-        _table: &crate::TableStat,
-        _primary_key: Option<&crate::IndexStat>,
-    ) -> culprit_model::catalog::TableDdlSource {
-        guidance::table_ddl_source()
     }
 }

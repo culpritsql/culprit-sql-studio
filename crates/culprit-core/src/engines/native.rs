@@ -5,7 +5,6 @@ use culprit_model::Engine;
 /// compile until every engine provides or declines it.
 pub trait NativeEngineSpec: Send + Sync {
     fn cached_plans(&self) -> &dyn NativeCachedPlans;
-    fn catalog(&self) -> &dyn NativeCatalogPolicy;
     fn checks(&self) -> &dyn NativeChecks;
     fn cleanup(&self) -> &dyn NativeCleanup;
     fn commit_pipeline(&self) -> &dyn NativeCommitPipeline;
@@ -39,7 +38,6 @@ pub trait NativeEngineSpec: Send + Sync {
 }
 
 mod cached_plans;
-mod catalog;
 mod checks;
 mod cleanup;
 mod commit_pipeline;
@@ -63,7 +61,6 @@ mod snapshot_redaction;
 mod source_scope;
 mod statements;
 pub use cached_plans::NativeCachedPlans;
-pub use catalog::NativeCatalogPolicy;
 pub use checks::NativeChecks;
 pub use cleanup::NativeCleanup;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
@@ -119,7 +116,6 @@ pub(super) struct Portable;
 impl NativeEngineSpec for Portable {
     super::provide_policies! {
         cached_plans: NativeCachedPlans,
-        catalog: NativeCatalogPolicy,
         checks: NativeChecks,
         cleanup: NativeCleanup,
         commit_pipeline: NativeCommitPipeline,

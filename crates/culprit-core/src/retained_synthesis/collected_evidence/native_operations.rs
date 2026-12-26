@@ -80,7 +80,7 @@ pub(crate) enum ReadProjection {
 static BUILTIN_READS: &[CaptureRegistration] = &[
     crate::engines::CLICKHOUSE_OPERATIONAL_READ,
     crate::engines::mssql::suspect_pages::REGISTRATION,
-    crate::engines::sqlite::SQLITE_FILE_READ,
+    crate::facts::sqlite::selected::REGISTRATION,
 ];
 
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {

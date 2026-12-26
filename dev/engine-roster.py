@@ -2011,6 +2011,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
     lines.extend(f"            $each::<{session_path(owner)}>($crate::{owner.tag.replace('-', '_')}::ID),"
                  for owner in owners if owner.knowledge.session or owner.knowledge.session_of)
     lines.extend(["        ]", "    };"])
+    lines.append("    (catalog, $each:ident) => {")
+    lines.append("        [")
+    lines.extend(f"            $each::<$crate::{owner.tag.replace('-', '_')}::own_catalog::Catalog>($crate::{owner.tag.replace('-', '_')}::ID),"
+                 for owner in owners)
+    lines.extend(["        ]", "    };"])
     lines.append("}")
     if any(owner.knowledge.reports for owner in owners):
         lines.extend(own_reports())

@@ -1,4 +1,5 @@
 //! Bind each original catalog row to one exact native schema and table name.
+use crate::engines::own_catalog::{EngineCatalog, own_catalog};
 use crate::model::{IndexStat, SnapshotDraft as Snapshot, TableStat};
 use culprit_model::{
     catalog::{ColumnInfo, ForeignKey, TableDdl},
@@ -42,12 +43,12 @@ pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: EngineAccess) -> Vec
 
 struct TableDdlRenderer {
     profile: &'static culprit_model::Profile,
-    policy: &'static dyn crate::NativeCatalogPolicy,
+    own: &'static dyn EngineCatalog,
 }
 
 impl TableDdlRenderer {
     fn new(engine: EngineAccess) -> Self {
-        Self { profile: engine.profile(), policy: crate::native_spec(engine.resolved()).catalog() }
+        Self { profile: engine.profile(), own: own_catalog(&engine.resolved().id()) }
     }
 
     fn render(
@@ -58,7 +59,7 @@ impl TableDdlRenderer {
         outgoing_foreign_keys: &[&ForeignKey],
     ) -> TableDdl {
         let primary_key = indexes.iter().copied().find(|index| index.is_primary_key);
-        let source = self.policy.table_ddl_source(table, primary_key);
+        let source = self.own.definition_of(table, primary_key);
         TableDefinition {
             table: &table.base,
             columns,

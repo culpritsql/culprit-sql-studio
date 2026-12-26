@@ -1,14 +1,30 @@
 //! Check the saved reads of a file and put them back into a report.
 use crate::{
     Observation, ObservationBody,
+    retained_synthesis::collected_evidence::{
+        catalogs::project_sqlite_catalog,
+        native_operations::{CaptureRegistration, ReadProjection},
+    },
     telemetry::{
         CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, TelemetryRecord,
     },
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_sqlite_knowledge::{
-    reads::Read,
+    reads::{self, Read},
     selected::{self, RetainedSqliteRecord},
+};
+
+pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
+    claims: reads::claims,
+    meaning: ReadProjection::Catalog {
+        project: project_sqlite_catalog,
+        section: catalog_section,
+        setting: selected::project_retained_setting,
+    },
+    check_description,
+    check_record,
+    plain_records: true,
 };
 
 fn invalid() -> culprit_model::error::Error {
