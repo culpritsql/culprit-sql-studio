@@ -5,7 +5,7 @@ use crate::{
     activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
 };
 use culprit_model::{
-    ActivityKey, NativeIdentity, ObservationBounds, StateSourceCoverage,
+    ActivityKey, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,16 @@ pub struct FocusedRequestResult<Row> {
     pub database_writable: Option<bool>,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
+}
+
+impl<Row> FocusedRequestResult<Row> {
+    /// The request that the read asked about, if the whole read found it, and at work on the same statement.
+    pub fn found<D>(&self, snapshot: &StateSnapshotDescription<D>) -> Result<Option<&ActivityRequestFocus<Row>>> {
+        let is_whole = snapshot.records == 1 && snapshot.coverage_state()? == SourceState::Collected;
+        let is_there =
+            self.binding == FocusedRequestBinding::Matched && self.membership == FocusedRequestMembership::Observed;
+        Ok(self.focus.as_deref().filter(|_| is_whole && is_there))
+    }
 }
 
 impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>> {
@@ -142,3 +152,6 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
         self.focus.as_ref().map(|focus| &focus.original.key)
     }
 }
+
+#[cfg(test)]
+mod tests;

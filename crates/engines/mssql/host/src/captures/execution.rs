@@ -15,11 +15,17 @@ fn invalid() -> culprit_model::error::Error {
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile);
 
+/// What justified the question, if it's the one that this read answers.
+fn admitted_work(focus: &SourceReadFocus) -> Result<&CurrentExecutionPrerequisite> {
+    let SourceReadPrerequisite::Mssql(proof) = &focus.prerequisite else { return Err(invalid()) };
+    proof.execution().filter(|_| focus.question == QUESTION).ok_or_else(invalid)
+}
+
 fn bind_execution_read(read: ExecutionProfileRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let coverage = read.coverage();
     let point = read.point;
     let focus = request.selection.captured_read(&point.context)?;
-    let point = focus.execution_prerequisite().ok_or_else(invalid)?.bind_profile(*point)?;
+    let point = admitted_work(focus)?.bind_profile(*point)?;
     let description =
         culprit_core::adapter_capture::read_description(focus, QUESTION, point.context.clone(), coverage)?;
     if let Err(mismatch) = description.matches_request(request) {
@@ -36,7 +42,7 @@ impl CaptureBinding for NativeExecutionFocus {
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         let (focus, scope) = request.selection.local_read(QUESTION)?;
-        focus.execution_prerequisite().ok_or_else(invalid)?.native_focus(scope)
+        admitted_work(focus)?.native_focus(scope)
     }
 
     fn bind(read: ExecutionProfileRead, request: &CollectionRequest) -> Result<FrozenObservation> {

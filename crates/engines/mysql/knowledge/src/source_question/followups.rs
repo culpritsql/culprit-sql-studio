@@ -78,6 +78,10 @@ where
         false
     }
 
+    fn nominated_by(_: &Self::Proof, _: &Host::Capture, _: &DiagnosticOriginalRow<'_, Host::Record>) -> bool {
+        false
+    }
+
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
         let request = proof.request();
         basis == incident.first()

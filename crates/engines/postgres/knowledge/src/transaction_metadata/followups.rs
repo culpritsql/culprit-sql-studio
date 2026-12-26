@@ -142,7 +142,16 @@ where
         source: &Host::Capture,
         rows: &[DiagnosticOriginalRow<'_, Host::Record>],
     ) -> bool {
-        let (Some(continuation), [row]) = (proof.continuation(), rows) else { return false };
+        let [row] = rows else { return false };
+        <Self as OwnFollowups<Host>>::nominated_by(proof, source, row)
+    }
+
+    fn nominated_by(
+        proof: &Self::Proof,
+        source: &Host::Capture,
+        row: &DiagnosticOriginalRow<'_, Host::Record>,
+    ) -> bool {
+        let Some(continuation) = proof.continuation() else { return false };
         let own: Option<&Self> = row.record.own_fact().and_then(|fact| fact.lend());
         let read = source.answered_read(PostgresQuestion::TransactionMetadata);
         let point = own.and_then(|fact| fact.answering_point(source));

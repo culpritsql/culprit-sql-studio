@@ -167,7 +167,7 @@ impl QueryCompilationAnswer {
         &self,
         records: u32,
         read_complete: bool,
-        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>>,
+        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlQueryCompilation)>>,
     ) -> Result<()> {
         let selected = QueryCompilationSelection::from_candidates(&self.query, &self.result, records, candidates)?;
         if !read_complete && selected == QueryCompilationSelection::NotObserved {
@@ -195,7 +195,7 @@ impl QueryCompilationSelection {
         original: &NativeQueryIdentity,
         capture: &DiagnosticCaptureRef,
         records: u32,
-        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>>,
+        candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a MssqlQueryCompilation)>>,
     ) -> Result<Self> {
         if !capture.is_valid() || records as usize > MAX_QUERY_COMPILATION_OBSERVATIONS {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
@@ -205,7 +205,8 @@ impl QueryCompilationSelection {
         let mut previous = None;
         let mut selection = Self::NotObserved;
         for candidate in candidates {
-            let (reference, counters) = candidate?;
+            let (reference, native) = candidate?;
+            let counters = CompilationCounterPoint::from_compilation(&native.key()?, native);
             if !matches_receipt(reference, capture, &counters)
                 || reference.row_ordinal >= records
                 || previous.is_some_and(|ordinal| reference.row_ordinal <= ordinal)

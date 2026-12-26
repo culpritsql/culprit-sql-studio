@@ -13,7 +13,7 @@
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
-    NativeReadContext, QueryIdGeneration, ResponseRows, RetainedRecord,
+    NativeReadContext, QueryHistoryDescription, QueryIdGeneration, ResponseRows, RetainedRecord,
     activity::{ActivityFocusSource, ActivityRequestFocus},
     invalid_page,
     own_datasets::OwnQuestions,
@@ -28,16 +28,44 @@ use culprit_model::{
 pub trait FollowupHost: Sized + 'static {
     /// A request as a poll saw it.
     type Activity: 'static;
-    type Capture: FollowupCapture + EngineOwners<EngineId> + 'static;
-    type Record: FollowupRecord<Self::Activity, Self::Fact> + RetainedRecord<Source = Self::Capture> + 'static;
+    type Capture: FollowupCapture<Self> + EngineOwners<EngineId> + 'static;
+    type Record: FollowupRecord<Self> + RetainedRecord<Source = Self::Capture> + 'static;
     /// The union of the facts that only one engine has.
     type Fact: 'static;
+    /// The union of the troubles that only one engine's records show.
+    type Condition: 'static;
+    /// The runs of a query that a history counted.
+    type Runs: 'static;
     type Incident: FollowupIncident<Self>;
 }
 
-pub trait FollowupCapture: ActivityFocusSource {
+pub trait FollowupCapture<Host: FollowupHost>: ActivityFocusSource {
     /// Where and when it ran, whatever kind of rows it holds.
     fn read_context(&self) -> Result<NativeReadContext>;
+
+    /// The trouble in one of its rows, if only one engine's records show it.
+    fn own_condition(&self, record: &Host::Record) -> Option<Host::Condition>;
+
+    /// The history of the queries that it read, if one of its rows can open an incident.
+    fn incident_history(&self) -> Option<&QueryHistoryDescription>;
+
+    /// The request that it asked about, if this is the one row in which the whole read found it. An error is only for a
+    /// damaged capture.
+    fn found_request(&self, record: &Host::Record) -> Result<Option<FoundRequest<'_, Host::Activity>>>;
+
+    /// Whether its engine makes an answer out of these rows that is about this one. The caller has all rows of the read.
+    fn answers_about(
+        &self,
+        observation: &DiagnosticEvidenceRef,
+        rows: &[DiagnosticOriginalRow<'_, Host::Record>],
+    ) -> bool;
+}
+
+/// A request that a later read found again, at work on the same statement.
+pub struct FoundRequest<'a, Activity> {
+    pub request: &'a ActivityRequestFocus<Activity>,
+    /// When that read ended.
+    pub read_until: &'a str,
 }
 
 /// A capture that can be the answer to one engine's questions.
@@ -56,11 +84,13 @@ pub trait AskedSessions<Own> {
     fn asked_scope(&self) -> Option<&Own>;
 }
 
-pub trait FollowupRecord<Activity, Fact> {
-    fn activity(&self) -> Option<&Activity>;
+pub trait FollowupRecord<Host: FollowupHost> {
+    fn activity(&self) -> Option<&Host::Activity>;
 
     /// What only one engine knows, whether the record is an observation or a definition.
-    fn own_fact(&self) -> Option<&Fact>;
+    fn own_fact(&self) -> Option<&Host::Fact>;
+
+    fn runs(&self) -> Option<&Host::Runs>;
 }
 
 /// An incident that can be about a signal that only one engine has.
@@ -74,6 +104,9 @@ pub trait FollowupIncident<Host: FollowupHost> {
 
     /// `None` as long as nobody can ask more about it, and for a trouble that only one engine has.
     fn cause(&self) -> Option<FollowupCause<'_>>;
+
+    /// The trouble that only one engine's records show, once the incident has them.
+    fn own_condition(&self) -> Option<&Host::Condition>;
 
     /// Whether nothing has answered its general question yet.
     fn is_unanswered(&self) -> bool;
@@ -370,6 +403,11 @@ pub trait OwnFollowups<Host: FollowupHost>: OwnQuestions {
         source: &Host::Capture,
         rows: &[DiagnosticOriginalRow<'_, Host::Record>],
     ) -> bool;
+
+    /// Whether this row of an earlier answer nominated the question, and still says so. False if it takes more than the
+    /// row to tell. [`Self::matches_input`] compares it with the original row as well.
+    fn nominated_by(proof: &Self::Proof, source: &Host::Capture, row: &DiagnosticOriginalRow<'_, Host::Record>)
+    -> bool;
 
     /// Whether the incident still calls for the question, and `basis` is the right row of it to start from. What the
     /// incident found out since then is [`OwnAnswers::follows`]'s to judge.

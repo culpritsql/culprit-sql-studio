@@ -85,6 +85,8 @@ pub trait MssqlRequestFocus {
     fn is_compilation_admission_focus(&self) -> bool;
     fn is_request_memory_focus(&self) -> bool;
     fn output_memory_wait(&self) -> Option<&str>;
+    /// Its client takes the result too slowly.
+    fn waits_for_its_client(&self) -> bool;
 }
 
 impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFocus<RequestPoint<N, L>> {
@@ -117,6 +119,10 @@ impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFo
 
     fn output_memory_wait(&self) -> Option<&str> {
         local_wait(self)?.native_type.as_deref().filter(|wait| !wait.is_empty())
+    }
+
+    fn waits_for_its_client(&self) -> bool {
+        self.output_memory_wait().is_some_and(is_result_output)
     }
 }
 

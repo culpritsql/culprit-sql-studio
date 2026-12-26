@@ -268,6 +268,7 @@ class EngineRosterTests(unittest.TestCase):
         steps = ("::questions_about(cause).first()", "::questions_about(cause).includes(own)", "::nominate(own, incident)", "::origin(own, incident)",
                  "::from_input(own, origin, incident, source, row)", "::asked(own)",
                  "::matches_original(own, original, source, record)", "::matches_input(own, original, source, rows)",
+                 "::nominated_by(own, source, row)",
                  "::fits_incident(own, basis, incident)", "::matches_scope(own, scope)", "::keeps(own, record)",
                  "::answer(own, proof, read)", "::answered(own)", "::matches_participant(own, proof)",
                  "::verify_reopened(own, proof, read, complete)")
@@ -342,6 +343,9 @@ class EngineRosterTests(unittest.TestCase):
                 path = getattr(own, kind, None)
                 shown = conditions.count(f"            {owner.variant}({module}::{path}),")
                 self.assertEqual(shown, 1 if path else 0, f"{owner.tag} {kind}")
+            # The questions of an engine start from its own conditions, which the union lends to it.
+            lent = f"Lends<{module}::{getattr(own, 'condition', None)}> for $conditions" in conditions
+            self.assertEqual(lent, own is not None, owner.tag)
             self.assertEqual(f"$each({module}::ID, $($union)+::{owner.variant})" in asked, own is not None, owner.tag)
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:

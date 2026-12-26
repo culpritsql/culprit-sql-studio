@@ -4,13 +4,13 @@ use super::activity_fixture::{Point, Record, Source, receipts, running, source};
 use culprit_model::{Result, error_detail::CollectionStop, i18n::Message};
 use culprit_protocol::{
     CaptureExport, CollectionTarget, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow,
-    ExportedRecord, NativeReadContext,
+    ExportedRecord, NativeReadContext, QueryHistoryDescription,
     activity::ActivityRequestFocus,
     own_datasets::OwnQuestions,
     own_followups::{
-        CauseQuestions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FreshRead,
-        Nomination, OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, ShowsSignal, StartsFrom,
-        VerifiedRead,
+        CauseQuestions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FoundRequest,
+        FreshRead, Nomination, OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, ShowsSignal,
+        StartsFrom, VerifiedRead,
     },
     own_rows::{FactOwner, Lends, MemberReads},
     secondary_recovery::SecondaryRecovery,
@@ -182,6 +182,10 @@ where
         false
     }
 
+    fn nominated_by(_: &Proof, _: &Host::Capture, _: &DiagnosticOriginalRow<'_, Host::Record>) -> bool {
+        false
+    }
+
     fn fits_incident(_: &Proof, _: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
         incident.own_signal().is_some()
     }
@@ -261,6 +265,8 @@ impl FollowupHost for Journal {
     type Capture = Source;
     type Record = Record;
     type Fact = Fact;
+    type Condition = Infallible;
+    type Runs = Infallible;
     type Incident = Incident;
 }
 
@@ -276,18 +282,38 @@ impl ShowsSignal<OwnWait> for Incident {
     }
 }
 
-impl FollowupCapture for Source {
+impl FollowupCapture<Journal> for Source {
     fn read_context(&self) -> Result<NativeReadContext> {
         Err(CollectionStop::InvalidPage.error())
     }
+
+    fn own_condition(&self, _: &Record) -> Option<Infallible> {
+        None
+    }
+
+    fn incident_history(&self) -> Option<&QueryHistoryDescription> {
+        None
+    }
+
+    fn found_request(&self, _: &Record) -> Result<Option<FoundRequest<'_, Point>>> {
+        Ok(None)
+    }
+
+    fn answers_about(&self, _: &DiagnosticEvidenceRef, _: &[DiagnosticOriginalRow<'_, Record>]) -> bool {
+        false
+    }
 }
 
-impl FollowupRecord<Point, Fact> for Record {
+impl FollowupRecord<Journal> for Record {
     fn activity(&self) -> Option<&Point> {
         None
     }
 
     fn own_fact(&self) -> Option<&Fact> {
+        None
+    }
+
+    fn runs(&self) -> Option<&Infallible> {
         None
     }
 }
@@ -298,6 +324,10 @@ impl FollowupIncident<Journal> for Incident {
     }
 
     fn cause(&self) -> Option<FollowupCause<'_>> {
+        None
+    }
+
+    fn own_condition(&self) -> Option<&Infallible> {
         None
     }
 

@@ -1,9 +1,10 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
     ActivityCondition, ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize,
-    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, EngineSignal, Error,
-    ExportedRecord, ObjectDefinitionFact, RequestFocusPolicy, Result, Serialize, SourceObservation, TS,
-    TelemetryRecord,
+    DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticReport, DiagnosticSignal,
+    DiagnosticSourceKind, EngineCondition, EngineSignal, Error, ExportedRecord, ObjectDefinitionFact,
+    QueryHistoryDescription, RequestFocusPolicy, Result, RuntimeMeasurement, Serialize, SourceObservation, TS,
+    TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::facts::EngineFact;
 use culprit_model::{SourceState, error_detail::CollectionStop, i18n::Message};
@@ -11,7 +12,7 @@ use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
     own_followups::{
         AnswersQuestion, AskedSessions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord,
-        ShowsSignal, StartsFrom,
+        FoundRequest, ShowsSignal, StartsFrom,
     },
     own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
@@ -51,15 +52,43 @@ impl FollowupHost for IncidentJournal {
     type Capture = CollectionDescription;
     type Record = TelemetryRecord;
     type Fact = EngineFact;
+    type Condition = EngineCondition;
+    type Runs = RuntimeMeasurement;
     type Incident = DiagnosticEpisode;
 }
 
 pub(in crate::telemetry::source_read) type VerifiedRead<'a> =
     culprit_protocol::own_followups::VerifiedRead<'a, IncidentJournal>;
 
-impl FollowupCapture for CollectionDescription {
+impl FollowupCapture<IncidentJournal> for CollectionDescription {
     fn read_context(&self) -> Result<NativeReadContext> {
         self.source_read_context()
+    }
+
+    fn own_condition(&self, record: &TelemetryRecord) -> Option<EngineCondition> {
+        let condition = DiagnosticOriginalCondition::from_record(self, record)?;
+        if let DiagnosticOriginalCondition::Engine(condition) = condition { Some(condition) } else { None }
+    }
+
+    fn incident_history(&self) -> Option<&QueryHistoryDescription> {
+        let opens_incidents = diagnostic_original_source_kind(self) == Some(DiagnosticSourceKind::QueryHistory);
+        self.query_history().filter(|_| opens_incidents)
+    }
+
+    fn found_request(&self, record: &TelemetryRecord) -> Result<Option<FoundRequest<'_, ActivityObservation>>> {
+        let (Some((snapshot, result)), TelemetryRecord::Operational(row)) = (self.observation.request_result(), record)
+        else {
+            return Ok(None);
+        };
+        if !row.fits_request_read(self) {
+            return Ok(None);
+        }
+        let request = result.found(snapshot)?;
+        Ok(request.map(|request| FoundRequest { request, read_until: &snapshot.observed_until }))
+    }
+
+    fn answers_about(&self, observation: &DiagnosticEvidenceRef, rows: &[DiagnosticOriginalRow<'_>]) -> bool {
+        self.own_answer_about(observation, rows).is_some()
     }
 }
 
@@ -87,7 +116,7 @@ where
     }
 }
 
-impl FollowupRecord<ActivityObservation, EngineFact> for TelemetryRecord {
+impl FollowupRecord<IncidentJournal> for TelemetryRecord {
     fn activity(&self) -> Option<&ActivityObservation> {
         if let Self::Activity(observation) = self { Some(observation) } else { None }
     }
@@ -101,6 +130,10 @@ impl FollowupRecord<ActivityObservation, EngineFact> for TelemetryRecord {
             },
             _ => None,
         }
+    }
+
+    fn runs(&self) -> Option<&RuntimeMeasurement> {
+        if let Self::QueryRuntime(runs) = self { Some(runs) } else { None }
     }
 }
 
@@ -140,6 +173,18 @@ impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
             },
             _ => return None,
         })
+    }
+
+    fn own_condition(&self) -> Option<&EngineCondition> {
+        match (&self.signal, &self.report) {
+            (
+                DiagnosticSignal::OriginalObservation {
+                    condition: DiagnosticOriginalCondition::Engine(condition), ..
+                },
+                Some(DiagnosticReport::OriginalObservation { .. }),
+            ) => Some(condition),
+            _ => None,
+        }
     }
 
     fn is_unanswered(&self) -> bool {
@@ -276,11 +321,21 @@ impl SourceReadFocus {
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
         self.matches_original(original_source, original_row)
             && self.prerequisite.matches_input((&self.basis, original_source, &original_row.record), source, rows)
     }
+    /// Whether this row nominated the question. Another request with the same statement and plan doesn't fit.
+    pub fn is_nominated_by(&self, source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> bool {
+        self.prerequisite.nominated_by(source, row)
+    }
+
+    /// The request that waits for its client to take the result, if the question is about one.
+    pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
+        self.prerequisite.own().output_wait().filter(|_| self.is_valid())
+    }
+
     /// The existing canonical reader verifies every original row and byte before retaining this selection.
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {

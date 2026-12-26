@@ -1,17 +1,16 @@
-use super::super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticOriginalRow, ExportedRecord, HeavyStatementEvidence,
-    MssqlAnswer, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, StateSnapshotDescription,
+    MssqlAnswer, MssqlPrerequisite, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::test_support::{failing_hour, unpartitioned};
 use culprit_model::Counter;
 use culprit_model::error::Result;
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, SourceContinuity, StateSourceCoverage,
-    TelemetryInterval,
+    CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SourceContinuity,
+    StateSourceCoverage, TelemetryInterval,
 };
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},

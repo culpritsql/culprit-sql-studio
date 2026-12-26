@@ -1048,6 +1048,10 @@ macro_rules! engine_followups {
                 match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::matches_input(own, original, source, rows), }
             }
 
+            fn nominated_by(&self, source: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Capture, row: &::culprit_protocol::DiagnosticOriginalRow<'_, <$host as ::culprit_protocol::own_followups::FollowupHost>::Record>) -> bool {
+                match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::nominated_by(own, source, row), }
+            }
+
             fn fits_incident(&self, basis: &::culprit_protocol::DiagnosticEvidenceRef, incident: &<$host as ::culprit_protocol::own_followups::FollowupHost>::Incident) -> bool {
                 match self { $(Self::$proof(own) => <$owner as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident),)* Self::Mssql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mssql::facts::MssqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), Self::Postgres(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), Self::Mysql(own) => <<<$host as ::culprit_protocol::own_followups::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<$crate::mysql::facts::MysqlFact<(), (), ()>>>::Own as ::culprit_protocol::own_followups::OwnFollowups<$host>>::fits_incident(own, basis, incident), }
             }
@@ -1473,6 +1477,30 @@ macro_rules! engine_conditions {
 
             pub(super) fn owner(&self) -> ::culprit_model::EngineId {
                 match self { Self::Mssql(_) => $crate::mssql::ID, Self::Postgres(_) => $crate::postgres::ID, Self::Mysql(_) => $crate::mysql::ID, Self::Clickhouse(_) => $crate::clickhouse::ID, }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> for $conditions {
+            fn lend(&self) -> Option<&$crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> {
+                if let Self::Mssql(own) = self { Some(own) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::own_conditions::PostgresOriginalCondition> for $conditions {
+            fn lend(&self) -> Option<&$crate::postgres::own_conditions::PostgresOriginalCondition> {
+                if let Self::Postgres(own) = self { Some(own) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::mysql::own_conditions::MysqlOriginalCondition> for $conditions {
+            fn lend(&self) -> Option<&$crate::mysql::own_conditions::MysqlOriginalCondition> {
+                if let Self::Mysql(own) = self { Some(own) } else { None }
+            }
+        }
+
+        impl ::culprit_protocol::own_rows::Lends<$crate::clickhouse::own_conditions::ClickhouseCondition> for $conditions {
+            fn lend(&self) -> Option<&$crate::clickhouse::own_conditions::ClickhouseCondition> {
+                if let Self::Clickhouse(own) = self { Some(own) } else { None }
             }
         }
 

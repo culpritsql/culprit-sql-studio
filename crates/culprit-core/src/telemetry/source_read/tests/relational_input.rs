@@ -1,5 +1,3 @@
-use super::super::{MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::MssqlAnswer;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
     DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision,
@@ -8,6 +6,7 @@ use crate::telemetry::{
     SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
     analyze_diagnostic_current_request_work,
 };
+use crate::telemetry::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
 use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity,

@@ -324,7 +324,8 @@ async fn execution_profile_request(writable: bool, begin: u32) -> CollectionRequ
     )
     .unwrap()
     .unwrap();
-    let original = source_focus.execution_prerequisite().unwrap().request.as_ref();
+    let SourceReadPrerequisite::Mssql(proof) = &source_focus.prerequisite else { panic!("a question of SQL Server") };
+    let original = proof.execution().unwrap().request.as_ref();
     let context = NativeReadContext {
         target: original.target.clone(),
         partition: original.partition.clone(),

@@ -3,8 +3,8 @@
 use culprit_protocol::own_rows::Lends;
 
 use culprit_mssql::{
-    native_failures::extended_events::MssqlExtendedEventsSnapshot, operations::transactions::MssqlCleanupHorizon,
-    resources::space::OperationalSpace, suspect_pages::SuspectPageSample,
+    native_failures::extended_events::MssqlExtendedEventsSnapshot, resources::space::OperationalSpace,
+    suspect_pages::SuspectPageSample,
 };
 
 /// What Workspace still asks SQL Server through Core, until its own files of SQL Server move too.
@@ -69,16 +69,6 @@ lends_saved! {
 impl From<culprit_mssql::focused_recipe::MssqlFocusedRecipeKind> for FocusedRecipeKind {
     fn from(kind: culprit_mssql::focused_recipe::MssqlFocusedRecipeKind) -> Self {
         Self::Mssql(kind)
-    }
-}
-
-impl crate::Observation {
-    pub(crate) fn cleanup_boundary(&self) -> Option<(&str, &MssqlCleanupHorizon)> {
-        let crate::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(boundary))) = &self.body
-        else {
-            return None;
-        };
-        Some((&self.source, boundary))
     }
 }
 

@@ -510,14 +510,11 @@ async fn followup_about(
         _ => None,
     };
     let point = point.ok_or_else(|| missing("no work of this request"))?;
-    let selected = CurrentWorkSelection::from_snapshot(
-        question,
-        snapshot,
-        result.binding,
-        result.membership,
-        &point.work.current_plan,
-    )?
-    .ok_or_else(|| {
+    let selected = match result.found(snapshot)? {
+        Some(_) => CurrentWorkSelection::from_plan(question, &snapshot.observed_until, &point.work.current_plan)?,
+        None => None,
+    };
+    let selected = selected.ok_or_else(|| {
         let plan = match &point.work.current_plan {
             MssqlCurrentRequestPlan::Observed { .. } => "observed".to_owned(),
             other => format!("{other:?}"),

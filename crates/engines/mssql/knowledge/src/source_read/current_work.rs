@@ -2,14 +2,8 @@
 //! different native origin proofs and use different clocks.
 use super::MssqlQuestion;
 use crate::{plan_cache::runtime::CachedStatementContext, request_work::original::MssqlCurrentRequestPlan};
-use culprit_model::{
-    ObservationBounds, Result, SourceState,
-    error_detail::CollectionStop,
-    identity::{FocusedRequestBinding, FocusedRequestMembership},
-    locate_error,
-    workload::StatementOrigin,
-};
-use culprit_protocol::{DiagnosticEvidenceRef, StateSnapshotDescription};
+use culprit_model::{ObservationBounds, Result, error_detail::CollectionStop, locate_error, workload::StatementOrigin};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 pub fn valid_work_receipt(receipt: &DiagnosticEvidenceRef) -> bool {
     receipt.singleton_operational_key(crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id).is_some()
@@ -29,12 +23,10 @@ pub enum CurrentWorkSelection<'a> {
 }
 
 impl<'a> CurrentWorkSelection<'a> {
-    /// Called only after the selected point has been matched to its request and native source.
-    pub fn from_snapshot<D>(
+    /// Called only after the read has found the request again. `work_until` is when that read ended.
+    pub fn from_plan(
         question: MssqlQuestion,
-        snapshot: &'a StateSnapshotDescription<D>,
-        binding: FocusedRequestBinding,
-        membership: FocusedRequestMembership,
+        work_until: &'a str,
         plan: &'a MssqlCurrentRequestPlan,
     ) -> Result<Option<Self>> {
         let (origin, finished) = match plan {
@@ -44,19 +36,12 @@ impl<'a> CurrentWorkSelection<'a> {
             MssqlCurrentRequestPlan::NoFinishedRun { origin, .. } => (*origin, None),
             MssqlCurrentRequestPlan::Unavailable { .. } => return Ok(None),
         };
-        if snapshot.records != 1
-            || snapshot.coverage_state()? != SourceState::Collected
-            || binding != FocusedRequestBinding::Matched
-            || membership != FocusedRequestMembership::Observed
-        {
-            return Ok(None);
-        }
         match (question, finished) {
             // Unknown statement origin allows a direct profile. It cannot authorize parameter evidence.
             (MssqlQuestion::CurrentExecutionProfile, _)
                 if matches!(origin, StatementOrigin::Application | StatementOrigin::Unknown) =>
             {
-                Ok(Some(Self::ExecutionProfile { work_until: &snapshot.observed_until }))
+                Ok(Some(Self::ExecutionProfile { work_until }))
             }
             (MssqlQuestion::RelationalInputContext, Some((cache, cache_from, cache_until)))
                 if admits_relational_input(cache, cache_from, cache_until) =>
@@ -78,27 +63,11 @@ mod tests {
         activity::reads::held::current_request_work_fixture::cache, plan_cache::reads::cached_statements::context,
         request_work::MssqlCurrentPlanUnavailable,
     };
-    use FocusedRequestBinding::{Matched, ParticipantChanged};
-    use FocusedRequestMembership::{NotObserved, Observed};
     use MssqlQuestion::{CurrentExecutionProfile, RelationalInputContext};
-    use culprit_model::{
-        StateSourceCoverage,
-        plan::{DefinitionPayload, PayloadUnavailable},
-    };
+    use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
     const FROM: &str = "2020-01-01T06:00:00Z";
     const UNTIL: &str = "2020-01-01T06:00:01Z";
-
-    fn snapshot(records: u32, complete: bool) -> StateSnapshotDescription<String> {
-        let source = crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id.to_owned();
-        StateSnapshotDescription {
-            dataset: "work".into(),
-            observed_from: FROM.into(),
-            observed_until: UNTIL.into(),
-            records,
-            sources: vec![StateSourceCoverage::observed(source, records, complete)],
-        }
-    }
 
     fn no_text() -> DefinitionPayload {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
@@ -110,8 +79,7 @@ mod tests {
     }
 
     fn asked(question: MssqlQuestion, plan: &MssqlCurrentRequestPlan) -> Result<Option<&'static str>> {
-        let snapshot = snapshot(1, true);
-        let selected = CurrentWorkSelection::from_snapshot(question, &snapshot, Matched, Observed, plan)?;
+        let selected = CurrentWorkSelection::from_plan(question, UNTIL, plan)?;
         Ok(selected.map(|selection| match selection {
             CurrentWorkSelection::ExecutionProfile { work_until } => {
                 assert_eq!(work_until, UNTIL);
@@ -149,22 +117,6 @@ mod tests {
         let unknown = MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved };
         for question in [CurrentExecutionProfile, RelationalInputContext] {
             assert_eq!(asked(question, &unknown).unwrap(), None);
-        }
-    }
-
-    #[test]
-    fn a_first_run_is_profiled_only_for_the_request_that_was_found() {
-        let plan = no_finished_run(StatementOrigin::Application);
-        for (records, complete, binding, membership) in [
-            (0, true, Matched, Observed),
-            (1, false, Matched, Observed),
-            (1, true, ParticipantChanged, Observed),
-            (1, true, Matched, NotObserved),
-        ] {
-            let snapshot = snapshot(records, complete);
-            let selected =
-                CurrentWorkSelection::from_snapshot(CurrentExecutionProfile, &snapshot, binding, membership, &plan);
-            assert!(selected.unwrap().is_none());
         }
     }
 }

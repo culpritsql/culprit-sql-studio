@@ -16,6 +16,13 @@ use {
 pub type CompilationSnapshot =
     culprit_mssql::query_store::compilation::capture::CompilationSnapshot<crate::Observation>;
 
+impl crate::telemetry::CollectionDescription {
+    /// The original Query Store target and partition authorize a database incarnation together.
+    pub fn query_store_namespace(&self) -> Option<String> {
+        culprit_mssql::query_store::identity::query_store_database_namespace(&self.target, &self.partition)
+    }
+}
+
 #[cfg(test)]
 mod comparison {
     mod tests;

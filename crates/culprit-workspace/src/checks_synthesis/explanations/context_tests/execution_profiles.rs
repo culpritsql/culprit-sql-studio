@@ -297,7 +297,7 @@ async fn an_incident_that_takes_over_the_live_plan_of_another_request_shows_its_
     let (at, not_at) = (theirs.reference(0).unwrap(), ours.reference(0).unwrap());
     let [their_row, our_row] = [(&at, &theirs), (&not_at, &ours)]
         .map(|(reference, work)| DiagnosticOriginalRow { reference, record: &work.records()[0].row().record });
-    assert!(focus.asked_about(theirs.source(), &their_row));
+    assert!(focus.is_nominated_by(theirs.source(), &their_row));
     let mut moved = focus.clone();
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
         &mut moved.prerequisite
@@ -305,7 +305,7 @@ async fn an_incident_that_takes_over_the_live_plan_of_another_request_shows_its_
         panic!()
     };
     *proof.observation = not_at.clone();
-    assert!(!moved.asked_about(ours.source(), &our_row));
+    assert!(!moved.is_nominated_by(ours.source(), &our_row));
 }
 
 /// One incident of a poll refers to the counters of another request. That costs only this one.

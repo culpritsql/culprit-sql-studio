@@ -165,7 +165,7 @@ fn contributes_to_episode(
             return Ok(focus.matches_original_structure(source, row));
         }
         // If another incident had asked, the counters of the request that was asked about are that one's report.
-        if focus.asked_about(source, &DiagnosticOriginalRow { reference, record: &row.record }) {
+        if focus.is_nominated_by(source, &DiagnosticOriginalRow { reference, record: &row.record }) {
             return Ok(true);
         }
     }

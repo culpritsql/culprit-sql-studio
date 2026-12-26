@@ -76,6 +76,10 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
         false
     }
 
+    fn nominated_by(_: &Self::Proof, _: &CollectionDescription, _: &DiagnosticOriginalRow<'_>) -> bool {
+        false
+    }
+
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, episode: &DiagnosticEpisode) -> bool {
         *basis == episode.first
             && is_long_running(episode)
