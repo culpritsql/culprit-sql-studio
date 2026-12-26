@@ -112,8 +112,8 @@ catalogs, workload counters or storage.
 
 Model, Protocol, Read, Admission, Auth and Check Kit define the lower contracts. Keep test fixtures
 at the same layer. Put tests that need Core's native union in Workspace's integration suite. The
-browser links Model, Plans and the portable roster with codecs. It embeds the selected English
-catalog and parses and analyzes plans on the client.
+browser links Model, Plans and the portable roster with codecs. It embeds the English messages
+that its functions ask for, and parses and analyzes plans on the client.
 
 CLI and MCP tests replay [recorded capture inputs](../crates/culprit-core/src/telemetry/identity/fixture/recorded.rs).
 The [Workspace capture test](../crates/culprit-workspace/tests/recorded_captures.rs) constructs

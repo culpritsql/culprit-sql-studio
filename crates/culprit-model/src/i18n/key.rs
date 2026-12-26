@@ -148,7 +148,6 @@ const fn compare_text(left: &str, right: &str) -> std::cmp::Ordering {
 /// Name an owner's English message. The key must belong to that owner's fragment at compile time.
 ///
 /// The result is a normal lookup key and can be passed to a renderer or recorded in a message.
-/// In the browser it also has to be in the browser catalog manifest.
 ///
 /// ```compile_fail
 /// let _ = culprit_model::owner_catalog_key!("feature.plans", "common.duration.ms");

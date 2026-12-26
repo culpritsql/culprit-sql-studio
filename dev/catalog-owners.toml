@@ -1,6 +1,5 @@
 # Ownership of every message key in locales/*.json.
-# Run python3 dev/catalog.py ownership --check to verify fragments, browser limits, and round-trip.
-# browser_limit caps the current exceptions per owner. Missing limits mean zero.
+# Run python3 dev/catalog.py ownership --check to verify fragments and round-trip.
 
 metadata = "crates/culprit-model/locales/metadata"
 

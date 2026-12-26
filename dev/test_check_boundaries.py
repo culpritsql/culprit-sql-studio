@@ -50,8 +50,8 @@ def check_wasm_catalog_types():
         return (
             "A browser catalog key must be an ordinary quoted string literal written at the call. "
             "Wrapper macros must capture and forward the key as tokens (`tt`). "
-            "If the correctly spelled key is missing, add it to locales/en.json and "
-            f"crates/culprit-model/browser-catalog.keys. Received: {spelling}"
+            "If the correctly spelled key is missing, no catalog fragment that the browser reads has its message. "
+            f"Received: {spelling}"
         )
 
     shadowed_macros = '''
@@ -217,42 +217,6 @@ class BrowserCatalogTests(unittest.TestCase):
                     if path != owner:
                         path.unlink()
                     owner.write_text(f"fn label() {{ {scoped}; }}")
-
-    def test_bare_english_key_in_a_compiler_input_must_be_in_the_subset(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "dev").mkdir()
-            (root / "dev/browser-inputs.toml").write_text('[wasm]\ncatalog_keys = "keys"\n[viewer]\nenglish = "en.json"\n')
-            (root / "keys").write_text("browser.used\n")
-            (root / "en.json").write_text('{"browser.used": "Used", "native.only": "Native"}')
-            source = root / "plan.rs"
-            excluded = ('feature = "native-profile"', 'not(culprit_browser_catalog)', 'test',
-                        'any(feature = "native-profile", test)', 'all(feature = "native-profile", feature = "plan-codecs")',
-                        'not(any(culprit_browser_catalog, test))')
-            for predicate in excluded:
-                for item in ('const NATIVE: &str = "native.only";', 'fn unused() { t!("native.only"); }'):
-                    with self.subTest(predicate=predicate, item=item):
-                        source.write_text('const USED: &str = key!("browser.used");\n'
-                                          f'#[cfg({predicate})]\n{item}')
-                        (root / "keys").write_text("browser.used\n")
-                        BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
-                        (root / "keys").write_text("browser.used\nnative.only\n")
-                        with self.assertRaisesRegex(RuntimeError, r"no reference in compiler inputs: native\.only"):
-                            BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
-            for predicate in ('any(feature = "native-profile", feature = "plan-codecs")',
-                              'not(any(test, feature = "native-profile"))', 'all(culprit_browser_catalog, not(test))'):
-                with self.subTest(active=predicate):
-                    source.write_text('const USED: &str = key!("browser.used");\n'
-                                      f'#[cfg({predicate})]\nfn lookup() {{ t!("native.only"); }}')
-                    (root / "keys").write_text("browser.used\nnative.only\n")
-                    BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
-                    (root / "keys").write_text("browser.used\n")
-                    with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
-                        BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
-            (root / "keys").write_text("browser.used\n")
-            source.write_text('const ALSO_USED: &str = r#"native.only"#;')
-            with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
-                BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
 
     def test_packaged_wasm_holds_no_message_that_no_function_asks_for(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3217,7 +3181,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"serializing ResolvedReport::wire\(\) directly bypasses report disclosure"):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
 
-    def test_browser_catalog_ownership_forbids_non_browser_keys_and_limits(self):
+    def test_the_browser_reads_only_catalogs_of_its_own_owners(self):
         owners_toml = self.write(
             "dev/catalog-owners.toml",
             """
@@ -3235,19 +3199,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-model/locales/metadata/en.json", '{"code": "en"}\n')
         self.write("crates/culprit-model/locales/model/en.json", '{"_meta": {}, "model.ok": "ok"}\n')
         self.write("crates/culprit-cli/locales/en.json", '{"_meta": {}, "cli.only": "cli"}\n')
-        browser_keys = self.write("crates/culprit-model/browser-catalog.keys", "model.ok\n")
         inputs_json = self.write("crates/culprit-model/locales/inputs.json", '{"browser_owners": ["model"]}\n')
         BOUNDARIES.verify_browser_catalog_ownership(self.root, strict=True)
-
-        browser_keys.write_text("cli.only\nmodel.ok\n")
-        with self.assertRaisesRegex(RuntimeError, r"browser ownership budget exceeded|outside browser-shipped owners"):
-            BOUNDARIES.verify_browser_catalog_ownership(self.root, strict=True)
-        browser_keys.write_text("model.ok\n")
-
-        owners_toml.write_text(owners_toml.read_text() + "browser_limit = 1\n")
-        with self.assertRaisesRegex(RuntimeError, r"browser_limit must be 0"):
-            BOUNDARIES.verify_browser_catalog_ownership(self.root, strict=True)
-        owners_toml.write_text(owners_toml.read_text().replace("browser_limit = 1\n", ""))
 
         inputs_json.write_text('{"browser_owners": ["front.cli", "model"]}\n')
         with self.assertRaisesRegex(RuntimeError, r"browser_owners includes non-browser owner\(s\): front\.cli"):

@@ -159,7 +159,6 @@ class CatalogOwnership(unittest.TestCase):
         root = Path(directory.name)
         self.root = root
         self.map_path = root / "catalog-owners.toml"
-        self.browser = root / "browser-catalog.keys"
         self.english_path = root / "en.json"
         self.english = {
             "_meta": {"name": "English", "source_hashes": {"common.read": "fingerprint", "removed.key": "old"}},
@@ -177,11 +176,9 @@ keys = ["model.explicit"]
 
 [owners."engine.example.provider"]
 fragment = "engines/example/locales/provider"
-browser_limit = 1
 prefixes = ["provider.example."]
 """
         self.map_path.write_text(self.rules, encoding="utf-8")
-        self.browser.write_text("common.read\n", encoding="utf-8")
         self.write_english()
 
     def write_english(self):
@@ -200,7 +197,7 @@ prefixes = ["provider.example."]
     def check(self, *, write=True):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            catalog_ownership.check(self.english_path.parent, self.map_path, self.browser, root=self.root, write=write)
+            catalog_ownership.check(self.english_path.parent, self.map_path, root=self.root, write=write)
         return output.getvalue()
 
     def test_disk_fragments_recombine_exact_bytes_and_detect_drift(self):
@@ -244,8 +241,7 @@ prefixes = ["provider.example."]
         published = [path.read_bytes() for path in bundles]
 
         self.map_path.write_text(self.rules.replace('prefixes = ["common."]\n', "")
-                                 .replace('prefixes = ["provider.example."]', 'prefixes = ["common.", "provider.example."]')
-                                 .replace("browser_limit = 1", "browser_limit = 2"), encoding="utf-8")
+                                 .replace('prefixes = ["provider.example."]', 'prefixes = ["common.", "provider.example."]'), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"fragment differs .*ownership --write"):
             self.check(write=False)
         fragment, english = self.root / "model/locales/fr.json", self.root / "model/locales/en.json"
@@ -319,60 +315,12 @@ prefixes = ["common.future."]
         with self.assertRaisesRegex(ValueError, r"en\.json: catalog fragments do not round-trip byte for byte"):
             self.check(write=False)
 
-    def test_provider_owned_browser_key_is_reported(self):
-        self.browser.write_text("common.read\nprovider.example.denied\n", encoding="utf-8")
-        output = self.check()
-        self.assertIn("2 keys checked, 1 outside portable ownership", output)
-        self.assertIn("provider.example.denied -> engine.example.provider (engines/example/locales/provider)", output)
-        self.browser.write_text("common.read\n", encoding="utf-8")
-        self.assertIn("1 keys checked, 0 outside portable ownership", self.check())
-
-    def test_browser_owner_growth_fails_even_when_total_does_not_grow(self):
-        self.map_path.write_text(self.rules + """
-[owners."feature.example"]
-fragment = "feature/locales"
-browser_limit = 1
-prefixes = ["feature.example."]
-""", encoding="utf-8")
-        self.english.update({"feature.example.about": "About", "provider.example.unavailable": "Unavailable"})
-        self.write_english()
-        self.browser.write_text("common.read\nfeature.example.about\nprovider.example.denied\n", encoding="utf-8")
-        self.assertIn("2 outside portable ownership", self.check())
-        self.browser.write_text("common.read\nprovider.example.denied\nprovider.example.unavailable\n", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 2 \(limit 1\)"):
-            self.check()
-
-    def test_browser_owner_without_a_recorded_limit_cannot_add_a_key(self):
-        self.map_path.write_text(self.rules.replace("browser_limit = 1\n", ""), encoding="utf-8")
-        self.browser.write_text("common.read\nprovider.example.denied\n", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 1 \(limit 0\)"):
-            self.check()
-
-    def test_moving_a_browser_key_allows_only_a_lower_owner_limit(self):
-        self.browser.write_text("common.read\nprovider.example.denied\n")
-        self.assertIn("1 outside portable ownership", self.check())
-        self.map_path.write_text(self.rules
-                                 .replace('keys = ["model.explicit"]', 'keys = ["model.explicit", "provider.example.denied"]')
-                                 .replace('browser_limit = 1\nprefixes = ["provider.example."]',
-                                          'keys = ["provider.example.future"]'))
-        self.english["provider.example.future"] = "New provider wording."
-        self.write_english()
-        self.assertIn("0 outside portable ownership", self.check(write=False))
-        self.browser.write_text("common.read\nprovider.example.denied\nprovider.example.future\n")
-        with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 1 \(limit 0\)"):
-            self.check(write=False)
-
-    def test_declared_browser_files_cover_every_selected_fragment(self):
+    def test_declared_browser_files_cover_the_fragment_of_every_browser_owner(self):
         ownership = catalog_ownership.Ownership.read(self.map_path)
-        owners = ownership.resolve(self.english, self.map_path)
-        index = catalog_ownership.bundle_index(
-            ownership, ["common.read", "provider.example.denied"], owners, ["en"]
-        )
-        self.assertEqual(catalog_ownership.browser_inputs(index), {
+        self.assertEqual(catalog_ownership.browser_inputs(catalog_ownership.bundle_index(ownership, ["en"])), {
             "index": catalog_ownership.INPUT_INDEX,
             "metadata": "metadata/en.json",
             "model": "model/locales/en.json",
-            "engine.example.provider": "engines/example/locales/provider/en.json",
         })
 
 

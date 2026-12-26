@@ -26,7 +26,7 @@ from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
     INHERENT_IMPL, RUST_FUNCTION, TYPE_ALIAS, alias_type, function_params_end, location, return_type, type_boundary,
-    RustNames, RustSources, RustText, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
+    RustNames, RustSources, RustText, after_balanced, blank_ranges, comma_separated, containing_block,
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
 )
@@ -3204,35 +3204,18 @@ def verify_report_disclosure_exit(root, rust):
 
 def verify_browser_catalog_ownership(root, *, strict=False):
     map_path = root / "dev/catalog-owners.toml"
-    manifest_path = root / "crates/culprit-model/browser-catalog.keys"
-    if not map_path.is_file() or not manifest_path.is_file():
+    inputs_index = root / catalog_ownership.INPUT_INDEX
+    if not map_path.is_file() or not inputs_index.is_file():
         if strict:
-            raise RuntimeError("missing dev/catalog-owners.toml or crates/culprit-model/browser-catalog.keys")
+            raise RuntimeError(f"missing dev/catalog-owners.toml or {catalog_ownership.INPUT_INDEX}")
         return
     try:
         ownership = catalog_ownership.Ownership.read(map_path)
-        if nonzero := {owner: limit for owner, limit in ownership.browser_limits.items() if limit > 0}:
+        data = json.loads(inputs_index.read_text(encoding="utf-8"))
+        if leaked := sorted(set(data.get("browser_owners", ())) - ownership.browser_owners):
             raise RuntimeError(
-                f"{map_path.relative_to(root)}: browser_limit must be 0 ({nonzero}); "
-                "browser catalog keys must belong to catalogs shipped in the browser build"
+                f"{catalog_ownership.INPUT_INDEX}: browser_owners includes non-browser owner(s): {', '.join(leaked)}"
             )
-        english = catalog_ownership.read_locale(root, ownership, "en")
-        owners = ownership.resolve(english, map_path)
-        keys = manifest_path.read_text(encoding="utf-8").splitlines()
-        if not keys or keys != sorted(set(keys)):
-            raise RuntimeError(f"{manifest_path.relative_to(root)}: expected a nonempty sorted list of unique keys")
-        findings = ownership.browser_findings(keys, owners)
-        ownership.check_browser_limits(findings, map_path)
-        if findings:
-            preview = ", ".join(f"{key} ({owner})" for key, owner in findings[:10])
-            raise RuntimeError(f"browser catalog keys outside browser-shipped owners: {preview}")
-        inputs_index = root / catalog_ownership.INPUT_INDEX
-        if inputs_index.is_file():
-            data = json.loads(inputs_index.read_text(encoding="utf-8"))
-            if leaked := sorted(set(data.get("browser_owners", ())) - ownership.browser_owners):
-                raise RuntimeError(
-                    f"{catalog_ownership.INPUT_INDEX}: browser_owners includes non-browser owner(s): {', '.join(leaked)}"
-                )
     except (OSError, ValueError) as error:
         raise RuntimeError(f"browser catalog ownership: {error}") from error
 
@@ -4059,56 +4042,6 @@ def verify_browser_catalog_sources(root=ROOT):
                 raise RuntimeError(f"{relative}: unchecked browser catalog access {sorted(extra.elements())}; use a literal key")
             if unused := Counter(BROWSER_CATALOG_RAW.get(relative, ())) - accesses:
                 raise RuntimeError(f"{relative}: remove the unused browser catalog exceptions {sorted(unused.elements())}")
-
-
-def browser_cfg_value(predicate):
-    if re.fullmatch(r'feature\s*=\s*"native-profile"', predicate):
-        return False
-    if predicate == "culprit_browser_catalog":
-        return True
-    return None
-
-
-def without_native_browser_items(code):
-    syntax = mask_tokens(code, literals=True)
-    ranges = []
-    for attr in ATTR.finditer(syntax):
-        if ranges and attr.start() < ranges[-1][1]:
-            continue
-        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        cfg = re.fullmatch(r"\s*cfg\s*\((.*)\)\s*", code[attr.end():end - 1], re.S)
-        if not cfg or cfg_without_tests(cfg[1], resolve=browser_cfg_value) is not False:
-            continue
-        while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
-            end = after_balanced(syntax, other.end(), BRACKETS, "[")
-        ranges.append((attr.start(), item_end(syntax, end)))
-    return blank_ranges(code, ranges)
-
-
-def named_browser_catalog_keys(root, paths=None):
-    inputs = BrowserInputs(root)
-    english = set(json.loads(inputs.path("viewer", "english").read_text())) - {"_meta"}
-    for relative in sorted(compiled_browser_inputs(root) if paths is None else paths):
-        if not relative.endswith(".rs"):
-            continue
-        code = mask_tokens((root / relative).read_text())
-        active = without_native_browser_items(production_source(code))
-        literals = {rust_ascii_string(match[0]) for match in RUST_TOKENS.finditer(active)
-                    if match[0].startswith(('"', "r"))}
-        # Catalog macros and bare lookups follow the same production boundary.
-        # An inline test or a native-only item cannot retain a browser message.
-        yield relative, literals & english
-
-
-def verify_named_browser_catalog_keys(root=ROOT, paths=None):
-    manifest = set(BrowserInputs(root).path("wasm", "catalog_keys").read_text().splitlines())
-    referenced = set()
-    for relative, literals in named_browser_catalog_keys(root, paths):
-        if missing := literals - manifest:
-            raise RuntimeError(f"{relative}: named English keys missing from browser catalog: {', '.join(sorted(missing))}")
-        referenced.update(literals)
-    if stale := manifest - referenced:
-        raise RuntimeError(f"browser catalog keys with no reference in compiler inputs: {', '.join(sorted(stale))}")
 
 
 def boundary_source_files(root):
@@ -5223,7 +5156,6 @@ if __name__ == "__main__":
     mode.add_argument("--report", action="store_true", help="List measured architecture ceilings and all counted sites without resolving dependencies")
     mode.add_argument("--portable", action="store_true", help="Check only pure Plans/Wasm normal/build graphs and standalone selection")
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
-    mode.add_argument("--browser-catalog-keys", action="store_true", help="Print catalog manifest candidates from the last successful Wasm build")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
     mode.add_argument("--source-only", action="store_true", help="Check source and reader manifests without invoking Cargo")
     mode.add_argument("--final-architecture", action="store_true", help="Run the final architecture checks (the default)")
@@ -5235,11 +5167,7 @@ if __name__ == "__main__":
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
     elif options.wasm_artifacts:
         verify_wasm_artifacts()
-        verify_named_browser_catalog_keys()
         verify_browser_filters(compiled=True)
-    elif options.browser_catalog_keys:
-        keys = set().union(*(literals for _, literals in named_browser_catalog_keys(ROOT)))
-        print("\n".join(sorted(keys)))
     elif options.plan_viewer_artifacts:
         verify_plan_viewer_artifacts()
     elif options.portable:

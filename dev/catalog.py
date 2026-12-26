@@ -28,7 +28,6 @@ import catalog_ownership
 ROOT = Path(__file__).resolve().parent.parent
 LOCALES = ROOT / "locales"
 OWNERSHIP = ROOT / "dev/catalog-owners.toml"
-BROWSER_MANIFEST = ROOT / "crates/culprit-model/browser-catalog.keys"
 
 
 BROWSER_CATALOG_RAW = {
@@ -285,7 +284,7 @@ if __name__ == "__main__":
         status()
     elif args and args[0] in {"ownership", "bundle"} and args[1:] in (["--check"], ["--write"]):
         try:
-            catalog_ownership.check(LOCALES, OWNERSHIP, BROWSER_MANIFEST, root=ROOT, write=args[1] == "--write", check_inputs=True)
+            catalog_ownership.check(LOCALES, OWNERSHIP, root=ROOT, write=args[1] == "--write", check_inputs=True)
         except (OSError, ValueError) as error:
             sys.exit(f"catalog ownership: {error}")
     elif args[:1] == ["stale"] and len(args) <= 3:
