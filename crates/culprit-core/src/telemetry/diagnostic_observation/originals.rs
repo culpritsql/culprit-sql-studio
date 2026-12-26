@@ -11,6 +11,7 @@ use crate::telemetry::{
     OriginalObservationVerdict, ProviderIncident,
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
+use culprit_checks::blocking::was_recorded_before;
 use culprit_protocol::diagnostic_revision::{GroupExtent, OriginalGroups, OriginalState, RevisionEpisode};
 use culprit_protocol::{DiagnosticLifecycle, DiagnosticOriginals};
 use std::collections::BTreeSet;
@@ -59,10 +60,14 @@ impl DiagnosticOriginalEvidence {
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
             |signal, records| {
                 let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
-                    return GroupExtent { opens_a_case: false, sampled: None };
+                    return GroupExtent { opens_a_case: false, is_crowd: false, sampled: None };
                 };
-                let seen = classifier.extent(records);
-                GroupExtent { opens_a_case: condition.incident_limit().is_reached_by(&seen), sampled: seen.sampled }
+                let (limit, seen) = (condition.incident_limit(), classifier.extent(records));
+                GroupExtent {
+                    opens_a_case: limit.is_reached_by(&seen),
+                    is_crowd: limit.is_crowd(&seen),
+                    sampled: seen.sampled,
+                }
             },
         )?;
         Ok(Self {
@@ -72,7 +77,20 @@ impl DiagnosticOriginalEvidence {
             scope,
         })
     }
-    pub fn with_replication_history(
+    /// What the reads before this one say about it. One read alone can't show that something goes on.
+    pub fn with_history(
+        mut self,
+        previous: Option<&DiagnosticCheckpoint>,
+        predecessors: &[ReplicationHistoryFrame],
+    ) -> Result<Self> {
+        if let Some(watch) = previous.and_then(|checkpoint| checkpoint.watch.as_ref()) {
+            let (scope, at) = (self.scope.key()?, self.groups.observed_at()?.clone());
+            self.groups.confirm_crowds(|trouble| was_recorded_before(watch, &scope, trouble, &at));
+        }
+        self.with_replication_history(previous, predecessors)
+    }
+
+    fn with_replication_history(
         mut self,
         previous: Option<&DiagnosticCheckpoint>,
         predecessors: &[ReplicationHistoryFrame],
@@ -213,7 +231,7 @@ pub fn observe_diagnostic_original(
     historical: &[DiagnosticEpisode],
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    DiagnosticOriginalEvidence::new(source, input, rows)?.with_replication_history(previous, &[])?.observe(
+    DiagnosticOriginalEvidence::new(source, input, rows)?.with_history(previous, &[])?.observe(
         previous,
         historical,
         analyzed_at,

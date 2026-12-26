@@ -26,7 +26,7 @@ pub use long_runs::{
 };
 pub use recurring::{
     Contended, EndedCase, MAX_ENDED_CASES, MAX_PAUSING_REQUESTS, MAX_SHORT_WAITS, PausingRequest, PollWatch,
-    ShortWaits, UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
+    RecordedCrowd, ShortWaits, UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
 };
 pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits};
 pub use spoken_for::{CaseLink, MAX_SPOKEN_FOR, SampledWait, SpokenFor};

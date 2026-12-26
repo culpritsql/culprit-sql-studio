@@ -8,7 +8,7 @@ use super::{
     waits::waited_ms,
 };
 use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitExtent};
-use culprit_model::{ActivityKey, Counter, identity::NativeActivityIdentity};
+use culprit_model::{ActivityKey, Counter, UtcInstant, identity::NativeActivityIdentity};
 use culprit_protocol::{
     activity::{ActivityPoint, CountedWaiters},
     blocking::{PollWatch, UnmeasuredWait, WaitCrowd},
@@ -145,11 +145,8 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     watch: &mut PollWatch,
 ) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
     let before = before.filter(|last| last.scope_id == watch.scope_id && last.at < watch.at);
-    let is_recent = |crowd: &&WaitCrowd| {
-        u64::try_from((watch.at.datetime() - crowd.at.datetime()).num_milliseconds()).is_ok_and(|age| age < QUIET_MS)
-    };
     let crowds = before.filter(|_| sees_every_waiter).map(|last| last.short.crowds.iter()).into_iter().flatten();
-    let crowds = crowds.filter(is_recent).map(|crowd| crowd.trouble.as_str()).collect();
+    let crowds = crowds.filter(|crowd| is_recent(crowd, &watch.at)).map(|crowd| crowd.trouble.as_str()).collect();
     let candidates = seen.iter().map(|one| Candidate {
         wait: &one.wait,
         waiting: Waiting::all(&one.waiting, one.counted, before),
@@ -166,6 +163,17 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
         watch.short.remember_unmeasured(wait);
     }
     kept.into_iter().map(|(_, one)| one).collect()
+}
+
+fn is_recent(crowd: &WaitCrowd, at: &UtcInstant) -> bool {
+    u64::try_from((at.datetime() - crowd.at.datetime()).num_milliseconds()).is_ok_and(|age| age < QUIET_MS)
+}
+
+/// Whether the last recorded read of `scope` showed this crowd too, a short time before `at`. The polls see other waits, so
+/// they neither confirm nor clear it.
+pub fn was_recorded_before(watch: &PollWatch, scope: &str, trouble: &str, at: &UtcInstant) -> bool {
+    let is_it = |crowd: &WaitCrowd| crowd.trouble == trouble && crowd.at < *at && is_recent(crowd, at);
+    watch.recorded.iter().any(|one| one.scope == scope && is_it(&one.crowd))
 }
 
 /// What the next poll needs to recognize this wait. `None` if its time was measured, because then only that counts.

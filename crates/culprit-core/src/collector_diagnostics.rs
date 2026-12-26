@@ -126,7 +126,7 @@ impl DiagnosticAnalysisInput<'_> {
                     history_missing = original.leave_out_unknown(|group| history.contains_key(group))?;
                 }
                 original
-                    .with_replication_history(self.checkpoint, self.replication_predecessors)?
+                    .with_history(self.checkpoint, self.replication_predecessors)?
                     .with_counter_predecessors(self.counter_predecessors)?
                     .observe(self.checkpoint, self.historical_episodes, analyzed_at)?
                     .into_commit()

@@ -53,4 +53,4 @@ pub use taking_part::{SeenAt, rest_of_the_chain, taking_part};
 pub use waits::{Waits, longest_of_each, stopped_waiting, waits_for_lock};
 pub(crate) use wording::transaction_name;
 pub use wording::{code_note, statement_label};
-pub use worth::{Candidate, Waiting, Worth, worth_a_case, worth_opening};
+pub use worth::{Candidate, Waiting, Worth, was_recorded_before, worth_a_case, worth_opening};

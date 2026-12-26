@@ -49,6 +49,7 @@ fn worker_queue() -> crate::Observation {
             count: Counter::new(1),
             scope: culprit_model::MeasurementScope::Database,
             unattributed_count: Counter::new(0),
+            unattributed_longest_wait_ms: None,
             longest_wait_ms: Some(Counter::new(100)),
             minimum_wait_ms: 100,
         })),

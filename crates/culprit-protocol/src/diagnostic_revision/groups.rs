@@ -86,6 +86,8 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
 pub struct GroupExtent {
     /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
     pub opens_a_case: bool,
+    /// Many wait for the same thing at once. That opens a case only if the read before showed it too.
+    pub is_crowd: bool,
     /// Its rows are samples of a wait that the polls can have seen as well.
     pub sampled: Option<SampledWait>,
 }
@@ -96,6 +98,7 @@ struct Group<Signal, Verdict> {
     peers: Vec<DiagnosticEvidenceRef>,
     verdict: Option<Verdict>,
     opens_a_case: bool,
+    is_crowd: bool,
     sampled: Option<SampledWait>,
 }
 
@@ -132,6 +135,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                         observation: row.reference.clone(),
                         peers: Vec::new(),
                         opens_a_case: false,
+                        is_crowd: false,
                         sampled: None,
                     });
                 }
@@ -148,7 +152,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             }
         }
         for (key, group) in &mut groups {
-            GroupExtent { opens_a_case: group.opens_a_case, sampled: group.sampled } =
+            GroupExtent { opens_a_case: group.opens_a_case, is_crowd: group.is_crowd, sampled: group.sampled } =
                 extent(&group.signal, &records[key]);
         }
         Ok(Self { input: originals.input().clone(), acquisition, groups })
@@ -182,8 +186,28 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         let Entry::Vacant(slot) = self.groups.entry(signal.key()?) else {
             return Err(invalid_page());
         };
-        slot.insert(Group { signal, observation, peers: Vec::new(), verdict: None, opens_a_case, sampled: None });
+        slot.insert(Group {
+            signal,
+            observation,
+            peers: Vec::new(),
+            verdict: None,
+            opens_a_case,
+            is_crowd: false,
+            sampled: None,
+        });
         Ok(())
+    }
+
+    /// The groups in which many wait at once, by their keys.
+    pub fn crowds(&self) -> impl Iterator<Item = &str> {
+        self.groups.iter().filter(|(_, group)| group.is_crowd).map(|(key, _)| key.as_str())
+    }
+
+    /// `seen_before` says whether the last read of the same scope showed this crowd too.
+    pub fn confirm_crowds(&mut self, seen_before: impl Fn(&str) -> bool) {
+        for (key, group) in &mut self.groups {
+            group.opens_a_case |= group.is_crowd && seen_before(key);
+        }
     }
 
     pub fn opens(&self, signal: &Signal, first: &DiagnosticEvidenceRef) -> Result<bool> {

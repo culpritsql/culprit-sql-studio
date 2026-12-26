@@ -43,6 +43,7 @@ mod planning;
 mod request_memory;
 mod session_authority;
 mod waits;
+mod worker_queue;
 
 fn operational_records(rows: &[(DiagnosticEvidenceRef, crate::Observation)]) -> Vec<TelemetryRecord> {
     rows.iter().map(|(_, observation)| TelemetryRecord::Operational(observation.clone())).collect()

@@ -6,7 +6,7 @@ use super::{
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     DiagnosticLifecycle, DiagnosticRecoveryProof,
-    blocking::{CaseLink, EndedCase, PollWatch, SampledWait},
+    blocking::{CaseLink, EndedCase, PollWatch, SampledWait, WaitCrowd},
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_scope::DiagnosticScope,
     invalid_page,
@@ -259,6 +259,12 @@ where
             (history.signal.original_span().is_some() && history.scope.same_scope(scope))
                 .then(|| Absence { recovery: groups.recovery_proof(scope, history, &recovered), issue: None })
         })?;
+        // Before the first poll nothing can keep them. The read after the next one then finds them.
+        if let Some(watch) = &mut self.watch {
+            let at = self.at;
+            let crowds = groups.crowds().map(|key| WaitCrowd { trouble: key.into(), at: at.clone() });
+            watch.remember_recorded(&scope.key()?, crowds);
+        }
         self.finish()
     }
 

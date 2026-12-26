@@ -61,7 +61,7 @@ impl IncidentLimit {
     /// What nobody measured reaches no limit.
     pub fn is_reached_by(self, seen: &Extent) -> bool {
         match self {
-            // Whether many still wait takes a second poll, so that is decided where both are known.
+            // Whether many still wait takes a second read, so that is decided where both are known. See `is_crowd`.
             Self::Wait(limit) => limit.is_long(seen.lasts.and_then(milliseconds)),
             Self::Once(_) | Self::Decided(_) => true,
             Self::Repeats(least) => seen.count.is_some_and(|count| count >= least),
@@ -73,6 +73,12 @@ impl IncidentLimit {
             Self::Bytes(least) => seen.bytes.is_some_and(|bytes| bytes >= least),
         }
     }
+
+    /// So many wait at once that it is worth an incident if the next read shows that too.
+    pub fn is_crowd(self, seen: &Extent) -> bool {
+        let waiting = seen.count.map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+        matches!(self, Self::Wait(limit) if waiting.is_some_and(|waiting| limit.is_crowd(waiting)))
+    }
 }
 
 fn milliseconds(lasts: Duration) -> Option<Counter> {
@@ -82,7 +88,7 @@ fn milliseconds(lasts: Duration) -> Option<Counter> {
 /// What a read measured of one trouble. A value that its source doesn't give is `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extent {
-    /// How often it happened: in this read, or since the last one.
+    /// How often it happened: in this read, or since the last one. For a wait it is how many wait at once.
     pub count: Option<u64>,
     /// How often the statement ran in the same time, with all the runs that failed.
     pub runs: Option<u64>,
@@ -283,6 +289,16 @@ mod tests {
     fn a_time_that_nobody_measures_is_long_enough_when_two_polls_saw_it() {
         let again = WaitExtent { seen_twice: true, ..seen(1, None, false) };
         assert!(WaitLimit::WAIT.is_reached_by(again));
+    }
+
+    #[test]
+    fn five_that_a_read_counts_at_once_are_a_crowd() {
+        let wait = IncidentLimit::Wait(WaitLimit::WAIT);
+        assert!(wait.is_crowd(&Extent::times(5)) && !wait.is_crowd(&Extent::times(4)));
+        assert!(!wait.is_reached_by(&Extent::times(5)), "one read doesn't show that it goes on");
+        assert!(!wait.is_crowd(&Extent::default()), "nobody counted them");
+        assert!(!IncidentLimit::Wait(WaitLimit { at_once: None, ..WaitLimit::WAIT }).is_crowd(&Extent::times(500)));
+        assert!(!IncidentLimit::COUNTER.is_crowd(&Extent::times(500)), "nobody waits here");
     }
 
     #[test]

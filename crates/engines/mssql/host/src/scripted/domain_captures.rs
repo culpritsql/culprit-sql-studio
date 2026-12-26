@@ -142,6 +142,7 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
             ("confirmed_count", Val::Int(count)),
             ("unattributed_count", Val::Int(0)),
             ("longest_wait_ms", Val::Null),
+            ("unattributed_longest_wait_ms", Val::Null),
         ])
     };
     let version_store_row = NativeRow::of(&[

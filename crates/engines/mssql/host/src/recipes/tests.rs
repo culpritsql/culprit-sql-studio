@@ -68,7 +68,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.columnstore-rowgroups", 3),
             ("mssql.cdc", 3),
             ("mssql.backup-history", 3),
-            ("mssql.operational", 13),
+            ("mssql.operational", 14),
             ("mssql.shared-operational", 13),
             ("mssql.pool-operational", 2),
             ("mssql.memory-failures", 4),
@@ -847,7 +847,7 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
     assert_eq!(descriptor.purpose, RecipePurpose::Baseline);
     assert!(matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(descriptor.budget, budgets::bounded("mssql.operational", &CollectionBudget::upper_limits()));
-    assert_eq!(descriptor.version, 13);
+    assert_eq!(descriptor.version, 14);
     for max_queries in [1, 7, 21, 22, 64] {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,

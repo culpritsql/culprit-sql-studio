@@ -2245,6 +2245,11 @@ applies or why it counts even once.
 
 A wait that starts and ends between samples can leave both activity captures quiet.
 
+Before a new connection to SQL Server has a worker, it has no request, so no activity poll sees it wait. The regular read
+of the server's queues counts these connections and says how long the longest has waited. They reach the same limits as
+other waits, with two of these reads in a row, at most 15 minutes apart, instead of two polls. If no worker is free at
+all, the collector's own read waits for one too and can run out of time.
+
 ### How long the same work took before
 
 A request that has run for a minute is compared with earlier runs of the same work in the last 11 days. Twice the longest

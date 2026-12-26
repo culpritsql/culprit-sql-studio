@@ -71,6 +71,7 @@ pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, se
         long: vec![],
         texts: previous.map(|watch| still_useful(&watch.texts, at)).unwrap_or_default(),
         spoken_for: previous.map(|watch| still_asked_for(&watch.spoken_for, at)).unwrap_or_default(),
+        recorded: previous.map(|watch| watch.recorded.clone()).unwrap_or_default(),
     }
 }
 

@@ -38,30 +38,81 @@ pub struct QueueSample {
     /// Native queue members confirmed in `scope`; grants and tasks are different counting units.
     pub count: Counter,
     pub scope: culprit_model::MeasurementScope,
-    /// Members of the shared native queue whose request database is unavailable. Coverage metadata only:
-    /// these are not this database's measurements and must not be summed across database captures.
+    /// Members of the shared native queue whose request database is unavailable. These are not this database's
+    /// measurements and must not be summed across database captures. A new connection that waits for a worker is one of
+    /// them, because it has no request before it gets one.
     pub unattributed_count: Counter,
+    /// How long one of them has waited at most.
+    pub unattributed_longest_wait_ms: Option<Counter>,
     pub longest_wait_ms: Option<Counter>,
     /// Native selection threshold, including when an observed count is zero.
     pub minimum_wait_ms: u32,
 }
 impl QueueSample {
-    /// Only attributed members of the native worker task queue establish pressure.
+    /// Whether a task waits for a worker of the server that this database runs on.
     pub fn has_waiting_workers(&self, source: &str) -> bool {
-        self.kind == QueueKind::WorkerTasks && source == self.kind.source_id() && self.count.get() > 0
+        self.kind == QueueKind::WorkerTasks && source == self.kind.source_id() && self.everybody() > 0
+    }
+
+    /// All members, whether their database is known or not. They wait for the same thing.
+    pub fn everybody(&self) -> u64 {
+        self.count.get().saturating_add(self.unattributed_count.get())
+    }
+
+    /// `None` if the queue is empty or nobody measured it.
+    pub fn longest_of_everybody_ms(&self) -> Option<Counter> {
+        self.longest_wait_ms.max(self.unattributed_longest_wait_ms)
     }
 
     pub fn attribution_complete(&self) -> bool {
         self.unattributed_count.get() == 0
     }
     pub fn is_valid(&self) -> bool {
-        self.longest_wait_ms.is_none_or(|wait| self.count.get() > 0 && wait.get() >= u64::from(self.minimum_wait_ms))
+        [(self.count, self.longest_wait_ms), (self.unattributed_count, self.unattributed_longest_wait_ms)]
+            .into_iter()
+            .all(|(members, longest)| {
+                longest.is_none_or(|wait| members.get() > 0 && wait.get() >= u64::from(self.minimum_wait_ms))
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn workers(known: (u64, Option<u64>), unknown: (u64, Option<u64>)) -> QueueSample {
+        QueueSample {
+            kind: QueueKind::WorkerTasks,
+            count: Counter::new(known.0),
+            scope: culprit_model::MeasurementScope::Database,
+            unattributed_count: Counter::new(unknown.0),
+            unattributed_longest_wait_ms: unknown.1.map(Counter::new),
+            longest_wait_ms: known.1.map(Counter::new),
+            minimum_wait_ms: 100,
+        }
+    }
+
+    #[test]
+    fn new_connections_wait_in_the_same_queue_as_the_tasks_of_this_database() {
+        let source = QueueKind::WorkerTasks.source_id();
+        for (known, unknown, everybody, longest) in [
+            ((0, None), (3, Some(40_000)), 3, Some(40_000)),
+            ((2, Some(500)), (3, Some(400)), 5, Some(500)),
+            ((2, Some(500)), (0, None), 2, Some(500)),
+            ((0, None), (3, None), 3, None),
+        ] {
+            let queue = workers(known, unknown);
+            assert!(queue.is_valid() && queue.has_waiting_workers(source));
+            assert_eq!(queue.everybody(), everybody);
+            assert_eq!(queue.longest_of_everybody_ms(), longest.map(Counter::new));
+        }
+        assert!(!workers((0, None), (0, None)).has_waiting_workers(source));
+        let memory = QueueSample { kind: QueueKind::MemoryGrants, ..workers((0, None), (3, Some(400))) };
+        assert!(!memory.has_waiting_workers(memory.kind.source_id()));
+        for wrong in [workers((0, None), (0, Some(400))), workers((0, None), (3, Some(99)))] {
+            assert!(!wrong.is_valid(), "{wrong:?}");
+        }
+    }
 
     #[test]
     fn queue_kind_maps_each_variant_to_its_source_id_and_observation_key() {

@@ -98,6 +98,7 @@ pub(super) fn queue(kind: QueueKind) -> QueueSample {
         count: Counter::new(2),
         scope: MeasurementScope::Database,
         unattributed_count: Counter::new(0),
+        unattributed_longest_wait_ms: None,
         longest_wait_ms: Some(Counter::new(1000)),
         minimum_wait_ms: 1000,
     }

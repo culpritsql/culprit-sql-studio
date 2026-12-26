@@ -43,6 +43,10 @@ pub struct PollWatch {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<SpokenFor>>", optional)]
     pub spoken_for: Vec<SpokenFor>,
+    /// What many waited for at once in the last recorded read of each scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<RecordedCrowd>>", optional)]
+    pub recorded: Vec<RecordedCrowd>,
 }
 
 /// A request that works in rounds. The server measures it from its start and doesn't say that it paused.
@@ -89,6 +93,17 @@ pub struct WaitCrowd {
     /// What they waited for, in the words of its owner. It is only compared.
     pub trouble: String,
     pub at: UtcInstant,
+}
+
+/// A crowd that a recorded read showed and no poll. Only the next read of the same scope can show that it goes on.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct RecordedCrowd {
+    /// The digest of what the read covers.
+    pub scope: String,
+    pub crowd: WaitCrowd,
 }
 
 /// How far the polls had come at one of them.
@@ -161,6 +176,15 @@ impl PollWatch {
             && self.texts.iter().all(EarlierTexts::is_valid)
             && self.spoken_for.len() <= MAX_SPOKEN_FOR
             && self.spoken_for.iter().all(SpokenFor::is_valid)
+            && self.recorded.len() <= MAX_SHORT_WAITS
+            && self.recorded.iter().all(|one| valid_digest(&one.scope) && one.crowd.is_named())
+    }
+
+    /// The crowds of the newest read of `scope` replace those of the one before.
+    pub fn remember_recorded(&mut self, scope: &str, crowds: impl IntoIterator<Item = WaitCrowd>) {
+        self.recorded.retain(|one| one.scope != scope);
+        let room = MAX_SHORT_WAITS.saturating_sub(self.recorded.len());
+        self.recorded.extend(crowds.into_iter().take(room).map(|crowd| RecordedCrowd { scope: scope.into(), crowd }));
     }
 
     pub fn remember_texts(&mut self, read: EarlierTexts) {
@@ -181,14 +205,19 @@ impl PollWatch {
     }
 }
 
+impl WaitCrowd {
+    fn is_named(&self) -> bool {
+        const MAX_TROUBLE_BYTES: usize = 1_024;
+        (1..=MAX_TROUBLE_BYTES).contains(&self.trouble.len())
+    }
+}
+
 impl ShortWaits {
     fn is_valid(&self) -> bool {
-        const MAX_TROUBLE_BYTES: usize = 1_024;
-        let is_named = |crowd: &WaitCrowd| (1..=MAX_TROUBLE_BYTES).contains(&crowd.trouble.len());
         self.unmeasured.len() <= MAX_SHORT_WAITS
             && self.unmeasured.iter().all(|wait| wait.request.is_valid() && valid_activity_label(&wait.wait_type))
             && self.crowds.len() <= MAX_SHORT_WAITS
-            && self.crowds.iter().all(is_named)
+            && self.crowds.iter().all(WaitCrowd::is_named)
     }
 
     pub fn remember_unmeasured(&mut self, wait: UnmeasuredWait) {
@@ -313,9 +342,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_the_newest_ended_cases_can_be_named_later() {
-        let mut watch = PollWatch {
+    fn watch() -> PollWatch {
+        PollWatch {
             scope_id: "a".repeat(64),
             at: UtcInstant::parse("2026-08-02T10:00:00Z").unwrap(),
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
@@ -325,7 +353,32 @@ mod tests {
             long: vec![],
             texts: vec![],
             spoken_for: vec![],
-        };
+            recorded: vec![],
+        }
+    }
+
+    #[test]
+    fn a_recorded_read_replaces_only_what_the_one_before_it_showed_of_the_same_scope() {
+        let mut watch = watch();
+        let at = watch.at.clone();
+        let crowd = |trouble: &str| WaitCrowd { trouble: trouble.into(), at: at.clone() };
+        let (one, other) = ("1".repeat(64), "2".repeat(64));
+        watch.remember_recorded(&one, [crowd("workers")]);
+        watch.remember_recorded(&other, [crowd("memory")]);
+        let kept = |watch: &PollWatch| watch.recorded.iter().map(|one| one.crowd.trouble.clone()).collect::<Vec<_>>();
+        assert_eq!(kept(&watch), ["workers", "memory"]);
+        watch.remember_recorded(&one, []);
+        assert_eq!(kept(&watch), ["memory"], "nobody waits for a worker any more");
+        watch.remember_recorded(&one, (0..MAX_SHORT_WAITS).map(|number| crowd(&number.to_string())));
+        assert_eq!(watch.recorded.len(), MAX_SHORT_WAITS);
+        assert!(watch.is_valid());
+        watch.recorded[0].scope = "no digest".into();
+        assert!(!watch.is_valid());
+    }
+
+    #[test]
+    fn only_the_newest_ended_cases_can_be_named_later() {
+        let mut watch = watch();
         assert!(watch.is_valid());
         for number in 0..=MAX_ENDED_CASES {
             let last_seen_at = UtcInstant::parse("2026-08-02T09:00:00Z").unwrap();

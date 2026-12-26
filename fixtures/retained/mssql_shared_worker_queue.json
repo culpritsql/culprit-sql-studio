@@ -73,6 +73,7 @@
                 "count": "2",
                 "scope": "database",
                 "unattributed_count": "0",
+                "unattributed_longest_wait_ms": null,
                 "longest_wait_ms": "1000",
                 "minimum_wait_ms": 100
               }

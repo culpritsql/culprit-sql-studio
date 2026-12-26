@@ -815,7 +815,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.operational",
-        version: 13,
+        version: 14,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Operational),
         subjects: &[RecipeSubject::Database],

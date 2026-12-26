@@ -373,7 +373,7 @@ impl Files {
         } else if !update.revisions.is_empty() && diagnostic_original_source_kind(&current.source).is_some() {
             Some(Box::new(
                 DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
-                    .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
+                    .with_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
                     .with_counter_predecessors(&current.counter_predecessors)?,
             ))
         } else {

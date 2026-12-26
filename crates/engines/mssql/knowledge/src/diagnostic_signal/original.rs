@@ -142,7 +142,9 @@ impl<Request: RequestObservation, Source, Row> crate::facts::MssqlFact<Request, 
             ),
             Self::TaskSpace(task) => Extent::of_bytes(task.retained_bytes()),
             Self::Queue(queue) => {
-                Extent::lasting(queue.longest_wait_ms.map(|longest| Duration::from_millis(longest.get())))
+                let longest = queue.longest_of_everybody_ms();
+                let lasts = longest.map(|longest| Duration::from_millis(longest.get()));
+                Extent { count: Some(queue.everybody()), ..Extent::lasting(lasts) }
             }
             _ => Extent::default(),
         }

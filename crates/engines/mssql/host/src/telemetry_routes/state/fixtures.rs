@@ -717,6 +717,7 @@ pub(super) fn queue_row() -> NativeRow {
         ("confirmed_count", Val::Int(0)),
         ("unattributed_count", Val::Int(0)),
         ("longest_wait_ms", Val::Null),
+        ("unattributed_longest_wait_ms", Val::Null),
     ])
 }
 
