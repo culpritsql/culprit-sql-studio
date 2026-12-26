@@ -452,6 +452,7 @@ fn verify_ended_gold(result: &DerivedDiagnosis, positive: &Captured) -> Result<(
         || !incident.others().is_empty()
         || incident.case.status != DerivedAttributionStatus::Unestablished
         || incident
+            .case
             .participants
             .entries
             .iter()

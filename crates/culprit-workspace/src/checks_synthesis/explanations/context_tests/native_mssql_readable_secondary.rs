@@ -27,8 +27,7 @@ use culprit_native_collector::collector::{
 };
 use culprit_protocol::secondary_recovery::RecoveryReaderRole;
 use culprit_protocol::{
-    ActivityCondition, ActivityWaitOwner, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
-    collector_fleet::ActivityPolicy,
+    ActivityCondition, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
