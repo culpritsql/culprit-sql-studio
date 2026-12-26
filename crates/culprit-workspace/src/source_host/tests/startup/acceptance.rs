@@ -162,8 +162,19 @@ fn with_role(incident: &Row, role: &str) -> Vec<String> {
     with_role.map(|one| one["id"].as_str().unwrap().to_owned()).collect()
 }
 
-/// Six sessions that one poll saw and nobody finds again. The statement at the head is the whole transaction, so it took
-/// the lock, and the hour that closes later says what the same update cost.
+/// How much of all waits for locks in the hour the statement of the case had: its own and all of them, in milliseconds.
+fn lock_waits(incident: &Row) -> Vec<(f64, f64)> {
+    let shares = parsed(incident, "Shares");
+    let amount = |share: &Value, name: &str| share[name].as_f64().unwrap();
+    let of_one = |share: &Value| {
+        assert_eq!(share["measure"], serde_json::json!({"kind": "wait", "class": "lock"}));
+        (amount(share, "own"), amount(share, "whole"))
+    };
+    shares.as_array().unwrap().iter().map(of_one).collect()
+}
+
+/// Six sessions that one poll saw and nobody finds again, so nobody can prove any more that the statement at the head took
+/// the lock. The hour that closes later says how much of all waits for locks the same update had.
 #[tokio::test(start_paused = true)]
 async fn a_chain_that_is_gone_before_anybody_asks_is_one_case_with_its_head_and_the_share_of_its_update() {
     let mut server = Server::new(SHOP, vec![]);
@@ -182,8 +193,11 @@ async fn a_chain_that_is_gone_before_anybody_asks_is_one_case_with_its_head_and_
 
     let case = incident(&collector, "Lock-wait").await;
     assert_eq!(with_role(&case, "head-blocker"), ["71"]);
+    // Who waits in the middle holds up others and is held up too.
     assert_eq!(with_role(&case, "intermediate-blocker"), ["72", "73"]);
-    assert_eq!(with_role(&case, "affected").len(), 3, "{case:?}");
+    assert_eq!(with_role(&case, "affected"), ["72", "73", "74", "75", "76"], "{case:?}");
+    assert_eq!(string(&case, "AttributionStatus"), "actor-only");
+    assert_eq!(lock_waits(&case), [(4_849.0, 4_955.0)], "{case:?}");
     let pages = collector.told_about(SHOP, 2).await;
     let told = answers(&pages);
     assert!(!told.is_empty());
@@ -215,8 +229,10 @@ async fn only_the_statement_that_took_the_lock_is_called_responsible() {
         let [answer] = told.as_slice() else { panic!("{told:?}") };
         let is_proven = holder == Holder::OneStatement;
         assert_eq!(read_with_the_proof(&case).is_some(), is_proven, "{case:?}");
-        assert_eq!(answer.headline.as_deref().unwrap().contains("UPDATE"), is_proven, "{answer:?}");
-        assert!(sql(answer).is_some(), "{holder:?}: {answer:?}");
+        assert!(answer.headline.as_deref().unwrap().contains("71"), "{holder:?}: {answer:?}");
+        assert_eq!(role(answer) == Some(AnsweredStatementKind::Responsible), is_proven, "{holder:?}: {answer:?}");
+        let shown = sql(answer).unwrap_or_else(|| panic!("{holder:?}: {answer:?}"));
+        assert!(!is_proven || shown.contains("UPDATE dbo.stock_days"), "{holder:?}: {answer:?}");
     }
 }
 
@@ -473,12 +489,12 @@ async fn a_session_that_waits_for_a_commit_shows_the_commit_and_what_that_waits_
 
     let case = incident(&collector, "Lock-wait").await;
     let participants = parsed(&case, "Participants");
-    let of = |session: &str| {
-        let mut all = participants.as_array().unwrap().iter();
-        all.find(|one| one["id"] == session).unwrap().to_string()
-    };
-    assert!(of("71").contains("WRITELOG") && of("71").contains("COMMIT TRANSACTION"), "{}", of("71"));
-    assert!(of("72").contains("dbo.book_order") && !of("72").contains("17"), "{}", of("72"));
+    let of = |session: &str| participants.as_array().unwrap().iter().find(|one| one["id"] == session).unwrap();
+    let commits = of("71").to_string();
+    assert!(commits.contains("WRITELOG") && commits.contains("COMMIT TRANSACTION"), "{commits}");
+    let [called] = of("72")["statements"].as_array().unwrap().as_slice() else { panic!("{}", of("72")) };
+    let called = called["statement"]["sql"]["text"].as_str().unwrap();
+    assert!(called.contains("dbo.book_order") && !called.contains("17"), "{called}");
     assert_eq!(parsed(&case, "ResponsibleParts"), serde_json::json!([]), "one look shows no slow storage");
     assert_eq!(string(&case, "AttributionStatus"), "actor-only");
 }
@@ -504,15 +520,10 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
         let left = closes + chrono::TimeDelta::seconds(after) - clock::now();
         u64::try_from(left.num_seconds()).expect("the time before this step was too short")
     };
-    let locks = |case: &Row| {
-        let shares = parsed(case, "Shares");
-        let shares = shares.as_array().unwrap().iter().map(|share| share["own"].as_f64().unwrap());
-        shares.collect::<Vec<_>>()
-    };
 
     let first = incident(&collector, "Lock-wait").await;
     assert_eq!(string(&first, "AttributionStatus"), "statement-confirmed");
-    assert!(locks(&first).is_empty(), "the hour is still open");
+    assert!(lock_waits(&first).is_empty(), "the hour is still open");
     assert!(collector.local_polls().await.is_empty(), "the collector has let go of the first capture");
 
     works(&collector, left_until(600)).await;
@@ -530,8 +541,8 @@ async fn late_numbers_a_correction_and_a_late_plan_improve_the_same_case_once_ea
         assert_eq!(string(next, "AttributionStatus"), "statement-confirmed");
         assert!(string(next, "Participants").contains("UPDATE dbo.stock_days"), "{next:?}");
     }
-    let shares = all.map(locks);
-    assert_eq!(shares, [vec![], vec![4_000.0], vec![4_849.0], vec![4_849.0]], "a correction replaces the numbers");
+    let [open, closed, right] = [vec![], vec![(4_000.0, 4_106.0)], vec![(4_849.0, 4_955.0)]];
+    assert_eq!(all.map(lock_waits), [open, closed, right.clone(), right], "a correction replaces the numbers");
     let revisions = all.map(|row| string(row, "Revision").parse::<u32>().unwrap());
     assert!(revisions.is_sorted(), "{revisions:?}");
 }
