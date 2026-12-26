@@ -51,6 +51,10 @@ unplaced?: UnplacedAnswer,
  */
 unread_blockers?: UnreadAnswer, 
 /**
+ * Set when the server doesn't show which transactions the sessions have open. The other rows are complete.
+ */
+unread_transactions?: UnreadAnswer, 
+/**
  * Set when the read that asks for the SQL of statements ended early. The other rows are complete.
  */
 unread_texts?: UnreadAnswer, 

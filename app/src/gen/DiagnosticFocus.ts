@@ -3,7 +3,7 @@ import type { ActivityPoint } from "./ActivityPoint";
 import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { ActivitySessionContext } from "./ActivitySessionContext";
 import type { AskedChain } from "./AskedChain";
-import type { MssqlDiagnosticFocus } from "./MssqlDiagnosticFocus";
+import type { EngineFocus } from "./EngineFocus";
 import type { NativeLockEvidence } from "./NativeLockEvidence";
 import type { RecordedExecutionFocus } from "./RecordedExecutionFocus";
 import type { SessionNativeContext } from "./SessionNativeContext";
@@ -13,4 +13,4 @@ export type DiagnosticFocus = { "kind": "recorded-execution", focus: RecordedExe
 /**
  * The others of the chain, whose statements a server can name after they ended.
  */
-chain?: AskedChain, } | { "kind": "current-request-work", focus: ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, } | MssqlDiagnosticFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>;
+chain?: AskedChain, } | { "kind": "current-request-work", focus: ActivityRequestFocus<ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>>, } | EngineFocus;
