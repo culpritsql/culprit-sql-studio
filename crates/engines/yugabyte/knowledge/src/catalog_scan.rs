@@ -393,41 +393,48 @@ impl OriginalRelation {
         }
     }
 
+    /// A node keeps no catalog of its own that a new session could use, so each row that a statement looks up by itself can
+    /// cost a question to the master. With 2,000 tables, that took 12 s for the indexes, and joining whole sets takes less
+    /// than one.
     pub fn sql(self, limit: usize) -> String {
         match self {
-            Self::Table=>format!("SELECT c.oid::text AS native_id,
-                n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
-                EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS has_pk,
-                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
-                        JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
-                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS partition_of,
-                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,
-                c.reltuples::text AS row_estimate FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {limit}"),
-            Self::Index=>format!("SELECT i.oid::text AS native_id,{build} AS {ANSWER},{missing_parts} AS {MISSING},
-                n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,x.indrelid::text AS relation_oid,
-                am.amname AS access_method,x.indisprimary AS \"primary\",x.indisunique AS \"unique\",
-                x.indisready AS ready,x.indisvalid AS valid,
+            Self::Table => format!(
+                "SELECT c.oid::text AS native_id,n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
+                keys.indrelid IS NOT NULL AS has_pk,parents.partition_of,
+                c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,c.reltuples::text AS row_estimate
+                FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                LEFT JOIN (SELECT x.indrelid FROM pg_catalog.pg_index x WHERE x.indisprimary) keys ON keys.indrelid=c.oid
+                LEFT JOIN ({PARENTS}) parents ON parents.inhrelid=c.oid
+                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {limit}"
+            ),
+            Self::Index => format!(
+                "SELECT i.oid::text AS native_id,{build} AS {ANSWER},{missing_parts} AS {MISSING},
+                n.nspname AS schema_name,i.relname AS name,t.relname AS table_name,
+                x.indrelid::text AS relation_oid,am.amname AS access_method,
+                x.indisprimary AS \"primary\",x.indisunique AS \"unique\",x.indisready AS ready,x.indisvalid AS valid,
                 x.indkey::text AS key_numbers,x.indnkeyatts::text AS key_count,x.indnatts::text AS attribute_count,
                 x.indoption::text AS options,x.indclass::text AS native_opclasses,x.indcollation::text AS native_collations,
-                (SELECT string_agg(concat_ws(' ',
-                        CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
-                        CASE WHEN x.indcollation[k - 1] <> 0
-                              AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(
-                                  (SELECT a.attcollation FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]),
-                                  100)
-                             THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE}), chr(31) ORDER BY k)
-                     FROM generate_series(1, x.indnkeyatts) AS k
-                     JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
-                     LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]) AS key_opclasses,
-                (SELECT pn.nspname || '.' || p.relname FROM pg_catalog.pg_inherits inh
-                        JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent
-                        JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=i.oid LIMIT 1) AS partition_of,
+                keys.key_opclasses,parents.partition_of,
                 md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
-                JOIN pg_catalog.pg_am am ON am.oid=i.relam WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}",
-                build = build_sql(), missing_parts = index_parts::missing_sql()),
+                JOIN pg_catalog.pg_am am ON am.oid=i.relam
+                LEFT JOIN (SELECT x.indexrelid,string_agg(concat_ws(' ',
+                        CASE WHEN NOT opc.opcdefault THEN opc.opcname END,
+                        CASE WHEN x.indcollation[k - 1] <> 0
+                              AND x.indcollation[k - 1] IS DISTINCT FROM coalesce(a.attcollation, 100)
+                             THEN 'COLLATE ' || quote_ident(coll.collname) END, {NULL_PLACE}), chr(31) ORDER BY k) AS key_opclasses
+                     FROM pg_catalog.pg_index x CROSS JOIN LATERAL generate_series(1, x.indnkeyatts) AS k
+                     JOIN pg_catalog.pg_opclass opc ON opc.oid = x.indclass[k - 1]
+                     LEFT JOIN pg_catalog.pg_collation coll ON coll.oid = x.indcollation[k - 1]
+                     LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1]
+                          AND a.attnum > 0 AND a.attcollation <> 0
+                     GROUP BY x.indexrelid) keys ON keys.indexrelid=x.indexrelid
+                LEFT JOIN ({PARENTS}) parents ON parents.inhrelid=i.oid
+                WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}",
+                build = build_sql(),
+                missing_parts = index_parts::missing_sql()
+            ),
         }
     }
 
@@ -449,6 +456,12 @@ impl OriginalRelation {
 }
 
 use crate::family::catalog::{NULL_PLACE, USER_SCHEMA};
+
+/// What each partition is a part of. A partition has one parent.
+const PARENTS: &str =
+    "SELECT inh.inhrelid,min(pn.nspname || '.' || p.relname) AS partition_of FROM pg_catalog.pg_inherits inh
+    JOIN pg_catalog.pg_class p ON p.oid=inh.inhparent JOIN pg_catalog.pg_namespace pn ON pn.oid=p.relnamespace
+    GROUP BY inh.inhrelid";
 
 fn relation_properties(kind: OriginalRelation, row: &impl NativeRow) -> Result<BTreeMap<String, String>> {
     let c = Columns(row);
