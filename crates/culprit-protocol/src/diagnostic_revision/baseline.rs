@@ -102,6 +102,15 @@ where
         self.active.values().copied()
     }
 
+    /// The open incidents of the other histories of this database.
+    pub fn ongoing_beside(&self) -> impl Iterator<Item = &'a Episode> + '_ {
+        let is_open = |history: &HistoryOf<Episode>| !history.lifecycle.has_ended();
+        self.prior.values().copied().filter(move |episode| {
+            let history = episode.history();
+            is_open(history) && history.scope.is_beside(self.scope)
+        })
+    }
+
     /// The incidents of this scope that ended with quiet hours a short time ago.
     pub fn paused(&self) -> impl Iterator<Item = &'a Episode> + '_ {
         let is_paused =

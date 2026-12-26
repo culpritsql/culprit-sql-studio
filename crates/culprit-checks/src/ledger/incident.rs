@@ -104,6 +104,13 @@ pub fn comes_back(ended: &HeavyStatement, quiet_since: UtcHour, now: &HeavyState
     ended.text_rules == now.text_rules && is_same_work(ended, now) && (1..=COMES_BACK_WITHIN).contains(&pause)
 }
 
+/// Whether the statement already has an incident for this work on another server. Each server counts only what ran on
+/// itself, and nobody adds them up. But a statement that needs too much on several of them has to be corrected only once.
+/// When the other incident is over and this server still has so much of it, the next hour opens one.
+pub fn is_known_beside<'a>(now: &HeavyStatement, open: impl IntoIterator<Item = &'a HeavyStatement>) -> bool {
+    open.into_iter().any(|open| open.text_rules == now.text_rules && is_same_work(open, now))
+}
+
 /// Whether what an open incident is about is the normal level by now. Once the hours of the day in which it started are
 /// closed, there's nothing from before it any more that an hour is compared with. `now` is the last hour it went on in.
 pub fn is_normal_by_now(started: UtcHour, now: UtcHour) -> bool {

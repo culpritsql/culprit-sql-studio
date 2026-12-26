@@ -152,11 +152,25 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
         self.native_epoch == other.native_epoch && self.same_but_for_epoch(other)
     }
 
+    /// Another history of the same database, for example the one of another server that counts only its own work. The IDs of
+    /// their queries mean the same.
+    pub fn is_beside(&self, other: &Self) -> bool {
+        let is_history = |scope: &Self| matches!(scope.population, DiagnosticPopulation::QueryHistory { .. });
+        is_history(self)
+            && is_history(other)
+            && self.population != other.population
+            && self.native_epoch == other.native_epoch
+            && self.same_read(other)
+    }
+
     fn same_but_for_epoch(&self, other: &Self) -> bool {
+        self.population == other.population && self.same_read(other)
+    }
+
+    fn same_read(&self, other: &Self) -> bool {
         self.source == other.source
             && self.partition == other.partition
             && self.measurement_scope == other.measurement_scope
-            && self.population == other.population
             && self.is_valid()
             && other.is_valid()
             && self.target.same_resource(&other.target)
@@ -236,6 +250,11 @@ mod tests {
         };
         assert!(history("primary").same_scope(&history("primary")));
         assert!(!history("primary").same_scope(&history("replica")));
+        assert!(history("primary").is_beside(&history("replica")));
+        assert!(!history("primary").is_beside(&history("primary")));
+        let restored = DiagnosticScope { native_epoch: Some("second".into()), ..history("replica") };
+        assert!(!history("primary").is_beside(&restored), "its queries can have other IDs");
+        assert!(!history("primary").is_beside(&database_scope()), "that one isn't a history");
         assert_eq!(history("primary").receipt_scope_id().unwrap(), database_scope().receipt_scope_id().unwrap());
     }
 

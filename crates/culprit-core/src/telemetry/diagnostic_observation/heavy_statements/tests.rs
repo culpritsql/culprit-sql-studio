@@ -27,9 +27,11 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration, RecordedHour, SourcePartition,
-    diagnostic_revision::Recurrence, query_definitions::NativeDefinitionIdentity,
-    runtime_population::NativeRuntimePopulationCatalog,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, QueryIdGeneration,
+    RecordedHour, SourcePartition,
+    diagnostic_revision::Recurrence,
+    query_definitions::NativeDefinitionIdentity,
+    runtime_population::{NativeRuntimePopulation, NativeRuntimePopulationCatalog},
 };
 use std::collections::BTreeMap;
 
@@ -105,10 +107,32 @@ fn captured_from(
 fn captured_part(
     query_ids: QueryIdGeneration,
     number: i64,
+    minutes: (i64, i64),
+    rows: &[(NativeQueryIdentity, f64)],
+    heavy: Vec<HeavyStatement>,
+) -> Captured {
+    captured_on(None, query_ids, number, minutes, rows, heavy)
+}
+
+/// The part of an hour that one of the two servers of this database ran.
+fn captured_on(
+    server: Option<&str>,
+    query_ids: QueryIdGeneration,
+    number: i64,
     (from, until): (i64, i64),
     rows: &[(NativeQueryIdentity, f64)],
     heavy: Vec<HeavyStatement>,
 ) -> Captured {
+    let servers: &[&str] = if server.is_some() { &["one", "other"] } else { &[] };
+    let population = |server: &str| NativeIdentity::new(server);
+    let bindings = servers.iter().map(|server| QueryHistoryPopulationBindingEntry {
+        population: population(server),
+        qualifiers: [("server".into(), (*server).into())].into(),
+    });
+    let population_binding = match server {
+        Some(_) => QueryHistoryPopulationBinding::Dimensions { bindings: bindings.collect() },
+        None => QueryHistoryPopulationBinding::Unpartitioned,
+    };
     let mut owner = read_context();
     let CollectionTarget::Database(database) = &mut owner.target else { panic!("a database") };
     database.incarnation = (query_ids == QueryIdGeneration::InTarget).then(|| "shop-incarnation".into());
@@ -132,13 +156,22 @@ fn captured_part(
             population_catalog: Some(NativeRuntimePopulationCatalog {
                 source: "replicas".into(),
                 membership: RuntimePopulationMembership::NativeCatalog,
-                partitioned: false,
+                partitioned: server.is_some(),
                 requires_selection: false,
-                populations: vec![],
+                populations: servers
+                    .iter()
+                    .map(|server| NativeRuntimePopulation {
+                        identity: population(server),
+                        native_properties: BTreeMap::new(),
+                    })
+                    .collect(),
             }),
-            population_binding: QueryHistoryPopulationBinding::Unpartitioned,
+            population_binding,
             waits: None,
-            dimensions: Default::default(),
+            dimensions: server
+                .map(|_| ("server".into(), servers.iter().map(|server| (*server).into()).collect()))
+                .into_iter()
+                .collect(),
             native_properties: Default::default(),
         }),
     };
@@ -154,9 +187,10 @@ fn captured_part(
     let engine = crate::test_support::engine(&roster, &source.target.engine());
     let rows = rows.iter().enumerate().map(|(index, (query, average))| {
         let plan = (index + 1).to_string();
+        let native = NativeIdentity::new(plan.as_str()).qualified("plan_id", plan).qualified("execution_type", "0");
         let record = TelemetryRecord::QueryRuntime(RuntimeMeasurement {
             key: NativeMeasurementKey {
-                native: NativeIdentity::new(plan.as_str()).qualified("plan_id", plan).qualified("execution_type", "0"),
+                native: server.into_iter().fold(native, |native, server| native.qualified("server", server)),
                 references: StatementReferences {
                     query: Some(NativeDefinitionReference {
                         native: query.native(),
@@ -183,7 +217,9 @@ fn captured_part(
         (reference, record)
     });
     let rows = rows.collect();
-    let history = CollectedQueryPopulation::Unpartitioned;
+    let history = server.map_or(CollectedQueryPopulation::Unpartitioned, |server| {
+        CollectedQueryPopulation::Population { identity: population(server) }
+    });
     let recorded = RecordedHour { heavy, ..RecordedHour::new(history, at(number), minute(number, until)) };
     Captured { source, input, rows, recorded }
 }
@@ -647,4 +683,22 @@ fn the_pause_ends_with_the_last_quiet_hour_and_not_with_the_read_that_found_it()
     let back = back.evidence().unwrap().observe(Some(&ended.checkpoint), &quiet_in(vec![], hour_of_day(5)), NOW);
     let [revision] = &back.unwrap().unwrap().revisions[..] else { panic!("one incident") };
     assert_eq!((&revision.episode.id, revision.episode.came_back_at()), (&episode.id, Some(&minute(5, 0))));
+}
+
+#[test]
+fn a_statement_that_is_heavy_on_two_servers_has_one_incident() {
+    let busy = |server, number, hash| {
+        let (rows, heavy) = ([(query("3", hash), 60_000.0)], vec![heavy(number, hash, &["3"], true)]);
+        captured_on(Some(server), QueryIdGeneration::InTarget, number, (0, 60), &rows, heavy)
+    };
+    let first = busy("one", 0, ORDERS).observe(None).unwrap().checkpoint;
+    assert_eq!(first.episodes.len(), 1);
+    assert!(busy("other", 0, ORDERS).observe(Some(&first)).is_none(), "it needs only one correction");
+    let both = busy("other", 0, STOCK).observe(Some(&first)).unwrap().checkpoint;
+    assert_eq!(both.episodes.len(), 2, "that is another statement");
+    let idle = captured_on(Some("one"), QueryIdGeneration::InTarget, 4, (0, 60), &[], vec![]);
+    let over = idle.observe(Some(&first)).unwrap().checkpoint;
+    assert_eq!(over.episodes[0].lifecycle, DiagnosticLifecycle::Resolved);
+    let later = busy("other", 5, ORDERS).observe(Some(&over)).unwrap().checkpoint;
+    assert_eq!(later.episodes.len(), 2, "only the first server is quiet");
 }

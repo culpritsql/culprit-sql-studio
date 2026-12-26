@@ -185,3 +185,17 @@ fn only_the_end_of_the_hour_that_opened_it_gives_the_final_numbers() {
     assert!(whole_hour(&opened, &ended(|read| read.finished[0].text_rules.comparison += 1)).is_empty());
     assert!(whole_hour(&heavy(100, WAIT, true), &ended(|_| ())).is_empty(), "it had all of the hour already");
 }
+
+#[test]
+fn a_statement_that_is_heavy_on_several_servers_has_one_incident() {
+    let now = heavy(100, HeavyMeasure::Elapsed, true);
+    assert!(!is_known_beside(&now, []));
+    // The other server can have opened it long ago.
+    assert!(is_known_beside(&now, [&heavy(50, HeavyMeasure::Elapsed, true)]));
+    let other_work = heavy(100, WAIT, true);
+    let other_statement = HeavyStatement { statement: with_text("SELECT 2"), ..now.clone() };
+    let other_rules =
+        HeavyStatement { text_rules: TextRules { comparison: TEXT_RULES.comparison + 1, ..TEXT_RULES }, ..now.clone() };
+    assert!(!is_known_beside(&now, [&other_work, &other_statement, &other_rules]));
+    assert!(is_known_beside(&now, [&other_work, &now]));
+}

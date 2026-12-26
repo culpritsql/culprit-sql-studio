@@ -7,7 +7,9 @@ use super::{
 };
 use crate::engines::native_spec_for_id;
 use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticScope};
-use culprit_checks::ledger::{AfterHour, Ledger, OpenIncident, after_hour, comes_back, opening, whole_hour};
+use culprit_checks::ledger::{
+    AfterHour, Ledger, OpenIncident, after_hour, comes_back, is_known_beside, opening, whole_hour,
+};
 use culprit_evidence::original_projection::statements::StatementRecord;
 use culprit_model::{
     NativeQueryIdentity,
@@ -110,6 +112,9 @@ impl<'a> HeavyStatementEvidence<'a> {
             else {
                 continue;
             };
+            if is_known_beside(&opened, batch.ongoing_beside().filter_map(|episode| episode.signal.heavy_statement())) {
+                continue;
+            }
             match self.paused(&batch, &opened) {
                 Paused::ReadLate => {}
                 Paused::ComesBack(episode) => batch.come_back(episode, &self.recorded.hour, costliest, record)?,

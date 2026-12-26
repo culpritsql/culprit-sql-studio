@@ -41,8 +41,8 @@ pub use growing::{GROWN_FOR_DAYS, GROWN_TIMES};
 pub use growth::Growth;
 pub use heavy_hour::{HEAVY_HOUR_MS, HeavyHour, HeavyHourState, HourOfWork};
 pub use incident::{
-    AfterHour, COMES_BACK_WITHIN, OpenIncident, after_hour, comes_back, hours_to_follow, is_normal_by_now, opening,
-    whole_hour,
+    AfterHour, COMES_BACK_WITHIN, OpenIncident, after_hour, comes_back, hours_to_follow, is_known_beside,
+    is_normal_by_now, opening, whole_hour,
 };
 pub use levels::{levels_before, page_of_levels};
 pub use limits::{SeenLimits, hours_for_limits, see_limits};
