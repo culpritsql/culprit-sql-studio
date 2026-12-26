@@ -275,6 +275,11 @@ fn score<'s>(waited_ms: Option<u64>, shares: impl Iterator<Item = &'s RecordedSh
     parts.map(share_score).reduce(f64::max).unwrap_or_else(|| severity_score(Severity::Medium))
 }
 
+/// How bad the answer about a wait will be of which only the time is known so far: that of all who wait, together.
+pub(crate) fn of_waiting(waited_ms: Option<u64>) -> f64 {
+    score(waited_ms, [].iter())
+}
+
 /// Who was the end of the wait at one time, with those who waited then. It is the time for which most is known. Somebody
 /// else can have been the end at another time, and what is known of one of them says nothing about the other.
 fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {

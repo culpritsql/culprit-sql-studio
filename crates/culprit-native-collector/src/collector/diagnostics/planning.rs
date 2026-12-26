@@ -207,6 +207,8 @@ pub(super) fn rebuild_revisions(
     update: &mut DiagnosticUpdate,
 ) -> Result<BTreeSet<DiagnosisRefusal>> {
     let mut refused = BTreeSet::new();
+    // The observer has the worst of the new incidents first. Whatever is planned only for others comes after them.
+    let mut order = update.revisions.iter().map(|revision| revision.episode.id.clone()).collect::<Vec<_>>();
     let mut revisions = std::mem::take(&mut update.revisions)
         .into_iter()
         .map(|revision| (revision.episode.id.clone(), revision))
@@ -214,6 +216,9 @@ pub(super) fn rebuild_revisions(
     for episode in &mut update.checkpoint.episodes {
         // Recipe decisions retain the observer's original prerequisites, including paired activity.
         let observed = revisions.remove(&episode.id);
+        if observed.is_none() {
+            order.push(episode.id.clone());
+        }
         let originals = observed.iter().flat_map(|revision| &revision.inputs).collect::<Vec<_>>();
         let previous = input.previous_episode(&episode.id);
         let revise = |episode: &DiagnosticEpisode| {
@@ -237,7 +242,7 @@ pub(super) fn rebuild_revisions(
     }
     update.checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
     // Revisions for terminal episodes already omitted by the observer remain in this immutable history.
-    update.revisions = revisions.into_values().collect();
+    update.revisions = order.iter().filter_map(|incident| revisions.remove(incident)).collect();
     if !update.checkpoint.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }

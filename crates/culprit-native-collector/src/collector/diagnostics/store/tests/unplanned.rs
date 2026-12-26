@@ -81,6 +81,25 @@ fn an_incident_without_its_row_says_so_and_the_next_poll_plans_it() {
     }
 }
 
+/// The observer has the worst incident first, and whoever makes room relies on it.
+#[test]
+fn planning_leaves_the_incidents_in_the_order_of_the_observer() {
+    for turned in [false, true] {
+        let mut database = Database::new();
+        let (input, mut update) = database.sample(0);
+        if turned {
+            update.revisions.reverse();
+        }
+        let incidents = |update: &DiagnosticUpdate| {
+            update.revisions.iter().map(|revision| revision.episode.id.clone()).collect::<Vec<_>>()
+        };
+        let observed = incidents(&update);
+        assert_eq!(observed.len(), 2);
+        assert!(database.plan(&input, &mut update).is_empty());
+        assert_eq!(incidents(&update), observed);
+    }
+}
+
 #[test]
 fn a_step_that_the_history_cannot_take_is_left_out_and_the_incident_stays() {
     // The incident says so, unless it already knows a reason that lasts.

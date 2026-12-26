@@ -6,7 +6,9 @@
 use super::{
     lasting::{Judged, TwoPolls, unmeasured},
     recurring::{QUIET_MS, SharedWait, is_normal_for_a_moment},
+    waits::waited_ms,
 };
+use crate::case::of_waiting;
 use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitExtent};
 use culprit_model::{ActivityKey, Counter, UtcInstant, identity::NativeActivityIdentity};
 use culprit_protocol::{
@@ -135,10 +137,11 @@ pub fn worth_opening<Wait: Trouble>(seen: &[Candidate<'_, Wait>], crowds: &BTree
     worth
 }
 
-/// The waits of one poll, each list in the order in which the poll has them.
+/// The waits of one poll.
 pub struct Sorted<Wait> {
-    /// They have an open case or are worth one.
+    /// They have an open case or are worth one. The worst come first, as in every list of answers.
     pub cases: Vec<Wait>,
+    /// In the order in which the poll has them.
     pub others: Vec<Wait>,
 }
 
@@ -186,6 +189,7 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
     for (at, one) in seen.into_iter().enumerate() {
         if cases.contains(&at) { sorted.cases.push(one) } else { sorted.others.push(one) }
     }
+    sorted.cases.sort_by(|one, other| how_bad(other).total_cmp(&how_bad(one)));
     // An open case that goes on only with somebody who has reached the limit needs to recognize them too.
     let has_to_reach_it_again = |wait: &Wait| wait.contended().as_ref().is_some_and(is_normal_for_a_moment);
     let of_a_case = in_turns(&sorted.cases).filter(|(wait, _)| has_to_reach_it_again(wait));
@@ -198,6 +202,13 @@ pub fn worth_a_case<'a, Wait: Trouble, S, L>(
         }
     }
     sorted
+}
+
+/// The time that all of them have waited, as an answer about them adds it up.
+fn how_bad<Wait, S, L>(one: &SharedWait<'_, Wait, ActivityPoint<S, L>>) -> f64 {
+    let own = one.waiting.iter().filter_map(|row| waited_ms(row)).map(Counter::get).reduce(u64::saturating_add);
+    let counted = one.counted.and_then(|waiters| waiters.longest_ms).map(Counter::get);
+    of_waiting(own.max(counted))
 }
 
 /// First one of each group, then a second one of each, so that a large group leaves room for the others.

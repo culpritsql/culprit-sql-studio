@@ -54,6 +54,7 @@ pub use history::{FoundStatement, find_in_history, with_later_history};
 pub use hour::{is_news, waits_of_its_hour};
 pub(crate) use limits::shorten_texts;
 pub(crate) use ring::may_be_responsible;
+pub(crate) use verdict::of_waiting;
 
 /// One case while its evidence is put together.
 #[derive(Clone, Debug, Default, PartialEq)]

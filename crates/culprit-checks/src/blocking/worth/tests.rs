@@ -120,6 +120,13 @@ fn one_session_that_waits_for_a_second_opens_a_case_at_once() {
     assert_eq!(Polls::default().take(0, true, &[(SMALL, &many(60, 4, 999))]), NOTHING);
 }
 
+/// If there isn't room for all new cases, the last ones have to wait.
+#[test]
+fn the_longest_wait_comes_first_wherever_the_poll_has_it() {
+    let rows = [waits(60, Some(2_000)), waits(61, Some(90_000)), waits(62, None), waits(63, Some(30_000))];
+    assert_eq!(Polls::default().take(0, true, &[(SMALL, &rows)]), ["61", "63", "60"]);
+}
+
 #[test]
 fn five_sessions_open_a_case_only_when_the_next_poll_sees_five_again() {
     let mut polls = Polls::default();
