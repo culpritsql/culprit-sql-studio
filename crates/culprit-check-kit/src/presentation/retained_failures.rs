@@ -1,7 +1,7 @@
 //! The brief text about failures that a server still remembers, and whether an incident can start from this read of them.
 use super::{
-    text::append_brief_titles,
-    work_summary::{SourceQualification, Summary, render_summary},
+    text::{BRIEF_FINDING_LIMIT, append_brief_titles},
+    work_summary::{SourceQualification, Summary, append_entries_shown, render_summary},
 };
 use culprit_protocol::reports::retained_failure_report::RetainedFailureReport;
 
@@ -13,7 +13,10 @@ pub fn retained_failures<Source>(report: &RetainedFailureReport<Source>) -> Stri
         limitations: &report.limitations,
     };
     let titles = report.entries.iter().map(|entry| entry.title.as_str());
-    let mut text = render_summary(summary, |text| append_brief_titles(text, titles));
+    let mut text = render_summary(summary, |text| {
+        append_brief_titles(text, titles);
+        append_entries_shown(text, BRIEF_FINDING_LIMIT, report.entries.len());
+    });
     text.push('\n');
     text.push_str(&report.incident_input_explanation);
     text

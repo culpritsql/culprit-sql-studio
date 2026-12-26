@@ -23,6 +23,27 @@ pub fn native_work_summary<'a>(
     render_summary(summary, |text| append_native_work_entries(text, entries))
 }
 
+/// The same for a list of any length, with how many entries there are if the text leaves some out.
+pub fn counted_work_summary<'a>(
+    summary: Summary<'a, impl AsRef<str>>,
+    entries: impl ExactSizeIterator<Item = (&'a str, Vec<String>)>,
+) -> String {
+    let available = entries.len();
+    render_summary(summary, |text| {
+        append_native_work_entries(text, entries);
+        append_entries_shown(text, text::BRIEF_FINDING_LIMIT, available);
+    })
+}
+
+/// Say how many entries there are if a brief text has room for only the first of them.
+pub fn append_entries_shown(text: &mut String, room: usize, available: usize) {
+    if available > room {
+        let (shown, available) = (format::digits(room.to_string()), format::digits(available.to_string()));
+        text.push('\n');
+        text.push_str(&t!("evidence.cli.entries_shown", shown = shown, available = available));
+    }
+}
+
 /// Every measured value with its label. One without a value has nothing to say here.
 pub fn metric_lines(metrics: &[Metric]) -> impl Iterator<Item = String> + '_ {
     metrics.iter().filter_map(|metric| {
@@ -105,6 +126,22 @@ pub fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_says_how_many_entries_it_has_and_a_short_one_does_not() {
+        let report = |entries: usize| {
+            let summary = Summary {
+                title: "title",
+                summary: "summary",
+                source: SourceQualification::Single { state: Some(SourceState::Collected), reason: None },
+                limitations: &["limitation"],
+            };
+            counted_work_summary(summary, (0..entries).map(|_| ("entry", vec!["field".into()])))
+        };
+        let said = t!("evidence.cli.entries_shown", shown = "3", available = "4");
+        assert!(!report(3).contains("available"));
+        assert!(report(4).ends_with(&format!("field\n{said}\nlimitation")));
+    }
 
     #[test]
     fn a_long_field_is_cut_and_the_next_one_stays() {

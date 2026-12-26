@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use super::*;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -49,9 +51,11 @@ pub fn explain<Source>(
         0 => t!("view.memory_failures.summary.empty"),
         count => t!("view.memory_failures.summary.retained", n = count, count = format::count(count as f64)),
     };
-    let entries = evidence
-        .observations
-        .iter()
+    // The server wrote all of them by one clock, so the newest one can come first. No other clock is compared with it.
+    let mut newest_first: Vec<_> = evidence.observations.iter().collect();
+    newest_first.sort_by_key(|failure| Reverse(&failure.event_time_without_offset));
+    let entries = newest_first
+        .into_iter()
         .map(|observation| {
             render(MemoryFailureCase { observation, cause: NativeMemoryCause::of(observation.oom_cause) }, pool)
         })

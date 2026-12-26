@@ -26,10 +26,16 @@ fn shop_context() -> NativeReadContext {
     }
 }
 
-#[test]
-fn renders_waiting_before_granted_with_queue_and_source_limitations() {
-    let ctx = shop_context();
-    let make = |id: &str, state: ExecutionGrantState| ExecutionGrantObservation::<crate::activity::MssqlActivityPoint> {
+fn source() -> SourceOutcome {
+    SourceOutcome {
+        source: SourceId::parse("current-request-memory").unwrap(),
+        state: SourceState::Collected,
+        reason: None,
+    }
+}
+
+fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation<crate::activity::MssqlActivityPoint> {
+    ExecutionGrantObservation {
         source: "current-request-memory".into(),
         identity: NativeIdentity::new(id).qualified("requested_without_offset", "2020-01-01T10:00:00.003"),
         observed_at: "2020-01-01T08:01:00Z".into(),
@@ -65,14 +71,15 @@ fn renders_waiting_before_granted_with_queue_and_source_limitations() {
         native_properties: Default::default(),
         available_columns: vec![],
         native_null_columns: vec![],
-    };
-    let granted = make("1", ExecutionGrantState::Granted);
-    let waiting = make("2", ExecutionGrantState::Waiting);
-    let source = SourceOutcome {
-        source: SourceId::parse("current-request-memory").unwrap(),
-        state: SourceState::Collected,
-        reason: None,
-    };
+    }
+}
+
+#[test]
+fn renders_waiting_before_granted_with_queue_and_source_limitations() {
+    let ctx = shop_context();
+    let granted = grant("1", ExecutionGrantState::Granted);
+    let waiting = grant("2", ExecutionGrantState::Waiting);
+    let source = source();
     let obs = [&granted, &waiting];
     let cases = qualified_participants(&ctx, &obs, Some(&source)).unwrap();
     let presentation = render_participants(&ctx, &obs, cases, Some(&source));
@@ -80,6 +87,29 @@ fn renders_waiting_before_granted_with_queue_and_source_limitations() {
     assert_eq!(presentation.entries[0].observation_identity.id, "2");
     assert!(presentation.entries[0].explanation.contains(&t!("view.request_memory.queue.next")));
     assert!(presentation.limitations.iter().any(|text| text == &t!("view.request_memory.limit.unowned")));
+}
+
+#[test]
+fn of_hundreds_the_longest_wait_and_the_largest_reservation_come_first() {
+    let ctx = shop_context();
+    let rows: Vec<_> = (0..400_u64)
+        .map(|row| {
+            let state = if row % 2 == 0 { ExecutionGrantState::Granted } else { ExecutionGrantState::Waiting };
+            let mut grant = grant(&row.to_string(), state);
+            match state {
+                ExecutionGrantState::Granted => grant.granted_kibibytes = Some(Counter::new(1_024 + row)),
+                ExecutionGrantState::Waiting => grant.wait_ms = (row != 301).then_some(Counter::new(row)),
+            }
+            grant
+        })
+        .collect();
+    let rows: Vec<_> = rows.iter().collect();
+    let cases = qualified_participants(&ctx, &rows, Some(&source())).unwrap();
+    let report = render_participants(&ctx, &rows, cases, Some(&source()));
+    let named: Vec<_> = report.entries.iter().map(|entry| entry.observation_identity.id.as_str()).collect();
+    assert_eq!(named.len(), 400);
+    assert_eq!(named[..3], ["399", "397", "395"]);
+    assert_eq!(named[199..203], ["301", "398", "396", "394"], "a wait without a length comes after the others");
 }
 
 #[test]
@@ -154,11 +184,7 @@ fn qualified_participants_enforces_mssql_generation_authority_against_unestablis
             native_null_columns: vec![],
         }
     };
-    let source = SourceOutcome {
-        source: SourceId::parse("current-request-memory").unwrap(),
-        state: SourceState::Collected,
-        reason: None,
-    };
+    let source = source();
     for rejected in ["1900-01-01T00:00:00.0000000", "2020-01-01T11:50:00.000000Z"] {
         let obs = make_obs(rejected);
         let cases = qualified_participants(&ctx, &[&obs], Some(&source)).unwrap();

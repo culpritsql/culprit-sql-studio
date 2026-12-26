@@ -14,7 +14,7 @@ use culprit_check_kit::{
     own_reports::{Explained, ReportContext},
     presentation::{
         text::{BRIEF_FINDING_LIMIT, append_brief_details},
-        work_summary::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, render_summary},
+        work_summary::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_entries_shown, render_summary},
     },
 };
 use culprit_model::{
@@ -70,6 +70,7 @@ pub(super) fn text(report: &CompilerAdmissionReport) -> String {
     };
     render_summary(summary, |written| {
         append_brief_details(written, entries.iter().map(String::as_str), OBSERVATION_DETAIL_CHARS);
+        append_entries_shown(written, BRIEF_FINDING_LIMIT, report.waiters.len() + report.gateways.len());
     })
 }
 

@@ -137,6 +137,19 @@ fn a_memory_event_of_a_pool_names_the_pool_and_blames_no_database() {
 }
 
 #[test]
+fn the_newest_memory_event_comes_first_and_keeps_its_place_in_the_read() {
+    let times =
+        ["2026-11-13T10:00:00", "2026-11-13T10:00:00.003", "2026-11-12T23:59:59.997", "2026-11-13T10:00:00.003"];
+    let failures = times.into_iter().zip(0..).map(|(time, position)| MssqlOutOfMemoryObservation {
+        position,
+        event_time_without_offset: time.into(),
+        ..observation()
+    });
+    let report = report(SharedResourceKind::Instance, failures.collect(), QUALIFIED);
+    assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [1, 3, 0, 2]);
+}
+
+#[test]
 fn a_memory_event_says_when_it_happened_and_only_the_sizes_that_sql_server_gave() {
     let words = |used: i32, target: i32| {
         let mut native = observation();

@@ -64,6 +64,23 @@ fn task_explanation_references_original_rows_without_net_footprint_timing_or_all
     assert_eq!(row.internal_allocated_pages, None);
 }
 
+#[test]
+fn of_hundreds_the_task_that_allocated_most_comes_first() {
+    let rows: Vec<_> = (0..200_u64)
+        .map(|task| {
+            let mut row = observation();
+            row.task.execution_context_id = task.to_string();
+            row.user_allocated_pages = (task != 0).then_some(Counter::new(task));
+            row.internal_allocated_pages = (task == 70).then_some(Counter::new(5_000));
+            row
+        })
+        .collect();
+    let report = explain(&rows.iter().collect::<Vec<_>>(), None, grammar()).unwrap();
+    let named: Vec<_> = report.entries.iter().map(|entry| entry.task.execution_context_id.as_str()).collect();
+    assert_eq!(named[..3], ["70", "199", "198"]);
+    assert_eq!((named.len(), named[199]), (200, "0"), "a task whose counters are missing is still named");
+}
+
 fn measured_zero() -> NativeTaskSpace {
     NativeTaskSpace {
         user_allocated_pages: Some(Counter::new(0)),

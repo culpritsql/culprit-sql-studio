@@ -1,7 +1,7 @@
 use super::super::tests::{granted_policy, redacted_policy};
 use super::*;
 use culprit_check_kit::presentation::text::BRIEF_TITLE_CHARS;
-use culprit_model::{LocalizedText, SourceId, SourceOutcome, SourceState, i18n::ReportText};
+use culprit_model::{LocalizedText, SourceId, SourceOutcome, SourceState, i18n::ReportText, t};
 use culprit_mssql_portable::reports::tuning::{QueryStoreScope, TuningExplanation};
 
 const OF_THE_SERVER: &str = "the words of the server";
@@ -36,6 +36,7 @@ fn the_text_names_the_sources_and_the_first_titles_and_no_detail() {
     assert_eq!(text.matches('x').count(), BRIEF_FINDING_LIMIT * BRIEF_TITLE_CHARS);
     assert!(text.contains("native-source") && text.contains("Unknown scope remains unknown"));
     assert!(!text.contains("native-context-only"));
+    assert!(text.contains(&t!("evidence.cli.entries_shown", shown = "3", available = "20")));
 }
 
 #[test]

@@ -6,7 +6,10 @@ use crate::resources::instance::report::{
 use culprit_check_kit::presentation::{
     statement,
     text::BRIEF_FINDING_LIMIT,
-    work_summary::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, native_work_summary, render_summary},
+    work_summary::{
+        OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, counted_work_summary, native_work_summary,
+        render_summary,
+    },
 };
 use culprit_model::{SourceState, format, t};
 
@@ -51,7 +54,7 @@ pub(in crate::own_reports) fn text(report: &InstanceResourceReport) -> String {
                 }
                 for population in &nodes.populations {
                     text.push('\n');
-                    text.push_str(&native_work_summary(
+                    text.push_str(&counted_work_summary(
                         Summary {
                             title: &population.title,
                             summary: &population.summary,

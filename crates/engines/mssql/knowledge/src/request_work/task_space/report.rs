@@ -3,6 +3,7 @@ use culprit_model::{
     i18n::{Message, ReportText},
     message,
 };
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -72,8 +73,10 @@ pub fn explain<R: TaskSpaceRequest>(
     }
     let refused = refused_sessions(observations.iter().filter_map(|row| row.request.as_ref()))?;
     let mut keys = BTreeSet::new();
-    let entries = observations
-        .iter()
+    let mut rows = observations.to_vec();
+    rows.sort_by_key(|row| Reverse(allocated_pages(row)));
+    let entries = rows
+        .into_iter()
         .map(|row| {
             if !row.is_valid() {
                 return Err(locate_error!(invalid()));
@@ -260,6 +263,12 @@ fn qualified<R: TaskSpaceRequest>(
         statement,
         client: request.client().map(ActivityClient::shown),
     })
+}
+
+/// Only to put the task that allocated most first. How much of it is still in use isn't known.
+fn allocated_pages<R>(row: &TaskSpaceObservation<R>) -> Option<u64> {
+    let counts = [row.user_allocated_pages, row.internal_allocated_pages].into_iter().flatten().map(Counter::get);
+    counts.reduce(u64::saturating_add)
 }
 
 fn allocation_activity<R>(row: &TaskSpaceObservation<R>) -> TaskAllocationActivity {

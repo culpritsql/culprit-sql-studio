@@ -1,6 +1,6 @@
 //! Evidence shared by the SQL Server participant and its published activity observation.
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
+    ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
 };
 
 use culprit_model::ObservationBounds;
@@ -47,6 +47,8 @@ pub trait RequestObservation {
     fn fits_database(&self, database: &str) -> bool;
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile);
     fn has_established_session(&self) -> bool;
+    /// How long it has waited by now. `None` if it doesn't wait, or if the engine didn't say.
+    fn waited_ms(&self) -> Option<u64>;
 }
 
 impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoint<N, L> {
@@ -76,6 +78,9 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
     }
     fn has_established_session(&self) -> bool {
         self.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE)
+    }
+    fn waited_ms(&self) -> Option<u64> {
+        self.wait.as_ref()?.elapsed_ms.map(Counter::get)
     }
 }
 

@@ -5,7 +5,7 @@ use crate::{facts::snapshot::FactIn, workload_advice::tuning::report};
 use culprit_check_kit::presentation::{
     entries::{ENTRY_LIMIT, summary},
     text::{BRIEF_FINDING_LIMIT, append_brief_titles},
-    work_summary::{SourceQualification, Summary, render_summary},
+    work_summary::{SourceQualification, Summary, append_entries_shown, render_summary},
 };
 use culprit_model::{Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error, without_secrets};
 use culprit_mssql_portable::reports::tuning::TuningReport;
@@ -30,8 +30,11 @@ pub(super) fn text(report: &TuningReport) -> String {
         source: SourceQualification::Multiple(&report.sources),
         limitations: &report.limitations,
     };
-    let titles = report.entries.iter().take(BRIEF_FINDING_LIMIT).map(|entry| entry.title.as_str());
-    render_summary(summary, |written| append_brief_titles(written, titles))
+    let titles = report.entries.iter().map(|entry| entry.title.as_str());
+    render_summary(summary, |written| {
+        append_brief_titles(written, titles);
+        append_entries_shown(written, BRIEF_FINDING_LIMIT, report.entries.len());
+    })
 }
 
 pub(super) fn shown(report: &TuningReport, policy: SqlDisclosure) -> Value {

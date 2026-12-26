@@ -16,7 +16,7 @@ use culprit_check_kit::{
         activity::mask_activity_key,
         entries::{ENTRY_LIMIT, summary},
         request_labels, statement,
-        work_summary::{SourceQualification, Summary, native_work_summary},
+        work_summary::{SourceQualification, Summary, counted_work_summary},
     },
 };
 use culprit_model::{
@@ -63,7 +63,7 @@ fn allocation<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> R
 }
 
 pub(super) fn text(report: &TaskSpaceReport) -> String {
-    native_work_summary(
+    counted_work_summary(
         Summary {
             title: &report.title,
             summary: &report.summary,

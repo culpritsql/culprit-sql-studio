@@ -3,14 +3,13 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use culprit_check_kit::presentation::work_summary::append_entries_shown;
 use culprit_core::{ResolvedReport, SectionSet};
 use culprit_model::error::Result;
 use culprit_model::{
     GenericSection, JobEntryRow, JobsSection,
     disclosure::SqlDisclosure,
-    format::digits,
     presentation::section::{Section, public_generic, public_jobs},
-    t,
 };
 use serde_json::{Value, json};
 
@@ -63,14 +62,7 @@ pub fn brief_json(section: &GenericSection) -> Value {
 pub fn brief_text(section: &GenericSection) -> String {
     let (shown, available) = brief(section);
     let mut text = Section::Generic(&shown).text();
-    if available > shown.body.entries.len() {
-        text.push('\n');
-        text.push_str(&t!(
-            "evidence.cli.entries_shown",
-            shown = digits(shown.body.entries.len().to_string()),
-            available = digits(available.to_string())
-        ));
-    }
+    append_entries_shown(&mut text, BRIEF_ENTRY_LIMIT, available);
     text
 }
 

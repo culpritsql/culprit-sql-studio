@@ -4,10 +4,11 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::sections::memory_source_limitation;
-use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key};
+use culprit_model::{ActivityKey, Counter, NativeIdentity, SourceOutcome, SourceState, key};
 use culprit_protocol::{
     NativeReadContext,
     activity::{ActivityLock, NativeSessionDetails, RequestPoint},
@@ -67,7 +68,7 @@ fn render_participants<Request: RequestObservation>(
     source: Option<&SourceOutcome>,
 ) -> MemoryParticipantsReport {
     cases.sort_by(|left, right| {
-        order(left.observation().state).cmp(&order(right.observation().state)).then_with(|| left.key().cmp(right.key()))
+        urgency(left.observation()).cmp(&urgency(right.observation())).then_with(|| left.key().cmp(right.key()))
     });
     let waiting = observations.iter().filter(|row| row.state == ExecutionGrantState::Waiting).count();
     let resources = admission_resources(context, &cases, source);
@@ -162,11 +163,13 @@ fn limitations<Request>(
     limits
 }
 
-fn order(state: ExecutionGrantState) -> u8 {
-    match state {
-        ExecutionGrantState::Waiting => 0,
-        ExecutionGrantState::Granted => 1,
-    }
+/// Those who wait come first, the longest wait before the others. Then the largest reservation.
+fn urgency<Request>(row: &ExecutionGrantObservation<Request>) -> (u8, Reverse<Option<u64>>) {
+    let (place, amount) = match row.state {
+        ExecutionGrantState::Waiting => (0, row.wait_ms),
+        ExecutionGrantState::Granted => (1, row.granted_kibibytes),
+    };
+    (place, Reverse(amount.map(Counter::get)))
 }
 
 struct ParticipantWords {

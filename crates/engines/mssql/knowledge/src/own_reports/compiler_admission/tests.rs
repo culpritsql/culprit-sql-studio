@@ -75,3 +75,13 @@ fn the_text_names_the_requests_before_the_gateways() {
     assert_eq!(first(1), (BRIEF_FINDING_LIMIT - 1, 1));
     assert_eq!(first(ENTRIES), (0, BRIEF_FINDING_LIMIT));
 }
+
+#[test]
+fn the_text_says_how_many_requests_and_gateways_it_leaves_out() {
+    let mut report = report();
+    let all = (report.waiters.len() + report.gateways.len()).to_string();
+    assert!(text(&report).contains(&t!("evidence.cli.entries_shown", shown = "3", available = &all)));
+    report.waiters.clear();
+    report.gateways.truncate(BRIEF_FINDING_LIMIT);
+    assert_eq!(text(&report).lines().count(), 3 + BRIEF_FINDING_LIMIT + 1, "the title to the source, and one limit");
+}

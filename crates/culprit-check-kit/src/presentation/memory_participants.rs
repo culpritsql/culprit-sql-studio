@@ -1,9 +1,9 @@
 //! The brief text about who holds memory: a request with its reservation, or a session with what it allocated.
-use super::work_summary::{SourceQualification, Summary, append_remaining_limitations, native_work_summary};
+use super::work_summary::{SourceQualification, Summary, append_remaining_limitations, counted_work_summary};
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 
 pub fn participants(report: &MemoryParticipantsReport) -> String {
-    let mut text = native_work_summary(
+    let mut text = counted_work_summary(
         Summary {
             title: &report.title,
             summary: &report.summary,
@@ -66,5 +66,6 @@ mod tests {
         assert!(text.contains("canonical native memory explanation"));
         assert!(text.contains("resource-first investigation"));
         assert!(text.contains("equivalent work"));
+        assert!(text.contains(&t!("evidence.cli.entries_shown", shown = "3", available = "8")));
     }
 }

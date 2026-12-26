@@ -1,4 +1,6 @@
 //! Closed native scheduler descriptor and borrowed point; shared native-field admission owns representation.
+use std::cmp::Reverse;
+
 use super::{
     MSSQL_SCHEDULER_OBJECT,
     native_fields::{MssqlNativeField, MssqlNativeFieldKind, MssqlNativeFieldRoster, MssqlNativeFieldValue},
@@ -86,6 +88,20 @@ impl<'a> MssqlSchedulerPoint<'a> {
     pub fn field(&self, field: &MssqlNativeField) -> Result<MssqlNativeFieldValue<'a>> {
         self.0.field(field)
     }
+    fn named(&self, name: &str) -> Option<MssqlNativeFieldValue<'a>> {
+        MSSQL_SCHEDULER_FIELDS.iter().find(|field| field.name == name).and_then(|field| self.field(field).ok())
+    }
+    fn counted(&self, name: &str) -> Option<u64> {
+        match self.named(name)? {
+            MssqlNativeFieldValue::Counter(count) => Some(count),
+            _ => None,
+        }
+    }
+    /// First the scheduler at which most tasks wait for a worker, then the one at which most wait for the processor.
+    pub fn urgency(&self) -> Reverse<(Option<u64>, Option<u64>)> {
+        let waiting = waiting_for_a_worker(self.sample()).and_then(|queue| queue.count);
+        Reverse((waiting, self.counted("runnable_tasks_count")))
+    }
 }
 
 /// How many tasks wait for a worker at this scheduler. `None` if it takes no requests, because it is hidden or offline.
@@ -93,14 +109,10 @@ impl<'a> MssqlSchedulerPoint<'a> {
 /// the server. The view doesn't say how long anybody has waited.
 pub fn waiting_for_a_worker(sample: &NativeCounterSet) -> Option<Extent> {
     let Ok(point) = MssqlSchedulerPoint::from_sample(sample) else { return Some(Extent::default()) };
-    let value =
-        |name| MSSQL_SCHEDULER_FIELDS.iter().find(|field| field.name == name).and_then(|field| point.field(field).ok());
-    let is = |name, expected| matches!(value(name), Some(MssqlNativeFieldValue::Observed(seen)) if seen == expected);
+    let is =
+        |name, expected| matches!(point.named(name), Some(MssqlNativeFieldValue::Observed(seen)) if seen == expected);
     let takes_requests = is("status", "VISIBLE ONLINE") && is("is_online", "1");
-    takes_requests.then(|| match value("work_queue_count") {
-        Some(MssqlNativeFieldValue::Counter(waiting)) => Extent::times(waiting),
-        _ => Extent::default(),
-    })
+    takes_requests.then(|| Extent { count: point.counted("work_queue_count"), ..Extent::default() })
 }
 
 #[cfg(test)]

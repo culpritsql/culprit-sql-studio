@@ -107,6 +107,7 @@ pub fn render(samples: &[&NativeCounterSet], state: SourceState) -> Result<Sched
         }
         keyed_points.push((point, key));
     }
+    keyed_points.sort_by_key(|(point, _)| point.urgency());
     let entries = keyed_points
         .into_iter()
         .take(MAX_PRESENTED_SCHEDULERS)
@@ -473,6 +474,28 @@ mod tests {
         assert_eq!(report.summary, t!("view.schedulers.summary.unavailable"), "that isn't an empty queue");
         assert!(report.source_reason.unwrap().contains("##MS_ServerStateReader##"));
         assert!(report.limitations.contains(&t!("view.pool_operational.limit.visibility")));
+    }
+
+    #[test]
+    fn of_hundreds_the_scheduler_with_the_longest_queue_is_never_the_one_that_is_cut() {
+        let busy = |id, waiting, runnable| {
+            let mut sample = crate::resources::schedulers::fixture::with_waiting(id, waiting);
+            let ready = sample.counters.iter_mut().find(|counter| counter.key == "runnable_tasks_count").unwrap();
+            ready.value = MeasurementValue::count(runnable);
+            sample
+        };
+        let samples: Vec<_> = (0..400)
+            .map(|id| match id {
+                399 => busy(id, 12, 0),
+                398 => busy(id, 3, 90),
+                397 => busy(id, 0, 40),
+                _ => busy(id, 0, 0),
+            })
+            .collect();
+        let report = render(&samples.iter().collect::<Vec<_>>(), SourceState::Collected).unwrap();
+        let named: Vec<_> = report.entries.iter().map(|entry| entry.scheduler_id.as_str()).collect();
+        assert_eq!(named[..5], ["399", "398", "397", "0", "1"]);
+        assert_eq!((named.len(), report.observed_rows), (MAX_PRESENTED_SCHEDULERS, 400));
     }
 
     #[test]
