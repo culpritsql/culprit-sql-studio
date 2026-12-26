@@ -98,8 +98,8 @@ impl DiagnosticAnalysisIssue {
     /// Whether a question that has no answer yet says the same with both reasons. That its turn is still to come says no
     /// more than that the answer does.
     pub(crate) fn leave_the_same_open(before: Option<&Self>, now: Option<&Self>) -> bool {
-        let said = |reason: Option<&Self>| reason.filter(|reason| **reason != Self::Queued);
-        match (said(before), said(now)) {
+        let [before, now] = [before, now].map(|reason| reason.filter(|reason| **reason != Self::Queued));
+        match (before, now) {
             (Some(before), Some(now)) => now.repeats(before),
             (before, now) => before.is_none() && now.is_none(),
         }
