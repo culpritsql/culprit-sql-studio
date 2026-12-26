@@ -1,11 +1,11 @@
 //! The delivery manifest carries exact row membership, independently from physical submission attempts.
 use super::contract::*;
 use crate::original_projection::{CaptureDomain, ExportCapture, RecordBinding, authenticate_row};
+use culprit_model::CaptureIdentity;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
-use culprit_model::{CaptureIdentity, valid_digest};
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{
     EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, RetainedRecord, batch_id,

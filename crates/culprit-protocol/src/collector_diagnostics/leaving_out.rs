@@ -3,7 +3,7 @@
 //! those whose rules it can check itself.
 use super::{DiagnosticUpdate, transition::after};
 use crate::{
-    CheckpointEpisode, DiagnosticCheckpoint, DiagnosticLifecycle, capture_digest,
+    DiagnosticCheckpoint, DiagnosticLifecycle, capture_digest,
     diagnostic_revision::{DiagnosticCommit, DiagnosticRevision, FocusIntent, RevisionEpisode},
 };
 use culprit_model::Result;
