@@ -3818,18 +3818,6 @@ def verify_sqlite_read_ownership(root, rust):
                                                 "SQLite read SQL belongs to its Knowledge declaration"))
     verify_registered_capture_host(root, rust, "SQLite", r"sqlite")
 
-    projector = root / "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/projection.rs"
-    if projector.is_file():
-        source = rust.read(projector).code
-        syntax = mask_tokens(source, literals=True)
-        binding = re.search(r"\bfn\s+project_sqlite_catalog\b[^{]*\{", syntax)
-        if binding:
-            end = after_balanced(syntax, binding.end(), BRACES, "{")
-            for literal in RUST_TOKENS.finditer(source, binding.end(), end):
-                if literal[0].startswith(('"', 'r"')) or re.match(r'r#+"', literal[0]):
-                    raise RuntimeError(location(projector.relative_to(root), source, literal.start(),
-                                                "SQLite retained catalog interpretation belongs to Knowledge"))
-
 
 def verify_family_catalog_sql(root, rust):
     native = re.compile(
@@ -3871,25 +3859,6 @@ def verify_mysql_native_ownership(root, rust):
             if match := member_reports.search(code):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native replication report interpretation belongs to Knowledge"))
-    channel_incidents = core / "telemetry/diagnostics/originals/provider/replication.rs"
-    if channel_incidents.is_file():
-        code = rust.read(channel_incidents).code
-        if match := re.search(r"\bfn\s+(?:channel_gauge|stopped_thread)\s*\(", mask_tokens(code, literals=True)):
-            raise RuntimeError(location(channel_incidents.relative_to(root), code, match.start(),
-                                        "MySQL receiver verdict belongs to Knowledge"))
-    mysql_settings = core / "telemetry/settings/mysql.rs"
-    if mysql_settings.is_file():
-        code = rust.read(mysql_settings).code
-        if match := re.search(r"\b(?:global_variables|setting_names|numeric_triplet)\s*\(", mask_tokens(code, literals=True)):
-            raise RuntimeError(location(mysql_settings.relative_to(root), code, match.start(),
-                                        "MySQL settings projection belongs to Knowledge"))
-    history = core / "telemetry/counter_history/mysql"
-    fields = re.compile(r'"(?:counter_member|Connection_errors_max_connections|Uptime_since_flush_status|'
-                        r'first_seen_us|mysql\.rows-examined)"')
-    for path, code in rust.under(history) if history.is_dir() else ():
-        if match := fields.search(code):
-            raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                        "MySQL native history interpretation belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):

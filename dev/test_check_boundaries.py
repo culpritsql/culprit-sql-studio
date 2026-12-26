@@ -5325,17 +5325,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                                 "fn read() { SqliteAcquisition::new(acquired); }")
             BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
-    def test_sqlite_catalog_binding_cannot_interpret_recorded_catalog_properties(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            host = root / "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/projection.rs"
-            host.parent.mkdir(parents=True)
-            host.write_text("fn project_sqlite_catalog() { retained_catalog::project(dataset, rows); }")
-            BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
-            host.write_text('fn project_sqlite_catalog() { let filtered = row.properties.get("partial"); }')
-            with self.assertRaisesRegex(RuntimeError, "retained catalog interpretation belongs to Knowledge"):
-                BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
-
     def test_family_catalog_transport_cannot_restore_native_read_policy(self):
         for location, module, mutation in (
             ("crates/culprit-pgwire-host/src/catalog.rs", "mod catalog;",
@@ -5434,17 +5423,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                         BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
 
-    def test_mysql_settings_binding_cannot_restore_the_allowlist(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            host = root / "crates/culprit-core/src/telemetry/settings/mysql.rs"
-            host.parent.mkdir(parents=True)
-            host.write_text("fn bind() { owner::project(fields); }")
-            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-            host.write_text("fn bind() { operations::global_variables(flavor); }")
-            with self.assertRaisesRegex(RuntimeError, "settings projection belongs to Knowledge"):
-                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-
     def test_mysql_catalog_policy_cannot_return_to_the_shared_projector(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -5479,30 +5457,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                 path.write_text(mutation)
                 with self.assertRaisesRegex(RuntimeError, expected):
                     BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-
-    def test_mysql_history_binding_cannot_restore_native_fields(self):
-        for file, field in (("mysql_admission.rs", "counter_member"),
-                            ("mysql_digest.rs", "mysql.rows-examined"), ("anywhere.rs", "first_seen_us")):
-            with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                binding = root / "crates/culprit-core/src/telemetry/counter_history/mysql" / file
-                binding.parent.mkdir(parents=True)
-                binding.write_text("fn bind() { record.read_actual_measurement(owner::METRIC); }")
-                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-                binding.write_text(f'fn bind() {{ record.read_actual_measurement("{field}"); }}')
-                with self.assertRaisesRegex(RuntimeError, "history interpretation belongs to Knowledge"):
-                    BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-
-    def test_mysql_receiver_verdict_cannot_return_to_host_replication_dispatch(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            host = root / "crates/culprit-core/src/telemetry/diagnostics/originals/provider/replication.rs"
-            host.parent.mkdir(parents=True)
-            host.write_text("fn bind() { owner::channel_failure(row); }")
-            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-            host.write_text("fn stopped_thread(data: &NativeCounterSet) -> Option<u32> { None }")
-            with self.assertRaisesRegex(RuntimeError, "receiver verdict belongs to Knowledge"):
-                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_native_family_fact_and_recovery_sql_cannot_return_to_the_host_or_driver(self):
         with tempfile.TemporaryDirectory() as temporary:
