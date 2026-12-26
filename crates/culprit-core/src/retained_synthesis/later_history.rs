@@ -4,12 +4,15 @@ use crate::telemetry::TelemetryRecord;
 use culprit_check_kit::recorded_statement::RecordedStatements;
 use culprit_checks::{
     case::{find_in_history, is_news, waits_of_its_hour, with_later_history},
-    query_ranking::rank_statements,
+    query_ranking::recognize_statements,
 };
 use culprit_evidence::original_projection::window::history::index::HistoryInput;
 use culprit_model::{
     Engine, Result,
-    workload::share::{RankedStatements, RecordedShare},
+    workload::{
+        family::RecordedInterval,
+        share::{RankedStatements, RecordedShare},
+    },
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
@@ -73,9 +76,9 @@ impl<'a> LaterHistory<'a> {
             return Ok(hours);
         }
         let history = HistoryInput::<NativeRange>::require(self.original)?.index(None)?;
-        // Nobody looks at the plans here.
-        let populations =
-            history.prepare(self.owner, |_| Ok(None), |interval| Some(rank_statements(self.engine, interval)))?;
+        // Nobody looks at the plans here. A ranking would leave out a statement that did little of the work.
+        let recognize = |interval: RecordedInterval<'_>| Some(recognize_statements(self.engine, interval));
+        let populations = history.prepare(self.owner, |_| Ok(None), recognize)?;
         let mut hours = Vec::new();
         for population in populations {
             let workload = population?.workload;
