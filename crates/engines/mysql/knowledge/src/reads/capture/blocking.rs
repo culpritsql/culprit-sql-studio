@@ -8,8 +8,8 @@ use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 pub const MAX_QUERIES: u32 = 40 + QUERIES_BY_NAME;
 /// Paired texts4 and owners4. They are sent only if somebody waits in `GET_LOCK()` and the list doesn't have whoever has
 /// that lock, because somebody turned the list on after that, or because there is none. Then nothing else names the
-/// session that everybody waits for. A question of 47 queries took 0.3 to 0.9 seconds on MariaDB 11.8 and MySQL 8.4, on
-/// 8.4 also with 1,000 other sessions that each had such a lock.
+/// session that everybody waits for. A question of 47 queries took 0.2 to 1.5 seconds on MariaDB 11.8 and MySQL 8.4 on a
+/// very busy machine. 1,000 other sessions that each had such a lock made no difference on 8.4.
 pub const QUERIES_BY_NAME: u32 = 8;
 /// PREPARE and execute.
 const ONE_READ: u32 = 2;
