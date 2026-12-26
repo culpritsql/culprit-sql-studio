@@ -237,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_with_two_requests_lends_neither_its_statement_nor_its_caller() {
+    fn a_session_with_two_requests_shows_its_client_and_the_statement_of_neither() {
         let mut owner = request("43");
         owner.client = Some(ActivityClient { application: None, user: Some("app".into()), host: None });
         let waiter = blocked_by(&owner);
@@ -247,7 +247,8 @@ mod tests {
         assert!(session(&alone, "43").client.is_some());
         let shared = around(&[waiter.clone(), owner, peer], &waiter, &no_queue(), true).unwrap();
         let shared = session(&shared, "43");
-        assert!(shared.client.is_none() && shared.statements.is_empty());
+        assert_eq!(shared.client, session(&alone, "43").client);
+        assert!(shared.statements.is_empty());
     }
 
     #[test]

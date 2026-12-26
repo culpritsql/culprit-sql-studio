@@ -9,7 +9,7 @@ use crate::{
 use culprit_model::{
     NativeIdentity,
     derived_diagnosis::{DerivedAttributionStatus as Status, DerivedLockBasis, DerivedObjectKind},
-    plan::PayloadUnavailable,
+    plan::{ActivityClient, PayloadUnavailable},
     wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
@@ -205,10 +205,31 @@ fn a_blocker_that_runs_two_requests_lends_the_statement_of_neither() {
     let mut second = request("51");
     second.key.request.as_mut().unwrap().generation = "request-51-b".into();
     second.key.request.as_mut().unwrap().id = "2".into();
-    let rows = [behind("60", session("51"), 900), request("51"), second];
+    let mut rows = [behind("60", session("51"), 900), request("51"), second];
+    let client = ActivityClient { application: Some("shop".into()), user: Some("app".into()), host: None };
+    (rows[1].client, rows[2].client) = (Some(client.clone()), Some(client));
     let taken = read(&rows, true, &rows[0].key, None);
     let blocker = taken.get("51").unwrap();
     assert!(blocker.is(Role::HeadBlocker) && blocker.statements.is_empty() && blocker.unseen.is_none());
+    assert_eq!(blocker.client, rows[1].client);
+    let [whole] = blocker.sightings.as_slice() else { panic!("{:?}", blocker.sightings) };
+    assert_eq!((whole.waited, whole.state), (Some(false), Some(DerivedSessionState::Running)));
+    let mut case = WholeCase::default();
+    case.merge(taken).unwrap();
+    assert_eq!(case.judge().verdict.status, Status::ActorOnly);
+
+    // A read that left somebody out doesn't know whether one of the requests waited.
+    let taken = read(&rows, false, &rows[0].key, None);
+    let blocker = taken.get("51").unwrap();
+    assert!(blocker.is(Role::LastKnownBlocker) && blocker.sightings[0].waited.is_none());
+
+    // One of them waits itself, and that is the one that is counted.
+    waits_on(&mut rows[2], vec![session("62")]);
+    rows[2].client = None;
+    let taken = read(&rows, true, &rows[0].key, None);
+    let blocker = taken.entries.iter().find(|one| one.is(Role::IntermediateBlocker)).unwrap();
+    assert!(blocker.sightings.is_empty() && blocker.client.is_none(), "{blocker:?}");
+    WholeCase::default().merge(taken).unwrap();
 }
 
 #[test]

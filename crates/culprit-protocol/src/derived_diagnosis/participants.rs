@@ -565,6 +565,25 @@ impl DerivedParticipant {
 }
 
 impl DerivedSighting {
+    /// Nothing else is known about that moment.
+    pub fn new(observed_at: &str, waited: Option<bool>, evidence: DiagnosticEvidenceRef) -> Self {
+        Self {
+            observed_at: observed_at.into(),
+            waited,
+            state: None,
+            native_state: None,
+            command: None,
+            database: None,
+            elapsed_ms: None,
+            last_request_started_ms: None,
+            last_request_ended_ms: None,
+            logged_in_ms: None,
+            wait: None,
+            transaction: None,
+            evidence,
+        }
+    }
+
     fn is_valid(&self) -> bool {
         utc(&self.observed_at)
             && [&self.native_state, &self.command, &self.database].into_iter().flatten().all(|value| bounded(value))

@@ -5,7 +5,9 @@ use super::earlier_texts::EarlierRead;
 use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use culprit_model::{
     ActivityKey, Counter, Result,
-    derived_diagnosis::{DerivedParticipantRole as Role, DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis},
+    derived_diagnosis::{
+        DerivedParticipantRole as Role, DerivedSessionState, DerivedTransactionStart, DerivedUnseen, DerivedWaitBasis,
+    },
     plan::DefinitionPayload,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -19,8 +21,8 @@ use culprit_protocol::{
     blocking::{WaitNode, WaitPosition},
     derived_diagnosis::participants::{
         DerivedActor, DerivedEarlierText, DerivedParticipant, DerivedParticipants, DerivedRelation, DerivedSharedWait,
-        DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount, DerivedWaitEdge,
-        DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+        DerivedSighting, DerivedStatementProof, DerivedStatementSupport, DerivedWaitBlocker, DerivedWaitCount,
+        DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     },
 };
 use std::borrow::Cow;
@@ -183,6 +185,8 @@ struct Candidate<'a, Row> {
     party: ActivityWaitOwner,
     /// `None` if only others named it, or if nothing says which of its requests they waited for.
     row: Option<&'a Row>,
+    /// All of its requests, if nothing says which of them the others waited for.
+    requests: Vec<&'a Row>,
     roles: Vec<Role>,
     waits: Option<bool>,
     unseen: Option<DerivedUnseen>,
@@ -217,6 +221,7 @@ fn parties<'a, N: NativeSessionDetails, L: ActivityLock>(
             found.push(Candidate {
                 party: node.party.clone(),
                 row: only_row,
+                requests: if only_row.is_none() { node.rows.clone() } else { Vec::new() },
                 roles: std::iter::once(position).chain(affected.map(|_| Role::Affected)).collect(),
                 waits: waited(node.position),
                 unseen: unseen(seen, node),
@@ -282,6 +287,7 @@ impl<'a, N, L> Candidate<'a, RequestPoint<N, L>> {
         Self {
             party: session_party(&row.key.session),
             row: Some(row),
+            requests: Vec::new(),
             roles: vec![if is_own_request(row) { Role::Affected } else { Role::Context }],
             waits: None,
             unseen: None,
@@ -347,7 +353,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             named.unseen = one.unseen;
             // They all name the same session, so the first of them is enough to look it up.
             named.evidence = one.named_by.iter().take(1).map(|&reference| reference.clone()).collect();
-            return Some(Ok(named));
+            return self.with_what_its_requests_share(named, one).map(Ok);
         };
         let receipt = (*self.seen.receipts.get(&row.key)?).clone();
         let (shown, text_from) = self.seen.with_text(row);
@@ -365,6 +371,25 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             Some(answer) => with_lock(participant, answer, &receipt),
             None => Ok(participant),
         })
+    }
+
+    /// A session that ran several requests at once shows none of their statements, because nobody knows which one the
+    /// others waited for. Its client and what it did as a whole are known. A request that waited itself is listed too.
+    fn with_what_its_requests_share(
+        &self,
+        mut named: DerivedParticipant,
+        one: &Candidate<'_, RequestPoint<N, L>>,
+    ) -> Option<DerivedParticipant> {
+        let Some(first) = one.requests.first() else { return Some(named) };
+        let receipt = (*self.seen.receipts.get(&first.key)?).clone();
+        if one.waits != Some(true) {
+            let all_wait = one.requests.iter().all(|row| row.request_wait().is_some());
+            let state = if all_wait { DerivedSessionState::Waiting } else { DerivedSessionState::Running };
+            let seen = DerivedSighting::new(self.seen.at, one.waits, receipt.clone());
+            named.sightings.push(DerivedSighting { state: Some(state), ..seen });
+        }
+        let client = first.client.clone().filter(|_| one.requests.iter().all(|row| row.client == first.client));
+        Some(named.reported_by(client, receipt))
     }
 
     fn connect(&self, listed: &Listed<'_>, taken: &mut DerivedParticipants) -> Result<()> {

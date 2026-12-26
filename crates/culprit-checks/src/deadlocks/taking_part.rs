@@ -147,20 +147,10 @@ impl Case<'_> {
         }
         participant.client = session.client();
         participant.evidence.push(self.receipt.clone());
-        participant.sightings.extend(self.at.clone().map(|observed_at| DerivedSighting {
-            observed_at,
-            waited: Some(true),
+        participant.sightings.extend(self.at.as_deref().map(|at| DerivedSighting {
             state: Some(DerivedSessionState::Waiting),
-            native_state: None,
-            command: None,
             database: session.first(|process| text(process.database.as_ref())),
-            elapsed_ms: None,
-            last_request_started_ms: None,
-            last_request_ended_ms: None,
-            logged_in_ms: None,
-            wait: None,
-            transaction: None,
-            evidence: self.receipt.clone(),
+            ..DerivedSighting::new(at, Some(true), self.receipt.clone())
         }));
         participant
     }
