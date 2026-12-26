@@ -1,6 +1,6 @@
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseDiskSpace, ClickHouseObservation, ClickhouseFact, SCAN_OBSERVATION_SOURCE},
-    reads::{DeclaredRead, Identity, Parameters, PartLimits, Session, Window},
+    reads::{DeclaredRead, Effort, Identity, Parameters, PartLimits, Reach, Session, Window},
 };
 use culprit_model::Result;
 use culprit_protocol::SourceShutdown;
@@ -41,7 +41,9 @@ pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
     let window = Window::ending(owner.clock().unwrap(), 60).unwrap();
     let read = PartLimits::READ;
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let capture = runtime.block_on(read.capture_health(&Answers(PART_LIMITS), &owner, &window, read.row_limit));
+    let answers = Answers(PART_LIMITS);
+    let mut effort = Effort::of(1);
+    let capture = runtime.block_on(read.capture_health(&answers, &owner, &window, read.row_limit, &mut effort));
     let capture = capture.unwrap();
     assert!(capture.complete);
     scan_of(capture.rows)
@@ -74,7 +76,7 @@ impl Session for Answers {
         SourceShutdown::Quiescent
     }
 
-    async fn query(&self, _: &'static str, _: Parameters) -> Result<Vec<u8>> {
+    async fn query(&self, _: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
         Ok(self.0.as_bytes().to_vec())
     }
 }
