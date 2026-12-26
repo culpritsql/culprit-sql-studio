@@ -314,19 +314,7 @@ fn focus_from_original(parent_source: CollectionDescription, original: ActivityO
     let reference =
         DiagnosticEvidenceRef::from_export(&parent_source, &recovery.manifest.capture_manifest_sha256, &exported, 0)
             .unwrap();
-    let focus = ActivityRequestFocus {
-        parent: reference,
-        target: parent_source.target.clone(),
-        partition: parent_source.partition.clone(),
-        database_writable: parent_source.observation.activity().unwrap().database_writable,
-        source: parent_source.source.clone(),
-        epoch: EPOCH.into(),
-        original_observed_at: PARENT_AT.into(),
-        statement_identity: original.statement_identity.clone(),
-        original,
-    };
-    assert!(focus.matches_parent(&parent_source, &focus.original, &focus.parent));
-    focus
+    ActivityRequestFocus::from_original(&parent_source, &original, &reference).unwrap().unwrap()
 }
 
 fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservation) {
