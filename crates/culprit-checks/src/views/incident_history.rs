@@ -441,7 +441,8 @@ pub(crate) fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
         DiagnosticAnalysisIssue::Refused { refusal } => return refusal.message(),
         DiagnosticAnalysisIssue::PutOff { load } => {
             let measured = MessageValue::Message(Box::new(load.message()));
-            return match load.is_known() {
+            // What the server itself reports, or didn't say, has no limit that a sample could be below.
+            return match load.is_known() && load.limit.is_some() {
                 true => message!("view.incident_history.put_off", load = measured),
                 false => message!("view.incident_history.put_off.unknown", load = measured),
             };

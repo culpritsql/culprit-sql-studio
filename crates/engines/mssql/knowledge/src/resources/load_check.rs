@@ -9,12 +9,23 @@ pub(crate) struct Reading {
     /// The source's own name for it.
     pub metric: &'static str,
     pub value: Option<f64>,
-    pub limit: f64,
+    pub limit: Limit,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Limit {
+    /// Culprit's own: reads wait at this value and above it.
+    At(f64),
+    /// The value is a flag of the server. If it's set, the server itself says that it has too little.
+    Reported,
 }
 
 impl Reading {
     fn is_at_its_limit(&self) -> bool {
-        self.value.is_none_or(|value| value >= self.limit)
+        self.value.is_none_or(|value| match self.limit {
+            Limit::At(limit) => value >= limit,
+            Limit::Reported => value > 0.0,
+        })
     }
 
     fn pressure(&self, sample_age_seconds: u32) -> PressureReading {
@@ -23,7 +34,10 @@ impl Reading {
             resource: self.value.map(|_| self.load.resource),
             metric: Some(self.metric.to_owned()),
             value: self.value,
-            limit: Some(self.limit),
+            limit: match self.limit {
+                Limit::At(limit) => Some(limit),
+                Limit::Reported => None,
+            },
             sample_age_seconds: Some(sample_age_seconds),
         }
     }

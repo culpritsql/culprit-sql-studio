@@ -80,11 +80,9 @@ async fn every_native_pressure_dimension_refuses_optional_work_independently() {
         let reading = refused.into_error().diagnostic().unwrap().pressure.clone().unwrap();
         let (metric, Val::Int(value)) = changes.last().unwrap() else { panic!("a native count") };
         assert_eq!((reading.metric.as_deref(), reading.resource), (Some(*metric), resources.first().copied()));
-        assert_eq!(
-            (reading.value, reading.limit),
-            (Some(*value as f64), Some(*value as f64)),
-            "each stands at its limit"
-        );
+        // The server's own flags have no limit of Culprit's.
+        let limit = (!metric.ends_with("_low")).then_some(*value as f64);
+        assert_eq!((reading.value, reading.limit), (Some(*value as f64), limit), "each stands at its limit");
         assert_eq!((reader.calls.len(), reader.passed_loads.as_slice()), (1, [].as_slice()));
     }
 }

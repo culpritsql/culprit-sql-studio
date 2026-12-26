@@ -27,7 +27,7 @@ pub struct PressureReading {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value: Option<f64>,
-    /// Reads wait at this value and above it.
+    /// Reads wait at this value and above it. None if the server itself says that it has too little, with no number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<f64>,
@@ -67,22 +67,33 @@ impl PressureReading {
             _ => "server",
         });
         let age = self.sample_age_seconds.map(|age| MessageValue::Duration(f64::from(age) * 1_000.0));
+        let resource = MessageValue::keyword(self.resource.map_or("other", resource_word));
         // The name is the server's own word for a counter, never a text of its users.
         let metric = self.metric.as_deref().map(MessageValue::name);
-        match (metric, self.value.zip(self.limit), age) {
-            (Some(metric), Some((value, limit)), Some(age)) => message!(
-                "collection.load.high",
-                resource = MessageValue::keyword(self.resource.map_or("other", resource_word)),
-                scope = scope,
-                metric = metric,
-                value = MessageValue::Count(value),
-                limit = MessageValue::Count(limit),
-                age = age
-            ),
-            (Some(metric), None, _) => message!("collection.load.no_value", metric = metric, scope = scope),
-            (_, _, Some(age)) => message!("collection.load.old_sample", scope = scope, age = age),
-            (_, _, None) => message!("collection.load.no_sample", scope = scope),
-        }
+        let known = match (metric, self.value) {
+            (Some(metric), Some(value)) => match self.limit {
+                Some(limit) => message!(
+                    "collection.load.high",
+                    resource = resource,
+                    scope = scope,
+                    metric = metric,
+                    value = value,
+                    limit = limit
+                ),
+                None => message!("collection.load.reported", resource = resource, scope = scope, metric = metric),
+            },
+            (Some(metric), None) => return message!("collection.load.no_value", metric = metric, scope = scope),
+            (None, _) => {
+                return match age {
+                    Some(age) => message!("collection.load.old_sample", scope = scope, age = age),
+                    None => message!("collection.load.no_sample", scope = scope),
+                };
+            }
+        };
+        // A check that asks the server itself has no older sample.
+        let age = age.filter(|_| self.sample_age_seconds != Some(0));
+        let age = age.map(|age| message!("collection.load.age", age = age));
+        Message::paragraph(std::iter::once(known).chain(age).collect())
     }
 }
 

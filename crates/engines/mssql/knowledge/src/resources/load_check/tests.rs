@@ -12,7 +12,7 @@ fn load(resource: LimitedResource) -> MeasuredLoad {
     MeasuredLoad { scope: Database, resource }
 }
 fn reading(load: MeasuredLoad, value: Option<f64>) -> Reading {
-    Reading { load, metric: "a_number", value, limit: 80.0 }
+    Reading { load, metric: "a_number", value, limit: Limit::At(80.0) }
 }
 /// Every load at 10, but this one.
 fn all_idle_but(busy: LimitedResource, value: Option<f64>) -> Vec<Reading> {
@@ -51,6 +51,16 @@ fn a_number_that_nobody_knows_stops_every_read_and_names_no_resource() {
             assert_eq!(admit(uses, &readings, 3).unwrap_err().resource, None);
         }
     }
+}
+
+#[test]
+fn a_flag_of_the_server_stops_a_read_and_has_no_limit_of_culprits() {
+    let flag = |value| [Reading { metric: "a_flag", limit: Limit::Reported, ..reading(load(ServerMemory), value) }];
+    assert_eq!(admit(NOTHING, &flag(Some(0.0)), 0).unwrap(), [load(ServerMemory)]);
+    let refused = admit(NOTHING, &flag(Some(1.0)), 0).unwrap_err();
+    assert_eq!((refused.load(), refused.limit), (Some(load(ServerMemory)), None));
+    assert!(refused.is_known());
+    assert!(!admit(NOTHING, &flag(None), 0).unwrap_err().is_known());
 }
 
 #[test]

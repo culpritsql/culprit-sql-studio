@@ -44,8 +44,8 @@ fn a_reading_says_what_was_measured_or_what_is_missing() {
     for (reading, sentence) in [
         (
             cpu,
-            "The CPU load on the server was too high for this read: avg_instance_cpu_percent was 92, and Culprit's limit \
-             is 80. The sample was 12.0 s old.",
+            "The CPU load on the server was too high for this read: avg_instance_cpu_percent was 92.4, and Culprit's \
+             limit is 80. The sample was 12.0 s old.",
         ),
         (
             waits,
@@ -57,6 +57,65 @@ fn a_reading_says_what_was_measured_or_what_is_missing() {
         (of_pool(None), "The load was unknown: the elastic pool gave no usable sample."),
     ] {
         assert_eq!(reading.message().render(), sentence, "{reading:?}");
+    }
+}
+
+/// The names of the counters are the server's own. So the sentence says in plain words what each of them measures.
+#[test]
+fn a_reading_says_in_plain_words_what_there_was_too_little_of_and_whose_load_it_was() {
+    use LimitedResource::{Cpu, DataReads, LogWrites, MemoryGrants, ServerMemory, Workers};
+    use MeasurementScope::{Database, Pool, Server};
+    let said = |scope, resource, metric: &str, value, limit| {
+        let metric = Some(metric.into());
+        let reading = PressureReading {
+            scope,
+            resource: Some(resource),
+            metric,
+            value: Some(value),
+            limit,
+            sample_age_seconds: Some(0),
+        };
+        reading.message().render()
+    };
+    for (scope, resource, metric, (value, limit), (value_said, limit_said), sentence) in [
+        (Database, Cpu, "avg_cpu_percent", (75.5, 70.0), ("75.5", "70"), "The CPU load on the database"),
+        (Pool, Workers, "max_worker_percent", (61.0, 50.0), ("61", "50"), "The use of workers on the elastic pool"),
+        (Database, DataReads, "avg_data_io_percent", (95.0, 80.0), ("95", "80"), "The I/O load on the database"),
+        (
+            Server,
+            DataReads,
+            "longest_io_related_wait_ms",
+            (1_512.0, 1_000.0),
+            ("1,512", "1,000"),
+            "The I/O load on the server",
+        ),
+        (
+            Pool,
+            LogWrites,
+            "avg_log_write_percent",
+            (99.0, 80.0),
+            ("99", "80"),
+            "The load of log writes on the elastic pool",
+        ),
+        (
+            Server,
+            MemoryGrants,
+            "grant_waiters",
+            (3.0, 1.0),
+            ("3", "1"),
+            "The number of waits for query memory on the server",
+        ),
+        (Server, ServerMemory, "memory_percent", (97.0, 90.0), ("97", "90"), "The memory use on the server"),
+    ] {
+        let expected = format!(
+            "{sentence} was too high for this read: {metric} was {value_said}, and Culprit's limit is {limit_said}."
+        );
+        assert_eq!(said(scope, resource, metric, value, Some(limit)), expected);
+    }
+    // A flag of the server has no limit of ours, and it doesn't count anybody who waits.
+    for (resource, metric) in [(ServerMemory, "system_memory_low"), (MemoryGrants, "process_physical_low")] {
+        let expected = format!("The server itself reported that it was short of memory: {metric}.");
+        assert_eq!(said(Server, resource, metric, 1.0, None), expected);
     }
 }
 

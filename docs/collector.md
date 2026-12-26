@@ -1783,7 +1783,8 @@ share it wait.
   to 99 percent busy it took up to 35 ms of CPU, and up to 120 ms the first time.
 - A load that couldn't be measured stops every read that asks for it, whatever the read uses.
 - An incident whose question was stopped this way says what was measured, the value and Culprit's limit, or that nobody
-  could measure the load. Its question goes out again after a newer measurement below the limit.
+  could measure the load. For some shortages of memory the server gives no number, but only reports that it has too little.
+  Then the incident names that report. The question goes out again after a newer measurement that shows enough room.
 
 These investigations say what causes a shortage, and they are asked while it lasts:
 

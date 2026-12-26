@@ -1,6 +1,6 @@
 //! Connected-instance optional-read safety. Queues/flags are native point facts, not Azure utilization,
 //! database pressure grades, owner attribution or source-cost approval. The caller owns identity and shutdown.
-use crate::resources::load_check::{self, Reading};
+use crate::resources::load_check::{self, Limit, Reading};
 use crate::row::{NativeRow as Rec, Val};
 use culprit_model::{
     Error,
@@ -138,22 +138,23 @@ impl InstancePressurePoint {
     fn readings(&self) -> Vec<Reading> {
         let runnable_limit = self.schedulers.observed_rows.saturating_mul(RUNNABLE_TASKS_PER_SCHEDULER);
         let flag = |low: Option<bool>| low.map(u64::from);
+        let at = |limit: u64| Limit::At(limit as f64);
         let numbers: [(&'static str, &[LimitedResource], _, _); 9] = [
-            ("runnable_tasks", &[Cpu], self.schedulers.runnable_tasks, runnable_limit),
-            ("worker_queue", &[Workers], self.schedulers.worker_queue, 1),
-            ("failed_worker_creations", &[Workers], self.schedulers.failed_worker_creations, 1),
+            ("runnable_tasks", &[Cpu], self.schedulers.runnable_tasks, at(runnable_limit)),
+            ("worker_queue", &[Workers], self.schedulers.worker_queue, at(1)),
+            ("failed_worker_creations", &[Workers], self.schedulers.failed_worker_creations, at(1)),
             // A large grant that others wait for makes the server say this of its process.
-            ("process_physical_low", &[MemoryGrants], flag(self.memory.process_physical_low), 1),
-            ("process_virtual_low", &[ServerMemory], flag(self.memory.process_virtual_low), 1),
-            ("system_memory_low", &[ServerMemory], flag(self.memory.system_low), 1),
-            ("grant_waiters", &[MemoryGrants], Some(self.grant_waiters), 1),
-            ("os_pending_io", &[DataReads, LogWrites], self.pending_io.os_pending, OS_PENDING_IO_PRESSURE),
+            ("process_physical_low", &[MemoryGrants], flag(self.memory.process_physical_low), Limit::Reported),
+            ("process_virtual_low", &[ServerMemory], flag(self.memory.process_virtual_low), Limit::Reported),
+            ("system_memory_low", &[ServerMemory], flag(self.memory.system_low), Limit::Reported),
+            ("grant_waiters", &[MemoryGrants], Some(self.grant_waiters), at(1)),
+            ("os_pending_io", &[DataReads, LogWrites], self.pending_io.os_pending, at(OS_PENDING_IO_PRESSURE)),
             (
                 "longest_io_related_wait_ms",
                 &[DataReads, LogWrites],
                 // Without such a wait there is no longest one.
                 self.io_waits.longest_wait_ms.or(Some(0)),
-                IO_RELATED_WAIT_PRESSURE_MS,
+                at(IO_RELATED_WAIT_PRESSURE_MS),
             ),
         ];
         let readings = numbers.into_iter().flat_map(|(metric, resources, value, limit)| {
@@ -161,7 +162,7 @@ impl InstancePressurePoint {
                 load: MeasuredLoad { scope: Server, resource: *resource },
                 metric,
                 value: value.map(|value| value as f64),
-                limit: limit as f64,
+                limit,
             })
         });
         readings.collect()

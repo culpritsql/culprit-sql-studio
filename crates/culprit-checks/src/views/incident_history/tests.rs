@@ -460,17 +460,29 @@ fn a_question_that_a_measured_load_put_off_names_the_number_and_the_limit() {
     let busy = PressureReading {
         resource: Some(LimitedResource::Cpu),
         metric: Some("avg_instance_cpu_percent".into()),
-        value: Some(92.0),
+        value: Some(92.4),
         limit: Some(80.0),
         sample_age_seconds: Some(12),
+        ..unknown.clone()
+    };
+    let short = PressureReading {
+        resource: Some(LimitedResource::ServerMemory),
+        metric: Some("system_memory_low".into()),
+        value: Some(1.0),
+        sample_age_seconds: Some(0),
         ..unknown.clone()
     };
     let said = |load| issue_message(&DiagnosticAnalysisIssue::PutOff { load }).render();
     assert_eq!(
         said(busy),
         "This follow-up has no answer yet. The CPU load on the server was too high for this read: \
-         avg_instance_cpu_percent was 92, and Culprit's limit is 80. The sample was 12.0 s old. Culprit asks again once a \
+         avg_instance_cpu_percent was 92.4, and Culprit's limit is 80. The sample was 12.0 s old. Culprit asks again once a \
          newer sample is below the limit."
+    );
+    assert_eq!(
+        said(short),
+        "This follow-up has no answer yet. The server itself reported that it was short of memory: system_memory_low. \
+         Culprit asks again once a sample shows that the load is low enough."
     );
     assert_eq!(
         said(unknown),

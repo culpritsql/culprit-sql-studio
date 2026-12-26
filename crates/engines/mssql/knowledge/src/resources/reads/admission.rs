@@ -1,6 +1,6 @@
 //! One native resource-safety policy for bounded optional reads, independent of the scan/collector adapter.
 use crate::resources::database_history::Metric;
-use crate::resources::load_check::{self, Reading};
+use crate::resources::load_check::{self, Limit, Reading};
 use crate::resources::pool::history::{PoolPricing, PoolResourceSample};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use culprit_model::{
@@ -52,7 +52,12 @@ fn admit_values(
     ]
     .map(|(metric, resource, limit)| {
         let (scope, value) = value(metric);
-        Reading { load: MeasuredLoad { scope, resource }, metric: metric.native_column(), value, limit }
+        Reading {
+            load: MeasuredLoad { scope, resource },
+            metric: metric.native_column(),
+            value,
+            limit: Limit::At(limit),
+        }
     });
     load_check::admit(uses, &readings, age).map_err(|reading| reading.refusal().into())
 }
