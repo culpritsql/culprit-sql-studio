@@ -591,7 +591,6 @@
   "view.commit_pipeline.action.remote": "Inspect separately qualified transport, write, hardening and replay observations on their original replica scopes. Confirm the affected transaction’s synchronous acknowledgement policy before changing it; a replica lag point alone does not establish cause.",
   "view.commit_pipeline.action.reuse": "Check the original log-reuse and retention evidence, including open transactions and replication dependencies. Do not shrink or discard log data merely because this wait was observed.",
   "view.commit_pipeline.action.unknown": "Obtain a qualified original native wait and compatible log context before choosing a commit-pipeline intervention.",
-  "view.commit_pipeline.context.allocation": "The original log-space or catalog file-allocation point retains its own scope and clock.",
   "view.commit_pipeline.context.counter": "The native cumulative counter {object} / {name} records {value}{unit, select, bytes { bytes} milliseconds { milliseconds} count {} other { native units}}. Its own scope and reset evidence remain independent of this request.",
   "view.commit_pipeline.context.counters": "Native log counters are retained with their original scope, units, counter types and reset evidence.",
   "view.commit_pipeline.context.file_io": "The original log-file I/O point is retained independently of the request wait.",

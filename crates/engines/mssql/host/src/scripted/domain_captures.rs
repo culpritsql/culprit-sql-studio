@@ -506,7 +506,9 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
         let TelemetryRecord::Operational(observation) = exported.record else { panic!("operational observation") };
         assert!(observation.is_valid());
         match observation.body {
-            ObservationBody::OperationalSpace(_) => {
+            ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::OperationalSpace(_),
+            )) => {
                 spaces += 1;
             }
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(_))) => {

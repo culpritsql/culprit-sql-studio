@@ -162,10 +162,10 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         ..log.clone()
     };
     let record = |source: &str, key: &str, space| {
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
+        TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             source,
             key,
-            culprit_core::ObservationBody::OperationalSpace(space),
+            culprit_core::facts::MssqlFact::OperationalSpace(Box::new(space)).into(),
         ))
     };
     let mut records = vec![
@@ -205,10 +205,10 @@ fn a_storage_read_gap_has_the_same_reason_in_the_report_and_snapshot() {
         vec![StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1)],
         1,
     );
-    let point = TelemetryRecord::Operational(culprit_core::Observation::sample(
+    let point = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         source_id::LOG_CAPACITY,
         "database-transaction-log",
-        culprit_core::ObservationBody::OperationalSpace(database_log(&source)),
+        culprit_core::facts::MssqlFact::OperationalSpace(Box::new(database_log(&source))).into(),
     ));
     let buffer = RetainedCaptureBuffer::new(source, "log-coverage", vec![point]);
     let mut original = buffer.projection();
@@ -241,10 +241,10 @@ async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage
         1,
     );
     let space = database_log(&source);
-    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
+    let records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         source_id::LOG_CAPACITY,
         "database-transaction-log",
-        culprit_core::ObservationBody::OperationalSpace(space),
+        culprit_core::facts::MssqlFact::OperationalSpace(Box::new(space)).into(),
     ))];
     let capture = seal_operational(source, records).await;
     let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();

@@ -805,6 +805,15 @@ pub enum FileScope {
     Server,
 }
 
+impl From<FileScope> for crate::MeasurementScope {
+    fn from(scope: FileScope) -> Self {
+        match scope {
+            FileScope::Database => Self::Database,
+            FileScope::Server => Self::Server,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

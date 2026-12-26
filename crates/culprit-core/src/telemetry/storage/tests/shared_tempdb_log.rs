@@ -28,17 +28,22 @@ fn source() -> CollectionDescription {
 }
 
 fn row() -> crate::Observation {
-    let crate::ObservationBody::OperationalSpace(mut space) = rows().remove(0).body else { unreachable!() };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::OperationalSpace(
+        mut space,
+    ))) = rows().remove(0).body
+    else {
+        unreachable!()
+    };
     space.population = StoragePopulation::SharedTempdbTransactionLog;
     space.kind = FileKind::Log;
     space.scope = FileScope::Server;
     space.database = None;
     space.native_name = Some("tempdb".into());
     space.parts.clear();
-    crate::Observation::sample(
+    crate::Observation::engine_sample(
         crate::source_id::LOG_CAPACITY,
         "shared-tempdb-log",
-        crate::ObservationBody::OperationalSpace(space),
+        crate::facts::MssqlFact::OperationalSpace(space).into(),
     )
 }
 
@@ -199,12 +204,22 @@ fn log_point_must_fit_the_original_native_read_and_unknown_is_not_a_measured_zer
 }
 
 fn row_space(row: &crate::Observation) -> &OperationalSpace {
-    let crate::ObservationBody::OperationalSpace(space) = &row.body else { unreachable!() };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::OperationalSpace(
+        space,
+    ))) = &row.body
+    else {
+        unreachable!()
+    };
     space
 }
 
 fn row_space_mut(row: &mut crate::Observation) -> &mut OperationalSpace {
-    let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { unreachable!() };
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::OperationalSpace(
+        space,
+    ))) = &mut row.body
+    else {
+        unreachable!()
+    };
     space
 }
 

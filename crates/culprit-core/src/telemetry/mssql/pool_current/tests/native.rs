@@ -149,10 +149,10 @@ fn hyperscale_requires_positive_native_replica_identity_not_role_name_or_startup
 }
 
 fn tempdb_row() -> crate::Observation {
-    crate::Observation::sample(
+    crate::Observation::engine_sample(
         crate::source_id::TEMP_CAPACITY,
         "shared-tempdb",
-        crate::ObservationBody::OperationalSpace(OperationalSpace {
+        crate::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
             kind: culprit_model::FileKind::Temp,
             scope: culprit_model::resources::FileScope::Server,
             population: StoragePopulation::SharedTempdbDataFiles,
@@ -165,7 +165,8 @@ fn tempdb_row() -> crate::Observation {
             growth_enabled: None,
             reuse_wait: None,
             parts: vec![],
-        }),
+        }))
+        .into(),
     )
 }
 fn tempdb_source() -> CollectionDescription {
@@ -328,7 +329,12 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
     let source = tempdb_source();
     for change in 0..7 {
         let mut row = tempdb_row();
-        let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { panic!() };
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::OperationalSpace(
+            space,
+        ))) = &mut row.body
+        else {
+            panic!()
+        };
         match change {
             0 => space.database = Some("anchor".into()),
             1 => space.native_name = Some("anchor".into()),

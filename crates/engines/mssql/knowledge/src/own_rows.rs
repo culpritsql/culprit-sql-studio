@@ -12,7 +12,6 @@ use crate::{
         counter_samples::CounterReadBinding,
         performance::{MssqlResourceGovernorCounterSet, PROFILE},
         processor_capture::ProcessorRead,
-        space::read::StorageRow,
     },
 };
 use culprit_model::{
@@ -75,9 +74,6 @@ where
         }
         if let Some(sample) = row.row.counter_set() {
             return counters_fit(source, dataset, sample, &row.row.sample_identity()).map(RowFits::from);
-        }
-        if let Some(StorageRow::OperationalSpace(space)) = row.row.storage_row().map(|stored| stored.row) {
-            return Ok(space.fits_source(source).into());
         }
         Ok(row.judge_own(|own| own.fits_ordinary_snapshot(dataset, source)))
     }

@@ -20,9 +20,7 @@ use culprit_model::catalog::IndexUsageScope;
 use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
-use culprit_model::{
-    MeasurementScope, coverage::SourceOutcome, error::Result, posture::PostureSnapshot, resources::FileScope,
-};
+use culprit_model::{MeasurementScope, coverage::SourceOutcome, error::Result, posture::PostureSnapshot};
 use culprit_model::{
     catalog::NativeCatalogCounters,
     error_detail::CollectionStop,
@@ -86,16 +84,12 @@ impl StatementObservation for Observation {
 
 impl Observation {
     pub fn from_space(space: SpaceUsage) -> Self {
-        let scope = match space.scope {
-            FileScope::Database => MeasurementScope::Database,
-            FileScope::Server => MeasurementScope::Server,
-        };
         let src = match space.kind {
             culprit_model::FileKind::Log => crate::source_id::LOG_CAPACITY,
             culprit_model::FileKind::Temp => crate::source_id::TEMP_CAPACITY,
             _ => crate::source_id::FILE_CAPACITY,
         };
-        Self::new(src, scope, ObservationBody::Space(space))
+        Self::new(src, space.scope.into(), ObservationBody::Space(space))
     }
 
     pub fn from_sequence(sequence: SequenceCapacity) -> Self {
@@ -262,7 +256,6 @@ pub enum ObservationBody {
     ProviderAcquisition(Box<ProviderAcquisitionSummary>),
 
     // Portable captured operational sample rows
-    OperationalSpace(culprit_mssql::resources::space::OperationalSpace),
     CounterSample(NativeCounterSample),
     CounterSet(Box<NativeCounterSet>),
     CatalogCounters(Box<NativeCatalogCounters>),
@@ -347,10 +340,6 @@ impl ObservationBody {
 
     fn sample_scope(&self) -> MeasurementScope {
         match self {
-            Self::OperationalSpace(space) => match space.scope {
-                FileScope::Database => MeasurementScope::Database,
-                FileScope::Server => MeasurementScope::Server,
-            },
             Self::CounterSample(sample) => sample.scope,
             Self::StatementCounters(sample) => sample.scope,
             Self::StatementCounterBlock(block) => block.scope(),
@@ -378,7 +367,6 @@ impl ObservationBody {
         let source = sample.source.as_str();
         let same_key = |key: Result<String>| key.is_ok_and(|value| value == sample.key);
         match self {
-            Self::OperationalSpace(space) => space.is_valid() && space.matches_sample_source(source),
             Self::Sequence(sequence) => sequence.is_valid_sample(),
             Self::CounterSample(counter) => counter.is_valid(),
             Self::RuntimeDistribution(point) => point.distribution.source == source && same_key(point.key()),
@@ -404,7 +392,10 @@ impl ObservationBody {
 
     /// These samples use a provider-supplied key rather than a key derived from their payload.
     pub(crate) fn has_provider_sample_key(&self) -> bool {
-        matches!(self, Self::OperationalSpace(_) | Self::Sequence(_) | Self::CounterSample(_))
+        match self {
+            Self::Engine(fact) => fact.sample_payload().is_some_and(|own| own.is_named_by_its_read()),
+            _ => matches!(self, Self::Sequence(_) | Self::CounterSample(_)),
+        }
     }
 
     pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
@@ -423,7 +414,6 @@ impl ObservationBody {
             | Self::ProviderAcquisition(_) => {}
             // Names, IDs, states, clocks and counts.
             Self::Sequence(_)
-            | Self::OperationalSpace(_)
             | Self::CounterSample(_)
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
@@ -471,7 +461,6 @@ impl ObservationBody {
             | Self::StatementWork(_)
             | Self::SourceAcquisition(_)
             | Self::ProviderAcquisition(_)
-            | Self::OperationalSpace(_)
             | Self::CounterSample(_)
             | Self::CounterSet(_)
             | Self::StatementCounters(_)
@@ -527,11 +516,8 @@ impl crate::SnapshotDraft {
     }
 
     pub fn push_counter(&mut self, counter: OperationalCounter) {
-        let scope = match counter.scope {
-            FileScope::Database => MeasurementScope::Database,
-            FileScope::Server => MeasurementScope::Server,
-        };
-        self.observations.push(Observation::new(crate::source_id::SIGNALS, scope, ObservationBody::Counter(counter)));
+        let (source, scope) = (crate::source_id::SIGNALS, counter.scope.into());
+        self.observations.push(Observation::new(source, scope, ObservationBody::Counter(counter)));
     }
 
     pub fn set_counters(&mut self, counters: Vec<OperationalCounter>) {

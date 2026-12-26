@@ -287,6 +287,10 @@ where
         };
         expected.is_ok_and(|expected| expected == key)
     }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

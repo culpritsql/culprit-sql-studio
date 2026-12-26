@@ -164,6 +164,10 @@ pub(super) fn compilation() -> MssqlQueryCompilation {
     }
 }
 
+pub(super) fn space() -> crate::resources::space::OperationalSpace {
+    saved(capture!("storage.native.json"), "/space")
+}
+
 pub(super) fn all() -> Vec<Row> {
     let (context, _) = fixture::local();
     let observed_at = fixture::point(1).to_string();

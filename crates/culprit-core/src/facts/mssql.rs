@@ -2,10 +2,7 @@
 
 use culprit_protocol::own_rows::Lends;
 
-use culprit_mssql::{
-    native_failures::extended_events::MssqlExtendedEventsSnapshot, resources::space::OperationalSpace,
-    suspect_pages::SuspectPageSample,
-};
+use culprit_mssql::{native_failures::extended_events::MssqlExtendedEventsSnapshot, suspect_pages::SuspectPageSample};
 
 /// What Workspace still asks SQL Server through Core, until its own files of SQL Server move too.
 pub use culprit_mssql::{attach_options, catalog, facts::scan, operations, own_reports, query_store, resources};
@@ -50,20 +47,14 @@ impl From<SuspectPageSample> for crate::Observation {
     }
 }
 
-/// The two kinds of rows that are saved beside the facts.
-macro_rules! lends_saved {
-    ($($own:ty, $saved:pat => $sample:ident;)+) => {$(
-        impl Lends<$own> for crate::Observation {
-            fn lend(&self) -> Option<&$own> {
-                let $saved = &self.body else { return None };
-                Some($sample)
-            }
-        }
-    )+};
-}
-lends_saved! {
-    OperationalSpace, crate::ObservationBody::OperationalSpace(sample) => sample;
-    SuspectPageSample, crate::ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) => sample;
+/// The one kind of row that is saved beside the facts.
+impl Lends<SuspectPageSample> for crate::Observation {
+    fn lend(&self) -> Option<&SuspectPageSample> {
+        let crate::ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) = &self.body else {
+            return None;
+        };
+        Some(sample)
+    }
 }
 
 impl From<culprit_mssql::focused_recipe::MssqlFocusedRecipeKind> for FocusedRecipeKind {

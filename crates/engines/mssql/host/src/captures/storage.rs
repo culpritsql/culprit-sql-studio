@@ -5,7 +5,7 @@ use culprit_mssql::operations::storage::OperationalRow;
 pub(super) fn bind_storage_row(source: &str, row: OperationalRow) -> Observation {
     match row {
         OperationalRow::Allocation(reading) => {
-            Observation::sample(source, reading.key, ObservationBody::OperationalSpace(reading.space))
+            Observation::engine_sample(source, reading.key, MssqlFact::OperationalSpace(Box::new(reading.space)).into())
         }
         OperationalRow::File { key, file } => {
             Observation::engine_sample(source, key, MssqlFact::MssqlDatabaseFile(Box::new(file)).into())

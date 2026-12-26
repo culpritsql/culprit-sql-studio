@@ -14,7 +14,7 @@ use culprit_model::{
     Result,
     resources::{SpaceUsage, StoragePointRef},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext, own_rows::Lends};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -27,12 +27,10 @@ pub trait StorageEvidence: SnapshotSample {
 
 impl<Row: OwnRow> StorageEvidence for Row {
     fn storage_row(&self) -> Option<StorageObservationRow<'_>> {
-        let row = match Lends::<OperationalSpace>::lend(self) {
-            Some(space) => StorageRow::OperationalSpace(space),
-            None => {
-                let MssqlFact::MssqlDatabaseFile(file) = self.native_fact()? else { return None };
-                StorageRow::DatabaseFile(file)
-            }
+        let row = match self.native_fact()? {
+            MssqlFact::OperationalSpace(space) => StorageRow::OperationalSpace(space),
+            MssqlFact::MssqlDatabaseFile(file) => StorageRow::DatabaseFile(file),
+            _ => return None,
         };
         let sample = self.sample_identity();
         Some(StorageObservationRow { source: sample.source.as_str(), key: sample.key, row })

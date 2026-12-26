@@ -49,20 +49,26 @@
         "key": "filegroup:1",
         "scope": "database",
         "body": {
-          "kind": "operational-space",
+          "kind": "engine",
           "data": {
-            "kind": "data",
-            "population": "writable-online-data-filegroups",
-            "observed_at": "2020-01-01T12:00:00.5Z",
-            "database": "sample",
-            "scope": "database",
-            "native_name": "PRIMARY",
-            "total_bytes": "9007199254740993",
-            "used_bytes": "0",
-            "limit_bytes": null,
-            "growth_enabled": true,
-            "reuse_wait": null,
-            "parts": []
+            "engine": "mssql",
+            "fact": {
+              "kind": "operational-space",
+              "data": {
+                "kind": "data",
+                "population": "writable-online-data-filegroups",
+                "observed_at": "2020-01-01T12:00:00.5Z",
+                "database": "sample",
+                "scope": "database",
+                "native_name": "PRIMARY",
+                "total_bytes": "9007199254740993",
+                "used_bytes": "0",
+                "limit_bytes": null,
+                "growth_enabled": true,
+                "reuse_wait": null,
+                "parts": []
+              }
+            }
           }
         }
       }

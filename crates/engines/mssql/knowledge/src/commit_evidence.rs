@@ -6,7 +6,7 @@ use culprit_model::FileKind;
 use culprit_model::native_counters::{CounterNature, NativeCounterSample, NativeCounterSet};
 use culprit_protocol::reports::commit_pipeline::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage};
 
-pub fn is_log_space(point: &crate::resources::space::OperationalSpace) -> bool {
+pub(crate) fn is_log_space(point: &crate::resources::space::OperationalSpace) -> bool {
     point.population == crate::resources::space::StoragePopulation::DatabaseTransactionLog
 }
 

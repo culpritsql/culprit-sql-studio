@@ -31,6 +31,7 @@ use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSetti
 use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
 use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
+use crate::resources::space::OperationalSpace;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::redact::public;
@@ -153,6 +154,8 @@ pub enum MssqlFact<Request, Source, Row> {
 
     // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
+    /// How much of a transaction log, of tempdb or of a filegroup is in use.
+    OperationalSpace(Box<OperationalSpace>),
     DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
     MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
@@ -516,6 +519,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
             // Rows without a statement, a plan or an expression.
             Self::MssqlDatabaseFile(_)
+            | Self::OperationalSpace(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlOutOfMemory(_)
@@ -683,6 +687,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::ConfiguredLogRatesRead(_)
             | Self::CompilerAdmission(_)
             | Self::DatabasePerformanceCounters(_)
+            | Self::OperationalSpace(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -767,6 +772,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::FocusedRequestMemoryScope { .. }
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlDatabaseFile(_)
+            | Self::OperationalSpace(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlWorkerStarvation(_)
@@ -977,6 +983,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::PageTaskHoldersSelection(_) => {}
             // Names, IDs, states, clocks and counts.
             Self::MssqlDatabaseFile(_)
+            | Self::OperationalSpace(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlOutOfMemory(_)
@@ -1235,6 +1242,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
     fn sample_scope(&self) -> culprit_model::MeasurementScope {
         use culprit_model::MeasurementScope;
         match self {
+            Self::OperationalSpace(space) => space.scope.into(),
             Self::MssqlInstanceResources(_)
             | Self::MssqlWorkerStarvation(_)
             | Self::MssqlOutOfMemory(_)
@@ -1257,6 +1265,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlDatabaseFile(file) => {
                 source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE && file.is_valid()
             }
+            Self::OperationalSpace(space) => space.matches_sample_source(source),
             Self::DatabaseProperties(point) => {
                 source == crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE && point.is_valid()
             }
@@ -1394,10 +1403,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
     }
 
     fn matches_sample_key(&self, key: &str) -> bool {
-        match self {
-            Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => true,
-            _ => self.sample_key().is_ok_and(|expected| expected == key),
-        }
+        self.is_named_by_its_read() || self.sample_key().is_ok_and(|expected| expected == key)
+    }
+
+    fn is_named_by_its_read(&self) -> bool {
+        matches!(self, Self::OperationalSpace(_) | Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_))
     }
 }
 

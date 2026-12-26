@@ -58,12 +58,12 @@ fn references(
         let record = &row.row().record;
         let matches = record.operational().is_some_and(|point| {
             holder.is_some_and(|owner| point.retained_cleanup_point().is_some_and(|sample| sample.supports(owner)))
-                || (matches!(point.body, crate::ObservationBody::OperationalSpace(_))
-                    && finding
-                        .facts
-                        .storage_point
-                        .as_ref()
-                        .is_some_and(|origin| origin.identifies(&point.source, &point.key)))
+                // A capture never holds two rows with the same source and key.
+                || finding
+                    .facts
+                    .storage_point
+                    .as_ref()
+                    .is_some_and(|origin| origin.identifies(&point.source, &point.key))
         });
         matches.then_some(position)
     });

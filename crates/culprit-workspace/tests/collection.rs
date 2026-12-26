@@ -2101,10 +2101,10 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
         ))];
     }
     let row = |key: &str| {
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
+        TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
             "log",
             key,
-            culprit_core::ObservationBody::OperationalSpace(OperationalSpace {
+            culprit_core::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
                 kind: culprit_model::FileKind::Log,
                 population: StoragePopulation::DatabaseTransactionLog,
                 observed_at: "2020-01-01T06:00:00Z".into(),
@@ -2117,7 +2117,8 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 growth_enabled: Some(true),
                 reuse_wait: None,
                 parts: vec![],
-            }),
+            }))
+            .into(),
         ))
     };
     if matches!(scenario, Scenario::OperationalSourceCountMismatch) { vec![row("a"), row("b")] } else { vec![row("a")] }

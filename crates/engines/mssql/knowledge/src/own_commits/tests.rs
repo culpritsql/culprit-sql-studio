@@ -66,6 +66,31 @@ fn only_files_with_the_log_in_them_are_rows_of_the_report() {
 }
 
 #[test]
+fn only_the_space_of_the_transaction_log_is_a_row_of_the_report() {
+    let space = |kind: &str, scope: &str, population: &str| {
+        fact(
+            "operational-space",
+            json!({
+                "kind": kind, "scope": scope, "population": population, "observed_at": "2026-03-01T10:00:00Z",
+                "database": (scope == "database").then_some("app"), "native_name": null, "total_bytes": "1048576",
+                "used_bytes": "1024", "limit_bytes": null, "growth_enabled": null, "reuse_wait": null, "parts": []
+            }),
+        )
+    };
+    let log = space("log", "database", "database-transaction-log");
+    assert!(matches!(log.commit_row(), Some(CommitRow::Own(row)) if *row == log));
+    let said = log.commit_words().unwrap();
+    assert_eq!(said.summary, ReportText::from(message!("view.commit_pipeline.context.allocation")));
+    assert!(said.limitation.is_none());
+    for other in [
+        space("data", "database", "writable-online-data-filegroups"),
+        space("temp", "server", "shared-tempdb-data-files"),
+    ] {
+        assert!(other.commit_row().is_none(), "{other:?}");
+    }
+}
+
+#[test]
 fn a_configured_limit_says_that_nobody_measured_whether_it_was_reached() {
     let limits = fact(
         "configured-log-rate-limits",

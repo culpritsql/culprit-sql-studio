@@ -165,7 +165,6 @@ impl SnapshotShare<'_> {
             | ObservationBody::StatementWork(_)
             | ObservationBody::SourceAcquisition(_)
             | ObservationBody::ProviderAcquisition(_)
-            | ObservationBody::OperationalSpace(_)
             | ObservationBody::CounterSample(_)
             | ObservationBody::CounterSet(_)
             | ObservationBody::CatalogCounters(_)

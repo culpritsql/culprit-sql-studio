@@ -124,6 +124,8 @@ pub trait SamplePayload {
     fn sample_scope(&self) -> culprit_model::MeasurementScope;
     fn valid_sample_from(&self, source: &str) -> bool;
     fn matches_sample_key(&self, key: &str) -> bool;
+    /// Whether the read chose the key, so that the row's content can't confirm it. Sharing then looks for secrets in it.
+    fn is_named_by_its_read(&self) -> bool;
 }
 
 /// Coordinates borrowed from the original envelope. Native facts stay in the concrete row.

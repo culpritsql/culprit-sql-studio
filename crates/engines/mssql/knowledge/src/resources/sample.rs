@@ -13,10 +13,7 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     resources::FileIoCounters,
 };
-use culprit_protocol::{
-    CollectionStop,
-    own_rows::{Lends, SharedBody},
-};
+use culprit_protocol::{CollectionStop, own_rows::SharedBody};
 
 pub enum ResourcePoint<'a> {
     Counters(&'a NativeCounterSet),
@@ -54,11 +51,9 @@ impl<Row: OwnRow> ResourceSample for Row {
             Some(SharedBody::Catalog(_) | SharedBody::RuntimeDistribution(_)) => return None,
             None => {}
         }
-        if let Some(space) = Lends::<OperationalSpace>::lend(self) {
-            return Some(ResourcePoint::Space(space));
-        }
         match self.native_fact()? {
             MssqlFact::FileIo(file) => Some(ResourcePoint::FileIo(file)),
+            MssqlFact::OperationalSpace(space) => Some(ResourcePoint::Space(space)),
             fact => MssqlInstanceResourceObservation::select(fact).map(ResourcePoint::Instance),
         }
     }

@@ -134,6 +134,26 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
     assert_eq!(sample.source, invalid.source);
 }
 
+/// A row whose read names it can hold any text in its key, also a connection string.
+#[test]
+fn a_key_that_the_read_chose_is_shown_without_its_password() {
+    let native: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../fixtures/storage.native.json")).unwrap();
+    let space = Box::new(serde_json::from_value(native["space"].clone()).unwrap());
+    let row = |key: &str| {
+        let fact = crate::facts::MssqlFact::OperationalSpace(space.clone());
+        Observation::engine_sample(crate::source_id::FILE_CAPACITY, key, fact.into())
+    };
+    let mut labels = SourceLabels::for_test(&culprit_portable_roster::engine_ids::MSSQL);
+    let (mut plain, mut secret) = (row("filegroup:1"), row(&format!("filegroup;password={PRIVATE}")));
+    assert!(plain.is_valid_sample() && secret.is_valid_sample());
+    for row in [&mut plain, &mut secret] {
+        labels.observation(row);
+    }
+    assert_eq!(plain.key, "filegroup:1");
+    assert!(secret.key.starts_with("filegroup") && !secret.key.contains(PRIVATE), "{}", secret.key);
+}
+
 /// A shared reason is written again from its recipe, so the text saved next to it doesn't matter.
 #[test]
 fn a_shared_reason_is_our_sentence_or_says_that_it_was_left_out() {

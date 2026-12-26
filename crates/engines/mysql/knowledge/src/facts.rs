@@ -244,4 +244,8 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
     fn matches_sample_key(&self, key: &str) -> bool {
         self.sample_key().is_ok_and(|expected| expected == key)
     }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
+    }
 }

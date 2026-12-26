@@ -204,6 +204,10 @@ impl culprit_protocol::SamplePayload for ClickhouseFact {
     fn matches_sample_key(&self, key: &str) -> bool {
         self.sample_key().is_ok_and(|expected| key == expected)
     }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

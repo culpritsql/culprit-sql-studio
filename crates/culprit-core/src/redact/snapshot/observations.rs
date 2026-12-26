@@ -75,8 +75,7 @@ impl SnapshotShare<'_> {
             }
             // A bare sample has no enclosing read to establish its publication
             // policy. Classify by payload, independent of source, key or validity.
-            ObservationBody::OperationalSpace(_)
-            | ObservationBody::CounterSample(_)
+            ObservationBody::CounterSample(_)
             | ObservationBody::CounterSet(_)
             | ObservationBody::CatalogCounters(_)
             | ObservationBody::StatementCounters(_)

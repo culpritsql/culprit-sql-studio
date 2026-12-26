@@ -12,7 +12,6 @@ use culprit_model::{
     coverage::sources,
     error::Result,
     posture::POSTURE_SOURCE,
-    resources::FileScope,
     snapshot_options::{RecordedScanRequest, SnapshotOptions},
 };
 use culprit_postgres_knowledge::facts::{PostgresFact, rows::FactIn};
@@ -84,19 +83,14 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
     let freeze = freeze_ages.into_iter().map(|age| {
         scan_fact(culprit_postgres_knowledge::scan_sources::MULTIXACTS.name, PostgresFact::MultixactFreezeAge(age))
     });
-    let observations =
-        counters
-            .into_iter()
-            .map(|counter| {
-                let scope = match counter.scope {
-                    FileScope::Database => MeasurementScope::Database,
-                    FileScope::Server => MeasurementScope::Server,
-                };
-                Observation::new(source_id::SIGNALS, scope, ObservationBody::Counter(counter))
-            })
-            .chain(sequences.into_iter().map(|sequence| {
+    let observations = counters
+        .into_iter()
+        .map(|counter| Observation::new(source_id::SIGNALS, counter.scope.into(), ObservationBody::Counter(counter)))
+        .chain(
+            sequences.into_iter().map(|sequence| {
                 Observation::database(source_id::SEQUENCE_CAPACITY, ObservationBody::Sequence(sequence))
-            }));
+            }),
+        );
     if timescale_filtered {
         native.observations.extend(observations.chain(freeze));
     } else {

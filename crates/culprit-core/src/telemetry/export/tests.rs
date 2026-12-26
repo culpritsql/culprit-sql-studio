@@ -304,10 +304,10 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         crate::Observation::from_counters(culprit_mssql::read_sources::resources::MEMORY_CLERKS.id, clerks_set)
             .unwrap();
 
-    let space_obs = crate::Observation::sample(
+    let space_obs = crate::Observation::engine_sample(
         crate::source_id::LOG_CAPACITY,
         "database",
-        crate::ObservationBody::OperationalSpace(OperationalSpace {
+        crate::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
             kind: FileKind::Log,
             population: StoragePopulation::DatabaseTransactionLog,
             observed_at: "2026-01-02T03:04:05Z".into(),
@@ -320,7 +320,8 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
             growth_enabled: Some(true),
             reuse_wait: Some("NOTHING".into()),
             parts: vec![],
-        }),
+        }))
+        .into(),
     );
     assert!(space_obs.is_valid_sample());
     assert!(space_obs.is_valid_sample_for(&MSSQL));

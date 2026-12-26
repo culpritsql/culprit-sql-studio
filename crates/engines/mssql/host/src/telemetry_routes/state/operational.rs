@@ -342,7 +342,9 @@ async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_cl
         match observation.body {
             ObservationBody::CounterSample(counter) => assert_eq!(counter.scope, MeasurementScope::Server),
             ObservationBody::CounterSet(set) => assert_eq!(set.scope, MeasurementScope::Server),
-            ObservationBody::OperationalSpace(space) => assert_eq!(space.scope, FileScope::Server),
+            ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::OperationalSpace(space),
+            )) => assert_eq!(space.scope, FileScope::Server),
             ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlInstanceResources(point),
             )) => {
@@ -421,7 +423,12 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     assert!(resources.groups.is_empty());
 
     let tempdb = observations.iter().find(|row| row.source == culprit_core::source_id::TEMP_CAPACITY).unwrap();
-    let ObservationBody::OperationalSpace(space) = &tempdb.body else { panic!() };
+    let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::OperationalSpace(space),
+    )) = &tempdb.body
+    else {
+        panic!()
+    };
     assert_eq!(space.population, StoragePopulation::SharedTempdbDataFiles);
     assert_eq!(space.scope, FileScope::Server);
     assert_eq!(space.total_bytes, Some(Counter::new(1_048_576)));

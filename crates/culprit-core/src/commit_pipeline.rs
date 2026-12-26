@@ -2,7 +2,6 @@
 
 use culprit_model::replication::ReplicationEntry;
 use culprit_model::resources::FileIoCounters;
-use culprit_mssql::resources::space::OperationalSpace;
 use culprit_protocol::reports::commit_pipeline::{CommitPipelineCounter, CommitPipelineOriginal};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,7 +16,6 @@ pub type CommitPipelineReport = culprit_protocol::reports::commit_pipeline::Comm
 pub enum CommitPipelineFact {
     Counters { original: CommitPipelineOriginal, values: Vec<CommitPipelineCounter> },
     FileIo { original: CommitPipelineOriginal, point: Box<FileIoCounters> },
-    Allocation { original: CommitPipelineOriginal, point: Box<OperationalSpace> },
     Replica { original: CommitPipelineOriginal, entry: Box<ReplicationEntry> },
     Engine { original: CommitPipelineOriginal, fact: crate::facts::EngineFact },
 }
@@ -29,7 +27,6 @@ impl CommitPipelineFact {
         match self {
             Self::Counters { original, values } => (original, FactSummary::Counters(values)),
             Self::FileIo { original, .. } => (original, FactSummary::FileIo),
-            Self::Allocation { original, .. } => (original, FactSummary::Allocation),
             Self::Replica { original, entry } => (original, FactSummary::Replica(&entry.explanation)),
             Self::Engine { original, fact } => (original, FactSummary::Engine(fact.commit_words())),
         }

@@ -131,10 +131,10 @@ pub(crate) fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecor
             "connections",
         )),
     )));
-    records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
+    records.push(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         "native-tempdb-space",
         "tempdb:data",
-        culprit_core::ObservationBody::OperationalSpace(OperationalSpace {
+        culprit_core::facts::MssqlFact::OperationalSpace(Box::new(OperationalSpace {
             kind: culprit_model::FileKind::Temp,
             population: StoragePopulation::SharedTempdbDataFiles,
             observed_at: "2020-01-01T12:00:00Z".into(),
@@ -150,7 +150,8 @@ pub(crate) fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecor
                 SpaceAllocation { kind: SpaceAllocationKind::InternalObjects, bytes: Some(Counter::new(0)) },
                 SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
             ],
-        }),
+        }))
+        .into(),
     )));
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = records.len() as u32;

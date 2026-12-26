@@ -411,6 +411,10 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
             _ => false,
         }
     }
+
+    fn is_named_by_its_read(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

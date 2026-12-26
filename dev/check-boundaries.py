@@ -1154,7 +1154,6 @@ PORTABLE_OBSERVATION_BODIES = {
     "Engine",
     "IndexUsageScope",
     "LogFailure",
-    "OperationalSpace",
     "Posture",
     "ProviderAcquisition",
     "RuntimeDistribution",

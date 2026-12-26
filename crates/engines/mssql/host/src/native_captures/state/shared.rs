@@ -250,7 +250,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         assert!(point.matches_context(&description.snapshot_read_context().unwrap()));
                         instance_points += 1;
                     }
-                    culprit_core::ObservationBody::OperationalSpace(space) => {
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::OperationalSpace(space),
+                    )) => {
                         assert_eq!(space.scope, culprit_model::resources::FileScope::Server);
                         assert_eq!(space.database, None);
                         match space.population {

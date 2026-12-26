@@ -34,7 +34,6 @@ pub(super) fn investigation(stage: Option<CommitPipelineStage>) -> ReportText {
 pub enum FactSummary<'a> {
     Counters(&'a [CommitPipelineCounter]),
     FileIo,
-    Allocation,
     Engine(Option<CommitWords>),
     Replica(&'a ReportText),
 }
@@ -104,11 +103,6 @@ pub fn render<Fact>(
                 file_io = true;
                 append(&mut summaries, &mut limited, ReportText::from(message!("view.commit_pipeline.context.file_io")))
             }
-            FactSummary::Allocation => append(
-                &mut summaries,
-                &mut limited,
-                ReportText::from(message!("view.commit_pipeline.context.allocation")),
-            ),
             FactSummary::Engine(words) => {
                 if let Some(words) = words {
                     append(&mut summaries, &mut limited, words.summary);

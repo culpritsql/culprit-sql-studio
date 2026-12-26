@@ -32,13 +32,7 @@ impl<'a> OperationalSample<'a> for &'a crate::ObservationBody {
     }
 
     fn native_fact(&self, original: CommitPipelineOriginal) -> Option<Self::Fact> {
-        match self {
-            crate::ObservationBody::OperationalSpace(point) if culprit_mssql::commit_evidence::is_log_space(point) => {
-                Some(CommitPipelineFact::Allocation { original, point: Box::new(point.clone()) })
-            }
-            crate::ObservationBody::Engine(fact) => fact.commit_observation(original),
-            _ => None,
-        }
+        self.engine_fact()?.commit_observation(original)
     }
 }
 
