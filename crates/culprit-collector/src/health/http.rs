@@ -127,6 +127,8 @@ fn failed() -> culprit_model::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::ArchiveOutage;
+
     async fn get(address: SocketAddr, path: &str) -> String {
         let mut socket = TcpStream::connect(address).await.unwrap();
         socket.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
@@ -144,9 +146,11 @@ mod tests {
         let worker = tokio::spawn(async move { server.run(&ending).await });
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 503"));
-        health.archive(Some(&crate::health::tests::outage(None))).unwrap();
+        let awaited = ArchiveOutage { awaited: Some("archive".into()), ..crate::health::tests::outage(None) };
+        health.archive(Some(&awaited)).unwrap();
         assert!(get(address, "/ready").await.contains("\r\n\r\nnot ready\narchive-awaited: "));
         assert!(get(address, "/metrics").await.contains("culprit_collector_archive_silent_seconds 90\n"));
+        health.archive(None).unwrap();
         health.initialized().unwrap();
         health.outbox(&crate::health::tests::status(0)).unwrap();
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 200"));

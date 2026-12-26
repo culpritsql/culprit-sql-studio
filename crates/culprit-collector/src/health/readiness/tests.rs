@@ -356,7 +356,7 @@ fn a_collector_that_starts_says_only_that() {
     health.archive(Some(&awaited)).unwrap();
     is(&health, false, &["archive-awaited"], "only the archive can confirm that nobody else owns the databases");
     let (_, lines) = health.readiness().unwrap();
-    for part in ["No database is watched", "for the archive azure-blob:account/archive,", "has waited 1.5 min"] {
+    for part in ["No database is watched", "for the archive azure-blob:account/archive,", "has waited 2 min"] {
         assert!(lines[0].contains(part), "{part}: {lines:?}");
     }
     health.initialized().unwrap();
@@ -378,7 +378,7 @@ fn databases_that_wait_for_their_last_diagnosis_are_counted_and_read_all_the_sam
     health.returning(1_200).unwrap();
     is(&health, true, &["diagnosis-returning"], "they are read");
     let (_, lines) = health.readiness().unwrap();
-    assert!(lines[0].contains("from the archive: 1,200."), "{lines:?}");
+    assert!(lines[0].contains("from the archive: 1.2K."), "{lines:?}");
     health.returning(0).unwrap();
     is(&health, true, &[], "everything is back");
 }

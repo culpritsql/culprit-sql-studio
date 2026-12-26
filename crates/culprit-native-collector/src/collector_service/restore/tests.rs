@@ -481,8 +481,13 @@ async fn a_service_reads_beside_an_archive_that_went_away_and_finite_work_report
         tokio::time::sleep(ASK_AGAIN_AFTER * 5).await;
         assert_eq!(states(&outbox, &[&sample]).await, [Missing]);
         before.blobs.silent.store(false, Ordering::SeqCst);
-        tokio::time::sleep(ASK_AGAIN_AFTER).await;
-        assert_eq!(states(&outbox, &[&sample]).await, [Pending]);
+        // The service asks at the moment at which this looks for the first time, so that can be too early.
+        let restored = async {
+            while states(&outbox, &[&sample]).await != [Pending] {
+                tokio::time::sleep(ASK_AGAIN_AFTER).await;
+            }
+        };
+        timeout(ASK_AGAIN_AFTER * 100, restored).await.expect("it asks again by itself");
         assert!(!ended.is_cancelled(), "the reads go on");
         ended.cancel();
     };
