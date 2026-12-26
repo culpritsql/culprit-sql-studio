@@ -92,14 +92,14 @@ WITH Originals AS (
     SELECT *,uniqExact((RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision) AS OriginalVersions,
         max(Revision) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS HeadRevision,
         uniqExactIf((RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),Revision=toDecimal128(1,0)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstOriginalVersions,
-        countIf(Revision=toDecimal128(1,0) AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ('active','resolved','uncertain','no-longer-observed','not-followed') AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}') OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstValidRows,
+        countIf(Revision=toDecimal128(1,0) AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ($LIFECYCLES) AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}') OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstValidRows,
         anyIf(OriginalRecordedAt,Revision=toDecimal128(1,0)) OVER (PARTITION BY ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion) AS FirstOriginalClock
     FROM $NAnalyses(asof={asof:DateTime64(9, 'UTC')})
 )
 SELECT * EXCEPT (OriginalVersions,FirstOriginalVersions,FirstValidRows,FirstOriginalClock),
     if(FirstOriginalVersions=1 AND FirstValidRows>0,FirstOriginalClock,NULL) AS FirstRecordedObservation
 FROM Originals WHERE OriginalVersions=1
-AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ('active','resolved','uncertain','no-longer-observed','not-followed') AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}';
+AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ($LIFECYCLES) AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}';
 
 CREATE OR REPLACE VIEW $NHeadBasis SQL SECURITY INVOKER AS
 WITH CompleteResources AS (SELECT ResourceId FROM $NIncidentCompleteness(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId HAVING countIf(NOT IncidentRowsComplete)=0),
@@ -203,7 +203,7 @@ WITH Begun AS (
     WHERE I.Revision=toDecimal128(1,0) GROUP BY NewResource,NewTarget,NewScope,NewSource,NewEpisode,NewController
 )
 SELECT H.ResourceId AS ResourceId,H.EpisodeId AS EpisodeId,H.CaseId AS CaseId,H.ControllerVersion AS ControllerVersion,H.OriginalScopeId AS OriginalScopeId,H.OriginalSource AS OriginalSource,H.TargetId AS TargetId,B.ArrivedAt AS ArrivedAt,H.FirstRecordedObservation AS FirstRecordedObservation,
-    toBool(H.Lifecycle NOT IN ('resolved','no-longer-observed')) AS IsOpen,parseDateTime64BestEffort(H.NativeFirstSeenAt,9,'UTC') AS SeenFrom,parseDateTime64BestEffort(H.NativeLastSeenAt,9,'UTC') AS SeenUntil,
+    toBool(H.Lifecycle NOT IN ($ENDED)) AS IsOpen,parseDateTime64BestEffort(H.NativeFirstSeenAt,9,'UTC') AS SeenFrom,parseDateTime64BestEffort(H.NativeLastSeenAt,9,'UTC') AS SeenUntil,
     H.ConnectionAlias AS ConnectionAlias,H.DatabaseName AS DatabaseName,H.Title AS Title,H.Lifecycle AS Lifecycle,H.EnrichmentStatus AS EnrichmentStatus,H.VictimSummary AS VictimSummary,H.AttributionStatus AS AttributionStatus,H.Participants AS Participants,H.WaitEdges AS WaitEdges,H.SharedWaits AS SharedWaits,H.ResponsibleParts AS ResponsibleParts,
     H.Headline AS Headline,toBool(isNotNull(H.Headline)) AS HeadlineKnown,H.Sql AS Sql,toBool(isNotNull(H.Sql)) AS SqlKnown,H.SqlKind AS SqlKind,toBool(isNotNull(H.SqlKind)) AS SqlKindKnown,H.QueryIds AS QueryIds,H.PlanIds AS PlanIds,H.Claims AS Claims,H.Score AS Score,H.Waiting AS Waiting,H.Confidence AS Confidence,H.ConfidenceReasons AS ConfidenceReasons,H.DeveloperAction AS DeveloperAction,H.Verification AS Verification,
     H.OriginalRecordedAt AS OriginalRecordedAt,H.OriginalObservedFrom AS OriginalObservedFrom,H.OriginalObservedUntil AS OriginalObservedUntil,H.OriginalIntervalFrom AS OriginalIntervalFrom,H.OriginalIntervalUntil AS OriginalIntervalUntil,H.Revision AS Revision,H.RevisionId AS RevisionId,H.RecordedAt AS InterpretationRecordedAt,H.OutputLimitations AS OutputLimitations,H.ContextIssues AS ContextIssues,H.ConfiguredRules AS ConfiguredRules,H.OtherAnalyses AS OtherAnalyses,H.OtherRulesVersions AS OtherRulesVersions

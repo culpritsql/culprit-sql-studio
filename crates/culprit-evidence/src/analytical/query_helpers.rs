@@ -4,6 +4,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{CheckId, ComponentVersion, check_evidence::CheckStatus};
 use culprit_model::{Result, valid_digest};
+use culprit_protocol::DiagnosticLifecycle;
 use serde::{Deserialize, Serialize};
 pub mod operators;
 
@@ -84,8 +85,20 @@ pub fn listed(checks: &[CheckId], quoted: impl Fn(&str) -> Result<String>) -> Re
 }
 /// The states of a check, as text, in which a finding that it doesn't list isn't there.
 pub fn statuses_that_show_absence(limited: bool, quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
-    let names = CheckStatus::ALL.iter().filter(|status| status.shows_absence(limited)).map(|status| {
-        let name = serde_json::to_value(status).map_err(|_| locate_error!(invalid()))?;
+    names(CheckStatus::ALL.iter().filter(|status| status.shows_absence(limited)), quoted)
+}
+/// The states of an incident, as text.
+pub fn lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    names(DiagnosticLifecycle::ALL.iter(), quoted)
+}
+/// Those in which it no longer goes on.
+pub fn ended_lifecycles(quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    names(DiagnosticLifecycle::ALL.iter().filter(|lifecycle| lifecycle.has_ended()), quoted)
+}
+/// What the rows of the warehouse call these values.
+fn names<T: Serialize>(values: impl Iterator<Item = T>, quoted: impl Fn(&str) -> Result<String>) -> Result<String> {
+    let names = values.map(|value| {
+        let name = serde_json::to_value(value).map_err(|_| locate_error!(invalid()))?;
         quoted(name.as_str().ok_or_else(|| locate_error!(invalid()))?)
     });
     Ok(names.collect::<Result<Vec<_>>>()?.join(","))

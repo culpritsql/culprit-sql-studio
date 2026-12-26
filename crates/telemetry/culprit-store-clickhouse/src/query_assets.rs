@@ -2,7 +2,8 @@
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
     query_helpers::{
-        QueryExample, QueryHelperAssets, QueryHelperBinding, listed, render_friendly_query, statuses_that_show_absence,
+        QueryExample, QueryHelperAssets, QueryHelperBinding, ended_lifecycles, lifecycles, listed,
+        render_friendly_query, statuses_that_show_absence,
     },
     ranked_answers::{MOST_NEW_CASES, SHOWN_FIRST, WORST_FIRST},
     schema::control::PUBLICATIONS,
@@ -83,6 +84,8 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         ("$MOST_NEW", MOST_NEW_CASES.to_string()),
         ("$PUBLICATIONS", PUBLICATIONS.into()),
         ("$REGRESSION_CHECKS", listed(&binding.policy.regression_checks, |check| Ok(literal(check)))?),
+        ("$LIFECYCLES", lifecycles(|name| Ok(literal(name)))?),
+        ("$ENDED", ended_lifecycles(|name| Ok(literal(name)))?),
         ("$CONCLUSIVE_IF_LIMITED", statuses_that_show_absence(true, |status| Ok(literal(status)))?),
         ("$CONCLUSIVE", statuses_that_show_absence(false, |status| Ok(literal(status)))?),
     ];

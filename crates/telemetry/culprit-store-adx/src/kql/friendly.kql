@@ -101,7 +101,7 @@ Rows | where isnotnull(RecordedAt) and isnotnull(Revision)
 
 .create-or-alter function $NOriginalRevisionCensus(Rows:(ResourceId:string,TargetId:string,OriginalScopeId:string,OriginalSource:string,EpisodeId:string,ControllerVersion:long,Revision:decimal,RevisionId:string,OriginalRecordedAt:datetime,Lifecycle:string,OriginalReference:dynamic)) {
 Rows | extend OriginalReference=tostring(OriginalReference)
-| extend OriginalSignature=$NOriginalSignature(RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),OriginalKnown=isnotempty(RevisionId) and isnotnull(OriginalRecordedAt) and Lifecycle in ("active","resolved","uncertain","no-longer-observed","not-followed") and isnotnull(OriginalReference) and isnotempty(OriginalReference) and OriginalReference !in ("null","{}")
+| extend OriginalSignature=$NOriginalSignature(RevisionId,OriginalRecordedAt,Lifecycle,OriginalReference),OriginalKnown=isnotempty(RevisionId) and isnotnull(OriginalRecordedAt) and Lifecycle in ($LIFECYCLES) and isnotnull(OriginalReference) and isnotempty(OriginalReference) and OriginalReference !in ("null","{}")
 | summarize OriginalSignatures=make_set(OriginalSignature,2),UnknownOriginals=countif(not(OriginalKnown)),UnknownSignatures=countif(isempty(OriginalSignature)),OriginalRecordedAt=take_any(OriginalRecordedAt) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision
 | project ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,OriginalRecordedAt,OriginalValid=array_length(OriginalSignatures) == 1 and UnknownOriginals == 0 and UnknownSignatures == 0
 }
@@ -283,7 +283,7 @@ let First=$NConsistentOriginals(asof)
 $NHeads(asof) | where InputReadComplete and tostring(OutputCoverage.incidents.state) == "evaluated"
 | join kind=inner Begun on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | join kind=inner First on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
-| project ResourceId,EpisodeId,CaseId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,ArrivedAt,FirstRecordedObservation,IsOpen=Lifecycle !in ("resolved","no-longer-observed"),SeenFrom=todatetime(NativeFirstSeenAt),SeenUntil=todatetime(NativeLastSeenAt),
+| project ResourceId,EpisodeId,CaseId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,ArrivedAt,FirstRecordedObservation,IsOpen=Lifecycle !in ($ENDED),SeenFrom=todatetime(NativeFirstSeenAt),SeenUntil=todatetime(NativeLastSeenAt),
     ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,Revision,RevisionId,InterpretationRecordedAt=RecordedAt,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
 }

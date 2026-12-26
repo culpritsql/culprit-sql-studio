@@ -31,6 +31,9 @@ pub enum DiagnosticLifecycle {
     NotFollowed,
 }
 impl DiagnosticLifecycle {
+    pub const ALL: [Self; 5] =
+        [Self::Active, Self::Uncertain, Self::Resolved, Self::NoLongerObserved, Self::NotFollowed];
+
     /// Nobody can say whether the trouble is over. It is only that nothing more will be known about it here.
     pub fn ended_without_proof(self) -> bool {
         matches!(self, Self::NoLongerObserved | Self::NotFollowed)

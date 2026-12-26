@@ -1,7 +1,8 @@
 //! Which cases a window has, the worst first. The answer views and the product's own read of a window choose with this one
 //! text, so both name the same analysis for the same case.
+use super::literal;
 use culprit_evidence::analytical::{
-    query_helpers::render_friendly_query,
+    query_helpers::{ended_lifecycles, render_friendly_query},
     ranked_answers::{NEWEST_FIRST, SHOWN_FIRST, WORST_FIRST},
 };
 use culprit_model::Result;
@@ -33,6 +34,7 @@ impl RankedCases<'_> {
                 ("$READS", self.reads.into()),
                 ("$IS_CONFIGURED", self.is_configured.into()),
                 ("$COUNTS_FINDING", self.counts_finding.into()),
+                ("$ENDED", ended_lifecycles(|name| Ok(literal(name)))?),
                 ("$WORST_FIRST", WORST_FIRST.into()),
                 ("$NEWEST_FIRST", NEWEST_FIRST.into()),
                 ("$SHOWN_FIRST", SHOWN_FIRST.into()),
