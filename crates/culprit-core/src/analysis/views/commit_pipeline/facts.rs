@@ -24,7 +24,7 @@ impl<'a> OperationalSample<'a> for &'a crate::ObservationBody {
     }
 
     fn file_reset(&self) -> Option<&'a ResetMarker> {
-        (*self).log_file_reset()
+        self.engine_fact()?.log_file_reset()
     }
 
     fn counter_fact(original: CommitPipelineOriginal, values: Vec<CommitPipelineCounter>) -> Self::Fact {

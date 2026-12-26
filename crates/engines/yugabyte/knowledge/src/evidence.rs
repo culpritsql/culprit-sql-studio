@@ -2,7 +2,6 @@
 use crate::family::maintenance_command::MaintenanceCommand;
 use culprit_check_kit::incident_limit::Extent;
 use culprit_model::dialect::GrammarProfile;
-use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, hide_secrets, plan::digest,
     waits::ActivityHistory,
@@ -270,10 +269,6 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
-    pub fn commit_context_summary(&self) -> Option<ReportText> {
-        matches!(self, Self::MaintenanceProgress(_)).then(crate::maintenance_progress::commit_context)
-    }
-
     pub fn render_messages(&mut self) {
         match self {
             Self::NodeResources(resources) => {
@@ -340,10 +335,6 @@ impl<Read> YugabyteFact<Read> {
         let entry = row.entry()?;
         Self::collect_maintenance_limitations([self], limitations);
         Ok(entry)
-    }
-
-    pub fn is_commit_observation(&self) -> bool {
-        self.maintenance_point().is_some()
     }
 
     pub fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
@@ -463,25 +454,6 @@ mod tests {
         assert!(replayed.matches_sample_key(key));
         assert!(replayed.valid_sample_from(YB_TERMINATED_QUERIES_SOURCE));
         assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));
-        assert!(replayed.commit_context_summary().is_none());
-
-        let maintenance: YugabyteFact<()> =
-            YugabyteFact::MaintenanceProgress(Box::new(YsqlMaintenanceProgressObservation {
-                observed_at: ENDED.into(),
-                actor: culprit_model::ActivityKey {
-                    session: culprit_model::NativeActivityIdentity { id: "42".into(), generation: ENDED.into() },
-                    request: None,
-                    transaction: None,
-                },
-                statement: None,
-                database_oid: "16384".into(),
-                relation_oid: "16385".into(),
-                index_oid: Some("16386".into()),
-                command: crate::family::maintenance_command::MaintenanceCommand::CreateIndex,
-                phase: "backfilling".into(),
-                progress: Box::default(),
-            }));
-        assert_eq!(maintenance.commit_context_summary(), Some(crate::maintenance_progress::commit_context()));
     }
 
     #[test]
@@ -494,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn yugabyte_commit_observation_and_maintenance_limitations_require_maintenance_progress_variant() {
+    fn a_report_on_maintenance_says_its_limitation_once_and_only_beside_an_index_build() {
         let termination = YugabyteFact::<()>::Termination(Box::new(
             YsqlTerminationObservation::from_local_event(NODE, 13, local_event()).unwrap(),
         ));
@@ -513,9 +485,6 @@ mod tests {
             phase: "backfilling".into(),
             progress: Default::default(),
         }));
-
-        assert!(!termination.is_commit_observation());
-        assert!(maintenance.is_commit_observation());
 
         let mut none = Vec::new();
         YugabyteFact::<()>::collect_maintenance_limitations([&termination], &mut none);

@@ -1110,6 +1110,8 @@
   "view.columnstore_rowgroups.unavailable": "Selected rowgroup evidence is incomplete or unavailable.",
   "view.columnstore_rowgroups.unknown": "Unknown native value",
   "view.columnstore_rowgroups.verify": "Repeat the same selected catalog read and verify workload results independently; do not subtract rowgroup IDs or totals across captures.",
+  "view.commit_pipeline.context.configuration": "Native configured log-rate limits are retained as configuration, not observed consumption or delay.",
+  "view.commit_pipeline.context.configuration_limit": "A configured rate is a limit, not evidence that the limit was reached or caused this wait.",
   "view.commit_pipeline.context.hyperscale": "Native Hyperscale log-component distances are retained on their original component scopes.",
   "view.commit_pipeline.context.transaction": "One selected native transaction has lifetime log totals; this is not a complete producer census.",
   "view.compilation.comparison.bounds": "Native-read comparison bounds: {from} to {until}.",

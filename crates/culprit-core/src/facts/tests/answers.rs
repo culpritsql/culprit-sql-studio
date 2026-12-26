@@ -223,11 +223,11 @@ fn a_commit_report_keeps_the_native_row_that_explains_the_log() {
             panic!("{fact:?} explains the log")
         };
         assert_eq!(&kept, fact);
-        assert!(fact.commit_context_summary().is_some_and(|text| !text.as_str().is_empty()), "{fact:?}");
+        assert!(fact.commit_words().is_some_and(|words| !words.summary.as_str().is_empty()), "{fact:?}");
     }
     assert!(matches!(io.commit_observation(original()), Some(CommitPipelineFact::FileIo { point, .. })
         if point.kind == FileKind::Log));
-    assert_eq!(ObservationBody::Engine(io).log_file_reset(), Some(&culprit_model::time::ResetMarker::Unknown));
+    assert_eq!(io.log_file_reset(), Some(&culprit_model::time::ResetMarker::Unknown));
     assert!(multixact().commit_observation(original()).is_none());
     assert!(postgres.is_maintenance_progress_sample() && yugabyte.is_maintenance_progress_sample());
     assert!(!multixact().is_maintenance_progress_sample());

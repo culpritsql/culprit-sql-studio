@@ -218,6 +218,15 @@ macro_rules! ask_engines {
             _ => $none,
         }
     };
+    // Whatever writes to the log, and what limits it.
+    (commits, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
+        match $of {
+            $($union)+::Mssql($fact) => $answer,
+            $($union)+::Postgres($fact) => $answer,
+            $($union)+::Yugabyte($fact) => $answer,
+            _ => $none,
+        }
+    };
     // Progress of vacuums and index builds.
     (maintenance, [$($union:tt)+], $of:expr, |$fact:ident| $answer:expr, $none:expr) => {
         match $of {

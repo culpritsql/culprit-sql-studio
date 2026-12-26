@@ -11,7 +11,6 @@ use crate::{
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
-use culprit_model::i18n::ReportText;
 use culprit_model::{Error, locate_error};
 use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
@@ -193,10 +192,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         Ok(entry)
     }
 
-    pub fn is_commit_observation(&self) -> bool {
-        self.maintenance_point().is_some()
-    }
-
     pub fn collect_maintenance_limitations<'a>(
         facts: impl IntoIterator<Item = &'a Self, IntoIter: Clone>,
         limitations: &mut Vec<String>,
@@ -208,10 +203,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             _ => None,
         });
         crate::maintenance_progress::limitations(works, limitations);
-    }
-
-    pub fn commit_context_summary(&self) -> Option<ReportText> {
-        self.maintenance_point().is_some().then(crate::family::maintenance_commit_context)
     }
 
     pub fn native_failure_buffer(
@@ -357,17 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn commit_observation_matches_only_maintenance_progress_samples() {
-        let point = maintenance_observation(
-            MaintenanceCommand::Vacuum,
-            PostgresMaintenanceWork::Vacuum { progress: Default::default() },
-        );
-        assert!(TestFact::MaintenanceProgress(Box::new(point.clone())).is_commit_observation());
-        assert!(!TestFact::BlockingMaintenanceProgress(Box::new(point)).is_commit_observation());
-        assert!(!TestFact::ReadableSecondaryRecoveryScope.is_commit_observation());
-    }
-
-    #[test]
     fn collect_maintenance_limitations_emits_locker_and_cost_delay_only_when_applicable() {
         let zero_locker = TestFact::MaintenanceProgress(Box::new(maintenance_observation(
             MaintenanceCommand::CreateIndexConcurrently,
@@ -410,33 +390,5 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert_eq!(both[0], culprit_model::t!("view.maintenance_progress.limit.locker"));
         assert_eq!(both[1], culprit_model::t!("view.maintenance_progress.limit.cost_delay"));
-    }
-
-    #[test]
-    fn commit_context_summary_is_present_only_for_maintenance_progress_samples() {
-        let maintenance: PostgresFact<(), (), (), (), (), ()> =
-            PostgresFact::MaintenanceProgress(Box::new(PostgresMaintenanceProgressObservation {
-                observed_at: "2026-01-01T00:00:00Z".into(),
-                actor: ActivityKey {
-                    session: NativeActivityIdentity { id: "42".into(), generation: "2026-01-01T00:00:00Z".into() },
-                    request: None,
-                    transaction: None,
-                },
-                statement: None,
-                database_oid: "16384".into(),
-                relation_oid: "16385".into(),
-                index_oid: Some("16386".into()),
-                command: MaintenanceCommand::CreateIndexConcurrently,
-                phase: "building index".into(),
-                work: PostgresMaintenanceWork::IndexBuild { progress: Box::new(PostgresIndexBuildProgress::default()) },
-            }));
-        assert_eq!(maintenance.commit_context_summary(), Some(crate::family::maintenance_commit_context()));
-
-        let non_maintenance: PostgresFact<(), (), (), (), (), ()> = PostgresFact::MultixactFreezeAge(FreezeAge {
-            subject: "shop".into(),
-            age: 100.0,
-            freeze_max_age: Some(1_000.0),
-        });
-        assert_eq!(non_maintenance.commit_context_summary(), None);
     }
 }

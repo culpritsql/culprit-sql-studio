@@ -34,8 +34,7 @@ pub enum FactSummary<'a> {
     Counters(&'a [CommitPipelineCounter]),
     FileIo,
     Allocation,
-    ConfiguredRates,
-    Engine(Option<ReportText>),
+    Engine(Option<CommitWords>),
     Replica(&'a ReportText),
 }
 
@@ -81,7 +80,7 @@ pub fn render<Fact>(
     let mut partial = false;
     let mut file_io = false;
     let mut replica = false;
-    let mut configuration = false;
+    let mut own_limitations = Vec::new();
     let mut summaries = Vec::new();
     let mut limited = report.facts_limited;
     for fact in &report.facts {
@@ -109,17 +108,10 @@ pub fn render<Fact>(
                 &mut limited,
                 ReportText::from(message!("view.commit_pipeline.context.allocation")),
             ),
-            FactSummary::ConfiguredRates => {
-                configuration = true;
-                append(
-                    &mut summaries,
-                    &mut limited,
-                    ReportText::from(message!("view.commit_pipeline.context.configuration")),
-                );
-            }
-            FactSummary::Engine(description) => {
-                if let Some(summary) = description {
-                    append(&mut summaries, &mut limited, summary);
+            FactSummary::Engine(words) => {
+                if let Some(words) = words {
+                    append(&mut summaries, &mut limited, words.summary);
+                    own_limitations.extend(words.limitation.filter(|limitation| !own_limitations.contains(limitation)));
                 }
             }
             FactSummary::Replica(explanation) => {
@@ -142,9 +134,7 @@ pub fn render<Fact>(
     if replica {
         report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.replica")));
     }
-    if configuration {
-        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.configuration")));
-    }
+    report.limitations.extend(own_limitations);
     for increase in &report.increases {
         append(
             &mut summaries,

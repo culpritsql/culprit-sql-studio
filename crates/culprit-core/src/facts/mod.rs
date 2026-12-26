@@ -8,7 +8,6 @@
 #[cfg(test)]
 export_bindings!(EngineFact,);
 
-use culprit_model::i18n::ReportText;
 mod ask;
 pub(crate) use ask::{ask, native_fact};
 pub mod clickhouse;
@@ -503,33 +502,6 @@ pub(crate) use report_projection::cleanup_parts;
 impl EngineFact {
     pub(crate) fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
         ask!(jobs, self, |fact| fact.native_schedule(), None)
-    }
-
-    pub(crate) fn commit_observation(
-        &self,
-        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
-    ) -> Option<crate::CommitPipelineFact> {
-        match self {
-            Self::Mssql(fact) => fact.commit_observation(original),
-            Self::Postgres(fact) => {
-                fact.is_commit_observation().then(|| crate::CommitPipelineFact::Engine { original, fact: self.clone() })
-            }
-            Self::Yugabyte(fact) => {
-                fact.is_commit_observation().then(|| crate::CommitPipelineFact::Engine { original, fact: self.clone() })
-            }
-            // The report on commits then has no row of this engine.
-            _ => None,
-        }
-    }
-
-    pub(crate) fn commit_context_summary(&self) -> Option<ReportText> {
-        match self {
-            Self::Mssql(fact) => fact.commit_context_summary(),
-            Self::Postgres(fact) => fact.commit_context_summary(),
-            Self::Yugabyte(fact) => fact.commit_context_summary(),
-            // Only a row of that report has a summary, and only these engines have rows there.
-            _ => None,
-        }
     }
 
     pub(crate) fn with_native_failures<'a, T>(

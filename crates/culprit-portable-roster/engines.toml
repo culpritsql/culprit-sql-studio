@@ -66,6 +66,7 @@ failures = "Failures the engine wrote to its own log."
 questions = "A question about the source that a read of the current state answers."
 health = "Counters and files whose state is a health verdict."
 cleanup = "What holds cleanup back."
+commits = "Whatever writes to the log, and what limits it."
 maintenance = "Progress of vacuums and index builds."
 recovery = "Requests canceled on a readable secondary."
 failure_files = "Failure files opened without a server."
@@ -100,7 +101,7 @@ host = true
 package = "culprit-mssql"
 fact = "facts::MssqlFact"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "recovery", "failure_files", "wording", "definitions", "investigations", "replication", "scopes", "selections"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "investigations", "replication", "scopes", "selections"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
@@ -130,7 +131,7 @@ host = true
 package = "culprit-postgres-knowledge"
 fact = "facts::PostgresFact"
 over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "cleanup", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes"]
+answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "cleanup", "commits", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes"]
 datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
 histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
@@ -158,7 +159,7 @@ host = true
 package = "culprit-yugabyte-knowledge"
 fact = "evidence::YugabyteFact"
 over = ["MaintenanceRead"]
-answers = ["samples", "maintenance", "wording"]
+answers = ["samples", "commits", "maintenance", "wording"]
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
 kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics" }
 

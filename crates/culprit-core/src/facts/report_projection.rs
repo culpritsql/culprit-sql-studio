@@ -1,10 +1,15 @@
 //! Project report inputs out of the concrete saved evidence union.
 
 use super::{EngineFact, ask};
-use crate::{Observation, ObservationBody};
-use culprit_check_kit::own_cleanup::{CleanupFinding, CleanupParts, CleanupRow, OwnCleanup, invalid_cleanup};
-use culprit_model::{Error, Result, SourceOutcome, cleanup_report::CleanupReference, locate_error, t};
-use culprit_protocol::own_rows::Lends;
+use crate::{CommitPipelineFact, Observation};
+use culprit_check_kit::{
+    own_cleanup::{CleanupFinding, CleanupParts, CleanupRow, OwnCleanup, invalid_cleanup},
+    own_commits::{CommitRow, CommitWords, OwnCommits},
+};
+use culprit_model::{
+    Error, Result, SourceOutcome, cleanup_report::CleanupReference, locate_error, t, time::ResetMarker,
+};
+use culprit_protocol::{own_rows::Lends, reports::commit_pipeline::CommitPipelineOriginal};
 
 /// What `rows` of one scan or one capture say together. Their engine explains them, and it is the same one for all.
 pub(crate) fn cleanup_parts(rows: &[&Observation], sources: &[SourceOutcome]) -> Result<CleanupParts> {
@@ -25,9 +30,36 @@ pub(crate) fn cleanup_parts(rows: &[&Observation], sources: &[SourceOutcome]) ->
     ask!(cleanup, first.body.engine_fact().ok_or_else(invalid)?, |own| of(own, rows, sources), Err(invalid()))
 }
 
-impl ObservationBody {
-    pub(crate) fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
-        self.engine_fact()?.log_file_reset()
+impl EngineFact {
+    /// The row of the report on commits that this fact is, if its engine puts it there.
+    pub(crate) fn commit_observation(&self, original: CommitPipelineOriginal) -> Option<CommitPipelineFact> {
+        ask!(
+            commits,
+            self,
+            |own| Some(match own.commit_row()? {
+                CommitRow::FileIo(point) => CommitPipelineFact::FileIo { original, point: Box::new(point.clone()) },
+                CommitRow::Own(row) => CommitPipelineFact::Engine { original, fact: row.into_owned().into() },
+            }),
+            None
+        )
+    }
+
+    /// Since when the server counts the reads and writes of a file with the log in it.
+    pub(crate) fn log_file_reset(&self) -> Option<&ResetMarker> {
+        ask!(
+            commits,
+            self,
+            |own| match own.commit_row()? {
+                CommitRow::FileIo(file) => Some(&file.reset),
+                CommitRow::Own(_) => None,
+            },
+            None
+        )
+    }
+
+    /// What a row of that report says that only its engine can explain.
+    pub(crate) fn commit_words(&self) -> Option<CommitWords> {
+        ask!(commits, self, |own| own.commit_words(), None)
     }
 }
 

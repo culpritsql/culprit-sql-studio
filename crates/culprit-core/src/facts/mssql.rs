@@ -33,11 +33,6 @@ impl EngineFact {
         let Self::Mssql(fact) = self else { return None };
         fact.tuning_evidence()
     }
-
-    pub(super) fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
-        let Self::Mssql(fact) = self else { return None };
-        fact.log_file_reset()
-    }
 }
 
 /// Attach an owner-finished SQL Server plan to the native plan union.

@@ -21,10 +21,6 @@ pub fn limitation() -> String {
     t!("view.maintenance_progress.limit.ysql")
 }
 
-pub(crate) fn commit_context() -> ReportText {
-    crate::family::maintenance_commit_context()
-}
-
 fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) {
     let labels = [
         (key!("view.maintenance_progress.metric.ysql_done"), progress.tuples_done),

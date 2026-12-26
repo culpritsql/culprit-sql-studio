@@ -614,7 +614,12 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         assert!(inc.claimed().contains(&culprit_model::i18n::t(expected_mech_key, &[])), "{native_wait}");
         assert!(inc.developer_action.contains(&culprit_model::i18n::t(expected_action_key, &[])), "{native_wait}");
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.io")));
-        assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.configuration")));
+        assert!(
+            inc.entry
+                .reasons
+                .iter()
+                .any(|text| text.as_str() == t!("view.commit_pipeline.context.configuration_limit"))
+        );
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.context.hyperscale")));
         // Instant log initialization boundary: <= 64 MiB growth (131,072 bytes here) never diagnoses a zero-init freeze.
         assert!(inc.entry.reasons.iter().any(|text| text.as_str() == t!("view.commit_pipeline.limit.growth")));
