@@ -21,6 +21,7 @@ pub mod own_rows;
 pub mod own_scans;
 mod questions;
 pub mod reads;
+pub mod recorded_statement;
 pub mod retries;
 pub mod retry_check;
 pub mod schema;

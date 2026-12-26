@@ -30,7 +30,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     ],
     connection_churn: None,
     statements: StatementPolicy { family: crate::family::statement_family::POLICY, ..StatementPolicy::EMPTY },
-    recorded_statements: None,
+    recorded_statements: Some(&crate::recorded_statement::QueryIds),
     large_value_advice: None,
     assess_statistics: |_| Default::default(),
     foreign_key_words: ForeignKeyWords::NONE,

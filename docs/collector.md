@@ -218,13 +218,18 @@ In an availability group, Culprit expects both IDs to be the same on every repli
 failover. If a failover starts a new recovery fork, the comparison starts again as after a restore. Neither has been
 measured yet.
 
-#### PostgreSQL, MySQL and MariaDB
+#### PostgreSQL, YugabyteDB, MySQL and MariaDB
 
 These servers keep no hours, only counters that grow. Each read of them says what every statement did since the read
 before, and Culprit adds up the reads of an hour. Then the same rules decide. The hours belong to one server. A standby
 or a replica has its own, and an incident goes on when its server restarts. A server that doesn't say which one it is has
 no hours. MariaDB says it in `server_uid`, which came with 10.5.26, 10.6.19, 10.11.9, 11.1.6, 11.2.5, 11.4.3, 11.5.2 and
 11.6.1.
+
+Each node of YugabyteDB counts only what ran on itself, so each one has its own hours too. If the address of a connection
+leads to several servers, one statement can be heavy on more than one of them. It then has one incident, because it needs
+only one correction. If that incident is over and another server still has so much of the statement, the next hour opens
+one there. The report of each hour names the statement in any case.
 
 On MySQL and MariaDB, these hours have limits:
 
