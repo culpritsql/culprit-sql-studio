@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{
     Result,
-    coverage::{SourcePart, StateSourceCoverage},
+    coverage::{ListedTables, SourcePart, StateSourceCoverage},
     error_detail::CollectionStop,
 };
 use culprit_protocol::{
@@ -41,8 +41,10 @@ impl SourceCount {
             }
             SnapshotScope::Available { source, complete, failure, unread_counts, part, unread_texts } => {
                 let part = match part {
-                    // A row of this very source didn't fit, so it has more.
-                    Some(SourcePart::UnknownRest) | None => self.cut.clone().or(part),
+                    // More tables came and went than one list can have, also of those rows that fit.
+                    Some(SourcePart::Tables(ListedTables::Changed { .. })) => part,
+                    // A row of this very source didn't fit, so it lacks more than the reader knows.
+                    Some(SourcePart::UnknownRest | SourcePart::Tables(_)) | None => self.cut.clone().or(part),
                     known => known,
                 };
                 Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
@@ -172,32 +174,33 @@ impl<R> KeptRows<R> {
     }
 }
 
-/// A driver can return more rows than fit on one page. No subsequent batch is admitted before the current one drains.
+/// A driver can return more rows than fit on one page, or fewer. Then the page waits for the next batch, so that a list
+/// that comes in many small parts doesn't need more pages than a capture may have.
 pub struct SnapshotPages<R> {
-    budget: CollectionBudget,
     emitted: u32,
     rows: KeptRows<R>,
-    pending: Option<SnapshotBuffer<R>>,
+    waiting: SnapshotBuffer<R>,
     native_complete: bool,
+    ended: bool,
 }
 
 impl<R> SnapshotPages<R> {
     pub fn new(budget: &CollectionBudget, sources: &[String]) -> Result<Self> {
         budget.validate()?;
         Ok(Self {
-            budget: budget.clone(),
             emitted: 0,
             rows: KeptRows::new(budget, sources),
-            pending: None,
+            waiting: SnapshotBuffer::of(VecDeque::new(), budget),
             native_complete: false,
+            ended: false,
         })
     }
 
     pub fn needs_batch(&self) -> bool {
-        self.pending.is_none() && !self.native_complete
+        !self.native_complete && !self.waiting.has_full_page()
     }
 
-    /// The rows of this batch that fit. If none does, the next batch is needed: another source can follow.
+    /// The rows of this batch that fit.
     pub fn admit<T>(&mut self, batch: ReadBatch<T>, decode: impl FnMut(T) -> Result<SnapshotRecord<R>>) -> Result<()>
     where
         R: Serialize,
@@ -205,32 +208,28 @@ impl<R> SnapshotPages<R> {
         if !self.needs_batch() || batch.rows.is_empty() && !batch.complete {
             return Err(invalid_source());
         }
-        let mut rows = VecDeque::new();
         for row in batch.rows.into_iter().map(decode) {
-            rows.extend(self.rows.place(row?)?);
+            self.waiting.extend(self.rows.place(row?)?);
         }
         if batch.complete {
-            rows.extend(std::iter::from_fn(|| self.rows.release()));
+            self.waiting.extend(std::iter::from_fn(|| self.rows.release()));
             if self.rows.has_room_for_nothing() {
                 return Err(CollectionStop::ByteLimit.error());
             }
-        }
-        if batch.complete || !rows.is_empty() {
-            self.pending = Some(SnapshotBuffer::of(rows, &self.budget));
         }
         self.native_complete = batch.complete;
         Ok(())
     }
 
     pub fn next_page(&mut self) -> Result<CollectionReadFields<R, String>> {
-        let batch = self.pending.as_mut().ok_or_else(invalid_source)?.next_batch()?;
-        if batch.complete {
-            self.pending = None;
+        if self.ended || self.needs_batch() {
+            return Err(invalid_source());
         }
+        let batch = self.waiting.next_batch()?;
+        self.ended = self.native_complete && self.waiting.is_empty();
         self.emitted += u32::try_from(batch.rows.len()).map_err(|_| invalid_source())?;
         let records = batch.rows.into_iter().map(|row| row.record).collect();
-        let complete = batch.complete && self.native_complete;
-        Ok(CollectionReadFields::Page { records, next_cursor: (!complete).then(|| self.emitted.to_string()) })
+        Ok(CollectionReadFields::Page { records, next_cursor: (!self.ended).then(|| self.emitted.to_string()) })
     }
 
     pub fn completion<D: Copy>(
@@ -240,8 +239,7 @@ impl<R> SnapshotPages<R> {
         scopes: Vec<SnapshotScope>,
     ) -> Result<StateSnapshotDescription<D>> {
         let names = scopes.iter().map(SnapshotScope::source).collect::<BTreeSet<_>>();
-        if !self.native_complete
-            || self.pending.is_some()
+        if !self.ended
             || !declared.is_valid()
             || scopes.len() != names.len()
             || names != declared.sources.iter().map(String::as_str).collect()

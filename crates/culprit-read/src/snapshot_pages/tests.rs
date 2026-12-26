@@ -127,6 +127,47 @@ fn a_source_whose_statements_have_no_sql_is_complete_and_says_why() {
     assert_eq!(snapshot.sources[0].unread_texts, unread_texts);
 }
 
+#[test]
+fn a_page_waits_for_the_batches_that_fill_it() {
+    let budget = CollectionBudget { page_rows: 4, ..Default::default() };
+    let mut pages = SnapshotPages::new(&budget, &declaration().sources).unwrap();
+    let batch = |rows, complete| ReadBatch { rows: vec!["row".to_owned(); rows], complete };
+    let sent = |pages: &mut SnapshotPages<String>| {
+        let CollectionReadFields::Page { records, next_cursor } = pages.next_page().unwrap() else { panic!("a page") };
+        (records.len(), next_cursor.is_some())
+    };
+    pages.admit(batch(3, false), decode).unwrap();
+    assert!(pages.needs_batch() && pages.next_page().is_err());
+    pages.admit(batch(3, false), decode).unwrap();
+    assert_eq!((pages.needs_batch(), sent(&mut pages)), (false, (4, true)));
+    pages.admit(batch(1, true), decode).unwrap();
+    assert_eq!((pages.needs_batch(), sent(&mut pages)), (false, (3, false)));
+    assert_eq!(finish(&pages).unwrap().records, 7);
+}
+
+/// The rows of a table that is gone are too many, and a capture without place for all rows has too few.
+#[test]
+fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
+    let read = |max_snapshot_rows| {
+        let budget = CollectionBudget { max_snapshot_rows, ..Default::default() };
+        let mut pages = SnapshotPages::new(&budget, &declaration().sources).unwrap();
+        pages.admit(ReadBatch { rows: vec!["orders".to_owned(), "users".into()], complete: true }, decode).unwrap();
+        pages.next_page().unwrap();
+        let scope = SnapshotScope::Available {
+            source: "fixture".into(),
+            complete: true,
+            failure: None,
+            unread_counts: vec![],
+            part: Some(SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] })),
+            unread_texts: None,
+        };
+        let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
+        (snapshot.sources[0].state, snapshot.sources[0].stopped)
+    };
+    assert_eq!(read(2), (SourceState::Collected, None));
+    assert_eq!(read(1), (SourceState::Partial, Some(CollectionStop::RowLimit)));
+}
+
 type Read = Vec<(u32, SourceState, Option<CollectionStop>)>;
 
 fn capture(limit: u32, rows: &[(&str, usize)]) -> Read {
