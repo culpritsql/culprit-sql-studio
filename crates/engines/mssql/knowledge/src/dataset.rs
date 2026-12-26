@@ -232,6 +232,14 @@ mod tests {
     }
 
     #[test]
+    fn of_the_reads_of_the_plan_cache_only_the_counters_say_the_role_of_their_database() {
+        use crate::plan_capture::cache::CacheRead;
+        assert!(CacheRead::Runtime.records_role());
+        let others = [CacheRead::StatementGrants, CacheRead::Definitions, CacheRead::RetainedPlans];
+        assert!(others.iter().all(|read| !read.records_role()));
+    }
+
+    #[test]
     fn only_a_reading_of_one_member_keeps_its_database_owner() {
         use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
         let member = |kind| SharedResourceIdentity {

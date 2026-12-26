@@ -112,6 +112,8 @@ async fn completes(recipe: CacheRead, edition: i64, writable: bool) {
     assert!(next_cursor.is_none());
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert!(completed.observation.snapshot().unwrap().sources[0].complete_scope);
+    let role = completed.observation.local_resource_writable().map(|(_, writable)| writable);
+    assert_eq!(role, (recipe == CachedRuntime).then_some(writable), "a question can begin with the counters");
     let expected = match (edition == 5, cache_dataset(recipe)) {
         (false, SnapshotDataset::RetainedPlans) => 12,
         (false, _) => 10,

@@ -77,7 +77,7 @@ where
                     || execution.partition != *partition
                     || !same_time(&snapshot.observed_from, &execution.observed_from)
                     || !same_time(&snapshot.observed_until, &execution.observed_until)
-                    || !D::accepts_local_catalog(snapshot.dataset, &execution)
+                    || !D::accepts_local_read(snapshot.dataset, &execution)
                 {
                     return Err(invalid_page());
                 }

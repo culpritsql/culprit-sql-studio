@@ -13,11 +13,12 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
     fn accepts_local_resource(snapshot: &StateSnapshotDescription) -> bool {
         super::super::state::local_resource_read(snapshot).is_some()
     }
-    fn accepts_local_catalog(dataset: SnapshotDataset, execution: &NativeReadContext) -> bool {
+    fn accepts_local_read(dataset: SnapshotDataset, execution: &NativeReadContext) -> bool {
         use culprit_mssql::dataset::LocalResourceRead;
-        dataset.try_map_native(NativeDataset::mssql).and_then(LocalResourceRead::for_dataset).is_some_and(|read| {
-            read == LocalResourceRead::Catalog && read.accepts_partition(&execution.target, &execution.partition)
-        })
+        dataset
+            .try_map_native(NativeDataset::mssql)
+            .and_then(LocalResourceRead::for_dataset)
+            .is_some_and(|read| read.accepts_partition(&execution.target, &execution.partition))
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
         <dyn crate::NativeReplication>::for_engine(engine).known_property().is_some()

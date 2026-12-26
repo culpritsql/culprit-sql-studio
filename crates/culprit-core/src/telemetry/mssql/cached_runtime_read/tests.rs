@@ -1,7 +1,5 @@
-use super::{CachedRuntimeRead, CollectionDescription, SnapshotDataset, SourceObservation};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::StateSnapshotDescription;
-use crate::telemetry::suspect_page_observation;
+use super::{CachedRuntimeRead, CollectionDescription, SnapshotDataset};
+use crate::telemetry::{NativeDataset, SourceObservation, StateSnapshotDescription, suspect_page_observation};
 use culprit_model::Counter;
 use culprit_model::error::ErrorCode;
 use culprit_model::{CaptureIdentity, plan::digest, valid_digest};
@@ -335,6 +333,24 @@ fn a_shared_runtime_read_is_shown_as_it_was_taken() {
         ),
         crate::facts::mssql::cached_runtime(&first)
     );
+}
+
+#[test]
+fn counters_that_say_the_role_of_their_database_are_read_and_shared_like_the_others() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut read = read();
+    let plain = read.description.observation.snapshot().unwrap().clone();
+    read.description.observation = SourceObservation::local_resource(plain.clone(), false);
+    assert!(read.is_valid());
+    let original = snapshot(read.clone());
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    let shared = crate::facts::mssql::cached_runtime(&shared).unwrap();
+    assert_eq!(shared.description.observation.local_resource_writable().map(|(_, writable)| writable), Some(false));
+
+    let grants = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants));
+    let grants = StateSnapshotDescription { dataset: grants, ..plain };
+    read.description.observation = SourceObservation::local_resource(grants, false);
+    assert!(!read.description.partition_is_consistent(), "statistics of grants don't record a role");
 }
 
 #[test]

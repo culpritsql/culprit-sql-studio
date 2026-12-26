@@ -267,6 +267,10 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             incident: None,
             scan: ScanUse::awaits([MssqlCheck::MemoryGrant.id()]),
         },
-        MssqlDataset::CachedRuntime => Row { scan: ScanUse::awaits([]), ..row(MssqlDataset::StatementGrants) },
+        MssqlDataset::CachedRuntime => Row {
+            local: Some(LocalResourceRead::Measurement),
+            scan: ScanUse::awaits([]),
+            ..row(MssqlDataset::StatementGrants)
+        },
     }
 }

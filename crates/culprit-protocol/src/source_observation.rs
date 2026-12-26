@@ -208,6 +208,17 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
+    /// Whether the capture of a state says nothing more about its reading, or only whether its database was writable.
+    pub fn is_plain_state(&self) -> bool {
+        match self {
+            Self::Snapshot { header, scope: None, .. } => {
+                matches!(header, None | Some(SnapshotCaptureHeader::LocalResource { .. }))
+            }
+            Self::PagedSnapshot { header, scope: None, .. } => header.is_none(),
+            _ => false,
+        }
+    }
+
     /// The same retained-window semantics serve ordinary and explicitly scoped readable-member histories.
     pub fn sample_history(&self) -> Option<&SampleHistoryDescription> {
         match self {

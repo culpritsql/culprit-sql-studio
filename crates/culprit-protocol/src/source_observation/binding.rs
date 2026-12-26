@@ -68,7 +68,7 @@ pub trait SnapshotProof<D>: Sized {
 /// owners and the supported kinds of local data. Protocol authenticates the read.
 pub trait AcquisitionPolicy<S>: Sized {
     fn accepts_local_resource(snapshot: &StateSnapshotDescription<DatasetFields<Self>>) -> bool;
-    fn accepts_local_catalog(dataset: DatasetFields<Self>, execution: &NativeReadContext) -> bool;
+    fn accepts_local_read(dataset: DatasetFields<Self>, execution: &NativeReadContext) -> bool;
     fn owns_database_replication(engine: &EngineId) -> bool;
     fn settings_partition<'a>(execution: &'a NativeReadContext, settings: &S) -> Option<&'a SourcePartition>;
 }

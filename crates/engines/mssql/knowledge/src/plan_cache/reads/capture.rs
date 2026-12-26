@@ -242,7 +242,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             settings_context: None,
             unchanged: true,
             observed_until: context.observed_until.clone(),
-            execution: self.focus.as_ref().map(|_| Box::new(context)),
+            execution: (self.focus.is_some() || D::READ.records_role()).then(|| Box::new(context)),
             scopes: vec![scope],
         })
     }

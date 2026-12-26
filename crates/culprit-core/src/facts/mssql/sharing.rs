@@ -3,8 +3,8 @@ use super::MssqlFact;
 use crate::facts::{EngineFact, required::RequiredAnswers};
 use crate::redact::{SourceLabels, redact_activity_context_for_sharing};
 use crate::telemetry::{
-    ActivityObservation, CachedRuntimeRead, CollectionDescription, RecordedOperationalRead, SourceObservation,
-    TelemetryRecord, publication::PreparedNative,
+    ActivityObservation, CachedRuntimeRead, CollectionDescription, RecordedOperationalRead, SnapshotCaptureHeader,
+    SourceObservation, TelemetryRecord, publication::PreparedNative,
 };
 use crate::{Observation, ObservationBody};
 use culprit_model::MeasurementScope;
@@ -170,7 +170,11 @@ fn project_cache(read: &mut CachedRuntimeRead, labels: &mut SourceLabels) -> Res
     read.redact_uncaptured(
         labels,
         |description| match &mut description.observation {
-            SourceObservation::Snapshot { snapshot: header, header: None, scope: None } => Some((
+            SourceObservation::Snapshot {
+                snapshot: header,
+                header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+                scope: None,
+            } => Some((
                 &mut description.target,
                 &mut description.partition,
                 &mut description.source,

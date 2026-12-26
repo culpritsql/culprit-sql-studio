@@ -1,5 +1,6 @@
 //! Original observations from one connected statement cache and its selected execution authority.
 use super::DefinitionRead;
+use crate::dataset::LocalResourceRead;
 use crate::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition},
     runtime::{CachedStatementContext, CachedStatementLocator, CachedStatementRuntime},
@@ -35,6 +36,11 @@ impl CacheRead {
             Some(native) => DatasetFields::Native(native),
             None => DatasetFields::RetainedPlans,
         }
+    }
+
+    /// Whether a capture of all statements says whether their database is writable.
+    pub fn records_role(self) -> bool {
+        LocalResourceRead::for_dataset(self.dataset()).is_some()
     }
 
     /// The question that this read answers, if it can be asked about single statements.
