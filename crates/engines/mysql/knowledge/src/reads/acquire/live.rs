@@ -445,6 +445,7 @@ mod tests {
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
             let blocking = BlockingEvidence {
                 blockers: blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect(),
+                transactions: vec![],
                 likely: HashSet::new(),
                 locks: vec![],
                 resources: HashMap::new(),

@@ -213,7 +213,7 @@ fn an_incident_behind_a_prepared_transaction_says_which_one_it_is_and_how_to_end
     let read = || FocusedClosure { frame: &frame, result: &result };
     let output = unread(&[], OutputBlockingStatus::NotEstablished, None);
     let report = read().report(vec![], graph, maintenance, None, queued(&[]), output).unwrap();
-    let said = read().incident::<(), (), _, _, _>(report, &PROFILE, |_, _, _| None).unwrap();
+    let said = read().incident::<(), (), _, _>(report, &PROFILE, |_, _, _| None).unwrap();
     let claims: Vec<_> = said.claims.iter().map(|(_, claim)| claim.render()).collect();
     let headline = "The prepared transaction trx 1943 blocks 1 session, and no session works in it.";
     assert!(claims.iter().any(|claim| claim == headline), "{claims:?}");
