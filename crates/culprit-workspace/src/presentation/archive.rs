@@ -95,8 +95,6 @@ fn present_selected(
         Some(Analysis::WaitCounters) => view.wait_counters(),
         Some(Analysis::Tuning) => view.tuning(),
         Some(Analysis::Cleanup) => view.cleanup(),
-        Some(Analysis::IndexedViews) => view.indexed_views(),
-        Some(Analysis::IndexConfiguration) => view.index_configuration(),
         Some(Analysis::DatabaseProperties) => view.database_properties(),
         Some(Analysis::Storage) => view.storage(),
         Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),

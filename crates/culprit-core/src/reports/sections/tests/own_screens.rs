@@ -15,8 +15,6 @@ const OWN_SCREENS: &[(&str, &str)] = &[
     ("cleanup", "each entry is joined to what holds the cleanup back"),
     ("job_history", "the context that a comparison of two scans needs"),
     ("counter_ratios", "also shown inside the performance counters"),
-    ("index_configuration", "each entry sits with its index or heap, and lists its partitions"),
-    ("indexed_views", "a list of reads, whose entries hold usage, columns and an index configuration"),
     ("numa_nodes", "a list of reads, each with several kinds of nodes"),
     ("instance_resources", "schedulers, nodes and processor use, each with its own read time"),
     ("storage", "a second block that counts the files, with its own source and limits"),

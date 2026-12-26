@@ -14,6 +14,7 @@ use culprit_model::{
     coverage::consistent_source,
     locate_error,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DatasetFields;
 
 pub struct CatalogScan<'a> {
@@ -86,10 +87,7 @@ impl CatalogScan<'_> {
         Ok(Some(report(entries, self.source(CatalogRead::Tables)?, None)))
     }
 
-    pub fn indexes<'a, D>(
-        &self,
-        indexes: impl Iterator<Item = Index<'a>>,
-    ) -> Result<Option<IndexConfigurationReport<D>>> {
+    pub fn indexes<'a>(&self, indexes: impl Iterator<Item = Index<'a>>) -> Result<Option<IndexConfigurationReport>> {
         let configurations = indexes
             .filter_map(|index| {
                 let config = index.native.configuration.as_deref()?;
@@ -104,7 +102,7 @@ impl CatalogScan<'_> {
         self.configurations(CatalogRead::Indexes, DatasetFields::Indexes, &configurations)
     }
 
-    pub fn heaps<'a, D>(&self, tables: impl Iterator<Item = Table<'a>>) -> Result<Option<IndexConfigurationReport<D>>> {
+    pub fn heaps<'a>(&self, tables: impl Iterator<Item = Table<'a>>) -> Result<Option<IndexConfigurationReport>> {
         let configurations = tables
             .filter_map(|table| {
                 let config = table.native.heap_configuration.as_deref()?;
@@ -119,12 +117,12 @@ impl CatalogScan<'_> {
         self.configurations(CatalogRead::Tables, DatasetFields::Tables, &configurations)
     }
 
-    fn configurations<D>(
+    fn configurations(
         &self,
         family: CatalogRead,
-        dataset: DatasetFields<D>,
+        dataset: DatasetFields<MssqlDataset>,
         configurations: &[(&MssqlIndexConfiguration, Option<&str>)],
-    ) -> Result<Option<IndexConfigurationReport<D>>> {
+    ) -> Result<Option<IndexConfigurationReport>> {
         if configurations.is_empty() {
             return Ok(None);
         }

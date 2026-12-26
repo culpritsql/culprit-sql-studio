@@ -114,9 +114,6 @@ pub use crate::reports::blocking_report::{BlockingReport, MetadataQueueReport, O
 pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanReport, CollectedCachedPlanAnalysis,
 };
-pub use crate::snapshot_opt_in::SnapshotOptIn;
-pub type IndexConfigurationReport =
-    culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;
 pub use crate::reports::jobs_report::{
     EngineRunDiagnostics, EngineRunTime, JobExecution, JobExecutionDiagnostics, JobExecutionEvent,
     JobExecutionIdentity, JobExecutionProjection, JobExecutionReference, JobExecutionTime, JobsReport,
@@ -131,6 +128,7 @@ pub use crate::reports::retained_failure_report::RetainedFailureReport;
 pub use crate::reports::source_overhead_report::{
     CollectedSourceOverheadAnalysis, SourceOverheadCaptureSummary, SourceOverheadEvidence, SourceOverheadReport,
 };
+pub use crate::snapshot_opt_in::SnapshotOptIn;
 pub type StatementOutcomeCounts =
     culprit_model::reports::statement_outcomes::StatementOutcomeCounts<NativeStatementRetries>;
 pub type StatementWorkEntry =

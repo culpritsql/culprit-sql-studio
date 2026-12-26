@@ -1178,36 +1178,15 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     };
     use culprit_postgres_knowledge::retention::CleanupHorizon;
     let mut data = compilation_report_data(2);
-    let idx_ev = crate::capture_fixtures::index_configuration::index_configuration_evidence(
+    let (idx_source, idx_records) = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
     );
-    let idx_cov = &idx_ev.0.observation.snapshot().unwrap().sources[0];
-    let idx_src = culprit_model::coverage::SourceOutcome {
-        source: culprit_model::SourceId::parse(&idx_cov.source).unwrap(),
-        state: idx_cov.state,
-        reason: None,
-    };
-    let idx_obs = idx_ev
-        .1
-        .iter()
-        .map(|r| {
-            let TelemetryRecord::Operational(row) = r else { panic!() };
-            row
-        })
-        .collect::<Vec<_>>();
-    let mut idx_report = culprit_mssql::catalog::interpretation::CatalogOriginal::from_rows(
-        &idx_ev.0,
-        idx_obs.iter().copied(),
-        culprit_mssql::catalog::interpretation::CatalogSource::Archive(&idx_src),
-        true,
-    )
-    .and_then(culprit_mssql::catalog::interpretation::CatalogOriginal::configurations)
-    .unwrap();
+    let mut idx_report = own_reports::index_configuration::explained(&idx_source, &idx_records);
     idx_report.source_reason = Some(culprit_model::i18n::ReportText::display_only("CANARY_IDX_SOURCE_REASON"));
     idx_report.entries[0].parent_schema = "canary_idx_schema".into();
     idx_report.entries[0].parent_name = "canary_idx_table".into();
     idx_report.entries[0].index_name = Some("canary_idx_name".into());
-    data.put_native_fixture(culprit_core::NativeDetail::IndexConfiguration(vec![idx_report]));
+    data.put_engine_fixture(own_reports::index_configuration::finished(idx_report));
 
     let key = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "canary-login-gen".into() },

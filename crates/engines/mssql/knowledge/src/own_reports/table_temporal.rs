@@ -5,7 +5,10 @@ use super::{
     table_catalog::{catalog, tables},
 };
 use crate::{
-    catalog::{interpretation::CatalogOriginal, tables::TableTemporalReport},
+    catalog::{
+        interpretation::{CatalogOriginal, CatalogSource},
+        tables::TableTemporalReport,
+    },
     facts::{scan::OwnScan, snapshot::FactIn},
 };
 use culprit_check_kit::{
@@ -33,7 +36,7 @@ pub(super) fn scanned<Scan: OwnScan>(context: &ReportContext<'_>, scan: &Scan) -
 }
 
 pub(super) fn saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<MssqlReport> {
-    let report = CatalogOriginal::from_read::<Row>(read)?.temporal()?;
+    let report = CatalogOriginal::from_read::<Row>(read, CatalogSource::Recorded)?.temporal()?;
     Ok(MssqlReport::TableTemporal(Box::new(report)))
 }
 

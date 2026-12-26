@@ -13,6 +13,7 @@ pub mod indexed_views;
 pub mod instance_resources;
 pub mod managed_instance;
 pub mod memory_failures;
+mod names;
 pub mod page_server_reads;
 pub mod page_waits;
 pub mod performance_counters;
@@ -27,7 +28,10 @@ mod task_space;
 
 use crate::{
     backup_history::BackupHistoryReport,
-    catalog::tables::{TableFullTextReport, TableTemporalReport},
+    catalog::{
+        indexes::{configuration_report::IndexConfigurationReport, indexed_views_report::IndexedViewsReport},
+        tables::{TableFullTextReport, TableTemporalReport},
+    },
     columnstore_rowgroups::ColumnstoreRowgroupReport,
     facts::{
         MssqlFact,
@@ -94,6 +98,18 @@ culprit_check_kit::own_reports! {
             text: full_text_populations::text,
             shown: full_text_populations::shown,
         },
+        index_configuration => IndexConfiguration(Vec<IndexConfigurationReport>) {
+            own_screen: "each entry sits with its index or heap, and lists its partitions",
+            header: report_sections::index_configuration,
+            text: index_configuration::text,
+            shown: index_configuration::shown,
+        },
+        indexed_views => IndexedViews(Vec<IndexedViewsReport>) {
+            own_screen: "a list of reads, whose entries hold usage, columns and an index configuration",
+            header: report_sections::indexed_views,
+            text: indexed_views::text,
+            shown: indexed_views::shown,
+        },
         table_full_text => TableFullText(Box<TableFullTextReport>) {
             own_screen: "each entry is a tag on its table",
             header: report_sections::table_full_text,
@@ -128,6 +144,8 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
         ReportDecl { slot: slot::CDC, explain: change_capture::scanned::<CdcReport, _> },
         ReportDecl { slot: slot::CHANGE_FEED, explain: change_capture::scanned::<ChangeFeedReport, _> },
         ReportDecl { slot: slot::FULL_TEXT_POPULATIONS, explain: full_text_populations::scanned },
+        ReportDecl { slot: slot::INDEX_CONFIGURATION, explain: index_configuration::scanned },
+        ReportDecl { slot: slot::INDEXED_VIEWS, explain: indexed_views::scanned },
         ReportDecl { slot: slot::TABLE_FULL_TEXT, explain: table_full_text::scanned },
         ReportDecl { slot: slot::TABLE_MEMORY, explain: table_memory::scanned },
         ReportDecl { slot: slot::TABLE_TEMPORAL, explain: table_temporal::scanned },
@@ -206,6 +224,27 @@ where
             explain: full_text_populations::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::IndexConfiguration,
+            datasets: &[DatasetFields::Indexes, DatasetFields::Tables],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Masked("index-configuration"),
+            local: Some(LocalReport {
+                without_query_grant: WithoutQueryGrant::Masked,
+                json: index_configuration::local,
+            }),
+            explain: index_configuration::saved,
+        },
+        SavedReportDecl {
+            kind: MssqlReportKind::IndexedViews,
+            datasets: &[DatasetFields::Indexes],
+            place: ReportPlace::Database,
+            sources: ReadSources::One,
+            archive: Archive::Masked("indexed-views"),
+            local: Some(LocalReport { without_query_grant: WithoutQueryGrant::Masked, json: indexed_views::local }),
+            explain: indexed_views::saved,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::TableFullText,
             datasets: &[DatasetFields::Tables],
             place: ReportPlace::Database,
@@ -250,6 +289,10 @@ where
             MssqlReportKind::FullTextPopulations => {
                 Some(|scan, read| SavedOriginals::FullTextPopulations.append(scan, read))
             }
+            MssqlReportKind::IndexConfiguration => {
+                Some(|scan, read| SavedOriginals::IndexConfigurations.append(scan, read))
+            }
+            MssqlReportKind::IndexedViews => Some(|scan, read| SavedOriginals::IndexedViews.append(scan, read)),
             MssqlReportKind::TableMemory => Some(|scan, read| SavedOriginals::TableMemory.append(scan, read)),
             // A scan reads its tables itself.
             MssqlReportKind::TableFullText | MssqlReportKind::TableTemporal => None,

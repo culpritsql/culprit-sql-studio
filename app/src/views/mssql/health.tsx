@@ -63,8 +63,8 @@ export function mssqlHealthState(report: Report) {
   const capture = changeCapture(report.snapshot);
   const cdcHistory = changeCaptureHistoryState(ownReport(report, "mssql", "cdc"), capture.cdc.length, CDC_HISTORY_SOURCES, sources);
   const changeFeedHistory = changeCaptureHistoryState(ownReport(report, "mssql", "change_feed"), capture.change_feed.length, CHANGE_FEED_HISTORY_SOURCES, sources);
-  const indexConfiguration = sectionBody(report, "native", "index_configuration") ?? [];
-  const indexedViews = sectionBody(report, "native", "indexed_views") ?? [];
+  const indexConfiguration = ownReport(report, "mssql", "index_configuration") ?? [];
+  const indexedViews = ownReport(report, "mssql", "indexed_views") ?? [];
   const tableMemory = ownReport(report, "mssql", "table_memory") ?? [];
   const managedInstanceResources = sectionBody(report, "native", "managed_instance_resources");
   const managedInstanceResourcesRead = managedInstanceResourcesReadOf(report.snapshot);

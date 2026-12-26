@@ -13,7 +13,7 @@ import { nativeSection, ownSection, removeDetail, sharedSection } from "../src/t
 
 export { changeRequest, getState, setState } from "../src/lib/store";
 export { openEditor, openSchema, openView } from "../src/lib/navigation";
-export { sectionBody } from "../src/lib/report-sections";
+export { ownReport, sectionBody } from "../src/lib/report-sections";
 export { removeDetail };
 
 export function fixtureProvenance(component: string): Report["provenance"] {

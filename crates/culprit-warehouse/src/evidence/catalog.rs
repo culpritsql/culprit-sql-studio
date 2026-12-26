@@ -152,8 +152,6 @@ catalog! {
     CounterRatios => "counter-ratios", Originals(EvidenceFamily::OperationalSamples);
     PerformanceCounters => "performance-counters", Scoped(EvidenceFamily::OperationalSamples);
     DatabaseProperties => "database-properties", Scoped(EvidenceFamily::OperationalSamples);
-    IndexConfiguration => "index-configuration", Originals(EvidenceFamily::OperationalSamples);
-    IndexedViews => "indexed-views", Originals(EvidenceFamily::OperationalSamples);
     InstanceResources => "instance-resources", Originals(EvidenceFamily::OperationalSamples);
     ManagedInstanceResources => "managed-instance-resources", Originals(EvidenceFamily::ResourceSamples);
     Storage => "storage", Originals(EvidenceFamily::OperationalSamples);

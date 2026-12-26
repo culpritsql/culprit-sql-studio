@@ -58,8 +58,6 @@ impl Serialize for CliSections<'_> {
             map.serialize_entry("sections", &generic)?;
         }
         // These arrays were mandatory in the initial public schema.
-        map.serialize_entry("index_configuration", sections.index_configuration().unwrap_or_default())?;
-        map.serialize_entry("indexed_views", sections.indexed_views().unwrap_or_default())?;
         map.serialize_entry("source_acquisitions", sections.source_acquisitions().unwrap_or_default())?;
         map.serialize_entry("performance_counters", sections.performance_counters().unwrap_or_default())?;
         for section in sections.iter() {
@@ -72,9 +70,7 @@ impl Serialize for CliSections<'_> {
                     other => map.serialize_entry(other.id(), &other.body())?,
                 },
                 ReportSection::Native { detail, .. } => match detail {
-                    NativeDetail::IndexedViews(_)
-                    | NativeDetail::IndexConfiguration(_)
-                    | NativeDetail::PerformanceCounters(_) => {}
+                    NativeDetail::PerformanceCounters(_) => {}
                     other => map.serialize_entry(other.id(), &other.body())?,
                 },
                 ReportSection::Engine { detail, .. } => map.serialize_entry(detail.id(), &ReportBody(detail))?,

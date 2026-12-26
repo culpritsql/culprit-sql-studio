@@ -1,8 +1,9 @@
 //! Row names, native clocks and visibility come from the same authorized catalog.
 use crate::presentation::text::compact_label;
 use culprit_core::{IndexStat, SnapshotDraft, TableStat};
-use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Engine, coverage::SourceState, error::Result, t};
+use culprit_model::{disclosure::SqlDisclosure, error_detail::DeliveryProblem};
+use culprit_mssql::own_reports;
 use culprit_portable_roster::engine_ids;
 use serde_json::{Value, json};
 
@@ -88,19 +89,31 @@ impl<'a> NativeCatalog<'a> {
     }
 }
 
-/// Recompute the selected table's typed section from its original catalog.
-pub fn table_full_text(
+/// How one index is stored, from the catalog that the scan read.
+pub fn index_configuration(
     snapshot: &SnapshotDraft,
-    table: &TableStat,
-    policy: culprit_model::disclosure::SqlDisclosure,
+    index: &IndexStat,
+    policy: SqlDisclosure,
 ) -> Result<Option<Value>> {
+    let report = culprit_core::analysis::table_catalog::explain_index(snapshot, index)?;
+    Ok(report.map(|report| own_reports::index_configuration::shown(&report, policy)))
+}
+
+/// How one table without a clustered index is stored.
+pub fn heap_configuration(snapshot: &SnapshotDraft, heap: &TableStat, policy: SqlDisclosure) -> Result<Option<Value>> {
+    let report = culprit_core::analysis::table_catalog::explain_heap(snapshot, heap)?;
+    Ok(report.map(|report| own_reports::index_configuration::shown(&report, policy)))
+}
+
+/// Recompute the selected table's typed section from its original catalog.
+pub fn table_full_text(snapshot: &SnapshotDraft, table: &TableStat, policy: SqlDisclosure) -> Result<Option<Value>> {
     let Some(report) =
         culprit_core::analysis::table_catalog::full_text_for_tables(snapshot, std::slice::from_ref(table))?
     else {
         return Ok(None);
     };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let mut value = culprit_mssql::own_reports::table_full_text::table_fields(entry);
+    let mut value = own_reports::table_full_text::table_fields(entry);
     let (source_reason, limitations) = report.disclosed_source_and_limitations(policy);
     value["source_state"] = json!(report.source_state);
     value["source_reason"] = json!(source_reason);
@@ -108,11 +121,7 @@ pub fn table_full_text(
     Ok(Some(value))
 }
 
-pub fn table_temporal(
-    snapshot: &SnapshotDraft,
-    table: &TableStat,
-    policy: culprit_model::disclosure::SqlDisclosure,
-) -> Result<Option<Value>> {
+pub fn table_temporal(snapshot: &SnapshotDraft, table: &TableStat, policy: SqlDisclosure) -> Result<Option<Value>> {
     let Some(report) =
         culprit_core::analysis::table_catalog::temporal_for_tables(snapshot, std::slice::from_ref(table))?
     else {
@@ -129,7 +138,6 @@ pub fn table_temporal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::disclosure::SqlDisclosure;
     use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
 
     #[test]

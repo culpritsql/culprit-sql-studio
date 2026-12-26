@@ -31,8 +31,6 @@ const QUERY_TEXT: usize = 160;
 pub mod completed_spills;
 pub mod connection_outcomes;
 pub mod counter_ratios;
-pub mod index_configuration;
-pub mod indexed_views;
 pub mod instance_resources;
 #[cfg(test)]
 mod jobs_tests;
@@ -63,14 +61,6 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::SectionSet, p
             PreparedSection::Numa(views) => {
                 response["numa_nodes"] =
                     json!(views.iter().map(|view| instance_resources::value_with(view, policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::IndexedViews(views) => {
-                response["indexed_views"] =
-                    json!(views.iter().map(|view| indexed_views::value_with(view, policy)).collect::<Vec<_>>())
-            }
-            PreparedSection::IndexConfiguration(views) => {
-                response["index_configuration"] =
-                    json!(views.iter().map(|view| index_configuration::value_with(view, policy)).collect::<Vec<_>>())
             }
             // Saved paths qualify these against the retained original or its coverage.
             // `write_engine_reports` writes them, for more readers than this one has.

@@ -4,8 +4,6 @@ pub(crate) type DatabasePropertiesReport = culprit_mssql_portable::reports::cata
     culprit_protocol::CollectionTarget,
     culprit_protocol::ObservationReadContext,
 >;
-pub(crate) type IndexedViewsReport =
-    culprit_mssql_portable::reports::catalog::IndexedViewsReport<culprit_protocol::NativeReadContext>;
 
 pub(crate) type PerformanceCounterReport =
     culprit_mssql_portable::reports::performance::PerformanceCounterReport<culprit_protocol::ObservationReadContext>;

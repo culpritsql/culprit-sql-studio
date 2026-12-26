@@ -36,9 +36,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         .bind(|report| report.scanned(own::managed_instance::scanned, NativeDetail::ManagedInstanceResources)),
     slot::DATABASE_PROPERTIES
         .bind(|report| report.scanned(own::database_properties::scanned, NativeDetail::DatabaseProperties)),
-    slot::INDEX_CONFIGURATION
-        .bind(|report| report.all_scanned(own::index_configuration::scanned, NativeDetail::IndexConfiguration)),
-    slot::INDEXED_VIEWS.bind(|report| report.all_scanned(own::indexed_views::scanned, NativeDetail::IndexedViews)),
     slot::STORAGE.bind(|report| report.scanned(own::storage::scanned, NativeDetail::Storage)),
     slot::INSTANCE_RESOURCES
         .bind(|report| report.scanned(own::instance_resources::scanned, NativeDetail::InstanceResources)),

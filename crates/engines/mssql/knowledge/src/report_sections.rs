@@ -16,8 +16,8 @@ pub fn counter_ratios(
     })
 }
 
-pub fn index_configuration<D>(
-    items: &[crate::catalog::indexes::configuration_report::IndexConfigurationReport<D>],
+pub fn index_configuration(
+    items: &[crate::catalog::indexes::configuration_report::IndexConfigurationReport],
     section: DetailSection<'_>,
 ) -> Result<SectionHeader> {
     section.group(

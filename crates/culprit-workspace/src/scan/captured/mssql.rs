@@ -5,11 +5,11 @@ use crate::{LocalCaptureAnalysisKind as Kind, LocalCapturedAnalysis, MssqlCaptur
 use culprit_core::{
     EngineReportKind, LocalSnapshotReport,
     analysis::labelled,
-    facts::mssql::{catalog::indexes, resources, scan},
+    facts::mssql::{resources, scan},
     local_capture_analysis::{MssqlCaptureAnalysis as Analysis, MssqlSnapshotReport},
     telemetry::{
         CachedRuntimeRead, CapturedManagedInstanceResourceRead, CapturedOperationalRead, CapturedPoolSettingsRead,
-        NativeDataset, RecordedManagedInstanceResourceRead, RecordedOperationalRead, RecordedPoolSettingsRead,
+        RecordedManagedInstanceResourceRead, RecordedOperationalRead, RecordedPoolSettingsRead,
     },
 };
 use culprit_model::{Engine, error::Result, error_detail::DeliveryProblem};
@@ -57,18 +57,6 @@ pub(super) const NUMA_NODES: Operational = Operational {
         resources::instance::report::original::explain_captured(read).map(drop)
     },
     append: |snapshot, read| scan::SavedOriginals::NumaNodes.append(snapshot, read),
-};
-
-pub(in crate::scan) const INDEXED_VIEWS: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| indexes::indexed_views_report::explain_capture(read).map(drop),
-    append: |snapshot, read| scan::SavedOriginals::IndexedViews.append(snapshot, read),
-};
-
-pub(in crate::scan) const INDEX_CONFIGURATION: Operational = Operational {
-    engine: engine_ids::MSSQL,
-    validate: |read, _| indexes::configuration_report::explain_capture::<_, NativeDataset>(read).map(drop),
-    append: |snapshot, read| scan::SavedOriginals::IndexConfigurations.append(snapshot, read),
 };
 
 pub(in crate::scan) const DATABASE_PERFORMANCE_COUNTERS: Operational = Operational {

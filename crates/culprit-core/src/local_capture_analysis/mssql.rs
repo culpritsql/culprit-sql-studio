@@ -1,4 +1,3 @@
-use super::IndexConfigurationReport;
 use super::LocalCaptureReadPlan as Plan;
 use crate::evidence::OperationalRows;
 use crate::telemetry::NativeDataset;
@@ -7,9 +6,6 @@ use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{Result, engine_access::EngineAccess};
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
-use culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport;
-use culprit_mssql::catalog::indexes::{configuration_report, indexed_views_report};
-use culprit_mssql::catalog::interpretation::{CatalogOriginal, CatalogSource};
 use culprit_mssql::labelled::labelled;
 use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport;
 use culprit_mssql::resources::performance::report::PerformanceCounterReport;
@@ -52,11 +48,6 @@ fn performance_counters(input: OperationalRows<'_>, access: EngineAccess) -> Res
     .map_err(invalid_receipt)
 }
 
-fn catalog(rows: OperationalRows<'_>) -> Result<CatalogOriginal<'_>> {
-    let observations = rows.observations.iter().copied();
-    CatalogOriginal::from_rows(rows.source, observations, CatalogSource::Recorded, rows.read_complete)
-}
-
 native_analyses!(
     MssqlCaptureAnalysis, MssqlSnapshotReport with access,
     sections Section(LabelledSection) => section_datasets, crate::analysis::labelled::explain_admitted;
@@ -70,10 +61,6 @@ native_analyses!(
             performance_counters_in(All, performance_counters, owner = access),
         DatabaseProperties(DatabasePropertiesReport) => &[Dataset::Operational];
             database_properties_in(All, database_properties, owner = access),
-        IndexConfiguration(IndexConfigurationReport) => &[Dataset::Indexes, Dataset::Tables];
-            index_configuration(Sole, |rows| catalog(rows)?.configurations(), local = configuration_report::explain_capture, admitted = index_configuration_in),
-        IndexedViews(IndexedViewsReport) => &[Dataset::Indexes];
-            indexed_views(Sole, |rows| catalog(rows)?.indexed_views(), local = indexed_views_report::explain_capture, admitted = indexed_views_in),
         InstanceResources(InstanceResourceReport) => &[
                 Dataset::Operational,
                 Dataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)),

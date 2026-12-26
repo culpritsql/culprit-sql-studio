@@ -22,8 +22,6 @@ pub(super) fn allows_analysis(kind: MssqlCaptureAnalysis) -> bool {
         MssqlCaptureAnalysis::Section(section) => labelled(section).agent == AgentView::Masked,
         MssqlCaptureAnalysis::PageServerReads
         | MssqlCaptureAnalysis::ManagedInstanceResources
-        | MssqlCaptureAnalysis::IndexConfiguration
-        | MssqlCaptureAnalysis::IndexedViews
         | MssqlCaptureAnalysis::InstanceResources => true,
         MssqlCaptureAnalysis::WaitCounters
         | MssqlCaptureAnalysis::PerformanceCounters
@@ -58,14 +56,6 @@ pub(super) fn snapshot_with(
             super::requires_query_grant(policy)?;
             database_properties(report)
         }
-        MssqlSnapshotReport::IndexedViews(report) => match policy {
-            Some(policy) => wire::indexed_views::value_with(report, policy),
-            None => wire::indexed_views::local_operator_value(report),
-        },
-        MssqlSnapshotReport::IndexConfiguration(report) => match policy {
-            Some(policy) => wire::index_configuration::value_with(report, policy),
-            None => wire::index_configuration::local_operator_value(report),
-        },
         MssqlSnapshotReport::Compilation(report) => {
             super::requires_query_grant(policy)?;
             compilation(analysis, report)

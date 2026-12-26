@@ -1,6 +1,6 @@
 //! How full-text indexes are being filled: from a scan that keeps whole captures, from one saved capture, and as text and
 //! JSON. A later scan doesn't say that an earlier filling has ended.
-use super::{MssqlReport, count, replayed};
+use super::{MssqlReport, count, names, replayed};
 use crate::{
     facts::{
         scan::{OwnScan, SavedOriginals},
@@ -18,7 +18,7 @@ use culprit_check_kit::{
         work_summary::{SourceQualification, Summary, append_remaining_limitations, metric_lines, native_work_summary},
     },
 };
-use culprit_model::{Metric, Result, disclosure::SqlDisclosure, format, key, message, t, without_secrets};
+use culprit_model::{Metric, Result, disclosure::SqlDisclosure, format, key, message, t};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     DatasetFields,
@@ -90,7 +90,7 @@ fn asked_index(original: &FullTextPopulationOrigin) -> (String, Vec<String>) {
 /// Numbers, names and Culprit's own words, but the reason of a failed read can hold the server's.
 pub(super) fn shown(report: &FullTextPopulationReport, policy: SqlDisclosure) -> Value {
     let reason = report.source.reason.as_ref().and_then(|reason| policy.sentence(reason));
-    value(report, reason.as_deref(), |name| without_secrets(name).into_owned(), |_| None)
+    value(report, reason.as_deref(), names::masked, |_| None)
 }
 
 pub(super) fn local<Row: HostRow>(

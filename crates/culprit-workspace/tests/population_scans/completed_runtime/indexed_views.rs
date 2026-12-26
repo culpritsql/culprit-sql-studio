@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::indexed_views::IndexedViewsCase;
 use crate::capture_fixtures::indexed_views::indexed_views_evidence;
+use crate::capture_fixtures::own_reports;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadKind;
 #[tokio::test]
@@ -15,9 +16,7 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexedViews,
-                        )),
+                        analysis: CompletedCaptureAnalysis::new(own_reports::indexed_views::ANALYSIS),
                         ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                     },
                     operation,
@@ -30,9 +29,9 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         let [RecordedOperationalRead::Captured { read }] = originals.as_slice() else { panic!() };
         assert_eq!(read.description, source);
         assert!(read.is_valid());
-        assert_eq!(result.requested.sections.indexed_views().unwrap().len(), 1);
+        assert_eq!(own_reports::indexed_views::section(&result.requested.sections).unwrap().len(), 1);
         assert_eq!(
-            result.requested.sections.indexed_views().unwrap()[0].context.as_ref().unwrap(),
+            own_reports::indexed_views::section(&result.requested.sections).unwrap()[0].context.as_ref().unwrap(),
             &read.context().unwrap()
         );
         assert!(culprit_mssql::facts::scan::indexed_views(&result.requested.snapshot).is_none());
@@ -41,20 +40,16 @@ async fn original_view_catalog_is_authenticated_once_and_replayed_independently_
         }));
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
-        let expected = serde_json::to_value(result.requested.sections.indexed_views().unwrap()).unwrap();
+        let expected =
+            serde_json::to_value(own_reports::indexed_views::section(&result.requested.sections).unwrap()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.reports().at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(replay.sections.indexed_views().unwrap()).unwrap(), expected);
         assert_eq!(
-            *culprit_workspace::reports::displayed_detail(
-                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
-                "native",
-                "indexed_views"
-            )
-            .unwrap(),
+            serde_json::to_value(own_reports::indexed_views::section(&replay.sections).unwrap()).unwrap(),
             expected
         );
+        assert_eq!(displayed_own(&replay, "mssql", "indexed_views"), expected);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     }
 }
@@ -69,9 +64,7 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
                 "shop",
                 &options(),
                 CompletedCaptureScanInput {
-                    analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                        culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexedViews,
-                    )),
+                    analysis: CompletedCaptureAnalysis::new(own_reports::indexed_views::ANALYSIS),
                     ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
                 },
                 operation,
@@ -81,7 +74,10 @@ async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     .await
     .unwrap();
     let shared = shared_replay(&workspace, &report);
-    assert_same_section(shared.sections.indexed_views(), report.sections.indexed_views());
+    assert_same_section(
+        own_reports::indexed_views::section(&shared.sections),
+        own_reports::indexed_views::section(&report.sections),
+    );
     assert_eq!(
         culprit_mssql::facts::scan::SavedOriginals::IndexedViews.copies(&shared.snapshot),
         culprit_mssql::facts::scan::SavedOriginals::IndexedViews.copies(&report.snapshot)
@@ -106,9 +102,7 @@ async fn cancelled_or_unconfirmed_scan_cannot_persist_a_view_original_or_native_
                     "shop",
                     &options(),
                     CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexedViews,
-                        )),
+                        analysis: CompletedCaptureAnalysis::new(own_reports::indexed_views::ANALYSIS),
                         ..captured.input(&captured.outbox.delivery(), &cancellation)
                     },
                     operation,

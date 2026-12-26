@@ -855,7 +855,7 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
     assert!(analyzed["findings"].is_array());
     assert!(analyzed.get("report_path").is_none());
     assert!(analyzed.get("report").is_none());
-    for key in ["index_configuration", "indexed_views", "source_acquisitions", "performance_counters"] {
+    for key in ["source_acquisitions", "performance_counters"] {
         assert!(analyzed[key].is_array(), "missing required CLI v1 array {key}");
     }
     let generic = report.sections.generic().collect::<Vec<_>>();

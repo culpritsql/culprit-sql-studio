@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::index_configuration::{
     IndexConfigurationCase, index_configuration_evidence, plant_filter,
 };
+use crate::capture_fixtures::own_reports;
 use culprit_core::{Report, telemetry::RecordedOperationalRead};
 use culprit_model::plan::digest;
 use culprit_protocol::SourceShutdown;
@@ -21,9 +22,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
                     &options(),
                     CompletedCaptureScanInput {
                         analysis: CompletedCaptureAnalysis::from_dataset(
-                            culprit_core::LocalCaptureAnalysisKind::Mssql(
-                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexConfiguration,
-                            ),
+                            own_reports::index_configuration::ANALYSIS,
                             dataset,
                         ),
                         ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
@@ -40,10 +39,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         assert_eq!(read.description, source);
         assert!(read.is_valid());
         let expected_context = read.context().unwrap();
-        let originals = result
-            .requested
-            .sections
-            .index_configuration()
+        let originals = own_reports::index_configuration::section(&result.requested.sections)
             .unwrap()
             .iter()
             .filter(|report| report.context.is_some())
@@ -55,20 +51,17 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         assert!(result.populations.iter().all(|report| {
             culprit_mssql::facts::scan::SavedOriginals::IndexConfigurations.iter(&report.snapshot).next().is_none()
         }));
-        let expected = serde_json::to_value(result.requested.sections.index_configuration().unwrap()).unwrap();
+        let expected =
+            serde_json::to_value(own_reports::index_configuration::section(&result.requested.sections).unwrap())
+                .unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.reports().at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(replay.sections.index_configuration().unwrap()).unwrap(), expected);
         assert_eq!(
-            *culprit_workspace::reports::displayed_detail(
-                &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
-                "native",
-                "index_configuration"
-            )
-            .unwrap(),
+            serde_json::to_value(own_reports::index_configuration::section(&replay.sections).unwrap()).unwrap(),
             expected
         );
+        assert_eq!(displayed_own(&replay, "mssql", "index_configuration"), expected);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     }
 }
@@ -83,9 +76,7 @@ async fn scan_and_share(source: CollectionDescription, rows: Vec<TelemetryRecord
                 &options(),
                 CompletedCaptureScanInput {
                     analysis: CompletedCaptureAnalysis::from_dataset(
-                        culprit_core::LocalCaptureAnalysisKind::Mssql(
-                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexConfiguration,
-                        ),
+                        own_reports::index_configuration::ANALYSIS,
                         SnapshotDataset::Indexes,
                     ),
                     ..captured.input(&captured.outbox.delivery(), &CancellationToken::new())
@@ -97,7 +88,10 @@ async fn scan_and_share(source: CollectionDescription, rows: Vec<TelemetryRecord
     .await
     .unwrap();
     let shared = shared_replay(&workspace, &report);
-    assert_same_section(shared.sections.index_configuration(), report.sections.index_configuration());
+    assert_same_section(
+        own_reports::index_configuration::section(&shared.sections),
+        own_reports::index_configuration::section(&report.sections),
+    );
     (report, shared)
 }
 #[tokio::test]
@@ -152,9 +146,7 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
                     &options(),
                     CompletedCaptureScanInput {
                         analysis: CompletedCaptureAnalysis::from_dataset(
-                            culprit_core::LocalCaptureAnalysisKind::Mssql(
-                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::IndexConfiguration,
-                            ),
+                            own_reports::index_configuration::ANALYSIS,
                             SnapshotDataset::Tables,
                         ),
                         ..captured.input(&captured.outbox.delivery(), &cancellation)

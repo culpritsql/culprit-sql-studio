@@ -113,14 +113,14 @@ impl<'a> CatalogOriginal<'a> {
         Self::from_rows(&read.description, read.observations.iter(), source, read.read_complete)
     }
 
-    /// One saved read, with the reason that the server gave if it stopped early.
-    pub fn from_read<Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>) -> Result<Self> {
+    /// One saved read. `source` words how it ended.
+    pub fn from_read<Row: HostRow>(read: &OwnRead<'a, FactIn<Row>>, source: CatalogSource<'_>) -> Result<Self> {
         let rows = read.rows.iter().map(|row| match row.own()? {
             MssqlFact::MssqlTable(table) => Ok(CatalogObservation::Table(row.sample, table)),
             MssqlFact::MssqlIndex(index) => Ok(CatalogObservation::Index(row.sample, index)),
             _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
         });
-        Self::bind(&read.header(), read.context.clone(), CatalogSource::Recorded, read.is_complete(), rows)
+        Self::bind(&read.header(), read.context.clone(), source, read.is_complete(), rows)
     }
 
     pub fn bind<D>(
@@ -198,7 +198,7 @@ impl<'a> CatalogOriginal<'a> {
         Ok(report)
     }
 
-    pub fn configurations<D>(self) -> Result<IndexConfigurationReport<D>> {
+    pub fn configurations(self) -> Result<IndexConfigurationReport> {
         let mut configurations = Vec::new();
         let mut missing = 0;
         let mut add = |key, configuration| match configuration {

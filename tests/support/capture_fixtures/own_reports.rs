@@ -70,6 +70,8 @@ own_reports! {
     change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>),
     columnstore_rowgroups => ColumnstoreRowgroups(Box<culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport>),
     full_text_populations => FullTextPopulations(Vec<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>),
+    index_configuration => IndexConfiguration(Vec<culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport>),
+    indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>),
     table_full_text => TableFullText(Box<culprit_mssql::catalog::tables::TableFullTextReport>),
     table_memory => TableMemory(Vec<culprit_mssql::operations::table_memory::TableMemoryReport>),
     table_temporal => TableTemporal(Box<culprit_mssql::catalog::tables::TableTemporalReport>),

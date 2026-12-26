@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     catalog::{
-        interpretation::CatalogOriginal,
+        interpretation::{CatalogOriginal, CatalogSource},
         tables::{TableFullTextEntry, TableFullTextReport},
     },
     facts::{scan::OwnScan, snapshot::FactIn},
@@ -36,7 +36,7 @@ pub(super) fn scanned<Scan: OwnScan>(context: &ReportContext<'_>, scan: &Scan) -
 }
 
 pub(super) fn saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<MssqlReport> {
-    let report = CatalogOriginal::from_read::<Row>(read)?.full_text()?;
+    let report = CatalogOriginal::from_read::<Row>(read, CatalogSource::Recorded)?.full_text()?;
     Ok(MssqlReport::TableFullText(Box::new(report)))
 }
 

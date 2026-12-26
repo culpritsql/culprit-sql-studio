@@ -8,6 +8,8 @@ mod cdc;
 mod change_feed;
 mod columnstore_rowgroups;
 mod full_text_populations;
+mod index_configuration;
+mod indexed_views;
 mod table_full_text;
 mod table_memory;
 mod table_temporal;

@@ -1,7 +1,8 @@
 //! One table or index of a scan, for a caller that shows it on its own.
-use crate::{IndexConfigurationReport, IndexStat, SnapshotDraft as Snapshot, TableStat};
+use crate::{IndexStat, SnapshotDraft as Snapshot, TableStat};
 use culprit_model::Result;
 use culprit_mssql::catalog::{
+    indexes::configuration_report::IndexConfigurationReport,
     interpretation::scan::{CatalogScan, Index, Table},
     tables::{TableFullTextReport, TableTemporalReport},
 };

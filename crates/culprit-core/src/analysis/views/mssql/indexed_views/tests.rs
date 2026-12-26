@@ -1,6 +1,8 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::RecordedOperationalRead;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use crate::test_support::own_report;
+use culprit_check_kit::own_reports::ReportBody;
 use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
@@ -14,6 +16,9 @@ use culprit_mssql::catalog::interpretation::{CatalogOriginal, CatalogSource};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::{CollectionTarget, SourcePartition};
+
+const INDEXED_VIEWS: crate::EngineReportKind =
+    crate::EngineReportKind::Mssql(culprit_mssql::own_reports::MssqlReportKind::IndexedViews);
 
 fn explain(
     description: &CollectionDescription,
@@ -173,7 +178,8 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     let pipeline = crate::analysis::pipeline::Pipeline::builtin();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let report = pipeline.run_admitted(native, &roster, owner).unwrap();
-    assert_eq!(report.sections.indexed_views().unwrap()[0].observed_view_indexes, 1);
+    let own = own_report(&report.sections, INDEXED_VIEWS).unwrap();
+    assert_eq!(serde_json::to_value(ReportBody(own)).unwrap()[0]["observed_view_indexes"], 1);
 
     let mut foreign = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     foreign.sources.retain(|source| source.source != culprit_model::coverage::sources::INDEXES);
@@ -185,7 +191,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     assert_refused(&mut foreign, catalog);
     let from_input = pipeline.run_admitted(foreign, &roster, owner).unwrap();
     for report in [from_input, from_prepare] {
-        assert!(report.sections.indexed_views().is_none());
+        assert!(own_report(&report.sections, INDEXED_VIEWS).is_none());
         assert_eq!(
             serde_json::to_value(&report.snapshot.sources).unwrap(),
             serde_json::to_value(&expected.snapshot.sources).unwrap()

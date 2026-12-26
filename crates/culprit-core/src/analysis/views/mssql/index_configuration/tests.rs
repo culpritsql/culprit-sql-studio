@@ -4,7 +4,7 @@ use culprit_model::DatabaseIdentity;
 use culprit_model::SourceOutcome;
 use culprit_model::coverage::SourceState;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
-use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entry};
+use culprit_mssql::catalog::indexes::configuration_report::{IndexConfigurationReport, MAX_PARTITIONS, entry};
 use culprit_mssql::catalog::indexes::{
     MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexSnapshot,
 };
@@ -23,7 +23,7 @@ fn explain(
     rows: &[&crate::Observation],
     source: &SourceOutcome,
     read_complete: bool,
-) -> culprit_model::Result<crate::IndexConfigurationReport> {
+) -> culprit_model::Result<IndexConfigurationReport> {
     CatalogOriginal::from_rows(description, rows.iter().copied(), CatalogSource::Archive(source), read_complete)?
         .configurations()
 }
@@ -31,7 +31,7 @@ fn explain(
 fn explain_snapshot(
     snapshot: &Snapshot,
     dataset: SnapshotDataset,
-) -> culprit_model::Result<Option<crate::IndexConfigurationReport>> {
+) -> culprit_model::Result<Option<IndexConfigurationReport>> {
     let catalog = CatalogScan { engine: &snapshot.server.engine, sources: &snapshot.sources };
     match dataset {
         SnapshotDataset::Indexes => {
