@@ -15,6 +15,8 @@ use culprit_protocol::CollectionStatus;
 use std::{collections::BTreeMap, sync::Mutex};
 
 const SHOP: &str = "shop";
+/// A new collector calls each schedule like its read.
+const POLL: &str = "mssql.activity";
 const BLOCKING: &str = "mssql.blocking";
 const WORKERS: &str = "mssql.worker-starvation";
 const MEMORY: &str = "mssql.focused-request-memory";
@@ -158,7 +160,7 @@ struct Asked(Mutex<BTreeMap<String, usize>>);
 
 impl ServiceReporter for Asked {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        if event.schedule == "activity" && event.status == CollectionStatus::Complete {
+        if event.schedule == POLL && event.status == CollectionStatus::Complete {
             *self.0.lock().unwrap().entry(event.target.clone()).or_default() += 1;
         }
         Ok(())

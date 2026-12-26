@@ -13,7 +13,9 @@ use culprit_read::NativePagedCapture;
 use std::sync::Mutex;
 
 const AZURE: Server = Server::AzureDatabase(Availability::NotApplicable);
-const ABOUT_THE_LOG: [&str; 2] = ["mssql.blocking", "mssql.hyperscale-log-components"];
+const WHO_HOLDS_A_LOCK: &str = "mssql.blocking";
+const WHICH_PART_OF_THE_LOG: &str = "mssql.hyperscale-log-components";
+const ABOUT_THE_LOG: [&str; 2] = [WHO_HOLDS_A_LOCK, WHICH_PART_OF_THE_LOG];
 const LOG_WRITES: &str = "avg_log_write_percent";
 /// The statement that asks how busy the database is.
 const LOAD: &str = "sys.dm_db_resource_stats";
@@ -64,15 +66,20 @@ async fn ask(id: &str, load: Vec<Rec>) -> (Result<()>, Vec<String>) {
     (ended, sent[check + 1..].to_vec())
 }
 
+/// It sends the same as to a database that has little to do.
+async fn goes_out(id: &str, high: &[(&str, f64)]) {
+    let (ended, usual) = ask(id, vec![load(&[])]).await;
+    ended.unwrap();
+    assert!(!usual.is_empty(), "{id}");
+    let (ended, sent) = ask(id, vec![load(high)]).await;
+    ended.unwrap();
+    assert_eq!(sent, usual, "{id}: {high:?}");
+}
+
 #[tokio::test]
 async fn both_questions_about_the_log_go_out_while_it_is_full() {
     for id in ABOUT_THE_LOG {
-        let (ended, usual) = ask(id, vec![load(&[])]).await;
-        ended.unwrap();
-        assert!(!usual.is_empty(), "{id}");
-        let (ended, sent) = ask(id, vec![load(&[(LOG_WRITES, 100.0)])]).await;
-        ended.unwrap();
-        assert_eq!(sent, usual, "{id}");
+        goes_out(id, &[(LOG_WRITES, 100.0)]).await;
     }
 }
 
@@ -102,11 +109,14 @@ async fn neither_question_goes_out_while_the_data_reads_are_at_their_limit() {
     }
 }
 
+/// Whoever holds a lock can be why the workers are short, and the question takes only one. The other one's row doesn't
+/// say how many it takes.
 #[tokio::test]
-async fn neither_question_goes_out_while_the_workers_are_at_their_limit() {
-    for id in ABOUT_THE_LOG {
-        stopped_by(id, &[(LOG_WRITES, 100.0), ("max_worker_percent", 50.0)], "max_worker_percent").await;
-    }
+async fn only_the_question_about_the_lock_goes_out_while_the_workers_are_at_their_limit_too() {
+    const WORKERS: &str = "max_worker_percent";
+    let high = [(LOG_WRITES, 100.0), (WORKERS, 50.0)];
+    goes_out(WHO_HOLDS_A_LOCK, &high).await;
+    stopped_by(WHICH_PART_OF_THE_LOG, &high, WORKERS).await;
 }
 
 #[tokio::test]
