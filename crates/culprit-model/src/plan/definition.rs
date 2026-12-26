@@ -70,9 +70,9 @@ pub enum DefinitionPayload {
     },
 }
 
-/// An ellipsis ends a text that its source has cut.
+/// An ellipsis ends a text that its source has cut. Masking has put one there already if the cut is within a value.
 pub fn shown_text(text: &str, cut_by_source: bool) -> std::borrow::Cow<'_, str> {
-    if cut_by_source { format!("{text}…").into() } else { text.into() }
+    if cut_by_source && !text.ends_with('…') { format!("{text}…").into() } else { text.into() }
 }
 
 impl DefinitionPayload {
@@ -230,6 +230,9 @@ mod tests {
         assert_eq!(seen(&whole), (Some(text.clone()), Some(text.clone())));
         assert_eq!(seen(&cut), (None, Some(format!("{text}…"))));
         assert_eq!(seen(&missing), (None, None));
+
+        let within_a_value = DefinitionPayload::from_redacted_text("SELECT … WHERE name = …".into()).with_cut(true);
+        assert_eq!(within_a_value.shown_text().unwrap(), "SELECT … WHERE name = …", "one mark is enough");
     }
 
     #[test]

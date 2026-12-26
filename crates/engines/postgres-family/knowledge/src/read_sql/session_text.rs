@@ -53,9 +53,9 @@ mod tests {
 
     const COLUMNS: TextColumns = TextColumns { text: "sql", bytes: "sql_bytes", cut: "sql_cut" };
 
-    struct Row(BTreeMap<&'static str, Option<&'static str>>);
+    struct Row<'a>(BTreeMap<&'static str, Option<&'a str>>);
 
-    impl NativeRow for Row {
+    impl NativeRow for Row<'_> {
         fn value(&self, name: &str) -> Option<Option<&str>> {
             self.0.get(name).copied()
         }
@@ -85,6 +85,25 @@ mod tests {
         assert_eq!(read(None, None, None).unwrap(), None, "nobody asked for it");
         let too_long = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
         assert_eq!(read(None, Some("41"), Some("true")).unwrap(), Some(too_long));
+    }
+
+    /// The end of the room can be anywhere, so also between the quotes of a value.
+    #[test]
+    fn a_value_that_the_server_has_cut_stays_hidden() {
+        const HIDDEN: &str = "Berta";
+        for start in ["'", "E'", "U&'", "B'", "$$", "$tag$", "'It''s ", "4711, '", "/* ", "-- "] {
+            let text = format!("SELECT total FROM orders WHERE customer = {start}{HIDDEN}");
+            let bytes = text.len().to_string();
+            let row =
+                Row([("sql", Some(text.as_str())), ("sql_bytes", Some(bytes.as_str())), ("sql_cut", Some("true"))]
+                    .into());
+            let payload =
+                COLUMNS.read(&row, 100).unwrap().unwrap().payload(culprit_yugabyte_portable::PROFILE.grammar());
+            let shown = payload.shown_text().unwrap();
+            assert!(shown.starts_with("SELECT total FROM orders"), "the beginning says which statement it is: {shown}");
+            assert!(!shown.contains(HIDDEN) && !shown.contains("4711"), "{start}: {shown}");
+            assert!(shown.ends_with('…') && !shown.ends_with("……"), "{start}: {shown}");
+        }
     }
 
     #[test]

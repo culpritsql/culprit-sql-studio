@@ -8,4 +8,5 @@ test("a statement that its server has cut ends with an ellipsis", () => {
   const shown = (sql: DefinitionPayload) => renderToStaticMarkup(<ArchiveSql sql={sql} />);
   expect(shown(whole)).toBe("<pre>SELECT total FROM invo</pre>");
   expect(shown({ ...whole, cut_by_source: true })).toBe("<pre>SELECT total FROM invo…</pre>");
+  expect(shown({ ...whole, text: "SELECT … WHERE name = …", cut_by_source: true })).toBe("<pre>SELECT … WHERE name = …</pre>");
 });
