@@ -141,6 +141,7 @@ POSTGRES_18_INCIDENT_TESTS = (
 )
 POSTGRES_MONITORING_TESTS = (
     "source_host::tests::monitoring::native_tests::normal_builtin_pg_",
+    "source_host::tests::monitoring::native_tests::row_wait::",
     "source_host::tests::monitoring::native_tests::settings::",
 )
 POSTGRES_RELEASE_TEST = "source_host::tests::monitoring::native_tests::releases::"

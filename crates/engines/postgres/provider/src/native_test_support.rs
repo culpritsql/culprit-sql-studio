@@ -9,6 +9,7 @@ mod maintenance;
 mod output_consumer;
 pub use output_consumer::OutputConsumerFixture;
 mod readable_secondary;
+mod row_wait;
 mod txmeta_interventions;
 #[cfg(debug_assertions)]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> culprit_model::Result<&'static str> {
@@ -32,6 +33,7 @@ pub use maintenance::{
     AutomaticCase, MaintenanceFixture, RelationQueueCase, RelationQueueRole, TransactionMetadataRole,
 };
 pub use readable_secondary::ReadableSecondaryFixture;
+pub use row_wait::{RowWaitFixture, Watcher};
 pub use txmeta_interventions::{
     MULTIXACT_ROWS, TXMETA_FOCUS_APP, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
 };
@@ -129,6 +131,8 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
             | "standby-error-interval"
             | "output-consumer"
             | "commit-pipeline"
+            | "row-wait-ended"
+            | "row-wait-hidden-holder"
     ));
     let root = std::path::PathBuf::from(std::env::var("CULPRIT_NATIVE_SAFETY_RECEIPT_DIR").map_err(|_| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "explicit private native safety receipt directory required")

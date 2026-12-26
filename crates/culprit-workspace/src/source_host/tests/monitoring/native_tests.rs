@@ -42,6 +42,7 @@ fn most_queries(schedule: &str) -> u32 {
 use super::native_support::{archive, default_period, history, synthesis, told};
 mod readable_secondary;
 mod releases;
+mod row_wait;
 mod settings;
 
 #[tokio::test]
@@ -119,7 +120,8 @@ fn configured_workspace(
         .add(NewConnection {
             name: connection.into(),
             input: format!(
-                "postgres://postgres@127.0.0.1:{}/{}?sslmode=disable",
+                "postgres://{}@127.0.0.1:{}/{}?sslmode=disable",
+                source.user.as_ref().unwrap(),
                 source.port.unwrap(),
                 source.database.as_ref().unwrap()
             )
