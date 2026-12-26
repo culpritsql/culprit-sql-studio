@@ -357,11 +357,11 @@ fn index_checks_change_their_mind_at_the_stated_values() {
     let unread = foreign_key_with(1_000_000.0, 100.0, None, false);
     assert_eq!(severity(unread), None, "an index may be there, but nobody read them");
 
-    assert_eq!(severity(full_scans(49.0, 5e6)), None);
-    assert_eq!(severity(full_scans(50.0, 4.9e6)), None);
-    assert_eq!(severity(full_scans(50.0, 5e6)), Some(Low));
-    assert_eq!(severity(full_scans(101.0, 5e6)), None, "a table under 50,000 rows");
-    assert_eq!(severity(full_scans(100.0, 5e6)), Some(Low));
+    assert_eq!(severity(full_scans(49.0, 1e8)), None);
+    assert_eq!(severity(full_scans(50.0, 9.9e7)), None);
+    assert_eq!(severity(full_scans(50.0, 1e8)), Some(Low));
+    assert_eq!(severity(full_scans(2_001.0, 1e8)), None, "a table under 50,000 rows");
+    assert_eq!(severity(full_scans(2_000.0, 1e8)), Some(Low));
     // Rows alone never make it worse: nothing here says how much of the database's time they take.
     assert_eq!(severity(full_scans(100_000.0, 1e12)), Some(Low));
 }

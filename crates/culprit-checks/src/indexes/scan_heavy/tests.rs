@@ -11,11 +11,11 @@ use culprit_model::{
 const TABLE_ROWS: f64 = 100_000.0;
 const FILTERED: &str = "SELECT id FROM app.orders WHERE note LIKE '%x'";
 
-/// `orders` has 100,000 rows and was read in full 1,000 times over ten days.
+/// `orders` has 100,000 rows and was read in full 10,000 times over ten days.
 fn read_in_full(profile: &'static Profile) -> ScanFixture {
     ScanFixture::of(profile).table("orders", |table| {
-        (table.rows, table.seq_scans) = (Some(TABLE_ROWS), Some(1_000.0));
-        table.seq_rows_read = Some(1_000.0 * TABLE_ROWS);
+        (table.rows, table.seq_scans) = (Some(TABLE_ROWS), Some(10_000.0));
+        table.seq_rows_read = Some(10_000.0 * TABLE_ROWS);
     })
 }
 
@@ -125,13 +125,13 @@ fn reads_without_a_filter_are_on_purpose() {
         });
         found(change(scan)).pop().map(|finding| finding.summary)
     };
-    assert_eq!(every_row(1_000.0, |scan| scan), None, "they explain every full read");
-    assert!(every_row(999.0, |scan| scan).unwrap().contains("on purpose"));
-    assert!(every_row(1_000.0, |scan| scan.query("q1", FILTERED, |_| {})).unwrap().contains("on purpose"));
+    assert_eq!(every_row(10_000.0, |scan| scan), None, "they explain every full read");
+    assert!(every_row(9_999.0, |scan| scan).unwrap().contains("on purpose"));
+    assert!(every_row(10_000.0, |scan| scan.query("q1", FILTERED, |_| {})).unwrap().contains("on purpose"));
     let unplanned = |scan: ScanFixture| scan.workload(|workload| workload.queries[0].plan = None);
-    assert!(every_row(1_000.0, unplanned).unwrap().contains("on purpose"), "nothing shows how it read them");
+    assert!(every_row(10_000.0, unplanned).unwrap().contains("on purpose"), "nothing shows how it read them");
     let cut = |scan: ScanFixture| scan.workload(|workload| workload.queries[0].text_is_cut = true);
-    let summary = every_row(1_000.0, cut).expect("its filter can be behind the cut");
+    let summary = every_row(10_000.0, cut).expect("its filter can be behind the cut");
     assert!(!summary.contains("on purpose"), "{summary}");
 }
 

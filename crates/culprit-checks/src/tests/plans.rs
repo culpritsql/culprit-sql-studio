@@ -73,18 +73,30 @@ fn a_full_scan_that_an_index_would_replace_reports() {
     assert_eq!(severity(filtered(100.0, 499_999.0, 99_500_001.0)), None, "half a percent of the time");
 }
 
-/// The scan keeps most of the table, so no filter explains it, and the statement's plan says whose time it takes.
+/// The scan keeps most of the table, so no filter explains it, and the statement's plan says whose time it takes. Where
+/// that is less than a minute a day, only many rows make it worth a look.
 #[test]
 fn full_reads_are_graded_by_the_time_of_the_statement_behind_them() {
-    let read_in_full = |total_ms, other_work| {
-        let fixture = full_scan(TABLE_ROWS, total_ms, other_work).admit();
+    let read = |rows_a_day: f64, total_ms, other_work| {
+        let scan = full_scan(TABLE_ROWS, total_ms, other_work).with(|fields| {
+            let table = &mut fields.tables[0];
+            (table.seq_scans, table.seq_rows_read) = (Some(rows_a_day * 10.0 / TABLE_ROWS), Some(rows_a_day * 10.0));
+        });
+        let fixture = scan.admit();
         severity(findings_prepared(&fixture, |fixture| run(fixture, &ScanHeavyCheck::bind(&prepared_scans(fixture)))))
     };
-    assert_eq!(read_in_full(6_000_000.0, 0.0), Some(Severity::High));
-    assert_eq!(read_in_full(5_999_999.0, 0.0), Some(Severity::Medium));
-    assert_eq!(read_in_full(599_999.0, 0.0), Some(Severity::Low));
-    assert_eq!(read_in_full(14_999_999.0, 85_000_001.0), Some(Severity::Medium));
-    assert_eq!(read_in_full(2_999_999.0, 97_000_001.0), Some(Severity::Low));
+    let (few, many) = (5e6, 1e8);
+    for rows in [few, many] {
+        assert_eq!(read(rows, 6_000_000.0, 0.0), Some(Severity::High), "ten minutes a day");
+        assert_eq!(read(rows, 5_999_999.0, 0.0), Some(Severity::Medium));
+        assert_eq!(read(rows, 600_000.0, 0.0), Some(Severity::Medium), "a minute a day");
+        assert_eq!(read(rows, 14_999_999.0, 85_000_001.0), Some(Severity::Medium));
+    }
+    for (total_ms, other_work) in [(599_999.0, 0.0), (2_999_999.0, 97_000_001.0)] {
+        assert_eq!(read(many, total_ms, other_work), Some(Severity::Low));
+        assert_eq!(read(99_900_000.0, total_ms, other_work), None);
+    }
+    assert_eq!(read(4_900_000.0, 0.99e7, 0.0), None, "49 full reads a day");
 }
 
 #[test]

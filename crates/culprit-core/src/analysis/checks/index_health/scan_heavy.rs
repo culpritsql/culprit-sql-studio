@@ -23,9 +23,9 @@ mod tests {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         snapshot.tables.retain(|table| table.name == "orders");
         let table = &mut snapshot.tables[0];
-        table.seq_scans = Some(1_000.0);
+        table.seq_scans = Some(20_000.0);
         table.rows = Some(100_000.0);
-        table.seq_rows_read = Some(100_000_000.0);
+        table.seq_rows_read = Some(2_000_000_000.0);
         table.counted_from = counted_for(240.0, &snapshot.taken_at, CounterStart::StatisticsReset);
         snapshot
     }

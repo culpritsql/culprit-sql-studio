@@ -182,7 +182,7 @@ fn mysql_rows_read_without_an_index_count_as_full_reads() {
     let t = s.tables.iter_mut().find(|t| t.rows.unwrap_or(0.0) >= 50_000.0).expect("a large table");
     t.name = "events".into();
     t.seq_scans = None;
-    t.seq_rows_read = Some(t.rows.unwrap() * 2000.0);
+    t.seq_rows_read = Some(t.rows.unwrap() * 20_000.0);
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

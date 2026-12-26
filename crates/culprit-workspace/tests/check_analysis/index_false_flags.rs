@@ -379,11 +379,12 @@ fn edit_scan<R>(q: &mut QueryStat, edit: impl FnOnce(&mut PlanNode) -> R) -> Opt
     crate::check_analysis::plan_fixture::edit(q.plan.as_mut()?, |plan| find(&mut plan.root).map(edit))
 }
 
-/// The PostgreSQL demo's events table, read in full 100 times a day for ten days.
+/// The PostgreSQL demo's events table with a million rows, read in full 100 times a day for ten days.
 fn events_read_in_full(s: &mut Snapshot, seq_scans: f64) {
     let t = s.tables.iter_mut().find(|t| t.name == "events").unwrap();
+    t.rows = Some(1_000_000.0);
     t.seq_scans = Some(seq_scans);
-    t.seq_rows_read = Some(1000.0 * t.rows.unwrap());
+    t.seq_rows_read = Some(1000.0 * 1_000_000.0);
 }
 
 // I5: the statements behind a table's full reads are the ones that scan it. A statement that seeks it through an

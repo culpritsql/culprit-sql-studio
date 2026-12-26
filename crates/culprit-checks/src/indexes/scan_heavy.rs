@@ -193,6 +193,14 @@ enum Shown {
     Both,
 }
 
+/// Rows read without an index a day. The demo servers took 0.2 to 1.2 seconds for a million of them, so this many are 20
+/// seconds to 2 minutes of work a day, and fewer rarely deserve an index. Tables with a planted problem were read at 7 to
+/// 260 times this rate, and a price list that took 0.1% of the database's time at less than a tenth of it.
+const MANY_ROWS: f64 = 100_000_000.0;
+
+/// Between this and [`MANY_ROWS`], a table counts only if the statements shown to read it take at least a minute a day.
+const FEW_ROWS: f64 = 5_000_000.0;
+
 fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::Profile) -> Vec<ScanHeavy<'s>> {
     let catalog = selected.catalog();
     let base = catalog.base;
@@ -209,7 +217,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
         // Judged per day; said per day only over 20 hours of counters, otherwise as counted.
         let (scans, rows_read) = (scans_total / days, read_total / days);
         let measured = reading.say_per_day;
-        if scans < 50.0 || rows_read < 5_000_000.0 {
+        if scans < 50.0 || rows_read < FEW_ROWS {
             continue;
         }
         // A captured plan already names the filter and the index to add: the filtered-scan finding says it better.
@@ -279,6 +287,9 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
             // Rows alone don't say how much of the database's time they take.
             None => Severity::Low,
         };
+        if rows_read < MANY_ROWS && severity < Severity::Medium {
+            continue;
+        }
         out.push(ScanHeavy {
             period: reading.period,
             between_scans: BetweenScans::new(
