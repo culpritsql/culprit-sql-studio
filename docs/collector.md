@@ -95,12 +95,20 @@ culprit resources --config evidence.json --json
 culprit incident orders --around 2026-11-21T02:15:00Z --config evidence.json --json
 ```
 
-Name lookup completes a bounded authenticated resource traversal, accepting repeated identical selectors but
-refusing missing, ambiguous or incomplete selection. It keeps the same action deadline and read allowance for
-namespace validation and incident ancestry; it does not restart a budget per page or phase. This selects a
-ten-minute window and resolves published incident revisions and their exact original evidence across captures. It does not resolve source credentials or open a database provider. Read gaps and selection
-limits remain explicit; incomplete discovery returns exit code 2. The lower-level per-capture commands below
-remain available for inspecting individual evidence families.
+The name is the one of the connection. The warehouse looks it up in the newest analysis of each database. If no
+connection has it, Culprit compares the database's own name in the newest capture of each one. A name that is missing,
+that means several databases or that can't be checked completely is refused. The search and the read of the incidents
+share one deadline and one read allowance, and no page or phase starts a new one.
+
+This selects a ten-minute window and resolves published incident revisions and their exact original evidence across
+captures. It does not resolve source credentials or open a database provider. Read gaps and selection limits remain
+explicit; incomplete discovery returns exit code 2. The lower-level per-capture commands below remain available for
+inspecting individual evidence families.
+
+`culprit window` answers for a longer time. Its first page begins with the worst case, and a line says how many cases of
+the window the page leaves out. If a read reaches its limit, the page has what was read until then and says so. To go
+on, pass `next` and `request.as_of` of the JSON output to `--cursor` and `--as-of`. Culprit says that nothing was found
+only if every analysis of the window has fully arrived.
 
 To see what may cause trouble later, ask for several days:
 
