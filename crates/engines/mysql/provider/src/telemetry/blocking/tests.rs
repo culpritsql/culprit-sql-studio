@@ -97,7 +97,33 @@ fn metadata_edge() -> Rec {
         ("native_engine", Value::Null),
         ("requesting_native_thread", 101u64.into()),
         ("blocking_native_thread", 102u64.into()),
+        ("blocker_mode", "SHARED_WRITE".into()),
+        ("blocker_status", "GRANTED".into()),
     ])
+}
+/// An `ALTER` that waits for the table.
+pub(super) fn gate(at: &str) -> Rec {
+    actor::row_with(
+        3,
+        "Query",
+        true,
+        &[("state", "Waiting for table metadata lock".into()), ("seconds", 40u64.into()), ("observed_at", at.into())],
+    )
+}
+/// The request waits behind the `ALTER`, and that one for the transaction that somebody left open.
+pub(super) fn behind_an_alter(reader: &mut Reader<Read>, tables: [usize; 2]) {
+    for index in tables.into_iter().rev() {
+        let alter = metadata_edge().with_fields(&[
+            ("mode", "SHARED_READ".into()),
+            ("blocking", 3u64.into()),
+            ("blocking_native_thread", 103u64.into()),
+            ("blocker_mode", "EXCLUSIVE".into()),
+            ("blocker_status", "PENDING".into()),
+        ]);
+        let head = [("session", 3u64.into()), ("requesting_native_thread", 103u64.into())];
+        reader.io.replies[index] = Ok(vec![alter]);
+        reader.io.replies.insert(index + 1, Ok(vec![metadata_edge().with_fields(&head)]));
+    }
 }
 pub(super) fn reader(request: &Fixture) -> Reader<Read> {
     Reader {
@@ -409,6 +435,31 @@ async fn an_owner_that_works_keeps_its_statement_only_while_it_runs_the_same_one
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+/// Without such a queue it stays at 35, as the tests above show.
+#[cfg(test)]
+#[tokio::test]
+async fn a_queue_in_front_of_the_request_costs_four_more_queries_and_names_its_head() {
+    let request = request().await;
+    let mut reader = reader(&request);
+    for (index, at) in [(8, "2020-01-01T06:00:01.200000Z"), (11, "2020-01-01T06:00:01.300000Z")] {
+        reader.io.replies[index].as_mut().unwrap().push(gate(at));
+    }
+    behind_an_alter(&mut reader, [7, 10]);
+    let capture = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!((reader.query_count(), MAX_QUERIES), (39, 39));
+    assert_eq!(reader.io.queries[8].1, [Value::UInt(103)], "only the one in front is asked about");
+    assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
+    let behind = |id: &str| {
+        let row = capture.frame.rows.iter().find(|row| row.key.session.id == id).unwrap();
+        row.wait.as_ref().map(|wait| wait.owners.clone()).unwrap_or_default()
+    };
+    let session =
+        |id: &str, thread: &str| ActivityWaitOwner::Session { id: id.into(), generation: Some(thread.into()) };
+    assert_eq!(behind("1"), [session("3", "103")]);
+    assert_eq!(behind("3"), [session("2", "102")]);
+    assert_eq!(behind("2"), []);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
 #[cfg(test)]
 #[tokio::test]
 async fn a_caller_with_less_than_the_declared_queries_gets_no_answer_with_a_gap() {
@@ -650,7 +701,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
             assert!(native.io.queries[6].0.contains("WHERE w.REQUESTING_THREAD_ID=?"));
         }
         assert!(
-            !native.io.queries.iter().any(|(sql, _, _)| sql.contains("sys.schema_table_lock_waits")),
+            !native.io.queries.iter().any(|(sql, _, _)| sql.contains("sys.")),
             "selected work cannot materialize an unrelated global TEMPTABLE view"
         );
         assert_eq!(native.query_count(), 35);

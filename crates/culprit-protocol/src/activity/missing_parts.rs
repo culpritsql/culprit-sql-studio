@@ -43,6 +43,8 @@ pub enum MissingReason {
     NotInTime,
     /// The server answered its query with an error, and serves the next one.
     Refused { code: ErrorCode },
+    /// The server's list doesn't say whether somebody else with a lock was in the way too.
+    UnclearLock,
 }
 
 impl MissingReason {
@@ -65,6 +67,7 @@ impl MissingReason {
         match self {
             Self::NotInTime => ErrorCode::Timeout,
             Self::Refused { code } => code,
+            Self::UnclearLock => ErrorCode::Unsupported,
         }
     }
 

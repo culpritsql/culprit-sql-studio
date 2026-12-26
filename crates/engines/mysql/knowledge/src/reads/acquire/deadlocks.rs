@@ -1,12 +1,12 @@
 //! What blocked sessions wait for, and the latest deadlock InnoDB remembers (`SHOW ENGINE INNODB STATUS`, which needs
 //! PROCESS). InnoDB prints the locked rows' contents too; Culprit keeps only tables, indexes and lock modes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
     CUTOFF_SQL, LAST_STATEMENTS_SQLS, LatestDeadlock, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
-    direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest, printed_time_sql,
+    direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest, printed_time_sql, unclear_lock,
 };
 use crate::reads::session::Value;
 use culprit_model::{
@@ -38,16 +38,18 @@ async fn blocking_for_version(
     version: Result<Option<crate::reads::session::Rec>>,
 ) -> BlockingEvidence {
     let mut coverage = Coverage::default();
+    let version =
+        version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
     let mut rows =
-        coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, version).await).unwrap_or_default();
-    rows.extend(
-        coverage
-            .read(
-                &crate::reads::sources::METADATA_LOCKS,
-                query(conn, locks::METADATA_LOCK_WAITS_SQL).await.and_then(locks::decode),
-            )
-            .unwrap_or_default(),
-    );
+        coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
+    if let Some((pairs, unclear)) =
+        coverage.read(&crate::reads::sources::METADATA_LOCKS, table_waits(conn, &version).await)
+    {
+        rows.extend(pairs);
+        if unclear {
+            coverage.note("metadata_locks", unclear_lock());
+        }
+    }
     if let Some(Some(instrument)) =
         coverage.read(&crate::reads::sources::METADATA_LOCKS, query_one(conn, METADATA_INSTRUMENT_SQL).await)
         && instrument.text("enabled").as_deref() != Some("YES")
@@ -55,7 +57,9 @@ async fn blocking_for_version(
         coverage.note("metadata_locks", metadata_instrument_off());
     }
     let pairs = rows.iter().map(|row| (row.session.to_string(), row.blocking.to_string())).collect::<Vec<_>>();
-    let locks = rows.iter().map(locks::LockPair::lock_wait).collect();
+    // Whoever waits for several sessions still waits for one lock.
+    let mut seen = HashSet::new();
+    let locks = rows.iter().map(locks::LockPair::lock_wait).filter(|lock| seen.insert(lock.clone())).collect();
     let mut resources: HashMap<String, Vec<ObservedWaitResource>> = HashMap::new();
     for row in rows {
         if let Some(resource) = row.identified_resource {
@@ -84,11 +88,20 @@ async fn blocking_for_version(
 /// Every (waiting, blocking) pair with what the waiter asked for, from whichever lock views this server has.
 async fn wait_pairs(
     conn: &mut impl crate::reads::session::QueryRead,
-    version: Result<Option<crate::reads::session::Rec>>,
+    version: &Result<String>,
 ) -> Result<Vec<locks::LockPair>> {
-    let version = version?.ok_or_else(crate::reads::native::invalid)?;
-    let version = crate::reads::native::text(&version, "version")?;
-    locks::decode(query(conn, locks::RowLockList::of(Flavor::of_version(&version), &version).sql()).await?)
+    let version = version.as_ref().map_err(Clone::clone)?;
+    locks::decode(query(conn, locks::RowLockList::of(Flavor::of_version(version), version).sql()).await?)
+}
+
+/// Every wait for a table, and whether somebody else may be in the way whom the server's list doesn't settle.
+async fn table_waits(
+    conn: &mut impl crate::reads::session::QueryRead,
+    version: &Result<String>,
+) -> Result<(Vec<locks::LockPair>, bool)> {
+    let version = version.as_ref().map_err(Clone::clone)?;
+    let flavor = Flavor::of_version(version);
+    locks::decode_table_waits(&query(conn, &locks::contested_tables_sql(flavor, version)).await?, flavor, version)
 }
 
 pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<locks::LiveLockWait>> {
@@ -224,7 +237,8 @@ mod tests {
                 ]);
                 assert!(lock_waits(&mut reader).await.unwrap().is_empty());
                 let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
-                assert_eq!(issued, [VERSION_SQL, sql, locks::METADATA_LOCK_WAITS_SQL, METADATA_INSTRUMENT_SQL]);
+                let tables = locks::contested_tables_sql(Flavor::of_version(version), version);
+                assert_eq!(issued, [VERSION_SQL, sql, &tables, METADATA_INSTRUMENT_SQL]);
             }
         });
     }

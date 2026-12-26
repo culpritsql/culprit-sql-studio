@@ -3,7 +3,8 @@
 use crate::activity::MysqlActivityPoint;
 
 pub const SOURCE: &str = "mysql-blocking";
-pub(crate) const MAX_NATIVE_DEPTH: u32 = 1;
+/// Whoever is in front of a request, and for a table also whoever is in front of those who wait there.
+pub(crate) const MAX_NATIVE_DEPTH: u32 = 2;
 
 #[derive(Clone, Copy)]
 pub enum BlockingDetail {

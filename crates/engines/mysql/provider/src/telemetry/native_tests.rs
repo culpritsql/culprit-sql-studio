@@ -20,7 +20,10 @@ use culprit_mysql_knowledge::{
 };
 use culprit_protocol::{
     CollectionReadFields,
-    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, BlockingClosureStatus, PreviousRequest},
+    activity::{
+        ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivityWaitOwner, BlockingClosureStatus,
+        PreviousRequest,
+    },
     connection::ConnectionSpec,
     request_work::RequestOrigin,
 };
@@ -485,6 +488,124 @@ async fn a_session_that_builds_an_index_is_in_every_poll_once() {
     }
     building.await.unwrap();
     assert!(in_a_transaction > 0, "no poll met the build");
+}
+
+/// Who has a table, who else reads it, who waits first, and the request that Culprit is asked about.
+struct TableWait {
+    holder: &'static [&'static str],
+    bystander: bool,
+    first: Option<&'static str>,
+    request: &'static str,
+}
+
+impl TableWait {
+    async fn connect(provider: &crate::MysqlProvider) -> mysql_async::Conn {
+        use mysql_async::prelude::Queryable;
+        let mut session = provider.connector.connect_unconfigured().await.unwrap();
+        session.query_drop("USE culprit_smoke").await.unwrap();
+        session
+    }
+
+    /// The question about the request, once a poll sees it waiting.
+    async fn asked(provider: &crate::MysqlProvider, id: &str) -> Box<BlockingCapture> {
+        for _ in 0..100 {
+            let (frame, _) = activity(provider).await;
+            let waits = |row: &&MysqlActivityPoint| row.key.session.id == id && row.waiting_on_lock == Some(true);
+            if let Some(request) = frame.rows.iter().find(waits) {
+                return follow_up(provider, &frame, request).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("no poll saw the request waiting")
+    }
+
+    async fn check(&self, provider: &crate::MysqlProvider) {
+        use mysql_async::prelude::Queryable;
+        const READ: &str = "SELECT value FROM culprit_table_locks WHERE id=1";
+        let mut bystander = Self::connect(provider).await;
+        if self.bystander {
+            bystander.query_drop("BEGIN").await.unwrap();
+            bystander.query_drop(READ).await.unwrap();
+        }
+        let mut holder = Self::connect(provider).await;
+        for sql in self.holder {
+            holder.query_drop(*sql).await.unwrap();
+        }
+        let mut in_front = holder.id().to_string();
+        let (mut queue, mut running) = (Vec::new(), Vec::new());
+        for sql in self.first.into_iter().chain([self.request]) {
+            let mut session = Self::connect(provider).await;
+            let id = session.id().to_string();
+            queue.push((id.clone(), std::mem::replace(&mut in_front, id.clone())));
+            let waiting = tokio::spawn(async move {
+                session.query_drop(sql).await.unwrap();
+                session.disconnect().await.unwrap();
+            });
+            let answer = Self::asked(provider, &id).await;
+            let scene = format!("{:?}, then {:?}, then {}", self.holder, self.first, self.request);
+            let status = (answer.closure.status, answer.missing.as_slice());
+            assert_eq!(status, (BlockingClosureStatus::Observed, [].as_slice()), "{scene}");
+            assert_eq!(answer.frame.rows.len(), queue.len() + 1, "{scene}: nobody else is in the way");
+            for (waits, front) in &queue {
+                let row =
+                    answer.frame.rows.iter().find(|row| row.key.session.id == *waits).expect("everybody who waits");
+                let owners: Vec<_> = row.wait.iter().flat_map(|wait| &wait.owners).collect();
+                let [ActivityWaitOwner::Session { id, .. }] = owners.as_slice() else { panic!("{scene}: {owners:?}") };
+                assert_eq!(id, front, "{scene}");
+            }
+            let live = provider.live().await.unwrap();
+            for (waits, front) in &queue {
+                let row = live.sessions.iter().find(|row| row.id == *waits).expect("everybody who waits");
+                assert_eq!(row.blocked_by.as_ref(), Some(front), "{scene}: live");
+            }
+            running.push(waiting);
+        }
+        holder.disconnect().await.unwrap();
+        bystander.disconnect().await.unwrap();
+        for waiting in running {
+            waiting.await.unwrap();
+        }
+    }
+}
+
+/// Only an exclusive lock was ever named, so a table that a backup or an open transaction kept had no culprit.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn whoever_keeps_others_from_a_table_is_named_with_the_queue_behind_it() {
+    use mysql_async::prelude::Queryable;
+    const UPDATE: &str = "UPDATE culprit_table_locks SET value=value+1 WHERE id=1";
+    const SELECT: &str = "SELECT value FROM culprit_table_locks WHERE id=1";
+    const ALTER: &str = "ALTER TABLE culprit_table_locks COMMENT='waited'";
+    const LOCK_READ: &str = "LOCK TABLES culprit_table_locks READ";
+    const LOCK_WRITE: &str = "LOCK TABLES culprit_table_locks WRITE";
+    let provider = fixture();
+    let mut admin = TableWait::connect(&provider).await;
+    for sql in [
+        "DROP TABLE IF EXISTS culprit_table_locks",
+        "CREATE TABLE culprit_table_locks(id INT PRIMARY KEY, value INT)",
+        "INSERT INTO culprit_table_locks VALUES (1, 1), (2, 2)",
+    ] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    let dump = &["LOCK TABLES culprit_table_locks READ LOCAL", "SELECT value FROM culprit_table_locks"];
+    for (holder, bystander, first, request) in [
+        (&[LOCK_READ] as &[_], true, None, UPDATE),
+        // This is what mysqldump does.
+        (dump, true, None, UPDATE),
+        (&["FLUSH TABLES culprit_table_locks FOR EXPORT"], true, None, UPDATE),
+        (&["FLUSH TABLES culprit_table_locks WITH READ LOCK"], false, None, UPDATE),
+        (&[LOCK_WRITE], false, None, SELECT),
+        (&[LOCK_WRITE], false, None, UPDATE),
+        (&["BEGIN", UPDATE], true, None, LOCK_READ),
+        (&["BEGIN", SELECT], false, None, LOCK_WRITE),
+        (&["BEGIN", SELECT], false, Some(ALTER), SELECT),
+        (&["BEGIN", UPDATE], false, Some(ALTER), UPDATE),
+        (&[LOCK_READ], false, Some(UPDATE), LOCK_READ),
+    ] {
+        TableWait { holder, bystander, first, request }.check(&provider).await;
+    }
+    admin.query_drop("DROP TABLE culprit_table_locks").await.unwrap();
+    admin.disconnect().await.unwrap();
 }
 
 #[tokio::test]

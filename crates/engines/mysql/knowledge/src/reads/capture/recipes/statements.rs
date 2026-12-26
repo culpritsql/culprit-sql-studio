@@ -74,7 +74,7 @@ fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let mut statements = instrumented_context(server);
     statements.push(sessions::selected_request_query(native::activity::payload::COLUMNS, 2));
     statements.push(lock_capture::METADATA_INSTRUMENT_SQL.into());
-    for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata] {
+    for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata { waiters: participants as usize }] {
         statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
     }
     let participants = participants as usize;

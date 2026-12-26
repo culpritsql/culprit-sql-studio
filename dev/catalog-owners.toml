@@ -772,6 +772,7 @@ keys = [
   "provider.mysql.galera.unsupported",
   "provider.mysql.group_replication.unsupported",
   "provider.mysql.locks.metadata_instrument_off",
+  "provider.mysql.locks.unclear",
   "provider.mysql.not_mysql",
   "provider.mysql.plans.history_only_hint",
   "provider.mysql.plans.no_session",

@@ -73,7 +73,9 @@ The timer covers that stage, including CPU and waits. The digest counters alone 
 
 ## Live activity and waits
 
-Live combines `PROCESSLIST`, `information_schema.INNODB_TRX` and lock-wait views (`performance_schema.data_lock_waits` on MySQL 8.0+, `sys.innodb_lock_waits` / `INNODB_LOCK_WAITS` on 5.7) alongside `sys.schema_table_lock_waits` metadata-lock blocking.
+Live combines `PROCESSLIST`, `information_schema.INNODB_TRX` and lock-wait views (`performance_schema.data_lock_waits` on MySQL 8.0+, `INNODB_LOCK_WAITS` on 5.7 and MariaDB) with `performance_schema.metadata_locks`, the server's list of locks on tables.
+
+That list says who has a lock and who waits, but not who waits for whom. Culprit works it out with rules that were tried on MySQL 5.7, 8.0 and 8.4 and on MariaDB 10.6, 10.11 and 11.8. A request can wait for a session that has the table, or stay behind another request that came first: when an open transaction has a table and an `ALTER TABLE` waits for it, every later `SELECT` waits behind the `ALTER`. The answer then names the `ALTER` in front and the transaction at the head. MySQL 5.7 and MariaDB list a lock as the session first asked for it, also after an `ALTER` made it stronger. If only one session can be in the way, Culprit names it. Otherwise it says that the list doesn't show it. `python3 dev/mysql/table-lock-trials.py <image> <name>` tries the rules on another release.
 
 The collector's poll reads `INNODB_TRX` as well, because the process list calls a session that waits for a row "updating". Without `PROCESS` the server refuses that list: the poll goes on, but it can't tell who waits for a row or who has a transaction open, and says so.
 

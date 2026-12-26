@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(progress_label("copy to tmp table".into(), Some(50.0), None, None), "copy to tmp table · 50%");
         assert_eq!(
             unresolved_metadata_lock(),
-            "A metadata-lock wait is visible but its holder could not be resolved. Check sys.schema_table_lock_waits, \
+            "A metadata-lock wait is visible but its holder could not be resolved. Check performance_schema.metadata_locks, \
              metadata-lock instrumentation and this login's visibility; an unresolved blocker is not an unblocked \
              session."
         );

@@ -16,6 +16,7 @@ use culprit_protocol::{CollectionTarget, MAX_BLOCKING_PARTICIPANTS};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub(crate) mod conflicts;
 pub mod queue;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

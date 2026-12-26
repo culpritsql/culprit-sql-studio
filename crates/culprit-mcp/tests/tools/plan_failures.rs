@@ -694,7 +694,6 @@ mod mysql_progress_peer {
                 ("observed_at", Some("2020-01-01T06:00:00.000000Z")),
             ]
         } else if sql.contains("data_lock_waits")
-            || sql.contains("schema_table_lock_waits")
             || sql.contains("metadata_locks")
             || sql.contains("setup_instruments")
             || sql.contains("events_statements_history")

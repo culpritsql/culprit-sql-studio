@@ -3,21 +3,14 @@ use crate::native::activity::test_support as actor;
 use crate::native::locks::metadata_context::tests::{endpoint, ticket};
 use crate::read::test_support::Read;
 use crate::telemetry::blocking::tests::{
-    Fixture, holder, member, metadata_request_on as request, observe_blocking, reader as blocking_reader,
+    Fixture, behind_an_alter, gate, holder, member, metadata_request_on as request, observe_blocking,
+    reader as blocking_reader,
 };
 #[cfg(feature = "native-test-support")]
 use culprit_mysql_knowledge::{activity::MysqlActivityPoint, blocking_capture::BlockingCapture};
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::activity::ActivityFrame;
 
-fn gate(at: &str) -> Rec {
-    actor::row_with(
-        3,
-        "Query",
-        true,
-        &[("state", "Waiting for table metadata lock".into()), ("seconds", 40u64.into()), ("observed_at", at.into())],
-    )
-}
 fn current_rows(at: &str) -> Vec<Rec> {
     vec![crate::telemetry::blocking::tests::waiter(at, true), holder(at, 102), gate(at)]
 }
@@ -75,6 +68,17 @@ async fn deep_both_flavor_frame_pays_thirty_nine_phases_and_never_invents_a_pend
         assert_eq!(reader.query_count(), 39);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+#[cfg(test)]
+#[tokio::test]
+async fn a_queue_in_front_of_the_request_costs_four_more_queries() {
+    let request = request("8.4.6").await;
+    let mut reader = reader(&request, "8.4.6");
+    behind_an_alter(&mut reader, [7, 11]);
+    let observed = observe_blocking(&mut reader).await.unwrap();
+    assert_eq!(observed.closure.status, BlockingClosureStatus::Observed);
+    assert_eq!((reader.query_count(), METADATA_MAX_QUERIES), (43, 43));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
 #[tokio::test]

@@ -28,6 +28,7 @@ pub(super) async fn observe<R: QueryRead>(
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
+            unclear: false,
         });
     }
     // One guard row and one native lookahead are inside the unchanged caller/native response-row ceiling.
@@ -60,6 +61,7 @@ pub(super) async fn observe<R: QueryRead>(
     ordered(&last_tickets.at, &end.at)?;
     let point = point(meta, focus, &first, &end, &first_tickets, &last_tickets, selected.limited)?;
     let request_end = participants::request_state(&end, focus);
+    let unclear = before.unclear() || after.unclear();
     let (mut frame, status) = edges::correlate(
         root,
         first.clone(),
@@ -98,6 +100,7 @@ pub(super) async fn observe<R: QueryRead>(
         membership: FocusedRequestMembership::Observed,
         request_end,
         status,
+        unclear,
     })
 }
 fn lock_actor(row: &MysqlActivityPoint) -> LockActor<'_> {

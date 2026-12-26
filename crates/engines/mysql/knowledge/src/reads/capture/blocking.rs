@@ -2,7 +2,8 @@ use culprit_protocol::CollectionBudget;
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 // Seven owned setup phases, both metadata5 bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
-pub const MAX_QUERIES: u32 = 35;
+// Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue.
+pub const MAX_QUERIES: u32 = 39;
 // Explicit deep ticket endpoints each pay PREPARE + execute.
 pub const METADATA_MAX_QUERIES: u32 = MAX_QUERIES + 4;
 const MAX_BYTES: u32 = 1024 * 1024;
@@ -57,7 +58,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{AnswerPart, BlockingClosureStatus, MissingPart},
+    activity::{AnswerPart, BlockingClosureStatus, MissingPart, MissingReason},
     request_work::RequestOrigin,
 };
 
@@ -73,6 +74,8 @@ struct Observation {
     membership: FocusedRequestMembership,
     request_end: BlockingRequestState,
     status: BlockingClosureStatus,
+    /// Somebody else may have been in the way whom the answer doesn't name.
+    unclear: bool,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -141,11 +144,18 @@ pub async fn capture<R: QueryRead>(
     }
     // Who waits for whom is complete and checked from here on. The texts only add to it.
     let failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
-    let missing = failed.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
-    observed.finish(detail, context, budget, missing.into_iter().collect())
+    let missing = observed.missing(failed);
+    observed.finish(detail, context, budget, missing)
 }
 
 impl Observation {
+    /// What the answer can't say, and why.
+    fn missing(&self, texts: Option<MissingReason>) -> Vec<MissingPart> {
+        let texts = texts.map(|reason| MissingPart { part: AnswerPart::Statements, reason });
+        let locks = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
+        self.unclear.then_some(locks).into_iter().chain(texts).collect()
+    }
+
     /// Preserve the traversal limit and original process even when no
     /// participant was returned. A focused read never asserts a full census.
     fn finish(
@@ -238,6 +248,7 @@ async fn observe<R: QueryRead>(
             membership: FocusedRequestMembership::NotObserved,
             request_end: BlockingRequestState::NotRead,
             status: BlockingClosureStatus::NotRead,
+            unclear: false,
         });
     }
     let waits_for_metadata =
@@ -253,6 +264,7 @@ async fn observe<R: QueryRead>(
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
+    let unclear = before.unclear() || after.unclear();
     let (frame, status) = edges::correlate(
         root,
         first,
@@ -265,6 +277,7 @@ async fn observe<R: QueryRead>(
     Ok(Observation {
         frame,
         status,
+        unclear,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,

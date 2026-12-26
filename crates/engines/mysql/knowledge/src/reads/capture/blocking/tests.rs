@@ -11,7 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     SourcePartition,
-    activity::{ActivityBlockingStatus, MissingReason, PreviousRequest},
+    activity::{ActivityBlockingStatus, ActivityWaitOwner, MissingReason, PreviousRequest},
 };
 
 pub(in crate::reads::capture) fn waiter() -> Rec {
@@ -36,6 +36,21 @@ pub(in crate::reads::capture) fn edge() -> Rec {
         ("native_engine", Value::Null),
         ("requesting_native_thread", 101u64.into()),
         ("blocking_native_thread", 102u64.into()),
+        ("blocker_mode", "SHARED_WRITE".into()),
+        ("blocker_status", "GRANTED".into()),
+    ])
+}
+
+/// One session's request for the table, and the lock or the request of another session in front of it.
+fn in_front(request: (u64, &str), other: (u64, &str), status: &str) -> Rec {
+    edge().with_fields(&[
+        ("session", request.0.into()),
+        ("requesting_native_thread", (request.0 + 100).into()),
+        ("mode", request.1.into()),
+        ("blocking", other.0.into()),
+        ("blocking_native_thread", (other.0 + 100).into()),
+        ("blocker_mode", other.1.into()),
+        ("blocker_status", status.into()),
     ])
 }
 
@@ -45,6 +60,14 @@ fn running(event: u64) -> Rec {
 
 /// Every session of the answer, and why the texts are missing if they are.
 fn answer(root: Rec, metadata_locks: bool, replies: Vec<Result<Vec<Rec>>>) -> Result<(Frame, Option<MissingReason>)> {
+    observed(root, metadata_locks, replies).map(|(seen, failed)| (seen.frame, failed))
+}
+
+fn observed(
+    root: Rec,
+    metadata_locks: bool,
+    replies: Vec<Result<Vec<Rec>>>,
+) -> Result<(Observation, Option<MissingReason>)> {
     let meta = metadata();
     let waiting = native::activity::decode(&root, "shop", true).unwrap().unwrap();
     let origin = RequestOrigin {
@@ -62,7 +85,7 @@ fn answer(root: Rec, metadata_locks: bool, replies: Vec<Result<Vec<Rec>>>) -> Re
     let answer = complete(async {
         let mut seen = observe(&mut reader, &meta, origin, &budget, grammar, metadata_locks).await?;
         let failed = participants::add_texts(&mut reader, &mut seen.frame, origin, &budget, grammar).await?;
-        Ok((seen.frame, failed))
+        Ok((seen, failed))
     });
     assert!(reader.replies.is_empty());
     answer
@@ -158,6 +181,51 @@ fn texts_that_are_late_or_refused_cost_nothing_else() {
     }
     let lost = Error::database(ErrorCode::ConnectionFailed, Kind::Unavailable, None);
     assert!(answer(waiter(), true, chain(running(3), running(3), Err(lost))).is_err());
+}
+
+/// A transaction that somebody left open has the table, an `ALTER` waits for it, and every later `SELECT` waits behind
+/// the `ALTER`. This one's own transaction has the table too, so the `ALTER` also waits for the one that asks.
+#[test]
+fn a_select_behind_a_waiting_alter_names_the_alter_and_the_transaction_at_the_head() {
+    let alter = || row_with(3, "Query", true, &[("state", "Waiting for table metadata lock".into())]);
+    let look = || {
+        let select = (1, "SHARED_READ");
+        let queue = [(2, "SHARED_WRITE"), (1, "SHARED")].map(|held| in_front((3, "EXCLUSIVE"), held, "GRANTED"));
+        [
+            Ok(vec![]),
+            Ok(vec![in_front(select, (3, "EXCLUSIVE"), "PENDING")]),
+            Ok(queue.into()),
+            Ok(vec![waiter(), row(2, "Sleep", false), alter()]),
+        ]
+    };
+    let (seen, failed) =
+        observed(waiter(), true, look().into_iter().chain(look()).chain([Ok(vec![])]).collect()).unwrap();
+    assert_eq!((seen.status, seen.missing(failed)), (BlockingClosureStatus::Observed, vec![]));
+    let queue = seen.frame.rows.iter().map(|row| {
+        let owners = row.wait.iter().flat_map(|wait| &wait.owners).map(|owner| match owner {
+            ActivityWaitOwner::Session { id, .. } => id.as_str(),
+            _ => panic!("a session"),
+        });
+        (row.key.session.id.as_str(), owners.collect::<Vec<_>>())
+    });
+    assert_eq!(queue.collect::<Vec<_>>(), [("1", vec!["3"]), ("3", vec!["2", "1"]), ("2", vec![])]);
+}
+
+/// The answer never leaves such a session out without a word.
+#[test]
+fn a_kind_of_lock_that_nobody_tried_is_said_to_be_unknown() {
+    let look = || {
+        let new = in_front((1, "EXCLUSIVE"), (3, "SHARED_NEW"), "GRANTED");
+        [Ok(vec![]), Ok(vec![edge(), new]), Ok(vec![waiter(), running(3)])]
+    };
+    let texts = Ok(vec![text(2, 3, "DELETE FROM shop.items")]);
+    let (seen, failed) = observed(waiter(), true, look().into_iter().chain(look()).chain([texts]).collect()).unwrap();
+    assert_eq!(seen.status, BlockingClosureStatus::LockEvidenceLimit);
+    let unknown = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
+    assert_eq!(seen.missing(failed), [unknown.clone()]);
+    let late = MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime };
+    assert_eq!(seen.missing(Some(MissingReason::NotInTime)), [unknown, late]);
+    assert_eq!(seen.frame.rows.len(), 2, "the one that is known to be in the way is named");
 }
 
 /// MariaDB doesn't record these locks by default, and InnoDB says without that record who holds a row.

@@ -194,9 +194,9 @@ impl Session {
             }
             _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
-            _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
-            _ if edges(SelectedLockFamily::Metadata) => vec![edge()],
+            _ if edges(SelectedLockFamily::Metadata { waiters: 1 }) => vec![edge()],
             _ if edges(SelectedLockFamily::Data) => vec![],
+            _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
             _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => vec![waiter()],
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
                 .into_iter()
@@ -555,7 +555,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 #[test]
 fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
     assert!(ReadKind::Activity.declared().is_profiled_baseline());
-    for (kind, queries) in [(ReadKind::Blocking, 35), (ReadKind::MetadataLocks, 39)] {
+    for (kind, queries) in [(ReadKind::Blocking, 39), (ReadKind::MetadataLocks, 43)] {
         assert!(kind.declared().is_guarded() && !kind.declared().is_profiled_baseline());
         assert_eq!(kind.declared().budget().max_queries, queries);
     }
