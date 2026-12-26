@@ -690,6 +690,7 @@ mod mysql_progress_peer {
                 ("end_event_id", None),
                 ("request_db", Some("db")),
                 ("query_hash", Some("native-digest")),
+                ("statement_event", Some("statement/sql/select")),
                 ("observed_at", Some("2020-01-01T06:00:00.000000Z")),
             ]
         } else if sql.contains("data_lock_waits")
@@ -720,6 +721,7 @@ mod mysql_progress_peer {
                 ("end_event_id", None),
                 ("request_db", Some("db")),
                 ("query_hash", Some("native-digest")),
+                ("statement_event", Some("statement/sql/select")),
                 ("observed_at", Some("2020-01-01T06:00:00Z")),
                 ("sql_text", Some("SELECT 1")),
                 ("sql_text_bytes", Some("8")),
