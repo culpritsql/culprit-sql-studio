@@ -5,9 +5,9 @@ use culprit_model::redact::public;
 use culprit_check_kit::presentation::mask::{is_exact_measurement, mask_localized_text};
 use culprit_core::Finding;
 use culprit_model::{
-    GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, SectionBody, SectionCell, SectionColumn,
-    SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionTable, SectionValue,
-    disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient, without_secrets,
+    GenericSection, JobEntryRow, JobsSection, Metric, SectionBody, SectionCell, SectionColumn, SectionEntry,
+    SectionHeader, SectionProvenance, SectionReason, SectionTable, SectionValue, disclosure::SqlDisclosure,
+    hide_secrets, plan::ActivityClient, without_secrets,
 };
 
 /// True when `value` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
@@ -191,7 +191,7 @@ mod tests {
     use super::*;
     use culprit_model::redact::shows_argument;
     use culprit_model::{
-        REDACTED_PLACEHOLDER,
+        LocalizedText, REDACTED_PLACEHOLDER,
         i18n::{Message, MessageValue},
     };
 
