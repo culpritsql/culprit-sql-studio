@@ -1,6 +1,6 @@
 //! A made-up engine. It keeps the same figures as YugabyteDB about a statement, an index and a plan, and every fact of
 //! PostgreSQL's in a scan stands for one of its own about the database "shop".
-use super::Place;
+use super::super::Place;
 use crate::{NativeIndexFacts, NativeQueryCosts, facts::EngineFact};
 use culprit_check_kit::{
     Check, CheckDecl, SharedCheck,

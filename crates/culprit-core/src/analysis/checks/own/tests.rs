@@ -2,7 +2,7 @@ use super::{CheckContext, Evidence, admitted_plans, beside, engines, permits_ind
 use crate::{
     ResolvedSnapshot, SnapshotDraft,
     analysis::{indexes::diagnosis::admitted_catalog, waits::snapshot_with},
-    engines::place::shop::{self, Shop},
+    engines::place::tests::shop::{self, Shop},
 };
 use culprit_check_kit::{
     Contributions, Scan, SharedCheck, index_findings::links::CatalogLinks, own_checks::OwnEvidence,

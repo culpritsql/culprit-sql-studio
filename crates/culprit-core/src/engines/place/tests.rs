@@ -1,4 +1,6 @@
-use super::{Place, shop};
+pub(crate) mod shop;
+
+use super::Place;
 use crate::{
     QueryCosts,
     analysis::{postgres_settings_fixture::set_multixacts, waits::snapshot_with},

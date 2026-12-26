@@ -5,16 +5,16 @@ use culprit_check_kit::{
     engine_policy::AnalysisPolicies,
     index_findings::write_cost::IndexWriteCost,
     index_remedy::{IndexCatalog, IndexFix, IndexShape},
-    statement_handle::admitted_plans,
+    statement_handle::{admitted_plans, app_statements},
     test_support::{
         FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, plan_of, run, severity, step,
     },
 };
 use culprit_model::Counter;
 use culprit_model::{
-    DatabaseIdentity, Fix, MeasurementScope, NativePlanIdentity, NativeQueryIdentity, ResetMarker, ResolvedServer,
-    Severity, SnapshotBase, SqlIdent, WorkloadKind,
-    catalog::{IndexStat, MissingIndex},
+    Fix, MeasurementScope, NativePlanIdentity, NativeQueryIdentity, ResetMarker, ResolvedServer, Severity,
+    SnapshotBase, SqlIdent, WorkloadKind,
+    catalog::{ForeignKey, IndexStat, MissingIndex},
     finding::{Finding, FixActionKind},
     format,
     plan::{DefinitionPayload, NodeKind, PlanNode},
@@ -128,10 +128,6 @@ fn waiting_to_compile(requests: f64) -> Vec<Finding> {
     let unread: Option<&CompilationSnapshot<Compiled>> = None;
     let (queue, _) = compilations::bind(fixture.origin(), unread, &scan, &statements);
     findings(&fixture, &queue)
-}
-
-fn database() -> DatabaseIdentity {
-    DatabaseIdentity::server(crate::ID, "orders", "fixture.invalid", 1433, None)
 }
 
 /// A catalog of at most one index that a filter on its columns can use, and none that duplicates another.

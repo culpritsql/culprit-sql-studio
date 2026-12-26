@@ -180,6 +180,4 @@ where
 }
 
 #[cfg(test)]
-pub(crate) mod shop;
-#[cfg(test)]
-mod tests;
+pub(crate) mod tests;
