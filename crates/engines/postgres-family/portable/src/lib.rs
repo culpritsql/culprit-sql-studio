@@ -3,6 +3,7 @@
 pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
+pub mod partitioned;
 pub mod plan;
 
 #[cfg(feature = "native-profile")]

@@ -4,9 +4,11 @@ pub mod archive;
 use std::collections::BTreeMap;
 
 use crate::{
-    family::index_builds::{ANSWER, IndexBuild},
+    family::{
+        index_builds::{ANSWER, IndexBuild},
+        index_parts::{self, MISSING},
+    },
     index_builds,
-    index_parts::{self, MISSING},
     maintenance::{OPTIONS_SQL, storage_options},
 };
 use culprit_model::catalog::{IndexStat, TableStat, TableStorage};

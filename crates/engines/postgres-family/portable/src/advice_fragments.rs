@@ -46,6 +46,14 @@ culprit_model::declare_advice_fragments! {
         ALTER_DATABASE => "ALTER DATABASE ",
         SET_DATABASE_OPTION => " SET ",
         SETTING_EQUALS => " = ",
+        ON_ONLY => " ON ONLY ",
+        USING => " USING ",
+        ALTER_INDEX => "ALTER INDEX ",
+        ATTACH_PARTITION => " ATTACH PARTITION ",
+        GIVE_UP_SOON => "SET lock_timeout = '2s';",
+        WAIT_AGAIN => "RESET lock_timeout;",
+        LOCKS_EVERY_PARTITION => "-- Nobody can read or write the table and its partitions until the drop is done. It gives up if it waits 2 seconds for a lock.",
+        OTHER_PARTS => "-- A partition that isn't named here needs its part, too. Scan again for the statements.",
     };
 }
 

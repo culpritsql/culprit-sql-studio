@@ -1,6 +1,10 @@
 use super::*;
-use crate::PROFILE;
-use culprit_model::{AdviceDisclosure, AdviceIndexKeys, NewIndexPart, OnlineIndexDdlKind, dialect::Online};
+use crate::{PARTITIONED_TABLE_KIND, PROFILE};
+use culprit_model::{
+    AdviceDisclosure, AdviceIndexKeys, AdviceRelation, AdviceSql, NewIndexPart, NewIndexSpec, OnlineIndexDdlKind,
+    dialect::{NewIndex, Online},
+};
+use culprit_postgres_family_portable::partitioned::{MOST_PARTS, Script};
 
 const EVENTS: AdviceRelation<'static> = AdviceRelation::Qualified { schema: "public", table: "events" };
 
@@ -72,7 +76,7 @@ RESET lock_timeout;"#
 fn partitions_that_the_script_leaves_out_are_told() {
     let names: Vec<String> = (0..=MOST_PARTS).map(|nth| format!("day_{nth}")).collect();
     let parts: Vec<_> = names.iter().map(|name| part(name, None, None)).collect();
-    let says = |parts| index(parts).ends_with(sql::OTHER_PARTS.as_str());
+    let says = |parts| index(parts).ends_with(family::OTHER_PARTS.as_str());
     let built = |parts| index(parts).matches("CONCURRENTLY").count();
     assert_eq!((says(&parts), built(&parts)), (true, MOST_PARTS));
     assert_eq!((says(&parts[1..]), built(&parts[1..])), (false, MOST_PARTS));
@@ -107,20 +111,20 @@ fn an_index_for_a_statement_leaves_the_partitions_out_too() {
     let sql = PROFILE.table_dialect(Some(PARTITIONED_TABLE_KIND)).create_index_with_keys(&index).unwrap();
     let steps = steps(&sql);
     assert_eq!(steps[1], "CREATE INDEX ix_events_kind ON ONLY events (kind);");
-    assert_eq!((steps.len(), steps[3]), (4, sql::OTHER_PARTS.as_str()));
+    assert_eq!((steps.len(), steps[3]), (4, family::OTHER_PARTS.as_str()));
 }
 
 /// The session is as it was, and a script without a statement isn't one.
 #[test]
 fn a_script_sets_the_limit_only_around_what_locks() {
-    let written = |script: Script| written(script.build());
-    let mut waits = Script::default();
+    let written = |script: Script<'_>| written(script.build());
+    let mut waits = Script::new(&PARTITIONED);
     waits.patiently(AdviceSql::from_fragment(family::SEMICOLON));
     assert_eq!(written(waits), ";");
-    let mut locks = Script::default();
+    let mut locks = Script::new(&PARTITIONED);
     locks.attach(["a", "whole"], ["a", "one"]);
     locks.attach(["a", "whole"], ["a", "two"]);
     let locks = written(locks);
     assert_eq!(locks.matches("lock_timeout").count(), 2, "{locks}");
-    assert!(Script::default().build().is_none());
+    assert!(Script::new(&PARTITIONED).build().is_none());
 }

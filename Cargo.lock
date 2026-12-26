@@ -1779,6 +1779,7 @@ dependencies = [
  "async-trait",
  "culprit-check-kit",
  "culprit-model",
+ "culprit-postgres-family-portable",
  "culprit-protocol",
  "culprit-yugabyte-portable",
  "serde",

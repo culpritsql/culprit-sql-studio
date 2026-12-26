@@ -13,6 +13,7 @@ doctest = false
 culprit-check-kit.workspace = true
 serde_json.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
+culprit-postgres-family-portable = { path = "../portable", default-features = false, features = ["native-profile"] }
 culprit-protocol = { path = "../../../culprit-protocol" }
 serde.workspace = true
 ts-rs.workspace = true

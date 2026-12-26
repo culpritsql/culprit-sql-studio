@@ -3,21 +3,27 @@
 //! `CREATE INDEX … ON ONLY` leaves one, so that the parts can be built one after the other without blocking the writes.
 //! The server refuses to drop such an index concurrently, and any other drop takes the attached parts with it.
 
-use crate::family::invalid_index::partitions;
-use culprit_check_kit::index_findings::partitions::NewNames;
-use culprit_model::{
-    AdviceIdentifierQuote::Engine as Quoted, AdviceRelation, AdviceSql, MissingIndexPart, MissingIndexParts, PartOwner,
-    PartitionKind, RelationName, catalog::IndexStat, format, i18n::CatalogKey,
-    native_counters::MAX_NATIVE_PROPERTY_BYTES, t, version_at_least,
+use crate::invalid_index::partitions;
+use culprit_check_kit::{
+    index_findings::partitions::NewNames,
+    index_remedy::{ExistingIndexAdvice, ExistingIndexChange},
 };
-use culprit_postgres_portable::{
-    PROFILE,
-    advice_fragments::{self as sql, family},
-    partitioned::{IndexHead, MOST_PARTS, Script},
+use culprit_model::{
+    AdviceRelation, AdviceSql, IndexState, MissingIndexPart, MissingIndexParts, PartOwner, PartitionKind, Profile,
+    RelationName, catalog::IndexStat, format, native_counters::MAX_NATIVE_PROPERTY_BYTES, t,
+};
+use culprit_postgres_family_portable::{
+    advice_fragments as sql,
+    partitioned::{IndexHead, MOST_PARTS, Partitioned, Script},
 };
 
-/// What to know before somebody runs the statements that build the index of a partitioned table.
-pub const HOW_TO_BUILD: CatalogKey<'static> = culprit_model::catalog_key!("common.new_index.postgres_partitioned");
+/// How an engine builds the parts.
+pub struct PartsAdvice {
+    pub profile: &'static Profile,
+    pub table: &'static Partitioned,
+    /// Build an index again that a failed build left behind, on a server of this version.
+    pub rebuild: fn(index: &[&str; 2], server_version: &str) -> AdviceSql,
+}
 
 /// The column of the read, and the property of a saved index, with the missing parts.
 pub const MISSING: &str = "missing_parts";
@@ -107,40 +113,50 @@ pub fn to_save(answer: &str) -> Option<String> {
     }
 }
 
-/// Build the parts that the read named, and attach each of them. Writes go on meanwhile. `None` if the server would
-/// refuse a statement, or if nobody read the definition.
-pub fn finish(index: &IndexStat, missing: &MissingIndexParts, server_version: &str) -> Option<AdviceSql> {
-    let mut script = Script::default();
-    if let Some(again) = &missing.attach_again {
-        script.attach(full_name(&again.part_of), full_name(&again.part));
-        return script.build();
+impl PartsAdvice {
+    /// What makes the index complete, or that nobody read what it lacks. `None` if the server doesn't call it incomplete.
+    pub fn complete(&self, change: &ExistingIndexChange<'_>) -> Option<ExistingIndexAdvice> {
+        let index = Some(change.index).filter(|index| index.state == Some(IndexState::Incomplete))?;
+        let missing = index.missing_parts.as_ref();
+        let sql = missing.and_then(|missing| self.finish(index, missing, &change.server().version));
+        Some(change.restore(sql.map(Into::into), how_to_finish(index, missing)))
     }
-    let definition = after_using(index.definition.as_deref()?)?;
-    if missing.of_a_constraint {
-        return None;
-    }
-    let names = names(&missing.listed, index);
-    for (part, own) in missing.listed.iter().zip(&names) {
-        match &part.present {
-            None => create(&mut script, part, &own.name, index.is_unique, definition),
-            Some(_) if part.awaited().is_some() => continue,
-            Some(present) if present.attached && !present.valid => {
-                script.patiently(rebuild(&full_name(own), server_version));
-            }
-            Some(_) => {}
+
+    /// Build the parts that the read named, and attach each of them. Writes go on meanwhile. `None` if the server would
+    /// refuse a statement, or if nobody read the definition.
+    pub fn finish(&self, index: &IndexStat, missing: &MissingIndexParts, server_version: &str) -> Option<AdviceSql> {
+        let mut script = Script::new(self.table);
+        if let Some(again) = &missing.attach_again {
+            script.attach(full_name(&again.part_of), full_name(&again.part));
+            return script.build();
         }
-        let owner = match &part.part_of {
-            PartOwner::Index(owner) => owner,
-            PartOwner::Listed(above) => names.get(usize::try_from(*above).ok()?)?,
-        };
-        script.attach(full_name(owner), full_name(own));
+        let definition = after_using(index.definition.as_deref()?)?;
+        if missing.of_a_constraint {
+            return None;
+        }
+        let names = names(self.profile, &missing.listed, index);
+        for (part, own) in missing.listed.iter().zip(&names) {
+            match &part.present {
+                None => create(&mut script, part, &own.name, index.is_unique, definition),
+                Some(_) if part.awaited().is_some() => continue,
+                Some(present) if present.attached && !present.valid => {
+                    script.patiently((self.rebuild)(&full_name(own), server_version));
+                }
+                Some(_) => {}
+            }
+            let owner = match &part.part_of {
+                PartOwner::Index(owner) => owner,
+                PartOwner::Listed(above) => names.get(usize::try_from(*above).ok()?)?,
+            };
+            script.attach(full_name(owner), full_name(own));
+        }
+        script.build()
     }
-    script.build()
 }
 
 /// What to do about the missing parts, in words. The statements of [`finish`] do it as far as they can. If nobody read
 /// what is missing, the index can be in use all the same.
-pub fn how_to_finish(index: &IndexStat, missing: Option<&MissingIndexParts>) -> String {
+fn how_to_finish(index: &IndexStat, missing: Option<&MissingIndexParts>) -> String {
     let (name, columns) = (&index.name, format::list(&index.columns));
     let untold = || t!("common.bring_back.postgres_incomplete_untold", index = name, columns = &columns);
     let Some(missing) = missing else { return untold() };
@@ -186,8 +202,8 @@ pub fn how_to_finish(index: &IndexStat, missing: Option<&MissingIndexParts>) -> 
 }
 
 /// Each part by its name: the one it has, or a new one that no other part gets.
-fn names(parts: &[MissingIndexPart], index: &IndexStat) -> Vec<RelationName> {
-    let mut new = NewNames::new(&PROFILE, &index.columns);
+fn names(profile: &Profile, parts: &[MissingIndexPart], index: &IndexStat) -> Vec<RelationName> {
+    let mut new = NewNames::new(profile, &index.columns);
     let present = |part: &MissingIndexPart| part.present.as_ref().map(|present| present.name.clone());
     for name in parts.iter().filter_map(present) {
         new.keep(&name);
@@ -204,22 +220,12 @@ fn full_name(index: &RelationName) -> [&str; 2] {
 }
 
 /// The part of a partition that is partitioned itself is only the place for the parts below it.
-fn create(script: &mut Script, part: &MissingIndexPart, name: &str, unique: bool, definition: &str) {
+fn create(script: &mut Script<'_>, part: &MissingIndexPart, name: &str, unique: bool, definition: &str) {
     let on = AdviceRelation::Qualified { schema: &part.schema, table: &part.table };
     let head = IndexHead { name, on, unique, partitioned: part.partition == PartitionKind::Partitioned };
     script.create(&head, |rest| {
         rest.fragment(sql::USING).expression(definition);
     });
-}
-
-pub fn rebuild(index: &[&str; 2], server_version: &str) -> AdviceSql {
-    let concurrently = version_at_least(server_version, [12, 0, 0]);
-    let mut rebuild = AdviceSql::builder();
-    rebuild
-        .fragment(if concurrently { sql::REINDEX_CONCURRENTLY } else { sql::REINDEX })
-        .qualified_object(index, &sql::ADVICE_SYNTAX, Quoted)
-        .fragment(family::SEMICOLON);
-    rebuild.build()
 }
 
 /// The method, the keys and all that follows in a definition that the server wrote. It quotes a name with a space.

@@ -2431,7 +2431,7 @@ def verify_portable_owner_dependencies(root=ROOT, manifest=None):
         verify(package, ALL_FEATURES, KNOWLEDGE_IO, target="all", allowed_workspace=allowed)
         verify(package, "", KNOWLEDGE_IO, target=WASM_TARGET, allowed_workspace=allowed)
 
-    family_clients = {owner.package for owner in manifest.owners if owner.tag in FAMILY_CLIENTS}
+    family_clients = {"culprit-postgres-family-knowledge"} | {owner.package for owner in manifest.owners if owner.tag in FAMILY_CLIENTS}
     consumers = package_names(tree_output(FAMILY_PACKAGE, ALL_FEATURES, "{p}", "all", incoming=True)) - {FAMILY_PACKAGE}
     if consumers != family_clients:
         raise RuntimeError(f"{FAMILY_PACKAGE}: only {sorted(family_clients)} may depend on the family; found {sorted(consumers)}")

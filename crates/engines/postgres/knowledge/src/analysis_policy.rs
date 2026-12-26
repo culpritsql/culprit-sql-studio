@@ -54,7 +54,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     assess_statistics: crate::stale_statistics::assess,
     foreign_key_words: crate::index_advice::FOREIGN_KEYS,
     new_index_cost: |table_kind| {
-        (table_kind == Some(portable::PARTITIONED_TABLE_KIND)).then_some(crate::index_parts::HOW_TO_BUILD)
+        (table_kind == Some(portable::PARTITIONED_TABLE_KIND)).then_some(crate::index_advice::PARTITIONED_INDEX)
     },
     modify_existing_index: crate::index_advice::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,

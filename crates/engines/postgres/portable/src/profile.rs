@@ -1,7 +1,7 @@
 //! Portable PostgreSQL profile and plan policy.
 
 use crate::dialect::{Postgres, RESERVED_IDENTIFIERS};
-use crate::partitioned::{IndexHead, Partitioned, Script};
+use crate::partitioned::PARTITIONED;
 use crate::timescale::Timescale;
 use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CleanupEvidence, ConnectValues, ConnectionProfile,
@@ -216,6 +216,7 @@ static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments as sql;
     use culprit_model::AdviceIdentifierQuote::Engine;
+    use culprit_postgres_family_portable::partitioned::{IndexHead, Script};
     let column = input.column.as_str();
     let name = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
     let trigrams = |b: &mut culprit_model::AdviceSqlBuilder| {
@@ -227,9 +228,9 @@ fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Opt
         Some("timescale-unresolved") => return None,
         Some(PARTITIONED_TABLE_KIND) => {
             let whole = IndexHead { name: &name, on: input.target, unique: false, partitioned: true };
-            let mut script = Script::default();
+            let mut script = Script::new(&PARTITIONED);
             script.create(&whole, trigrams);
-            b.push_advice(script.build()?).fragment(sql::family::NEWLINE).fragment(sql::OTHER_PARTS);
+            b.push_advice(script.build()?).fragment(sql::family::NEWLINE).fragment(sql::family::OTHER_PARTS);
             return Some(b.build());
         }
         Some("hypertable" | "timescale-chunk") => b.fragment(sql::family::CREATE_KW).fragment(sql::family::INDEX_KW),
@@ -282,7 +283,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         ("hypertable", &TIMESCALE_PER_CHUNK),
         ("timescale-chunk", &TIMESCALE_PER_CHUNK),
         ("timescale-unresolved", &TIMESCALE_WITHOUT_PER_CHUNK),
-        (PARTITIONED_TABLE_KIND, &Partitioned),
+        (PARTITIONED_TABLE_KIND, &PARTITIONED),
     ],
     native_plan_extension: None,
     native_plan_save_label: key!("ui.plans.share.save_native"),
