@@ -7,7 +7,7 @@ use crate::{
         MssqlDiagnosticSignal, SourceObservation, TelemetryRecord, is_proven, plan_from_later_row,
     },
 };
-use culprit_model::plan::digest;
+use culprit_model::{DatabaseIdentity, plan::digest};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition,
     diagnostic_revision::FocusPlan,
@@ -105,7 +105,11 @@ fn a_page_of_another_server_or_replica_proves_nothing_about_a_poll() {
     for elsewhere in ["server", "replica"] {
         let mut other = Scenario::new();
         match elsewhere {
-            "server" => other.page_source.target = crate::telemetry::activity_frame::tests::source(1).target,
+            "server" => {
+                let engine = culprit_portable_roster::engine_ids::MSSQL;
+                let host = "another-server.invalid";
+                other.page_source.target = DatabaseIdentity::server(engine, "sample", host, 1433, None).into();
+            }
             _ => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut other.page_source.partition
                 else {
