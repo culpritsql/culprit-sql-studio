@@ -86,10 +86,7 @@ fn driver_and_server_errors() {
     use tiberius::error::Error as T;
     let mapped = |e: T| said(&crate::conn::map_error(e));
     assert_eq!(
-        mapped(T::Io {
-            kind: std::io::ErrorKind::TimedOut,
-            message: "timed out".into()
-        }),
+        mapped(T::Io { kind: std::io::ErrorKind::TimedOut, message: "timed out".into() }),
         "SQL Server did not respond in time | Check the host, port and \
          firewall, or whether the server is under heavy load."
     );

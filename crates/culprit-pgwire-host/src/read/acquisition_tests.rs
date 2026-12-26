@@ -442,8 +442,9 @@ async fn a_server_that_never_answers_a_login_holds_nothing_and_gets_its_socket_c
 #[tokio::test]
 async fn settings_that_were_sent_and_never_answered_may_still_run() {
     use culprit_pgwire::scripted_server::{Reply, Server};
-    for (engine, person) in
-        [engine_ids::POSTGRES, engine_ids::YUGABYTE].into_iter().flat_map(|engine| [(engine.clone(), false), (engine, true)])
+    for (engine, person) in [engine_ids::POSTGRES, engine_ids::YUGABYTE]
+        .into_iter()
+        .flat_map(|engine| [(engine.clone(), false), (engine, true)])
     {
         let server = Server::start(|_| Reply::NeverConfirm).await;
         let connector = crate::connect::loopback_of(engine, server.port);

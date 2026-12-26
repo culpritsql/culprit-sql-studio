@@ -17,7 +17,8 @@ use culprit_protocol::{
     lost_read::{ReadCheck, RecordedSessions, SessionJournal},
 };
 use culprit_read::{
-    Connecting, ConnectionStep, Ended, QuestionSessions, ReadApproval, ReadFence, ReadTime, SessionRecord, StatementObserver, until_ended,
+    Connecting, ConnectionStep, Ended, QuestionSessions, ReadApproval, ReadFence, ReadTime, SessionRecord,
+    StatementObserver, until_ended,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use std::{

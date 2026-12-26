@@ -129,7 +129,8 @@ impl ReadConnectionPhaseGuard {
         runs(self.stage)
             || state.attempt_mut(self.attempt.index).is_none_or(|attempt| {
                 attempt.phases.iter().any(|phase| {
-                    let open = matches!(phase.outcome, ReadConnectionOutcome::Pending | ReadConnectionOutcome::Unconfirmed);
+                    let open =
+                        matches!(phase.outcome, ReadConnectionOutcome::Pending | ReadConnectionOutcome::Unconfirmed);
                     open && runs(phase.stage)
                 })
             })

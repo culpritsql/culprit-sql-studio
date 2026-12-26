@@ -12,9 +12,7 @@ use culprit_pgwire::{
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{
-    Connecting, ConnectionStep, ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession,
-};
+use culprit_read::{Connecting, ConnectionStep, ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession};
 use response::{ReadOutput, ReadRows};
 use std::{
     sync::atomic::{AtomicBool, Ordering},

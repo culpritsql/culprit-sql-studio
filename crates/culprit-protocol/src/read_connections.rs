@@ -126,7 +126,10 @@ impl ReadConnectionAttempt {
                 ReadConnectionStage::Acquire => matches!(phase.outcome, ReadConnectionOutcome::Failed { .. }),
                 // The acquisition can run out of time during any of these.
                 ReadConnectionStage::HandshakeAndLogin => {
-                    matches!(phase.outcome, ReadConnectionOutcome::Failed { .. } | ReadConnectionOutcome::Stopped { .. })
+                    matches!(
+                        phase.outcome,
+                        ReadConnectionOutcome::Failed { .. } | ReadConnectionOutcome::Stopped { .. }
+                    )
                 }
                 ReadConnectionStage::RouteSelection | ReadConnectionStage::Transport => matches!(
                     phase.outcome,

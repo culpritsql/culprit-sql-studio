@@ -135,7 +135,8 @@ fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals(
 fn a_connection_that_nobody_waits_for_is_unconfirmed_only_from_its_first_statement_on() {
     use ReadConnectionStage::{HandshakeAndLogin, SessionSetup, Transport};
     let left = ReadConnectionOutcome::Stopped { reason: culprit_model::error_detail::CollectionStop::Cancelled };
-    for (reached, unconfirmed) in [(None, 0), (Some(Transport), 0), (Some(HandshakeAndLogin), 0), (Some(SessionSetup), 2)]
+    for (reached, unconfirmed) in
+        [(None, 0), (Some(Transport), 0), (Some(HandshakeAndLogin), 0), (Some(SessionSetup), 2)]
     {
         let recorder = ReadConnectionRecorder::default();
         let attempt = recorder.begin();

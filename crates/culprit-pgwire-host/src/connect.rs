@@ -7,6 +7,7 @@ use std::time::Duration;
 #[cfg(test)]
 use culprit_model::AuthKind;
 use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass, SourceRefusal};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::i18n::Message;
 use culprit_model::{
     ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
@@ -15,7 +16,6 @@ use culprit_model::{
 };
 use culprit_protocol::connection::{ConnectionEndpoint, ConnectionSpec, ConnectionTransport, transport_error};
 use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_model::error_detail::CollectionStop;
 use culprit_read::{Connecting, ReaderObserver};
 
 /// Wire cancellation uses a separate connection that is outside the statement's recorded acquisition.

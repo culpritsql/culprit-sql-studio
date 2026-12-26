@@ -112,7 +112,8 @@ fn logins_that_were_not_accepted_dont_lengthen_the_rest_of_a_database_that_accep
     fleet.targets[0].schedules.truncate(1);
     let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
     let mut now = Duration::ZERO;
-    let rests = [(no_connection as fn() -> Outcome, 0), (no_connection, 60), (no_connection, 120), (no_connection, 120)];
+    let rests =
+        [(no_connection as fn() -> Outcome, 0), (no_connection, 60), (no_connection, 120), (no_connection, 120)];
     let slow = [(timed_out as fn() -> Outcome, 0), (timed_out, 60), (timed_out, 120), (timed_out, 240)];
     let full_again = [(no_connection as fn() -> Outcome, 120), (timed_out, 480)];
     for (outcome, rest) in rests.into_iter().chain(slow).chain(full_again) {
