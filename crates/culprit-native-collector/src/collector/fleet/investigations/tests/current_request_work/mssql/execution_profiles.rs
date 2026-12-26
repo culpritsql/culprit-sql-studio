@@ -37,6 +37,18 @@ async fn look_at_its_work(runtime: &mut Runtime, intent: &DiagnosticInvestigatio
     runtime.reconcile().await;
     assert_eq!(runtime.native_calls(), calls);
 }
+/// Its plan with the numbers so far arrives and is diagnosed.
+async fn read_its_plan(runtime: &mut Runtime, intent: &DiagnosticInvestigationIntent, job: &FocusedJob) {
+    let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
+    let execution = intent.native_execution().unwrap();
+    let (source, records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
+    runtime.fixture.backend.source_read_result = Some(Frame { source, records });
+    let result = runtime.execute(job).await;
+    runtime.finish(result.outcome).await;
+    let policies = runtime.policies();
+    let analyzed = analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await;
+    assert_eq!(analyzed.unwrap(), 1);
+}
 async fn asks_for_profiles(
     (source, records): (CollectionDescription, Vec<TelemetryRecord>),
     qualified: bool,
@@ -141,6 +153,35 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
     assert_eq!(recovered.source_reads.get(q), answered.source_reads.get(q));
     assert!(!runtime.enroll().await);
 }
+/// After an answer about a statement, the next question about the same one waits behind all others. So the plan of the
+/// first request is often read before anybody has looked at the second one, which then needs no read of its own.
+#[tokio::test]
+async fn a_request_that_is_looked_at_after_the_plan_was_read_takes_it_over_at_once() {
+    let q = SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile);
+    let mut runtime = asks_for_profiles(poll_of(&["42", "43"], "00000000000000AB"), true).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let intent = intent_of(&runtime, &job).await;
+    look_at_its_work(&mut runtime, &intent, &job).await;
+    assert!(runtime.enroll().await, "it asks for its plan");
+    let job = runtime.take_focus().await;
+    let first = intent_of(&runtime, &job).await;
+    assert_eq!(first.episode_id, intent.episode_id, "nobody has looked at the other one yet");
+    read_its_plan(&mut runtime, &first, &job).await;
+    runtime.reconcile().await;
+
+    let job = runtime.take_focus().await;
+    let second = intent_of(&runtime, &job).await;
+    assert_ne!(second.episode_id, first.episode_id);
+    look_at_its_work(&mut runtime, &second, &job).await;
+    let incidents = open_episodes(&runtime).await;
+    let stage_of = |id: &str| incidents.iter().find(|incident| incident.id == id).unwrap().source_reads.get(q).unwrap();
+    let (asked, took_over) = (stage_of(&first.episode_id), stage_of(&second.episode_id));
+    assert!(matches!(asked.state, SourceReadStageState::Answered { .. }) && asked.asked_as.is_none());
+    assert_eq!(took_over.state, asked.state);
+    assert_eq!(took_over.asked_as.as_deref(), Some(&asked.focus), "it says who asked");
+    assert!(!runtime.enroll().await, "nobody reads the plan again");
+}
 /// Two requests run the same statement with the same plan, so one profile answers both. One of their incidents can't
 /// take it, because this breaks a rule. The other one has it nevertheless.
 #[tokio::test]
@@ -170,17 +211,7 @@ async fn an_incident_that_refuses_a_shared_answer_does_not_take_it_from_the_othe
         let id = refused.id.clone();
         runtime.fixture.plant(move |change| change.episode.id == id && has_answer(&change.episode)).await;
 
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-        let execution = intent.native_execution().unwrap();
-        let (source, records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
-        runtime.fixture.backend.source_read_result = Some(Frame { source, records });
-        let result = runtime.execute(&job).await;
-        runtime.finish(result.outcome).await;
-        let policies = runtime.policies();
-        let analyzed =
-            analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await;
-        assert_eq!(analyzed.unwrap(), 1);
-
+        read_its_plan(&mut runtime, &intent, &job).await;
         for incident in open_episodes(&runtime).await {
             let stage = incident.source_reads.get(q).unwrap();
             if incident.id != refused.id {
