@@ -226,7 +226,7 @@ fn word_invalid(v: &InvalidIndex<'_>) -> Words {
                         index = index,
                         table = &table_name,
                         n = missing.count,
-                        partitions = partitions(missing, &i.schema),
+                        tables = partitions(missing, &i.schema),
                         unique = if i.is_unique { "yes" } else { "no" }
                     ),
                 ),
@@ -263,5 +263,5 @@ pub fn partitions(missing: &MissingIndexParts, schema: &str) -> String {
     if more == 0 {
         return format::list(&named);
     }
-    t!("check.invalid_index.incomplete.and_more", partitions = named.join(", "), n = more)
+    t!("check.invalid_index.incomplete.and_more", tables = named.join(", "), n = more)
 }

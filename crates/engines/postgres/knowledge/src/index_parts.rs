@@ -145,7 +145,7 @@ pub fn finish(index: &IndexStat, missing: &MissingIndexParts, server_version: &s
 /// What to do about the missing parts, in words. The statements of [`finish`] do it as far as they can.
 pub fn how_to_finish(index: &IndexStat, missing: &MissingIndexParts) -> String {
     let (name, columns) = (&index.name, format::list(&index.columns));
-    let (n, partitions) = (missing.count, partitions(missing, &index.schema));
+    let (n, tables) = (missing.count, partitions(missing, &index.schema));
     let mut sentences = Vec::new();
     if missing.count > 0 && missing.of_a_constraint {
         sentences.push(t!(
@@ -153,7 +153,7 @@ pub fn how_to_finish(index: &IndexStat, missing: &MissingIndexParts) -> String {
             index = name,
             columns = columns,
             n = n,
-            partitions = partitions
+            tables = tables
         ));
     } else if missing.count > 0 {
         sentences.push(t!(
@@ -161,7 +161,7 @@ pub fn how_to_finish(index: &IndexStat, missing: &MissingIndexParts) -> String {
             index = name,
             columns = columns,
             n = n,
-            partitions = partitions
+            tables = tables
         ));
     } else if missing.foreign.is_none() {
         sentences.push(t!("common.bring_back.postgres_incomplete_unnoticed", index = name, columns = columns));
@@ -177,7 +177,7 @@ pub fn how_to_finish(index: &IndexStat, missing: &MissingIndexParts) -> String {
     if let Some(foreign) = &missing.foreign {
         sentences.push(t!(
             "common.bring_back.postgres_incomplete_foreign",
-            partition = format!("{}.{}", foreign.schema, foreign.name),
+            table = format!("{}.{}", foreign.schema, foreign.name),
             index = name
         ));
     }
