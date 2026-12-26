@@ -123,11 +123,11 @@ fn waits_of_one_page_count_everybody_and_nobody_twice() {
 }
 
 /// One of the requests whose rows nobody takes.
-fn of_client(session: &str, application: &str, host: &str) -> DerivedParticipant {
+fn of_client(session: &str, application: &str, host: &str, statement: &str) -> DerivedParticipant {
     let mut entry = with(
         waited(session, FIRST, Some(1_900)),
         Statement::Suffered {
-            statement: DerivedStatement { identity: Some(native("s")), ..DerivedStatement::new(sql("SELECT 1")) },
+            statement: DerivedStatement { identity: Some(native(statement)), ..DerivedStatement::new(sql("SELECT 1")) },
         },
     );
     entry.client = Some(ActivityClient {
@@ -139,7 +139,7 @@ fn of_client(session: &str, application: &str, host: &str) -> DerivedParticipant
 }
 
 #[test]
-fn a_case_about_a_client_says_how_many_waited_for_which_application_and_from_which_hosts() {
+fn a_case_about_a_client_says_which_name_its_connections_give_and_from_which_hosts_they_came() {
     let told = |client: &KnownClient, waiters: u32, entries: Vec<DerivedParticipant>| {
         let mut untaken = case(entries);
         let evidence = vec![made_up_engine::receipt(&made_up_engine::request("75"))];
@@ -163,19 +163,24 @@ fn a_case_about_a_client_says_how_many_waited_for_which_application_and_from_whi
         headline(&judged).unwrap()
     };
     let shop = KnownClient::Program { login: "shop".into(), application: "shop-api".into() };
-    let of = |session: &str, host: &str| of_client(session, "shop-api", host);
-    let others = "480 requests of shop-api waited at the same moment because their client didn't take the rows.";
+    let of = |session: &str, host: &str| of_client(session, "shop-api", host, "s");
+    let others = "480 requests with the application name shop-api waited at the same moment because their clients \
+                  didn't take the rows.";
     // Somebody who waits for a lock of the client isn't one of its requests.
-    let two = vec![of("75", "app-1"), of("76", "app-2"), of("77", "app-1"), of_client("78", "reports", "app-9")];
+    let two = vec![of("75", "app-1"), of("76", "app-2"), of("77", "app-1"), of_client("78", "reports", "app-9", "t")];
     assert_eq!(told(&shop, 480, two), format!("{others} The connections came from app-1 and app-2."));
     let five = (1..=5).map(|id| of(&(74 + id).to_string(), &format!("app-{id}"))).collect();
     let more = "The connections came from app-1, app-2, app-3 and 2 more.";
     assert_eq!(told(&shop, 480, five), format!("{others} {more}"));
-    let alone = "1 request of shop-api waited because its client didn't take the rows.";
+    // Two programs can both give the name of their driver. The answer doesn't call them one application.
+    let programs = vec![of("75", "app-1"), of_client("76", "shop-api", "app-2", "t")];
+    let both = "The connections came from app-1 and app-2. The requests ran at least 2 different statements.";
+    assert_eq!(told(&shop, 480, programs), format!("{others} {both}"));
+    let alone = "1 request with the application name shop-api waited because its client didn't take the rows.";
     assert_eq!(told(&shop, 1, vec![of("75", "")]), alone, "the server doesn't know the host");
 
     let unnamed = KnownClient::Statement { id: NativeIdentity::new("s") };
-    let mut entry = of_client("75", "", "app-1");
+    let mut entry = of_client("75", "", "app-1", "s");
     entry.client.as_mut().unwrap().application = None;
     assert_eq!(
         told(&unnamed, 3, vec![entry]),

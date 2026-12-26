@@ -625,14 +625,9 @@ fn many_waits_for_one_client_say_who_it_is() {
         shared_wait(&wait).render()
     };
     let shop = KnownClient::Program { login: "shop".into(), application: "shop-api".into() };
-    assert_eq!(
-        told(shop.clone(), 480),
-        format!("At {AT}, 480 requests of shop-api with the login shop waited for the client to take the rows.")
-    );
-    assert_eq!(
-        told(shop, 1),
-        format!("At {AT}, 1 request of shop-api with the login shop waited for the client to take the rows.")
-    );
+    let named = "with the application name shop-api and the login shop waited for the client to take the rows.";
+    assert_eq!(told(shop.clone(), 480), format!("At {AT}, 480 requests {named}"));
+    assert_eq!(told(shop, 1), format!("At {AT}, 1 request {named}"));
     assert_eq!(
         told(KnownClient::Statement { id: NativeIdentity::new("A") }, 3),
         format!("At {AT}, 3 requests with the same statement waited for the client to take the rows.")

@@ -123,6 +123,6 @@ test("a wait that many share says what it is for: a resource, a shortage or a cl
   expect(sharedWaitWords(wait({ kind: "resource", data: page }))).toBe("At 2026-11-22T10:00:00Z, 480 requests waited for the same resource: 7:1:99.");
   expect(sharedWaitWords(wait({ kind: "shortage", data: "execution-grant" }))).toContain("the same resource: SENDS_ROWS");
   const client = (client: Extract<DerivedSharedWait["waited_for"], { kind: "client" }>["data"]["client"]) => sharedWaitWords(wait({ kind: "client", data: { wait_type: "SENDS_ROWS", client } }));
-  expect(client({ kind: "program", login: "shop", application: "shop-api" })).toBe("At 2026-11-22T10:00:00Z, 480 requests of shop-api with the login shop waited for the client to take the rows.");
+  expect(client({ kind: "program", login: "shop", application: "shop-api" })).toBe("At 2026-11-22T10:00:00Z, 480 requests with the application name shop-api and the login shop waited for the client to take the rows.");
   expect(client({ kind: "statement", id: { id: "0xa1", qualifiers: {} } })).toContain("480 requests with the same statement waited for the client to take the rows.");
 });

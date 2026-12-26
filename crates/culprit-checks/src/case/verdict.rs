@@ -10,6 +10,7 @@ use culprit_model::{
     finding::Confidence,
     i18n::{Message, MessageValue},
     message,
+    plan::ActivityClient,
     time::ObservationBounds,
     workload::{
         family::{FamilyMember, StatementFamily},
@@ -21,7 +22,7 @@ use culprit_protocol::{
     blocking::{Contended, KnownClient},
     derived_diagnosis::{
         CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting,
-        participants::{DerivedParticipants, DerivedStatementIdentity, HeldAmount},
+        participants::{DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity, HeldAmount},
         responsibility::Responsibility,
     },
 };
@@ -358,8 +359,10 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     Some(Message::paragraph(said))
 }
 
-/// Who has to act if a client doesn't take its rows: which application it is, how many of its requests waited at once and
-/// from which hosts they came. `None` if the case is about something else.
+/// Who has to act if a client doesn't take its rows: the application name that its connections give, how many of its
+/// requests waited at once, from which hosts they came and how many statements they ran. Two programs can give the same
+/// name, such as the one of their driver, so nothing here says that it's one application. `None` if the case is about
+/// something else.
 fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
     let of_a_client = case.shared_waits.iter().filter_map(|wait| match &wait.waited_for {
         Contended::Client(wait_for) => Some((waiters(wait), &wait_for.client)),
@@ -374,32 +377,48 @@ fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
         }
         KnownClient::Statement { .. } => message!("view.case.headline.unnamed_client", n = requests, count = count),
     };
-    let mut hosts: Vec<String> = Vec::new();
-    for host in case.entries.iter().filter_map(|entry| host_of(entry, client)) {
-        if !hosts.iter().any(|known| known == host) {
-            hosts.push(host.into());
+    let (mut hosts, mut statements) = (Vec::new(), Vec::new());
+    for entry in case.entries.iter().filter(|entry| is_request_of(entry, client)) {
+        let host = entry.client.as_ref().and_then(|client| client.host.as_deref());
+        if let Some(host) = host.filter(|host| !host.is_empty() && !hosts.contains(host)) {
+            hosts.push(host);
+        }
+        for statement in ran(entry) {
+            if !statements.contains(&statement) {
+                statements.push(statement);
+            }
         }
     }
-    if hosts.is_empty() {
-        return Some(waited);
+    let mut said = vec![waited];
+    if !hosts.is_empty() {
+        let hosts = first_of(hosts.into_iter().map(Message::from).collect());
+        said.push(message!("view.case.headline.client_hosts", hosts = hosts));
     }
-    let hosts = first_of(hosts.into_iter().map(Message::from).collect());
-    let came_from = message!("view.case.headline.client_hosts", hosts = hosts);
-    Some(Message::paragraph(vec![waited, came_from]))
+    // The case can leave some of the requests out.
+    if statements.len() > 1 {
+        let count = MessageValue::Count(statements.len() as f64);
+        said.push(message!("view.case.headline.client_statements", n = statements.len(), count = count));
+    }
+    Some(Message::paragraph(said))
 }
 
-/// Somebody else in the case, such as a session that waits for a lock of this client, has a host that says nothing here.
-fn host_of<'p>(entry: &'p DerivedParticipant, client: &KnownClient) -> Option<&'p str> {
-    let known = entry.client.as_ref()?;
-    let runs = |id: &NativeIdentity| {
-        let mut own = entry.statements.iter().map(|known| &known.statement().identity);
-        own.any(|own| matches!(own, Some(DerivedStatementIdentity::Native(own)) if own == id))
-    };
-    let is_own = match client {
-        KnownClient::Program { login, application } => known.program() == Some((login, application)),
-        KnownClient::Statement { id } => runs(id),
-    };
-    known.host.as_deref().filter(|host| is_own && !host.is_empty())
+/// Somebody else in the case, such as a session that waits for a lock of this client, says nothing about the client.
+fn is_request_of(entry: &DerivedParticipant, client: &KnownClient) -> bool {
+    match client {
+        KnownClient::Program { login, application } => {
+            entry.client.as_ref().and_then(ActivityClient::program) == Some((login, application))
+        }
+        KnownClient::Statement { id } => ran(entry).any(|own| own == id),
+    }
+}
+
+/// What the request itself ran, by the server's own name. The query history has other names for the same statement.
+fn ran(entry: &DerivedParticipant) -> impl Iterator<Item = &NativeIdentity> {
+    entry.statements.iter().filter_map(|known| match (known, &known.statement().identity) {
+        (DerivedParticipantStatement::Previous { .. }, _) => None,
+        (_, Some(DerivedStatementIdentity::Native(id))) => Some(id),
+        _ => None,
+    })
 }
 
 /// What they had together of what ran short at that look. `None` if that isn't known of each of them.
