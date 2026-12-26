@@ -25,7 +25,10 @@ use crate::capture_fixtures::transaction_metadata::seen_by_the_poll_before;
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::evidence::EvidenceCapture;
-use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result, t};
+use culprit_model::{
+    NativeActivityIdentity, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result,
+    t,
+};
 use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,

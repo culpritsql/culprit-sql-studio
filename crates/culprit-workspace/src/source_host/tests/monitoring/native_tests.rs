@@ -1,6 +1,7 @@
 //! Real source-owned admission through normal enrollment, the fleet controller and the sealed Outbox.
 
 use super::*;
+use crate::checks_synthesis::case_reading::Claimed;
 use crate::{NewConnection, secrets::Memory};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{AuthKind, Environment};
