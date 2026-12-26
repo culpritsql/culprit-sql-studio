@@ -1,14 +1,6 @@
-//! Owner contributions to the configuration, index, plan and query check slots.
+//! Owner contributions to the index, plan and query check slots.
 
 pub trait NativeChecks: Send + Sync {
-    /// Configuration decisions and wording from the admitted native owner.
-    fn configuration<'s>(
-        &self,
-        _source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        Ok(None)
-    }
-
     /// Statistic references recorded in a compiled native plan, if this engine retains them.
     fn compiled_plan_statistics<'a>(
         &self,

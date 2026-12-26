@@ -1,5 +1,4 @@
-//! MySQL and MariaDB checks and check-side helpers.
+//! The checks of MySQL and MariaDB about waiting. They follow two checks of other engines in the order, so they join their
+//! engine's own list together with those.
 
-pub(crate) mod cluster_health;
-pub(crate) mod missing_histogram;
 pub(crate) mod row_lock_waits;

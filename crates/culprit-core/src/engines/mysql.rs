@@ -9,12 +9,12 @@ pub(super) struct Mysql;
 
 impl NativeEngineSpec for Mysql {
     super::provide_policies! {
-        checks: NativeChecks,
         scan: NativeScan,
     }
 
     super::decline_policies! {
         cached_plans: NativeCachedPlans,
+        checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
@@ -32,16 +32,6 @@ impl NativeEngineSpec for Mysql {
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         None
-    }
-}
-
-impl super::NativeChecks for Mysql {
-    fn configuration<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_mysql_knowledge::ID)?;
-        Ok(Some(Box::new(culprit_mysql_knowledge::checks::ConfigDiagnosis)))
     }
 }
 

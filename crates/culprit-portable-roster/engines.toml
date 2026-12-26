@@ -215,6 +215,7 @@ incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family 
 conditions = { condition = "own_conditions::MysqlOriginalCondition" }
 reports = "own_reports::MysqlReport"
 counted = "digest_history::CountedDigests"
+prepared = "own_checks::MysqlPrepared"
 
 [[engines]]
 package = "culprit-sqlite-portable"

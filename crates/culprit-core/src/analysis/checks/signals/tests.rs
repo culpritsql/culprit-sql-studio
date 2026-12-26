@@ -5,7 +5,6 @@ use super::{
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::mysql::missing_histogram::MissingHistogramCheck;
 use crate::analysis::checks::test_own_run;
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, WaitStat};
@@ -24,6 +23,7 @@ use culprit_mssql::{
     hot_rows, lock_escalations,
     pressure_checks::page_latch,
 };
+use culprit_mysql_knowledge::histograms::DECLARATION as MISSING_HISTOGRAM;
 use culprit_postgres_knowledge::{
     dead_rows::DECLARATION as DEAD_ROWS, hot_updates::DECLARATION as HOT_UPDATES,
     jit_overhead::DECLARATION as JIT_OVERHEAD, table_bloat::DECLARATION as TABLE_BLOAT,
@@ -1199,7 +1199,7 @@ fn histograms_for_guessed_filter_columns() {
     // As the parser records it: the plan's facts, not its display properties, are what the checks read.
     crate::analysis::plan_fixture::edit(plan, |plan| plan.root.facts_mut().estimated_filtered_percent = Some(10.0));
     s.histograms = Some(vec![]);
-    let all = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s);
+    let all = test_own_run(&MISSING_HISTOGRAM, &s);
     let f: Vec<&Finding> = all.iter().filter(|f| f.subject.name.ends_with(&format!(".{}", table.name))).collect();
     assert_eq!(f.len(), 1, "{all:?}");
     assert_eq!(f[0].title, format!("MySQL guesses how many {} rows match flavor: no histogram", table.name));
@@ -1215,23 +1215,19 @@ fn histograms_for_guessed_filter_columns() {
         kind: Some("singleton".into()),
         buckets: Some(3.0),
     }]);
-    assert!(
-        !crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).iter().any(|f| f.title.contains("flavor"))
-    );
+    assert!(!test_own_run(&MISSING_HISTOGRAM, &s).iter().any(|f| f.title.contains("flavor")));
     // MariaDB collects them with ANALYZE … PERSISTENT. Its guess is that the condition keeps every row: MySQL's 10%
     // isn't one there.
     s.histograms = Some(vec![]);
     s.server.product = "MariaDB 11.8.9".into();
-    assert!(
-        crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).iter().all(|f| !f.title.contains("flavor"))
-    );
+    assert!(test_own_run(&MISSING_HISTOGRAM, &s).iter().all(|f| !f.title.contains("flavor")));
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |fixture| {
         let root = &mut fixture.root;
         root.props.insert("filtered".into(), "100".into());
         root.facts_mut().estimated_filtered_percent = Some(100.0);
     });
-    let maria = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s);
+    let maria = test_own_run(&MISSING_HISTOGRAM, &s);
     let f = maria.iter().find(|f| f.title.contains("flavor")).unwrap();
     assert!(f.title.starts_with("MariaDB guesses"));
     assert!(
@@ -1241,7 +1237,7 @@ fn histograms_for_guessed_filter_columns() {
     );
     // MySQL 5.7 has no histograms: no finding at all.
     s.histograms = None;
-    assert!(crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &s).is_empty());
+    assert!(test_own_run(&MISSING_HISTOGRAM, &s).is_empty());
 }
 
 #[test]

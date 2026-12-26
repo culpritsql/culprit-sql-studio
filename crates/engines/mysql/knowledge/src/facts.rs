@@ -194,6 +194,13 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
+    pub fn cluster_health(&self) -> Option<&ClusterHealth> {
+        match self {
+            Self::ClusterHealth(health) => Some(health),
+            _ => None,
+        }
+    }
+
     pub fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription<Focus>> {
         match self {
             Self::MetadataLockContextScope(description) => Some(description),

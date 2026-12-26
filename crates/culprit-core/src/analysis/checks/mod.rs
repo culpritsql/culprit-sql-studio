@@ -152,6 +152,7 @@ macro_rules! check_table {
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
                 // The engine's own list has them. The last step of the move takes this whole match with it.
+                Listed::Mysql(Mysql::ClusterHealth | Mysql::MissingHistogram) => {}
                 Listed::Postgres(
                     Postgres::DeadRows
                     | Postgres::HotUpdates
@@ -220,7 +221,6 @@ check_table! {
     SIGNALS {
         Shared::SequenceCapacity => signals::sequence_capacity::SequenceCapacityCheck,
         Shared::OperationalErrors => signals::operational_errors::OperationalErrorsCheck,
-        Mysql::ClusterHealth => mysql::cluster_health::ClusterHealthCheck,
         Shared::FailingQuery => signals::FailingQueryCheck,
         Shared::PlanningTime => signals::PlanningTimeCheck,
         Shared::LogVolume => signals::LogVolumeCheck,
@@ -232,7 +232,6 @@ check_table! {
         Shared::SampledShare => signals::SampledShareCheck,
         Shared::BigResult => signals::BigResultCheck,
         Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
-        Mysql::MissingHistogram => mysql::missing_histogram::MissingHistogramCheck,
         Shared::LargeRows => signals::LargeRowsCheck,
         Shared::SlowStorage => signals::SlowStorageCheck,
         Shared::ConnectionChurn => signals::ConnectionChurnCheck,

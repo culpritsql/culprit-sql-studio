@@ -1,29 +1,31 @@
-//! Bind the histogram owner's typed plan evidence to this admitted acquisition.
+use crate::analysis::checks::test_own_run;
+use culprit_check_kit::{Contributions, Scan, statement_handle::admitted_plans};
+use culprit_model::CheckEngines;
+use culprit_mysql_knowledge::{
+    checks::CLUSTER_HEALTH,
+    galera::ClusterHealth,
+    histograms::{DECLARATION as MISSING_HISTOGRAM, histogram_queries, histogram_steps},
+};
 
-use crate::Finding;
-use crate::analysis::checks::context::CheckContext;
-use culprit_check_kit::Contributed;
-
-use culprit_model::SnapshotBase;
-#[cfg(test)]
-use culprit_mysql_knowledge::histograms::histogram_steps;
-use culprit_mysql_knowledge::histograms::{HistogramDiagnosis, histogram_queries};
-
-check!(MissingHistogramCheck: culprit_mysql_knowledge::histograms::DECLARATION, kit = run);
-
-pub(crate) fn bind(
-    source: crate::ResolvedSnapshot<'_>,
-    base: &SnapshotBase,
-) -> culprit_model::Result<HistogramDiagnosis> {
-    let evidence = histogram_queries(base, source.wire().queries(), source.plans())?;
-    Ok(HistogramDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence)))
+#[test]
+fn cluster_health_checks_only_observed_unavailability_or_material_flow_control() {
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
+    assert!(test_own_run(&CLUSTER_HEALTH, &snapshot).is_empty());
+    for (ready, paused, expected) in [(None, 0.0, false), (Some(true), 0.1, true), (Some(false), 0.0, true)] {
+        crate::facts::mysql::set_cluster_health(
+            &mut snapshot,
+            Some(ClusterHealth { ready, flow_control_paused: Some(paused), ..Default::default() }),
+        )
+        .unwrap();
+        let findings = test_own_run(&CLUSTER_HEALTH, &snapshot);
+        assert_eq!(!findings.is_empty(), expected);
+        if let Some(finding) = findings.first() {
+            assert!(finding.metrics.iter().any(|metric| metric.value == paused));
+            assert_eq!(finding.facts.signal_slot, Some(culprit_model::finding::DashboardSignalSlot::OperationalHealth));
+        }
+    }
 }
 
-fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind(context.source, context.base())?)
-}
-
-#[cfg(test)]
 fn observed_relation(schema: Option<&str>, table: &str) -> culprit_model::PlanRelationName {
     culprit_model::PlanRelationName {
         catalog: None,
@@ -32,7 +34,6 @@ fn observed_relation(schema: Option<&str>, table: &str) -> culprit_model::PlanRe
     }
 }
 
-#[cfg(test)]
 #[test]
 fn histogram_admission_uses_the_typed_relation_and_its_own_access_paths() {
     use culprit_model::plan::NodeKind;
@@ -79,7 +80,6 @@ fn histogram_admission_uses_the_typed_relation_and_its_own_access_paths() {
     }
 }
 
-#[cfg(test)]
 #[test]
 fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
@@ -121,23 +121,23 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
         filler
     }));
     queries.push(query);
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let alone = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+    let everyone = culprit_portable_roster::builtin_roster();
     let paired = snapshot.checked_pair().unwrap();
-    let readings =
-        histogram_queries(paired.base(), snapshot.queries(), culprit_model::CheckEngines::Admitted(&roster).plans())
-            .unwrap();
-    assert_eq!(readings.len(), 20);
-    assert!(!readings.iter().any(|reading| reading.id == "excluded"));
-    let all = culprit_portable_roster::builtin_roster();
-    let readings =
-        histogram_queries(paired.base(), snapshot.queries(), culprit_model::CheckEngines::Admitted(&all).plans())
-            .unwrap();
-    assert_eq!(readings.len(), 20, "A foreign plan cannot spend a local histogram slot");
-    assert_eq!(readings.last().unwrap().id, "last-admitted");
-    assert_eq!(readings.last().unwrap().position, 20, "Keep positions in the original workload");
+    let supplied = Contributions::default();
+    let owner = everyone.require(&snapshot.server.engine).unwrap();
+    let scan = Scan::open(paired.base(), owner, &supplied, crate::engines::builtin_analysis_policies()).unwrap();
+    for roster in [&alone, &everyone] {
+        let plans = CheckEngines::Admitted(roster).plans();
+        let readings = histogram_queries(&scan, &admitted_plans(paired.base(), snapshot.queries(), plans).unwrap());
+        assert_eq!(readings.len(), 20, "A foreign plan cannot spend a local histogram slot");
+        assert!(!readings.iter().any(|reading| reading.id == "excluded"));
+        assert_eq!(readings.last().unwrap().id, "last-admitted");
+        assert_eq!(readings.last().unwrap().position, 20, "Keep positions in the original workload");
+    }
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     queries.remove(0);
-    let findings = crate::analysis::checks::test_kit_run(&MissingHistogramCheck, &snapshot);
+    let findings = test_own_run(&MISSING_HISTOGRAM, &snapshot);
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].queries[0].id, "last-admitted");
 }

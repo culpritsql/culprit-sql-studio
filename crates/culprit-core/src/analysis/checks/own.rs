@@ -262,6 +262,8 @@ mod clickhouse_tests;
 #[cfg(test)]
 pub(in crate::analysis::checks) mod mssql_tests;
 #[cfg(test)]
+mod mysql_tests;
+#[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]
 mod tests;

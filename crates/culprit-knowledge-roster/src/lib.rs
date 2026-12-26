@@ -688,6 +688,7 @@ macro_rules! engine_places {
             mssql: $crate::mssql::own_checks::MssqlPrepared<'s>,
             postgres: $crate::postgres::own_checks::PostgresPrepared<'s>,
             yugabyte: $crate::yugabyte::own_checks::YugabytePrepared<'s>,
+            mysql: $crate::mysql::own_checks::MysqlPrepared<'s>,
             sqlite: $crate::sqlite::own_checks::SqlitePrepared<'s>,
             clickhouse: $crate::clickhouse::own_checks::ClickhousePrepared<'s>,
         }
@@ -722,6 +723,15 @@ macro_rules! engine_places {
                         on_index: |fact: &$on_index| match fact { $on_index::Yugabyte(own) => Some(own), _ => None },
                         planned: |fact: &$planned| match fact { $planned::Yugabyte(own) => Some(own), _ => None },
                         prepared: |prepared| &prepared.yugabyte,
+                    }),
+                    Box::new(Place {
+                        engine: $crate::mysql::ID,
+                        fact: |fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None },
+                        recorded: |_| None,
+                        measured: |_| None,
+                        on_index: |_| None,
+                        planned: |_| None,
+                        prepared: |prepared| &prepared.mysql,
                     }),
                     Box::new(Place {
                         engine: $crate::sqlite::ID,

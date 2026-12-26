@@ -1,0 +1,96 @@
+//! The checks that only MySQL and MariaDB have, and what each reads. Their host goes through this list and names none of
+//! them.
+
+use crate::{
+    checks::{self, ClusterHealthDiagnosis, ConfigDiagnosis},
+    facts::MysqlFact,
+    galera::ClusterHealth,
+    histograms::{self, HistogramDiagnosis, histogram_queries},
+};
+use culprit_check_kit::{
+    Check, CheckDecl, Contributed, SharedCheck,
+    index_findings::links::CatalogLinks,
+    own_checks::{CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
+    own_history::{Comparison, OwnHistory},
+};
+use culprit_model::{BaselineReference, DatabaseIdentity, Result, ServerInfo, reports::advice::IndexCandidate};
+use std::convert::Infallible;
+
+pub type MysqlPrepared<'s> = NothingShared<'s>;
+
+impl<Row: 'static, Read: 'static, Focus: 'static> OwnChecks for MysqlFact<Row, Read, Focus> {
+    type Listed = crate::MysqlCheck;
+    type Recorded = Infallible;
+    type Measured = Infallible;
+    type OnIndex = Infallible;
+    type Planned = Infallible;
+    type Prepared<'s> = MysqlPrepared<'s>;
+    const CHECKS: &'static [OwnCheck<Self>] = &[
+        OwnCheck {
+            declaration: &checks::CLUSTER_HEALTH,
+            place: CheckPlace::After(SharedCheck::OperationalErrors),
+            observed: Some(|facts| facts.only(Self::cluster_health).is_some_and(ClusterHealth::is_known)),
+            bind: |evidence| {
+                let health = evidence.facts().only(Self::cluster_health).cloned();
+                Ok(Box::new(ClusterHealthDiagnosis::bind(Contributed::new(evidence.origin(), health))))
+            },
+        },
+        OwnCheck {
+            declaration: &histograms::DECLARATION,
+            place: CheckPlace::After(SharedCheck::UntrustedConstraint),
+            observed: None,
+            bind: |evidence| {
+                let queries = histogram_queries(evidence.scan(), &evidence.plans()?);
+                Ok(Box::new(HistogramDiagnosis::bind(Contributed::new(evidence.origin(), queries))))
+            },
+        },
+    ];
+
+    /// A scan reads the health of its cluster itself. No check reads another fact, and a capture that was attached to the scan
+    /// can be about another server.
+    fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
+        matches!(self, Self::ClusterHealth(_))
+    }
+
+    fn settings_check<'s>(_: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(Some(Box::new(ConfigDiagnosis)))
+    }
+
+    fn beside<'s>(
+        _: SharedCheck,
+        _: &'static CheckDecl,
+        _: &dyn OwnEvidence<'s, Self>,
+    ) -> Result<Option<Box<dyn Check + 's>>> {
+        Ok(None)
+    }
+}
+
+/// A scan records neither that the optimizer asks for an index nor that a table can't have one.
+impl<Row: 'static, Read: 'static, Focus: 'static> OwnIndexAdvice for MysqlFact<Row, Read, Focus> {
+    fn permits_index_on(_: &OwnFacts<'_, Self>, _: CatalogRead<'_>, _: &str, _: &str) -> bool {
+        true
+    }
+
+    fn requested_indexes(_: &dyn OwnEvidence<'_, Self>, _: &CatalogLinks<'_>) -> Result<Vec<IndexCandidate>> {
+        Ok(Vec::new())
+    }
+}
+
+/// Nothing in a scan takes its start from an earlier one. Only saved captures show a recent pause of a cluster, and they are
+/// compared before they become a fact.
+impl<Row: 'static, Read: 'static, Focus: 'static> OwnHistory for MysqlFact<Row, Read, Focus> {
+    fn comparison(&self) -> Option<Comparison<Self>> {
+        None
+    }
+
+    fn baselines(_: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
+        Vec::new()
+    }
+}
+
+impl<Row: 'static, Read: 'static, Focus: 'static> OwnDashboard for MysqlFact<Row, Read, Focus> {
+    fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
+        OwnTiles::default()
+    }
+}

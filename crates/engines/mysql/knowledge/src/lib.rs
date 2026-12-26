@@ -36,6 +36,7 @@ pub mod operational_sections;
 pub mod operations;
 mod own_answers;
 pub mod own_catalog;
+pub mod own_checks;
 pub mod own_conditions;
 mod own_failures;
 mod own_health;

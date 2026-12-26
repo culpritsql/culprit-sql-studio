@@ -34,23 +34,15 @@ fn observed_position(base: &SnapshotBase, target: &culprit_model::PlanRelationNa
 }
 
 /// Admit this owner's plans before taking the most expensive statements.
-/// A plan from another engine cannot supply histogram evidence or spend a slot.
-pub fn histogram_queries<F: culprit_model::plan::NativePlanFacts, C, V, W>(
-    base: &SnapshotBase,
-    originals: &[QueryStat<culprit_model::plan::PlanWire<F>, C, V, W>],
-    plans: culprit_model::CheckPlans<'_>,
-) -> Result<Vec<HistogramQuery>> {
-    Ok(culprit_check_kit::statement_handle::application_plan_rows(base, originals, plans)?
-        .filter_map(|(position, query, reading)| {
-            let plan = reading.portable().filter(|plan| plan.engine == crate::ID)?;
-            Some(HistogramQuery {
-                id: query.id.clone(),
-                position,
-                total_time_ms: query.total_time_ms,
-                steps: histogram_steps(base, &query.text, plan),
-            })
+/// A plan from another engine cannot supply histogram evidence or spend a slot. `plans` has one place for each statement.
+pub fn histogram_queries(scan: &Scan<'_>, plans: &[Option<&PortablePlan>]) -> Vec<HistogramQuery> {
+    let own = |position: usize| plans.get(position).copied().flatten().filter(|plan| plan.engine == crate::ID);
+    scan.application_queries()
+        .filter_map(|(position, query)| {
+            let steps = histogram_steps(scan.base(), &query.text, own(position)?);
+            Some(HistogramQuery { id: query.id.clone(), position, total_time_ms: query.total_time_ms, steps })
         })
-        .collect())
+        .collect()
 }
 
 pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) -> Vec<HistogramStep> {

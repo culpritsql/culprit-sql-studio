@@ -241,7 +241,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
         let supplied = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&supplied).unwrap();
         let context = super::CheckContext::new(source, &scan).unwrap();
-        let check = super::bound(&context).unwrap();
+        let check = super::own::settings_check(&context).unwrap();
         assert_eq!(check.is_some(), supported);
         if let Some(check) = check {
             let declaration = check.declaration();
@@ -252,14 +252,6 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
             for owner in roster.engines() {
                 assert_eq!(declaration.applies(owner, &[]), engine.id() == owner.id());
             }
-        }
-        for other in [MYSQL].iter().filter(|id| **id != engine.id()) {
-            let evaluator = crate::native_spec(roster.require(other).unwrap());
-            assert!(
-                evaluator.checks().configuration(source).is_err(),
-                "{other:?} accepted settings for {:?}",
-                engine.id()
-            );
         }
     }
 }
