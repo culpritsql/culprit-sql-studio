@@ -1,7 +1,7 @@
 use super::*;
 use crate::indexes::catalog::KeyLayout;
 use crate::views::comparison::CatalogRows;
-use culprit_check_kit::test_support::{ScanFixture, counted_for, profile::PROFILE};
+use culprit_check_kit::test_support::{ScanFixture, profile::PROFILE};
 use culprit_model::{
     CounterStart,
     catalog::{ConstraintKind, TableStorage},
@@ -660,13 +660,21 @@ fn a_restart_or_a_dated_reset_explains_counters_that_started_over() {
     assert!(told(|_| {}));
     assert!(told(|fields| fields.server.started_at = Some("2026-10-01T12:02:00Z".into())));
     assert!(!told(|fields| fields.server.started_at = Some("2026-10-01T12:02:01Z".into())));
-    fn reset(fields: &mut culprit_model::SnapshotBaseFields, seconds_after_the_first_scan: f64) {
-        let hours = 24.0 - seconds_after_the_first_scan / 3600.0;
-        let from = counted_for(hours, fields.taken_at.as_str(), CounterStart::StatisticsReset);
-        fields.tables.iter_mut().for_each(|table| table.counted_from.clone_from(&from));
-    }
-    assert!(told(|fields| reset(fields, 120.0)));
-    assert!(!told(|fields| reset(fields, 121.0)));
+    let started_over = |at: &str, proof| {
+        let from = Some(CountedFrom { at: UtcInstant::parse(at).unwrap(), proof });
+        let after = shop().with(|fields| {
+            fields.indexes.iter_mut().for_each(|index| index.reads = Some(0.0));
+            fields.tables.iter_mut().for_each(|table| table.counted_from.clone_from(&from));
+        });
+        let events = NEXT_DAY.events(Some(shop()), after, vec![]);
+        events.into_iter().map(|event| (event.source, event.at)).collect::<Vec<_>>()
+    };
+    use CounterStart::{ServerStart, StatisticsReset};
+    let seen_by_scans = [(EventSource::Scans, ScanFixture::TAKEN_AT.to_owned())];
+    assert_eq!(started_over("2026-10-10T12:02:00Z", StatisticsReset), seen_by_scans);
+    let reset = "2026-10-10T12:02:01Z";
+    assert_eq!(started_over(reset, StatisticsReset), [(EventSource::Database, reset.to_owned())]);
+    assert_eq!(started_over(reset, ServerStart), [], "a restart is an event of its own");
     let unread = NEXT_DAY.events(Some(shop()), shop(), vec![]);
     assert!(unread.is_empty());
 }

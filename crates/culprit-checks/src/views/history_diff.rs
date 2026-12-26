@@ -10,7 +10,7 @@ use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
-    CountedFrom, Profile, UtcInstant,
+    CountedFrom, CounterStart, Profile, UtcInstant,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
@@ -851,10 +851,16 @@ fn usage_reset<Identity>(
     {
         return;
     }
-    // Counters the server says started after the scan before (a database-wide statistics reset): already the window.
+    let gone = message!("engine.history.usage.gone");
+    // The server says itself that all counters started after the scan before.
     if let (Some(from), Some(then)) = (c.counted_from, epoch(p.taken_at))
         && from.at.epoch_seconds() > then + SAME_TIME
     {
+        if from.proof == CounterStart::StatisticsReset {
+            let title = message!("engine.history.usage.database");
+            let event = ChangeEvent::new(EventKind::StatsReset, EventSource::Database, USAGE, from.at.as_str(), title);
+            out.push(event.object(USAGE).detail(gone));
+        }
         return;
     }
     let every_counter_read = c.catalog.indexes.is_full();
@@ -911,7 +917,6 @@ fn usage_reset<Identity>(
     if tables.is_empty() {
         return;
     }
-    let gone = message!("engine.history.usage.gone");
     if counted >= 4 && started_over * 2 > counted {
         out.push(
             ChangeEvent::new(
