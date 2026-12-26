@@ -2,13 +2,16 @@
 
 use crate::{
     checks::config::PostgresConfigDiagnosis,
+    dead_rows::{self, DeadRowsDiagnosis},
     facts::PostgresFact,
     hot_updates::{self, HotUpdatesDiagnosis},
     jit_overhead::{self, JitOverheadDiagnosis},
     maintenance::FreezeAge,
     multixact::{self, AgeReading, MultixactAgeDiagnosis},
-    settings::cohort::PostgresSettingsRead,
+    retention::RetentionSnapshot,
+    settings::cohort::{PostgresConfigurationAdvice, PostgresSettingsRead},
     worker_shortfall::{self, ParallelWorkerShortfallDiagnosis},
+    xid_age::{self, XidAgeDiagnosis},
 };
 use culprit_check_kit::{
     Check, Contributed, SharedCheck,
@@ -17,7 +20,7 @@ use culprit_check_kit::{
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::{Comparison, OwnHistory},
 };
-use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate};
+use culprit_model::{BaselineReference, Result, reports::advice::IndexCandidate, resources::OpenTransaction};
 use std::convert::Infallible;
 
 pub type PostgresPrepared<'s> = NothingShared<'s>;
@@ -37,6 +40,21 @@ where
             place: CheckPlace::After(SharedCheck::ParameterSensitive),
             observed: None,
             bind: |_| Ok(Box::new(ParallelWorkerShortfallDiagnosis)),
+        },
+        OwnCheck {
+            declaration: &dead_rows::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::Config),
+            observed: None,
+            bind: |evidence| {
+                let settings = Contributed::new(evidence.origin(), settings_advice(evidence));
+                Ok(Box::new(DeadRowsDiagnosis::bind(cleanup_holders(evidence)).with_configuration(Some(settings))))
+            },
+        },
+        OwnCheck {
+            declaration: &xid_age::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::Config),
+            observed: None,
+            bind: |evidence| Ok(Box::new(XidAgeDiagnosis::bind(cleanup_holders(evidence)))),
         },
         OwnCheck {
             declaration: &multixact::DECLARATION,
@@ -62,8 +80,7 @@ where
     ];
 
     fn settings_check<'s>(evidence: &dyn OwnEvidence<'s, Self>) -> Result<Option<Box<dyn Check + 's>>> {
-        let database = evidence.scan().base().fields().identity.as_ref();
-        let advice = PostgresSettingsRead::advice(evidence.facts().only(Self::settings_read), database);
+        let advice = settings_advice(evidence);
         Ok(Some(Box::new(PostgresConfigDiagnosis::bind(Contributed::new(evidence.origin(), Some(advice))))))
     }
 }
@@ -106,6 +123,27 @@ where
     fn tiles(_: &DashboardFacts<'_, Self>) -> OwnTiles {
         OwnTiles::default()
     }
+}
+
+fn settings_advice<'s, Row, Focus, Actor, Original, Conflicts, Replay>(
+    evidence: &dyn OwnEvidence<'s, PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>>,
+) -> PostgresConfigurationAdvice
+where
+    PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>: 'static,
+{
+    let database = evidence.scan().base().fields().identity.as_ref();
+    PostgresSettingsRead::advice(evidence.facts().only(PostgresFact::settings_read), database)
+}
+
+/// The transactions and slots that keep this database's dead rows from being cleaned up.
+fn cleanup_holders<'s, Row, Focus, Actor, Original, Conflicts, Replay>(
+    evidence: &dyn OwnEvidence<'s, PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>>,
+) -> Contributed<Vec<OpenTransaction>>
+where
+    PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>: 'static,
+{
+    let retention = evidence.facts().only(PostgresFact::retention);
+    Contributed::new(evidence.origin(), retention.map(RetentionSnapshot::data_cleanup_holders).unwrap_or_default())
 }
 
 fn freeze_ages<'s, Row, Focus, Actor, Original, Conflicts, Replay>(

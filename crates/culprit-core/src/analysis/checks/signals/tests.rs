@@ -22,7 +22,10 @@ use culprit_model::{
 };
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_mssql::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
-use culprit_postgres_knowledge::{hot_updates::DECLARATION as HOT_UPDATES, jit_overhead::DECLARATION as JIT_OVERHEAD};
+use culprit_postgres_knowledge::{
+    dead_rows::DECLARATION as DEAD_ROWS, hot_updates::DECLARATION as HOT_UPDATES,
+    jit_overhead::DECLARATION as JIT_OVERHEAD,
+};
 use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -1719,7 +1722,7 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
     });
     let qual = s.tables[0].qualified();
     let table_name = s.tables[0].name.clone();
-    let maint = crate::analysis::checks::maintenance::dead_rows(&s);
+    let maint = test_own_run(&DEAD_ROWS, &s);
     let sf = maint
         .iter()
         .find(|f| f.id.as_str() == format!("dead-rows:scale-factor:{qual}"))
@@ -1742,7 +1745,7 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
 
     // Explicitly disabled per-table autovacuum is flagged with RESET fix SQL.
     s.tables[0].storage.as_mut().unwrap().options.push("autovacuum_enabled=false".into());
-    let maint = crate::analysis::checks::maintenance::dead_rows(&s);
+    let maint = test_own_run(&DEAD_ROWS, &s);
     let disabled = maint
         .iter()
         .find(|f| f.id.as_str() == format!("dead-rows:autovacuum-disabled:{qual}"))

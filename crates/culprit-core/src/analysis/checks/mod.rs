@@ -143,10 +143,12 @@ macro_rules! check_table {
                 // The engine's own list has them. The last step of the move takes this whole match with it.
                 Listed::Mssql(Mssql::DamagedPages | Mssql::MissingIndex | Mssql::TuningAdvice) => {}
                 Listed::Postgres(
-                    Postgres::HotUpdates
+                    Postgres::DeadRows
+                    | Postgres::HotUpdates
                     | Postgres::JitOverhead
                     | Postgres::MultixactAge
-                    | Postgres::ParallelWorkerShortfall,
+                    | Postgres::ParallelWorkerShortfall
+                    | Postgres::XidAge,
                 ) => {}
             };
         };
@@ -183,8 +185,6 @@ check_table! {
     MAINTENANCE {
         Shared::StaleStatistics => maintenance::StaleStatsCheck,
         Mssql::HeapTable => maintenance::HeapTableCheck,
-        Postgres::DeadRows => maintenance::DeadRowsCheck,
-        Postgres::XidAge => maintenance::XidAgeCheck,
     }
     CONFIG {
         Shared::Config => config::ConfigCheck,

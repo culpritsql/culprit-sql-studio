@@ -1,15 +1,7 @@
 //! PostgreSQL checks and check-side helpers.
 
 pub(crate) mod checkpoint_pressure;
-pub(crate) mod dead_rows;
 pub(crate) mod table_bloat;
-pub(crate) mod xid_age;
-
-pub(crate) fn data_cleanup_holders(snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::resources::OpenTransaction> {
-    crate::facts::PostgresFact::retention_in(snapshot)
-        .map(culprit_postgres_knowledge::retention::RetentionSnapshot::data_cleanup_holders)
-        .unwrap_or_default()
-}
 
 pub(crate) fn invalid_index_check<'a>(
     source: crate::ResolvedSnapshot<'a>,

@@ -1,5 +1,4 @@
-//! Maintenance checks: statistics gone stale, heaps, dead rows autovacuum hasn't reached, and transaction ID age.
-//! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
+//! Maintenance checks that Core still lists itself: statistics gone stale, and heaps. The engines list the others.
 
 pub(crate) use crate::Finding;
 
@@ -8,10 +7,6 @@ pub(crate) mod stale_stats;
 mod words;
 
 pub(crate) use crate::analysis::checks::mssql::heap_table::HeapTableCheck;
-pub(crate) use crate::analysis::checks::postgres::dead_rows::DeadRowsCheck;
-#[cfg(test)]
-pub(crate) use crate::analysis::checks::postgres::dead_rows::dead_rows;
-pub(crate) use crate::analysis::checks::postgres::xid_age::XidAgeCheck;
 pub(crate) use stale_stats::StaleStatsCheck;
 #[cfg(test)]
 pub(crate) use stale_stats::stale_stats;

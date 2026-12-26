@@ -112,10 +112,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
 
     /// What held cleanup back when the scan ran. Two such reads are refused, and so is one of another engine.
     pub fn retention_in<Scan: ScanFacts<Self>>(scan: &Scan) -> Option<&RetentionSnapshot> {
-        match scan.place(Place::Own(&Self::is_retention_read)).ok()?? {
-            Self::RetentionRead(read) => Some(read),
-            _ => None,
-        }
+        scan.place(Place::Own(&Self::is_retention_read)).ok()??.retention()
     }
 
     pub fn retention_in_mut<Scan: ScanFacts<Self>>(scan: &mut Scan) -> Option<&mut RetentionSnapshot> {
@@ -132,8 +129,12 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         scan.fill(Place::Own(&Self::is_retention_read), read.map(|read| Self::RetentionRead(Box::new(read))))
     }
 
+    pub fn retention(&self) -> Option<&RetentionSnapshot> {
+        if let Self::RetentionRead(read) = self { Some(read) } else { None }
+    }
+
     fn is_retention_read(&self) -> bool {
-        matches!(self, Self::RetentionRead(_))
+        self.retention().is_some()
     }
 
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)

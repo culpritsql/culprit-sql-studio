@@ -407,7 +407,7 @@ mod tests {
             options: vec!["autovacuum_enabled=false".into()],
             ..Default::default()
         });
-        let findings = crate::analysis::checks::maintenance::dead_rows(&s);
+        let findings = crate::analysis::checks::test_own_run(&culprit_postgres_knowledge::dead_rows::DECLARATION, &s);
         let base = findings.iter().find(|f| f.id == "dead-rows:public.orders").expect("base dead-rows finding");
         assert_eq!(base.severity, Severity::High);
         assert!(!findings.iter().any(|f| f.id == "dead-rows:autovacuum-disabled:public.orders"));

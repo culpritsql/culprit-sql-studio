@@ -2,15 +2,15 @@
 //! locales/en.json, and moving them there must not change a word of English.
 
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::builtins;
 use crate::analysis::checks::pressure::words::pin;
+use crate::analysis::checks::{builtins, test_own_run};
 use crate::analysis::waits::snapshot_with;
 use culprit_model::catalog::TableStorage;
 use culprit_model::{
     catalog::{Setting, StatisticsInfo},
     resources::{CleanupHolder, OpenTransaction},
 };
-use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_postgres_knowledge::{dead_rows::DECLARATION as DEAD_ROWS, maintenance::FreezeAge};
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.retain(|x| x.name != name);
@@ -232,7 +232,7 @@ fn scale_advice_requires_measured_churn_and_preserves_independent_analyze_policy
     orders.deletes = None;
     options(orders, &["autovacuum_analyze_scale_factor=0.001"]);
     let scale = |snapshot: &Snapshot| {
-        super::dead_rows(snapshot).into_iter().find(|f| f.id == "dead-rows:scale-factor:public.orders")
+        test_own_run(&DEAD_ROWS, snapshot).into_iter().find(|f| f.id == "dead-rows:scale-factor:public.orders")
     };
     assert!(scale(&snapshot).is_none());
     table(&mut snapshot, "orders").updates = Some(250_000.0);
@@ -262,7 +262,7 @@ fn disabled_autovacuum_reports_only_measured_row_counts_including_zero() {
     for (live, dead) in [(None, Some(0.0)), (Some(0.0), None), (None, None)] {
         let products = table(&mut snapshot, "products");
         (products.rows, products.dead_rows) = (live, dead);
-        let finding = super::dead_rows(&snapshot)
+        let finding = test_own_run(&DEAD_ROWS, &snapshot)
             .into_iter()
             .find(|finding| finding.id == "dead-rows:autovacuum-disabled:public.products")
             .unwrap();
