@@ -1,10 +1,14 @@
 //! Whom the sessions of a poll wait for, and how many wait for them in the whole cluster, asked as the poll's last question.
+//! A poll that doesn't ask it asks for the SQL of new statements instead.
 //!
 //! The lock view names transactions, and each session of this node shows its own. The two are joined by that name and by
 //! nothing else. A statement without a transaction has no name in the view. The session history says that its session waits
 //! and in which part of a table, so its blocker is only concluded: everybody who waits there waits for the same one.
 use super::lock_waits::{LockWaits, MAX_ASKED, Sample, Wait, read_lock_waits, read_samples};
-use crate::{activity::session_id, family::activity_point::BackendPoint};
+use crate::{
+    activity::session_id,
+    family::{activity_point::BackendPoint, statement_texts},
+};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
     ActivityKey, Counter, ErrorCode, Result, UtcInstant,
@@ -15,7 +19,8 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, TransactionWaitOwner,
     activity::{ActivityBlockingStatus, ActivityFrame, ActivityWait, CountedWaiters, LockWait},
-    text_query::NoticeRead,
+    query_definitions::seen::SeenStatements,
+    text_query::{NoticeRead, TimedQuery},
 };
 use std::{
     cmp::Reverse,
@@ -36,6 +41,7 @@ const WRITE: &str = "RPCWait: TableWrite";
 pub struct Polled {
     pub frame: ActivityFrame<BackendPoint>,
     pub(super) node: String,
+    pub(super) compatibility: u32,
 }
 
 /// What a poll leaves for the next one.
@@ -80,40 +86,54 @@ impl LastAnswer {
 }
 
 impl Polled {
-    /// Adds who waits for whom. The poll is complete without it, so it only says it if that couldn't be read.
-    pub async fn with_blockers<R: NoticeRead>(
+    /// Asks the poll's last question. The poll is complete without the answer, so it only says it if there's none.
+    /// Who waits for whom comes before the SQL of a statement, which the next poll can still ask for.
+    pub async fn with_last_question<R: NoticeRead + TimedQuery>(
         mut self,
         reader: &mut R,
         last: Option<&LastAnswer>,
+        seen: Option<&dyn SeenStatements>,
     ) -> Result<(ActivityFrame<BackendPoint>, LastAnswer)> {
         let now = UtcInstant::parse(&self.frame.snapshot.at)?;
         let mut last = last.map(|last| last.at(&now, &self.frame.rows)).unwrap_or_default();
-        if !self.is_worth_asking(&last) {
-            return Ok((self.frame, last));
-        }
-        let unread = match last.failed.clone() {
-            Some((_, why)) => Some(why),
-            None => match self.read(reader).await {
-                Ok(answer) => {
-                    self.attach(&answer);
-                    last.nobody_waited = answer.locks.waits.is_empty();
-                    last.harmless.extend(self.harmless(&last).map(|key| (key, now.clone())).collect::<Vec<_>>());
-                    answer.unread
-                }
-                Err(error) if error.code == ErrorCode::PermissionDenied => {
-                    let right = DeclaredRight::everywhere("yb_db_admin");
-                    Some(UnreadAnswer::Refused(SourceRefusal::missing_right(&[right])))
-                }
-                Err(error) => Some(UnreadAnswer::because_of(&error)),
-            },
+        let is_worth_asking = self.is_worth_asking(&last);
+        let unread = if is_worth_asking && last.failed.is_none() {
+            self.ask_for_blockers(reader, &mut last, now).await
+        } else {
+            if let Some(seen) = seen.filter(|_| statement_texts::sessions_name_statements(self.compatibility)) {
+                let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+                statement_texts::learn(reader, seen, grammar, &mut self.frame).await;
+            }
+            last.failed.as_ref().filter(|_| is_worth_asking).map(|(_, why)| why.clone())
+        };
+        self.frame.snapshot.coverage.unread_blockers = unread.filter(|_| !self.frame.rows.is_empty());
+        Ok((self.frame, last))
+    }
+
+    /// Why the answer is missing or isn't whole.
+    async fn ask_for_blockers<R: NoticeRead>(
+        &mut self,
+        reader: &mut R,
+        last: &mut LastAnswer,
+        now: UtcInstant,
+    ) -> Option<UnreadAnswer> {
+        let unread = match self.read(reader).await {
+            Ok(answer) => {
+                self.attach(&answer);
+                last.nobody_waited = answer.locks.waits.is_empty();
+                last.harmless.extend(self.harmless(last).map(|key| (key, now.clone())).collect::<Vec<_>>());
+                answer.unread
+            }
+            Err(error) if error.code == ErrorCode::PermissionDenied => {
+                let right = DeclaredRight::everywhere("yb_db_admin");
+                Some(UnreadAnswer::Refused(SourceRefusal::missing_right(&[right])))
+            }
+            Err(error) => Some(UnreadAnswer::because_of(&error)),
         };
         // Another failure, such as a part of a table that is just starting on another node, can be over by the next poll.
         let rests = matches!(unread, Some(UnreadAnswer::Refused(_) | UnreadAnswer::Stopped(CollectionStop::TimedOut)));
-        if let (true, None, Some(why)) = (rests, &last.failed, &unread) {
-            last.failed = Some((now, why.clone()));
-        }
-        self.frame.snapshot.coverage.unread_blockers = unread.filter(|_| !self.frame.rows.is_empty());
-        Ok((self.frame, last))
+        last.failed = unread.clone().filter(|_| rests).map(|why| (now, why));
+        unread
     }
 
     /// A session can only keep others waiting for as long as its transaction is open, and they can all be on other nodes.

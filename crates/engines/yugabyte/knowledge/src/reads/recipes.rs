@@ -80,7 +80,7 @@ const STATS_AND_CLUSTER: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read
 
 // Recipe ID and version, purpose, read, budget, rights, statements.
 reads! {
-    "yugabyte.activity", 7, Baseline, [Route::Activity], activity::LIMIT, STATS_AND_CLUSTER, activity::statements;
+    "yugabyte.activity", 8, Baseline, [Route::Activity], activity::LIMIT, STATS_AND_CLUSTER, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], progress::LIMIT, ALL_STATS, progress::statements;
     "yugabyte.operational", 3, Baseline, [Route::Operational], PAGES, STATS_AND_CLUSTER, operational::statements;
     "yugabyte.statement-counters", 4, Baseline, [Route::Snapshot(Statements)], paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;

@@ -23,6 +23,10 @@ impl MeteredQuery for After {
     }
 }
 
+impl TimedQuery for After {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
+
 impl NoticeRead for After {
     fn notices(&self) -> u64 {
         0
@@ -53,6 +57,7 @@ async fn a_poll_stays_verified_if_its_last_question_cost_the_connection_and_only
             port: 5433,
             budget: CollectionBudget::default(),
             last: LastBlockers::default(),
+            seen: None,
             observed: None,
         };
         assert!(!reader.verify().await.unwrap(), "nothing was read yet");

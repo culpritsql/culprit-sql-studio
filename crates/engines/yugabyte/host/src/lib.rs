@@ -112,6 +112,9 @@ impl TelemetryProvider for YugabyteBinding {
     fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.0.journal_sessions(journal);
     }
+    fn remember_statements(&self, seen: std::sync::Arc<dyn culprit_protocol::query_definitions::seen::SeenStatements>) {
+        self.0.remember_statements(seen);
+    }
     async fn check_lost_read(
         &self,
         sessions: &culprit_protocol::lost_read::RecordedSessions,

@@ -4,7 +4,9 @@ use crate::family::rights;
 use crate::{
     activity::local,
     docdb::clock_sql,
-    family::{activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql},
+    family::{
+        activity::ActivityRow, activity_point::BackendPoint, catalog::statistics_visibility_sql, statement_texts,
+    },
     paged_capture::PageRead,
     probe::{AshRequests, decode_probe, nodes_sql},
     reads::{
@@ -18,9 +20,10 @@ use crate::{
 use culprit_check_kit::statement_changes::MAX_LISTED;
 use culprit_model::{DatabaseIdentity, SourceFailure};
 use culprit_protocol::{
-    SnapshotScope, SourcePartition,
+    CollectionTarget, SnapshotScope, SourcePartition,
+    query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
-    text_query::{ArrayParameter, NoticeRead, QueryRead, Row},
+    text_query::{ArrayParameter, NoticeRead, QueryRead, Row, TimedQuery},
 };
 use std::collections::BTreeSet;
 
@@ -31,6 +34,8 @@ struct Session {
     probe: Row,
     /// Whether the node has more statements than a read lists.
     crowded: bool,
+    /// Whether nobody waits for anybody.
+    calm: bool,
     sent: Vec<String>,
 }
 
@@ -44,9 +49,24 @@ impl QueryRead for Session {
         self.query(sql, limit).await
     }
 }
+impl TimedQuery for Session {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
 impl NoticeRead for Session {
     fn notices(&self) -> u64 {
         0
+    }
+}
+
+/// Every statement is new to it.
+struct Forgetful;
+#[async_trait::async_trait]
+impl SeenStatements for Forgetful {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Ok(vec![None; ids.len()])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -67,8 +87,9 @@ impl Session {
                 let allowed = Some("t");
                 vec![row(&[("start", Some(BACKEND)), ("end", Some(NOW)), ("all_stats", allowed), ("allowed", allowed)])]
             }
-            _ if sql.contains("pg_stat_activity") && !sql.contains("pg_stat_progress") => vec![actor()],
-            _ if sql.contains("yb_lock_status") => vec![nameless_wait()],
+            _ if sql == statement_texts::sql() => vec![],
+            _ if sql.contains("pg_stat_activity") && !sql.contains("pg_stat_progress") => vec![actor(self.calm)],
+            _ if sql.contains("yb_lock_status") => vec![nameless_wait(self.calm)],
             _ => vec![],
         }
     }
@@ -81,7 +102,7 @@ fn survey(crowded: bool) -> Row {
     row(&[&work[..], &[("statements", Some(statements)), ("observed_at", Some(NOW))]].concat())
 }
 
-fn actor() -> Row {
+fn actor(has_just_begun: bool) -> Row {
     row(&[
         ("observed_at", Some(NOW)),
         ("pid", Some("42")),
@@ -93,18 +114,20 @@ fn actor() -> Row {
         ("state", Some("active")),
         ("wait_event_type", Some("RPCWait")),
         ("wait_event", Some("TableWrite")),
-        ("elapsed_ms", Some("2000")),
+        ("elapsed_ms", Some(if has_just_begun { "20" } else { "2000" })),
+        ("query_id", Some("5")),
     ])
 }
 
 /// Only the history can say whether this is the session above.
-fn nameless_wait() -> Row {
+fn nameless_wait(is_over: bool) -> Row {
+    let blocker = (!is_over).then_some("271eb7d968894163b4f92f6cdc82cd89");
     row(&[
         ("observed_at", Some(NOW)),
         ("settings", Some("3")),
         ("transactions", Some("2")),
         ("tablet", Some("a994aa242378432")),
-        ("blocker", Some("271eb7d968894163b4f92f6cdc82cd89")),
+        ("blocker", blocker),
         ("kind", Some("relation")),
         ("statements", Some("1")),
         ("longest_ms", Some("1500")),
@@ -132,14 +155,21 @@ fn servers() -> [Row; 3] {
 async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> Result<()> {
     match route {
         Route::Activity => {
-            let poll = activity::capture(session, HOST, PORT, &budget).await?;
-            let (frame, _) = poll.with_blockers(session, None).await?;
-            assert_eq!(frame.snapshot.coverage.unread_blockers, None);
+            let mut last = None;
+            // The second poll sees the wait end. The third one has nothing to ask about it, and wants to know the SQL.
+            for calm in [false, true, true] {
+                session.calm = calm;
+                let poll = activity::capture(session, HOST, PORT, &budget).await?;
+                let (frame, answer) = poll.with_last_question(session, last.as_ref(), Some(&Forgetful)).await?;
+                let coverage = frame.snapshot.coverage;
+                assert_eq!((coverage.unread_blockers, coverage.unread_texts), (None, None));
+                last = Some(answer);
+            }
             Ok(())
         }
         Route::MaintenanceProgress => {
             let selected: BackendPoint = local::qualify(
-                ActivityRow::decode(&actor(), "42", culprit_yugabyte_portable::PROFILE.grammar())?.unwrap(),
+                ActivityRow::decode(&actor(false), "42", culprit_yugabyte_portable::PROFILE.grammar())?.unwrap(),
                 NODE,
             )?;
             let origin = RequestOrigin {
@@ -188,7 +218,7 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
         let mut stopped = vec![];
         for server in servers() {
             let known = decode_probe(&server, Some(NODE.into())).unwrap();
-            let mut session = Session { probe: server, crowded: false, sent: vec![] };
+            let mut session = Session { probe: server, crowded: false, calm: false, sent: vec![] };
             let budget = CollectionBudget::default().intersection(&read.limit);
             let mut outcome = run(read.route, &mut session, budget.clone()).await;
             if matches!(read.route, Route::Snapshot(PageRead::Statements)) && outcome.is_ok() {
@@ -256,7 +286,7 @@ fn only_activity_and_progress_use_short_telemetry_deadlines() {
 #[tokio::test]
 async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
     for (server, sees_all) in servers().into_iter().zip([true, true, false]) {
-        let mut session = Session { probe: server, crowded: false, sent: vec![] };
+        let mut session = Session { probe: server, crowded: false, calm: false, sent: vec![] };
         let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
         capture.describe(&mut session).await.unwrap();
         capture.begin(&mut session).await.unwrap();

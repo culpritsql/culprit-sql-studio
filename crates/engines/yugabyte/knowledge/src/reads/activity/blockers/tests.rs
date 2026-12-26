@@ -6,8 +6,9 @@ use crate::{
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope, StateSourceCoverage, time::canonical_time};
 use culprit_protocol::{
-    NativeReadContext, SourcePartition,
+    CollectionTarget, NativeReadContext, SourcePartition,
     activity::{ActivityPopulation, ActivitySnapshotDescription, CountedSessions},
+    query_definitions::seen::SeenStatement,
     text_query::{ArrayParameter, QueryRead, Row},
 };
 use std::{collections::VecDeque, future::Future};
@@ -25,6 +26,7 @@ struct Server {
     replies: VecDeque<Result<Vec<Row>>>,
     named: Vec<String>,
     asked: usize,
+    asked_for_sql: usize,
     /// Set if the view says something beside its rows.
     says: u64,
 }
@@ -37,6 +39,10 @@ impl QueryRead for Server {
         self.replies.pop_front().expect("nobody needs the history")
     }
     async fn query_array_rows(&mut self, sql: &str, named: ArrayParameter, _: usize) -> Result<Vec<Row>> {
+        if sql == statement_texts::sql() {
+            self.asked_for_sql += 1;
+            return Ok(vec![]);
+        }
         assert!(sql.contains("yb_lock_status"), "{sql}");
         assert_eq!(self.asked, 0, "a poll asks once");
         let ArrayParameter::Text(named) = named else { panic!("the transactions are texts") };
@@ -44,6 +50,10 @@ impl QueryRead for Server {
         self.named = named;
         self.replies.pop_front().expect("nobody asks the view")
     }
+}
+
+impl TimedQuery for Server {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
 }
 
 impl NoticeRead for Server {
@@ -126,6 +136,20 @@ fn poll(rows: Vec<BackendPoint>) -> Polled {
             rows,
         },
         node: NODE.into(),
+        compatibility: 150_012,
+    }
+}
+
+/// Every statement is new to it.
+struct Forgetful;
+
+#[async_trait::async_trait]
+impl SeenStatements for Forgetful {
+    async fn known(&self, _: &CollectionTarget, ids: &[String]) -> Result<Vec<Option<SeenStatement>>> {
+        Ok(vec![None; ids.len()])
+    }
+    async fn keep(&self, _: &CollectionTarget, _: Vec<SeenStatement>) -> Result<()> {
+        panic!("nobody showed a statement")
     }
 }
 
@@ -221,7 +245,7 @@ impl Told {
 }
 
 fn ask_server(poll: Polled, mut server: Server, last: Option<&LastAnswer>) -> Told {
-    let (frame, last) = ready(poll.with_blockers(&mut server, last)).unwrap();
+    let (frame, last) = ready(poll.with_last_question(&mut server, last, Some(&Forgetful))).unwrap();
     assert!(frame.snapshot.is_valid(), "{:?}", frame.snapshot);
     assert!(frame.rows.iter().all(BackendPoint::is_valid), "{:#?}", frame.rows);
     assert_eq!(frame.context.observed_until, frame.snapshot.observed_until);
@@ -268,6 +292,29 @@ fn a_poll_asks_only_if_a_wait_can_last_a_second_or_the_last_answer_had_one() {
     assert!(is_asked(vec![], &waited.last));
     let over = ask(vec![holder()], vec![Ok(vec![seen(&[])])]);
     assert!(!is_asked(vec![], &over.last));
+}
+
+#[test]
+fn a_poll_asks_for_the_sql_of_a_statement_only_if_it_doesn_t_ask_who_waits() {
+    let runs = |ms| {
+        let mut runs = session(3, Some("TableRead"), Some(WAITER), ms);
+        runs.query_hash = Some("7".into());
+        runs
+    };
+    let refused = ask(vec![runs(1_000)], vec![Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "no"))]);
+    for (ms, last, compatibility, asked) in [
+        (999, calm(), 140_000, (0, 1)),
+        (999, calm(), 139_999, (0, 0)),
+        (1_000, calm(), 140_000, (1, 0)),
+        // The view isn't asked again so soon after it was refused.
+        (1_000, refused.last.clone(), 140_000, (0, 1)),
+    ] {
+        let server = Server { replies: [Ok(vec![seen(&[])])].into(), ..Server::default() };
+        let poll = Polled { compatibility, ..poll(vec![runs(ms)]) };
+        let told = ask_server(poll, server, Some(&last));
+        assert_eq!((told.server.asked, told.server.asked_for_sql), asked, "{ms} ms, {compatibility}");
+        assert_eq!(told.frame.snapshot.coverage.unread_texts, None);
+    }
 }
 
 #[test]

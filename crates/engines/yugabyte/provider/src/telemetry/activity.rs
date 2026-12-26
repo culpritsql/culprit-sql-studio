@@ -2,7 +2,12 @@
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{CollectionBudget, SourceShutdown, activity::ActivityFrame, text_query::NoticeRead};
+use culprit_protocol::{
+    CollectionBudget, SourceShutdown,
+    activity::ActivityFrame,
+    query_definitions::seen::SeenStatements,
+    text_query::{NoticeRead, TimedQuery},
+};
 use culprit_read::{LastRead, NativeFrozenCapture};
 use culprit_yugabyte_knowledge::{
     family::activity_point::BackendPoint,
@@ -22,18 +27,24 @@ pub struct ActivityReader<R = ReadSession> {
     port: u16,
     budget: CollectionBudget,
     last: LastBlockers,
+    seen: Option<Arc<dyn SeenStatements>>,
     observed: Option<Observed>,
 }
 
 /// A poll that `capture` has verified.
 struct Observed {
     generation: Option<u64>,
-    /// The question for the blockers cost the connection. Nothing was read after it, so the poll stays verified.
+    /// The poll's last question cost the connection. Nothing was read after it, so the poll stays verified.
     ended: bool,
 }
 
 impl ActivityReader {
-    pub(crate) fn new(connector: Connector, budget: &CollectionBudget, last: LastBlockers) -> Self {
+    pub(crate) fn new(
+        connector: Connector,
+        budget: &CollectionBudget,
+        last: LastBlockers,
+        seen: Option<Arc<dyn SeenStatements>>,
+    ) -> Self {
         let budget = budget.intersection(&Route::Activity.declared().limit);
         Self {
             host: connector.host.clone(),
@@ -41,19 +52,21 @@ impl ActivityReader {
             io: ReadSession::new(connector, budget.clone()),
             budget,
             last,
+            seen,
             observed: None,
         }
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead + NoticeRead> NativeFrozenCapture for ActivityReader<R> {
+impl<R: NativeRead + NoticeRead + TimedQuery> NativeFrozenCapture for ActivityReader<R> {
     type Frame = ActivityFrame<BackendPoint>;
     type Work = ClientReadMetrics;
     async fn observe(&mut self) -> Result<Self::Frame> {
         self.observed = None;
         let poll = capture(&mut self.io, &self.host, self.port, &self.budget).await?;
         let generation = self.io.connection_generation();
-        let (frame, answer) = poll.with_blockers(&mut self.io, self.last.get().as_deref()).await?;
+        let last = self.last.get();
+        let (frame, answer) = poll.with_last_question(&mut self.io, last.as_deref(), self.seen.as_deref()).await?;
         self.last.set(Arc::new(answer));
         self.observed = Some(Observed { generation, ended: self.io.connection_ended() });
         Ok(frame)

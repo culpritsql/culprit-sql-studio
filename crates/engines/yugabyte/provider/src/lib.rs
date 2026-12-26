@@ -41,7 +41,8 @@ use culprit_model::{
 };
 use culprit_model::{ErrorCode, Profile};
 use culprit_pgwire_host::{BorrowedQuery, Connector, INTERACTIVE, SqlExecutor};
-use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec, query_definitions::seen::SeenStatements};
+use culprit_read::LastRead;
 use culprit_yugabyte_knowledge::interactive::{YsqlProgress, YsqlSessions};
 use culprit_yugabyte_knowledge::scan::YugabyteAcquisition;
 
@@ -66,6 +67,8 @@ pub struct YugabyteProvider {
     environment: Environment,
     last_statements: paged::LastStatements,
     last_blockers: telemetry::activity::LastBlockers,
+    /// What the reads before have learned, wherever the host keeps it.
+    seen: LastRead<dyn SeenStatements>,
 }
 
 impl YugabyteProvider {
@@ -89,6 +92,7 @@ impl YugabyteProvider {
             environment: spec.environment,
             last_statements: Default::default(),
             last_blockers: Default::default(),
+            seen: Default::default(),
         })
     }
 
@@ -156,6 +160,10 @@ impl YugabyteProvider {
 
     pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.connector.journal_sessions(journal);
+    }
+
+    pub fn remember_statements(&self, seen: std::sync::Arc<dyn SeenStatements>) {
+        self.seen.set(seen);
     }
 
     pub async fn lost_read(
@@ -255,7 +263,7 @@ impl YugabyteProvider {
         PageReader::new(self.connector.clone(), read, budget, self.last_statements.clone())
     }
     pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget) -> ActivityReader {
-        ActivityReader::new(self.connector.clone(), budget, self.last_blockers.clone())
+        ActivityReader::new(self.connector.clone(), budget, self.last_blockers.clone(), self.seen.get())
     }
     pub fn read_progress(
         &self,

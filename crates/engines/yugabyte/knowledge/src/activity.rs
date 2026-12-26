@@ -4,6 +4,7 @@ pub mod local;
 use crate::family::{
     activity::{self, ActivityRow, LockWaits, UserNames, ViewColumns},
     session_text::TextColumns,
+    statement_texts::sessions_name_statements,
 };
 use culprit_model::{
     ClientName, Counter, ErrorDetail, Result, message,
@@ -26,8 +27,10 @@ const LOCK_WAITS: LockWaits = LockWaits::Hidden;
 /// | 283, 22 | 127 to 233 | 7.7 |
 const COLUMNS: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::LookedUp };
 
-pub fn selected_query(limit: usize) -> String {
-    activity::query_layout(COLUMNS, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", LOCK_WAITS, limit)
+/// `compatibility` is the release of PostgreSQL that the server is built on.
+pub fn selected_query(compatibility: u32, limit: usize) -> String {
+    let columns = ViewColumns { query_id: sessions_name_statements(compatibility), ..COLUMNS };
+    activity::query_layout(columns, BACKENDS, ",a.yb_backend_xid::text AS transaction_id", LOCK_WAITS, limit)
 }
 
 pub fn target_query(pid: u32) -> String {
@@ -369,7 +372,7 @@ mod tests {
     #[test]
     fn both_polls_keep_the_most_useful_sessions_and_count_no_waiter_that_they_cannot_see() {
         let live = |cluster| live_query(42, &LiveLayout { cluster, node: cluster, transaction: true });
-        for sql in [selected_query(501), live(false), live(true)] {
+        for sql in [selected_query(150_012, 501), live(false), live(true)] {
             assert!(sql.contains("count(*) OVER () AS rows_in_scope,NULL::bigint AS waiting_rows FROM"), "{sql}");
             assert!(sql.find("ORDER BY").unwrap() < sql.find(" LIMIT ").unwrap(), "{sql}");
             assert!(sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.waiting_rows::text AS waiting_rows"));

@@ -1,4 +1,4 @@
-//! A node-qualified YSQL metadata baseline. SQL text has a separate acquisition, and `blockers` asks for the locks.
+//! A node-qualified YSQL metadata baseline. `blockers` asks for the locks after it, or for the SQL of new statements.
 mod blockers;
 mod lock_waits;
 
@@ -15,10 +15,14 @@ use culprit_protocol::{
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
 };
 
-use crate::{activity::local, family::rights::ALL_STATS, probe::Probe};
+use crate::{
+    activity::local,
+    family::{rights::ALL_STATS, statement_texts},
+    probe::Probe,
+};
 
-/// Three metadata reads at either bound, one local frame, the session's own setup, the lock view and the session history,
-/// within a short deadline.
+/// Three metadata reads at either bound, one local frame, the session's own setup, and then the lock view with the session
+/// history or one question for the SQL of new statements, within a short deadline.
 pub(super) const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: 500,
     page_rows: 500,
@@ -28,9 +32,13 @@ pub(super) const LIMIT: CollectionBudget = CollectionBudget {
     ..CollectionBudget::upper_limits()
 };
 
-pub(super) fn statements(read: &Registration, _: &Probe) -> Result<Vec<String>> {
-    let poll = crate::activity::selected_query(read.limit.max_snapshot_rows as usize + 1);
-    Ok(vec![poll, lock_waits::lock_waits_sql(), lock_waits::samples_sql()])
+pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
+    let poll = crate::activity::selected_query(server.compatibility, read.limit.max_snapshot_rows as usize + 1);
+    let mut statements = vec![poll, lock_waits::lock_waits_sql(), lock_waits::samples_sql()];
+    if statement_texts::sessions_name_statements(server.compatibility) {
+        statements.push(statement_texts::sql());
+    }
+    Ok(statements)
 }
 
 pub async fn capture<R: NoticeRead>(
@@ -41,7 +49,7 @@ pub async fn capture<R: NoticeRead>(
 ) -> Result<Polled> {
     let before = metadata::read(reader, host, port).await?;
     let notices = reader.notices();
-    let sql = crate::activity::selected_query(budget.max_snapshot_rows as usize + 1);
+    let sql = crate::activity::selected_query(before.probe.compatibility, budget.max_snapshot_rows as usize + 1);
     let read_session = &mut *reader;
     let read = local::acquire(
         &before.probe.oid.to_string(),
@@ -90,5 +98,6 @@ pub async fn capture<R: NoticeRead>(
     if !snapshot.is_valid() {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(Polled { frame: ActivityFrame { context, snapshot, rows: observations }, node: before.node })
+    let frame = ActivityFrame { context, snapshot, rows: observations };
+    Ok(Polled { frame, node: before.node, compatibility: before.probe.compatibility })
 }
