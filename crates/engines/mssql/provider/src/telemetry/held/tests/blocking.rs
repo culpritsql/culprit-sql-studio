@@ -66,7 +66,8 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
 fn the_follow_up_may_send_every_query_that_a_chain_can_need_and_keeps_every_tighter_limit() {
     let budget = bounded_budget(&CollectionBudget::default());
     assert_eq!(budget.max_queries, 16);
-    assert_eq!(bounded("mssql.activity", &CollectionBudget::default()).max_queries, 8);
+    let poll = bounded("mssql.activity", &CollectionBudget::default()).max_queries;
+    assert_eq!(poll, 9, "the second try without the memory hint is the only thing beyond eight");
     assert_eq!(ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries, 15);
     assert_eq!(budget.statement_timeout_ms, 1_000);
     assert_eq!(budget.total_timeout_ms, 15_000);

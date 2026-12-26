@@ -14,6 +14,8 @@ use culprit_protocol::{CollectionBudget, NativeReadContext, activity::ActivityFr
 
 const MAX_BASELINE_ROWS: u32 = 500;
 pub const MAX_BASELINE_READER_QUERIES: u32 = 7;
+/// A server that refuses the hint about the memory of a poll has run nothing of it, and is asked once more without it.
+pub const MAX_POLL_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + 1;
 /// Two local authority checks, the activity, and one participant recheck.
 const CLOSURE_QUERIES: u32 = 8;
 /// Two additional endpoint snapshots for a selected schema-lock victim.
@@ -33,7 +35,7 @@ pub fn census_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut bounded = requested.clone();
     bounded.max_snapshot_rows = bounded.max_snapshot_rows.min(MAX_BASELINE_ROWS);
     bounded.page_rows = bounded.page_rows.min(MAX_BASELINE_ROWS);
-    bounded.max_queries = bounded.max_queries.min(MAX_BASELINE_READER_QUERIES);
+    bounded.max_queries = bounded.max_queries.min(MAX_POLL_QUERIES);
     bounded.statement_timeout_ms = bounded.statement_timeout_ms.min(1_000);
     bounded.total_timeout_ms = bounded.total_timeout_ms.min(15_000);
     bounded
