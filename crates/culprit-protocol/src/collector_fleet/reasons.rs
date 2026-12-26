@@ -4,6 +4,7 @@
 //! question. If one took back what another found, every poll would add a revision that says nothing new. So the order
 //! is here, and all of them read it.
 use super::DiagnosticAnalysisIssue;
+use crate::DiagnosticAnalysisStatus;
 use culprit_model::ErrorCode;
 
 #[cfg(test)]
@@ -78,5 +79,22 @@ impl DiagnosticAnalysisIssue {
     pub fn is_news(&self, known: Option<&Self>) -> bool {
         let ends_the_known = *self == Self::Queued && known.is_some_and(Self::outlasts_polls);
         known != Some(self) && (self.outlasts_polls() || ends_the_known)
+    }
+}
+
+impl DiagnosticAnalysisStatus {
+    /// Whether an answer came that lacks something. It's final, because nobody asks the same question again, so the
+    /// incident goes on saying what was missing. Only the answer itself can lead to another question.
+    pub fn has_partial_answer(self) -> bool {
+        self == Self::Partial
+    }
+
+    /// What an incident says about its general question after a poll that found `found`. None if it stays as it was.
+    pub fn reason_after_poll(
+        self,
+        known: Option<&DiagnosticAnalysisIssue>,
+        found: DiagnosticAnalysisIssue,
+    ) -> Option<DiagnosticAnalysisIssue> {
+        (!self.has_partial_answer()).then(|| DiagnosticAnalysisIssue::after_poll(known, found))
     }
 }

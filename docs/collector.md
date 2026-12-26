@@ -2257,6 +2257,9 @@ the reason of the one that gave it first, and only that one replaces it. After a
 connection of an incident leads to another server and no other saved connection leads back to the first one, the incident
 says that its server no longer answers there. The collector doesn't ask the other server.
 
+A question that got an answer isn't asked a second time. If the answer lacks something, the incident goes on saying what
+was missing, also while later polls still see the request.
+
 A later activity sample that loses a statement token cannot cancel an unanswered question about an already pinned
 original. A token missing from the original remains missing. The native reader still checks the original request
 against the current connection and refuses changed or unavailable participants.

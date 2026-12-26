@@ -98,7 +98,9 @@ impl DiagnosticEpisode {
             }
             self.transition_source_read(focus, SourceReadStageState::Deferred { issue })?
         } else {
-            if !self.states_general_question() || !self.analysis.needs_work() {
+            // What the answer lacked stays the reason until another question is really in the queue.
+            let is_final = self.analysis.has_partial_answer() && issue != Issue::Queued;
+            if !self.states_general_question() || !self.analysis.needs_work() || is_final {
                 return Ok(None);
             }
             let mut next = self.clone();

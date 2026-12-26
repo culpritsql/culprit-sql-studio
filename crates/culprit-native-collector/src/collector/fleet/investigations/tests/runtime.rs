@@ -325,6 +325,14 @@ impl Runtime {
         self.investigations.follow_read(owners, self.started, target, &CancellationToken::new()).await.unwrap();
     }
 
+    /// What came of the newest poll.
+    pub(super) async fn revisions_of_last_poll(&self) -> Vec<DiagnosticRevision> {
+        let status = self.fixture.outbox.status(100, None).await.unwrap();
+        let is_poll = |entry: &&OutboxEntry| matches!(entry.request.selection, CollectionSelection::Activity { .. });
+        let number = |entry: &&OutboxEntry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap();
+        self.revisions(&status.entries.iter().filter(is_poll).max_by_key(number).unwrap().capture).await
+    }
+
     pub(super) async fn revisions(&self, parent: &CaptureIdentity) -> Vec<DiagnosticRevision> {
         let [only] = self.transitions(parent).await.try_into().expect("one input owns one offline transition");
         only
@@ -522,11 +530,7 @@ async fn a_wait_that_a_complete_poll_saw_end_is_not_asked_about_any_more() {
     let [key] = runtime.scheduler.focused_keys().try_into().unwrap();
     let intent = runtime.fixture.journal.focused_intent(&key).await.unwrap().unwrap();
     runtime.fifteen_quiet_minutes().await;
-    let status = runtime.fixture.outbox.status(100, None).await.unwrap();
-    let polls =
-        status.entries.iter().filter(|entry| matches!(entry.request.selection, CollectionSelection::Activity { .. }));
-    let last_poll = polls.max_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
-    let ended = runtime.revisions(&last_poll.unwrap().capture).await;
+    let ended = runtime.revisions_of_last_poll().await;
     let [ended] = ended.as_slice() else { panic!("one incident ended") };
     assert_eq!(ended.episode.id, intent.episode_id);
     assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);

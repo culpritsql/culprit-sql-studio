@@ -822,6 +822,22 @@ fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_
     assert!(std::mem::size_of::<RecipeExecutionAdmission>() <= 128, "actual authority enum storage must stay bounded");
 }
 
+/// The search for questions can find a reason that would end an answered question a second time, such as a limit that was
+/// changed since.
+#[test]
+fn an_answer_that_lacks_something_keeps_its_reason_whatever_a_search_finds() {
+    let (mut scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
+    let found = DiagnosticAnalysisIssue::CostUnqualified;
+    let open = scenario.episode.leave_unasked(None, found.clone(), at).unwrap().unwrap().episode;
+    assert_eq!((open.analysis, open.issue.as_ref()), (DiagnosticAnalysisStatus::Deferred, Some(&found)));
+
+    let lacks = Some(DiagnosticAnalysisIssue::BudgetExhausted);
+    (scenario.episode.analysis, scenario.episode.issue) = (DiagnosticAnalysisStatus::Partial, lacks);
+    assert!(scenario.episode.leave_unasked(None, found, at).unwrap().is_none());
+    let queued = scenario.episode.leave_unasked(None, DiagnosticAnalysisIssue::Queued, at).unwrap().unwrap().episode;
+    assert_eq!(queued.issue, Some(DiagnosticAnalysisIssue::Queued), "another question is on its way");
+}
+
 #[test]
 fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
     let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");

@@ -905,16 +905,16 @@ fn changing_a_threshold_keeps_the_old_policy_and_cannot_claim_native_recovery() 
         .collect::<Vec<_>>();
     let policy = ActivityPolicy { running_after_ms: 180000, ..Default::default() };
     // What the search for its question found stays, unless that ends by itself.
-    use DiagnosticAnalysisIssue::{EvidenceUnavailable, NoGapBetweenPolls, PolicyChanged};
-    for (known, says) in [
-        (None, PolicyChanged),
-        (Some(NoGapBetweenPolls), PolicyChanged),
-        (Some(EvidenceUnavailable), EvidenceUnavailable),
+    use DiagnosticAnalysisIssue::{BudgetExhausted, EvidenceUnavailable, NoGapBetweenPolls, PolicyChanged};
+    use DiagnosticAnalysisStatus::{Deferred, Partial, Pending};
+    for (analysis, known, says) in [
+        (Pending, None, PolicyChanged),
+        (Deferred, Some(NoGapBetweenPolls), PolicyChanged),
+        (Deferred, Some(EvidenceUnavailable), EvidenceUnavailable),
+        (Partial, Some(BudgetExhausted), BudgetExhausted),
     ] {
         let episode = &mut first.checkpoint.episodes[0];
-        episode.analysis =
-            if known.is_some() { DiagnosticAnalysisStatus::Deferred } else { DiagnosticAnalysisStatus::Pending };
-        episode.issue = known;
+        (episode.analysis, episode.issue) = (analysis, known);
         let update = observe_diagnostic_activity(
             &later.0,
             &later.1,

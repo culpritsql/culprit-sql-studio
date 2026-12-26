@@ -209,9 +209,10 @@ where
                 next.history_mut().analysis = DiagnosticAnalysisStatus::Unresolved;
                 next.history_mut().issue = issue;
             }
-        } else if let Some(issue) = issue {
-            let known = next.history_mut().issue.take();
-            next.history_mut().issue = Some(DiagnosticAnalysisIssue::after_poll(known.as_ref(), issue));
+        } else if let Some(issue) = issue
+            && let Some(reason) = next.history().analysis.reason_after_poll(next.history().issue.as_ref(), issue)
+        {
+            next.history_mut().issue = Some(reason);
         }
         self.record(next)
     }

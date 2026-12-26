@@ -146,28 +146,29 @@ fn general_question(
                 }
                 issue => issue,
             };
-            Some((DiagnosticAnalysisStatus::Deferred, reason_after_poll(episode, found)))
+            reason_after_poll(episode, found).map(|issue| (DiagnosticAnalysisStatus::Deferred, issue))
         }
     })
 }
 
-/// What the incident says about its general question after a poll that found `found`.
+/// What the incident says about its general question after a poll that found `found`. None if it stays as it was.
 pub(super) fn reason_after_poll(
     episode: &DiagnosticEpisode,
     found: DiagnosticAnalysisIssue,
-) -> DiagnosticAnalysisIssue {
-    let known = episode.issue.as_ref().filter(|_| episode.analysis == DiagnosticAnalysisStatus::Deferred);
-    DiagnosticAnalysisIssue::after_poll(known, found)
+) -> Option<DiagnosticAnalysisIssue> {
+    episode.analysis.reason_after_poll(episode.issue.as_ref(), found)
 }
 
 /// The incident goes on without the step that failed. Its history says why, and the next poll plans the step anew.
 fn leave_unplanned(episode: &mut DiagnosticEpisode, error: &Error) -> DiagnosisRefusal {
     let rule = rule_of(error);
     // A read that has begun still brings its result.
-    if episode.analysis.needs_work() && episode.analysis != DiagnosticAnalysisStatus::Collecting {
-        let missing = DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() };
-        episode.issue = Some(reason_after_poll(episode, missing));
-        episode.analysis = DiagnosticAnalysisStatus::Deferred;
+    let missing = DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() };
+    if episode.analysis.needs_work()
+        && episode.analysis != DiagnosticAnalysisStatus::Collecting
+        && let Some(issue) = reason_after_poll(episode, missing)
+    {
+        (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Deferred, Some(issue));
     }
     DiagnosisRefusal::Incident { incident: episode.id.clone(), rule }
 }
@@ -282,12 +283,12 @@ mod tests {
             assert_eq!(refusal, expected);
             (episode.analysis, episode.issue.clone())
         };
-        for waits in [Status::Pending, Status::Deferred, Status::Partial] {
+        for waits in [Status::Pending, Status::Deferred] {
             let issue = DiagnosticAnalysisIssue::NotPlanned { rule: rule.clone() };
             assert_eq!(after(waits), (Status::Deferred, Some(issue)), "{waits:?}");
         }
-        // A read that has begun still brings its result, and the others need no next step.
-        for unchanged in [Status::Collecting, Status::Analyzed, Status::Recorded, Status::Unresolved] {
+        // A read that has begun still brings its result, and the others have theirs.
+        for unchanged in [Status::Collecting, Status::Partial, Status::Analyzed, Status::Recorded, Status::Unresolved] {
             assert_eq!(after(unchanged), (unchanged, None), "{unchanged:?}");
         }
     }

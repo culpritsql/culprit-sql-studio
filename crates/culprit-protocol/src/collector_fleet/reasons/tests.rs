@@ -1,4 +1,7 @@
-use crate::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
+use crate::{
+    DiagnosticAnalysisStatus,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
+};
 use culprit_model::{ErrorCode, error::SourceRefusal};
 
 #[test]
@@ -81,6 +84,22 @@ fn two_reasons_never_take_turns() {
             assert!(added <= 1, "{pair}: {added}");
             if search != Issue::Queued {
                 assert_eq!(says.outlasts_polls(), poll.outlasts_polls() || search.outlasts_polls(), "{pair}: {says:?}");
+            }
+        }
+    }
+}
+
+/// Nobody asks the same question again after its answer, so a poll that says "queued" would promise what never comes.
+#[test]
+fn an_answer_that_lacks_something_keeps_its_reason_whatever_a_poll_finds() {
+    use DiagnosticAnalysisStatus as Status;
+    let open = [Status::Pending, Status::Deferred, Status::Collecting];
+    for known in all() {
+        for found in all() {
+            assert_eq!(Status::Partial.reason_after_poll(Some(&known), found.clone()), None, "{known:?} {found:?}");
+            let after_poll = Some(DiagnosticAnalysisIssue::after_poll(Some(&known), found.clone()));
+            for status in open {
+                assert_eq!(status.reason_after_poll(Some(&known), found.clone()), after_poll, "{status:?}");
             }
         }
     }

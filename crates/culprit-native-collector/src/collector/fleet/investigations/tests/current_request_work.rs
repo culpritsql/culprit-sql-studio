@@ -285,6 +285,37 @@ async fn missing_current_work_retains_debt_history_and_one_completed_stage_acros
     assert_eq!(restarted.backend.calls.captured.load(Ordering::SeqCst), calls[4]);
 }
 
+/// The request goes on, but its question has an answer and isn't asked a second time. So the incident goes on saying what
+/// the answer lacked. "Waiting for its turn" would promise what never comes.
+#[tokio::test]
+async fn an_answer_without_the_request_stays_the_reason_while_the_polls_still_see_it() {
+    use culprit_checks::views::incident_history::{HistoryRevision, explain};
+    use culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::ImportedArtifact;
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    let rows = runtime.fixture.backend.activity.records.clone();
+    assert!(runtime.enroll().await);
+    let intent = selected_intent(&runtime).await;
+    runtime.fixture.backend.current_work = Some(missing_frame(intent.focus.activity_participant().unwrap()));
+    runtime.answer().await;
+    let said = |reason: &'static str| {
+        let reason = culprit_model::i18n::MessageValue::keyword(reason);
+        culprit_model::message!("view.incident_history.issue", reason = reason)
+    };
+    for poll in 1..=3 {
+        runtime.next_baseline(rows.clone()).await;
+        let calls = runtime.native_calls();
+        assert!(!runtime.enroll().await, "poll {poll}");
+        assert_eq!(runtime.native_calls(), calls, "poll {poll}");
+        let revisions = runtime.revisions_of_last_poll().await;
+        let revision = revisions.iter().find(|revision| revision.episode.id == intent.episode_id).unwrap();
+        assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Active, "poll {poll}");
+        assert_eq!(revision.episode.analysis, DiagnosticAnalysisStatus::Partial, "poll {poll}");
+        let history = explain(&[HistoryRevision { revision, original: None }], ImportedArtifact, true).unwrap();
+        let reasons = history.entries[0].reasons.iter().map(|reason| reason.message()).collect::<Vec<_>>();
+        assert!(reasons.contains(&said("gone")) && !reasons.contains(&said("queued")), "poll {poll}: {reasons:?}");
+    }
+}
+
 #[tokio::test]
 async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_source() {
     for unqualified in [true, false] {

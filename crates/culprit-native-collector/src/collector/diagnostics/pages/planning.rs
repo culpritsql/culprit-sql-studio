@@ -80,9 +80,9 @@ fn qualify_task_questions(
         if episode.analysis.needs_work()
             && episode.latest.capture_ref() == input.parent
             && episode.signal.task_point().is_some()
+            && let Some(issue) = reason_after_poll(episode, declared_issue(recipe))
         {
-            episode.issue = Some(reason_after_poll(episode, declared_issue(recipe)));
-            episode.analysis = DiagnosticAnalysisStatus::Deferred;
+            (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Deferred, Some(issue));
         }
     }
     update.step_id = digest(
