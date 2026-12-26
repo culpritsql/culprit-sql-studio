@@ -116,7 +116,8 @@ impl InventoryDiscovery {
 impl DiscoveryResult {
     pub fn require_complete_inventory(&self) -> Result<()> {
         if self.has_more || !self.warnings.is_empty() {
-            return Err(Error::invalid(t!("onboarding.discovery_incomplete")));
+            let refused = Error::invalid(t!("onboarding.discovery_incomplete"));
+            return Err(if self.warnings.is_empty() { refused } else { refused.with_hint(self.warnings.join("\n")) });
         }
         Ok(())
     }
@@ -473,16 +474,24 @@ pub fn authentication(cloud: Cloud, profile: &Profile, host: &str, token_enabled
     Ok(auth)
 }
 
+/// What one page of AWS's answer lists.
+#[derive(Default)]
+struct RdsRows {
+    found: Vec<DiscoveredDatabase>,
+    /// The server and the database of each one that AWS gives no address, such as one that is still being created.
+    without_address: Vec<(String, String)>,
+}
+
 /// Rows for one region's `describe-db-instances` and `describe-db-clusters` output. Aurora members are reached through their
-/// cluster's writer and reader endpoints rather than one by one.
+/// cluster's writer and reader endpoints rather than one by one. `profile_for` gets no host for a database without one.
 fn rds_rows(
     region: &str,
     account: &str,
     instances: &serde_json::Value,
     clusters: &serde_json::Value,
-    mut profile_for: impl FnMut(&str, &str, Option<&str>, &str) -> Option<&'static Profile>,
-) -> Result<Vec<DiscoveredDatabase>> {
-    let mut out = Vec::new();
+    mut profile_for: impl FnMut(&str, &str, Option<&str>, Option<&str>) -> Option<&'static Profile>,
+) -> Result<RdsRows> {
+    let mut out = RdsRows::default();
     let row = |server: &str,
                profile: &Profile,
                host: &str,
@@ -519,17 +528,21 @@ fn rds_rows(
         let (Some(id), Some(tag)) = (str_of(i, "DBInstanceIdentifier"), str_of(i, "Engine")) else {
             continue;
         };
-        let Some(endpoint) = i.get("Endpoint") else { continue };
-        let Some(host) = str_of(endpoint, "Address") else { continue };
+        let endpoint = i.get("Endpoint");
+        let host = endpoint.and_then(|endpoint| str_of(endpoint, "Address"));
         let db = str_of(i, "DBName");
         let Some(profile) = profile_for(tag, id, db, host) else { continue };
+        let Some(host) = host else {
+            out.without_address.push((id.into(), db.unwrap_or(profile.default_database()).into()));
+            continue;
+        };
         let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(i));
         let iam = i.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
-        out.push(row(
+        out.found.push(row(
             id,
             profile,
             host,
-            endpoint.get("Port").and_then(|p| p.as_u64()),
+            endpoint.and_then(|endpoint| endpoint.get("Port")?.as_u64()),
             db,
             str_of(i, "MasterUsername"),
             iam,
@@ -543,13 +556,21 @@ fn rds_rows(
         let db = str_of(c, "DatabaseName");
         let reader = format!("{id}-reader");
         for (endpoint, name) in [("Endpoint", id), ("ReaderEndpoint", reader.as_str())] {
-            let Some(host) = str_of(c, endpoint) else { continue };
+            let host = str_of(c, endpoint);
+            // Not every cluster has an address for its readers.
+            if host.is_none() && endpoint == "ReaderEndpoint" {
+                continue;
+            }
             let Some(profile) = profile_for(tag, name, db, host) else { continue };
+            let Some(host) = host else {
+                out.without_address.push((id.into(), db.unwrap_or(profile.default_database()).into()));
+                continue;
+            };
             let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(c));
             let iam = c.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
             let port = c.get("Port").and_then(|p| p.as_u64());
             let user = str_of(c, "MasterUsername");
-            out.push(row(name, profile, host, port, db, user, iam, environment)?);
+            out.found.push(row(name, profile, host, port, db, user, iam, environment)?);
         }
     }
     Ok(out)
@@ -654,6 +675,7 @@ mod tests {
             |tag, _, _, _| rds_owner(&roster, tag).unwrap().map(|engine| engine.spec()),
         )
         .unwrap()
+        .found
     }
 
     #[test]
@@ -673,7 +695,8 @@ mod tests {
                 discovery_profile(&owner.id(), &roster)
             },
         )
-        .unwrap();
+        .unwrap()
+        .found;
         assert_eq!(list.len(), 3);
         for row in list {
             assert_eq!(row.engine, engine_ids::POSTGRES);

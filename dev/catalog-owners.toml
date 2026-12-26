@@ -1832,6 +1832,7 @@ keys = [
   "engine.discover.graph_failed",
   "engine.discover.graph_failed_hint",
   "engine.discover.no_account",
+  "engine.discover.no_address",
   "engine.discover.no_regions",
   "engine.discover.regions_incomplete",
   "engine.discover.servers_not_ready",

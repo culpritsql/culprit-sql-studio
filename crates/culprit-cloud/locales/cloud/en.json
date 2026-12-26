@@ -130,6 +130,7 @@
   "engine.discover.graph_failed": "Azure Resource Graph could not read this inventory page",
   "engine.discover.graph_failed_hint": "Check `az login` and Resource Graph permissions, then retry",
   "engine.discover.no_account": "AWS returned no account identity",
+  "engine.discover.no_address": "Not listed, because AWS reports no address yet: {databases}. Search again when it does",
   "engine.discover.no_regions": "AWS returned no enabled regions",
   "engine.discover.regions_incomplete": "The region listing is incomplete; choose specific regions",
   "engine.discover.servers_not_ready": "Some Azure servers are not ready; their databases could not be listed",

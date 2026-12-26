@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use std::{collections::BTreeSet, future::Future, time::Duration};
 
-use culprit_model::{error::FailureClass, locate_error, t};
+use culprit_model::{error::FailureClass, format, locate_error, t};
 use serde_json::{Value, json};
 use tokio::{sync::Semaphore, time::Instant};
 
@@ -150,7 +150,14 @@ impl<'a> Search<'a> {
         self.terms.iter().all(|term| matches_term(server, term) || database.is_none_or(|name| matches_term(name, term)))
     }
 
-    fn rds_profile(&mut self, tag: &str, server: &str, database: Option<&str>, host: &str) -> Option<&'static Profile> {
+    /// The owner of a database that the search asks for.
+    fn rds_profile(
+        &mut self,
+        tag: &str,
+        server: &str,
+        database: Option<&str>,
+        host: Option<&str>,
+    ) -> Option<&'static Profile> {
         let missing = match rds_owner(self.scope.roster(), tag) {
             Ok(Some(owner)) => return Some(owner.spec()),
             Ok(None) => {
@@ -159,7 +166,7 @@ impl<'a> Search<'a> {
             }
             Err(AmbiguousOwner) => true,
         };
-        if missing && !host.trim().is_empty() && self.matches(server, database) {
+        if missing && host.is_some_and(|host| !host.trim().is_empty()) && self.matches(server, database) {
             self.result.has_more = true;
         }
         None
@@ -647,7 +654,14 @@ async fn aws_with(
                     let rows = rds_rows(&region, account, instances, clusters, |tag, server, database, host| {
                         search.rds_profile(tag, server, database, host)
                     })?;
-                    if search.accept(rows) {
+                    let asked_for = |(server, database): &(String, String)| search.matches(server, Some(database));
+                    let unlisted: Vec<_> =
+                        rows.without_address.into_iter().filter(asked_for).map(|(server, _)| server).collect();
+                    if !unlisted.is_empty() {
+                        let text = t!("engine.discover.no_address", databases = format::list(&unlisted));
+                        search.warning(Error::new(ErrorCode::QueryFailed, text))?;
+                    }
+                    if search.accept(rows.found) {
                         return Ok(false);
                     }
                     page.advance(cursor(&value, "NextToken")?)
