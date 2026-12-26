@@ -15,6 +15,7 @@ use crate::{REDACTED_PLACEHOLDER, without_secrets};
 pub const NAMES: &[&str] = &[
     "ability",
     "add",
+    "at_once",
     "brin",
     "by",
     "capability",
@@ -30,6 +31,7 @@ pub const NAMES: &[&str] = &[
     "column_type",
     "columns",
     "command",
+    "configuration",
     "connection",
     "data_type",
     "destination",
@@ -135,9 +137,20 @@ pub const NAMES: &[&str] = &[
 ];
 
 /// Names whose brackets are no index on an expression: a source adds its node, and an application its version. The values
-/// that a type lists are schema.
-const WHOLE: &[&str] =
-    &["by", "child_type", "column_type", "data_type", "id", "native", "native_type", "parent_type", "source"];
+/// that a type lists are schema, and what switches a setting on is a constant of ours.
+const WHOLE: &[&str] = &[
+    "at_once",
+    "by",
+    "child_type",
+    "column_type",
+    "configuration",
+    "data_type",
+    "id",
+    "native",
+    "native_type",
+    "parent_type",
+    "source",
+];
 
 /// Names of a query. A text whose recipe is lost can be the whole statement instead, such as `SET app.tenant = 7`.
 const QUERIES: &[&str] = &["handle", "label", "query"];

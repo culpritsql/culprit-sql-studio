@@ -15,7 +15,7 @@ use culprit_mysql_knowledge::{
     blocking_capture::BlockingCapture,
     catalog::Kind,
     frozen_capture::FrozenCapture,
-    lock_capture::{METADATA_INSTRUMENT, METADATA_INSTRUMENT_SQL},
+    lock_capture::{METADATA_INSTRUMENT_SQL, metadata_locks_not_listed},
     read_request::{BlockingRequest, CaptureSelection},
     reads::capture::blocking::bounded_budget,
     resource_discovery::InstanceRead,
@@ -676,7 +676,11 @@ async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nob
     });
     let not_listed = LockScene::asked(&provider, &id).await;
     let live_not_listed = provider.live().await.unwrap();
-    LockScene::list_locks(&mut admin, true).await;
+    // The answer says how to switch the list on, and that works.
+    let SourceRefusal::SwitchedOff { switch_on: Some(switch_on), .. } = metadata_locks_not_listed() else {
+        panic!("the answer has to say how")
+    };
+    admin.query_drop(switch_on.at_once().expect("no restart is needed")).await.unwrap();
     let answer = LockScene::asked(&provider, &id).await;
     let live = provider.live().await.unwrap();
     holder.disconnect().await.unwrap();
@@ -686,8 +690,10 @@ async fn a_lock_from_before_the_server_listed_them_is_said_to_be_missing_and_nob
     admin.disconnect().await.unwrap();
 
     let refused = not_listed.err().expect("without the list nobody can say who has the table");
-    let expected = SourceRefusal::switched_off(METADATA_INSTRUMENT);
-    assert_eq!(refused.diagnostic().and_then(|cause| cause.refusal.as_ref()), Some(&expected));
+    assert_eq!(refused.diagnostic().and_then(|cause| cause.refusal.clone()), Some(metadata_locks_not_listed()));
+    let how = metadata_locks_not_listed().message().render();
+    let says_how = |live: &crate::LiveReply| live.notes.iter().any(|note| note.as_str().contains(&how));
+    assert_eq!((says_how(&live_not_listed), says_how(&live)), (true, false), "the live view says it in the same words");
     let answer = answer.unwrap();
     assert_eq!(answer.missing, [MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnlistedHolder }]);
     assert_eq!(answer.frame.rows.len(), 1, "nobody else is named");

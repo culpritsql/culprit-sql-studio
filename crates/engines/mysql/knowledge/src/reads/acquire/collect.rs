@@ -93,10 +93,14 @@ async fn acquire_with_event_validation(
             scope: "server".into(),
         });
     }
+    let mut lock_list = Coverage::default();
     let (waits_result, metadata_lock_ms) = match crate::reads::acquire::pressure::waits(&mut reader).await {
         Ok(waits) => (Ok(waits.categories), waits.metadata_lock_ms),
         Err(error) => (Err(error), None),
     };
+    if waits_result.is_ok() && metadata_lock_ms.is_none() {
+        super::deadlocks::lists_table_locks(&mut reader, &mut lock_list).await;
+    }
     let (pressure, pressure_coverage) =
         crate::reads::acquire::pressure::collect(&mut reader, probe.flavor, &probe.user, metadata_lock_ms).await;
 
@@ -177,6 +181,7 @@ async fn acquire_with_event_validation(
     let columns_out = coverage.read_rows(&sources::COLUMNS, columns_result).unwrap_or_default();
     let fks_out = coverage.read_rows(&sources::FOREIGN_KEYS, fks_result).unwrap_or_default();
     coverage.merge(pressure_coverage);
+    coverage.merge(lock_list);
     let waits_out = coverage.read_rows(&sources::WAITS, waits_result).unwrap_or_default();
     if !waits_out.is_empty() {
         coverage.delivered(Capability::WaitStats);
@@ -485,6 +490,9 @@ mod tests {
             false,
         ));
         let (base, _, _) = read.unwrap().into_parts();
+        let table_locks = crate::lock_capture::metadata_locks_not_recorded().message();
+        let said = |note: &&culprit_model::CollectorNote| note.message.message() == table_locks;
+        assert_eq!(base.fields().notes.iter().filter(said).count(), 1, "and how to switch the list of table locks on");
         let policy = crate::analysis_policy::EVIDENCE_POLICY;
         let settings = policy.settings_sources.iter().map(|(source, _)| *source);
         let shared = [

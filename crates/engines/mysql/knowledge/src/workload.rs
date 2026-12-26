@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Counter, EngineOwners, Result, UtcInstant,
+    Counter, EngineOwners, Result, UtcInstant, catalog_key,
+    error::{SourceRefusal, SwitchOn},
     workload::{
         DistributionPopulation, MAX_RUNTIME_HISTOGRAM_BUCKETS, RuntimeDistribution, RuntimeDistributionIssue,
         RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
@@ -155,9 +156,20 @@ pub struct StatementConsumers {
     pub digest_enabled: bool,
 }
 
-/// The settings behind [`StatementConsumers::digest_enabled`], as the server calls them.
-pub const DIGEST_CONSUMERS: &str =
-    "global_instrumentation, thread_instrumentation, statements_digest (performance_schema.setup_consumers)";
+/// Without [`StatementConsumers::digest_enabled`] the server counts no statement.
+pub fn statements_not_counted() -> SourceRefusal {
+    SourceRefusal::switched_off_until(
+        "global_instrumentation, thread_instrumentation, statements_digest (performance_schema.setup_consumers)",
+        SwitchOn::new(
+            catalog_key!("provider.mysql.switched_off.statement_counts"),
+            Some(
+                "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME IN ('global_instrumentation', \
+                 'thread_instrumentation', 'statements_digest');",
+            ),
+            "performance_schema_consumer_statements_digest=ON",
+        ),
+    )
+}
 
 pub fn decode_statement_consumers(rows: &[impl crate::reads::NativeEvidenceRow]) -> Result<StatementConsumers> {
     let mut enabled = BTreeSet::new();

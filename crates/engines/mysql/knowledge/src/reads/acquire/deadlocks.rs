@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
-    CUTOFF_SQL, LAST_STATEMENTS_SQLS, LatestDeadlock, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
-    direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest, printed_time_sql, unclear_lock,
+    CUTOFF_SQL, LAST_STATEMENTS_SQLS, LatestDeadlock, TABLE_LOCK_LIST_SQL, VERSION_SQL, cutoff_seconds,
+    direct_blockers, metadata_locks_not_listed, metadata_locks_not_recorded, needs_process_privilege, only_the_latest,
+    printed_time_sql, unclear_lock,
 };
 use crate::reads::session::Value;
 use culprit_model::{
@@ -29,6 +30,8 @@ pub struct BlockingEvidence {
     pub locks: Vec<locks::LiveLockWait>,
     pub resources: HashMap<String, Vec<ObservedWaitResource>>,
     pub notes: Vec<ReportText>,
+    /// If not, a note says so. Then nobody can name who has a whole table.
+    pub lists_table_locks: bool,
 }
 
 pub async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead) -> BlockingEvidence {
@@ -50,12 +53,7 @@ async fn blocking_for_version(
     if unclear {
         coverage.note("metadata_locks", unclear_lock());
     }
-    if let Some(Some(instrument)) =
-        coverage.read(&crate::reads::sources::METADATA_LOCKS, query_one(conn, METADATA_INSTRUMENT_SQL).await)
-        && instrument.text("enabled").as_deref() != Some("YES")
-    {
-        coverage.note("metadata_locks", metadata_instrument_off());
-    }
+    let lists_table_locks = lists_table_locks(conn, &mut coverage).await;
     let pairs = rows.iter().map(|row| (row.session.to_string(), row.blocking.to_string())).collect::<Vec<_>>();
     // Whoever waits for several sessions still waits for one lock.
     let mut seen = HashSet::new();
@@ -83,7 +81,25 @@ async fn blocking_for_version(
                 message!("provider.mysql.live.source_note", source = source, message = said).into()
             })
             .collect(),
+        lists_table_locks,
     }
+}
+
+/// Whether the server lists the locks on its tables at all. If it doesn't, the reader learns what stays unknown and how
+/// somebody can switch the list on.
+pub async fn lists_table_locks(conn: &mut impl crate::reads::session::QueryRead, coverage: &mut Coverage) -> bool {
+    let source = &crate::reads::sources::METADATA_LOCKS;
+    let missing = match query_one(conn, TABLE_LOCK_LIST_SQL).await {
+        Ok(Some(row)) if row.number("performance_schema") == Some(0.0) => metadata_locks_not_recorded(),
+        Ok(Some(row)) if row.text("enabled").is_some_and(|enabled| enabled != "YES") => metadata_locks_not_listed(),
+        Ok(_) => return true,
+        Err(error) => {
+            coverage.source_failed(source, &error);
+            return true;
+        }
+    };
+    coverage.note(source.name, missing.message());
+    false
 }
 
 /// Every (waiting, blocking) pair with what the waiter asked for, from whichever lock views this server has.
@@ -238,9 +254,26 @@ mod tests {
                 assert!(lock_waits(&mut reader).await.unwrap().is_empty());
                 let issued = reader.queries.iter().map(|(sql, _, _)| sql.as_str()).collect::<Vec<_>>();
                 let tables = locks::contested_locks_sql(Flavor::of_version(version), version);
-                assert_eq!(issued, [VERSION_SQL, sql, &tables, METADATA_INSTRUMENT_SQL]);
+                assert_eq!(issued, [VERSION_SQL, sql, &tables, TABLE_LOCK_LIST_SQL]);
             }
         });
+    }
+
+    #[test]
+    fn a_server_that_lists_no_table_locks_is_said_to_and_how_to_change_that() {
+        use crate::reads::testing::{Read, complete};
+        for (performance_schema, enabled, missing) in [
+            (0, Value::Null, Some(metadata_locks_not_recorded())),
+            (1, "NO".into(), Some(metadata_locks_not_listed())),
+            (1, "YES".into(), None),
+        ] {
+            let row = vec![("performance_schema", Value::UInt(performance_schema)), ("enabled", enabled)];
+            let mut reader = Read::with(vec![Ok(vec![Rec::from_values(row)])]);
+            let mut coverage = Coverage::default();
+            assert_eq!(complete(lists_table_locks(&mut reader, &mut coverage)), missing.is_none());
+            let notes = coverage.finish().2.into_iter().map(|note| note.message.message());
+            assert!(notes.eq(missing.map(|missing| missing.message())));
+        }
     }
 
     #[test]

@@ -53,7 +53,6 @@ use crate::{
 };
 use culprit_model::{
     ObservationBounds, Result,
-    error::SourceRefusal,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -111,7 +110,7 @@ pub async fn capture<R: QueryRead>(
         profile.bind_native(&initial, held.connection_generation())?;
     }
     if !native::activity::instrumentation_enabled(&mut held).await? {
-        return Err(SourceRefusal::switched_off(crate::activity::STATEMENT_CONSUMERS).into_error());
+        return Err(crate::activity::statements_not_recorded().into_error());
     }
     let metadata_locks = native::locks::selected::instrumented(&mut held).await?;
     if !metadata_locks && matches!(detail, Detail::MetadataLocks) {
@@ -221,7 +220,7 @@ impl Observation {
 }
 
 fn without_metadata_locks() -> culprit_model::Error {
-    SourceRefusal::switched_off(crate::lock_capture::METADATA_INSTRUMENT).into_error()
+    crate::lock_capture::metadata_locks_not_listed().into_error()
 }
 
 fn waits_for_metadata(row: &MysqlActivityPoint) -> bool {

@@ -61,3 +61,17 @@ fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
          STATE (Azure SQL Database), which this read needs."
     );
 }
+
+/// Only the words of an engine say more than the name. A saved refusal that asks for another text gets the plain one.
+#[test]
+fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
+    let plain = SourceRefusal::switched_off("lock_history");
+    assert!(plain.is_worded());
+    for words in ["collection.nobody_wrote_this", "collection.read_refused.read_only"] {
+        let switch_on = serde_json::json!({"words": words, "at_once": "SET GLOBAL x = 1;", "configuration": "x=1"});
+        let saved = serde_json::json!({"kind": "switched-off", "setting": "lock_history", "switch_on": switch_on});
+        let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+        assert!(!refusal.is_worded(), "{words}");
+        assert_eq!(refusal.message(), plain.message(), "{words}");
+    }
+}

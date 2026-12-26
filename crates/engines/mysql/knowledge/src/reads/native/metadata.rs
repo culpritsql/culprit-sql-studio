@@ -1,7 +1,24 @@
 use super::*;
 use crate::reads::session::Value;
 use crate::reads::{Flavor, session::Target};
-use culprit_model::{DatabaseIdentity, SharedResourceIdentity, error::SourceRefusal};
+use culprit_model::{
+    DatabaseIdentity, SharedResourceIdentity, catalog_key,
+    error::{SourceRefusal, SwitchOn},
+};
+
+/// MariaDB starts without it, and only a start can switch it on. The current statements and the list of table locks stay
+/// off there even then, so all three are named: one restart has to be enough.
+pub fn no_performance_schema() -> SourceRefusal {
+    SourceRefusal::switched_off_until(
+        "performance_schema",
+        SwitchOn::new(
+            catalog_key!("provider.mysql.switched_off.performance_schema"),
+            None,
+            "performance_schema=ON, performance_schema_consumer_events_statements_current=ON, \
+             performance_schema_instrument='wait/lock/metadata/sql/mdl=ON'",
+        ),
+    )
+}
 
 #[derive(Clone, Debug)]
 pub struct ConnectionContext {
@@ -61,7 +78,7 @@ impl ConnectionContext {
         if self.performance_schema {
             return Ok(());
         }
-        Err(SourceRefusal::switched_off("performance_schema").into_error())
+        Err(no_performance_schema().into_error())
     }
 }
 

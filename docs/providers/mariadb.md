@@ -59,9 +59,11 @@ performance_schema_instrument = 'wait/lock/metadata/sql/mdl=ON'
 
 - Without `performance_schema` the poll and the blocking investigation are refused, and the reason names the setting.
 - Without the current statements a request can't be told apart from the next one of the same session. The poll then starts no case, and the investigation names the switch.
-- Without the metadata locks the investigation still names who holds a row. It can't name who holds a table's definition.
+- Without the metadata locks the investigation still names who holds a row. It can't name who keeps others from a whole table.
 
-MySQL has all three on by default.
+Culprit never switches any of them on by itself. The live view, a scan and an incident say what stays unknown without them, and what to put into the configuration. Without `performance_schema` they name all the lines at once, so that one restart is enough. The last two can also be switched on without a restart, and then the text has the statement for that. A lock that somebody took before stays invisible until it's released.
+
+MySQL 8.0 and 8.4 start with all three on, and MySQL 5.7 without the last one.
 
 ## Workload and plans
 

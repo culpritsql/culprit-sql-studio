@@ -178,7 +178,7 @@ impl LiveRows {
                 }
             }
         }
-        if unresolved_metadata {
+        if unresolved_metadata && blocking.lists_table_locks {
             blocking.notes.push(unresolved_metadata_lock());
         }
         LiveReply {
@@ -322,16 +322,20 @@ mod tests {
             context: None,
             instrumented: false,
         };
-        let blocking = BlockingEvidence {
-            blockers: HashMap::new(),
-            likely: HashSet::new(),
-            locks: vec![],
-            resources: HashMap::new(),
-            notes: vec![],
+        let project = |lists_table_locks| {
+            let blocking = BlockingEvidence {
+                blockers: HashMap::new(),
+                likely: HashSet::new(),
+                locks: vec![],
+                resources: HashMap::new(),
+                notes: vec![],
+                lists_table_locks,
+            };
+            let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
+            live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar())
         };
-        let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
-        let result =
-            live.project("2026-01-01T00:00:00Z".into(), blocking, latest, culprit_mysql_portable::PROFILE.grammar());
+        assert_eq!(project(false).notes, vec![], "the note about the list says why");
+        let result = project(true);
         assert_eq!(result.wait_counts, vec![("Lock".into(), 1)]);
         assert_eq!(result.notes, vec![unresolved_metadata_lock()]);
         assert_eq!(result.sessions[0].waiting_on_lock, Some(true));
@@ -356,6 +360,7 @@ mod tests {
                 locks: vec![],
                 resources: HashMap::new(),
                 notes: vec![],
+                lists_table_locks: true,
             };
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             let grammar = culprit_mysql_portable::PROFILE.grammar();
@@ -383,8 +388,14 @@ mod tests {
             let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
             let blockers = blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect();
             let likely = likely.then(|| "8".to_owned()).into_iter().collect();
-            let blocking =
-                BlockingEvidence { blockers, likely, locks: vec![], resources: HashMap::new(), notes: vec![] };
+            let blocking = BlockingEvidence {
+                blockers,
+                likely,
+                locks: vec![],
+                resources: HashMap::new(),
+                notes: vec![],
+                lists_table_locks: true,
+            };
             let grammar = culprit_mysql_portable::PROFILE.grammar();
             let latest = LastStatements::found(HashMap::new());
             let seen = live.project("2026-01-01T00:00:00Z".into(), blocking, latest, grammar);

@@ -5,12 +5,12 @@ use crate::{
     digest_history::{DigestDefinition, DigestList, DigestOverview, LeastWork},
     workload,
 };
+use culprit_model::NativeQueryIdentity;
 use culprit_model::{
     Counter,
     waits::{WaitClass, WaitStat},
     workload::StatementTemporaryWork,
 };
-use culprit_model::{NativeQueryIdentity, error::SourceRefusal};
 use std::{collections::BTreeSet, time::Duration};
 #[cfg(test)]
 pub use workload::{outcome_projection, temporary_projection};
@@ -82,7 +82,7 @@ impl Layout {
     }
     pub fn require(&self) -> Result<()> {
         if !self.digest_enabled {
-            return Err(SourceRefusal::switched_off(workload::DIGEST_CONSUMERS).into_error());
+            return Err(workload::statements_not_counted().into_error());
         }
         if ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "COUNT_STAR", "SUM_TIMER_WAIT"].iter().all(|name| self.has(name)) {
             Ok(())

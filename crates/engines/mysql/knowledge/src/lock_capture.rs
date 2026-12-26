@@ -6,6 +6,8 @@ use culprit_check_kit::lock_advice::LockHolder;
 use culprit_model::{
     NativeIdentity, Profile, Result, ServerInfo,
     catalog::Setting,
+    catalog_key,
+    error::{SourceRefusal, SwitchOn},
     format,
     i18n::{Message, MessageValue},
     message, t,
@@ -23,7 +25,38 @@ use crate::{
 pub const LATEST_INNODB_STATUS_SQL: &str = "SHOW ENGINE INNODB STATUS";
 pub use crate::reads::session::VERSION_SQL;
 
-pub const METADATA_INSTRUMENT: &str = "wait/lock/metadata/sql/mdl (performance_schema.setup_instruments)";
+/// Why nobody can say who has a table: the server doesn't list these locks. MySQL 5.7 and MariaDB start like that. The
+/// live view, a scan and an incident all say it in these words.
+pub fn metadata_locks_not_listed() -> SourceRefusal {
+    SourceRefusal::switched_off_until(
+        "wait/lock/metadata/sql/mdl (performance_schema.setup_instruments)",
+        SwitchOn::new(
+            catalog_key!("provider.mysql.switched_off.table_locks"),
+            Some(
+                "UPDATE performance_schema.setup_instruments SET ENABLED='YES', TIMED='YES' WHERE \
+                 NAME='wait/lock/metadata/sql/mdl';",
+            ),
+            "performance_schema_instrument='wait/lock/metadata/sql/mdl=ON'",
+        ),
+    )
+}
+
+/// The same on a server without the Performance Schema, as MariaDB starts. With only that one switched on, the list would
+/// still be off after the restart.
+pub fn metadata_locks_not_recorded() -> SourceRefusal {
+    SourceRefusal::switched_off_until(
+        "performance_schema",
+        SwitchOn::new(
+            catalog_key!("provider.mysql.switched_off.table_locks_until_start"),
+            None,
+            "performance_schema=ON, performance_schema_instrument='wait/lock/metadata/sql/mdl=ON'",
+        ),
+    )
+}
+
+/// Whether a server lists the locks on its tables. Without the Performance Schema the instrument has no row.
+pub const TABLE_LOCK_LIST_SQL: &str = "SELECT @@GLOBAL.performance_schema AS performance_schema,
+    (SELECT ENABLED FROM performance_schema.setup_instruments WHERE NAME='wait/lock/metadata/sql/mdl') AS enabled";
 pub const METADATA_INSTRUMENT_SQL: &str =
     "SELECT ENABLED AS enabled FROM performance_schema.setup_instruments WHERE NAME='wait/lock/metadata/sql/mdl'";
 
@@ -388,7 +421,7 @@ pub enum Proof {
     /// The two locks say so.
     Listed,
     /// The lock may be in the way, and it's the only one in the server's list that can be. The list has only the locks that
-    /// somebody took since [`METADATA_INSTRUMENT`] was turned on, and nothing says when that was. MariaDB and MySQL 5.7
+    /// somebody took since the instrument of [`metadata_locks_not_listed`] was turned on, and nothing says when that was. MariaDB and MySQL 5.7
     /// start with it off, so the lock that is really in the way can be missing.
     OnlyCandidate,
     /// So may others.
@@ -614,10 +647,6 @@ pub fn decode_metadata_waits(rows: &[impl NativeEvidenceRow], flavor: Flavor, ve
         unclear.remove(&pair.blocking);
     }
     Ok(MetadataWaits { pairs: named, likely, unclear: !unclear.is_empty() })
-}
-
-pub fn metadata_instrument_off() -> String {
-    t!("provider.mysql.locks.metadata_instrument_off")
 }
 
 /// Somebody else has a lock on the same object, and the server's list doesn't say whether it's in the way.
@@ -970,11 +999,66 @@ mod tests {
             "Another session has a lock on the same object, and the server's list doesn't show whether it is in the way \
              too. performance_schema.metadata_locks lists every lock."
         );
-        assert_eq!(
-            metadata_instrument_off(),
-            "Metadata-lock instrumentation is disabled; absence of a chain does not establish absence of metadata \
-             blocking."
-        );
+    }
+
+    #[test]
+    fn a_server_that_does_not_record_something_is_told_what_is_missing_and_how_to_switch_it_on() {
+        let refusals = [
+            (
+                metadata_locks_not_listed(),
+                "Culprit can't see here who has a lock on a whole table, or how long others wait for it. The server \
+                 records that only while wait/lock/metadata/sql/mdl (performance_schema.setup_instruments) is on, and \
+                 it's off. An administrator can switch it on now: UPDATE performance_schema.setup_instruments SET \
+                 ENABLED='YES', TIMED='YES' WHERE NAME='wait/lock/metadata/sql/mdl'; A lock that somebody took before \
+                 that stays invisible until it's released. To keep it on after a restart, put \
+                 performance_schema_instrument='wait/lock/metadata/sql/mdl=ON' into the server's configuration. \
+                 Culprit never switches it on by itself.",
+            ),
+            (
+                metadata_locks_not_recorded(),
+                "Culprit can't see here who has a lock on a whole table, or how long others wait for it. The server \
+                 records that only if it started with performance_schema on, and it's off. Put these into the server's \
+                 configuration, each on a line of its own: performance_schema=ON, \
+                 performance_schema_instrument='wait/lock/metadata/sql/mdl=ON'. They take effect at the next start. \
+                 Culprit never changes the configuration by itself.",
+            ),
+            (
+                crate::activity::statements_not_recorded(),
+                "Culprit can't see here which statement a session runs, so it doesn't say who blocks whom. The server \
+                 records that only while global_instrumentation, thread_instrumentation, events_statements_current \
+                 (performance_schema.setup_consumers) are all on, and one of them is off. An administrator can switch \
+                 them on now: UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME IN \
+                 ('global_instrumentation', 'thread_instrumentation', 'events_statements_current'); A statement that \
+                 started before that stays invisible until it ends. To keep them on after a restart, put \
+                 performance_schema_consumer_events_statements_current=ON into the server's configuration. Culprit \
+                 never switches them on by itself.",
+            ),
+            (
+                crate::workload::statements_not_counted(),
+                "Culprit can't see here which statements ran, how often and for how long. The server counts them only \
+                 while global_instrumentation, thread_instrumentation, statements_digest \
+                 (performance_schema.setup_consumers) are all on, and one of them is off. An administrator can switch \
+                 them on now: UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME IN \
+                 ('global_instrumentation', 'thread_instrumentation', 'statements_digest'); The server counts only what \
+                 runs after that. To keep them on after a restart, put performance_schema_consumer_statements_digest=ON \
+                 into the server's configuration. Culprit never switches them on by itself.",
+            ),
+            (
+                crate::reads::native::metadata::no_performance_schema(),
+                "Culprit can't follow here what the sessions run, what they wait for and who blocks them. The server \
+                 records what that takes only if it started with performance_schema on, and it's off. Put these into \
+                 the server's configuration, each on a line of its own: performance_schema=ON, \
+                 performance_schema_consumer_events_statements_current=ON, \
+                 performance_schema_instrument='wait/lock/metadata/sql/mdl=ON'. They take effect at the next start. \
+                 Culprit never changes the configuration by itself.",
+            ),
+        ];
+        for (refusal, words) in refusals {
+            assert!(refusal.is_worded());
+            assert_eq!(refusal.message().render(), words);
+            let shared = refusal.message().shared(culprit_mysql_portable::PROFILE.grammar()).unwrap();
+            assert_eq!(shared.render(), words, "a shared copy says it too");
+        }
     }
 
     #[test]

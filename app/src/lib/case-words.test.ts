@@ -3,6 +3,7 @@ import type { DerivedParticipant } from "../gen/DerivedParticipant";
 import type { DerivedSighting } from "../gen/DerivedSighting";
 import type { DerivedStatement } from "../gen/DerivedStatement";
 import type { RecordedShare } from "../gen/RecordedShare";
+import type { SwitchOn } from "../gen/SwitchOn";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
 import { gapWords, impactWords, partInCase, sightingWords, statementWords, waitWords } from "./case-words";
 
@@ -13,6 +14,19 @@ test("a refused read names every right that would have helped", () => {
   const gap = { reason: { kind: "refused" as const, refusal: { kind: "missing-right" as const, rights: ["VIEW FIRST", "VIEW SECOND"] } }, when: [] };
   const words = gapWords(gap, session);
   expect(words).toContain("VIEW FIRST"); expect(words).toContain("VIEW SECOND");
+});
+
+test("a read that needs a setting says what stays unknown and how to switch it on", () => {
+  const session = participant();
+  const words = (switch_on: SwitchOn | null) =>
+    gapWords({ reason: { kind: "refused", refusal: { kind: "switched-off", setting: "lock_list", switch_on } }, when: [] }, session);
+  const now = words({ words: "provider.mysql.switched_off.table_locks", at_once: "SET lock_list = 1;", configuration: "lock_list=ON" });
+  expect(now).toContain("Culprit can't see here who has a lock on a whole table");
+  expect(now).toContain("An administrator can switch it on now: SET lock_list = 1; A lock that somebody took before that stays invisible");
+  expect(now).toContain("put lock_list=ON into the server's configuration");
+  const start = words({ words: "provider.mysql.switched_off.performance_schema", at_once: null, configuration: "lock_list=ON" });
+  expect(start).toContain("Put these into the server's configuration, each on a line of its own: lock_list=ON. They take effect at the next start.");
+  expect(words(null)).toContain("This read needs lock_list to be switched on");
 });
 
 test("a dispute names both statements and calls neither of them responsible", () => {

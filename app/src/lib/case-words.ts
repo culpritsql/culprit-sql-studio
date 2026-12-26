@@ -410,8 +410,13 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
       return t("collection.read_refused.release", { found: name(refusal.found), approved: refusal.approved.map(name).join(", ") });
     case "missing-right":
       return t("collection.read_refused.right", { right: refusal.rights.map(name).join(", ") });
-    case "switched-off":
-      return t("collection.read_refused.switched_off", { setting: name(refusal.setting) });
+    case "switched-off": {
+      const setting = name(refusal.setting);
+      if (refusal.switch_on === null) return t("collection.read_refused.switched_off", { setting });
+      // The engine that has the setting says what stays unknown and how to switch it on.
+      const { words, at_once, configuration } = refusal.switch_on;
+      return t(words, { setting, configuration: name(configuration), ...(at_once === null ? {} : { at_once: name(at_once) }) });
+    }
     case "read-only":
       return t("collection.read_refused.read_only");
   }

@@ -1,5 +1,8 @@
 use super::{DatabaseFailure, FailureClass};
-use crate::{Error, ErrorCode, format, i18n::Message};
+use crate::{
+    Error, ErrorCode, format,
+    i18n::{CatalogKey, Message, StoredCatalogKey, borrow_catalog_key, store_catalog_key},
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -57,9 +60,46 @@ pub enum SourceRefusal {
     SwitchedOff {
         /// As the server calls it.
         setting: String,
+        /// `None` if the name of the setting is enough to go on.
+        switch_on: Option<SwitchOn>,
     },
     /// The read is approved on writable servers only.
     ReadOnly,
+}
+
+/// What stays unknown while a setting is off, and how an administrator switches it on. Culprit never does that by itself.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub struct SwitchOn {
+    /// The key of the text, which belongs to the engine that has the setting. It names the setting and both of these.
+    #[ts(as = "String")]
+    words: StoredCatalogKey,
+    /// The statement that does it until the next start, with its semicolon. `None` if only a start can.
+    at_once: Option<String>,
+    /// What the server's configuration has to say, so that every start does it.
+    configuration: String,
+}
+
+impl SwitchOn {
+    /// All of it in the words of the engine, never of an application or a server: a shared copy shows it whole.
+    pub fn new(words: CatalogKey<'static>, at_once: Option<&'static str>, configuration: &'static str) -> Self {
+        let at_once = at_once.map(str::to_owned);
+        Self { words: store_catalog_key(words), at_once, configuration: configuration.to_owned() }
+    }
+
+    pub fn at_once(&self) -> Option<&str> {
+        self.at_once.as_deref()
+    }
+
+    /// `None` if this build doesn't have the engine's text, or if a saved one asks for something else.
+    fn message(&self, setting: &str) -> Option<Message> {
+        let mut said = vec![("setting", setting.into()), ("configuration", self.configuration.as_str().into())];
+        said.extend(self.at_once().map(|statement| ("at_once", statement.into())));
+        Some(Message::catalog(borrow_catalog_key(&self.words), &said)).filter(Message::is_our_sentence)
+    }
 }
 
 impl SourceRefusal {
@@ -78,13 +118,28 @@ impl SourceRefusal {
         match self {
             Self::UnapprovedRelease { approved, .. } => ("unapproved-release", approved.join(", ")),
             Self::MissingRight { rights } => ("missing-right", rights.join(", ")),
-            Self::SwitchedOff { setting } => ("switched-off", setting.clone()),
+            Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
             Self::ReadOnly => ("read-only", String::new()),
         }
     }
 
     pub fn switched_off(setting: &str) -> Self {
-        Self::SwitchedOff { setting: setting.to_owned() }
+        Self::SwitchedOff { setting: setting.to_owned(), switch_on: None }
+    }
+
+    /// With what stays unknown until somebody switches it on, and how to do that.
+    pub fn switched_off_until(setting: &'static str, switch_on: SwitchOn) -> Self {
+        Self::SwitchedOff { setting: setting.to_owned(), switch_on: Some(switch_on) }
+    }
+
+    /// Whether a saved one says what it has to say. Its text can only be one that an engine wrote.
+    pub fn is_worded(&self) -> bool {
+        match self {
+            Self::SwitchedOff { setting, switch_on } => {
+                switch_on.as_ref().is_none_or(|switch_on| switch_on.message(setting).is_some())
+            }
+            Self::UnapprovedRelease { .. } | Self::MissingRight { .. } | Self::ReadOnly => true,
+        }
     }
 
     pub fn message(&self) -> Message {
@@ -96,8 +151,11 @@ impl SourceRefusal {
             Self::MissingRight { rights } => {
                 crate::message!("collection.read_refused.right", right = format::list_or(rights))
             }
-            Self::SwitchedOff { setting } => {
-                crate::message!("collection.read_refused.switched_off", setting = setting.as_str())
+            Self::SwitchedOff { setting, switch_on } => {
+                let words = switch_on.as_ref().and_then(|switch_on| switch_on.message(setting));
+                words.unwrap_or_else(|| {
+                    crate::message!("collection.read_refused.switched_off", setting = setting.as_str())
+                })
             }
             Self::ReadOnly => crate::message!("collection.read_refused.read_only"),
         }

@@ -688,7 +688,9 @@ impl DerivedUnproven {
             Self::Refused { refusal: SourceRefusal::MissingRight { rights } } => {
                 !rights.is_empty() && rights.iter().all(|right| bounded(right))
             }
-            Self::Refused { refusal: SourceRefusal::SwitchedOff { setting } } => bounded(setting),
+            Self::Refused { refusal: refusal @ SourceRefusal::SwitchedOff { setting, .. } } => {
+                bounded(setting) && bounded(&refusal.message().render()) && refusal.is_worded()
+            }
             _ => true,
         }
     }

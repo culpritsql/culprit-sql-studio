@@ -1,6 +1,9 @@
 //! Foreground requests, process list, open transactions and InnoDB lock observations. A native wait is not a query attribution.
 
-use culprit_model::{ClientName, Counter, EngineOwners, MaintenanceKind, UtcInstant};
+use culprit_model::{
+    ClientName, Counter, EngineOwners, MaintenanceKind, UtcInstant, catalog_key,
+    error::{SourceRefusal, SwitchOn},
+};
 use culprit_mysql_portable::LOCK_WAIT_STATES;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -291,9 +294,21 @@ pub fn consumers_query(stages: bool) -> &'static str {
     }
 }
 
-/// The settings behind [`ActivityConsumers::statements`], as the server calls them.
-pub const STATEMENT_CONSUMERS: &str =
-    "global_instrumentation, thread_instrumentation, events_statements_current (performance_schema.setup_consumers)";
+/// Without [`ActivityConsumers::statements`] nobody knows which statement a session runs. MariaDB starts without the last
+/// of the three.
+pub fn statements_not_recorded() -> SourceRefusal {
+    SourceRefusal::switched_off_until(
+        "global_instrumentation, thread_instrumentation, events_statements_current (performance_schema.setup_consumers)",
+        SwitchOn::new(
+            catalog_key!("provider.mysql.switched_off.statements"),
+            Some(
+                "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME IN ('global_instrumentation', \
+                 'thread_instrumentation', 'events_statements_current');",
+            ),
+            "performance_schema_consumer_events_statements_current=ON",
+        ),
+    )
+}
 
 pub struct ActivityConsumers {
     pub statements: bool,

@@ -326,9 +326,10 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
 #[tokio::test]
 async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
     use culprit_model::error::SourceRefusal;
+    use culprit_mysql_knowledge::reads::native::metadata::no_performance_schema;
     // The reply of the server that says it, and what it says there.
     for (index, field, value, reason) in [
-        (0, "performance_schema", 0u64, SourceRefusal::switched_off("performance_schema")),
+        (0, "performance_schema", 0u64, no_performance_schema()),
         (0, "read_only", 1, SourceRefusal::ReadOnly),
         (0, "innodb_read_only", 1, SourceRefusal::ReadOnly),
     ] {

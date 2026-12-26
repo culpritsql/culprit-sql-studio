@@ -11,7 +11,7 @@ pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailur
 pub use locator::RuleLocator;
 pub use locator::{ErrorPlace, NamedRule};
 pub use pressure::PressureReading;
-pub use refusal::{ASKED_AGAIN_AFTER, DeclaredRight, SourceRefusal};
+pub use refusal::{ASKED_AGAIN_AFTER, DeclaredRight, SourceRefusal, SwitchOn};
 pub use refused_answer::{ExpectedValue, FoundValue, RefusedAnswer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

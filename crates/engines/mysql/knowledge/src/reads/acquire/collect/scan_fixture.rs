@@ -53,6 +53,10 @@ impl crate::reads::session::QueryRead for ScanReader {
                 ("value", Value::UInt(0)),
             ])]);
         }
+        if sql == crate::lock_capture::TABLE_LOCK_LIST_SQL {
+            let row = vec![("performance_schema", Value::UInt(0)), ("enabled", Value::Null)];
+            return Ok(vec![Rec::from_values(row)]);
+        }
         if sql.contains("events_waits_summary_global_by_event_name") {
             return Ok(vec![Rec::from_values(vec![
                 ("event", Value::from("wait/io/table/fixture")),

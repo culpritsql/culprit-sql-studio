@@ -722,21 +722,24 @@ pub(super) async fn metadata_request_on(version: &str) -> Fixture {
 #[tokio::test]
 async fn a_blocking_read_that_the_server_can_not_answer_names_the_right_or_the_setting() {
     use culprit_model::error::SourceRefusal;
-    use culprit_mysql_knowledge::{activity::STATEMENT_CONSUMERS, lock_capture::METADATA_INSTRUMENT};
+    use culprit_mysql_knowledge::{
+        activity::statements_not_recorded, lock_capture::metadata_locks_not_listed,
+        reads::native::metadata::no_performance_schema,
+    };
     let field = |row: Result<Vec<Rec>>, name: &'static str| {
         Ok(vec![row.unwrap().remove(0).with_fields(&[(name, Value::UInt(0))])])
     };
     let at = "2020-01-01T06:00:01Z";
     let off = Ok(vec![Rec::from_values(vec![("enabled", "NO".into())])]);
     for (index, reply, reason) in [
-        (0, field(context(at, 1), "performance_schema"), SourceRefusal::switched_off("performance_schema")),
+        (0, field(context(at, 1), "performance_schema"), no_performance_schema()),
         (
             2,
             field(visibility(), "process_wide"),
             SourceRefusal::missing_right(&[culprit_model::error::DeclaredRight::everywhere("PROCESS")]),
         ),
-        (3, Ok(actor::consumers(false)), SourceRefusal::switched_off(STATEMENT_CONSUMERS)),
-        (4, off, SourceRefusal::switched_off(METADATA_INSTRUMENT)),
+        (3, Ok(actor::consumers(false)), statements_not_recorded()),
+        (4, off, metadata_locks_not_listed()),
     ] {
         let mut reader = reader(&request().await);
         reader.io.replies[index] = reply;

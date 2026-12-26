@@ -267,7 +267,7 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
             template.native_coverage = Some(SourceState::NotApplicable);
             template.untracked_sessions = Some(MissingIdentity::Member);
             // Longer than the longest list of rights that a read declares.
-            template.refused = Some(SourceRefusal::SwitchedOff { setting: "x".repeat(512) });
+            template.refused = Some(SourceRefusal::switched_off(&"x".repeat(512)));
             template.stopped = Some(CollectionStop::CancellationUnconfirmed);
             template.attempts = u64::MAX;
             template.complete = u64::MAX;
