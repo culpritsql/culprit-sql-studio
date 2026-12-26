@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use culprit_check_kit::{
-    own_reports::{Refused, ReportContext},
+    own_reports::{Refused, ReportContext, only},
     presentation::{
         entries::ENTRY_LIMIT,
         mask::{mask_replication_field, mask_source_outcome},
@@ -25,8 +25,7 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{
-    MeasurementScope, Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, i18n::Message, locate_error,
-    replication::ReplicationField, t,
+    MeasurementScope, Result, disclosure::SqlDisclosure, i18n::Message, locate_error, replication::ReplicationField, t,
 };
 use culprit_protocol::{
     DatasetFields,
@@ -286,11 +285,6 @@ pub(super) fn local<Row, Read, Focus>(
         }
     }
     Ok(value)
-}
-
-fn only<Report>(reports: &[Report]) -> Result<&Report> {
-    let [report] = reports else { return Err(locate_error!(DeliveryProblem::Integrity.error())) };
-    Ok(report)
 }
 
 /// The first entries, without a native identity and without the receipt. `None` is the operator of the machine.

@@ -60,12 +60,19 @@ pub enum Said<T> {
     Each(Vec<T>),
 }
 
+/// One saved capture has exactly one report. A list with none or with several belongs to a scan.
+pub fn only<T>(reports: impl IntoIterator<Item = T>) -> Result<T> {
+    let mut reports = reports.into_iter();
+    let (Some(report), None) = (reports.next(), reports.next()) else {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    };
+    Ok(report)
+}
+
 impl<T> Said<T> {
-    /// For one saved capture. A list with none or with several belongs to a scan.
+    /// For one saved capture.
     pub fn only(self) -> Result<T> {
-        let mut said = self.all();
-        let only = said.pop().filter(|_| said.is_empty());
-        only.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+        only(self.all())
     }
 
     pub fn all(self) -> Vec<T> {
@@ -106,8 +113,7 @@ pub trait OwnReport {
 
 /// The only one of a list, for [`own_reports!`](crate::own_reports!).
 pub fn serialize_only<S: Serializer>(list: &[impl Serialize], serializer: S) -> std::result::Result<S::Ok, S::Error> {
-    let [only] = list else { return Err(S::Error::custom("a saved capture has one report")) };
-    only.serialize(serializer)
+    only(list).map_err(S::Error::custom)?.serialize(serializer)
 }
 
 /// A scan's report without its name, for an answer that already names it.
