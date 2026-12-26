@@ -233,6 +233,31 @@ impl<Table, Index> ProjectedCatalog<Table, Index> {
         }
         output
     }
+
+    /// The same rows, each index with what its engine reads in the original at that position.
+    pub fn with_own_indexes<Own>(
+        self,
+        own: impl Fn(usize, &Index) -> Option<Own>,
+    ) -> ProjectedCatalog<Table, WithOwn<Index, Option<Own>>> {
+        use ProjectedCatalogRow as Row;
+        let attach = |(positions, row): (Vec<usize>, Row<Table, Index>)| {
+            let row = match row {
+                Row::Index(index) => {
+                    let native = positions.first().and_then(|position| own(*position, &index));
+                    Row::Index(Box::new(WithOwn { row: *index, native }))
+                }
+                Row::Table(table) => Row::Table(table),
+                Row::Column(column) => Row::Column(column),
+                Row::ForeignKey(key) => Row::ForeignKey(key),
+                Row::Constraint(issue) => Row::Constraint(issue),
+                Row::ConstraintName { schema, table, name } => Row::ConstraintName { schema, table, name },
+                Row::Statistics(statistics) => Row::Statistics(statistics),
+                Row::Sequence(sequence) => Row::Sequence(sequence),
+            };
+            (positions, row)
+        };
+        ProjectedCatalog { rows: self.rows.into_iter().map(attach).collect(), complete: self.complete }
+    }
 }
 
 #[cfg(test)]

@@ -1376,9 +1376,9 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     )
     .await;
 
-    let yb_idx = |oid: &str, name: &str, primary: &str, keys: &str, key_opc: Option<&str>| {
+    let yb_idx = |oid: &str, name: &str, primary: &str, keys: &str, options: &str| {
         let id = NativeIdentity::new(oid).qualified("database_oid", "16384").qualified("node", "yb-1:5433");
-        let mut props = std::collections::BTreeMap::from([
+        let props = std::collections::BTreeMap::from([
             ("schema_name".into(), "public".into()),
             ("name".into(), name.into()),
             ("table_name".into(), "orders".into()),
@@ -1391,11 +1391,9 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             ("key_numbers".into(), keys.into()),
             ("key_count".into(), "1".into()),
             ("attribute_count".into(), "1".into()),
-            ("options".into(), "0".into()),
+            ("options".into(), options.into()),
+            ("key_opclasses".into(), "".into()),
         ]);
-        if let Some(opc) = key_opc {
-            props.insert("key_opclasses".into(), opc.into());
-        }
         let rec = NativeCatalogCounters {
             catalog: NativeCatalogDefinition {
                 identity: id.clone(),
@@ -1420,18 +1418,17 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
             culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
         ))
     };
-    let idx_cap = capture(
-        yb_snap(SnapshotDataset::Indexes, "pg_index", 3),
-        vec![
-            yb_idx("60001", "orders_pkey", "true", "1", Some("")),
-            yb_idx("60002", "orders_acct_idx", "false", "2", Some("")),
-            yb_idx("60003", "orders_acct_dup_idx", "false", "2", Some("")),
-        ],
-        332,
-        "2020-01-01T10:00:00Z",
-        EvidenceFamily::OperationalSamples,
-    )
-    .await;
+    // `pg_index.indoption` has the bit 4 for a hashed column.
+    let indexes = async |second: &str| {
+        let rows = vec![
+            yb_idx("60001", "orders_pkey", "true", "1", "4"),
+            yb_idx("60002", "orders_acct_idx", "false", "2", "4"),
+            yb_idx("60003", "orders_acct_dup_idx", "false", "2", second),
+        ];
+        let source = yb_snap(SnapshotDataset::Indexes, "pg_index", 3);
+        capture(source, rows, 332, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await
+    };
+    let idx_cap = indexes("4").await;
 
     let fk_def = NativeCatalogDefinition {
         identity: NativeIdentity::new("60010").qualified("database_oid", "16384").qualified("node", "yb-1:5433"),
@@ -1472,14 +1469,17 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     let col_orig = col_cap.verified_original().unwrap();
     let fk_orig = fk_cap.verified_original().unwrap();
     let ck_orig = ck_cap.verified_original().unwrap();
-    let retained = crate::collected_evidence::analyze_catalog_originals_in(
-        &idx_orig,
-        &[&idx_orig, &tbl_orig, &col_orig, &fk_orig, &ck_orig],
-        &culprit_core::analysis::Pipeline::builtin(),
-        crate::fixture_admission::fixture_roster(),
-        crate::fixture_admission::fixture_engine(idx_orig.source().target.engine()),
-    )
-    .unwrap();
+    let judged = |indexes: &NativeProjection<'_>| {
+        crate::collected_evidence::analyze_catalog_originals_in(
+            indexes,
+            &[indexes, &tbl_orig, &col_orig, &fk_orig, &ck_orig],
+            &culprit_core::analysis::Pipeline::builtin(),
+            crate::fixture_admission::fixture_roster(),
+            crate::fixture_admission::fixture_engine(indexes.source().target.engine()),
+        )
+        .unwrap()
+    };
+    let retained = judged(&idx_orig);
     assert!(retained.issues.is_empty(), "{:?}", retained.issues);
     assert_eq!(retained.report.snapshot.tables.len(), 1);
     assert_eq!(retained.report.snapshot.tables[0].kind.as_deref(), Some("docdb"));
@@ -1491,15 +1491,14 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         "same NOT VALID FK in ForeignKeys and CheckConstraints must not be emitted twice"
     );
     assert!(!retained.report.snapshot.constraints[0].inheritance_child);
-    assert!(
-        !retained.report.findings.iter().any(|f| f.check == "duplicate-index" || f.check == "unindexed-fk"),
-        "LSM indexes without docdb hash sharding metadata must never be assumed redundant or unindexed"
-    );
-    assert_eq!(
-        retained.report.assessments.iter().find(|a| a.check == "duplicate-index").unwrap().status,
-        culprit_model::check_evidence::CheckStatus::Unavailable,
-        "without yb_table_properties sharding metadata, index checks must report Unavailable rather than Assessed"
-    );
+    let says = |found: &[culprit_core::Finding], check: &str| found.iter().any(|f| f.check == check);
+    assert!(says(&retained.report.findings, "duplicate-index"), "both hash the same column");
+    assert!(!says(&retained.report.findings, "unindexed-fk"), "an index begins with the key");
+    let sorted = indexes("0").await;
+    let other = judged(&sorted.verified_original().unwrap()).report;
+    assert!(!says(&other.findings, "duplicate-index"), "one can answer for a range, the other one can't");
+    let assessed = other.assessments.iter().find(|a| a.check == "duplicate-index").unwrap().status;
+    assert_eq!(assessed, culprit_model::check_evidence::CheckStatus::Assessed);
     // The capture of the indexes only has the constraints beside it. The one that read them reports them.
     let untrusted = |found: &[culprit_core::Finding]| found.iter().any(|f| f.check == "untrusted-constraint");
     assert!(!untrusted(&retained.report.findings));

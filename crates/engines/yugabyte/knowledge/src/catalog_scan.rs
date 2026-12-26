@@ -61,6 +61,28 @@ impl ShareOwn for DocdbIndex {
     }
 }
 
+impl DocdbIndex {
+    /// The hashed columns of a key always come first.
+    fn of_key(index: &IndexStat, hashed: usize, tablets: Option<u32>) -> Option<Self> {
+        let hash_columns = index.key_names().get(..hashed)?.iter().map(|name| (*name).to_owned()).collect();
+        Some(Self { hash_columns, tablets })
+    }
+
+    /// What a capture of the indexes says about their sharding. It doesn't have the number of tablets.
+    pub fn recorded(properties: &BTreeMap<String, String>, index: &IndexStat) -> Option<Self> {
+        /// `INDOPTION_HASH` in YugabyteDB's `pg_index.h`, beside the bits for the order of the other columns.
+        const HASHED: i32 = 4;
+        let options = properties.get("options")?.split_ascii_whitespace();
+        let is_hashed =
+            options.map(|option| Some(option.parse::<i32>().ok()? & HASHED != 0)).collect::<Option<Vec<_>>>()?;
+        let hashed = is_hashed.iter().take_while(|hashed| **hashed).count();
+        if is_hashed[hashed..].contains(&true) {
+            return None;
+        }
+        Self::of_key(index, hashed, None)
+    }
+}
+
 /// The ordered suffix is usable only after all known hash columns are bound.
 /// Missing layout details cannot prove that a distributed index serves a lookup.
 pub fn index_key_layout<'a>(
@@ -320,7 +342,7 @@ pub fn apply_storage(
             })
         };
         if let Some((Some(hash_keys), tablets)) = data
-            && hash_keys as usize <= index.columns.len()
+            && let Some(facts) = DocdbIndex::of_key(index, hash_keys as usize, tablets)
         {
             storage.indexes.insert(
                 position,
@@ -328,15 +350,7 @@ pub fn apply_storage(
                     schema: index.schema.clone(),
                     table: index.table.clone(),
                     name: index.name.clone(),
-                    facts: DocdbIndex {
-                        hash_columns: index
-                            .key_names()
-                            .into_iter()
-                            .take(hash_keys as usize)
-                            .map(str::to_owned)
-                            .collect(),
-                        tablets,
-                    },
+                    facts,
                 },
             );
         }

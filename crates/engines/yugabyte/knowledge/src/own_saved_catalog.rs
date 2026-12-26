@@ -1,10 +1,10 @@
 //! What YugabyteDB reads back from the saved captures of its catalog.
 
-use crate::{catalog_scan::archive::Archive, evidence::YugabyteFact};
-use culprit_model::{
-    GenericSection, Result,
-    catalog::{IndexStat, TableStat},
+use crate::{
+    catalog_scan::archive::{Archive, RecordedIndex},
+    evidence::YugabyteFact,
 };
+use culprit_model::{GenericSection, Result, catalog::TableStat};
 use culprit_protocol::{
     DatasetFields,
     saved_catalog::{CatalogRead, CatalogSources, ChangedInBetween, ProjectedCatalogOf, SavedCatalog, TableOption},
@@ -19,7 +19,7 @@ impl<Read> SavedCatalog for YugabyteFact<Read> {
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
     type Table = TableStat;
-    type Index = IndexStat;
+    type Index = RecordedIndex;
     type Reading = Archive;
 
     /// A partition is a table of its own here, so no capture has to list them all.

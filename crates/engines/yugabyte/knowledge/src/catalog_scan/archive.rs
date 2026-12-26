@@ -1,11 +1,16 @@
 //! Retained DocDB table and index interpretation for one authenticated database and node.
-use super::{OriginalRelation, project_archived_index, project_archived_table};
+use super::{DocdbIndex, OriginalRelation, project_archived_index, project_archived_table};
 use crate::family::retained_catalog::Relations;
-use culprit_model::{catalog::NativeCatalogCounters, native_counters::counter_number};
+use culprit_model::{
+    catalog::{IndexStat, NativeCatalogCounters, TableStat},
+    native_counters::counter_number,
+};
 use culprit_protocol::{
-    DatasetFields, ProjectedCatalog as Projection, ProjectedCatalogRow as Row, own_rows::FactOwner,
+    DatasetFields, ProjectedCatalog as Projection, ProjectedCatalogRow as Row, WithOwn, own_rows::FactOwner,
     saved_catalog::CatalogRead,
 };
+
+pub type RecordedIndex = WithOwn<IndexStat, Option<DocdbIndex>>;
 
 #[derive(Default)]
 pub struct Archive {
@@ -13,7 +18,18 @@ pub struct Archive {
 }
 
 impl Archive {
-    pub fn project_dataset<Own: FactOwner>(&mut self, read: &CatalogRead<'_, Own>) -> Projection {
+    pub fn project_dataset<Own: FactOwner>(
+        &mut self,
+        read: &CatalogRead<'_, Own>,
+    ) -> Projection<TableStat, RecordedIndex> {
+        let originals: Vec<_> = read.measured().collect();
+        self.project(read).with_own_indexes(|position, index| {
+            let original = originals.get(position).copied().flatten()?;
+            DocdbIndex::recorded(&original.catalog.properties, index)
+        })
+    }
+
+    fn project<Own: FactOwner>(&mut self, read: &CatalogRead<'_, Own>) -> Projection {
         match read.dataset {
             DatasetFields::Tables => Self::tables(read.measured()),
             DatasetFields::Indexes => self.indexes(read.measured()),
@@ -51,7 +67,8 @@ impl Archive {
 
 #[cfg(test)]
 mod tests {
-    use super::{Archive, NativeCatalogCounters, Row};
+    use super::{Archive, DocdbIndex, IndexStat, NativeCatalogCounters, Row, project_archived_index};
+    use crate::family::retained_catalog::IndexTexts;
     use culprit_model::{
         MeasurementScope, NativeIdentity, catalog::NativeCatalogDefinition, native_counters::NativeCounterSet,
     };
@@ -126,6 +143,33 @@ mod tests {
             let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
             assert_eq!((index.is_disabled, index.state), expected, "ready {ready}, valid {valid}");
         }
+    }
+
+    /// As a YugabyteDB 2026.1 node records these keys.
+    #[test]
+    fn a_recorded_index_says_which_of_its_columns_are_hashed() {
+        let index = |keys: &[&str]| {
+            let properties = recorded_index("sales").catalog.properties;
+            let (texts, names) = (IndexTexts { filter: None, expressions: Some("x".into()) }, Default::default());
+            let index = project_archived_index(&properties, "17", texts, &names).unwrap();
+            IndexStat { columns: keys.iter().map(|key| (*key).into()).collect(), ..index }
+        };
+        let hashed = |options: &str, keys: &[&str]| {
+            let properties = [("options".to_owned(), options.to_owned())].into();
+            DocdbIndex::recorded(&properties, &index(keys)).map(|own| own.hash_columns)
+        };
+        let named = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
+        for (options, keys, expected) in [
+            ("4", &["id"][..], named(&["id"])),
+            ("4 4 3", &["tenant", "id", "at DESC"], named(&["tenant", "id"])),
+            ("3 0", &["at DESC", "id"], named(&[])),
+            ("0 4", &["at", "id"], None),
+            ("4 4", &["id"], None),
+            ("x", &["id"], None),
+        ] {
+            assert_eq!(hashed(options, keys), expected, "{options}");
+        }
+        assert_eq!(DocdbIndex::recorded(&Default::default(), &index(&["id"])), None);
     }
 
     #[test]
