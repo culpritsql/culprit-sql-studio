@@ -340,7 +340,7 @@ impl DiagnosticSignal {
     }
     /// Whether a request can show that the trouble goes on. Behind a known session, or for something that many wait for,
     /// it can be any that waits. The session itself can show it too, if the server counts those who wait for it.
-    fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
+    pub(crate) fn can_be_shown_by(&self, request: &ActivityKey) -> bool {
         match self {
             Self::LockWait { head: head @ Some(_), .. } => shows_lock_wait(head.as_ref(), request),
             _ if self.contended_resource().is_some() => request.request.is_some(),

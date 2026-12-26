@@ -250,7 +250,7 @@ async fn a_view_keeps_its_sessions_and_who_blocks_whom_if_nobody_can_name_the_lo
         (live.blocking, live.notes) = (None, Vec::new());
         let sessions = live.sessions.len();
         let f = fixture_in(tag, Ok(live), Err(error), culprit_portable_roster::builtin_roster());
-        let seen = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap();
+        let seen = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
         assert_eq!(seen.sessions.len(), sessions);
         assert!(!seen.blocking.as_ref().unwrap().chains.is_empty());
         assert_eq!(seen.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), [says]);
