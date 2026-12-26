@@ -152,7 +152,7 @@ pub fn hints_sql(replica: bool, source: bool) -> String {
     )
 }
 /// The layout, and what each layout that a server can have selects.
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> Vec<String> {
     let mut statements = vec![LAYOUT.to_owned(), OPTIONS.to_owned(), recommendations_sql()];
     statements.extend([false, true].map(forced_plans_sql));

@@ -155,7 +155,7 @@ pub struct Capture {
     context: Option<(Context, String)>,
     family: MssqlChangeCaptureFamily,
 }
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates(family: MssqlChangeCaptureFamily) -> Vec<String> {
     match family {
         MssqlChangeCaptureFamily::Cdc => {

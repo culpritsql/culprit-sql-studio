@@ -54,7 +54,7 @@ fn select_sql(columns: &crate::resources::native_fields::NativeFieldLayout) -> S
     )
 }
 
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> [String; 3] {
     use crate::{catalog::reads::native_counter_fields::inventory_sql, resources::native_fields::NativeFieldLayout};
     let [base, complete] = NativeFieldLayout::declared_layouts(NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS);

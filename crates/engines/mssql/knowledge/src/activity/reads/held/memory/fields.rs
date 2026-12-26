@@ -118,7 +118,7 @@ impl Layout {
         }
     }
 
-    #[cfg(feature = "native-reads")]
+    #[cfg(feature = "plan-codecs")]
     /// A database reports only the columns of its grants. An instance adds its semaphores and, from SQL Server 2025,
     /// its workload groups and their limits. The oldest ones don't count the workers of a grant.
     pub(crate) fn declared_layouts() -> [Self; 6] {

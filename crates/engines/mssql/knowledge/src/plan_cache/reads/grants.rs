@@ -66,7 +66,7 @@ impl Layout {
 }
 
 /// SQL Server 2016 added the columns together, so a server has all of them or is asked nothing more.
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> Vec<String> {
     let layout = Layout { columns: COLUMNS.map(String::from).to_vec() };
     vec![Layout::sql(), select_sql(&layout, 0)]

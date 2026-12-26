@@ -72,7 +72,7 @@ fn context_with(sessions: bool, services: bool) -> String {
 }
 
 /// The service list needs a permission that the job tables don't, so either can be there without the other.
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> Vec<String> {
     let mut statements = vec![jobs(false), jobs(true), STEPS.to_owned(), HISTORY.to_owned()];
     statements.extend(

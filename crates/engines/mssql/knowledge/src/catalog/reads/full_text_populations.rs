@@ -43,7 +43,7 @@ pub struct TargetPoint {
     pub metadata: MssqlFullTextPopulationMetadata,
 }
 
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> Vec<String> {
     let permissions =
         [StatePermission::ServerState, StatePermission::ServerPerformanceState, StatePermission::AzureDatabase];

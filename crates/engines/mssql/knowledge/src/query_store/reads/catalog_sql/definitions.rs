@@ -78,7 +78,7 @@ fn bind(ids: &[i64]) -> Result<(usize, Vec<SqlParameter>)> {
     Ok((width, parameters))
 }
 
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> impl Iterator<Item = String> {
     WIDTHS.into_iter().flat_map(|width| {
         [

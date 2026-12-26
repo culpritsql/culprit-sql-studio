@@ -10,7 +10,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    #[cfg(feature = "native-reads")]
+    #[cfg(feature = "plan-codecs")]
     pub(crate) const ALL: [Self; 2] = [Self { spilled_pages: false }, Self { spilled_pages: true }];
 
     fn spill_columns() -> [String; STATISTICS.len()] {

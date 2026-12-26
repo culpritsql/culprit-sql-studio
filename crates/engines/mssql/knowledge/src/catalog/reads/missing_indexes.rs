@@ -39,7 +39,7 @@ OPTION(MAXDOP 1)
 
 use crate::catalog::sql::{MISSING_INDEX_QUERIES_SQL, bracket_list};
 
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> Vec<String> {
     vec![missing_indexes_sql(), MISSING_INDEX_QUERIES_SQL.to_owned()]
 }

@@ -11,10 +11,9 @@ doctest = false
 
 [features]
 native-test-support = []
-# Only the installed provider reads scheduler-monitor records and assembles the guarded read catalog.
-native-reads = ["plan-codecs", "dep:roxmltree"]
-# Cached native plans replay authenticated evidence in addition to decoding XML.
-plan-codecs = ["culprit-mssql-portable/plan-codecs", "culprit-mssql-portable/native-profile"]
+# Cached native plans replay authenticated evidence in addition to decoding XML. A saved capture is judged by the recipe
+# that it was read with, so Core has the recipes too.
+plan-codecs = ["culprit-mssql-portable/plan-codecs", "culprit-mssql-portable/native-profile", "dep:roxmltree"]
 
 [dependencies]
 async-trait.workspace = true
@@ -31,7 +30,7 @@ ts-rs.workspace = true
 uuid = { version = "1", default-features = false }
 
 [dev-dependencies]
-# The provider turns this on in a full build. Without it, this crate's own tests don't compile or are left out.
-culprit-mssql = { path = ".", features = ["native-reads"] }
+# Core turns this on in every build. Without it, this crate's own tests don't compile or are left out.
+culprit-mssql = { path = ".", features = ["plan-codecs"] }
 culprit-check-kit = { workspace = true, features = ["test-support"] }
 tokio.workspace = true

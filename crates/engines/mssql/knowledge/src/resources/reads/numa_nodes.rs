@@ -19,7 +19,7 @@ fn select_sql(kind: MssqlNumaNodeKind, columns: &NativeFieldLayout) -> String {
     )
 }
 
-#[cfg(feature = "native-reads")]
+#[cfg(feature = "plan-codecs")]
 pub(crate) fn templates() -> Vec<String> {
     use crate::catalog::reads::native_counter_fields::inventory_sql;
     let of_kind = |kind: MssqlNumaNodeKind| {
