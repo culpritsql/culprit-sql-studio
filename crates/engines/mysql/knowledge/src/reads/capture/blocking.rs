@@ -339,21 +339,16 @@ async fn observe<R: QueryRead>(
     let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, KEPT_AT_THE_FIRST_LOOK).await?;
     let selection = before.participants(focus, budget.max_snapshot_rows)?;
     let first = participants::selected(reader, meta, &selection.ids, &root.at).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, KEPT_AT_THE_SECOND_LOOK).await?;
+    let rosters =
+        edges::read_again(reader, meta, focus, budget.max_snapshot_rows, record, before, KEPT_AT_THE_SECOND_LOOK)
+            .await?;
     let end = participants::selected(reader, meta, &selection.ids, &first.at).await?;
     ordered(&root.at, &first.at)?;
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
-    let unnamed = missing_holder([&before, &after], [&root, &end], focus);
-    let (frame, status) = edges::correlate(
-        root,
-        first.clone(),
-        &end,
-        edges::RosterPair { before, after },
-        selection.limited,
-        focus,
-        budget.max_snapshot_rows,
-    )?;
+    let unnamed = missing_holder([&rosters.before, &rosters.after], [&root, &end], focus);
+    let (frame, status) =
+        edges::correlate(root, first.clone(), &end, rosters, selection.limited, focus, budget.max_snapshot_rows)?;
     let gap = participants::missing_transactions([&first, &end], &frame);
     Ok(Observation {
         frame,

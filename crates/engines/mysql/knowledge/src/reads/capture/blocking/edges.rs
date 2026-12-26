@@ -5,7 +5,7 @@ use crate::metadata_locks::MysqlMetadataLockPoint;
 use crate::reads::native::locks::selected::{self, Edge, Proof};
 use crate::{
     innodb_transactions::{LOCK_WAIT, gaps::ListGap},
-    lock_capture::LiveLockWait,
+    lock_capture::{LiveLockWait, RowLockList},
 };
 use culprit_model::{NativeActivityIdentity, wait_resources::ObservedWaitResource};
 use culprit_protocol::activity::{ActivityBlockingStatus, ActivityWaitOwner};
@@ -46,6 +46,8 @@ impl<'a> Record<'a> {
 pub(super) struct RosterPair {
     pub before: Roster,
     pub after: Roster,
+    /// Whether the second look can have seen something that the first one didn't.
+    pub looked_twice: bool,
 }
 pub(super) struct Participants {
     pub ids: Vec<u64>,
@@ -165,6 +167,22 @@ pub(super) async fn read<R: QueryRead>(
     }
     Ok(roster)
 }
+/// The second look, after the sessions were read. In InnoDB's copy, a lock on a row that somebody let go since the first
+/// look would still be there. So where the locks come from that copy, this waits for a new one first.
+pub(super) async fn read_again<R: QueryRead>(
+    reader: &mut R,
+    meta: &Metadata,
+    focus: RequestOrigin<'_>,
+    cap: u32,
+    record: Record<'_>,
+    before: Roster,
+    kept: u32,
+) -> Result<RosterPair> {
+    let list = RowLockList::of(meta.connection.flavor, &meta.connection.version);
+    let looked_twice = !before.has_row_wait || !list.is_a_copy() || reader.until_innodb_looks_again().await?;
+    let after = read(reader, meta, focus, cap, record, kept).await?;
+    Ok(RosterPair { before, after, looked_twice })
+}
 /// The wait that the question is about. If the request already has its lock, the server says what it does instead.
 pub(super) fn wait_of(waiter: &mut MysqlActivityPoint) -> &mut ActivityWait<MysqlMetadataLockPoint> {
     waiter.wait.get_or_insert_with(|| ActivityWait {
@@ -262,7 +280,7 @@ pub(super) fn correlate(
     focus: RequestOrigin<'_>,
     cap: u32,
 ) -> Result<(participants::Frame, BlockingClosureStatus)> {
-    let RosterPair { before, after } = rosters;
+    let RosterPair { before, after, looked_twice } = rosters;
     if participants::request_state(&first, focus) != BlockingRequestState::SameStatement
         || participants::request_state(end, focus) != BlockingRequestState::SameStatement
     {
@@ -281,6 +299,7 @@ pub(super) fn correlate(
         || after.unclear()
         || before.unnamed
         || after.unnamed
+        || !looked_twice
         || !before.same_edges(&after)
     {
         BlockingClosureStatus::LockEvidenceLimit

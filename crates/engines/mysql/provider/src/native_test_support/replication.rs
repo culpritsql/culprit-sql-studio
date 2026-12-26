@@ -228,4 +228,7 @@ impl QueryRead for ShowRows<'_> {
     fn queries_left(&self) -> u32 {
         self.reader.queries_left()
     }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        self.reader.until_innodb_looks_again().await
+    }
 }

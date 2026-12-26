@@ -56,7 +56,7 @@ pub(super) async fn observe<R: QueryRead>(
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
     let first = participants::selected(reader, meta, &ids, &first_tickets.at).await?;
-    let after = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, last_kept).await?;
+    let rosters = edges::read_again(reader, meta, focus, budget.max_snapshot_rows, record, before, last_kept).await?;
     let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
     let end = participants::selected(reader, meta, &ids, &last_tickets.at).await?;
     ordered(&root.at, &first_tickets.at)?;
@@ -65,16 +65,9 @@ pub(super) async fn observe<R: QueryRead>(
     ordered(&last_tickets.at, &end.at)?;
     let point = point(meta, focus, &first, &end, &first_tickets, &last_tickets, selected.limited)?;
     let request_end = participants::request_state(&end, focus);
-    let unnamed = unnamed([&before, &after], [&root, &end], focus);
-    let (mut frame, status) = edges::correlate(
-        root,
-        first.clone(),
-        &end,
-        edges::RosterPair { before, after },
-        selected.limited,
-        focus,
-        budget.max_snapshot_rows,
-    )?;
+    let unnamed = unnamed([&rosters.before, &rosters.after], [&root, &end], focus);
+    let (mut frame, status) =
+        edges::correlate(root, first.clone(), &end, rosters, selected.limited, focus, budget.max_snapshot_rows)?;
     // Whoever stays in the answer is asked for a text, also if the one that waited has gone on.
     frame.statements.clone_from(&first.statements);
     for actor in &first.rows {

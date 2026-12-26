@@ -12,6 +12,10 @@ pub struct Read {
     pub queries: Vec<(String, Vec<Value>, usize)>,
     pub closed: usize,
     pub shutdown: Option<SourceShutdown>,
+    /// How many queries were sent before each wait for a new copy of InnoDB's lists.
+    pub waits: Vec<usize>,
+    /// Whether somebody else reads the lists all the time.
+    pub never_quiet: bool,
     query_limit: Option<u32>,
     initial_queries: u32,
     native_phases: bool,
@@ -78,6 +82,10 @@ impl QueryRead for Read {
     }
     fn queries_left(&self) -> u32 {
         self.query_limit.map_or(u32::MAX, |limit| limit.saturating_sub(self.recorded_count()))
+    }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        self.waits.push(self.queries.len());
+        Ok(!self.never_quiet)
     }
 }
 

@@ -13,6 +13,8 @@ pub(crate) const TRANSACTIONS: &str = "INNODB_TRX";
 /// The locks that somebody waits for, and who waits for whom. MySQL 8 has them in `performance_schema.data_locks`.
 pub(crate) const LOCKS: &str = "INNODB_LOCKS";
 pub(crate) const LOCK_WAITS: &str = "INNODB_LOCK_WAITS";
+/// All of them come from one copy. See [`crate::reads::innodb_copy`].
+pub(crate) const NAMES: [&str; 3] = [TRANSACTIONS, LOCKS, LOCK_WAITS];
 
 /// While more sessions than this wait for a row, Culprit doesn't ask MariaDB and MySQL 5.7 for the lists.
 ///
@@ -111,8 +113,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::reads::session::{Rec, Value};
     use std::path::Path;
-
-    const NAMES: [&str; 3] = [TRANSACTIONS, LOCKS, LOCK_WAITS];
 
     /// The lists that a statement for this server reads, each with whether it does without it while many wait.
     pub(crate) fn lists_read(sql: &str, flavor: Flavor, version: &str) -> Vec<(&'static str, bool)> {

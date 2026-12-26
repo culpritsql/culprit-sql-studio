@@ -9,6 +9,7 @@ use crate::invalid;
 
 pub mod acquire;
 pub mod capture;
+pub mod innodb_copy;
 pub mod native;
 pub mod session;
 pub mod sources;

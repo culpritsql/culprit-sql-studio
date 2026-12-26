@@ -1,6 +1,7 @@
 //! Session 1 waits for session 2. Both are read twice, before and after their locks.
 use super::{participants::Frame, *};
 use crate::reads::{
+    Flavor,
     native::activity::test_support::{in_transaction, metadata, row, row_with, text},
     testing::{Read, complete},
 };
@@ -69,8 +70,19 @@ fn observed(
     metadata_locks: bool,
     replies: Vec<Result<Vec<Rec>>>,
 ) -> Result<(Observation, Option<MissingReason>)> {
-    let meta = metadata();
-    let waiting = native::activity::decode(&root, "shop", true).unwrap().unwrap();
+    let mut reader = Read::with([Ok(vec![root.with_fields(&[])])].into_iter().chain(replies).collect());
+    let answer = observed_by(&mut reader, &metadata(), &root, metadata_locks);
+    assert!(reader.replies.is_empty());
+    answer
+}
+
+fn observed_by(
+    reader: &mut impl QueryRead,
+    meta: &Metadata,
+    root: &Rec,
+    metadata_locks: bool,
+) -> Result<(Observation, Option<MissingReason>)> {
+    let waiting = native::activity::decode(root, "shop", true).unwrap().unwrap();
     let origin = RequestOrigin {
         target: &meta.connection.database.clone().into(),
         partition: &SourcePartition::Target,
@@ -80,16 +92,13 @@ fn observed(
         statement_identity: waiting.statement_identity.as_ref(),
         code: None,
     };
-    let mut reader = Read::with([Ok(vec![root])].into_iter().chain(replies).collect());
     let grammar = culprit_mysql_portable::PROFILE.grammar();
     let budget = bounded_budget(&CollectionBudget::default());
-    let answer = complete(async {
-        let mut seen = observe(&mut reader, &meta, origin, &budget, grammar, metadata_locks).await?;
-        let failed = participants::add_texts(&mut reader, &mut seen.frame, origin, &budget, grammar).await?;
+    complete(async {
+        let mut seen = observe(reader, meta, origin, &budget, grammar, metadata_locks).await?;
+        let failed = participants::add_texts(reader, &mut seen.frame, origin, &budget, grammar).await?;
         Ok((seen, failed))
-    });
-    assert!(reader.replies.is_empty());
-    answer
+    })
 }
 
 /// The locks and the sessions are read twice, and the texts once at the end.
@@ -334,6 +343,93 @@ fn waits_for_a_row(edges: impl Fn() -> Vec<Rec>, sessions: impl Fn() -> Vec<Rec>
 
 fn updating() -> Rec {
     waiter().with_fields(&[("state", "updating".into())])
+}
+
+/// What a session that waits for a row reads until the texts, if session 2 has it: itself, then twice the row locks, the
+/// table locks and both sessions.
+fn row_wait() -> Read {
+    let look = || [Ok(vec![row_edge(2u64, 102u64)]), Ok(vec![]), Ok(vec![updating(), row(2, "Sleep", false)])];
+    let texts = Ok(vec![text(2, 3, "UPDATE shop.items SET price = 2")]);
+    Read::with([Ok(vec![updating()])].into_iter().chain(look()).chain(look()).chain([texts]).collect())
+}
+
+/// A server that has only InnoDB's copy for the locks on rows.
+fn mariadb() -> Metadata {
+    let mut meta = metadata();
+    (meta.connection.flavor, meta.connection.version) = (Flavor::Mariadb, "11.8.9-MariaDB".into());
+    meta
+}
+
+/// Every read of InnoDB's copy keeps it as it is, also the one of the sessions between the two looks.
+#[test]
+fn a_question_about_a_row_leaves_the_copy_alone_before_it_looks_again() {
+    use crate::reads::innodb_copy::is_read_by;
+    let mut reader = row_wait();
+    let (seen, _) = observed_by(&mut reader, &mariadb(), &updating(), true).unwrap();
+    assert_eq!((seen.status, reader.replies.len()), (BlockingClosureStatus::Observed, 0));
+    let [sent] = reader.waits.as_slice() else { panic!("one wait, not {:?}", reader.waits) };
+    let (first, second) = reader.queries.split_at(*sent);
+    assert!(is_read_by(&first.last().unwrap().0), "the sessions come with their transactions");
+    let looks = [first, second].map(|part| part.iter().filter(|(sql, ..)| is_a_row_lock_read(sql)).count());
+    assert_eq!((looks, is_a_row_lock_read(&second[0].0)), ([1, 1], true));
+
+    // MySQL 8 lists the locks as they are now, and every server does so for the locks on tables.
+    let mut reader = row_wait();
+    let (seen, _) = observed_by(&mut reader, &metadata(), &updating(), true).unwrap();
+    assert_eq!((seen.status, reader.replies.len(), reader.waits), (BlockingClosureStatus::Observed, 0, vec![]));
+    let texts = Ok(vec![text(2, 3, "DELETE FROM shop.items")]);
+    let mut reader = Read::with([Ok(vec![waiter()])].into_iter().chain(chain(running(3), running(3), texts)).collect());
+    observed_by(&mut reader, &mariadb(), &waiter(), true).unwrap();
+    assert_eq!((reader.replies.len(), reader.waits), (0, vec![]));
+}
+
+fn is_a_row_lock_read(sql: &str) -> bool {
+    sql.contains("AS requesting_transaction_id")
+}
+
+/// Like InnoDB, it answers from its copy of the row locks until it's left alone. Session 2 lets go right after the first
+/// look, and the statement of session 1 goes on.
+struct LetsGo {
+    scripted: Read,
+    /// Whether the copy has the lock. `None` if the next read makes a new one.
+    copied: Option<bool>,
+    is_held: bool,
+}
+
+impl QueryRead for LetsGo {
+    async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
+        let scripted = self.scripted.read(sql, parameters, row_limit).await?;
+        if !is_a_row_lock_read(sql) {
+            return Ok(scripted);
+        }
+        let is_held = std::mem::take(&mut self.is_held);
+        Ok(if *self.copied.get_or_insert(is_held) { scripted } else { vec![] })
+    }
+    async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
+        unreachable!("a question about a lock explains nothing")
+    }
+    fn queries_left(&self) -> u32 {
+        self.scripted.queries_left()
+    }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        self.copied = None;
+        self.scripted.until_innodb_looks_again().await
+    }
+}
+
+/// Two looks at the same copy agree, whatever has happened in between.
+#[test]
+fn a_chain_is_only_complete_if_the_row_is_still_held_at_the_second_look() {
+    let mut server = LetsGo { scripted: row_wait(), copied: None, is_held: true };
+    let (seen, _) = observed_by(&mut server, &mariadb(), &updating(), true).unwrap();
+    assert_eq!(seen.status, BlockingClosureStatus::LockEvidenceLimit);
+    assert_eq!(seen.frame.rows.len(), 1, "session 2 isn't in the way any more");
+
+    let mut busy = row_wait();
+    busy.never_quiet = true;
+    let (seen, _) = observed_by(&mut busy, &mariadb(), &updating(), true).unwrap();
+    assert_eq!(seen.status, BlockingClosureStatus::LockEvidenceLimit, "nobody knows whether it was a second look");
+    assert_eq!(seen.frame.rows.len(), 2);
 }
 
 /// MySQL 8.0 left out the one for whom 1,000 sessions waited. Its lock says who it is and since when its transaction is open.

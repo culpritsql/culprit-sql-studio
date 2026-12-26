@@ -38,6 +38,10 @@ impl<R: QueryRead> QueryRead for SameConnection<'_, R> {
     fn queries_left(&self) -> u32 {
         self.reader.queries_left()
     }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        self.check()?;
+        self.reader.until_innodb_looks_again().await
+    }
 }
 
 #[cfg(test)]

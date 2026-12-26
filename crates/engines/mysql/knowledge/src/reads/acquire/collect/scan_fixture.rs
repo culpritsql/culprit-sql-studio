@@ -73,6 +73,9 @@ impl crate::reads::session::QueryRead for ScanReader {
     fn queries_left(&self) -> u32 {
         u32::MAX
     }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        panic!("a scan looks once")
+    }
 }
 
 #[async_trait::async_trait]

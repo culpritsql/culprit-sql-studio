@@ -128,6 +128,9 @@ impl QueryRead for Server {
     fn queries_left(&self) -> u32 {
         u32::MAX
     }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        unreachable!("the digests aren't one of InnoDB's lists")
+    }
 }
 
 struct Read {

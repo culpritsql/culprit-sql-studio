@@ -34,6 +34,7 @@ use culprit_read::FrozenStream;
 mod application_locks;
 mod innodb_waits;
 mod live_plan;
+mod second_look;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
     crate::MysqlProvider::new(&fixture_spec()).unwrap()
@@ -397,11 +398,7 @@ async fn activity(provider: &crate::MysqlProvider) -> (Box<ActivityFrame<MysqlAc
 }
 
 /// The question that an incident asks about a request of the poll.
-async fn follow_up(
-    provider: &crate::MysqlProvider,
-    frame: &ActivityFrame<MysqlActivityPoint>,
-    asked: &MysqlActivityPoint,
-) -> culprit_model::Result<Box<BlockingCapture>> {
+fn question(frame: &ActivityFrame<MysqlActivityPoint>, asked: &MysqlActivityPoint) -> BlockingRequest {
     let origin = RequestOrigin {
         target: &frame.context.target,
         partition: &frame.context.partition,
@@ -411,8 +408,15 @@ async fn follow_up(
         statement_identity: asked.statement_identity.as_ref(),
         code: None,
     };
-    let request = BlockingRequest::from_origin(culprit_mysql_knowledge::activity::SOURCE, origin, None).unwrap();
-    let selection = CaptureSelection::Blocking(Box::new(request));
+    BlockingRequest::from_origin(culprit_mysql_knowledge::activity::SOURCE, origin, None).unwrap()
+}
+
+async fn follow_up(
+    provider: &crate::MysqlProvider,
+    frame: &ActivityFrame<MysqlActivityPoint>,
+    asked: &MysqlActivityPoint,
+) -> culprit_model::Result<Box<BlockingCapture>> {
+    let selection = CaptureSelection::Blocking(Box::new(question(frame, asked)));
     let mut reader = frozen_reader(provider, selection, &bounded_budget(&CollectionBudget::default()));
     let began = std::time::Instant::now();
     let frame = reader.observe().await;

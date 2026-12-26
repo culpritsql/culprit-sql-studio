@@ -225,6 +225,7 @@ pub struct Connector {
     pub port: u16,
     pub database: Option<String>,
     pub(crate) fence: culprit_read::ReadFence,
+    pub(crate) innodb_copy: crate::read::CopyReads,
     pub(crate) sessions: culprit_read::SessionRecord,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver>>,
     profile: Option<NativeProfile>,
@@ -338,6 +339,7 @@ impl Connector {
             }
             _ => return Err(spec.auth.unsupported_error()),
         }
+        let innodb_copy = crate::read::CopyReads::of_server(&host, port);
         Ok(Connector {
             owner,
             base,
@@ -352,6 +354,7 @@ impl Connector {
             port,
             database: spec.database.clone().filter(|d| !d.is_empty()),
             fence: culprit_read::ReadFence::default(),
+            innodb_copy,
             sessions: culprit_read::SessionRecord::default(),
             observation: None,
             profile: None,
@@ -378,6 +381,7 @@ impl Connector {
             port: self.port,
             database: self.database.clone(),
             fence: self.fence.clone(),
+            innodb_copy: self.innodb_copy.clone(),
             sessions,
             observation: self.observation.clone(),
             profile: None,

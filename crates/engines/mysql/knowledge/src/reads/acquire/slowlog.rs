@@ -613,6 +613,9 @@ mod tests {
         fn queries_left(&self) -> u32 {
             u32::MAX
         }
+        async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+            panic!("a log isn't one of InnoDB's lists")
+        }
     }
 
     #[test]

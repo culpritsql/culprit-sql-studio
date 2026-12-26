@@ -50,6 +50,9 @@ impl QueryRead for Stream {
     fn queries_left(&self) -> u32 {
         self.native.queries_left()
     }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        self.native.until_innodb_looks_again().await
+    }
 }
 #[async_trait::async_trait]
 impl OwnedRead for Stream {

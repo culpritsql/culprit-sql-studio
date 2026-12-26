@@ -1,10 +1,12 @@
 //! Bounded native ownership. Snapshot/Live projections and telemetry share source queries over this interface.
 pub(crate) mod accounting;
+mod innodb_copy;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod native_acceptance;
 #[cfg(test)]
 mod native_tests;
 mod owned;
+pub(crate) use innodb_copy::CopyReads;
 pub(crate) use owned::{AUTOCOMMIT, StatementKind, VERSION};
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
@@ -17,6 +19,7 @@ use crate::{
 };
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
+use culprit_mysql_knowledge::reads::innodb_copy::WAITS_AT_MOST;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
@@ -100,6 +103,10 @@ impl QueryRead for Borrowed<'_> {
     }
     fn queries_left(&self) -> u32 {
         u32::MAX
+    }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        tokio::time::sleep(culprit_mysql_knowledge::reads::innodb_copy::RENEWED_AFTER).await;
+        Ok(true)
     }
 }
 
@@ -299,6 +306,10 @@ impl QueryRead for ReadSession {
     }
     fn queries_left(&self) -> u32 {
         self.accounting.queries_left()
+    }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        let at_most = self.accounting.time.remaining().min(WAITS_AT_MOST);
+        Ok(self.connector.innodb_copy.until_renewed(at_most).await)
     }
 }
 

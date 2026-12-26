@@ -353,6 +353,13 @@ impl RowLockList {
         if has_data_locks { Self::PerformanceSchema } else { Self::InnoDb }
     }
 
+    /// Whether these waits, and whose the locks are, come from InnoDB's copy. Then a look right after another one sees
+    /// nothing new. MySQL 8 lists both as they are at that moment. Beside them, its copy only says that a transaction has no
+    /// session, or confirms the session that the locks name.
+    pub(crate) fn is_a_copy(self) -> bool {
+        self == Self::InnoDb
+    }
+
     /// Only the servers that have no other list of the locks make everybody wait while they make InnoDB's.
     pub(crate) fn lists(self, flavor: Flavor) -> InnodbLists {
         match self {

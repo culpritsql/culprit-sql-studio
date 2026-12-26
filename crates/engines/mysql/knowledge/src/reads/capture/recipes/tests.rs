@@ -175,6 +175,9 @@ impl QueryRead for Session {
     fn queries_left(&self) -> u32 {
         self.allowance.left()
     }
+    async fn until_innodb_looks_again(&mut self) -> Result<bool> {
+        Ok(true)
+    }
 }
 
 impl Session {

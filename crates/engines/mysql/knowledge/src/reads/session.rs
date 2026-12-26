@@ -110,6 +110,9 @@ pub trait QueryRead: Send {
     fn explain(&mut self, sql: &str) -> impl Future<Output = Result<Option<Rec>>> + Send;
     /// How many queries this reader may still send. One with parameters counts twice, because the server prepares it first.
     fn queries_left(&self) -> u32;
+    /// Waits, without a request to the server, until InnoDB makes a new copy of its lists for the next read. `false` if
+    /// other reads of this server left no time for that. See `reads::innodb_copy`.
+    fn until_innodb_looks_again(&mut self) -> impl Future<Output = Result<bool>> + Send;
 }
 
 /// Distinguish exact binary numbers, raw bytes and calendar values before interpreting a field.

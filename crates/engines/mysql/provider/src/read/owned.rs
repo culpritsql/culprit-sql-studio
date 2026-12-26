@@ -3,7 +3,7 @@ use crate::{
     cancellation,
     connect::{Flavor, SESSION_SETUP, Session, map_statement_error},
 };
-use culprit_mysql_knowledge::lost_read;
+use culprit_mysql_knowledge::{lost_read, reads::innodb_copy};
 use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind as SentKind};
 use culprit_read::{Connecting, ConnectionStep, ReadWork};
 use mysql_async::{QueryResult, prelude::Protocol};
@@ -97,6 +97,7 @@ impl<O: Operation> Task<O> {
             shutdown: &mut shutdown,
             interrupted: &mut interrupted,
             profile: self.connector.profile().map(|profile| &profile.guard),
+            innodb_copy: &self.connector.innodb_copy,
             recorded: self.connector.sessions.journal().zip(peer.recorded.clone()),
         };
         let result = async {
@@ -219,6 +220,7 @@ pub(super) struct Phase<'a> {
     shutdown: &'a mut SourceShutdown,
     interrupted: &'a mut bool,
     profile: Option<&'a culprit_read::NativeProfileGuard>,
+    innodb_copy: &'a CopyReads,
     /// Who the connection is, for an operation that writes that down.
     recorded: Option<(Arc<dyn SessionJournal>, RecordedSession)>,
 }
@@ -234,6 +236,7 @@ impl Phase<'_> {
             shutdown: self.shutdown,
             interrupted: self.interrupted,
             profile: self.profile,
+            innodb_copy: self.innodb_copy,
             recorded: self.recorded.clone(),
         }
     }
@@ -270,6 +273,7 @@ impl Phase<'_> {
         self.accounting.admit()?;
         let timeout = self.accounting.remaining()?;
         let template = self.accounting.metrics.begin(sql);
+        let _reading = innodb_copy::is_read_by(sql).then(|| self.innodb_copy.reading());
         let started_at = std::time::Instant::now();
         let started = AtomicBool::new(false);
         tokio::pin!(work);
