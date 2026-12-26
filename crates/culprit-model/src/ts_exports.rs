@@ -344,6 +344,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     UtcInstant::export(&config)?;
     crate::Digest::export(&config)?;
     crate::OriginalDigest::export(&config)?;
+    crate::QueryHash::export(&config)?;
     SqlIdent::export(&config)?;
     PlanRelationKind::export(&config)?;
     PlanRelationName::export(&config)?;

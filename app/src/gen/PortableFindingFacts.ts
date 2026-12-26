@@ -23,6 +23,7 @@ import type { NothingToCheck } from "./NothingToCheck";
 import type { Outlook } from "./Outlook";
 import type { PlanBaseline } from "./PlanBaseline";
 import type { SampledHour } from "./SampledHour";
+import type { Sha256Digest } from "./Sha256Digest";
 import type { StatementEvidence } from "./StatementEvidence";
 import type { WorkloadDependency } from "./WorkloadDependency";
 
@@ -50,7 +51,12 @@ catalog_refs?: Array<CatalogObjectRef>, histogram_columns: Array<string>, index_
 /**
  * The graph group selected by the check, independent of public ID spelling and display names.
  */
-deadlock_group?: DeadlockGroup, lock_wait: FindingLockWait | null, 
+deadlock_group?: DeadlockGroup, 
+/**
+ * The incidents that tell one by one of what the finding says came back, the newest first. Only the newest ones have
+ * room.
+ */
+incidents?: Array<Sha256Digest>, lock_wait: FindingLockWait | null, 
 /**
  * The whole statement that the finding is about, as its source recorded it.
  */

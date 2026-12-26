@@ -2,6 +2,7 @@
 import type { CaptureIdentity } from "./CaptureIdentity";
 import type { EvidenceOrigin } from "./EvidenceOrigin";
 import type { NativeRecordIdentity } from "./NativeRecordIdentity";
+import type { OriginalDigest } from "./OriginalDigest";
 import type { TelemetryStream } from "./TelemetryStream";
 
 export type DiagnosticEvidenceRef = { 
@@ -13,4 +14,9 @@ origin?: EvidenceOrigin, capture: CaptureIdentity,
  * Empty for a scan and for a live view, like the digest of the row. Their rows still have the values of a statement,
  * and with a digest somebody could try values until one fits.
  */
-manifest_sha256?: string, source_scope_id: string, stream: TelemetryStream, native_key: NativeRecordIdentity, batch_id: string, record_id: string, payload_sha256?: string, representation_version: number, row_ordinal: number, };
+manifest_sha256?: string, source_scope_id: string, stream: TelemetryStream, native_key: NativeRecordIdentity, batch_id: string, 
+/**
+ * It tells the versions of a definition apart, and a version covers the text before its values were masked. A reader
+ * finds the row by its batch and its place there.
+ */
+record_id: OriginalDigest, payload_sha256?: string, representation_version: number, row_ordinal: number, };

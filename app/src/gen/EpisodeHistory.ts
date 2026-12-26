@@ -7,9 +7,11 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { DiagnosticLifecycle } from "./DiagnosticLifecycle";
 import type { DiagnosticRecoveryProof } from "./DiagnosticRecoveryProof";
 import type { DiagnosticScope } from "./DiagnosticScope";
+import type { EarlierIncident } from "./EarlierIncident";
 import type { EpisodeRevision } from "./EpisodeRevision";
 import type { HeavyWork } from "./HeavyWork";
 import type { KeptAnswer } from "./KeptAnswer";
+import type { NotFollowed } from "./NotFollowed";
 import type { Recurrence } from "./Recurrence";
 import type { UtcInstant } from "./UtcInstant";
 
@@ -63,6 +65,14 @@ can_be_named_later?: boolean,
  * The same wait has another incident, which follows the lock and names whoever takes part.
  */
 goes_on_in?: CaseLink, 
+/**
+ * Only of an incident that ended because nobody could follow it.
+ */
+not_followed?: NotFollowed, 
+/**
+ * The one before it about the same trouble, if that one ended so. It is known when this incident opens.
+ */
+earlier?: EarlierIncident, 
 /**
  * The read of the query history that says most about the statements of this incident. It can come long after the
  * incident is over.

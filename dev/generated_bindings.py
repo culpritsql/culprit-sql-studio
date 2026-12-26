@@ -128,7 +128,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     BlockingRequestState FocusedRequestBinding FocusedRequestMembership
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
-    WriteLog ReadUnit WriteRows StatementMetrics Fix MeasurementScope WaitScope SignalScope FileKind
+    WriteLog ReadUnit WriteRows StatementMetrics Fix LimitedResource MeasuredLoad MeasurementScope WaitScope SignalScope FileKind
     CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadLog UnreadLockWaits UnplacedAnswer MissingRight CatalogPart CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
@@ -136,7 +136,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind LoggedFailure
     CountBaseline SizeBaseline Counter AuthKind Environment ScanRequestSummary PopulationIntent ComponentVersion
-    NativeCatalogCounters NativeCatalogDefinition CatalogExpression OriginalDigest PartitionExpiryFacts TableStorage StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
+    NativeCatalogCounters NativeCatalogDefinition CatalogExpression OriginalDigest QueryHash PartitionExpiryFacts TableStorage StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
     StatementCost StatementActivity RecordedTotals RecordedWaits
     FamilyBasis FamilyDifference FamilyMember OmittedMembers RecordedPeriod RecordedWork UnreadWork StatementFamily StatementId
@@ -195,7 +195,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
     CaseLink Contended EarlierTexts EndedCase LongRequest LongRun LongRuns PausingRequest PollWatch RecordedCrowd RunKey ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
-    EndedStatement Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
+    EarlierIncident EndedStatement NotFollowed Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry QueryIdGeneration IntervalRecording PartlyRecorded
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog
@@ -258,7 +258,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     NativeRetainedPlan PlanDefinition QueryDefinition
     SourceReadStageState SourceReadStage SourceReadStages
     CollectedWindowComparison CollectedQueryWindowAnalysis CollectedWindowSection
-    BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
+    BuiltinRecipeSafety RecipeAdmission ReadUse RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
     RecipeSubject
     AttemptPurpose CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
