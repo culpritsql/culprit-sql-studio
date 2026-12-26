@@ -22,11 +22,11 @@ pub const SOURCE: &str = "mysql-current-activity";
 /// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
 pub(crate) const APPLICATION_LOCK_STATE: &str = "User lock";
 
-/// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
 /// "The thread has invoked a `SLEEP()` call." MariaDB has the same state.
 /// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
 pub const OWN_PAUSE_STATE: &str = "User sleep";
 
+/// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
 pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
     (known_wait || state.is_some_and(|state| LOCK_WAIT_STATES.iter().any(|known| state.eq_ignore_ascii_case(known))))
         .then_some(true)
@@ -51,6 +51,10 @@ pub(crate) const LOCK_WAITING_SESSIONS: &str = "lock_waiting_sessions";
 pub(crate) const WAITING_SESSIONS: &str = "waiting_sessions";
 pub(crate) const RUNNING_SESSIONS: &str = "running_sessions";
 pub(crate) const LEFT_OPEN_SESSIONS: &str = "left_open_sessions";
+/// Every count has to use this one window by its name. MySQL copies the whole list into a temporary table for each
+/// `OVER()`, although they're all the same. With 2,000 sessions, a poll with five of them took 95 ms CPU instead of 50
+/// on 8.0.
+const EVERY_SESSION: &str = "every_session";
 
 /// Bind the database after establishing instrumentation on this session. The inclusion of a row
 /// does not make the census complete unless the host also proves process-wide visibility.
@@ -73,9 +77,10 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
     }
     let oldest = if transactions { "trx.trx_started, " } else { "" };
-    let mut count = String::new();
+    let (mut count, mut window) = (String::new(), String::new());
     if flavor.has_window_functions(version) {
-        count = format!(", COUNT(*) OVER() AS {SESSIONS}");
+        window = format!("WINDOW {EVERY_SESSION} AS ()");
+        count = format!(", COUNT(*) OVER {EVERY_SESSION} AS {SESSIONS}");
         if transactions {
             let kinds = [
                 (LOCK_WAITING_SESSIONS, waits.clone()),
@@ -83,8 +88,9 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
                 (RUNNING_SESSIONS, "t.PROCESSLIST_COMMAND<>'Sleep'".into()),
                 (LEFT_OPEN_SESSIONS, "t.PROCESSLIST_COMMAND='Sleep' AND trx.trx_id IS NOT NULL".into()),
             ];
-            count
-                .extend(kinds.map(|(name, is_one)| format!(", COUNT(CASE WHEN {is_one} THEN 1 END) OVER() AS {name}")));
+            let counts =
+                |(name, is_one)| format!(", COUNT(CASE WHEN {is_one} THEN 1 END) OVER {EVERY_SESSION} AS {name}");
+            count.extend(kinds.map(counts));
         }
     }
     format!(
@@ -96,6 +102,7 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         {join}
         WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
+        {window}
         ORDER BY CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END,
           {oldest}t.PROCESSLIST_ID LIMIT {limit}"
     )

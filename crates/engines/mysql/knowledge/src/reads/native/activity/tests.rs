@@ -338,21 +338,29 @@ fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
     };
     assert_eq!((frame.observations.len(), frame.native_rows, frame.counted), (1, 1_234, counted));
     assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
-    assert!(sql.contains("COUNT(*) OVER() AS sessions, COUNT(CASE WHEN trx.trx_state='LOCK WAIT' OR "));
+    assert!(sql.contains("COUNT(*) OVER every_session AS sessions, COUNT(CASE WHEN trx.trx_state='LOCK WAIT' OR "));
     for count in [
-        " OR t.PROCESSLIST_STATE='User sleep' THEN 1 END) OVER() AS waiting_sessions",
-        "COUNT(CASE WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 1 END) OVER() AS running_sessions",
-        "'Sleep' AND trx.trx_id IS NOT NULL THEN 1 END) OVER() AS left_open_sessions",
+        " OR t.PROCESSLIST_STATE='User sleep' THEN 1 END) OVER every_session AS waiting_sessions",
+        "COUNT(CASE WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 1 END) OVER every_session AS running_sessions",
+        "'Sleep' AND trx.trx_id IS NOT NULL THEN 1 END) OVER every_session AS left_open_sessions",
     ] {
         assert!(sql.contains(count), "{count} in {sql}");
     }
+    let windows = sql.matches("OVER every_session").count();
+    assert_eq!(
+        (windows, sql.matches("OVER").count()),
+        (5, 5),
+        "MySQL reads the list again for each other window: {sql}"
+    );
+    let window = sql.find("WINDOW every_session AS ()").unwrap();
+    assert!(sql.find("WHERE t.TYPE").unwrap() < window && window < sql.rfind("ORDER BY").unwrap(), "{sql}");
 
     let mut old = metadata();
     old.connection.version = "5.7.44".into();
     let (frame, sql) = poll(&old, 1, vec![row(1, "Query", true), row(2, "Query", true)]);
     assert_eq!((frame.observations.len(), frame.native_rows), (1, 2), "at least the ones that it sent");
     assert!(frame.counted.is_empty(), "nobody counted them");
-    assert!(!sql.contains("OVER"), "{sql}");
+    assert!(!sql.contains("OVER") && !sql.contains("WINDOW"), "{sql}");
 }
 
 #[test]
