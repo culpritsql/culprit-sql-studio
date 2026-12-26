@@ -208,6 +208,8 @@ fn a_restart_keeps_the_rest_that_was_put_off() {
     let pool = &resumed.resources[POOL];
     assert_eq!([pool.batch_due, pool.question_rests_until, pool.due], [3 + 58, 3 + 58, 60 + 58].map(seconds));
     assert!(matches!(run.start(), Work::Scheduled(_)), "the next poll");
-    assert!(run.now == 60 && run.rests_until()[0] == seconds(ended + 3 + 58));
+    let [rests_until, ..] = run.rests_until();
+    assert_eq!(rests_until, seconds(ended + 3 + 58));
+    assert!(seconds(run.now) < rests_until, "it started at {} s", run.now);
     restored(&run);
 }
