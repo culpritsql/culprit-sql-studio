@@ -138,5 +138,6 @@ mod answers;
 mod freshness;
 mod operators;
 mod query_store;
+pub(crate) mod ranked_cases;
 #[cfg(test)]
 mod tests;

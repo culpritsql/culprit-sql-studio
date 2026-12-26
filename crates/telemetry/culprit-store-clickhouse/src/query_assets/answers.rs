@@ -1,10 +1,10 @@
 //! One read for everything that Culprit has to say about a window: incidents and findings alike, the worst first. The first
 //! view looks only at small columns, and the last reads the whole rows of the cases that are returned.
-use super::{literal, split};
+use super::{literal, ranked_cases::RankedCases, split};
 use crate::{catalog::SchemaCatalog, eligibility};
 use culprit_evidence::analytical::{
     query_helpers::{QueryHelperBinding, render_friendly_query},
-    ranked_answers::{MOST_ANSWERS, NEWEST_FIRST, OPEN_WITHOUT_NEWS_DAYS, SHOWN_FIRST, WORST_FIRST},
+    ranked_answers::{MOST_ANSWERS, OPEN_WITHOUT_NEWS_DAYS},
 };
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
@@ -20,7 +20,7 @@ pub(super) fn commands(
     catalog: &SchemaCatalog,
     binding: &QueryHelperBinding,
     history: &str,
-    analyzer: String,
+    analyzer: &str,
 ) -> Result<Vec<String>> {
     let n = &binding.policy.name;
     let window = format!("resource={{resource:String}},window_from={WINDOW_FROM},window_until={WINDOW_UNTIL}");
@@ -38,24 +38,26 @@ pub(super) fn commands(
         let chosen = format!("{n}AnswerChosenReads({args})");
         Ok(eligibility::complete_batches(catalog.get(stream)?, &format!("{n}{view}"), &chosen))
     };
+    let configured = format!("({analyzer}) AND RulesVersion={}", literal(&binding.policy.rules_version));
+    let ranked = RankedCases {
+        contract: &contract,
+        window_from: WINDOW_FROM,
+        window_until: WINDOW_UNTIL,
+        as_of: ASOF,
+        reads: &format!("SELECT RangeId FROM {n}AnswerReads({args})"),
+        is_configured: &format!("toBool(ifNull({configured},0))"),
+        counts_finding: &configured,
+    };
     let text = render_friendly_query(
         include_str!("../sql/answers.sql"),
         &[
             ("$PUBLISHED_READS", eligibility::published_where(catalog, &format!("{n}AnswerReads"), &reads, &since)),
             ("$INCIDENT_BATCHES", batches(TelemetryStream::DerivedIncidents, "AnswerIncidentBatches")?),
             ("$FINDING_BATCHES", batches(TelemetryStream::DerivedFindings, "AnswerFindingBatches")?),
+            ("$RANKED_CASES", ranked.text()?),
             ("$SHARED", SHARED.into()),
             ("$N", n.clone()),
-            ("$CONTRACT", contract),
-            ("$WINDOW_FROM", WINDOW_FROM.into()),
-            ("$WINDOW_UNTIL", WINDOW_UNTIL.into()),
-            ("$ASOF", ASOF.into()),
             ("$MOST", MOST_ANSWERS.to_string()),
-            ("$WORST_FIRST", WORST_FIRST.into()),
-            ("$NEWEST_FIRST", NEWEST_FIRST.into()),
-            ("$SHOWN_FIRST", SHOWN_FIRST.into()),
-            ("$ANALYZER_MATCH", analyzer),
-            ("$RULES", literal(&binding.policy.rules_version)),
             ("$CURRENT_ARGS", format!("{window},asof=now64(9,'UTC')")),
             ("$ARGS", args),
         ],

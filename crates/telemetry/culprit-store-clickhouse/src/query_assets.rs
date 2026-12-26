@@ -60,7 +60,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     )?;
     commands.extend(split(&text));
     commands.extend(query_store::commands(&catalog, &binding, &history)?);
-    commands.extend(answers::commands(&catalog, &binding, &history, analyzer("Analyzer"))?);
+    commands.extend(answers::commands(&catalog, &binding, &history, &analyzer("Analyzer"))?);
     let n = &binding.policy.name;
     let args = "resource='orders',from=now64(9)-INTERVAL 1 HOUR,until=now64(9),asof=now64(9)";
     let mut examples = vec![
@@ -136,5 +136,6 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
 mod answers;
 mod operators;
 mod query_store;
+pub(crate) mod ranked_cases;
 #[cfg(test)]
 mod tests;

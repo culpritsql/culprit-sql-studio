@@ -7,32 +7,7 @@ CulpritPublishedV1($CONTRACT,$STORE,Matched,max_of($FROM,window_from-$OPEN_FOR),
 
 .create-or-alter function $NAnswerCases($PARAMETERS) {
 let Reads=materialize($NAnswerReads($ARGS) | project RangeId);
-let Incidents=CulpritIncidentsV1
-    | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
-    | extend ConfiguredRules=coalesce($NConfiguredInterpretation(Analyzer,RulesVersion),false)
-    | project Kind="incident",CaseId,Score,Revision=todecimal(Revision),StartedAt=todatetime(NativeFirstSeenAt),EndedAt=todatetime(NativeLastSeenAt),IsOpen=Lifecycle !in ("resolved","no-longer-observed"),ConfiguredRules,RecordedAt,AnalysisId,RangeId,BatchId,RowOrdinal
-    | where StartedAt < window_until
-    | order by CaseId asc,Revision asc,$SHOWN_FIRST,RangeId asc
-    | extend Analysis=row_number(1,CaseId != prev(CaseId) or Revision != prev(Revision))
-    | where Analysis == 1
-    | project-away Analysis,RecordedAt,AnalysisId;
-let Findings=CulpritFindingsV1
-    | where ContractId == $CONTRACT and CollectedUntil <= asof and RangeId in (Reads)
-    | where $NConfiguredInterpretation(Analyzer,RulesVersion)
-    | project Kind="finding",CaseId,Score,Revision=todecimal(0),StartedAt=OriginalObservedFrom,EndedAt=OriginalObservedUntil,IsOpen=not(Inactive),ConfiguredRules=true,RangeId,BatchId,RowOrdinal
-    | where StartedAt < window_until and EndedAt >= window_from;
-let Found=materialize(union Incidents,Findings);
-let Seen=Found
-    | summarize SeenFrom=min(StartedAt),SeenUntil=max(EndedAt) by Kind,CaseId,RangeId
-    | summarize SeenFrom=min(SeenFrom),SeenUntil=max(SeenUntil),Readings=count() by Kind,CaseId;
-let Ranked=materialize(Found
-    | order by Kind asc,CaseId asc,$NEWEST_FIRST
-    | extend Place=row_number(1,Kind != prev(Kind) or CaseId != prev(CaseId))
-    | where Place == 1
-    | join kind=inner Seen on Kind,CaseId
-    | where Kind == "finding" or IsOpen or SeenUntil >= window_from
-    | order by $WORST_FIRST
-    | extend Rank=row_number());
+$RANKED_CASES
 Ranked
 | extend Cases=toscalar(Ranked | count)
 | where Rank <= $MOST
