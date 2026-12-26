@@ -520,6 +520,9 @@ fn export_protocol_declarations() {
     PartlyRecorded::export(&config).unwrap();
     QueryHistoryPopulationBinding::export(&config).unwrap();
     QueryHistoryPopulationBindingEntry::export(&config).unwrap();
+    crate::QueryIdGeneration::export(&config).unwrap();
+    crate::IntervalRecording::export(&config).unwrap();
+    crate::PartlyRecorded::export(&config).unwrap();
     SampleHistoryDescription::export(&config).unwrap();
     crate::runtime_population::NativeRuntimePopulation::export(&config).unwrap();
     crate::runtime_population::NativeRuntimePopulationCatalog::export(&config).unwrap();
