@@ -63,6 +63,7 @@ fn every_fact() -> FindingFacts {
             pattern: culprit_model::deadlock::DeadlockPattern::KeyLookup,
             objects: vec!["app.items".into(), "app.orders".into()],
         }),
+        incidents: vec![culprit_model::Digest::sha256(b"one of its deadlocks")],
         lock_wait: Some(FindingLockWait { ms: 1.0, versioning_candidate: true }),
         recorded_statement: Some(serde_json::from_value(recorded_statement).unwrap()),
         sampled_hour: Some(serde_json::from_value(sampled_hour).unwrap()),

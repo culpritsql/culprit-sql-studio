@@ -17,9 +17,9 @@ use culprit_model::{
     workload::heavy::HeavyStatement,
 };
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode};
+use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode, episode_id};
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
-use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
 mod classifier;
@@ -381,6 +381,23 @@ impl DiagnosticSignal {
     }
 }
 impl DiagnosticEpisode {
+    /// The ID of the incident that a saved row opens all by itself, as a deadlock does. `None` if it opens none, and if
+    /// it takes other rows to open one.
+    pub(crate) fn opened_by_row(
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+        evidence: &DiagnosticEvidenceRef,
+    ) -> Result<Option<Digest>> {
+        let is_enough = |condition: &DiagnosticOriginalCondition| {
+            matches!(condition.incident_limit(), IncidentLimit::Once(_)) && !condition.groups_originals()
+        };
+        let Some(condition) = DiagnosticOriginalCondition::from_record(source, record).filter(is_enough) else {
+            return Ok(None);
+        };
+        let signal = DiagnosticSignal::OriginalObservation { condition, native_key: evidence.native_key.clone() };
+        Digest::parse(&episode_id(&source.diagnostic_scope()?, &signal, evidence)?).map(Some)
+    }
+
     /// Finish local classification after the one question-planning pass. Native question state is independent
     /// and still owes its admitted work; the original observation does not become an established cause.
     pub fn finish_original_observation_planning(&self) -> Result<Self> {

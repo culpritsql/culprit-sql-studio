@@ -142,6 +142,8 @@ mod operational_tests;
 #[cfg(all(test, feature = "collector"))]
 mod published_reports;
 #[cfg(test)]
+mod repeated_deadlock_tests;
+#[cfg(test)]
 mod repeated_wait_tests;
 #[cfg(test)]
 mod sampled_share_tests;

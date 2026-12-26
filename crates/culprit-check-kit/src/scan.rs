@@ -6,6 +6,7 @@ use crate::{
 };
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::outlook::LimitReading;
+use culprit_model::plan::deadlock::RepeatedDeadlock;
 use culprit_model::wait_resources::RepeatedWait;
 use culprit_model::workload::{PlanVariant, QueryStat, sampled::SampledHour, share::ContendedTime};
 use culprit_model::{
@@ -137,6 +138,8 @@ pub struct Contributions {
     pub earlier_levels: Option<EarlierLevels>,
     /// What many sessions waited for at once, if this hour is the first to show it. `None` where nobody keeps the hours.
     pub repeated_waits: Option<Vec<RepeatedWait>>,
+    /// How often each deadlock that a saved capture has came back. `None` for a scan, whose own window is long enough.
+    pub repeated_deadlocks: Option<Vec<RepeatedDeadlock>>,
     /// The statements that were active for much longer than before, in an hour that has just ended. `None` where nobody
     /// keeps the hours.
     pub sampled_hours: Option<Vec<SampledHour>>,
@@ -229,6 +232,12 @@ impl<'s> Scan<'s> {
     /// hours.
     pub fn repeated_waits(&self) -> &'s [RepeatedWait] {
         self.contributions.repeated_waits.as_deref().unwrap_or_default()
+    }
+
+    /// How often each deadlock that was just read came back, and whether an incident tells it. `None` if the deadlocks of
+    /// this scan are all that is known.
+    pub fn repeated_deadlocks(&self) -> Option<&'s [RepeatedDeadlock]> {
+        self.contributions.repeated_deadlocks.as_deref()
     }
 
     /// The statements that were active for much longer than before, as far as samples say.

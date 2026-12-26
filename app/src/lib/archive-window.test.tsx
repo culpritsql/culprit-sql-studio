@@ -60,6 +60,13 @@ test("a published page renders findings changes retained resolved incidents and 
   expect(renderToStaticMarkup(<ArchiveWindow value={value} />)).toContain(inOriginal);
   finding.case = foundByCheck(value.incidents.incidents[0]!.revision_reference, { state: "unavailable", reason: "not-in-time" });
   expect(renderToStaticMarkup(<ArchiveWindow value={value} />)).toContain(t("evidence.cli.page_holders.sql_not_in_time").replace("'", "&#x27;"));
+  // What came back is told once, and each time is the incident that tells it. The page has one of the two.
+  const incident = value.incidents.incidents[0]!.entry;
+  expect(html).not.toContain(t("ui.window.one_by_one", { n: 2, count: "2", shown: "1" }));
+  finding.finding.facts = { ...finding.finding.facts, incidents: [incident.episode_id, "9".repeat(64)] };
+  const linked = renderToStaticMarkup(<ArchiveWindow value={value} />);
+  expect(linked).toContain(t("ui.window.one_by_one", { n: 2, count: "2", shown: "1" }));
+  expect(linked).toMatch(/<li><time [^>]*>[^<]+<\/time> [^<]+<\/li>/);
   const missing = t("window.reader.unlinked_inputs", { n: 44, count: "44" });
   expect(html).not.toContain(missing);
   finding.unlinked_inputs = 44;

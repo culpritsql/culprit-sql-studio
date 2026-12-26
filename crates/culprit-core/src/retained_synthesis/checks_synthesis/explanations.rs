@@ -18,11 +18,14 @@ use super::incidents::is_refusal;
 use super::queries;
 use super::{
     DerivedIncident, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
-    EarlierAnswers, Engine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
+    EarlierAnalyses, EarlierAnswers, Engine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
-use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
+use crate::retained_synthesis::collected_evidence::{
+    deadlocks,
+    native_operations::{OperationalProjection, declared_meaning},
+};
 use culprit_model::{
-    TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, locate_error,
+    TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, ledger::EarlierPages, locate_error,
     workload::heavy::HeavyStatement,
 };
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
@@ -45,6 +48,8 @@ pub struct IncidentExplanations<'a> {
     pub(super) originals: IncidentReferences<'a>,
     jobs: job_history::JobHistory<'a>,
     earlier: Option<&'a EarlierAnswers>,
+    /// What was read of the hours before, or `None` where nobody keeps it.
+    hours: Option<&'a EarlierPages>,
     #[cfg(test)]
     explanation_started: std::sync::OnceLock<()>,
 }
@@ -86,14 +91,14 @@ impl<'a> IncidentExplanations<'a> {
             originals: IncidentReferences::new(originals),
             jobs: job_history::JobHistory::new(originals),
             earlier: None,
+            hours: None,
             #[cfg(test)]
             explanation_started: std::sync::OnceLock::new(),
         }
     }
 
-    pub(super) fn after(mut self, earlier: Option<&'a EarlierAnswers>) -> Self {
-        self.earlier = earlier;
-        self
+    pub(super) fn after(self, earlier: EarlierAnalyses<'a>) -> Self {
+        Self { earlier: earlier.answers, hours: earlier.hours, ..self }
     }
 
     /// The answer before this one, if today's one can't see everything that it rests on. The incident links to its first and
@@ -338,7 +343,7 @@ impl<'a> IncidentExplanations<'a> {
             Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),
             Some(Recurrence::Statement(returned)) => culprit_checks::work_share::incident::came_back(returned),
             Some(Recurrence::Runs(runs)) => culprit_checks::blocking::how_long(runs),
-            None => Vec::new(),
+            None => self.same_deadlocks(episode, roster)?.into_iter().collect(),
         };
         let whole_hour = culprit_checks::work_share::incident::whole_hour(&episode.whole_hour);
         let goes_on = episode.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in);
@@ -351,6 +356,20 @@ impl<'a> IncidentExplanations<'a> {
         }
         say_if_unobserved(episode, &mut case);
         Ok(case.judge(episode.signal.responsible()))
+    }
+
+    /// That this deadlock is one of a pattern. The finding about the pattern goes on, and this incident is over, so it says
+    /// how often it was until then.
+    fn same_deadlocks(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Option<Message>> {
+        let is_one = matches!(
+            episode.signal,
+            DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::DeadlockEvent, .. }
+        );
+        let Some(hours) = self.hours.filter(|_| is_one) else { return Ok(None) };
+        let Some((original, position)) = self.originals.resolve(&episode.first)? else { return Ok(None) };
+        let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
+        let times = deadlocks::times_until_row(original, position, engine, &hours.hours)?;
+        Ok(culprit_checks::deadlocks::incident::came_back(times))
     }
 
     /// The history gets an hour only when it's over, so a read of it can say more than everything before.

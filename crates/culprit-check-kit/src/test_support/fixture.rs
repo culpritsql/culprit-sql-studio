@@ -362,6 +362,11 @@ impl FixtureScan {
         self
     }
 
+    pub fn with_repeated_deadlocks(mut self, deadlocks: impl IntoIterator<Item = RepeatedDeadlock>) -> Self {
+        self.contributions.repeated_deadlocks = Some(deadlocks.into_iter().collect());
+        self
+    }
+
     pub fn with_sampled_hours(mut self, hours: impl IntoIterator<Item = SampledHour>) -> Self {
         self.contributions.sampled_hours = Some(hours.into_iter().collect());
         self

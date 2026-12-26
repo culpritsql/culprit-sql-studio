@@ -9,7 +9,7 @@ use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
 use crate::redact::public;
-use crate::{LocalizedText, MeasurementScope, SharedResourceIdentity, catalog_key, hide_secrets, key, t};
+use crate::{Digest, LocalizedText, MeasurementScope, SharedResourceIdentity, catalog_key, hide_secrets, key, t};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -111,6 +111,20 @@ impl DeadlockGroup {
     pub fn share(&mut self, grammar: &crate::dialect::GrammarProfile) {
         self.objects = shared_objects(&self.objects, grammar);
     }
+}
+
+/// How often the same deadlock came back until the newest one that was just read.
+#[derive(Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct RepeatedDeadlock {
+    pub group: DeadlockGroup,
+    pub times: u32,
+    /// In so many hours.
+    pub hours: f64,
+    /// The IDs of the incidents that tell some of them, the newest first.
+    pub incidents: Vec<Digest>,
+    /// Each one that was just read has such an incident.
+    pub all_told: bool,
 }
 
 /// The names stay. Text that isn't a name could be anything, so it goes.

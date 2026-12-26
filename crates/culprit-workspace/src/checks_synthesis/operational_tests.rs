@@ -705,7 +705,7 @@ pub(super) struct RetainedCaptureBuffer {
 }
 
 impl RetainedCaptureBuffer {
-    fn new(source: CollectionDescription, observation_id: &str, records: Vec<TelemetryRecord>) -> Self {
+    pub(super) fn new(source: CollectionDescription, observation_id: &str, records: Vec<TelemetryRecord>) -> Self {
         static SEQ: AtomicU64 = AtomicU64::new(9_100_000);
         let capture = CaptureIdentity {
             observation_id: observation_id.into(),
@@ -805,7 +805,7 @@ fn retained_memory_failure_reports_refuse_reused_ordinals_despite_distinct_nativ
     assert!(memory_failures_from_original(&original).is_err());
 }
 
-fn sample_deadlock_record() -> TelemetryRecord {
+pub(super) fn sample_deadlock_record() -> TelemetryRecord {
     let mut event = DeadlockEvent {
         position: digest(b"deadlock-occurrence-1"),
         file_id: digest(b"system_health_0_1.xel"),
@@ -864,6 +864,54 @@ fn sample_deadlock_record() -> TelemetryRecord {
     };
     event.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
     TelemetryRecord::Deadlock(event)
+}
+
+/// What the collector's diagnosis of a read with one deadlock saves about its incident.
+pub(super) fn diagnosed(original: &NativeProjection<'_>) -> RetainedCaptureBuffer {
+    let reference = original.reference(0).unwrap();
+    let row = DiagnosticOriginalRow { reference: &reference, record: &original.records()[0].row().record };
+    let update =
+        observe_diagnostic_original(original.source(), original.original(), &[row], None, &[], "2020-01-01T12:00:02Z")
+            .unwrap();
+    assert_eq!(update.revisions.len(), 1);
+    let settled = update.revisions[0].episode.finish_original_observation_planning().unwrap();
+    let revision = DiagnosticRevision::between(None, settled.clone(), "2020-01-01T12:00:03Z").unwrap().unwrap();
+    let mut checkpoint = DiagnosticCheckpointPart {
+        id: String::new(),
+        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+        target: settled.scope.target.clone(),
+        input: original.original().clone(),
+        part: 0,
+        parts: 1,
+        watch: None,
+        ended: vec![],
+        recorded: vec![],
+        episodes: vec![],
+    };
+    checkpoint.id = checkpoint.expected_id().unwrap();
+    let source = CollectionDescription {
+        target: settled.scope.target.clone(),
+        partition: SourcePartition::Target,
+        source: DIAGNOSTICS_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusals: Default::default(),
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            parent: original.original().clone(),
+            step_id: digest(b"deadlock-gold-step"),
+            analyzed_at: revision.analyzed_at.clone(),
+            records: 1,
+            checkpoint_records: 1,
+            scope_bindings: [(settled.scope.key().unwrap(), settled.scope.clone())].into(),
+        }),
+    };
+    let revision = culprit_core::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    );
+    let records = vec![TelemetryRecord::Operational(revision), TelemetryRecord::DiagnosticCheckpoint(checkpoint)];
+    RetainedCaptureBuffer::new(source, &format!("diagnosis of {}", original.capture().observation_id), records)
 }
 
 pub(super) fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
@@ -1084,60 +1132,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     let shared_buf =
         RetainedCaptureBuffer::new(shared_source, "shared-deadlock-capture-1", vec![sample_deadlock_record()]);
     let shared_basis = shared_buf.projection();
-    let shared_ref = shared_basis.reference(0).unwrap();
-    let update = observe_diagnostic_original(
-        shared_basis.source(),
-        shared_basis.original(),
-        &[DiagnosticOriginalRow { reference: &shared_ref, record: &shared_basis.records()[0].row().record }],
-        None,
-        &[],
-        "2020-01-01T12:00:02Z",
-    )
-    .unwrap();
-    assert_eq!(update.revisions.len(), 1);
-    let settled = update.revisions[0].episode.finish_original_observation_planning().unwrap();
-    let revision = DiagnosticRevision::between(None, settled.clone(), "2020-01-01T12:00:03Z").unwrap().unwrap();
-    let mut checkpoint = DiagnosticCheckpointPart {
-        id: String::new(),
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: settled.scope.target.clone(),
-        input: shared_basis.original().clone(),
-        part: 0,
-        parts: 1,
-        watch: None,
-        ended: vec![],
-        recorded: vec![],
-        episodes: vec![],
-    };
-    checkpoint.id = checkpoint.expected_id().unwrap();
-    let diag_source = CollectionDescription {
-        target: settled.scope.target.clone(),
-        partition: SourcePartition::Target,
-        source: DIAGNOSTICS_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
-            refusals: Default::default(),
-            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-            parent: shared_basis.original().clone(),
-            step_id: digest(b"deadlock-gold-step"),
-            analyzed_at: revision.analyzed_at.clone(),
-            records: 1,
-            checkpoint_records: 1,
-            scope_bindings: [(settled.scope.key().unwrap(), settled.scope.clone())].into(),
-        }),
-    };
-    let diag_buf = RetainedCaptureBuffer::new(
-        diag_source,
-        "shared-deadlock-diag-1",
-        vec![
-            TelemetryRecord::Operational(culprit_core::Observation::sample(
-                DIAGNOSTICS_SOURCE,
-                revision.id.clone(),
-                culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
-            )),
-            TelemetryRecord::DiagnosticCheckpoint(checkpoint),
-        ],
-    );
+    let diag_buf = diagnosed(&shared_basis);
     let diag_projection = diag_buf.projection();
     let shared_display = DerivedDisplayContext {
         connection_alias: "Approved instance alias".into(),

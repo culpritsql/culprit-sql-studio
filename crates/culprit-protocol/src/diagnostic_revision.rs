@@ -33,6 +33,7 @@ pub use groups::{GroupExtent, GroupReport, OriginalGroups, OriginalSpan, Origina
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
+    episode_id,
 };
 mod recurrence;
 pub(crate) use recurrence::are_valid;

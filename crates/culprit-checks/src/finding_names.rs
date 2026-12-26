@@ -74,6 +74,7 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
         histogram_columns,
         index_keys,
         deadlock_group,
+        incidents,
         lock_wait,
         recorded_statement,
         sampled_hour,
@@ -112,6 +113,7 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
         cause,
         workload_dependency,
         catalog_refs,
+        incidents,
         lock_wait,
         recorded_statement, // Its text is only here as a digest without values.
         sampled_hour,       // The same.

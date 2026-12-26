@@ -154,8 +154,9 @@ impl Files {
         // second attempt starts from the same hours and answers and gives the same result.
         let (hours, answers, seen_waits) = self.journal.with_conn(|conn| {
             let (source, rows) = (input.primary().source(), input.primary().records());
+            let beside = input.context().iter().map(|read| (read.source(), read.records()));
             Ok((
-                ledger::to_compare(conn, source, rows)?,
+                ledger::for_analysis(conn, (source, rows), beside)?,
                 answers::about(conn, source, rows)?,
                 seen_waits::during(conn, source, rows)?,
             ))

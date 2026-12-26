@@ -17,9 +17,11 @@ use culprit_model::finding::{
 };
 use culprit_model::format::friendly_date;
 use culprit_model::i18n::Message;
-use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport};
+use culprit_model::plan::deadlock::{
+    Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport, RepeatedDeadlock,
+};
 use culprit_model::time::RATE_MIN_HOURS;
-use culprit_model::{Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
+use culprit_model::{Digest, Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, format, t};
 
 /// What the deadlock report establishes about this database, or about the databases of a server.
 pub enum DeadlockCase<'s> {
@@ -28,6 +30,9 @@ pub enum DeadlockCase<'s> {
     /// Deadlocks the server counted without keeping their graphs (PostgreSQL).
     Counted(Counted<'s>),
 }
+
+/// So many are a pattern. Fewer can be chance.
+pub const LEAST_TIMES: u32 = 3;
 
 /// Deadlocks of one pattern on the same tables.
 pub struct Pattern<'s> {
@@ -46,6 +51,8 @@ pub struct Pattern<'s> {
     note: Option<&'s LocalizedText>,
     /// The hours the report covers.
     since_hours: f64,
+    /// Those that tell some of them.
+    incidents: &'s [Digest],
     severity: Severity,
     confidence: Confidence,
 }
@@ -70,9 +77,9 @@ pub struct Counted<'s> {
     severity: Severity,
 }
 
-/// At least three, and one in ten days on average.
+/// A pattern, and one in ten days on average.
 fn keep_happening(deadlocks: f64, per_day: f64) -> bool {
-    deadlocks >= 3.0 && per_day >= 0.1
+    deadlocks >= f64::from(LEAST_TIMES) && per_day >= 0.1
 }
 
 /// How serious `n` dated deadlocks are over the `hours` the report covers: by how often, not how many. Ten in a day is
@@ -104,7 +111,13 @@ fn occurrence_summary<'a>(graphs: &[&'a Deadlock]) -> (usize, &'a Deadlock) {
     (count, latest)
 }
 
-fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profile) -> Vec<DeadlockCase<'s>> {
+/// `repeated` says how often each of them came back in a day. Without it, nobody knows more than the report has.
+fn cases<'s>(
+    report: Option<&'s DeadlockReport>,
+    repeated: Option<&'s [RepeatedDeadlock]>,
+    taken_at: &str,
+    profile: &Profile,
+) -> Vec<DeadlockCase<'s>> {
     let Some(report) = report else { return Vec::new() };
     let note = report.note.as_ref();
     let mut out = Vec::new();
@@ -113,13 +126,19 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
         groups.entry(d.group()).or_default().push(d);
     }
     for (group, list) in groups {
-        let (n, latest) = occurrence_summary(&list);
+        let (own, latest) = occurrence_summary(&list);
+        let of_day = repeated.and_then(|all| all.iter().find(|again| again.group == group));
+        // One deadlock is one incident. A finding tells what comes back, and what no incident tells.
+        if of_day.is_some_and(|day| day.all_told && day.times < LEAST_TIMES) {
+            continue;
+        }
+        let (n, since_hours) = of_day.map_or((own, report.since_hours), |day| (day.times as usize, day.hours));
         let statements: std::collections::BTreeSet<String> = list
             .iter()
             .flat_map(|d| d.processes.iter().filter_map(|p| p.statement.as_deref()))
             .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase())
             .collect();
-        let who = if latest.processes.len() == 2 && statements.len() <= 2 {
+        let who = if latest.processes.len() == 2 && statements.len() <= 2 && n <= own {
             Participants::TwoQueries
         } else {
             Participants::Transactions(latest.processes.len().max(2))
@@ -128,15 +147,16 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, profile: &Profi
             group,
             latest,
             dated: n,
-            undated: list.len() - n,
+            undated: list.len() - own,
             who,
             // InnoDB keeps only its most recent deadlock: one in its report says the pattern happened at least once,
-            // and when it last did, never how many times.
-            latest_only: profile.deadlocks_keep_latest_only(),
+            // and when it last did, never how many times. Several reads say more.
+            latest_only: profile.deadlocks_keep_latest_only() && n <= own,
             recent_only: report.recent_only,
             note,
-            since_hours: report.since_hours,
-            severity: deadlock_severity(n, report.since_hours),
+            since_hours,
+            incidents: of_day.map_or(&[], |day| &day.incidents),
+            severity: deadlock_severity(n, since_hours),
             confidence: if n > 0 { Confidence::High } else { Confidence::Medium },
         }));
     }
@@ -195,7 +215,7 @@ impl Diagnosis for DeadlocksDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let report = scan.base().fields().deadlocks.as_ref().filter(|report| report.is_about(scan.whole_server()));
-        Ok(cases(report, scan.taken_at().as_str(), scan.engine().spec())
+        Ok(cases(report, scan.repeated_deadlocks(), scan.taken_at().as_str(), scan.engine().spec())
             .into_iter()
             .map(|case| decision(case, &scan.server().database))
             .collect())
@@ -237,6 +257,7 @@ fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase
     let (key, subject) = match &case {
         DeadlockCase::Pattern(p) => {
             facts.deadlock_group = Some(p.group.clone());
+            facts.incidents = p.incidents.to_vec();
             evidence.impact = ImpactEvidence {
                 score: ScoreBasis::Explicit(culprit_check_kit::severity_score(p.severity) + (p.dated as f64).min(20.0)),
                 ..Default::default()

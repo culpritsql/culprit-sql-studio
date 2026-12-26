@@ -420,3 +420,77 @@ fn a_poll_gets_the_last_day_of_the_waits_that_its_database_and_its_server_had() 
     expected.sort_by(|one, other| (&one.scope, one.hour).cmp(&(&other.scope, other.hour)));
     assert_eq!(found(&journal, &source), expected);
 }
+
+/// A read of the deadlocks of an hour, and one deadlock ten minutes after it began.
+fn deadlock(hour: i64) -> (CollectionDescription, ExportedRecord) {
+    let at = |seconds: i64| culprit_model::format::iso_from_epoch((hour * 3_600 + seconds) as f64);
+    let history = culprit_protocol::EventHistoryDescription {
+        from: at(0),
+        until: at(1_200),
+        observed_at: at(1_260),
+        retained_from: None,
+        history_complete: false,
+        read_until: None,
+        next: None,
+        unavailable_error: None,
+    };
+    let source = CollectionDescription {
+        partition: culprit_protocol::SourcePartition::Target,
+        source: "system_health".into(),
+        observation: SourceObservation::event_history(history),
+        ..resource_history(hour)
+    };
+    let process = |id: &str| culprit_model::deadlock::DeadlockProcess { id: id.into(), ..Default::default() };
+    let event = culprit_protocol::DeadlockEvent {
+        position: Digest::sha256(b"a position").into_string(),
+        file_id: Digest::sha256(b"a file").into_string(),
+        file_offset: "1".into(),
+        graph_ordinal: 0,
+        at: at(600),
+        processes: vec![process("p1"), process("p2")],
+        resources: vec![],
+        pattern: culprit_model::deadlock::DeadlockPattern::Cycle,
+    };
+    let capture = culprit_model::CaptureIdentity { observation_id: "a read".into(), revision: None };
+    let row = ExportedRecord::new(&source, &capture, TelemetryRecord::Deadlock(event)).unwrap();
+    (source, row)
+}
+
+#[test]
+fn a_deadlock_gets_the_day_before_it_from_every_source_of_its_database() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let (source, row) = deadlock(500);
+    let database = source.target.telemetry_id().unwrap();
+    let deadlocks = |source: &str, hour: i64| {
+        let subject = CauseSubject::Deadlock {
+            group: culprit_model::plan::deadlock::DeadlockGroup {
+                pattern: culprit_model::deadlock::DeadlockPattern::Cycle,
+                objects: vec!["app.orders".into()],
+            },
+        };
+        let at = UtcInstant::parse(&culprit_model::format::iso_from_epoch((hour * 3_600 + 60) as f64)).unwrap();
+        let event = culprit_model::ledger::SeenEvent { at, incident: None };
+        let key = LedgerKey { subject: subject.clone(), by: None, measure: LedgerMeasure::WaitingAtOnce };
+        HourPage {
+            scope: database.clone(),
+            source: source.into(),
+            measured: [LedgerMeasure::WaitingAtOnce].into(),
+            entries: [(key, LedgerValue::Highest { value: 2.0 })].into(),
+            events: [(subject, [(Digest::sha256(b"one"), event)].into())].into(),
+            ..whole(hour, 1.0)
+        }
+    };
+    let another = HourPage { scope: format!("{database}2"), ..deadlocks("collector", 499) };
+    let of_another_kind = HourPage { scope: database.clone(), ..whole(498, 1.0) };
+    write(&mut journal, vec![another, of_another_kind, deadlocks("collector", 476), deadlocks("collector", 477)]);
+    write(&mut journal, vec![deadlocks("server", 499), deadlocks("collector", 500)]);
+    let found = |rows: &[ExportedRecord]| {
+        let mut hours = journal.with_conn(|conn| to_compare(conn, &source, rows)).unwrap().hours;
+        hours.sort_by_key(|page| page.hour);
+        hours
+    };
+    let expected = [deadlocks("collector", 477), deadlocks("server", 499), deadlocks("collector", 500)];
+    assert_eq!(found(std::slice::from_ref(&row)), expected);
+    assert_eq!(found(&[]), [], "a read without a deadlock needs none");
+}

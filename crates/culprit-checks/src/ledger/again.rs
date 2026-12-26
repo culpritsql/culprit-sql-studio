@@ -1,8 +1,12 @@
 //! What is seen again in the hours of a day. How often is more than chance, each check says for itself.
+//!
+//! What lasts is seen by poll after poll, so it counts once an hour. What is over as soon as it happens, such as a
+//! deadlock, counts each time.
 use super::{HoursBefore, ReadInterval, take};
 use culprit_model::{
-    UtcInstant,
-    ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, SeenEvents, UtcHour},
+    Digest, UtcInstant,
+    cause::CauseSubject,
+    ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, SeenEvent, SeenEvents, UtcHour},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,4 +66,24 @@ pub(super) fn with_saved(page: &HourPage, saved: &[HourPage]) -> Vec<HourPage> {
         None => all.push(page.clone()),
     }
     all
+}
+
+/// What happened to the subject in the day until then, the newest first. Several sources can have the same event.
+pub(super) fn events_until<'a>(
+    pages: impl IntoIterator<Item = &'a HourPage>,
+    subject: &CauseSubject,
+    until: &UtcInstant,
+) -> Vec<&'a SeenEvent> {
+    let day = i64::from(HOURS) * 3_600_000;
+    let is_in = |at: &UtcInstant| at <= until && until.millis() - at.millis() < day;
+    let mut all = BTreeMap::<&Digest, &SeenEvent>::new();
+    for (id, event) in pages.into_iter().filter_map(|page| page.events.get(subject)).flatten() {
+        let known = all.entry(id).or_insert(event);
+        if known.incident.is_none() {
+            *known = event;
+        }
+    }
+    let mut events: Vec<_> = all.into_values().filter(|event| is_in(&event.at)).collect();
+    events.sort_by(|one, other| other.at.cmp(&one.at));
+    events
 }

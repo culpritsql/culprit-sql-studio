@@ -27,7 +27,7 @@ fn latest_graph_and_dated_count_follow_known_instants_at_native_precision() {
         ],
         ..Default::default()
     };
-    let observed = cases(Some(&report), "2026-03-25T12:00:00Z", &PROFILE);
+    let observed = cases(Some(&report), None, "2026-03-25T12:00:00Z", &PROFILE);
     let [super::DeadlockCase::Pattern(group)] = observed.as_slice() else { panic!("expected one pattern") };
     assert_eq!(group.latest.at.as_deref(), Some(newest));
     assert_eq!((group.dated, group.undated), (3, 2));
@@ -52,7 +52,7 @@ fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
         ],
         ..Default::default()
     };
-    let keys = cases(Some(&report), "2026-03-25T12:00:00Z", &PROFILE)
+    let keys = cases(Some(&report), None, "2026-03-25T12:00:00Z", &PROFILE)
         .into_iter()
         .map(|case| decision(case, "shop").subject_key)
         .collect::<std::collections::BTreeSet<_>>();
@@ -224,4 +224,49 @@ fn a_session_with_a_very_long_statement_stays_in_its_incident() {
     let took_part = &incident.participants.entries;
     let with_statement = took_part.iter().filter(|session| !session.statements.is_empty()).count();
     assert_eq!((took_part.len(), with_statement), (3, 2), "the third session has no text, and it took part");
+}
+
+/// What a saved capture with one deadlock of `graph` says, if it came back so often in a day.
+fn after_a_day(times: u32, all_told: bool) -> Vec<Finding> {
+    let deadlock = graph(AT, &["a", "b"]);
+    let again = RepeatedDeadlock {
+        group: deadlock.group(),
+        times,
+        hours: 24.0,
+        incidents: vec![Digest::sha256(b"newest"), Digest::sha256(b"first")],
+        all_told,
+    };
+    let report = DeadlockReport {
+        scope: Some(MeasurementScope::Database),
+        deadlocks: vec![deadlock],
+        since_hours: 0.1,
+        ..Default::default()
+    };
+    let scan = ScanFixture::healthy().with(|fields| fields.deadlocks = Some(report)).admit();
+    findings(&scan.with_repeated_deadlocks([again]), &DeadlocksDiagnosis)
+}
+
+#[test]
+fn a_deadlock_that_an_incident_tells_is_no_finding_until_it_is_a_pattern() {
+    assert!(after_a_day(1, true).is_empty() && after_a_day(LEAST_TIMES - 1, true).is_empty());
+    let [pattern] = &after_a_day(LEAST_TIMES, true)[..] else { panic!("one pattern") };
+    let title = "Two transactions deadlocked 3 times in the last day (";
+    assert!(pattern.title.starts_with(title), "nobody has read the other two again: {}", pattern.title);
+    assert_eq!((pattern.severity, pattern.impact.label.as_str()), (Severity::Medium, "3 deadlocks"));
+    assert_eq!(pattern.facts.incidents, [Digest::sha256(b"newest"), Digest::sha256(b"first")]);
+    assert_eq!(after_a_day(10, true)[0].severity, Severity::High);
+}
+
+#[test]
+fn a_deadlock_that_no_incident_tells_is_a_finding_the_first_time() {
+    let [once] = &after_a_day(1, false)[..] else { panic!("nobody else says it") };
+    assert!(once.title.starts_with("Two queries deadlocked once in the last day ("), "{}", once.title);
+    assert_eq!(once.severity, Severity::Low);
+}
+
+#[test]
+fn an_incident_says_from_the_second_time_on_how_often_it_happened() {
+    assert_eq!(incident::came_back(1), None);
+    let said = incident::came_back(2).unwrap().render();
+    assert_eq!(said, "The same deadlock happened 2 times in 24 hours, including this one.");
 }

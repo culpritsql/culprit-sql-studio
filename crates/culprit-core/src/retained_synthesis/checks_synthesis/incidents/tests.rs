@@ -201,7 +201,8 @@ fn answered(
     episode: &DiagnosticEpisode,
     earlier: &EarlierAnswers,
 ) -> JudgedExplanation {
-    let explanations = IncidentExplanations::new(local).after(Some(earlier));
+    let explanations = IncidentExplanations::new(local)
+        .after(EarlierAnalyses { answers: Some(earlier), ..EarlierAnalyses::default() });
     let (roster, checks) = (culprit_portable_roster::builtin_roster(), crate::analysis::Pipeline::builtin());
     explanations.for_hour_in(episode, &roster, &checks).unwrap()
 }

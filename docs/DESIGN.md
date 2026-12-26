@@ -361,6 +361,9 @@ Two plans of the same statement (two Query Store plans, before and after an inde
 - Each deadlock gets a pattern (key lookup, read-then-update, opposite order, lock escalation, parallelism, lock cycle), a headline that names the tables and the victim, an exact story (*"Session 75 held shop.customers and wanted shop.orders; session 73 held shop.orders and wanted shop.customers."*), numbered fixes with copy-only SQL and links to the same fix as an existing finding (e.g. RCSI), and both statements.
 - The graph: processes on the sides, locks in the middle; solid lines hold, dashed arrows want; the rolled-back process is tinted. Hover or focus a box to follow its locks.
 - Every scan records a day of deadlocks; the `deadlocks` check groups them by pattern and tables: *"Two queries deadlocked 6 times in the last day (key-lookup deadlock on shop.customers)"*, leading with the primary fix and offering RCSI as the alternative.
+- In an archive, each deadlock is an incident of its own. If the same one, by pattern and tables, happens for the third
+  time in 24 hours, one finding says so with the real number and links the incidents. From the second time on, each
+  incident says how often it was until then. A deadlock that no incident tells is a finding the first time.
 
 ### Actual runs and live progress
 

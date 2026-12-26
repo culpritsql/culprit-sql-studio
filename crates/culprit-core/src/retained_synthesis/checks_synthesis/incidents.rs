@@ -1,5 +1,5 @@
 use super::{
-    CollectionDescription, DerivedIncident, DiagnosticEpisode, DiagnosticSignal, EarlierAnswers, ExportedRecord,
+    CollectionDescription, DerivedIncident, DiagnosticEpisode, DiagnosticSignal, EarlierAnalyses, ExportedRecord,
     IncidentReferences, NativeReplay, Result, explanations, invalid,
 };
 use crate::evidence::NativeProjection;
@@ -33,7 +33,7 @@ impl<'a> Batch<'a> {
     pub(super) fn prepare(
         revisions: ReferencedRows<'a, DiagnosticRevision>,
         originals: &'a [&'a NativeProjection<'a>],
-        earlier: Option<&'a EarlierAnswers>,
+        earlier: EarlierAnalyses<'a>,
     ) -> Result<Self> {
         let explanations = explanations::IncidentExplanations::new(originals).after(earlier);
         let refused = refused_originals(&revisions, &explanations)?;

@@ -263,7 +263,8 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     }
 }
 
-pub(super) fn episode_id<Source: DiagnosticSource>(
+/// The same wherever somebody asks: what the incident is about, and the row that opened it.
+pub fn episode_id<Source: DiagnosticSource>(
     scope: &DiagnosticScope<Source>,
     signal: &impl Serialize,
     evidence: &DiagnosticEvidenceRef,

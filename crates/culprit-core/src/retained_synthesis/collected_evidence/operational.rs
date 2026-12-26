@@ -146,7 +146,10 @@ pub(crate) fn analyze_operational_original_registered(
         let outcome = SourceState::Collected.recorded_outcome(SourceId::parse(&source.source)?, complete);
         RetainedCoverage::record(&mut snapshot.sources, outcome);
     } else if source.observation.events().is_some() {
-        deadlocks::read(original, engine, &mut snapshot, &mut measured)?;
+        if let Some(seen) = deadlocks::read(original, beside.earlier, engine, &mut snapshot, &mut measured)? {
+            hours = seen.pages;
+            contributions.repeated_deadlocks = Some(seen.repeated);
+        }
     } else {
         return Err(locate_error!(invalid()));
     }

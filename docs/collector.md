@@ -2122,6 +2122,11 @@ counts as lost. If later deadlocks are left, they are delivered, and the gap end
 the poll goes on from its last position in the file. A deadlock that was delivered before is left out, also when the
 server has started again or the file is gone. If one answer can't hold everything, the next poll goes on from there.
 
+Each deadlock is an incident of its own. The collector also keeps the times of the last day, so that one finding can say
+how often the same deadlock came back in 24 hours. Two are the same if they have the same pattern and the same tables. The
+finding begins with the third one and links the newest 20 incidents. If the server and the collector both recorded a
+deadlock, it counts once. Where a deadlock opens no incident, the finding tells it the first time.
+
 | Native route | Discovery | Capture | Meaning and limits |
 |---|---|---|---|
 | Azure SQL elastic pool, through a writable member database | `--kind pool` | `--resource pool.json --collection resource-history` | Pool demand/storage with explicitly broader instance context; no fabricated replica identity or fixed sampling period |

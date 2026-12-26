@@ -3034,6 +3034,7 @@
   "ui.window.native_scope": "Each section retains its own database/member generation, execution population and native intervals. Totals are never combined across sections.",
   "ui.window.native_sections": "Compatible native populations",
   "ui.window.next": "Next analysis page",
+  "ui.window.one_by_one": "{n, plural, one {One of them is an incident of its own.} other {{count} of them are incidents of their own.}} This page has {shown} of these incidents.",
   "ui.window.page_scope": "This page shows stored analyses with their own source, clocks, policy and coverage. It is not a whole-window health verdict.",
   "ui.window.queries": "Native query workload",
   "ui.window.query_cost": "Runs: {runs}. Mean per execution: {mean}.",

@@ -1547,6 +1547,7 @@ keys = [
   "check.deadlocks.fix_or",
   "check.deadlocks.impact",
   "check.deadlocks.impact_at_least",
+  "check.deadlocks.incident.again",
   "check.deadlocks.tables.unknown",
   "check.deadlocks.window.last_day",
   "check.held_cleanup.summary.behind",

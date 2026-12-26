@@ -18,6 +18,11 @@ pub fn retained(graph: Deadlock, owner: Engine, receipt: &DiagnosticEvidenceRef)
     })
 }
 
+/// How often it happened in the day until then, if this isn't the first time. Two can be chance, so that alone is no finding.
+pub fn came_back(times: u32) -> Option<Message> {
+    (times > 1).then(|| message!("check.deadlocks.incident.again", count = times))
+}
+
 fn advice(graph: &Deadlock, owner: Engine) -> Result<Option<Message>> {
     let mut actions = Vec::new();
     let target = AdvicePresentation::redacted_for(owner);

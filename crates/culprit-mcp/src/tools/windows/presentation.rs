@@ -244,6 +244,9 @@ pub(super) fn finding(
     if let Some(outlook) = &finding.facts.outlook {
         answer["outlook"] = json!(outlook);
     }
+    if !finding.facts.incidents.is_empty() {
+        answer["incidents"] = json!(finding.facts.incidents);
+    }
     if let Some(more) = row.unlinked_inputs {
         answer["unlinked_inputs"] = json!(more);
     }

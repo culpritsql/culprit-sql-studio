@@ -7,7 +7,7 @@ use crate::collector::outbox::{
 use culprit_checks::ledger::{self as rules, DAYS_KEPT, DaysBefore, HoursBefore, LedgerPages, PageSize, Saving, Taken};
 use culprit_core::{
     retained_synthesis::collected_evidence::server_of,
-    telemetry::{CollectionDescription, ExportedRecord},
+    telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord},
 };
 use culprit_model::{
     Result, UtcInstant,
@@ -21,6 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How many pages get smaller before the room is measured again.
 const SAVINGS_AT_ONCE: usize = 24;
 
+/// A saved read with its rows.
+type Read<'a> = (&'a CollectionDescription, &'a [ExportedRecord]);
+
 pub(crate) struct SavedPages<'a>(pub &'a JournalRead<'a>);
 
 impl LedgerPages for SavedPages<'_> {
@@ -31,6 +34,28 @@ impl LedgerPages for SavedPages<'_> {
     fn days(&self, scope: &str, days: DaysBefore) -> Result<Vec<DayPage>> {
         saved::days(self.0, scope, days.before.earlier(days.days.into())..days.before)
     }
+}
+
+/// What an analysis is compared with. A diagnosis has no numbers of its own, so the reads beside it that its incidents came
+/// from say which hours belong to them.
+pub(crate) fn for_analysis<'r>(
+    conn: &JournalRead<'_>,
+    (source, rows): Read<'_>,
+    beside: impl Iterator<Item = Read<'r>>,
+) -> Result<EarlierPages> {
+    if !matches!(source.observation, SourceObservation::Diagnostics(_)) {
+        return to_compare(conn, source, rows);
+    }
+    let mut known = EarlierPages::default();
+    for (source, rows) in beside.filter(|(source, _)| source.observation.events().is_some()) {
+        // Two of the reads can need the same hour.
+        for page in of_deadlocks(conn, source, rows)?.hours {
+            if !known.hours.contains(&page) {
+                known.hours.push(page);
+            }
+        }
+    }
+    Ok(known)
 }
 
 /// What is known of the hours that this original is compared with or continues, from each history of its database.
@@ -50,6 +75,9 @@ pub(crate) fn to_compare(
     }
     if let Some(poll) = source.observation.activity() {
         return of_polls(conn, source, &poll.at);
+    }
+    if source.observation.events().is_some() {
+        return of_deadlocks(conn, source, rows);
     }
     let samples = source.observation.samples();
     let Some(window) = samples.and_then(|read| rules::hours_for_limits(read.from(), read.until())) else {
@@ -94,6 +122,24 @@ fn of_polls(conn: &JournalRead<'_>, source: &CollectionDescription, at: &str) ->
         hours.extend(SavedPages(conn).hours(&server, window)?);
     }
     hours.retain(|page| page.measured.contains(&LedgerMeasure::WaitingAtOnce));
+    Ok(EarlierPages { hours, ..EarlierPages::default() })
+}
+
+/// The day before each of these deadlocks. The server and the collector can both have recorded them, so every source of the
+/// database counts.
+fn of_deadlocks(
+    conn: &JournalRead<'_>,
+    source: &CollectionDescription,
+    rows: &[ExportedRecord],
+) -> Result<EarlierPages> {
+    let events = rows.iter().filter_map(|row| match &row.record {
+        TelemetryRecord::Deadlock(event) => Some(UtcInstant::parse(&event.at)),
+        _ => None,
+    });
+    let at = events.collect::<Result<Vec<_>>>().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let Some(window) = rules::hours_for_deadlocks(&at) else { return Ok(EarlierPages::default()) };
+    let mut hours = SavedPages(conn).hours(&source.target.telemetry_id()?, window)?;
+    hours.retain(|page| !page.events.is_empty());
     Ok(EarlierPages { hours, ..EarlierPages::default() })
 }
 

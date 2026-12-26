@@ -33,6 +33,11 @@ pub struct FindingFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deadlock_group: Option<crate::plan::deadlock::DeadlockGroup>,
+    /// The incidents that tell one by one of what the finding says came back, the newest first. Only the newest ones have
+    /// room.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::Digest>>", optional)]
+    pub incidents: Vec<crate::Digest>,
     pub lock_wait: Option<FindingLockWait>,
     /// The whole statement that the finding is about, as its source recorded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
