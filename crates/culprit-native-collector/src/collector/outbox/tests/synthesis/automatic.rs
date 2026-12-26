@@ -1191,6 +1191,7 @@ mod refused_context;
 mod replication_series;
 mod rules_versions;
 mod statement_incidents;
+mod unchanged;
 
 #[tokio::test]
 async fn backfill_cursor_jobs_and_pins_commit_together_in_capture_order_across_epochs() {

@@ -10,8 +10,8 @@ use crate::collector::outbox::{
 use culprit_core::{
     retained_synthesis::EarlierAnswers,
     telemetry::{
-        CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DerivedIncident, DiagnosticEpisode, ExportedRecord,
-        ObservationBody, TelemetryRecord,
+        CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DerivedIncident, DiagnosticEpisode, DiagnosticRevision,
+        ExportedRecord, ObservationBody, TelemetryRecord,
     },
 };
 use culprit_model::{Result, UtcInstant, parse_utc_instant};
@@ -34,26 +34,34 @@ pub(crate) struct NewAnswer {
     pub is_open: bool,
 }
 
-pub(crate) fn episodes(rows: &[ExportedRecord]) -> impl Iterator<Item = &DiagnosticEpisode> {
+pub(crate) fn revisions(rows: &[ExportedRecord]) -> impl Iterator<Item = &DiagnosticRevision> {
     rows.iter().filter_map(|row| match &row.record {
         TelemetryRecord::Operational(sample) => match &sample.body {
-            ObservationBody::DiagnosticRevision(revision) => Some(&revision.episode),
+            ObservationBody::DiagnosticRevision(revision) => Some(revision.as_ref()),
             _ => None,
         },
         _ => None,
     })
 }
 
+pub(crate) fn episodes(rows: &[ExportedRecord]) -> impl Iterator<Item = &DiagnosticEpisode> {
+    revisions(rows).map(|revision| &revision.episode)
+}
+
 /// The last answers about the incidents that these rows diagnose. If a server's log showed one of them, also those about
 /// other incidents, because an error names nobody who held the lock. The log of a server has the errors of all its
 /// databases, so theirs count too.
+///
+/// The `unchanged` revisions get no answer. The last one about such an incident is like that of any other incident here.
 pub(crate) fn about(
     conn: &JournalRead<'_>,
     source: &CollectionDescription,
     rows: &[ExportedRecord],
+    unchanged: BTreeSet<String>,
 ) -> Result<EarlierAnswers> {
-    let mut answers = EarlierAnswers::default();
-    let ids: BTreeSet<_> = episodes(rows).map(|episode| &episode.id).collect();
+    let mut answers = EarlierAnswers { unchanged, ..EarlierAnswers::default() };
+    let answered: Vec<_> = revisions(rows).filter(|revision| !answers.unchanged.contains(&revision.id)).collect();
+    let ids: BTreeSet<_> = answered.iter().map(|revision| &revision.episode.id).collect();
     for id in &ids {
         match saved::read(conn, id)? {
             Some(LastAnswer::Kept(answer)) => answers.kept.push(decode(&answer)?),
@@ -61,7 +69,7 @@ pub(crate) fn about(
             None => {}
         }
     }
-    let failed = episodes(rows).filter(|episode| episode.is_from_failure_log());
+    let failed = answered.iter().map(|revision| &revision.episode).filter(|episode| episode.is_from_failure_log());
     if let Some(first) = failed.map(|episode| &episode.last_seen_at).min() {
         let key = diagnostic_checkpoint_key(&source.target, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let since = UtcInstant::from_datetime(first.datetime() - BEFORE_FAILURE)?;

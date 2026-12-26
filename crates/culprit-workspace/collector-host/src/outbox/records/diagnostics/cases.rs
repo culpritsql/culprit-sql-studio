@@ -86,7 +86,9 @@ pub fn follow_cases<E: serde::Serialize>(
 /// Whether nobody was told the last news about this incident and nobody will be: its analysis failed, or it was lost before
 /// a reader had it. Then the next step goes out, also if it says nothing new itself. `capture` has that step.
 ///
-/// A queue that starts again from the archive doesn't know what was told, so there the first step goes out too.
+/// A queue that starts again from the archive doesn't know what was told. So the first step of each open incident goes out
+/// there as well, once and even if it says nothing new. A reader loses nothing by getting something twice, but does by
+/// never getting it.
 pub fn is_owed(conn: &JournalRead<'_>, incident: &str, capture: &str) -> Result<bool> {
     let was_told = answers::was_told("c");
     let query = format!(

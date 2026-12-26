@@ -22,7 +22,7 @@ use culprit_evidence::{
         finding::FindingRows,
     },
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 mod catalog_findings;
 mod changes;
 mod finding_context;
@@ -71,6 +71,15 @@ pub struct EarlierAnswers {
     pub not_kept: Vec<String>,
     /// Those of other incidents of the same database or server, if one of the primary's can need them.
     pub others: Vec<DerivedIncident>,
+    /// The revisions of the primary that say nothing new. What a reader has of their incidents is still everything, so
+    /// they get no answer.
+    pub unchanged: BTreeSet<String>,
+}
+
+impl EarlierAnalyses<'_> {
+    fn says_nothing_new(&self, revision_id: &str) -> bool {
+        self.answers.is_some_and(|answers| answers.unchanged.contains(revision_id))
+    }
 }
 
 pub struct ChecksSynthesizer {

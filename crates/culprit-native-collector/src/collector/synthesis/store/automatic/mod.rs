@@ -143,9 +143,9 @@ impl OutboxDelivery {
                 let primary = files
                     .synthesis_capture(&mut read)
                     .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.sample")))?;
-                if files.journal.with_conn(|conn| news::is_nothing_new(conn, &primary))? {
+                let Some(unchanged) = files.journal.with_conn(|conn| news::unchanged(conn, &primary))? else {
                     return Ok(None);
-                }
+                };
                 let context = match &job.plan {
                     Some(plan) => files
                         .replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())
@@ -164,9 +164,8 @@ impl OutboxDelivery {
                     }
                     read.check()
                 })?;
-                files
-                    .synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
-                    .map(Some)
+                let (analyzer, roster) = (analyzer.as_ref(), roster.as_deref());
+                files.synthesize_input(&mut read, input, unchanged, analyzer, Some(&registration), roster).map(Some)
             })();
             match attempted {
                 Ok(None) => {

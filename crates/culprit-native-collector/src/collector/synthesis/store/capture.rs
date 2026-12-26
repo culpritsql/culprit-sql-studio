@@ -15,7 +15,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage, TelemetryStream};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Immutable native evidence. Only the serialized Outbox verifier creates this owner.
 pub struct SynthesisCapture {
@@ -103,7 +103,7 @@ impl OutboxDelivery {
     ) -> Result<DiagnosticCaptureRef> {
         self.with_synthesis_worker(request, operation, worker_guard, move |files, read, input| {
             // Only the queue keeps hours and answers, because it sees each original once and in order.
-            let done = files.synthesize_input(read, input, synthesizer.as_ref(), None, None)?;
+            let done = files.synthesize_input(read, input, BTreeSet::new(), synthesizer.as_ref(), None, None)?;
             Ok(CaptureWork::Committed(done.output))
         })
         .await
@@ -138,10 +138,12 @@ impl Files {
     pub(super) fn synthesis_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<SynthesisCapture> {
         Ok(self.completed_capture(read)?.into())
     }
+    /// `unchanged` are the revisions of the primary that need no analysis.
     pub(super) fn synthesize_input(
         &mut self,
         read: &mut CompletedCaptureRead,
         input: SynthesisInput,
+        unchanged: BTreeSet<String>,
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::collector::synthesis::SynthesisRegistration>,
         roster: Option<&culprit_model::Roster>,
@@ -157,7 +159,7 @@ impl Files {
             let beside = input.context().iter().map(|read| (read.source(), read.records()));
             Ok((
                 ledger::for_analysis(conn, (source, rows), beside)?,
-                answers::about(conn, source, rows)?,
+                answers::about(conn, source, rows, unchanged)?,
                 seen_waits::during(conn, source, rows)?,
             ))
         })?;

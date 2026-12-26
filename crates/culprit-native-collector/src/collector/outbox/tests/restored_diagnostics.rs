@@ -25,6 +25,21 @@ pub(super) fn observation() -> ActivityObservation {
     ));
     observation
 }
+/// Others can still wait for it after this request, so it's over only when nobody has waited for 15 minutes.
+pub(super) fn waits_for_the_log(mut request: ActivityObservation) -> ActivityObservation {
+    // SQL Server can still say what the request ran when it has ended.
+    request.session_context = Some(Box::new(running_mssql_session(&request, None)));
+    request.elapsed_ms = Some(culprit_model::Counter::new(2_000));
+    request.wait = Some(ActivityWait {
+        class: Some(ActivityWaitClass::LogRateGovernance),
+        identified_resources: vec![],
+        native_type: Some("LOG_RATE_GOVERNOR".into()),
+        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
+        resources: None,
+        owners: vec![],
+    });
+    request
+}
 pub(super) fn pending_update(input: &DiagnosticInput, step: &str) -> DiagnosticUpdate {
     let rows = input
         .rows
@@ -163,20 +178,7 @@ async fn restored_after_empty_polls(observation: ActivityObservation, minutes: R
 }
 #[tokio::test]
 async fn volume_loss_restores_native_episode_history_and_a_quiet_time_preserves_owed_analysis() {
-    // SQL Server can still say what the request ran when it has ended.
-    let mut waits_for_the_log = observation();
-    waits_for_the_log.session_context = Some(Box::new(running_mssql_session(&waits_for_the_log, None)));
-    waits_for_the_log.elapsed_ms = Some(culprit_model::Counter::new(2_000));
-    waits_for_the_log.wait = Some(ActivityWait {
-        class: Some(ActivityWaitClass::LogRateGovernance),
-        identified_resources: vec![],
-        native_type: Some("LOG_RATE_GOVERNOR".into()),
-        elapsed_ms: Some(culprit_model::Counter::new(1_000)),
-        resources: None,
-        owners: vec![],
-    });
-    // Others can still wait for it, so it's over only when nobody has waited for 15 minutes.
-    let restored = restored_after_empty_polls(waits_for_the_log, 1..=15).await;
+    let restored = restored_after_empty_polls(waits_for_the_log(observation()), 1..=15).await;
     let [episode] = restored.open.as_slice() else { panic!("the question is still owed") };
     assert_eq!(*episode, restored.end);
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);

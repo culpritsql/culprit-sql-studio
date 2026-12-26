@@ -23,6 +23,7 @@ pub(super) struct Batch<'a> {
     explanations: explanations::IncidentExplanations<'a>,
     /// For each revision that has some, the captures that can't be used, with the reason.
     refused: HashMap<String, RefusedCaptures>,
+    earlier: EarlierAnalyses<'a>,
 }
 
 impl<'a> Batch<'a> {
@@ -33,26 +34,35 @@ impl<'a> Batch<'a> {
     ) -> Result<Self> {
         let explanations = explanations::IncidentExplanations::new(selection.all()).with_refused(selection.refused());
         let explanations = explanations.after(earlier);
-        let refused = refused_originals(&revisions, &explanations)?;
-        Ok(Self { revisions, explanations, refused })
+        let refused = refused_originals(answered(&revisions, earlier), &explanations)?;
+        Ok(Self { revisions, explanations, refused, earlier })
     }
 
     /// From the beginning of the first one to the end of the last.
     pub(super) fn seen(&self) -> Option<[UtcInstant; 2]> {
-        let seen = self.revisions.entries().iter().map(|(revision, _)| revision.episode.seen());
+        let seen = answered(&self.revisions, self.earlier).map(|revision| revision.episode.seen());
         seen.reduce(|[from, until], [first, last]| [from.min(first), until.max(last)])
     }
 }
 
-fn refused_originals(
-    revisions: &ReferencedRows<'_, DiagnosticRevision>,
+/// The revisions that get an answer.
+fn answered<'r>(
+    revisions: &'r ReferencedRows<'_, DiagnosticRevision>,
+    earlier: EarlierAnalyses<'r>,
+) -> impl Iterator<Item = &'r DiagnosticRevision> {
+    let revisions = revisions.entries().iter().map(|(revision, _)| *revision);
+    revisions.filter(move |revision| !earlier.says_nothing_new(&revision.id))
+}
+
+fn refused_originals<'r>(
+    revisions: impl Iterator<Item = &'r DiagnosticRevision>,
     explanations: &explanations::IncidentExplanations<'_>,
 ) -> Result<HashMap<String, RefusedCaptures>> {
     // Historical revisions often carry the same answer unchanged. Verify the
     // full response once, never reusing that result for a changed claim.
     let mut verified = HashMap::new();
     let mut all = HashMap::new();
-    for (revision, _) in revisions.entries() {
+    for revision in revisions {
         let (episode, links) = (&revision.episode, revision.referenced_evidence()?);
         let mut refused = Refused::default();
         for (focus, answer) in episode.source_reads.answers() {
@@ -203,7 +213,7 @@ pub(super) fn project(
     batch: &Batch<'_>,
     description: &DerivedDiagnosisDescription,
 ) -> Result<(Vec<DerivedIncident>, Vec<RefusedEvidence>)> {
-    let Batch { revisions, explanations, refused } = batch;
+    let Batch { revisions, explanations, refused, earlier } = batch;
     let primary = replay.selection.primary();
     let history = crate::retained_synthesis::incident_history::explain_revisions(
         revisions.entries(),
@@ -215,7 +225,7 @@ pub(super) fn project(
     let kept: Vec<_> = polls.chain(others).collect();
     let mut output = Vec::with_capacity(history.entries.len());
     let mut without_a_part = Vec::new();
-    for entry in history.entries {
+    for entry in history.entries.into_iter().filter(|entry| !earlier.says_nothing_new(&entry.revision_id)) {
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let revision = revisions.resolve(original)?;
         let episode = &revision.episode;

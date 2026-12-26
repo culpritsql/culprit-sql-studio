@@ -3431,8 +3431,9 @@ original is still the one that was read then, and what it says can't be right. T
 named because of it, and says everything else again from what is still there.
 
 The journal and the archive keep every step of an incident. A step is analyzed only if it says something that a reader
-doesn't know yet. For example, a question that is tried again while the server is still too busy says nothing new. The event
-`synthesis-without-news` names such a step, and `culprit_collector_synthesis_captures_without_news_total` counts them.
+doesn't know yet. For example, a question that is tried again while the server is still too busy says nothing new. If one
+sample changes several incidents, only those with news get a new answer. If none of them has any, the event
+`synthesis-without-news` names the step, and `culprit_collector_synthesis_captures_without_news_total` counts it.
 The first step and the end of an incident are always analyzed. So is a step after one whose analysis failed or was lost.
 
 The log names the incident and each broken rule in `refused`, and

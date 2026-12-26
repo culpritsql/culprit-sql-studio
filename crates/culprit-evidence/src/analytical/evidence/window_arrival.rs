@@ -63,7 +63,9 @@ impl WindowArrival {
         Ok(gaps)
     }
 
-    /// Every capture gets its analysis, so data without one is on its way and not a sign that nothing was found.
+    /// Every poll and every interval gets its analysis, so data without one is on its way and not a sign that nothing was
+    /// found. Only a step of an incident that says nothing new gets none, and polls come more often than such a step alone
+    /// could fill a window.
     fn why_nobody_looked(&self, window_until: &UtcInstant) -> WarehouseWindowGap {
         match self.collected_until.as_ref().filter(|newest| *newest < window_until) {
             _ if self.captures > 0 => WarehouseWindowGap::DataWithoutAnalysis,
