@@ -82,7 +82,8 @@ fn a_database_that_never_answers_rests_alone_and_the_polls_of_its_pool_keep_thei
 }
 
 /// A server can hang in what it runs for every sign-in, and then keeps each login that somebody has tried. One attempt at
-/// a time and ever longer rests leave it a handful, however many databases it has.
+/// a time and rests of up to two minutes leave it a handful, however many databases it has. And once the server is back,
+/// nobody waits for the first look: what happened explains itself best then.
 #[test]
 fn a_server_that_accepts_no_connection_gets_a_handful_of_logins_in_ten_minutes() {
     for databases in [1, 5, 40] {
@@ -93,13 +94,35 @@ fn a_server_that_accepts_no_connection_gets_a_handful_of_logins_in_ten_minutes()
         let mut logins = all.into_values().flatten().collect::<Vec<_>>();
         logins.sort();
         let in_ten_minutes = logins.iter().filter(|login| **login < seconds(600)).count();
-        assert_eq!(in_ten_minutes, 5, "{databases}: {:?}", &logins[..in_ten_minutes]);
+        assert_eq!(in_ten_minutes, 6, "{databases}: {:?}", &logins[..in_ten_minutes]);
         let tried = logins.iter().filter(|login| **login < hours).collect::<Vec<_>>();
         let gaps = tried.windows(2).map(|pair| *pair[1] - *pair[0]).collect::<Vec<_>>();
         assert!(gaps.is_sorted(), "{databases}: each rest is at least as long as the one before: {gaps:?}");
-        assert!(gaps.last().unwrap() >= &seconds(900), "{databases}: {gaps:?}");
+        let longest = LOGIN + seconds(120);
+        assert!(*gaps.last().unwrap() >= longest && gaps.iter().all(|gap| *gap < longest + seconds(5)), "{gaps:?}");
         let back = logins.iter().find(|login| **login >= hours).unwrap();
-        assert!(*back <= hours + seconds(900 + 75), "{databases}: {back:?}");
+        assert!(*back <= hours + longest + seconds(5), "{databases}: {back:?}");
+    }
+}
+
+/// The server lets everybody in again but is still too slow. That is a silence of its own, and its long rests begin anew.
+#[test]
+fn logins_that_were_not_accepted_dont_lengthen_the_rest_of_a_database_that_accepts_them_again() {
+    let mut fleet = pool_of(1);
+    fleet.targets[0].schedules.truncate(1);
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut now = Duration::ZERO;
+    let rests = [(no_connection as fn() -> Outcome, 0), (no_connection, 60), (no_connection, 120), (no_connection, 120)];
+    let slow = [(timed_out as fn() -> Outcome, 0), (timed_out, 60), (timed_out, 120), (timed_out, 240)];
+    let full_again = [(no_connection as fn() -> Outcome, 120), (timed_out, 480)];
+    for (outcome, rest) in rests.into_iter().chain(slow).chain(full_again) {
+        now += scheduler.wait(now);
+        scheduler.take(now).unwrap().unwrap();
+        scheduler.finish(now, outcome()).unwrap();
+        if rest > 0 {
+            assert_eq!(scheduler.silent.rests_until("shared", "0"), now + seconds(rest));
+        }
+        assert!(scheduler.wait(now) >= seconds(rest.max(60)));
     }
 }
 

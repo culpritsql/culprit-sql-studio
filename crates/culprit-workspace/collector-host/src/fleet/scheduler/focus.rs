@@ -420,7 +420,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         // A focused retry never attests to the successful periodic discovery represented by More.
         let kind = if matches!(outcome, Outcome::More) { OutcomeKind::NotReady } else { outcome.kind() };
-        pending.failures = kind.failures_after(pending.failures)?;
+        pending.failures = kind.failures_after(outcome.had_login(), pending.failures)?;
         let mut family =
             self.focused_families.get(&pending.job.family).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);

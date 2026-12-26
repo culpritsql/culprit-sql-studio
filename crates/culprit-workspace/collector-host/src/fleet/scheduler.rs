@@ -198,8 +198,11 @@ impl OutcomeKind {
     fn sent_nothing(self) -> bool {
         matches!(self, Self::NotStarted | Self::AdmissionExpired | Self::NoRoom | Self::Withheld)
     }
-    fn failures_after(self, previous: u32) -> Result<u32> {
+    /// Without a login nothing speaks against the read itself. It stays due at its usual pace, and only what the module
+    /// `silent` says holds it back.
+    fn failures_after(self, had_login: bool, previous: u32) -> Result<u32> {
         match self {
+            _ if !had_login => Ok(1),
             Self::Failed
             | Self::Stopped
             | Self::Unanswered
@@ -212,6 +215,9 @@ impl OutcomeKind {
     }
 }
 impl Outcome {
+    fn had_login(&self) -> bool {
+        !matches!(self, Self::NoConnection | Self::FocusedRetry { reason: FocusRetry::NoConnection, .. })
+    }
     /// Nothing was sent, so this says nothing about the server.
     pub fn sent_nothing(&self) -> bool {
         self.kind().sent_nothing()
@@ -702,7 +708,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         let kind = outcome.kind();
         pending.awaiting_first_attempt &= matches!(kind, OutcomeKind::NoRoom);
         pending.had_turn(kind, now.saturating_sub(elapsed), elapsed);
-        pending.failures = kind.failures_after(pending.failures)?;
+        pending.failures = kind.failures_after(outcome.had_login(), pending.failures)?;
         pending.continuation = pending.continuation_after(outcome)?;
         pending.has_load_check =
             load.is_measured() || (pending.has_load_check && !matches!(kind, OutcomeKind::Complete));
@@ -983,9 +989,12 @@ fn spread<N>(job: &Job<N>, attempt: u32, most: u64) -> Duration {
     Duration::from_secs(random % (most + 1))
 }
 fn failure_delay(period_seconds: u32, failures: u32) -> Duration {
+    failure_delay_up_to(MAX_FAILURE_DELAY, period_seconds, failures)
+}
+fn failure_delay_up_to(longest: Duration, period_seconds: u32, failures: u32) -> Duration {
     let period = Duration::from_secs(u64::from(period_seconds));
     let multiplier = 1u32 << failures.saturating_sub(1).min(10);
-    period.saturating_mul(multiplier).min(MAX_FAILURE_DELAY.max(period))
+    period.saturating_mul(multiplier).min(longest.max(period))
 }
 #[cfg(test)]
 mod focused_tests;

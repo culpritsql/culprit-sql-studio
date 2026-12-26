@@ -1696,9 +1696,10 @@ rests for a minute after each poll without an answer.
 Nothing is sent to a server that doesn't accept a connection, so there is nothing to wait for or to acknowledge. Culprit
 closes the connection when it gives up, and the server can end the login. A server can still keep it for a while, for
 example because a logon trigger of SQL Server hangs. So the collector tries one login at a time for all databases of the
-server or pool, and as long as none is accepted, the pool rests longer each time, too: one minute, then twice as long, up
-to 15 minutes. That makes five logins in the first ten minutes. `/ready` says since when nothing was read and when the
-collector last tried.
+server or pool, and as long as none is accepted, a database or its pool rests for a minute and then for two minutes after
+each try. That makes about six logins in the first ten minutes, and nobody waits long for the first read once the server
+is back. The rests of up to 15 minutes are only for a database that accepts the login and then doesn't answer. `/ready`
+says since when nothing was read and when the collector last tried.
 
 When the collector can prove a timeout or cancellation happened before dispatch, or when only the archive failed
 and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. The same
