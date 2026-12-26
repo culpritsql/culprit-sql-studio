@@ -197,6 +197,9 @@ SELECT * FROM PilotRecordedIncidentAlertsDuring(resource='Orders production',
     window_from=now64(9,'UTC')-INTERVAL 5 MINUTE, window_until=now64(9,'UTC'));
 ```
 
+Each row says which statement to look at first. `SqlKind` says what that statement is in its case, so print it with the
+statement: one that only waited has `suffered` and isn't the cause.
+
 In an existing alert system, use a positive row count as a recorded-incident notification and retain deduplication
 state using `TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion`. Do not reset this key for a
 new interpretation, rule version or revision. This is not proof of a new outage or its onset, and missing publication
