@@ -68,6 +68,14 @@ culprit_knowledge_roster::engine_kept!(
     #[ts(export)]
     pub enum NativeMaintenanceWait
 );
+culprit_knowledge_roster::engine_kept!(
+    conflict,
+    /// How often a replica stopped statements between two reads because they were in the way of its recovery.
+    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+    #[serde(untagged)]
+    #[ts(export)]
+    pub enum NativeRecoveryConflict
+);
 
 /// Lend an engine its own facts. `None` if there are none, or if they are another engine's.
 macro_rules! lends_own {

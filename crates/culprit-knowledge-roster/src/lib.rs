@@ -1946,6 +1946,45 @@ macro_rules! engine_kept {
             }
         }
     };
+    (conflict, $(#[$meta:meta])* $vis:vis enum $union:ident) => {
+        $(#[$meta])*
+        $vis enum $union {
+            Postgres(Box<$crate::postgres::secondary_recovery::RecoveryConflictChange>),
+        }
+
+        impl ::culprit_model::own_facts::ShareOwn for $union {
+            fn share(&mut self, grammar: &::culprit_model::GrammarProfile) {
+                match self { Self::Postgres(own) => ::culprit_model::own_facts::ShareOwn::share(&mut **own, grammar), }
+            }
+        }
+
+        impl From<$crate::postgres::secondary_recovery::RecoveryConflictChange> for $union {
+            fn from(own: $crate::postgres::secondary_recovery::RecoveryConflictChange) -> Self {
+                Self::Postgres(Box::new(own))
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl From<$union> for Option<$crate::postgres::secondary_recovery::RecoveryConflictChange> {
+            fn from(kept: $union) -> Self {
+                match kept { $union::Postgres(own) => Some(*own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::postgres::secondary_recovery::RecoveryConflictChange> for $union {
+            fn lend(&self) -> Option<&$crate::postgres::secondary_recovery::RecoveryConflictChange> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may know such facts")]
+        impl ::culprit_protocol::own_rows::LendsMut<$crate::postgres::secondary_recovery::RecoveryConflictChange> for $union {
+            fn lend_mut(&mut self) -> Option<&mut $crate::postgres::secondary_recovery::RecoveryConflictChange> {
+                match self { Self::Postgres(own) => Some(own), _ => None }
+            }
+        }
+    };
 }
 
 /// Declare the closed union of the signals that only their own engine has, and what they answer.

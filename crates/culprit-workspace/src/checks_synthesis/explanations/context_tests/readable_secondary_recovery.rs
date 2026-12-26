@@ -8,7 +8,9 @@ use culprit_model::{
     coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, identity::NativeIdentity, t,
 };
 use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    ActivityCondition, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy, own_rows::Lends,
+};
 
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let input = readable_secondary_original(case.engine());
@@ -134,11 +136,13 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
         let (answer, point) = readable_secondary_answer(case);
         let point = point.unwrap();
         let report = culprit_core::analysis::readable_secondary_recovery::explain(&answer, Some(&point)).unwrap();
-        assert_eq!(report.conflict_changes.len(), PostgresRecoveryConflictKind::ALL.len());
+        let changes: Vec<&RecoveryConflictChange> =
+            report.conflict_changes.iter().map(|change| change.lend().unwrap()).collect();
+        assert_eq!(changes.len(), PostgresRecoveryConflictKind::ALL.len());
         match case {
-            Case::PostgresRelation=>assert!(report.conflict_changes.iter().all(|change|matches!(change,RecoveryConflictChange::Observed{before,after,change,..} if before=="9007199254740993"&&after=="9007199254740994"&&change=="1"))),
-            Case::PostgresZero=>assert!(report.conflict_changes.iter().all(|change|matches!(change,RecoveryConflictChange::Observed{change,..}if change=="0"))),
-            _=>assert!(report.conflict_changes.iter().all(|change|matches!(change,RecoveryConflictChange::Unavailable{..}))),
+            Case::PostgresRelation=>assert!(changes.iter().all(|change|matches!(change,RecoveryConflictChange::Observed{before,after,change,..} if before=="9007199254740993"&&after=="9007199254740994"&&change=="1"))),
+            Case::PostgresZero=>assert!(changes.iter().all(|change|matches!(change,RecoveryConflictChange::Observed{change,..}if change=="0"))),
+            _=>assert!(changes.iter().all(|change|matches!(change,RecoveryConflictChange::Unavailable{..}))),
         }
         let mut foreign = point.clone();
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(

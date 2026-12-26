@@ -3,14 +3,17 @@ use super::{
     ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result, SourceObservation,
     SourceReadFocus, SourceReadQuestion, TelemetryRecord,
 };
-use crate::facts::{EngineFact, ask};
+use crate::{
+    NativeRecoveryConflict,
+    facts::{EngineFact, ask},
+};
 use culprit_model::{
     coverage::{StateSourceCoverage, UnreadCount},
     error_detail::CollectionStop,
     native_counters::NativeCounterSet,
     replication::NativeReplicationSample,
 };
-use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
+use culprit_postgres_knowledge::secondary_recovery as postgres;
 use culprit_protocol::secondary_recovery::{RecoveryWindow, SecondaryRecoveryPoint};
 
 pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
@@ -20,7 +23,7 @@ pub type MssqlReadableSecondaryRecoveryPoint =
     SecondaryRecoveryPoint<ActivityRequestFocus, culprit_mssql::replication::recovery::MssqlRecoveryEndpoint>;
 
 pub type ReadableSecondaryRecoveryReport =
-    culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<RecoveryConflictChange>;
+    culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<NativeRecoveryConflict>;
 
 impl EngineFact {
     fn recovery_window(&self) -> Option<RecoveryWindow<'_, ActivityRequestFocus>> {

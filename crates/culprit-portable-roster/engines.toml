@@ -156,7 +156,7 @@ runs = { identity = "timescale::jobs::recorded::TimescaleRunIdentity", diagnosti
 incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", family = "incident_history::PostgresIncidentFamily" }
 conditions = { condition = "own_conditions::PostgresOriginalCondition" }
 counted = "synthesis::statement_counters::Statements"
-kept = { table = "timescale::HypertableStorage", command = "family::maintenance_command::MaintenanceCommand", wait = "maintenance_progress::PostgresIndexBuildWait" }
+kept = { table = "timescale::HypertableStorage", command = "family::maintenance_command::MaintenanceCommand", wait = "maintenance_progress::PostgresIndexBuildWait", conflict = "secondary_recovery::RecoveryConflictChange" }
 prepared = "own_checks::PostgresPrepared"
 
 [[engines]]
