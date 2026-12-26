@@ -102,25 +102,18 @@ async fn missing_governor_body_keeps_original_native_counts_and_never_falls_back
     }));
 }
 
-#[test]
-fn shared_counter_reads_cannot_replace_partial_coverage_with_collected() {
+/// The outcome of the read comes from the capture itself, so a complete warehouse read doesn't make it complete.
+#[tokio::test]
+async fn a_capture_that_the_server_read_in_part_stays_partial() {
     let (source, records) = crate::capture_fixtures::performance_counters::performance_counter_evidence(
         PerformanceCounterCase::NativePartial,
     );
-    let coverage = &source.observation.snapshot().unwrap().sources[0];
-    let TelemetryRecord::Operational(row) = &records[0] else { panic!("counter sample") };
-    let context = source.snapshot_read_context().unwrap();
-    let explain = |outcome| {
-        let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { panic!("counter sample") };
-        CapturedCounters::Server(&context).explain(outcome, std::iter::once(Ok(sample.as_ref())), true)
-    };
-    let original = explain(coverage).unwrap();
-    assert_eq!(original.source_state, Some(SourceState::Partial));
-    assert_eq!(original.read_complete, Some(true));
-
-    let replaced = culprit_model::StateSourceCoverage::collected(coverage.source.clone(), coverage.records);
-    assert!(replaced.is_valid());
-    assert!(explain(&replaced).is_err());
+    let fixture = Fixture::new(source.clone(), records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+    let report = explain(&capture).unwrap().report;
+    assert_eq!(report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
+    assert_eq!(report.source_state, Some(SourceState::Partial));
+    assert_eq!(report.read_complete, Some(true));
 }
 
 #[tokio::test]
