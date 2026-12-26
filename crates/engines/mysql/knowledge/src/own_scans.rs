@@ -68,8 +68,10 @@ where
                 Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 ReadableSecondaryRecovery | MaintenanceProgress | RetainedPlans => ScanUse::NotCollected,
                 Native(dataset) => match dataset {
-                    // A node and a group belong to no database.
-                    MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication => ScanUse::NotCollected,
+                    // A node, a group and the log of a server belong to no database.
+                    MysqlCaptureDataset::Galera
+                    | MysqlCaptureDataset::GroupReplication
+                    | MysqlCaptureDataset::GroupMemberLog => ScanUse::NotCollected,
                     MysqlCaptureDataset::SessionMemory => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
                     MysqlCaptureDataset::RuntimeDistributions => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 },
@@ -84,6 +86,8 @@ where
             Native(MysqlCaptureDataset::GroupReplication) => {
                 Some(ScanUse::Read(ScanRead::Facts(group::<_, _, _, _, Row>)))
             }
+            // It answers an incident about a member that its group lacks.
+            Native(MysqlCaptureDataset::GroupMemberLog) => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
             // MariaDB's thread pool. An incident starts when one of its groups stands still.
             Operational => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
             _ => None,

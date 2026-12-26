@@ -20,6 +20,8 @@ pub enum MysqlCaptureDataset {
     RuntimeDistributions,
     Galera,
     SessionMemory,
+    /// What a server logged about one member of its group.
+    GroupMemberLog,
 }
 
 impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
@@ -35,12 +37,16 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
             {
                 Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
             }
+            MysqlCaptureDataset::GroupMemberLog => {
+                Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+            }
             _ => Ok(()),
         }
     }
 
-    fn permits_plain_capture(_: MysqlCaptureDataset) -> bool {
-        true
+    /// The log is read only about a member that somebody misses.
+    fn permits_plain_capture(dataset: MysqlCaptureDataset) -> bool {
+        dataset != MysqlCaptureDataset::GroupMemberLog
     }
 
     fn retained_point_family(dataset: MysqlCaptureDataset) -> Option<RetainedPointFamily> {
@@ -48,7 +54,9 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
             MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => {
                 Some(RetainedPointFamily::ReplicationGroup)
             }
-            MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
+            MysqlCaptureDataset::RuntimeDistributions
+            | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::GroupMemberLog => None,
         }
     }
 
@@ -71,7 +79,9 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         _: ReadHeader<'_, Host>,
     ) -> Option<bool> {
         match dataset {
-            MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
+            MysqlCaptureDataset::GroupReplication
+            | MysqlCaptureDataset::Galera
+            | MysqlCaptureDataset::GroupMemberLog => Some(false),
             MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
         }
     }

@@ -1,4 +1,4 @@
-//! A database-wide read and its final owner check share a single held session.
+//! A read of a whole database or server, and its final owner check, share a single held session.
 use super::profile::CaptureHost;
 use crate::{
     frozen_capture::FrozenCapture,

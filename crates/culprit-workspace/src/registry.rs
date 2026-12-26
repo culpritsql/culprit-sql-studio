@@ -579,6 +579,7 @@ mod mysql_safety_tests {
                 "mysql.blocking",
                 "mysql.current-request-work",
                 "mysql.deadlock-history",
+                "mysql.group-member-log",
                 "mysql.indexes",
                 "mysql.metadata-lock-context",
                 "mysql.settings",

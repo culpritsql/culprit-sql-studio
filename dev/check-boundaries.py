@@ -3840,7 +3840,7 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|"
         r"MysqlEventsSnapshot|MysqlDigestReading|MysqlDigestRegression|MysqlQuestion|MysqlPrerequisite|"
         r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|MysqlPurgedGtids|"
-        r"ReplicationMember(?:Reading|Identity|Interval|Counters|Condition)|"
+        r"MemberLogAnswer|GroupMemberLo(?:g|ss)|ReplicationMember(?:Reading|Identity|Interval|Counters|Condition)|"
         r"(?:Galera|GroupReplication)(?:Report|Origin))\b"
     )
     catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")

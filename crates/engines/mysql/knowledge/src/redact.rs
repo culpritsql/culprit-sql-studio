@@ -26,11 +26,13 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
+            | Self::GroupMemberLog(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_)
             | Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
+            | Self::SourceQuestion(_)
             | Self::MetadataLockContextScope(_) => FactShareDisposition::OutsideSnapshot,
         }
     }
@@ -67,11 +69,13 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
+            | Self::GroupMemberLog(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_)
             | Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
+            | Self::SourceQuestion(_)
             | Self::MetadataLockContextScope(_) => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep

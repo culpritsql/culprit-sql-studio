@@ -6,8 +6,8 @@ use super::{
     },
     runtime::Runtime,
     source_reads::{
-        answered_gateways, log_rates, output_grants, query_history, statement_plans, temporary, transaction_metadata,
-        workers,
+        answered_gateways, group_members, log_rates, output_grants, query_history, statement_plans, temporary,
+        that_answers, transaction_metadata, workers,
     },
     support::{Frame, Harness, boxed},
 };
@@ -26,6 +26,13 @@ async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runtime> {
         Postgres(PostgresQuestion::TransactionMetadata) => boxed(transaction_metadata::second_poll).await,
         Mysql(MysqlQuestion::MetadataLockContext) => {
             boxed(move || async move { from(metadata_lock(question).await).await }).await
+        }
+        Mysql(MysqlQuestion::GroupMemberLog) => {
+            boxed(move || async move {
+                let fixture = group_members::missing_member().await;
+                from(that_answers(fixture, question, "fixture.group-member-log")).await
+            })
+            .await
         }
         Mssql(question) => match question {
             MssqlQuestion::CompilationHistory => {
@@ -58,17 +65,9 @@ async fn incidents_that_ask(question: SourceReadQuestion) -> Vec<Runtime> {
 /// A request of MySQL that waits for a metadata lock.
 async fn metadata_lock(question: SourceReadQuestion) -> Harness {
     let original = metadata_lock_original();
-    let mut fixture =
+    let fixture =
         Harness::with_activity(Frame { source: original.source, records: vec![original.original.record] }).await;
-    let recipe = &mut fixture.backend.recipe;
-    recipe.id = "fixture.metadata-lock-context".into();
-    recipe.selector = question.selector();
-    let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!("a measured recipe") };
-    receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector.clone();
-    let context = fixture.backend.activity.source.activity_read_context().unwrap();
-    receipt.scope = RecipeCostScope::NativeRead(SourceReadExecutionScope::from_context(question, &context).unwrap());
-    fixture
+    that_answers(fixture, question, "fixture.metadata-lock-context")
 }
 
 /// The collector looks for the row that a question starts from in the capture that has just arrived, and asks nobody if the

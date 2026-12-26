@@ -6,7 +6,7 @@
 //! [`FollowupHost`] names. An engine implements both for its facts, next to its knowledge and for every host. It asks for
 //! what it needs from the host in its `where` clause: `Host::Fact: Lends<Self>` for its own fact in a record,
 //! [`AnswersQuestion`] for the read behind a capture, [`AskedSessions`] for what it recorded about a read of sessions, and
-//! [`ShowsSignal`] for its own signal in an incident.
+//! [`ShowsSignal`] for its own signal in an incident and [`ShowsIncident`] for an incident that it found by itself.
 //!
 //! The unions of the proofs and of the answers come from the generated list. One question can belong to several engines.
 //! Its shared owner implements the same traits.
@@ -96,6 +96,12 @@ pub trait FollowupRecord<Host: FollowupHost> {
 /// An incident that can be about a signal that only one engine has.
 pub trait ShowsSignal<Signal> {
     fn own_signal(&self) -> Option<&Signal>;
+}
+
+/// An incident that an engine can find by itself, from what its server said at several times.
+pub trait ShowsIncident<Own> {
+    /// Once the incident has its evidence.
+    fn own_incident(&self) -> Option<&Own>;
 }
 
 pub trait FollowupIncident<Host: FollowupHost> {

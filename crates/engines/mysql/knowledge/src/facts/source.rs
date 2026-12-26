@@ -174,6 +174,8 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             }
             // Its rows are requests and locks, which have a stream of their own.
             Self::MetadataLockContextScope(_) => false,
+            // It says what a read was asked. Its row is judged as the answer to that.
+            Self::SourceQuestion(_) => false,
             // Rows and parts of a scan, which no read records about itself. A new scope doesn't compile without a rule.
             Self::ClusterHealth(_)
             | Self::SessionMemorySnapshot(_)
@@ -185,6 +187,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
+            | Self::GroupMemberLog(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_) => false,
         }

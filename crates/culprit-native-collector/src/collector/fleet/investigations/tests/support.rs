@@ -45,7 +45,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_mysql_knowledge::{facts::MysqlFact, source_question::MysqlQuestion};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosisRefusal, DiagnosticEvidenceRef,
@@ -572,6 +572,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                             | SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) => {
                                 return Err(DeliveryProblem::Integrity.error());
                             }
+                            SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog) => {
+                                super::source_reads::group_members::frame(focus, execution)
+                            }
                             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) => {
                                 super::source_reads::temporary::frame(focus, execution)
                             }
@@ -614,9 +617,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     assert_eq!(intent.qualification.budget(), &request.budget);
                     self.current_work.clone().unwrap_or_else(|| super::current_request_work::focused_frame(focus))
                 }
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational, input: None } => {
+                CollectionSelection::Snapshot { dataset, input: None } => {
                     assert!(admission.investigation.is_none());
-                    self.shared.clone().expect("the shared route must have an independently observed frame")
+                    let shared = self.shared.clone().filter(|frame| snapshot_of(frame) == *dataset);
+                    shared.expect("the shared route must have an independently observed frame")
                 }
                 CollectionSelection::Snapshot {
                     dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
@@ -802,6 +806,12 @@ impl Harness {
         assert!(matches!(original.source.target, CollectionTarget::Shared(_)));
         Self::build(0, None, FixtureRoutes::Shared, Some(original)).await
     }
+    /// Another read of the server, which came before the one that the runtime begins with.
+    pub(in crate::collector::fleet::investigations) async fn read_before(&mut self, frame: Frame) {
+        capture_frame(&mut self.outbox, frame).await;
+        let policies = DiagnosticPolicies::from_inventory(&self.inventory, "one").unwrap();
+        drain_pending(&mut self.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
+    }
     pub(in crate::collector::fleet::investigations) async fn shared() -> Self {
         Self::build(1, None, FixtureRoutes::Shared, None).await
     }
@@ -862,7 +872,7 @@ impl Harness {
             frame.epoch = Some("native-database-generation".into());
             let target = &mut inventory.targets[0];
             target.subject = CollectionSubject::Shared { resource: member.clone() };
-            target.schedules[0].collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+            target.schedules[0].collection = ScheduledCollection::Snapshot { dataset: snapshot_of(shared) };
             if matches!(routes, FixtureRoutes::Progressive) {
                 let mut database = target.clone();
                 database.id = "database-target".into();
@@ -997,6 +1007,11 @@ impl Harness {
         let questions = Questions::new(&self.backend, &self.journal, None, targets, bindings, &round, now);
         prepare(questions, &mut self.outbox, cancellation).await
     }
+}
+
+/// What a read of a whole server is a snapshot of.
+fn snapshot_of(shared: &Frame) -> SnapshotDataset {
+    shared.source.observation.snapshot().map_or(SnapshotDataset::Operational, |snapshot| snapshot.dataset)
 }
 
 fn shared_frame() -> Frame {
@@ -1214,7 +1229,8 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                     None
                     | Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolCurrentScope {
                         ..
-                    })),
+                    }))
+                    | Some(culprit_core::facts::EngineFact::Mysql(MysqlFact::GroupReplicationScope { .. })),
             } => CollectionSelection::plain_snapshot(snapshot.dataset),
             _ => panic!(),
         },

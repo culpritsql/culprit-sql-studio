@@ -9,7 +9,8 @@ use culprit_protocol::{
     DatasetFields, TelemetryCollection,
     captured_snapshot::OperationalSource,
     own_rows::{
-        CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody, StoredRow,
+        Answered, CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, SharedBody,
+        StoredRow,
     },
 };
 
@@ -40,9 +41,17 @@ where
     }
 
     fn row_fits(source: &Source, rows: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
-        // Its one question is about activity, which has rows of its own kind.
-        let RowsOf::Dataset(dataset) = rows else { return Ok(RowFits::No) };
         let (target, _) = source.target_partition();
+        let dataset = match rows {
+            RowsOf::Dataset(dataset) => dataset,
+            RowsOf::Question(MysqlQuestion::GroupMemberLog, Answered { execution, single }) => {
+                let log = row.own.and_then(Self::member_log);
+                let fits = single.is_some() && *target == execution.target;
+                return Ok((fits && log.is_some_and(|log| log.matches_read(execution))).into());
+            }
+            // Its answer is activity, which has rows of its own kind.
+            RowsOf::Question(MysqlQuestion::MetadataLockContext, _) => return Ok(RowFits::No),
+        };
         let (sample, body) = (row.row.sample(), row.row.shared_body());
         if let DatasetFields::Native(dataset) = dataset {
             let Some(snapshot) = source.operational_header().filter(|_| source.is_bare() && sample.is_plain()) else {

@@ -154,7 +154,7 @@ impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
 }
 
 impl InstanceCapture {
-    fn context(self) -> NativeReadContext {
+    pub fn context(self) -> NativeReadContext {
         NativeReadContext {
             partition: SourcePartition::InstanceLocal {
                 member: Some(self.member.clone()),

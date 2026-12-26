@@ -1,5 +1,8 @@
 use super::progress::focus_from_frame;
-use crate::captures::bind_mysql_frozen;
+use crate::captures::{
+    bind_mysql_frozen,
+    member_log_tests::{member_log_capture, member_log_question},
+};
 use culprit_core::{
     blocking::{NativeLockResource, metadata_queue},
     read_adapter::FrozenObservation,
@@ -51,6 +54,14 @@ async fn held_blocking(version: &str, defect: Option<&str>) -> (FrozenCapture, C
 async fn case_of(question: MysqlQuestion, version: &str) -> (FrozenCapture, CollectionRequest) {
     match question {
         MysqlQuestion::MetadataLockContext => held_blocking(version, None).await,
+        MysqlQuestion::GroupMemberLog => (member_log_capture("start"), member_log_question()),
+    }
+}
+
+fn servers_with(question: MysqlQuestion) -> &'static [&'static str] {
+    match question {
+        MysqlQuestion::MetadataLockContext => &["8.4.6", "11.8.9-MariaDB-ubu2404"],
+        MysqlQuestion::GroupMemberLog => &["8.4.6"],
     }
 }
 
@@ -58,7 +69,7 @@ async fn case_of(question: MysqlQuestion, version: &str) -> (FrozenCapture, Coll
 #[tokio::test]
 async fn every_question_of_a_case_gets_an_answer_that_the_collector_keeps() {
     for question in <MysqlFact<(), (), ()> as OwnQuestions>::QUESTIONS {
-        for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
+        for version in servers_with(*question) {
             let (capture, request) = case_of(*question, version).await;
             let FrozenObservation { description, records } = bind_mysql_frozen(capture, &request).unwrap();
             description

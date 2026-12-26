@@ -2,8 +2,12 @@
 //! carry the original native statement and, for metadata tickets, a local reader.
 use super::{BlockingRequest, CaptureSelection, ReadKind};
 use crate::{
-    blocking_capture::BlockingDetail, capture_dataset::MysqlCaptureDataset, invalid,
-    source_question::MysqlMetadataLockFocus,
+    blocking_capture::BlockingDetail,
+    capture_dataset::MysqlCaptureDataset,
+    invalid,
+    member_log::MemberLogRequest,
+    reads::capture::member_log::MemberLog,
+    source_question::{MysqlMetadataLockFocus, MysqlPrerequisite},
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -18,9 +22,11 @@ type Selection<D, Row, Target, Focus> = CollectionSelection<D, Row, Target, Focu
 type Request<D, N, L, Target, Focus> = CollectionRequestFields<Selection<D, RequestPoint<N, L>, Target, Focus>>;
 
 impl ReadKind {
+    /// `own_proof` gives what MySQL recorded about why a question is asked, if the question is one of its own.
     pub fn capture_selection<D, N, L, Target, Focus>(
         self,
         request: &Request<D, N, L, Target, Focus>,
+        own_proof: impl FnOnce(&Focus) -> Option<&MysqlPrerequisite<ActivityRequestFocus<RequestPoint<N, L>>>>,
     ) -> Result<CaptureSelection>
     where
         D: Copy + PartialEq + From<MysqlCaptureDataset>,
@@ -40,6 +46,12 @@ impl ReadKind {
             (Self::Blocking, _) => BlockingDetail::Blocking.selection(selection).ok_or_else(invalid)?.capture(),
             (Self::MetadataLocks, _) => {
                 BlockingDetail::MetadataLocks.selection(selection).ok_or_else(invalid)?.capture()
+            }
+            (Self::GroupMemberLog, CollectionSelection::SourceRead { focus, .. }) => {
+                let loss = own_proof(focus).and_then(MysqlPrerequisite::member_loss).ok_or_else(invalid)?;
+                let CollectionSubject::Shared { resource } = &request.subject else { return Err(invalid()) };
+                let asked = MemberLogRequest::about(loss).ok_or_else(invalid)?;
+                Ok(CaptureSelection::GroupMemberLog(Box::new(MemberLog { server: resource.clone(), asked })))
             }
             (Self::CurrentRequestWork, _) => {
                 let focus = selection.database_request_focus(DatasetFields::CurrentRequestWork).ok_or_else(invalid)?;

@@ -2,9 +2,9 @@
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEpisode,
     DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticReport, DiagnosticSignal, DiagnosticSourceKind,
-    EngineCondition, EngineSignal, Error, ExportedRecord, ObjectDefinitionFact, QueryHistoryDescription,
-    RequestFocusPolicy, Result, RuntimeMeasurement, Serialize, SourceObservation, TS, TelemetryRecord,
-    diagnostic_original_source_kind,
+    EngineCondition, EngineIncident, EngineSignal, Error, ExportedRecord, ObjectDefinitionFact, ProviderIncident,
+    QueryHistoryDescription, RequestFocusPolicy, Result, RuntimeMeasurement, Serialize, SourceObservation, TS,
+    TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::facts::EngineFact;
 use culprit_model::{SourceState, error_detail::CollectionStop, i18n::Message};
@@ -12,7 +12,7 @@ use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
     own_followups::{
         AnswersQuestion, AskedSessions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord,
-        FoundRequest, ShowsSignal, StartsFrom,
+        FoundRequest, ShowsIncident, ShowsSignal, StartsFrom,
     },
     own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
@@ -145,6 +145,32 @@ where
     }
 }
 
+impl<Own: 'static> ShowsIncident<Own> for DiagnosticEpisode
+where
+    for<'a> Option<&'a Own>: From<&'a EngineIncident>,
+{
+    fn own_incident(&self) -> Option<&Own> {
+        let condition = self.observed_condition()?;
+        let DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) } = condition else {
+            return None;
+        };
+        incident.into()
+    }
+}
+
+impl DiagnosticEpisode {
+    /// What the original rows show, once the incident has them.
+    fn observed_condition(&self) -> Option<&DiagnosticOriginalCondition> {
+        match (&self.signal, &self.report) {
+            (
+                DiagnosticSignal::OriginalObservation { condition, .. },
+                Some(DiagnosticReport::OriginalObservation { .. }),
+            ) => Some(condition),
+            _ => None,
+        }
+    }
+}
+
 impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
     fn first(&self) -> &DiagnosticEvidenceRef {
         &self.first
@@ -175,15 +201,8 @@ impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
     }
 
     fn own_condition(&self) -> Option<&EngineCondition> {
-        match (&self.signal, &self.report) {
-            (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::Engine(condition), ..
-                },
-                Some(DiagnosticReport::OriginalObservation { .. }),
-            ) => Some(condition),
-            _ => None,
-        }
+        let DiagnosticOriginalCondition::Engine(condition) = self.observed_condition()? else { return None };
+        Some(condition)
     }
 
     fn is_unanswered(&self) -> bool {

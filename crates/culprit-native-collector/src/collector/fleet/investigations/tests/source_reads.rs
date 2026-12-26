@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) mod archive;
 mod failures;
+pub(super) mod group_members;
 pub(super) mod log_rates;
 pub(super) mod output_grants;
 mod oversized;
@@ -34,6 +35,19 @@ pub(super) mod statement_plans;
 pub(super) mod temporary;
 pub(super) mod transaction_metadata;
 pub(super) mod workers;
+
+/// The only read of this server is the one for the question, and somebody has measured its cost there.
+pub(super) fn that_answers(mut fixture: Harness, question: SourceReadQuestion, id: &str) -> Harness {
+    let recipe = &mut fixture.backend.recipe;
+    recipe.id = id.into();
+    recipe.selector = question.selector();
+    let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!("a measured recipe") };
+    receipt.recipe_id = recipe.id.clone();
+    receipt.selector = recipe.selector.clone();
+    let context = fixture.backend.activity.source.source_read_context().unwrap();
+    receipt.scope = RecipeCostScope::NativeRead(SourceReadExecutionScope::from_context(question, &context).unwrap());
+    fixture
+}
 
 pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope) -> Frame {
     let (_, records) = query_compilation_evidence();

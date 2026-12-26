@@ -5,6 +5,7 @@ pub mod events;
 pub mod galera;
 pub mod group_replication;
 pub mod instance;
+pub mod member_log;
 pub mod paged;
 pub mod progress;
 pub mod recipes;

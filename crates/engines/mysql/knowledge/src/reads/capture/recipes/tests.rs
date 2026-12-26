@@ -9,6 +9,7 @@ use crate::{
     },
     instance as identity, jobs as scheduler,
     lock_capture::{self, SelectedLockFamily},
+    member_log::MemberLogRequest,
     operations::GROUP_LAYOUT,
     read_request::BlockingRequest,
     reads::{
@@ -16,7 +17,7 @@ use crate::{
             blocking::tests::{edge, row_edge, waiter},
             events::tests::STATUS,
             paged::PagedRead,
-            profile::{CaptureHost, CaptureProfile, Releases, check_release},
+            profile::{CaptureHost, CaptureProfile, Release, Releases, check_release},
             progress::test_support as request,
         },
         native::{
@@ -41,7 +42,7 @@ use culprit_protocol::{
     list_parts::Took,
     request_work::RequestOrigin,
 };
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, slice::from_ref, sync::Arc, time::Duration};
 
 const AT: &str = request::POINT;
 const FIRST_SEEN_US: u64 = 1_500_000_000_000_000;
@@ -428,6 +429,15 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
         }
         ReadKind::RuntimeDistributions => database(RuntimeDistributions, session, host, &budget).await,
         ReadKind::Jobs => database(ScheduledEvents, session, host, &budget).await,
+        ReadKind::GroupMemberLog => {
+            let asked = MemberLogRequest {
+                address: "db-2.example:3306".into(),
+                from: "2020-01-01T00:00:00Z".into(),
+                until: "2020-01-01T00:05:00Z".into(),
+            };
+            let server = identity::resource(host.flavor(), host.member())?;
+            database(MemberLog { server, asked }, session, host, &budget).await
+        }
         ReadKind::CurrentRequestWork => progress::current_request(session, host, 7, None, &budget).await.map(drop),
         ReadKind::Instance(InstanceRead::NativeFailures) => instance::<NativeFailures>(session, host, &budget).await,
         ReadKind::Instance(InstanceRead::SessionMemory) => instance::<SessionMemory>(session, host, &budget).await,
@@ -771,9 +781,18 @@ fn the_docs_name_the_releases_that_each_read_is_approved_for() {
     let mut table = format!("| Read | {} |\n", names(measured::EVERY).join(" | "));
     table.push_str(&format!("|---|{}\n", "---|".repeat(measured::EVERY.len())));
     for read in DECLARED.iter().filter(|read| read.is_guarded()) {
-        assert!(read.approved.iter().all(|release| measured::EVERY.contains(release)), "{}", read.id);
-        let approved = measured::EVERY.iter().map(|release| if read.approved.contains(release) { "yes" } else { "no" });
-        table.push_str(&format!("| `{}` | {} |\n", read.id, approved.collect::<Vec<_>>().join(" | ")));
+        let approved = measured::EVERY.iter().map(|release| {
+            let first = |own: &&Release| check_release(from_ref(release), own.flavor(), &own.first_version()).is_ok();
+            match read.approved.iter().find(first) {
+                Some(own) if own == release => "yes".into(),
+                Some(own) => format!("from {}", own.first_version()),
+                None => "no".into(),
+            }
+        });
+        let approved = approved.collect::<Vec<_>>();
+        let columns = approved.iter().filter(|column| *column != "no").count();
+        assert_eq!(columns, read.approved.len(), "{} is approved for a release that has no column", read.id);
+        table.push_str(&format!("| `{}` | {} |\n", read.id, approved.join(" | ")));
     }
     let docs = include_str!("../../../../../../../../docs/collector.md");
     assert!(docs.contains(&table), "docs/collector.md needs this table:\n{table}");

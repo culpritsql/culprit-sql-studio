@@ -138,11 +138,14 @@ pub struct GroupMemberLoss {
 }
 
 impl GroupMemberLoss {
+    /// Whether a row of the group's list is about this member.
+    fn names(&self, member: &str, row: &NativeRecordIdentity) -> bool {
+        let key = mysql_group_point_key(MYSQL_GROUP_MEMBERS_SOURCE, &self.group, &self.channel, member);
+        matches!(row, NativeRecordIdentity::Operational { key: own, .. } if key.is_ok_and(|key| key == *own))
+    }
+
     pub fn is_valid(&self) -> bool {
-        let is_member = |identity: &NativeRecordIdentity| {
-            let key = mysql_group_point_key(MYSQL_GROUP_MEMBERS_SOURCE, &self.group, &self.channel, &self.member.id);
-            matches!(identity, NativeRecordIdentity::Operational { key: own, .. } if key.is_ok_and(|key| key == *own))
-        };
+        let is_member = |row: &NativeRecordIdentity| self.names(&self.member.id, row);
         let reads = [&self.listed, &self.missing, &self.still_missing];
         let observer = &self.missing.reference.native_key;
         [&self.group, &self.channel].into_iter().all(|name| valid_key(name))
@@ -154,6 +157,12 @@ impl GroupMemberLoss {
             && is_member(&self.listed.reference.native_key)
             && !is_member(observer)
             && *observer == self.still_missing.reference.native_key
+    }
+
+    /// Whether this is the row of the server that made the lists, in the last one.
+    pub fn is_listed_by(&self, own: &MysqlGroupMember) -> bool {
+        (&own.group_id, &own.channel, &own.observed_at) == (&self.group, &self.channel, &self.still_missing.observed_at)
+            && self.names(&own.member_id, &self.still_missing.reference.native_key)
     }
 
     pub fn evidence(&self) -> CounterEvidence<'_> {
@@ -202,5 +211,7 @@ impl GroupListRead {
     }
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
 #[cfg(test)]
 mod tests;

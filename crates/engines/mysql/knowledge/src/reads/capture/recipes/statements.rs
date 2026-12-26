@@ -141,6 +141,12 @@ pub(super) fn error_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     Ok(statements)
 }
 
+pub(super) fn member_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    let mut statements = instance_context(log::CONTEXT_SQL, Flavor::Mysql);
+    statements.push(crate::member_log::query());
+    Ok(statements)
+}
+
 pub(super) fn session_memory(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     let mut statements = instance_context(memory::SERVER_UUID_SQL, Flavor::Mysql);
     statements.extend([memory::CONSUMERS_SQL.into(), memory::thread_query(), memory::EVENT_QUERY.into()]);

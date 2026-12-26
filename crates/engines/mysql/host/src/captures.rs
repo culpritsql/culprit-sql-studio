@@ -8,7 +8,8 @@ use culprit_core::{
     telemetry::{
         ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, NativeDataset,
         NativeSettingsContext, ObjectDefinitionFact, ObjectDefinitionRecord, ReplicationFact, ReplicationObservation,
-        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+        SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+        StateSnapshotDescription, TelemetryRecord,
     },
 };
 use culprit_model::{
@@ -26,12 +27,15 @@ use culprit_mysql_knowledge::{
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::DiscoveredInstance,
     settings::MysqlSettingsFormat,
+    source_question::{MysqlPrerequisite, MysqlQuestion},
     thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
 };
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
 use culprit_protocol::{PageBinding, SettingsBinding, SnapshotRecord, SourcePartition, StatementPopulation};
+
+const MEMBER_LOG: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog);
 
 pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSelection, CollectionRequest)> {
     request.validate()?;
@@ -48,16 +52,21 @@ pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSele
         })?;
     let mut request = request.clone();
     request.budget = declaration.capture_budget(&request.budget)?;
-    let selection = declaration.kind.capture_selection(&request)?;
+    let selection = declaration.kind.capture_selection(&request, own_proof)?;
     Ok((selection, request))
 }
 
+/// Why MySQL's own question is asked.
+pub(crate) fn own_proof(focus: &SourceReadFocus) -> Option<&MysqlPrerequisite<ActivityRequestFocus>> {
+    if let SourceReadPrerequisite::Mysql(proof) = &focus.prerequisite { Some(proof) } else { None }
+}
+
 fn mysql_read_selector(kind: ReadKind) -> culprit_core::telemetry::RecipeSelector {
-    use culprit_core::telemetry::{FocusedRecipeKind, RecipeSelector, SourceReadQuestion};
-    use culprit_mysql_knowledge::source_question::MysqlQuestion;
+    use culprit_core::telemetry::{FocusedRecipeKind, RecipeSelector};
     match kind {
         ReadKind::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
         ReadKind::MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
+        ReadKind::GroupMemberLog => MEMBER_LOG.selector(),
         ReadKind::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         ReadKind::Activity
         | ReadKind::DeadlockHistory
@@ -103,7 +112,7 @@ pub fn admit_mysql_profile_declaration<G>(
     }
     // The guard checks the complete request, including the registered selector, before native work.
     let guard = open_guard()?;
-    let selection = declaration.kind.capture_selection(request)?;
+    let selection = declaration.kind.capture_selection(request, own_proof)?;
     Ok((selection, guard))
 }
 
@@ -341,6 +350,12 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             let records = groups.into_iter().map(bind_thread_group).collect::<Result<_>>()?;
             Ok(FrozenObservation { description, records })
         }
+        FrozenCapture::MemberLog { owner, log, coverage } => {
+            let context = owner.context();
+            let focus = request.selection.captured_read(&context)?;
+            let description = culprit_core::adapter_capture::read_description(focus, MEMBER_LOG, context, coverage)?;
+            Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::GroupMemberLog(log))?] })
+        }
         FrozenCapture::ScheduledEvents(acquisition) => {
             let bound = bind_event_acquisition(*acquisition)?;
             bound.check_complete_wire(&request.budget)?;
@@ -434,16 +449,17 @@ fn bind_instance_rows(
     rows: impl IntoIterator<Item = FactIn<Observation>>,
 ) -> Result<FrozenObservation> {
     let description = instance_description(header, scope);
-    let records = rows
-        .into_iter()
-        .map(|fact| {
-            let (source, key) = fact.instance_record()?;
-            Ok(TelemetryRecord::Operational(Observation::engine_sample(source, key, EngineFact::Mysql(fact))))
-        })
-        .collect::<Result<_>>()?;
+    let records = rows.into_iter().map(instance_record).collect::<Result<_>>()?;
     Ok(FrozenObservation { description, records })
 }
 
+fn instance_record(fact: FactIn<Observation>) -> Result<TelemetryRecord> {
+    let (source, key) = fact.instance_record()?;
+    Ok(TelemetryRecord::Operational(Observation::engine_sample(source, key, EngineFact::Mysql(fact))))
+}
+
+#[cfg(test)]
+pub(crate) mod member_log_tests;
 #[cfg(test)]
 pub(crate) mod replication_tests;
 #[cfg(test)]

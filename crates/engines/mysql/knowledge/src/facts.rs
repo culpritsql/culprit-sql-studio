@@ -13,12 +13,14 @@ use ts_rs::TS;
 
 use crate::{
     galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint},
-    group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
+    group_replication::{MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent},
+    member_log::{GroupMemberLog, MEMBER_LOG_SOURCE},
     metadata_locks::MetadataLockContextDescription,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
     request_work::MysqlCurrentRequestWorkObservation,
     session_memory::{SessionMemoryObservation, SessionMemorySnapshot},
+    source_question::MysqlQuestion,
 };
 
 /// Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
@@ -31,7 +33,10 @@ pub enum MysqlFact<Row, Read, Focus> {
     SessionMemorySnapshot(Box<SessionMemorySnapshot>),
     GroupReplication(RecordedRead<Read>),
     Galera(RecordedRead<Read>),
-    ScheduledEvents { snapshot: Box<MysqlEventsSnapshot<Row>>, read_complete: bool },
+    ScheduledEvents {
+        snapshot: Box<MysqlEventsSnapshot<Row>>,
+        read_complete: bool,
+    },
     ErrorLog(Box<MysqlErrorLogSnapshot>),
     MysqlErrorLog(Box<MysqlErrorLogObservation>),
     MysqlScheduledEvent(Box<MysqlScheduledEvent>),
@@ -39,10 +44,19 @@ pub enum MysqlFact<Row, Read, Focus> {
     MariadbGalera(Box<MariadbGaleraPoint>),
     SessionMemory(Box<SessionMemoryObservation>),
     CurrentRequestWork(Box<MysqlCurrentRequestWorkObservation>),
-    MysqlEventsScope { metadata: Box<MysqlEventsMetadata> },
-    GroupReplicationScope { metadata: Box<MysqlGroupReplicationMetadata> },
-    GaleraScope { metadata: Box<MariadbGaleraMetadata> },
+    MysqlEventsScope {
+        metadata: Box<MysqlEventsMetadata>,
+    },
+    GroupReplicationScope {
+        metadata: Box<MysqlGroupReplicationMetadata>,
+    },
+    GaleraScope {
+        metadata: Box<MariadbGaleraMetadata>,
+    },
     MetadataLockContextScope(Box<MetadataLockContextDescription<Focus>>),
+    /// What a read was asked, if the question alone says it.
+    SourceQuestion(MysqlQuestion),
+    GroupMemberLog(Box<GroupMemberLog>),
 }
 
 #[derive(Serialize)]
@@ -130,6 +144,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::SessionMemory(_) => crate::reads::sources::SESSION_MEMORY.name,
             Self::MysqlGroupReplication(point) => point.source(),
             Self::MariadbGalera(point) => point.source(),
+            Self::GroupMemberLog(_) => MEMBER_LOG_SOURCE,
             _ => return Err(crate::invalid()),
         };
         Ok((source, self.sample_key()?))
@@ -143,6 +158,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::MariadbGalera(point) => point.key(),
             Self::SessionMemory(obs) => obs.key(),
             Self::CurrentRequestWork(point) => point.key(),
+            Self::GroupMemberLog(log) => log.key(),
             _ => Err(crate::invalid()),
         }
     }
@@ -151,16 +167,18 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
             Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
-            // Names, IDs, states, clocks and counts.
+            // Names, addresses of servers, IDs, states, clocks and counts.
             Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
+            | Self::GroupMemberLog(_)
             | Self::MariadbGalera(_)
             | Self::SessionMemory(_) => {}
             // What a read was asked. The request in it comes from a row that is already in the archive.
             Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
-            | Self::MetadataLockContextScope(_) => {}
+            | Self::MetadataLockContextScope(_)
+            | Self::SourceQuestion(_) => {}
             // Whole reads belong to a scan. The archive takes their rows one by one.
             Self::ClusterHealth(_)
             | Self::SessionMemorySnapshot(_)
@@ -210,6 +228,16 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
+    pub fn member_log(&self) -> Option<&GroupMemberLog> {
+        if let Self::GroupMemberLog(log) = self { Some(log) } else { None }
+    }
+
+    /// One row of a group's list.
+    pub fn group_member(&self) -> Option<&MysqlGroupMember> {
+        let Self::MysqlGroupReplication(point) = self else { return None };
+        if let MysqlGroupReplicationPoint::Member(member) = point.as_ref() { Some(member) } else { None }
+    }
+
     pub fn current_request_work(&self) -> Option<&MysqlCurrentRequestWorkObservation> {
         match self {
             Self::CurrentRequestWork(row) => Some(row),
@@ -224,6 +252,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             Self::MysqlErrorLog(_)
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
+            | Self::GroupMemberLog(_)
             | Self::SessionMemory(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
         }
@@ -237,6 +266,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             Self::MariadbGalera(point) => source == point.source() && point.is_valid(),
             Self::SessionMemory(obs) => obs.source == source && obs.is_valid(),
             Self::CurrentRequestWork(point) => point.is_valid(),
+            Self::GroupMemberLog(log) => source == MEMBER_LOG_SOURCE && log.is_valid(),
             _ => false,
         }
     }

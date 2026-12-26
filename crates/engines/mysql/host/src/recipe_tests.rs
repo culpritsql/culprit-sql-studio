@@ -1,4 +1,5 @@
 use super::*;
+use crate::captures::{member_log_tests::member_log_question, own_proof};
 use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
@@ -62,6 +63,9 @@ fn foreign_dataset(name: &str) -> SnapshotDataset {
 }
 
 fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
+    if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog).selector() {
+        return CollectionRequest { budget: CollectionBudget::default(), ..member_log_question() };
+    }
     let selection = match &recipe.selector {
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => CollectionSelection::focused_blocking(original_focus()),
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
@@ -125,7 +129,7 @@ fn the_native_reader_only_accepts_the_request_selected_by_its_registered_recipe(
         let request = request(recipe);
         for read in DECLARED {
             assert_eq!(
-                read.kind.capture_selection(&request).is_ok(),
+                read.kind.capture_selection(&request, own_proof).is_ok(),
                 read.id == recipe.id,
                 "reader {} for request {}",
                 read.id,
@@ -234,6 +238,10 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert_eq!((metadata.budget.statement_timeout_ms, metadata.budget.total_timeout_ms), (1000, 5000));
     let distribution = declarations().into_iter().find(|recipe| recipe.id == "mysql.runtime-distributions").unwrap();
     assert_eq!((distribution.budget.max_queries, distribution.budget.total_timeout_ms), (24, 10_000));
+    let log = declarations().into_iter().find(|recipe| recipe.id == "mysql.group-member-log").unwrap();
+    assert!(matches!(log.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!((log.budget.max_queries, log.budget.max_snapshot_rows), (24, 16));
+    assert_eq!((log.budget.statement_timeout_ms, log.budget.total_timeout_ms), (1000, 5000));
     let group = declarations().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
     assert_eq!((group.budget.max_queries, group.budget.max_snapshot_rows), (23, 256));
     assert_eq!((group.budget.statement_timeout_ms, group.budget.total_timeout_ms), (1000, 5000));

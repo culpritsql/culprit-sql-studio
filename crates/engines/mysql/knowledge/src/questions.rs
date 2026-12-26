@@ -18,7 +18,7 @@ asks!(MysqlDiagnosticIncident {
     GaleraDisconnected => Asks::OwnReport,
     GroupMemberUnreachable => Asks::OwnReport,
     GroupMemberError => Asks::OwnReport,
-    GroupMemberGone => Asks::OwnReport,
+    GroupMemberGone => Asks::Reads(&["mysql.group-member-log"]),
 });
 
 /// What a host registers for MySQL and MariaDB.

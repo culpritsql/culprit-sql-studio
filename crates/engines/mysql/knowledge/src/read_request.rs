@@ -3,7 +3,7 @@
 use crate::{
     blocking_capture::BlockingDetail,
     paged_capture::MysqlSnapshotKind,
-    reads::capture::{profile::Releases, recipes::Server},
+    reads::capture::{member_log::MemberLog, profile::Releases, recipes::Server},
     resource_discovery::InstanceRead,
 };
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
@@ -21,6 +21,7 @@ pub enum ReadKind {
     RuntimeDistributions,
     Jobs,
     Instance(InstanceRead),
+    GroupMemberLog,
     CurrentRequestWork,
     Snapshot(MysqlSnapshotKind),
 }
@@ -82,6 +83,7 @@ pub enum CaptureSelection {
     RuntimeDistributions,
     Jobs,
     Instance { identity: SharedResourceIdentity, read: InstanceRead },
+    GroupMemberLog(Box<MemberLog>),
     Paged(MysqlSnapshotKind),
 }
 
@@ -89,26 +91,23 @@ impl CaptureSelection {
     /// Resolve scope before constructing any reader. Every database read will
     /// ask for this schema in its native connection context.
     pub fn validate_target(&self, target: crate::reads::session::Target<'_>) -> Result<()> {
-        match self {
-            Self::Instance { identity, .. } => {
-                if !crate::instance::is_instance(identity) {
-                    return Err(culprit_model::Error::new(
-                        culprit_model::ErrorCode::Unsupported,
-                        culprit_model::message!("collection.unsupported"),
-                    ));
-                }
-            }
+        let server = match self {
+            Self::Instance { identity, .. } => identity,
+            Self::GroupMemberLog(read) => &read.server,
             Self::Activity
             | Self::DeadlockHistory { .. }
             | Self::Blocking(_)
             | Self::CurrentRequestWork(_)
             | Self::RuntimeDistributions
             | Self::Jobs
-            | Self::Paged(_) => {
-                target.requested_database()?;
-            }
-        }
-        Ok(())
+            | Self::Paged(_) => return target.requested_database().map(drop),
+        };
+        crate::instance::is_instance(server).then_some(()).ok_or_else(|| {
+            culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::message!("collection.unsupported"),
+            )
+        })
     }
 
     /// The releases that a built-in profile may read this on. None if no profile covers it.
@@ -125,6 +124,7 @@ impl CaptureSelection {
             Self::RuntimeDistributions => ReadKind::RuntimeDistributions,
             Self::Jobs => ReadKind::Jobs,
             Self::Instance { read, .. } => ReadKind::Instance(*read),
+            Self::GroupMemberLog(_) => ReadKind::GroupMemberLog,
             Self::Paged(kind) => ReadKind::Snapshot(*kind),
         }
     }
