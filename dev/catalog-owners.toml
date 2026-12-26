@@ -3404,6 +3404,7 @@ prefixes = [
 [owners."model"]
 fragment = "crates/culprit-model/locales/model"
 prefixes = [
+  "collection.no_connection.",
   "collection.read_refused.",
   "collection.unplaced.",
   "common.duration.",
@@ -3433,6 +3434,7 @@ keys = [
   "collection.costliest_part.at_least",
   "collection.invalid_source",
   "collection.more_rows",
+  "collection.no_connection",
   "collection.refused_column",
   "collection.refused_rows",
   "collection.rows_left_out",
