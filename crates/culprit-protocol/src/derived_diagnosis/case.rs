@@ -58,6 +58,8 @@ pub struct DerivedImpact {
     pub waiting: Option<DerivedWaiting>,
     /// Every kind of recorded work of which the statement did most, the largest share first, each with both amounts.
     pub shares: Vec<RecordedShare>,
+    /// The same over the hours of the last day that were read as a whole. Empty if nobody read more than one hour.
+    pub over_day: Vec<RecordedShare>,
 }
 
 /// The text of the query that a finding is about, and the row that defines it. It isn't saved like this.
@@ -128,8 +130,8 @@ impl DerivedCase {
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
         let Self { headline, status, confidence, impact, claims, participants } = self;
         let DerivedConfidence { level, reasons } = confidence;
-        let DerivedImpact { score, waiting, shares } = impact;
-        public((status, level, score, waiting, shares));
+        let DerivedImpact { score, waiting, shares, over_day } = impact;
+        public((status, level, score, waiting, shares, over_day));
         let claims = claims.iter_mut().map(|DerivedClaim { kind, text }| {
             public(kind);
             text
@@ -159,7 +161,7 @@ impl DerivedCase {
 impl DerivedImpact {
     fn is_valid(&self) -> bool {
         (0.0..=100.0).contains(&self.score)
-            && self.shares.iter().all(RecordedShare::is_valid)
+            && self.shares.iter().chain(&self.over_day).all(RecordedShare::is_valid)
             && self
                 .waiting
                 .as_ref()

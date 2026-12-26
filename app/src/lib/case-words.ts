@@ -138,18 +138,19 @@ const WORK: Record<Exclude<WorkMeasure["kind"], "wait">, string> = {
   planning: "other",
   io: "other",
 };
+// How an amount of it is written.
 const AMOUNT: Record<WorkMeasure["kind"], (value: number) => string> = {
   elapsed: duration,
   cpu: duration,
-  wait: duration,
   planning: duration,
   io: duration,
+  wait: duration,
   "log-bytes": bytes,
   "temporary-bytes": bytes,
-  "logical-reads": count,
-  "physical-reads": count,
   calls: count,
   rows: count,
+  "logical-reads": count,
+  "physical-reads": count,
 };
 const WAITED_FOR: Record<WaitClass, string> = {
   lock: "lock",
@@ -200,7 +201,8 @@ export function caseInShort({ headline, participants, confidence, claims }: Deri
 }
 
 /** How many waited at once and for how long, and of which recorded work it did most. */
-export function impactWords({ waiting, shares }: DerivedImpact): string[] {
+export function impactWords({ waiting, shares: hour, over_day }: DerivedImpact): string[] {
+  const shares = [...hour, ...over_day];
   const lost = shares.some((share) => share.own_extent === "at-least" || share.whole_extent === "at-least");
   return [
     ...(waiting ? waitingWords(waiting) : []), ...shares.flatMap(shareWords),

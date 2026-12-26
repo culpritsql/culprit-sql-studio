@@ -1896,7 +1896,7 @@ mod tests {
                         status: DerivedAttributionStatus::Unestablished,
                         headline: None,
                         confidence: DerivedConfidence { level: Confidence::Low, reasons: Vec::new() },
-                        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![] },
+                        impact: DerivedImpact { score: 0.0, waiting: None, shares: vec![], over_day: vec![] },
                     },
                     Vec::new(),
                     participants,

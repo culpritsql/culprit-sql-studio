@@ -422,6 +422,33 @@ fn an_incident_and_the_finding_of_its_hour_say_the_same_about_the_statement() {
     }
 }
 
+/// The day's part of its work, which is what somebody asks for who wants to know what costs most here.
+#[test]
+fn an_answer_has_the_shares_of_the_hour_and_of_the_day() {
+    let mut finding = insert(|_| {});
+    let recorded = finding.facts.recorded_statement.as_mut().unwrap();
+    let day = RecordedShare {
+        own: 2_736_669.0,
+        whole: 4_970_067.0,
+        calls: Some(84_184.0),
+        periods: 7,
+        expected_periods: 24,
+        from: "2026-11-12T11:00:00Z".into(),
+        ..recorded.shares[0].clone()
+    };
+    recorded.over_day = vec![day.clone()];
+    let (case, incident) = (judged(&finding, Some(definition("41"))), incident_of(&finding));
+    for impact in [&case.impact, &incident.verdict.impact] {
+        assert_eq!((impact.shares.len(), &impact.over_day), (1, &vec![day.clone()]));
+        let said = said(&words::impact(impact));
+        assert!(said.contains("55% of all recorded run time") && said.contains("7 of the 24"), "{said}");
+    }
+    // In no single hour it had to do most of the work.
+    finding.facts.recorded_statement.as_mut().unwrap().shares.clear();
+    let impact = incident_of(&finding).verdict.impact;
+    assert_eq!((impact.shares.len(), impact.score), (0, share_score(day.ratio())));
+}
+
 #[test]
 fn an_incident_keeps_its_shares_until_another_hour_is_measured() {
     let first = incident_of(&insert(|_| {}));

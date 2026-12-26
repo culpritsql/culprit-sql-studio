@@ -51,6 +51,8 @@ pub struct Case {
     before: Option<Before>,
     /// Of the statement that the case is about, in the newest hour that was measured.
     shares: Vec<RecordedShare>,
+    /// The same over the last day.
+    over_day: Vec<RecordedShare>,
 }
 
 /// What an earlier answer counted. It no longer has everybody whom it counted.
@@ -103,9 +105,9 @@ impl Case {
         self.join_part(part)
     }
 
-    pub fn measured(&mut self, shares: Vec<RecordedShare>) {
-        if !shares.is_empty() {
-            self.shares = shares;
+    pub fn measured(&mut self, shares: Vec<RecordedShare>, over_day: Vec<RecordedShare>) {
+        if !shares.is_empty() || !over_day.is_empty() {
+            (self.shares, self.over_day) = (shares, over_day);
         }
     }
 
@@ -130,7 +132,8 @@ impl Case {
         self.dispute_proofs();
         // What it cost doesn't depend on how much of it can be saved.
         let before = self.before.as_ref().map(|before| &before.impact);
-        let waits = verdict::Waits::of(&self.participants, std::mem::take(&mut self.shares), before);
+        let shares = [&mut self.shares, &mut self.over_day].map(std::mem::take);
+        let waits = verdict::Waits::of(&self.participants, shares, before);
         limitations.extend(self.limit());
         // The wait that connected a proof with another look can be one of those that had to go.
         self.drop_what_counts_for_nothing();

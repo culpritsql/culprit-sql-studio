@@ -30,6 +30,8 @@ pub struct IncidentExplanation {
     pub participants: DerivedParticipants,
     /// How much of all recorded work the statement of the case did, if somebody measured it.
     pub shares: Vec<RecordedShare>,
+    /// The same over the last day.
+    pub over_day: Vec<RecordedShare>,
 }
 
 impl IncidentExplanation {

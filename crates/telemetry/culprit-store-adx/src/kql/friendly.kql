@@ -168,7 +168,7 @@ $NHistoryWindow(window_from,window_until,asof) | join kind=leftsemi Matches on R
 .create-or-alter function $NFindingWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 $NFindingRows(asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof and ($ANALYZER_MATCH) and RulesVersion == $RULES
 | where OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from
-| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,ConfidenceReasons,DeveloperAction,Verification,Caveats,Inactive,Guidance,
+| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Summary,FindingId,CheckId,Severity,Actionability,Confidence,Subject,Impact,Metrics,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,AffectedQueries,Participants,ResponsibleParts,AttributionStatus,Claims,Score,Shares,SharesOverDay,ConfidenceReasons,DeveloperAction,Verification,Caveats,Inactive,Guidance,
     OriginalObservedFrom,OriginalObservedUntil,SourceId,LogicalSourceId,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,FindingEvaluations,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues
 }
 

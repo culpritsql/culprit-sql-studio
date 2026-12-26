@@ -34,9 +34,10 @@ impl CaseExplanation {
             context_evidence,
             participants,
             shares,
+            over_day,
         } = answer;
         self.case.merge(participants)?;
-        self.case.measured(shares);
+        self.case.measured(shares, over_day);
         let words = &mut self.words;
         if let Some(summary) = victim_summary {
             words.append_victim_message(summary);

@@ -39,7 +39,7 @@ WITH WholeRows AS (
 )
 SELECT C.Rank AS Rank,C.Cases AS Cases,C.Kind AS Kind,C.CaseId AS CaseId,if(R.AnalysisId='','rows-missing','complete') AS State,C.IsOpen AS IsOpen,
     R.Title AS Title,R.Headline AS Headline,R.Summary AS Summary,R.Sql AS Sql,R.SqlKind AS SqlKind,R.QueryIds AS QueryIds,R.PlanIds AS PlanIds,
-    R.AttributionStatus AS AttributionStatus,R.Confidence AS Confidence,R.ConfidenceReasons AS ConfidenceReasons,C.Score AS Score,R.Shares AS Shares,R.Waiting AS Waiting,
+    R.AttributionStatus AS AttributionStatus,R.Confidence AS Confidence,R.ConfidenceReasons AS ConfidenceReasons,C.Score AS Score,R.Shares AS Shares,R.SharesOverDay AS SharesOverDay,R.Waiting AS Waiting,
     R.Claims AS Claims,R.Action AS Action,R.Fix AS Fix,R.Checks AS Verification,R.Caveats AS Caveats,R.Participants AS Participants,R.WaitEdges AS WaitEdges,
     R.SharedWaits AS SharedWaits,R.ResponsibleParts AS ResponsibleParts,C.SeenFrom AS SeenFrom,C.SeenUntil AS SeenUntil,C.Readings AS Readings,
     R.ConnectionAlias AS ConnectionAlias,R.DatabaseName AS DatabaseName,

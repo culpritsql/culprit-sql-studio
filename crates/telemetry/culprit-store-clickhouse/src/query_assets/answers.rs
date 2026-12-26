@@ -13,7 +13,7 @@ const WINDOW_FROM: &str = "{window_from:DateTime64(9, 'UTC')}";
 const WINDOW_UNTIL: &str = "{window_until:DateTime64(9, 'UTC')}";
 const ASOF: &str = "{asof:DateTime64(9, 'UTC')}";
 /// Both tables have these, and they mean the same in both.
-const SHARED: &str = "RangeId,BatchId,RowOrdinal,Title,Headline,Sql,SqlKind,QueryIds,PlanIds,AttributionStatus,Confidence,ConfidenceReasons,Shares,Waiting,Claims,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,ConnectionAlias,DatabaseName,OriginalObservedFrom,OriginalObservedUntil,InputReadComplete,ContextIssues,AnalysisId";
+const SHARED: &str = "RangeId,BatchId,RowOrdinal,Title,Headline,Sql,SqlKind,QueryIds,PlanIds,AttributionStatus,Confidence,ConfidenceReasons,Shares,SharesOverDay,Waiting,Claims,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,ConnectionAlias,DatabaseName,OriginalObservedFrom,OriginalObservedUntil,InputReadComplete,ContextIssues,AnalysisId";
 
 /// `analyzer` compares the analyzer that a JSON text names with the configured one.
 pub(super) fn commands(

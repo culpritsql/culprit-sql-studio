@@ -185,7 +185,8 @@
       "impact": {
         "score": 0.0,
         "waiting": null,
-        "shares": []
+        "shares": [],
+        "over_day": []
       },
       "claims": [],
       "participants": {

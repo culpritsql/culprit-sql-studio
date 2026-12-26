@@ -129,7 +129,7 @@ fn every_fact() -> FindingFacts {
         status: known,
         headline: None,
         confidence: DerivedConfidence { level: Confidence::Medium, reasons },
-        impact: DerivedImpact { score: 40.0, waiting: None, shares: vec![] },
+        impact: DerivedImpact { score: 40.0, waiting: None, shares: vec![], over_day: vec![] },
     };
     let case = Some(Box::new(DerivedCase::new(verdict, vec![], Default::default())));
     FindingFacts { base, statement_grant, case }

@@ -50,7 +50,7 @@ test("an incident says how far the cause is known, who took part, and who waited
   expect(html).toContain(t("view.case.said", { kind: t("view.case.claim.hypothesis"), text: "The lock could have grown to the whole table" }));
   expect(html).toContain(t("view.case.impact.longest", { longest: "4.2 s" }));
   const reason = { text: t("view.case.status.unestablished") };
-  incident.case = { ...incident.case, headline: null, status: "unestablished", confidence: { level: "low", reasons: [reason] }, impact: { score: 0, waiting: null, shares: [] }, claims: [], participants: { ...incident.case.participants, entries: [], edges: [] } };
+  incident.case = { ...incident.case, headline: null, status: "unestablished", confidence: { level: "low", reasons: [reason] }, impact: { score: 0, waiting: null, shares: [], over_day: [] }, claims: [], participants: { ...incident.case.participants, entries: [], edges: [] } };
   const unknown = renderToStaticMarkup(<ArchiveIncident value={value} />); expect(unknown).toContain(t("view.case.status.unestablished").replaceAll("'", "&#x27;")); expect(unknown).toContain(t("ui.archives.mechanism_unknown"));
 });
 test("an incident says where its analysis comes from, and only its own", () => {

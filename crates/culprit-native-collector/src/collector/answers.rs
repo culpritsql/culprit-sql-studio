@@ -20,7 +20,7 @@ const PART_OF_JOURNAL: u64 = 16;
 
 pub(crate) struct NewAnswer {
     pub incident: DerivedIncident,
-    /// The collector still follows the incident.
+    /// The incident goes on, or a question about it still has to be asked.
     pub is_open: bool,
 }
 
@@ -53,7 +53,8 @@ pub(crate) fn of(rows: &[ExportedRecord], incidents: &[DerivedIncident]) -> Vec<
     let is_open = |incident: &DerivedIncident| {
         let entry = &incident.entry;
         let mut same = episodes(rows).filter(|it| it.id == entry.episode_id && it.revision == entry.revision);
-        same.any(DiagnosticEpisode::retained_in_checkpoint)
+        // One that ended with quiet hours can come back. Its answer gets old from its end on all the same.
+        same.any(DiagnosticEpisode::goes_on)
     };
     incidents.iter().map(|incident| NewAnswer { incident: incident.clone(), is_open: is_open(incident) }).collect()
 }

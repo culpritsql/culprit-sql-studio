@@ -117,7 +117,7 @@ impl Waits {
     /// `earlier` is what an answer about the same case said before. What was seen then still happened.
     pub(super) fn of(
         case: &DerivedParticipants,
-        mut shares: Vec<RecordedShare>,
+        [mut shares, mut over_day]: [Vec<RecordedShare>; 2],
         earlier: Option<&DerivedImpact>,
     ) -> Self {
         let mut moments: BTreeMap<String, Moment> = BTreeMap::new();
@@ -163,20 +163,23 @@ impl Waits {
         });
         let waited = moments.values().map(|moment| moment.waited_ms).max().unwrap_or_default();
         // If no hour of the statement can be read any more, the earlier answer still has its shares.
-        if shares.is_empty() {
-            shares = earlier.map(|earlier| earlier.shares.clone()).unwrap_or_default();
+        if let (true, true, Some(earlier)) = (shares.is_empty(), over_day.is_empty(), earlier) {
+            (shares, over_day) = (earlier.shares.clone(), earlier.over_day.clone());
         }
-        let mut score = score(longest.map(|_| waited), &shares);
-        if let Some(DerivedImpact { score: before, waiting: seen, shares: had }) = earlier {
+        let mut score = score(longest.map(|_| waited), shares.iter().chain(&over_day));
+        if let Some(DerivedImpact { score: before, waiting: seen, shares: had, over_day: had_over_day }) = earlier {
             // An answer that had measured nothing had only guessed how bad it is.
-            if !had.is_empty() || seen.as_ref().is_some_and(|seen| seen.longest_ms.is_some()) {
+            if !had.is_empty()
+                || !had_over_day.is_empty()
+                || seen.as_ref().is_some_and(|seen| seen.longest_ms.is_some())
+            {
                 score = score.max(*before);
             }
             let longest = seen.iter().chain(&waiting).filter_map(|waiting| waiting.longest_ms).max();
             waiting = seen.iter().chain(&waiting).rev().max_by_key(|waiting| waiting.requests).cloned();
             waiting.iter_mut().for_each(|waiting| waiting.longest_ms = longest);
         }
-        Self { moments, impact: DerivedImpact { score, waiting, shares } }
+        Self { moments, impact: DerivedImpact { score, waiting, shares, over_day } }
     }
 
     /// How many waited at that time, and for how long at most. `None` if nobody was seen waiting then.
@@ -192,9 +195,9 @@ pub(super) fn within_scale(score: f64) -> f64 {
 }
 
 /// The worst of what was measured: `None` if nobody measured how long it took, and no share if nobody measured the work.
-fn score(waited_ms: Option<u64>, shares: &[RecordedShare]) -> f64 {
+fn score<'s>(waited_ms: Option<u64>, shares: impl Iterator<Item = &'s RecordedShare>) -> f64 {
     let waited = waited_ms.map(|waited| waited as f64 / WAITED_LIKE_ALL_WORK_MS);
-    let parts = waited.into_iter().chain(shares.iter().map(RecordedShare::ratio));
+    let parts = waited.into_iter().chain(shares.map(RecordedShare::ratio));
     parts.map(share_score).reduce(f64::max).unwrap_or_else(|| severity_score(Severity::Medium))
 }
 

@@ -34,11 +34,11 @@ One query answers this for a database and a window. It returns incidents and fin
 
 ```kusto
 PilotAnswers("Orders production", ago(1d), now())
-| project Rank, Kind, Title, Headline, Sql, QueryIds, PlanIds, Confidence, Shares, Waiting, Action
+| project Rank, Kind, Title, Headline, Sql, QueryIds, PlanIds, Confidence, Shares, SharesOverDay, Waiting, Action
 ```
 
 ```sql
-SELECT Rank,Kind,Title,Headline,Sql,QueryIds,PlanIds,Confidence,Shares,Waiting,Action
+SELECT Rank,Kind,Title,Headline,Sql,QueryIds,PlanIds,Confidence,Shares,SharesOverDay,Waiting,Action
 FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTERVAL 1 DAY, window_until=now64(9,'UTC'));
 ```
 
@@ -50,7 +50,7 @@ FROM PilotAnswers(resource='Orders production', window_from=now64(9,'UTC')-INTER
 | `Headline`, `ResponsibleParts`, `AttributionStatus` | Who or what is responsible, and how far that is known |
 | `Sql`, `SqlKind`, `QueryIds`, `PlanIds` | The statement to look at first, without its values, and what it is in this case: `responsible`, `supported`, `possible`, `suffered`, `current` or `previous` |
 | `Confidence`, `ConfidenceReasons`, `Caveats` | How sure the answer is, why, and what isn't known |
-| `Shares`, `Waiting`, `Score` | What it cost. A share has both numbers that it comes from |
+| `Shares`, `SharesOverDay`, `Waiting`, `Score` | What it cost, in the newest hour that was measured and over the last day. A share has both numbers that it comes from |
 | `Claims` | The sentences about the cause. Each says whether it was observed, is supported or is only a hypothesis |
 | `Action`, `Fix`, `Verification` | What to do, and how to see that it helped |
 | `Participants`, `WaitEdges`, `SharedWaits` | Everybody who took part, with and without SQL, and who waited for whom |
@@ -271,7 +271,8 @@ known: `unestablished`, `actor-only`, `candidates-only`, `narrowed`, `part-confi
 | `Claims` | Each sentence about the cause with its kind: `observed` was seen in the originals, `supports` speaks for a cause, and `hypothesis` is only possible. A hypothesis changes neither the status nor the score |
 | `Score` | Orders cases by how much they matter, from 0 to 100 |
 | `Waiting` | How many requests of an incident waited at once, and how long the longest had waited |
-| `Shares` | Which part of the recorded work a statement of a finding did. Each share has both amounts, its time and the number of runs. If `also_in_callers` is true, the same work also counts for the statements that call it, and shares can add up to more than all |
+| `Shares` | Which part of the recorded work a statement did. Each share has both amounts, its time and the number of runs. If `also_in_callers` is true, the same work also counts for the statements that call it, and shares can add up to more than all |
+| `SharesOverDay` | The same over the hours of the last day that were read as a whole. `periods` says how many of the `expected_periods` they are. It is empty if only one hour was read |
 | `Participants` | Each session, transaction or measured statement, the most important first: its roles, its client, what each reading saw of it, and its statements. A statement of the kind `responsible` has a proof. One of the kind `supported` has a reason and may be responsible. `suffered`, `current` and `previous` only say what ran |
 | `WaitEdges` | In an incident, who waited for whom, how long, for which kind of lock and on which object |
 | `SharedWaits` | In an incident, how many requests waited for one page or lock at one moment, by wait type |

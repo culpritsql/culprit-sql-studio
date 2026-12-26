@@ -185,7 +185,8 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
 
     let proven = |proof: DerivedStatementProof| {
         let identity = DerivedStatementIdentity::Native(NativeIdentity::new("0xab"));
-        ResponsibleStatement::new(identity, ran.clone(), relations(), proof, vec![receipt()]).unwrap()
+        let relations = relations().into_iter().map(|relation| relation.said_in(&receipt().capture_ref())).collect();
+        ResponsibleStatement::new(identity, ran.clone(), relations, proof, vec![receipt()]).unwrap()
     };
     let responsible =
         |proof: DerivedStatementProof| said(&statement(&Statement::Responsible { statement: proven(proof) }, &of));
@@ -527,7 +528,7 @@ fn a_share_says_what_is_missing_in_its_counts() {
             earlier: None,
         };
         change(&mut share);
-        said(&impact(&DerivedImpact { score: 10.0, waiting: None, shares: vec![share] }))
+        said(&impact(&DerivedImpact { score: 10.0, waiting: None, shares: vec![], over_day: vec![share] }))
     };
     let lost = message!("view.case.impact.lost").render();
     let nested = message!("view.case.impact.in_callers").render();

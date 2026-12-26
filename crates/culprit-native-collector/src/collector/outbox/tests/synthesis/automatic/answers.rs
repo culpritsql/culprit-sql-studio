@@ -8,10 +8,17 @@ use crate::collector::{
         tests::{eviction, restored_diagnostics},
     },
 };
-use culprit_core::retained_synthesis::{ChecksSynthesizer, EarlierAnalyses};
+use culprit_core::{
+    retained_synthesis::{ChecksSynthesizer, EarlierAnalyses},
+    telemetry::{ExportedRecord, ObservationBody, TelemetryRecord},
+};
 use culprit_model::{derived_diagnosis::DerivedParticipantRole, plan::DefinitionPayload};
+use culprit_protocol::DiagnosticRecoveryProof;
 
-type SeenIncidents = Arc<Mutex<Vec<(Vec<DerivedIncident>, usize)>>>;
+type SeenIncidents = Arc<Mutex<Vec<Analyzed>>>;
+
+/// One analysis: its incidents, how many earlier answers it knew, and the rows of its capture.
+type Analyzed = (Vec<DerivedIncident>, usize, Vec<ExportedRecord>);
 
 /// The rules that the product uses. Keeps the incidents of each analysis, and what it knew about them before.
 struct RealAnalysis {
@@ -49,7 +56,8 @@ impl Synthesizer for RealAnalysis {
                     .map(|replayed| replayed.diagnosis)
             })?;
         if !diagnosis.incidents.is_empty() {
-            self.seen.lock().unwrap().push((diagnosis.incidents.clone(), answers.kept.len()));
+            let rows = input.primary().records().to_vec();
+            self.seen.lock().unwrap().push((diagnosis.incidents.clone(), answers.kept.len(), rows));
         }
         Ok(diagnosis.into())
     }
@@ -141,7 +149,7 @@ async fn an_incident_keeps_its_sql_after_its_first_original_is_gone_and_the_coll
         install(&mut outbox, &analysis).await;
         analyze_all(&outbox, &analysis).await;
         let seen = seen.lock().unwrap();
-        let [(opened, 0), (ended, known_before)] = seen.as_slice() else { panic!("{seen:?}") };
+        let [(opened, 0, _), (ended, known_before, _)] = seen.as_slice() else { panic!("{seen:?}") };
         let ([opened], [ended]) = (opened.as_slice(), ended.as_slice()) else { panic!("{seen:?}") };
         assert_eq!(opened.entry.episode_id, ended.entry.episode_id);
         assert_eq!((opened.earlier.as_ref(), *known_before), (None, usize::from(keeps_answers)));
@@ -156,6 +164,44 @@ async fn an_incident_keeps_its_sql_after_its_first_original_is_gone_and_the_coll
             assert_eq!((sql_of(ended), ended.earlier.as_ref()), (Vec::new(), None), "nothing is invented");
         }
     }
+}
+
+/// It can come back, and until then its answer gets old like that of any other that ended.
+#[tokio::test]
+async fn an_answer_stays_only_as_long_as_its_incident_goes_on_even_if_that_can_come_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_store, _owner, _contract, mut outbox) = eviction::remote_box(temp.path()).await;
+    let seen = SeenIncidents::default();
+    let analysis = real_analysis(&seen);
+    install(&mut outbox, &analysis).await;
+    open_incident(&mut outbox).await;
+    analyze_all(&outbox, &analysis).await;
+    eviction::activity(&mut outbox, "2020-01-01T06:01:00Z", None).await;
+    diagnose(&mut outbox, "ends").await;
+    analyze_all(&outbox, &analysis).await;
+    let seen = seen.lock().unwrap();
+    let [(opened, _, first), (ended, _, last)] = seen.as_slice() else { panic!("{seen:?}") };
+    let is_open = |incidents: &[DerivedIncident], rows: &[ExportedRecord]| {
+        let [answer] = answers::of(rows, incidents).try_into().unwrap_or_else(|_| panic!("one incident"));
+        answer.is_open
+    };
+    assert!(is_open(opened, first));
+    assert!(!is_open(ended, last));
+
+    let mut quiet = last.clone();
+    for row in &mut quiet {
+        let TelemetryRecord::Operational(sample) = &mut row.record else { continue };
+        let ObservationBody::DiagnosticRevision(revision) = &mut sample.body else { continue };
+        let episode = &mut revision.episode;
+        let at = |time: &str| culprit_model::UtcInstant::try_from(time.to_owned()).unwrap();
+        episode.recovery = Some(DiagnosticRecoveryProof::QuietHours {
+            capture: episode.first.capture_ref(),
+            since: at("2020-01-01T06:00:00Z"),
+            until: at("2020-01-01T06:01:00Z"),
+        });
+        assert!(episode.retained_in_checkpoint(), "it can come back");
+    }
+    assert!(!is_open(ended, &quiet));
 }
 
 /// So many incidents of a day are too much for the room that the journal has for answers.
@@ -239,7 +285,7 @@ async fn a_day_of_incidents_costs_only_the_oldest_that_are_over_their_answer_and
         diagnose(&mut outbox, "ends").await;
         analyze_all(&outbox, &analysis).await;
         let seen = seen.lock().unwrap();
-        let (ended, known_before) = seen.last().unwrap();
+        let (ended, known_before, _) = seen.last().unwrap();
         assert_eq!((seen.len(), *known_before), (2, usize::from(goes_on)));
         let limit = culprit_model::t!("view.synthesis.limit.earlier_answer_not_kept");
         let is_said = ended[0].entry.reasons.iter().any(|said| said.as_str() == limit);

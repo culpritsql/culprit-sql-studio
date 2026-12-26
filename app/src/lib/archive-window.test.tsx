@@ -41,7 +41,10 @@ test("a published page renders findings changes retained resolved incidents and 
   expect(html).toContain(t("window.cli.answers", { n: 3, count: "3", shown: "1" }));
   expect(html).toContain("One statement took &lt;b&gt;most&lt;/b&gt; of the run time.");
   expect(html.indexOf("&lt;script&gt;ranked&lt;/script&gt;")).toBeLessThan(html.indexOf(value.incidents.incidents[0]!.entry.phase));
-  expect(html).toContain("measured"); expect(html).toContain("55% of all recorded run time (46 min of 1 h 23 min)");
+  expect(html).toContain("measured"); expect(html).toContain("56% of all recorded run time");
+  // The part of the whole day stands behind that of the hour, and it says how much of the day was read.
+  expect(html).toContain("55% of all recorded run time (46 min of 1 h 23 min)");
+  expect(html).toContain(t("view.case.impact.periods", { read: "7", all: "24" }));
   const inOriginal = t("evidence.cli.page_holders.sql_in_original");
   expect(html).not.toContain(inOriginal);
   const { finding } = value.published[0]!.findings[0]!;

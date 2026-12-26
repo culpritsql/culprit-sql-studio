@@ -71,7 +71,7 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
   const known: Case = {
     headline: said("Session presentation-blocker kept 1 request waiting."), status: "candidates-only",
     confidence: { level: "medium", reasons: [said("Statements that may be responsible are known. None of them is confirmed.")] },
-    impact: { score: 12, waiting: { observed_at: "2026-11-22T10:00:00Z", requests: 1, at_least: false, longest_ms: "4200" }, shares: [] },
+    impact: { score: 12, waiting: { observed_at: "2026-11-22T10:00:00Z", requests: 1, at_least: false, longest_ms: "4200" }, shares: [], over_day: [] },
     claims: [{ kind: "observed", text: said(mechanism) }, { kind: "hypothesis", text: said("The lock could have grown to the whole table") }],
     participants,
   };

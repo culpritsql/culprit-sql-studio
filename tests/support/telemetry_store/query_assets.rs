@@ -300,6 +300,7 @@ const ANSWER: [&str; 38] = [
     "ConfidenceReasons",
     "Score",
     "Shares",
+    "SharesOverDay",
     "Waiting",
     "Claims",
     "Action",

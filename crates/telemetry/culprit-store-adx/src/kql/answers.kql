@@ -52,7 +52,7 @@ let Findings=$NAnswerFindingRows((Listed | where Kind == "finding" | distinct Ra
 Listed
 | join kind=leftouter (union Incidents,Findings) on Kind,RangeId,BatchId,RowOrdinal
 | project Rank,Cases,Kind,CaseId,State=iff(isempty(AnalysisId),"rows-missing","complete"),IsOpen,Title,Headline,Summary,Sql,SqlKind,QueryIds,PlanIds,
-    AttributionStatus,Confidence,ConfidenceReasons,Score,Shares,Waiting,Claims,Action,Fix,Verification,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,
+    AttributionStatus,Confidence,ConfidenceReasons,Score,Shares,SharesOverDay,Waiting,Claims,Action,Fix,Verification,Caveats,Participants,WaitEdges,SharedWaits,ResponsibleParts,
     SeenFrom,SeenUntil,Readings,ConnectionAlias,DatabaseName,ObservedFrom=OriginalObservedFrom,ObservedUntil=OriginalObservedUntil,InputReadComplete,ContextIssues,AnalysisId,RangeId
 | order by Rank asc
 }

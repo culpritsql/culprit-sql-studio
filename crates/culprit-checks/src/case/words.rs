@@ -70,13 +70,14 @@ pub fn in_short(case: &DerivedCase) -> Vec<Message> {
 /// How many waited at once and for how long, and of which recorded work it did most. Nothing if neither is known.
 pub fn impact(impact: &DerivedImpact) -> Vec<Message> {
     let waited = impact.waiting.iter().flat_map(waiting);
-    let any = |holds: fn(&RecordedShare) -> bool| impact.shares.iter().any(holds);
+    let shares = || impact.shares.iter().chain(&impact.over_day);
+    let any = |holds: fn(&RecordedShare) -> bool| shares().any(holds);
     let lost = any(|share| [share.own_extent, share.whole_extent].contains(&WorkExtent::AtLeast));
     let limits = [
         lost.then(|| message!("view.case.impact.lost")),
         any(|share| share.also_in_callers).then(|| message!("view.case.impact.in_callers")),
     ];
-    waited.chain(impact.shares.iter().flat_map(recorded_share)).chain(limits.into_iter().flatten()).collect()
+    waited.chain(shares().flat_map(recorded_share)).chain(limits.into_iter().flatten()).collect()
 }
 
 /// A share always stands with both amounts, because a large part of very little is little.

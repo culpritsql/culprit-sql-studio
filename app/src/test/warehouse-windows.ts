@@ -16,12 +16,14 @@ export function foundByCheck(reference: DiagnosticEvidenceRef, sql: DefinitionPa
   const [from, until] = ["2026-11-22T09:00:00Z", "2026-11-22T10:00:00Z"];
   const reason = "Statements that may be responsible are known. None of them is confirmed.";
   const when = { kind: "measured" as const, from, until };
+  const hour = {
+    measure: { kind: "elapsed" as const }, own: 400_000, own_extent: "exact" as const, of: "recorded-statements" as const, whole: 720_000, whole_extent: "exact" as const,
+    from, until, periods: 1, expected_periods: 1, calls: 12_026, also_in_callers: true, earlier: null,
+  };
+  const day = { ...hour, own: 2_736_669, whole: 4_970_067, from: "2026-11-21T10:00:00Z", periods: 7, expected_periods: 24, calls: 84_184 };
   return {
     headline: null, status: "candidates-only", confidence: { level: "medium", reasons: [{ text: reason, source: { kind: "text", text: reason } }] },
-    impact: { score: 40, waiting: null, shares: [{
-      measure: { kind: "elapsed" }, own: 2_736_669, own_extent: "exact", of: "recorded-statements", whole: 4_970_067, whole_extent: "exact",
-      from, until, periods: 1, expected_periods: 1, calls: 84_184, also_in_callers: true, earlier: null,
-    }] },
+    impact: { score: 40, waiting: null, shares: [hour], over_day: [day] },
     claims: [],
     participants: {
       entries: [{

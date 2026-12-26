@@ -51,12 +51,13 @@ pub fn of_finding<Facts>(
 ) -> Result<DerivedCase> {
     let mut case = Case::default();
     let mut claims = Vec::new();
-    let mut shares = Vec::new();
+    let (mut shares, mut over_day) = (Vec::new(), Vec::new());
     let subject = finding.subject.kind;
     let mut asks_who = facts.recorded_statement.is_some() || subject == SubjectKind::Query;
     match (&facts.recorded_statement, text) {
         (Some(recorded), text) => {
             shares.clone_from(&recorded.shares);
+            over_day.clone_from(&recorded.over_day);
             claims.extend(recorded.call_pattern.as_ref().map(repeated_work));
             if let Some(measured) = &measured {
                 let waited = facts.lock_wait.is_some() || !did_the_work(recorded);
@@ -91,7 +92,7 @@ pub fn of_finding<Facts>(
         // The title says it.
         headline: None,
         confidence: DerivedConfidence { level: finding.confidence, reasons },
-        impact: DerivedImpact { score: verdict::within_scale(finding.impact.score), waiting: None, shares },
+        impact: DerivedImpact { score: verdict::within_scale(finding.impact.score), waiting: None, shares, over_day },
     };
     Ok(DerivedCase::new(verdict, claims, judged.participants))
 }
@@ -106,7 +107,7 @@ pub fn of_recorded_work(
 ) -> Result<IncidentExplanation> {
     shorten_until(&mut recorded, &has_room_for).into_iter().for_each(|sentence| said.add_limitation(sentence));
     said.participants.add(measured_statement(&recorded, !did_the_work(&recorded), text, measured, looked_at)?)?;
-    said.shares = recorded.shares;
+    (said.shares, said.over_day) = (recorded.shares, recorded.over_day);
     Ok(said)
 }
 
