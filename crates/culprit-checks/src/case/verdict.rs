@@ -85,13 +85,15 @@ fn level(status: Status, case: &Case) -> Confidence {
 
 /// Whoever only had a part in it, such as a session that wrote much of a log, isn't known to be the reason. The answer says
 /// so, instead of calling it responsible.
-fn contributed(ends: &[End<'_>], status: Status) -> Option<Message> {
+fn contributed(case: &DerivedParticipants, ends: &[End<'_>], status: Status) -> Option<Message> {
     let known = || ends.iter().filter(|end| end.status() == status);
     if status != Status::ActorOnly || known().any(|end| end.role != Role::Contributor) {
         return None;
     }
     let sessions: BTreeSet<_> = known().map(|end| end.entry.id()).collect();
-    Some(words::contributed(sessions.len()))
+    let counted = case.counted_ends.iter().filter(|counted| counted.role == Role::Contributor);
+    let counted = counted.filter_map(|counted| usize::try_from(counted.count).ok()).max();
+    Some(words::contributed(sessions.len().max(counted.unwrap_or(0))))
 }
 
 /// Only what counts for the time at which somebody was the end of a wait. The strongest come first.
@@ -107,7 +109,7 @@ fn reasons(case: &Case, status: Status, rule: Responsibility) -> Vec<culprit_mod
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
         // Its title names what has to change.
         (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
-        _ => vec![contributed(&ends, status).unwrap_or_else(|| words::status(status))],
+        _ => vec![contributed(&case.participants, &ends, status).unwrap_or_else(|| words::status(status))],
     };
     let same = can_be_unnamed(&case.participants);
     if !same.is_empty() {
@@ -314,7 +316,7 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         return words::responsible_part(part, case).into_iter().next();
     }
     if status == Status::Ring {
-        return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring, ring.len())));
+        return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring, exactly(ring.len()))));
     }
     let ends = judged.ends();
     let place = |role: Role| match role {
@@ -325,17 +327,24 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     };
     let waited = |end: &End| waits.at(end.when).map_or(0, |moment| moment.requests);
     let rank = |end: &End| (end.status(), place(end.role), waited(end));
-    let first = ends
-        .iter()
-        .filter(|end| !matches!(end.role, Role::Contributor | Role::IntermediateBlocker))
-        .max_by(|one, other| rank(one).cmp(&rank(other)).then_with(|| one.when.in_order(other.when)))?;
-    let mut named: Vec<_> = ends.iter().filter(|end| end.role == first.role && end.when == first.when).collect();
+    let is_end = |end: &&End| !matches!(end.role, Role::Contributor | Role::IntermediateBlocker);
+    // Whoever had a part of what the others waited for isn't the end of a wait, but nobody is closer to it.
+    let had_a_part = |end: &&End| end.role == Role::Contributor && held_together(&[end.entry], end.when).is_some();
+    let in_order = |one: &&End, other: &&End| rank(one).cmp(&rank(other)).then_with(|| one.when.in_order(other.when));
+    let first = ends.iter().filter(is_end).max_by(in_order);
+    let first = first.or_else(|| ends.iter().filter(had_a_part).max_by(in_order))?;
+    let is_part = first.role == Role::Contributor;
+    let with_first = |end: &&End| end.role == first.role && end.when == first.when && (!is_part || had_a_part(end));
+    let mut named: Vec<_> = ends.iter().filter(with_first).collect();
     named.sort_by_key(|end| Reverse(end.status()));
     let named: Vec<_> = named.iter().map(|end| end.entry).collect();
     let is_named = |end: &&End| named.iter().any(|entry| entry.id() == end.entry.id());
     // The list can have lost some of them.
     let counted = judged.end_count(first.role, first.when);
-    let count = counted.map_or(named.len(), |counted| usize::try_from(counted.count).unwrap_or(usize::MAX));
+    let count = counted.map_or(exactly(named.len()), |counted| Count {
+        number: usize::try_from(counted.count).unwrap_or(usize::MAX),
+        at_least: counted.at_least,
+    });
     let who = names(&named, count);
     // The ones who waited can have been read at another moment than who held them up. That is no doubt if nobody else did.
     let is_only_end = ends.iter().all(|end| is_named(&end));
@@ -351,37 +360,13 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     } else {
         ends.iter().filter(is_named).filter_map(|end| waits.at(end.when)?.longest_ms).max()
     };
-    let kept_waiting = match waiting.or(overall) {
-        None => message!("view.case.headline.waited_for", who = who),
-        Some((requests, is_counted)) => {
-            let least = words::at_least(is_counted);
-            match longest {
-                None => {
-                    message!(
-                        "view.case.headline.kept_waiting",
-                        who = who,
-                        least = least,
-                        n = requests,
-                        count = requests
-                    )
-                }
-                Some(longest) => message!(
-                    "view.case.headline.kept_waiting_for",
-                    who = who,
-                    least = least,
-                    n = requests,
-                    count = requests,
-                    longest = MessageValue::Duration(longest.get() as f64)
-                ),
-            }
-        }
-    };
-    let mut said = vec![kept_waiting];
+    let mut said = vec![waited_for(who, is_part, waiting.or(overall), longest)];
     let held = match counted {
         Some(counted) => counted.together.clone(),
         None => held_together(&named, first.when),
     };
-    said.extend(held.map(|held| words::part_held(&held, count)));
+    said.extend(held.map(|held| words::part_held(&held, count.number, count.at_least)));
+    said.extend(had_it_at_another_time(judged, &ends, first.when));
     if ends.iter().filter(is_named).any(|end| end.is_only_candidate) {
         said.push(message!("core.blocking.headline.likely"));
     }
@@ -389,6 +374,63 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         said.push(message!("view.case.headline.may_go_on"));
     }
     Some(Message::paragraph(said))
+}
+
+/// Two reads can find different sessions with a part of what ran short. The headline is about one of the moments, so
+/// whoever was seen only at the other one is told with its time.
+fn had_it_at_another_time(judged: &Case, ends: &[End<'_>], when: &DerivedWhen) -> Option<Message> {
+    let measured = |end: &&End| held_together(&[end.entry], end.when).is_some();
+    let of_the_moment: BTreeSet<_> = ends.iter().filter(|end| end.when == when).map(|end| end.entry.id()).collect();
+    let mut at_others = BTreeMap::<&str, Vec<&DerivedParticipant>>::new();
+    for end in ends.iter().filter(measured).filter(|end| !of_the_moment.contains(end.entry.id())) {
+        let DerivedWhen::Look { at } = end.when else { continue };
+        let seen = at_others.entry(at).or_default();
+        if seen.iter().all(|entry| entry.id() != end.entry.id()) {
+            seen.push(end.entry);
+        }
+    }
+    let (at, seen) = at_others.into_iter().max_by_key(|(_, seen)| seen.len())?;
+    let is_cut = judged.participants.counted_ends.iter().any(|counted| counted.when.is_look_at(at));
+    let who = names(&seen, Count { number: seen.len(), at_least: is_cut });
+    Some(message!("view.case.headline.had_it_at", who = who, at = MessageValue::Timestamp(at.into())))
+}
+
+/// How many waited for them, and for how long. Whoever only had a part of what ran short isn't said to have kept anybody
+/// waiting.
+fn waited_for(who: Message, had_a_part: bool, waiting: Option<(u32, bool)>, longest: Option<Counter>) -> Message {
+    let Some((requests, is_counted)) = waiting else {
+        return if had_a_part {
+            message!("view.case.headline.had_a_part", who = who)
+        } else {
+            message!("view.case.headline.waited_for", who = who)
+        };
+    };
+    let least = words::at_least(is_counted);
+    let longest = longest.map(|longest| MessageValue::Duration(longest.get() as f64));
+    match (had_a_part, longest) {
+        (true, None) => {
+            message!("view.case.headline.had_a_part_of", who = who, least = least, n = requests, count = requests)
+        }
+        (true, Some(longest)) => message!(
+            "view.case.headline.had_a_part_of_for",
+            who = who,
+            least = least,
+            n = requests,
+            count = requests,
+            longest = longest
+        ),
+        (false, None) => {
+            message!("view.case.headline.kept_waiting", who = who, least = least, n = requests, count = requests)
+        }
+        (false, Some(longest)) => message!(
+            "view.case.headline.kept_waiting_for",
+            who = who,
+            least = least,
+            n = requests,
+            count = requests,
+            longest = longest
+        ),
+    }
 }
 
 /// Who has to act if a client doesn't take its rows: the application name that its connections give, how many of its
@@ -422,7 +464,7 @@ fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
     }
     let mut said = vec![waited];
     if !hosts.is_empty() {
-        let count = hosts.len();
+        let count = exactly(hosts.len());
         let hosts = first_of(hosts.into_iter().map(Message::from).collect(), count);
         said.push(message!("view.case.headline.client_hosts", hosts = hosts));
     }
@@ -453,16 +495,32 @@ fn ran(entry: &DerivedParticipant) -> impl Iterator<Item = &NativeIdentity> {
     })
 }
 
-fn names(entries: &[&DerivedParticipant], count: usize) -> Message {
+/// How many there are of something, listed or not.
+#[derive(Clone, Copy)]
+struct Count {
+    number: usize,
+    /// There can be even more.
+    at_least: bool,
+}
+
+fn exactly(number: usize) -> Count {
+    Count { number, at_least: false }
+}
+
+fn names(entries: &[&DerivedParticipant], count: Count) -> Message {
     first_of(entries.iter().map(|entry| words::who(entry)).collect(), count)
 }
 
 /// Names a few of them, and says how many more there are.
-fn first_of(mut names: Vec<Message>, count: usize) -> Message {
+fn first_of(mut names: Vec<Message>, count: Count) -> Message {
     names.truncate(MOST_NAMES);
-    let more = count.saturating_sub(names.len());
+    let more = count.number.saturating_sub(names.len());
     if more > 0 {
-        names.push(message!("view.case.headline.more", n = more, count = more));
+        names.push(if count.at_least {
+            message!("view.case.headline.at_least_more", n = more, count = more)
+        } else {
+            message!("view.case.headline.more", n = more, count = more)
+        });
     }
     Message::list(names)
 }

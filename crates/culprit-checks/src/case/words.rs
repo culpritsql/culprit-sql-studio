@@ -296,7 +296,7 @@ pub fn sighting(seen: &DerivedSighting) -> Vec<Message> {
         words.extend(resources.map(|resource| message!("view.case.seen.resource", resource = resource)));
     }
     let held = seen.held.as_ref().and_then(DerivedHolding::measured);
-    words.extend(held.map(|held| part_held(held, 1)));
+    words.extend(held.map(|held| part_held(held, 1, false)));
     // The same amount needn't be said twice.
     let is_said = |bytes: &Counter| held.is_some_and(|held| held.unit == HeldUnit::Bytes && held.amount == *bytes);
     if let Some(reserved) = seen.reserved_memory_bytes.filter(|reserved| reserved.get() > 0 && !is_said(reserved)) {
@@ -329,13 +329,13 @@ fn held_by_all(total: Counter, unit: HeldUnit) -> MessageValue {
     }
 }
 
-/// What one or several of them had of what ran short.
-pub(super) fn part_held(part: &HeldAmount, holders: usize) -> Message {
+/// What one or several of them had of what ran short. It can be too little if there were more of them than anybody counted.
+pub(super) fn part_held(part: &HeldAmount, holders: usize, can_be_more: bool) -> Message {
     let amount = held(part.amount, part.unit);
-    match part.total {
-        Some(total) => {
-            message!("view.case.held.part_of", n = holders, amount = amount, total = held_by_all(total, part.unit))
-        }
+    match part.total.map(|total| held_by_all(total, part.unit)) {
+        Some(total) if can_be_more => message!("view.case.held.at_least_part_of", amount = amount, total = total),
+        Some(total) => message!("view.case.held.part_of", n = holders, amount = amount, total = total),
+        None if can_be_more => message!("view.case.held.at_least_part", amount = amount),
         None => message!("view.case.held.part", n = holders, amount = amount),
     }
 }

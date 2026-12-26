@@ -4,7 +4,7 @@ use super::super::{
 };
 use super::*;
 use crate::{blocking::made_up_engine::ANYBODY, case::JudgedCase};
-use culprit_protocol::derived_diagnosis::participants::{DerivedHolding, MAX_PARTICIPANTS};
+use culprit_protocol::derived_diagnosis::participants::{DerivedHolding, HeldUnit, MAX_PARTICIPANTS};
 
 fn holders(count: u32, held: &DerivedHolding, at: &str) -> Vec<DerivedParticipant> {
     (0..count).map(|n| holder(&(100 + n).to_string(), held.clone(), 10, at)).collect()
@@ -29,6 +29,29 @@ fn the_answer_counts_everybody_who_held_a_part_and_lists_a_few() {
     let headline = headline(&judged);
     assert!(headline.contains(" and 157 more kept 1 request waiting"), "{headline}");
     assert!(headline.contains("Together they held 283 MB of 1.0 GB."), "{headline}");
+}
+
+/// The read listed five, and says that there were more than it could count.
+#[test]
+fn a_count_that_can_be_too_small_says_at_least() {
+    let counted = |at_least| {
+        let mut case = case(holders(5, &amount(1_812), FIRST).into_iter().chain([waiter()]));
+        let together = Counter::new(160 * 1_812 * 1_024);
+        let together = Some(HeldAmount::new(together, Some(Counter::new(1 << 30)), HeldUnit::Bytes));
+        let when = DerivedWhen::look(FIRST);
+        let everybody =
+            DerivedEndCount { when, role: Role::Holder, count: 160, together, at_least, most_unlisted: None };
+        case.participants.counted_ends = vec![everybody];
+        headline(&case.judge(ANYBODY))
+    };
+    let exact = counted(false);
+    assert!(
+        exact.contains(" and 157 more kept") && exact.contains("Together they held 283.1 MB of 1.0 GB."),
+        "{exact}"
+    );
+    let least = counted(true);
+    assert!(least.contains(" and at least 157 more kept"), "{least}");
+    assert!(least.contains("Together they held at least 283.1 MB of 1.0 GB."), "{least}");
 }
 
 /// The one before it kept only 31 of them.

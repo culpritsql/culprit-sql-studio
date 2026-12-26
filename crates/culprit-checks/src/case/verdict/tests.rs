@@ -3,6 +3,7 @@ use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{
         Case, JudgedCase, Role, Status,
+        holders::tests::amount,
         tests::{
             FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, seen, sql,
             supported, with,
@@ -238,6 +239,47 @@ fn a_session_that_only_contributed_is_never_called_responsible() {
     for named in [vec![head("61")], vec![head("61"), contributed("62")], vec![both]] {
         assert_eq!(first(named), known);
     }
+}
+
+/// Most of those who have memory for a query are running. Nothing in the answer blames them, but it names them at once.
+#[test]
+fn whoever_had_some_of_what_ran_short_is_named_if_nobody_held_the_others_up() {
+    let had = |id: &str, kib| seen(id, Role::Contributor, FIRST, Some(false)).holding(amount(kib));
+    let waiting = waited("75", FIRST, Some(3_000));
+    let two = headline(&case([had("61", 1_812), had("62", 600), waiting.clone()]).judge(ANYBODY)).unwrap();
+    assert!(two.contains("61") && two.contains("62"), "{two}");
+    let said =
+        " had some of what 1 request waited for. The longest had waited 3.0 s. Together they held 2.4 MB of 1.0 GB.";
+    assert!(two.ends_with(said), "{two}");
+    let alone = headline(&case([had("61", 1_812)]).judge(ANYBODY)).unwrap();
+    assert!(alone.ends_with(" had some of what ran short. It held 1.8 MB of 1.0 GB."), "{alone}");
+    // Who only wrote much of a log has no measured part of it.
+    let unmeasured = seen("63", Role::Contributor, FIRST, Some(false));
+    assert_eq!(headline(&case([unmeasured, waiting.clone()]).judge(ANYBODY)), None);
+    // Somebody who stands still has to act, however little it holds.
+    let idle = seen("64", Role::Holder, FIRST, Some(false)).holding(amount(600));
+    let held = headline(&case([had("61", 1_812), idle, waiting]).judge(ANYBODY)).unwrap();
+    assert!(held.contains("64") && !held.contains("61") && held.contains("kept 1 request waiting"), "{held}");
+}
+
+/// The poll saw one session with the memory. When the next read came, another one had it.
+#[test]
+fn whoever_was_seen_with_it_at_another_time_only_stays_in_the_answer() {
+    let had = |id: &str, at, kib| seen(id, Role::Contributor, at, Some(false)).holding(amount(kib));
+    let waiting = |at| waited("75", at, Some(3_000));
+    let mut both = case([had("61", FIRST, 1_812), waiting(FIRST)]);
+    both.merge(case([had("62", LATER, 1_812), waiting(LATER)]).participants).unwrap();
+    let judged = both.judge(ANYBODY);
+    let said = headline(&judged).unwrap();
+    let (now, before) = said.split_once(" Session 61").expect("the one of the poll stays");
+    assert!(now.contains("Session 62") && before.contains(" had some of it at "), "{said}");
+    let seen_at = |id: &str| judged.participants.get(id).unwrap().sightings[0].observed_at.clone();
+    assert_eq!((seen_at("61"), seen_at("62")), (FIRST.to_owned(), LATER.to_owned()));
+    // The next read confirms the first one.
+    let mut same = case([had("61", FIRST, 1_812), waiting(FIRST)]);
+    same.merge(case([had("61", LATER, 1_812), waiting(LATER)]).participants).unwrap();
+    let said = headline(&same.judge(ANYBODY)).unwrap();
+    assert!(!said.contains(" at "), "{said}");
 }
 
 #[test]
