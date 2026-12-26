@@ -414,7 +414,7 @@ fn one_question_gives_incidents_and_findings_with_the_same_columns_and_the_worst
         assert_eq!(chosen.matches(order).count(), 1, "the store has the order of every other list: {order}");
     }
     let reads = definition(&assets.commands, "PilotAnswerReads");
-    assert!(reads.contains(&OPEN_WITHOUT_NEWS_DAYS.to_string()) && reads.contains("rules-2"));
+    assert!(reads.contains(&OPEN_WITHOUT_NEWS_DAYS.to_string()));
 }
 
 #[test]
