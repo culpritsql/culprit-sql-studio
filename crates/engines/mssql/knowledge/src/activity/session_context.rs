@@ -83,6 +83,11 @@ pub struct MssqlRequestExecution {
     /// Query Store's ID of the settings that the statement was compiled with.
     pub statement_context: Option<String>,
     pub plan_hash: Option<String>,
+    /// How the plan cache finds the plan again. The poll keeps it only for a request that has run for
+    /// [`Self::KEEPS_PLAN_HANDLE_AFTER_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan_handle: Option<Handle>,
     /// The memory that SQL Server has set aside for the sorts and hashes of its queries, and those that wait for some. A
     /// query can use less than it has. `None` if the read didn't bring it.
     pub query_memory: Option<Vec<QueryMemory>>,
@@ -144,12 +149,17 @@ impl MssqlSessionContext {
 }
 
 impl MssqlRequestExecution {
+    /// Somebody can ask for the plan of a long request when it's over already. A request that its client gave up on leaves
+    /// no row in `sys.dm_exec_query_stats`, so only this handle still finds its plan. Most requests of a poll are shorter,
+    /// and nobody asks for theirs later.
+    pub const KEEPS_PLAN_HANDLE_AFTER_MS: u32 = 10_000;
+
     fn is_valid(&self) -> bool {
         [&self.transaction_id, &self.nest_level, &self.statement_context]
             .into_iter()
             .flatten()
             .all(|id| native_count(id))
-            && self.statement_handle.as_ref().is_none_or(|handle| handle.is_bare())
+            && [&self.statement_handle, &self.plan_handle].into_iter().flatten().all(Handle::is_bare)
             && self.plan_hash.as_deref().is_none_or(|hash| native_hex(hash, PLAN_HASH_BYTES))
             && self.query_memory.iter().flatten().all(QueryMemory::is_valid)
     }
@@ -503,6 +513,7 @@ mod tests {
                 statement_handle: None,
                 statement_context: None,
                 plan_hash: hash.map(str::to_owned),
+                plan_handle: None,
                 query_memory: None,
             });
             assert_eq!(session.plan_id(), plan, "{hash:?}");

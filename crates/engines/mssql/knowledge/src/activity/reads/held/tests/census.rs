@@ -78,6 +78,7 @@ fn a_running_request_keeps_its_transaction_and_what_names_its_statement() {
             ("request_statement_handle", Val::Text("0900AB".into())),
             ("request_statement_context", Val::Int(7)),
             ("request_plan_hash", Val::Text("0123456789ABCDEF".into())),
+            ("request_plan_handle", Val::Text("0600AB".into())),
             ("request_reserved_pages", Val::Int(4)),
         ],
     );
@@ -90,6 +91,7 @@ fn a_running_request_keeps_its_transaction_and_what_names_its_statement() {
             statement_handle: Some("0900AB".into()),
             statement_context: Some("7".into()),
             plan_hash: Some("0123456789ABCDEF".into()),
+            plan_handle: Some("0600AB".into()),
             query_memory: Some(vec![QueryMemory { queue: None, reserved_bytes: Counter::new(4 * 8_192) }]),
         })
     );
@@ -197,6 +199,17 @@ async fn a_reserved_memory_that_can_not_be_right_is_only_missing() {
     assert_eq!(frame.snapshot.coverage.unread_counts, [crate::row::lacks("request_reserved_pages", 1)]);
 }
 
+/// Without this handle nobody finds the plan of a request that its client gave up on.
+#[test]
+fn a_poll_asks_for_the_plan_handle_of_long_requests_alone() {
+    for statement_names in [true, false] {
+        let columns = crate::activity::reads::session_context::columns(statement_names);
+        let (before, after) = columns.split_once(" END AS request_plan_handle").unwrap();
+        assert!(before.ends_with("CASE WHEN r.total_elapsed_time>=10000 THEN CONVERT(varchar(128),r.plan_handle,2)"));
+        assert!(!after.contains("plan_handle"));
+    }
+}
+
 #[test]
 fn a_request_with_an_impossible_identity_is_refused() {
     for (column, value) in [
@@ -206,6 +219,8 @@ fn a_request_with_an_impossible_identity_is_refused() {
         ("request_statement_handle", Val::Text("0x0900AB".into())),
         ("request_statement_handle", Val::Text("AB".repeat(65))),
         ("request_plan_hash", Val::Text("0123456789ABCDEF01".into())),
+        ("request_plan_handle", Val::Text("0600A".into())),
+        ("request_plan_handle", Val::Text("0x0600AB".into())),
     ] {
         let row = replace(&census_row(42, Some(0), "Running"), &[(column, value)]);
         assert!(polled(&row).is_err(), "{column}");

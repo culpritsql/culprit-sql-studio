@@ -147,6 +147,7 @@ fn execution(statement_handle: Option<&str>, plan_hash: Option<&str>) -> MssqlRe
         statement_handle: statement_handle.map(Into::into),
         statement_context: Some("2".into()),
         plan_hash: plan_hash.map(Into::into),
+        plan_handle: None,
         query_memory: None,
     }
 }

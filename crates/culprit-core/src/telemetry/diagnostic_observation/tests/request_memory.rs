@@ -54,6 +54,7 @@ pub(super) fn reserve(row: &mut ActivityObservation, bytes: u64) {
         statement_handle: None,
         statement_context: None,
         plan_hash: None,
+        plan_handle: None,
         query_memory: Some(vec![QueryMemory {
             queue: Some(MemoryQueue { identity: NativeIdentity::new("synthetic-queue"), is_concluded: false }),
             reserved_bytes: Counter::new(bytes),

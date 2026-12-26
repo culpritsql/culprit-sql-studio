@@ -40,7 +40,12 @@ pub fn has_statement_names(major: u32) -> bool {
 }
 
 pub fn columns(statement_names: bool) -> String {
-    format!("{COLUMNS},{}", if statement_names { STATEMENT_NAMES } else { NO_STATEMENT_NAMES })
+    let keeps_plan_handle = MssqlRequestExecution::KEEPS_PLAN_HANDLE_AFTER_MS;
+    let statement_names = if statement_names { STATEMENT_NAMES } else { NO_STATEMENT_NAMES };
+    format!(
+        "{COLUMNS},CASE WHEN r.total_elapsed_time>={keeps_plan_handle} THEN CONVERT(varchar(128),r.plan_handle,2) END \
+         AS request_plan_handle,{statement_names}"
+    )
 }
 
 pub fn decode(
@@ -103,6 +108,7 @@ fn request(row: &NativeRow) -> Result<MssqlRequestExecution, RowError> {
         statement_handle: optional_text(row, "request_statement_handle")?.map(Handle::from),
         statement_context: optional_counter(row, "request_statement_context")?,
         plan_hash: optional_text(row, "request_plan_hash")?,
+        plan_handle: optional_text(row, "request_plan_handle")?.map(Handle::from),
         query_memory: query_memory::of_request(reserved_pages.map(Counter::get), waits),
     })
 }
