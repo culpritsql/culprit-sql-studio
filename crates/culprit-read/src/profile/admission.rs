@@ -244,6 +244,7 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
                 None => match &context.target {
                     CollectionTarget::Database(database) => {
                         (context.has_qualified_local_owner() && context.database_writable.is_some())
+                            || context.names_its_server(S::servers_have_role(&database.engine))
                             || (context.partition == SourcePartition::Target
                                 && context.database_writable == Some(true)
                                 && database.incarnation.is_some())

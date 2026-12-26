@@ -1,9 +1,10 @@
 //! The closed selection binds native targets and execution questions. Read owns the original approval.
 use super::{
-    CollectionRequest, CollectionSelection, DiagnosticSourceKind, RecipeCostScope, RecipeSelector, SnapshotInput,
-    SourceReadQuestion,
+    CollectionRequest, CollectionSelection, DiagnosticSourceKind, NativeDataset, NativeSettingsContext,
+    RecipeCostScope, RecipeSelector, SnapshotInput, SourceReadQuestion,
 };
-use culprit_protocol::{CollectionBudget, ProfileSelection, RecipePurpose};
+use culprit_model::EngineId;
+use culprit_protocol::{CollectionBudget, ProfileSelection, RecipePurpose, source_observation::AcquisitionPolicy};
 
 impl ProfileSelection for RecipeSelector {
     type Diagnostic = DiagnosticSourceKind;
@@ -46,6 +47,10 @@ impl ProfileSelection for RecipeSelector {
             | (_, RecipePurpose::Investigation, Some(RecipeCostScope::NativeRead(_))) => false,
             _ => true,
         }
+    }
+
+    fn servers_have_role(engine: &EngineId) -> bool {
+        <NativeDataset as AcquisitionPolicy<NativeSettingsContext>>::servers_have_role(engine)
     }
 }
 

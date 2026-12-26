@@ -7,7 +7,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use culprit_model::{
-    Error, ErrorCode, ErrorDetail, Result,
+    EngineId, Error, ErrorCode, ErrorDetail, Result,
     error::{ReadInterval, StoppedRead},
     t,
 };
@@ -175,4 +175,7 @@ pub trait ProfileSelection:
 
     fn validated_budget(request: &Self::Request) -> Option<&CollectionBudget>;
     fn accepts_native_selection(request: &Self::Request, purpose: RecipePurpose, scope: Option<&Self::Scope>) -> bool;
+    /// Whether a server of this engine can hold a copy of the database that nobody may write to. A read then has to say
+    /// whether it did. The nodes of some engines have no such role, and a read of one can only name the node.
+    fn servers_have_role(engine: &EngineId) -> bool;
 }
