@@ -50,6 +50,22 @@ fn resources_read_the_single_shared_completeness_owner_after_its_dependencies_ar
     }
 }
 
+/// ClickHouse plans a view again for each of its uses, with everything below it.
+#[test]
+fn the_status_asks_for_its_rows_once_and_a_head_checks_only_its_incidents() {
+    let assets = configured(binding()).unwrap();
+    let uses = |view: &str, used: &str| {
+        let start = format!("CREATE OR REPLACE VIEW Pilot{view} SQL SECURITY INVOKER AS");
+        let command = assets.commands.iter().find(|command| command.starts_with(&start)).unwrap();
+        command.matches(&format!(" Pilot{used}(asof=")).count()
+    };
+    assert_eq!((uses("Status", "StatusRows"), uses("StatusRows", "Completeness")), (1, 1));
+    assert_eq!((uses("HeadBasis", "IncidentCompleteness"), uses("HeadBasis", "Completeness")), (1, 0));
+    let read = ["Headers", "IncidentRows", "FindingRows", "ChangeRows"];
+    assert_eq!(read.map(|rows| uses("IncidentCompleteness", rows)), [1, 1, 0, 0]);
+    assert_eq!(read.map(|rows| uses("Completeness", rows)), [1; 4]);
+}
+
 #[test]
 fn first_observation_consistency_precedes_its_window_and_is_shared_by_heads_alerts_and_status() {
     let assets = configured(binding()).unwrap();

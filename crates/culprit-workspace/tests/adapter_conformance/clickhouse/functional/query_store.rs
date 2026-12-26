@@ -265,30 +265,38 @@ async fn a_long_window_counts_one_read_per_interval_and_prints_its_cost() {
         ];
         let answer = server.send(&format!("{} FORMAT TSV", example(&assets, "query-store-executions")), &settings, 300);
         assert_eq!(answer.trim(), format!("{}\t{hours}\t0\t0\t0\t0", hours * ROWS * per_row), "{name}");
-        let logged = format!(
-            "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage),ProfileEvents['SelectQueriesWithSubqueries'] FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"
-        );
-        // The server answers first and writes its log afterwards.
-        let mut cost = String::new();
-        for _ in 0..40 {
-            server.execute("SYSTEM FLUSH LOGS");
-            cost = server.send(&logged, &[], 30);
-            if !cost.is_empty() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        }
-        let cost = cost.trim().split('\t').collect::<Vec<_>>();
-        let [duration, rows, bytes, memory, subqueries] = cost.as_slice() else {
-            panic!("the query log lacks {query_id}")
-        };
-        println!("Query Store executions of {name}: {duration} ms, {rows} rows and {bytes} read, {memory} of memory");
-        // Every use of a view or a named subquery is planned again. With 17,000 of them, planning alone took 30 seconds
-        // on a small server. The number is the same on any machine.
-        let subqueries = subqueries.parse::<u64>().unwrap();
-        assert!(
-            (1..=1_500).contains(&subqueries),
-            "{name}: {subqueries} subqueries, so a view asks for another too often"
-        );
+        assert_planned_at_most(&server, &query_id, 1_500).await;
     }
+    // Somebody looks at these two all the time. The first one planned everything twice before.
+    for (name, limit) in [("status", 350), ("fleet-summary", 500)] {
+        let query_id = format!("cost-of-{name}");
+        server.send(&format!("{} FORMAT TSV", example(&assets, name)), &[("query_id", query_id.as_str())], 300);
+        assert_planned_at_most(&server, &query_id, limit).await;
+    }
+}
+
+/// Every use of a view or a named subquery is planned again. With 17,000 of them, planning alone took 30 seconds on a
+/// small server. The number is the same on any machine.
+async fn assert_planned_at_most(server: &Server, query_id: &str, limit: u64) {
+    let logged = format!(
+        "SELECT query_duration_ms,read_rows,formatReadableSize(read_bytes),formatReadableSize(memory_usage),ProfileEvents['SelectQueriesWithSubqueries'] FROM system.query_log WHERE type='QueryFinish' AND query_id='{query_id}' FORMAT TSV"
+    );
+    // The server answers first and writes its log afterwards.
+    let mut cost = String::new();
+    for _ in 0..40 {
+        server.execute("SYSTEM FLUSH LOGS");
+        cost = server.send(&logged, &[], 30);
+        if !cost.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    let cost = cost.trim().split('\t').collect::<Vec<_>>();
+    let [duration, rows, bytes, memory, subqueries] = cost.as_slice() else { panic!("the query log lacks {query_id}") };
+    println!("{query_id}: {duration} ms, {rows} rows and {bytes} read, {memory} of memory, {subqueries} subqueries");
+    let subqueries = subqueries.parse::<u64>().unwrap();
+    assert!(
+        (1..=limit).contains(&subqueries),
+        "{query_id}: {subqueries} subqueries, so a view asks for another too often"
+    );
 }

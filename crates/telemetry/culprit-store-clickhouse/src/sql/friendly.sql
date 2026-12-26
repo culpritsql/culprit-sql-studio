@@ -29,8 +29,13 @@ WITH OutputRows AS (
     SELECT RangeId,countIf(Family='incidents') AS IncidentRows,countIf(Family='findings') AS FindingRows,countIf(Family='changes') AS ChangeRows
     FROM OutputRows GROUP BY RangeId
 )
-SELECT H.*,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AS IncidentRowsComplete,
-    ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AND ifNull(C.FindingRows,0)=JSONExtractUInt(H.Header,'counts','findings') AND ifNull(C.ChangeRows,0)=JSONExtractUInt(H.Header,'counts','changes') AS OutputRowsComplete
+SELECT H.*,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AND ifNull(C.FindingRows,0)=JSONExtractUInt(H.Header,'counts','findings') AND ifNull(C.ChangeRows,0)=JSONExtractUInt(H.Header,'counts','changes') AS OutputRowsComplete
+FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')}) AS H
+ALL LEFT JOIN Counts AS C ON H.RangeId=C.RangeId;
+
+CREATE OR REPLACE VIEW $NIncidentCompleteness SQL SECURITY INVOKER AS
+WITH Counts AS (SELECT RangeId,count() AS IncidentRows FROM $NIncidentRows(asof={asof:DateTime64(9, 'UTC')}) GROUP BY RangeId)
+SELECT H.ResourceId AS ResourceId,ifNull(C.IncidentRows,0)=JSONExtractUInt(H.Header,'counts','incidents') AS IncidentRowsComplete
 FROM $NHeaders(asof={asof:DateTime64(9, 'UTC')}) AS H
 ALL LEFT JOIN Counts AS C ON H.RangeId=C.RangeId;
 
@@ -66,7 +71,7 @@ FROM Originals WHERE OriginalVersions=1
 AND RevisionId!='' AND isNotNull(OriginalRecordedAt) AND Lifecycle IN ('active','resolved','uncertain','no-longer-observed') AND OriginalReference!='' AND OriginalReference!='null' AND OriginalReference!='{}';
 
 CREATE OR REPLACE VIEW $NHeadBasis SQL SECURITY INVOKER AS
-WITH CompleteResources AS (SELECT ResourceId FROM $NCompleteness(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId HAVING countIf(NOT IncidentRowsComplete)=0),
+WITH CompleteResources AS (SELECT ResourceId FROM $NIncidentCompleteness(asof={asof:DateTime64(9, 'UTC')}) GROUP BY ResourceId HAVING countIf(NOT IncidentRowsComplete)=0),
 Originals AS (SELECT * FROM $NConsistentOriginals(asof={asof:DateTime64(9, 'UTC')}))
 SELECT * EXCEPT (HeadRevision,AnalysisRank) FROM Originals WHERE Revision=HeadRevision AND AnalysisRank=1 AND isNotNull(RecordedAt) AND ResourceId IN (SELECT ResourceId FROM CompleteResources);
 
@@ -179,13 +184,13 @@ FROM Headers ALL LEFT JOIN OriginalCounts AS O USING (ResourceId) ALL LEFT JOIN 
 
 CREATE OR REPLACE VIEW $NStatus SQL SECURITY INVOKER AS
 WITH (SELECT groupArray(ResourceId) FROM $NMatches(resource={resource:String},asof={asof:DateTime64(9, 'UTC')})) AS Matches,
-N AS (SELECT length(Matches) AS Count),
-Headers AS (SELECT * EXCEPT (ResourceId,LogicalSourceId) FROM $NStatusRows(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE has(Matches,ResourceId) AND length(Matches)=1)
-SELECT * FROM Headers
-UNION ALL SELECT multiIf((SELECT Count FROM N)=0,'unknown-label',(SELECT Count FROM N)!=1,'ambiguous-label','no-published-analysis') AS State,
+StatusRows AS (
+    SELECT false AS IsPlaceholder,* EXCEPT (ResourceId,LogicalSourceId) FROM $NStatusRows(asof={asof:DateTime64(9, 'UTC')},max_age_seconds={max_age_seconds:UInt32}) WHERE has(Matches,ResourceId) AND length(Matches)=1
+    UNION ALL SELECT true AS IsPlaceholder,multiIf(length(Matches)=0,'unknown-label',length(Matches)!=1,'ambiguous-label','no-published-analysis') AS State,
     {resource:String} AS Alias,'' AS DatabaseName,'' AS SourceId,NULL AS CollectedFrom,NULL AS CollectedUntil,'' AS OriginalObservedFrom,'' AS OriginalObservedUntil,
     false AS InputReadComplete,false AS OutputRowsComplete,'null' AS OutputCoverage,'null' AS Counts,'[]' AS ContextIssues,0 AS UnselectedIncidentHeads,0 AS UnavailableFirstObservations,'unknown' AS NativeHistoryCoverage,NULL AS InterpretationRecordedAt
-WHERE (SELECT Count FROM N)!=1 OR (SELECT count() FROM Headers)=0;
+), Counted AS (SELECT *,count() OVER () AS AllRows FROM StatusRows)
+SELECT * EXCEPT (IsPlaceholder,AllRows) FROM Counted WHERE NOT IsPlaceholder OR AllRows=1;
 
 
 CREATE OR REPLACE VIEW $NIncidentsDuring SQL SECURITY INVOKER AS
