@@ -53,5 +53,7 @@ fn export_engine_declarations() {
     crate::evidence::ClickHouseWorkerPoolWindow::export(&config).unwrap();
     crate::evidence::ClickhouseFact::export(&config).unwrap();
     crate::health::original::ClickHouseOriginalCondition::export(&config).unwrap();
+    crate::own_conditions::ClickhouseCondition::export(&config).unwrap();
+    crate::own_conditions::ClickhouseConditionFamily::export(&config).unwrap();
     crate::health::original::WindowClickHouseCapture::export(&config).unwrap();
 }

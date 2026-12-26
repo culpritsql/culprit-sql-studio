@@ -4,8 +4,6 @@ use culprit_mssql::{operations::transactions::MssqlCleanupHorizon, resources::fi
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 
-use culprit_model::{ActivityKey, identity::NativeIdentity};
-
 mod investigations;
 mod kept;
 #[cfg(test)]
@@ -31,20 +29,6 @@ pub use snapshot::{
 };
 
 impl EngineFact {
-    pub(crate) fn original_resource_condition(
-        &self,
-        source: crate::telemetry::DiagnosticSourceKind,
-        owner: &culprit_model::EngineId,
-    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
-        let Self::Mssql(fact) = self else { return None };
-        if &self.engine() != owner {
-            return None;
-        }
-        let condition = fact.original_resource_condition()?;
-        (source == crate::telemetry::DiagnosticSourceKind::from(condition.resource_family()?))
-            .then_some(crate::telemetry::DiagnosticOriginalCondition::Mssql(condition))
-    }
-
     pub(crate) fn scope_diagnostic_focus(&self) -> Option<crate::telemetry::DiagnosticFocus> {
         let Self::Mssql(fact) = self else { return None };
         fact.scope_diagnostic_focus().map(crate::telemetry::DiagnosticFocus::Mssql)
@@ -165,13 +149,6 @@ impl crate::ObservationBody {
     pub(crate) fn task_allocation(&self) -> Option<&TaskSpaceObservation> {
         let Self::Engine(EngineFact::Mssql(MssqlFact::TaskSpace(point))) = self else { return None };
         Some(point)
-    }
-
-    pub(crate) fn retaining_task_request(
-        &self,
-        owner: &culprit_model::EngineId,
-    ) -> Option<(&ActivityKey, &NativeIdentity)> {
-        self.task_allocation()?.retaining_task_request(owner)
     }
 
     pub(crate) fn database_file(&self) -> Option<&MssqlDatabaseFile> {

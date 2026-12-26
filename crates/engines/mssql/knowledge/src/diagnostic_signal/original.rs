@@ -2,10 +2,11 @@
 use crate::{dataset::IncidentFamily, request_work::participant::RequestObservation, who};
 use culprit_check_kit::{
     incident_limit::{Extent, FailureWeight, IncidentLimit, RecordedTrouble, WaitLimit},
+    own_conditions::{ConditionTitle, KnownCondition, OwnCondition},
     sections::failures::RecordedFailure,
 };
-use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, i18n::Message, message};
-use culprit_protocol::{NativeRecordIdentity, own_failures::OwnFailures, recipes::Trigger};
+use culprit_model::{ActivityKey, MeasurementScope, NativeActivityIdentity, NativeIdentity, message};
+use culprit_protocol::{own_failures::OwnFailures, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -29,9 +30,9 @@ pub enum MssqlOriginalCondition {
     TemporarySpace { request: ActivityKey, statement_identity: NativeIdentity },
 }
 
-impl MssqlOriginalCondition {
+impl KnownCondition for MssqlOriginalCondition {
     #[deny(clippy::wildcard_enum_match_arm)]
-    pub fn declared(&self) -> RecordedTrouble {
+    fn declared(&self) -> RecordedTrouble {
         let (limit, responsible) = match self {
             Self::OutOfMemory => (IncidentLimit::Once("the server ran out of memory"), who::OUT_OF_MEMORY),
             Self::WorkerQueue => (IncidentLimit::Wait(WaitLimit::WAIT), culprit_check_kit::who::WORKERS),
@@ -44,15 +45,15 @@ impl MssqlOriginalCondition {
         RecordedTrouble { limit, responsible, trigger: Trigger::Own(self.asks()) }
     }
 
-    pub fn investigation_label(&self) -> Option<Message> {
+    fn title(&self) -> ConditionTitle {
         match self {
-            Self::WorkerQueue => Some(message!("view.worker_starvation.question")),
-            Self::CleanupBoundary { .. } => Some(message!("view.tempdb_question.question")),
-            _ => None,
+            Self::WorkerQueue => ConditionTitle::Own(message!("view.worker_starvation.question")),
+            Self::CleanupBoundary { .. } => ConditionTitle::Own(message!("view.tempdb_question.question")),
+            _ => ConditionTitle::Other,
         }
     }
 
-    pub fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         match self {
             Self::CleanupBoundary { session, transaction } => session.is_valid() && transaction.is_valid(),
             Self::TemporarySpace { request, statement_identity } => {
@@ -62,16 +63,26 @@ impl MssqlOriginalCondition {
         }
     }
 
-    pub fn accepts_identity(&self, key: &NativeRecordIdentity) -> bool {
-        self.is_valid() && key.is_valid() && matches!(key, NativeRecordIdentity::Operational { .. })
+    /// A scheduler has only a part of the server's queue.
+    fn group_namespace(&self) -> Option<&'static str> {
+        matches!(self, Self::WorkerQueue).then_some("mssql-worker-queue-v1")
     }
 
-    pub fn temporary_allocation_session(&self) -> Option<&NativeActivityIdentity> {
-        let Self::TemporarySpace { request, .. } = self else { return None };
-        Some(&request.session)
+    /// Each complete read shows whether it is still so. The others are events, and those are over when they are read.
+    fn has_current_lifecycle(&self) -> bool {
+        matches!(self, Self::CleanupBoundary { .. } | Self::WorkerQueue)
     }
 
-    pub fn resource_family(&self) -> Option<IncidentFamily> {
+    /// Its family already says what is measured.
+    fn fits_measurement(&self, _: MeasurementScope) -> bool {
+        true
+    }
+}
+
+impl OwnCondition for MssqlOriginalCondition {
+    type Family = IncidentFamily;
+
+    fn family(&self) -> Option<IncidentFamily> {
         match self {
             Self::OutOfMemory => Some(IncidentFamily::MemoryFailures),
             Self::WorkerQueue => Some(IncidentFamily::WorkerQueues),
@@ -79,16 +90,6 @@ impl MssqlOriginalCondition {
             Self::TemporarySpace { .. } => Some(IncidentFamily::TaskSpace),
             Self::ExtendedEvent => None,
         }
-    }
-
-    /// The rows of one read that show the same trouble together. A scheduler has only a part of the server's queue.
-    pub fn group_namespace(&self) -> Option<&'static str> {
-        matches!(self, Self::WorkerQueue).then_some("mssql-worker-queue-v1")
-    }
-
-    /// Each complete read shows whether it is still so. The others are events, and those are over when they are read.
-    pub fn has_current_lifecycle(&self) -> bool {
-        matches!(self, Self::CleanupBoundary { .. } | Self::WorkerQueue)
     }
 }
 

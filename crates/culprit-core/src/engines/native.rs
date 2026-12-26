@@ -90,7 +90,7 @@ pub use census::NativeCensus;
 pub use checks::NativeChecks;
 pub use cleanup::NativeCleanup;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
-pub use diagnostic_inputs::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
+pub use diagnostic_inputs::NativeDiagnosticInputs;
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
 pub use evidence::NativeCheckEvidence;
 pub use history::NativeHistory;

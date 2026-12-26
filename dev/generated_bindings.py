@@ -426,7 +426,7 @@ def binding_owners():
             PostgresSubtransactionCache PostgresTransactionMetadata
             TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
-            PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
+            PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresOriginalCondition PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
@@ -452,7 +452,7 @@ def binding_owners():
             ClickHouseProcessInterval ClickHouseQueryFamily ClickHouseQueryResources ClickHouseQuerySample
             ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseViewEvent
             ClickHouseWorkerExecution ClickHouseWorkerPoolMinute ClickHouseWorkerPoolWindow ClickhouseFact
-            ClickHouseOriginalCondition WindowClickHouseCapture
+            ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily WindowClickHouseCapture
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             CollectedPageServerReadsAnalysis
@@ -462,7 +462,7 @@ def binding_owners():
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait RequestWorkers WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
+            CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition MssqlConditionFamily
             ContentionBaseline EscalationBaseline MssqlSnapshotFacts
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
@@ -540,7 +540,7 @@ def binding_owners():
             MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
             MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
             MysqlSessionContext MysqlStatusReading MysqlConnectionRefusalInterval
-            MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlDigestRegression
+            MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlOriginalCondition MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint

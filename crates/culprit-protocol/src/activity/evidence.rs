@@ -59,6 +59,7 @@ where
 
     /// Recorded refusals from borrowed points only. Repeated workers and different observed generations do not
     /// form a complete Activity frame; absence here supplies no positive generation or population authority.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn observed_session_generation_refusals_for_engine<'a>(
         rows: impl IntoIterator<Item = &'a RequestPoint<N, L>>,
         engine: &EngineId,

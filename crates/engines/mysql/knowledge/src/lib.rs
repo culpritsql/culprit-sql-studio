@@ -35,6 +35,7 @@ pub mod operational_history;
 pub mod operational_sections;
 pub mod operations;
 mod own_answers;
+pub mod own_conditions;
 mod own_failures;
 pub mod own_histories;
 mod own_incidents;

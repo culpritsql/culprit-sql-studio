@@ -35,7 +35,6 @@ use culprit_check_kit::{
     incident_limit::{Extent, FailureWeight},
     sections::failures::RecordedFailure,
 };
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::required_answers::RequiredAnswers;
 use culprit_protocol::{CollectionStop, SampleHistoryHeader};
@@ -149,12 +148,7 @@ impl EngineFact {
             FailureWeight::Repeated(same) => {
                 Condition::RepeatedFailure { error: same.error, statement: same.statement }
             }
-            FailureWeight::Once(_) => match self {
-                Self::Mssql(_) => Condition::Mssql(MssqlOriginalCondition::ExtendedEvent),
-                Self::Mysql(_) => Condition::MysqlError,
-                Self::Postgres(_) => Condition::PostgresFailure,
-                _ => return None,
-            },
+            FailureWeight::Once(_) => Condition::Engine(crate::telemetry::logged_failure(owner)?),
         })
     }
 

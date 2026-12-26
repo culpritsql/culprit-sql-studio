@@ -4,7 +4,7 @@
 //! hour. A poll sees one of these waits by chance, and the next one sees others or none. So one poll without it says
 //! nothing, and only a quiet time ends the case.
 use super::spoken_for::still_asked_for;
-use culprit_check_kit::incident_limit::{Extent, IncidentLimit};
+use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::{
     ActivityKey, Counter, UtcInstant,
     i18n::{Message, MessageValue},
@@ -151,13 +151,6 @@ pub fn is_over(case: &WaitRecurrence, watch: &PollWatch) -> bool {
 /// because the next complete one speaks for the time since the last one.
 pub fn quiet_before_the_end(limit: IncidentLimit) -> Duration {
     if matches!(limit, IncidentLimit::Wait(_)) { Duration::from_millis(QUIET_MS) } else { Duration::ZERO }
-}
-
-/// Whether these rows show an empty queue. Each says how many wait in its part of it. Without any row, or with a part that
-/// nobody could count, somebody may still wait.
-pub fn is_empty_queue(parts: impl IntoIterator<Item = Extent>) -> bool {
-    let mut parts = parts.into_iter().peekable();
-    parts.peek().is_some() && parts.all(|part| part.count == Some(0))
 }
 
 /// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again. A page that is

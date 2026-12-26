@@ -1,6 +1,6 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::{
-    CapturedOperationalRead, CollectionDescription, DiagnosticOriginalCondition, TelemetryRecord,
+    CapturedOperationalRead, CollectionDescription, DiagnosticOriginalCondition, EngineCondition, TelemetryRecord,
     validation::{checked_rows, qualify_captured_observations},
 };
 use crate::SnapshotDraft as Snapshot;
@@ -15,6 +15,7 @@ use crate::{
 use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 use culprit_clickhouse_knowledge::health::original as meaning;
 use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
+use culprit_clickhouse_knowledge::own_conditions::ClickhouseCondition;
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::message;
@@ -69,7 +70,7 @@ impl OperationalProjection for Projection {
         let record = &original.records().get(position).ok_or_else(invalid)?.row().record;
         if !matches!(
             DiagnosticOriginalCondition::from_record(source, record),
-            Some(DiagnosticOriginalCondition::ClickHouse(_))
+            Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(_))))
         ) {
             return Err(invalid());
         }

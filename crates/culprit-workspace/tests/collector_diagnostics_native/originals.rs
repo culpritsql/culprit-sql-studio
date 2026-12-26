@@ -4,6 +4,7 @@ use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Cas
 use crate::capture_fixtures::diagnostic_originals::{
     diagnostic_original_evidence, ysql_storage_wait, ysql_storage_wait_row,
 };
+use culprit_core::telemetry::EngineConditionSource;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{
@@ -14,6 +15,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::IncidentFamily;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TimescaleMaterialization, TimescaleMaterializationObjective,
 };
@@ -503,7 +505,9 @@ fn shared_failures_belong_to_one_start_of_an_instance_or_a_pool_and_a_pool_witho
         assert!(source.target.database().is_none());
         assert_eq!(
             diagnostic_original_input_qualification(Some(&source)),
-            DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::MemoryFailures }
+            DiagnosticInputQualification::Qualified {
+                source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::MemoryFailures))
+            }
         );
         let original = observe(&source, &rows, None, "shared-original");
         assert_eq!(original.checkpoint.episodes.len(), 2);

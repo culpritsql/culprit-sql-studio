@@ -20,6 +20,7 @@ fn export_engine_declarations() {
     crate::incidents::MysqlChannelFailure::export(&config).unwrap();
     crate::diagnostic_incident::MysqlDiagnosticIncident::export(&config).unwrap();
     crate::incidents::MysqlIncidentFamily::export(&config).unwrap();
+    crate::own_conditions::MysqlOriginalCondition::export(&config).unwrap();
     crate::request_work::MysqlCurrentRequestWorkObservation::export(&config).unwrap();
     crate::replication_trends::MysqlReplicationGauge::export(&config).unwrap();
     crate::request_work::MysqlCurrentRequestWork::export(&config).unwrap();

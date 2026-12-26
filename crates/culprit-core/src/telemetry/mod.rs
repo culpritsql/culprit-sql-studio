@@ -200,15 +200,16 @@ pub use diagnostic_observation::{
     HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, RequestWaitObservation, can_change_incidents,
     observe_diagnostic_activity, observe_diagnostic_original, observe_diagnostic_page_tasks,
 };
+pub(crate) use diagnostics::logged_failure;
 pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
     DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, EngineIncident, EngineSignal, MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal,
-    NativeDiagnosticReport, OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite,
-    PostgresDiagnosticSignal, ProviderIncident, ProviderIncidentSource, ReportActivityEvidence,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    original_revision,
+    DiagnosticSourceKind, EngineCondition, EngineConditionSource, EngineIncident, EngineSignal, MAX_DIAGNOSTIC_INPUTS,
+    MssqlDiagnosticSignal, NativeDiagnosticReport, OriginalObservationVerdict, PageFocusPrerequisite,
+    PageSelectionPrerequisite, PostgresDiagnosticSignal, ProviderIncident, ProviderIncidentSource,
+    ReportActivityEvidence, diagnostic_original_input_qualification, diagnostic_original_observed_until,
+    diagnostic_original_source_kind, original_revision,
 };
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{

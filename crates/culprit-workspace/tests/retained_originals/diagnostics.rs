@@ -1,11 +1,15 @@
 use crate::capture_fixtures::diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence};
+use culprit_clickhouse_knowledge::own_conditions::ClickhouseCondition;
 use culprit_core::telemetry::{
-    DiagnosticOriginalCondition, DiagnosticSourceKind, EngineIncident, ProviderIncident, TelemetryRecord,
-    diagnostic_original_source_kind,
+    DiagnosticOriginalCondition, DiagnosticSourceKind, EngineCondition, EngineConditionSource, EngineIncident,
+    ProviderIncident, TelemetryRecord, diagnostic_original_source_kind,
 };
 use culprit_model::plan::digest;
+use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
+use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_protocol::CollectionTarget;
 
 #[test]
@@ -14,13 +18,18 @@ fn task_space_incidents_require_observed_positive_pages_in_the_checked_request()
 
     for (case, expected) in [(Case::Temporary, true), (Case::TemporaryZero, false), (Case::TemporaryUnknown, false)] {
         let (source, rows) = diagnostic_original_evidence(case);
-        assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::TaskSpace));
+        assert_eq!(
+            diagnostic_original_source_kind(&source),
+            Some(DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::TaskSpace)))
+        );
         let retained = serde_json::from_slice::<Vec<TelemetryRecord>>(&serde_json::to_vec(&rows).unwrap()).unwrap();
         let qualifies = |rows: &[TelemetryRecord]| {
             rows.iter().any(|row| {
                 matches!(
                     DiagnosticOriginalCondition::from_record(&source, row),
-                    Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::TemporarySpace { .. }))
+                    Some(DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(
+                        MssqlOriginalCondition::TemporarySpace { .. }
+                    )))
                 )
             })
         };
@@ -76,7 +85,10 @@ fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
 fn columnar_incident_requires_the_exact_native_point_and_its_original_scope() {
     let (source, row) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     let expected = DiagnosticOriginalCondition::from_record(&source, &row).unwrap();
-    assert!(matches!(expected, DiagnosticOriginalCondition::ClickHouse(_)));
+    assert!(matches!(
+        expected,
+        DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(_)))
+    ));
     let mut retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&row).unwrap()).unwrap();
     assert_eq!(DiagnosticOriginalCondition::from_record(&source, &retained), Some(expected));
     let mut foreign_scope = source.clone();
@@ -91,11 +103,17 @@ fn columnar_incident_requires_the_exact_native_point_and_its_original_scope() {
 #[test]
 fn original_failure_points_keep_their_owner_and_the_owners_incident_verdict_on_readback() {
     let fixtures = [
-        (DiagnosticOriginalCase::MysqlError, DiagnosticOriginalCondition::MysqlError),
-        (DiagnosticOriginalCase::PostgresFailure, DiagnosticOriginalCondition::PostgresFailure),
+        (
+            DiagnosticOriginalCase::MysqlError,
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error)),
+        ),
+        (
+            DiagnosticOriginalCase::PostgresFailure,
+            DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure)),
+        ),
         (
             DiagnosticOriginalCase::MssqlExtendedEvent,
-            DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::ExtendedEvent),
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::ExtendedEvent)),
         ),
     ]
     .map(|(case, expected)| (diagnostic_original_evidence(case), expected));

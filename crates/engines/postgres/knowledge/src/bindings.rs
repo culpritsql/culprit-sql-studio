@@ -9,6 +9,7 @@ fn export_engine_declarations() {
     crate::replication::slot::PostgresSlotLoss::export(&config).unwrap();
     crate::diagnostic_incident::PostgresDiagnosticIncident::export(&config).unwrap();
     crate::incident_history::PostgresIncidentFamily::export(&config).unwrap();
+    crate::own_conditions::PostgresOriginalCondition::export(&config).unwrap();
     crate::facts::PostgresFact::<(), (), (), (), (), ()>::export(&config).unwrap();
     crate::timescale::HypertableStorage::export(&config).unwrap();
     crate::timescale::HypertableChunk::export(&config).unwrap();

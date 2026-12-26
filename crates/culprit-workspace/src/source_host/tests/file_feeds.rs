@@ -1,7 +1,9 @@
 //! File feeds published through a saved route.
 use super::*;
+use culprit_core::telemetry::EngineCondition;
 use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line};
+use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_protocol::OutboxCaptureState;
 use std::fs;
 
@@ -87,7 +89,9 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
                         }) if matches!(
                             revision.episode.signal,
                             DiagnosticSignal::OriginalObservation {
-                                condition: DiagnosticOriginalCondition::PostgresFailure,
+                                condition: DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(
+                                    PostgresOriginalCondition::Failure
+                                )),
                                 ..
                             }
                         ) =>

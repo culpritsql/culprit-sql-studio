@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::clickhouse::clickhouse_archive_capture;
 use crate::capture_fixtures::clickhouse::clickhouse_failure_with_family;
+use culprit_clickhouse_knowledge::own_conditions::ClickhouseCondition;
 use culprit_clickhouse_knowledge::{
     evidence::{
         ClickHouseIncident, ClickHouseMutation, ClickHouseObservation, ClickHouseParts, ClickHousePressureEvent,
@@ -9,6 +10,7 @@ use culprit_clickhouse_knowledge::{
     health::original::ClickHouseOriginalCondition,
 };
 use culprit_core::evidence::EvidenceCapture;
+use culprit_core::telemetry::EngineCondition;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -329,10 +331,9 @@ fn verify_incident_journal(capture: &EvidenceCapture) {
     assert!(matches!(
         episode.signal,
         DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-                incident: ClickHouseIncident::PartsLimit,
-                ..
-            }),
+            condition: DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+                ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, .. }
+            ))),
             ..
         }
     ));

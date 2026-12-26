@@ -11,6 +11,8 @@ use culprit_protocol::{
 
 use crate::{facts::MssqlFact, resources::processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 mod focus;
 mod row;
@@ -171,7 +173,11 @@ pub enum DatabaseAnalysis {
     DamagedPages,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The captures in which SQL Server's own records show a trouble.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[ts(rename = "MssqlConditionFamily")]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum IncidentFamily {
     WorkerQueues,
     Cleanup,

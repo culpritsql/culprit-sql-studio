@@ -14,6 +14,7 @@ pub mod guidance;
 pub mod health;
 pub mod lost_read;
 mod own_answers;
+pub mod own_conditions;
 pub mod own_rows;
 pub mod own_scans;
 pub mod own_scopes;

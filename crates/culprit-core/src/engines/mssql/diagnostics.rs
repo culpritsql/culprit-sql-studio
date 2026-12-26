@@ -1,38 +1,9 @@
 //! Source scope, native sample admission and publication of diagnostic evidence.
 
 use super::Mssql;
-use crate::engines::{
-    NativeDiagnosticInputs, NativeOperationalPublication, NativeSamples, NativeSourceScope, QualifiedDiagnosticInput,
-};
-use crate::telemetry::DiagnosticSourceKind;
-use culprit_mssql::dataset::IncidentFamily;
-
-impl From<IncidentFamily> for DiagnosticSourceKind {
-    fn from(family: IncidentFamily) -> Self {
-        match family {
-            IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
-            IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
-            IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
-            IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
-        }
-    }
-}
-
-fn resource_scope(
-    family: IncidentFamily,
-    target: &culprit_protocol::CollectionTarget,
-    partition: &culprit_protocol::SourcePartition,
-) -> QualifiedDiagnosticInput {
-    Ok((family.into(), family.qualify(target, partition)?))
-}
+use crate::engines::{NativeDiagnosticInputs, NativeOperationalPublication, NativeSamples, NativeSourceScope};
 
 impl NativeDiagnosticInputs for Mssql {
-    fn snapshot(&self, source: &crate::telemetry::CollectionDescription) -> Option<QualifiedDiagnosticInput> {
-        let dataset = source.observation.snapshot()?.dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?;
-        let family = IncidentFamily::for_dataset(dataset, &source.target.engine())?;
-        Some(resource_scope(family, &source.target, &source.partition))
-    }
-
     fn query_history_namespace(
         &self,
         name: &str,
@@ -41,22 +12,6 @@ impl NativeDiagnosticInputs for Mssql {
         query_ids: &culprit_protocol::QueryIdGeneration,
     ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
         culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition, query_ids)
-    }
-
-    fn replay(
-        &self,
-        condition: &crate::telemetry::DiagnosticOriginalCondition,
-        scope: &crate::telemetry::DiagnosticScope,
-    ) -> QualifiedDiagnosticInput {
-        use culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource;
-
-        let crate::telemetry::DiagnosticOriginalCondition::Mssql(native) = condition else {
-            return Err(UnsupportedSource);
-        };
-        let target = &scope.target;
-        let partition = &scope.partition;
-        let family = native.resource_family().ok_or(UnsupportedSource)?;
-        resource_scope(family, target, partition)
     }
 
     fn database_failure_events(

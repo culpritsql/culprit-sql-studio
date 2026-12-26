@@ -11,7 +11,7 @@ use culprit_protocol::{
     activity::{ActivityCounters, ActivityProgress},
     blocking::{Contended, SampledWait},
     derived_diagnosis::responsibility::Responsibility,
-    recipes::Trigger,
+    recipes::{Asks, Trigger},
 };
 use std::{borrow::Cow, time::Duration};
 
@@ -139,6 +139,13 @@ impl Extent {
     }
 }
 
+/// Whether these rows show an empty queue. Each says how many wait in its part of it. Without any row, or with a part that
+/// nobody could count, somebody may still wait.
+pub fn is_empty_queue(parts: impl IntoIterator<Item = Extent>) -> bool {
+    let mut parts = parts.into_iter().peekable();
+    parts.peek().is_some() && parts.all(|part| part.count == Some(0))
+}
+
 /// What its owner says about one failure in a server's log. A failure that is no trouble at all, such as an error that
 /// the application handled, has no weight.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,6 +204,15 @@ pub struct RecordedTrouble {
     pub responsible: Responsibility,
     /// What opened a case with it, which decides what the collector asks the server.
     pub trigger: Trigger,
+}
+
+impl RecordedTrouble {
+    /// An entry of a server's log that is a trouble even once. The log says which statement failed, and why.
+    pub const LOGGED_FAILURE: Self = Self {
+        limit: IncidentLimit::Once("only failures that count once become this condition"),
+        responsible: crate::who::FAILED_STATEMENT,
+        trigger: Trigger::Own(Asks::OwnReport),
+    };
 }
 
 /// What the owner of a trouble says about it.
@@ -303,6 +319,7 @@ impl WaitLimit {
 mod tests {
     use super::{
         ActivityCounters, Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait, WaitExtent, WaitLimit,
+        is_empty_queue,
     };
 
     fn seen(sessions: u32, longest: Option<u64>, crowded_before: bool) -> WaitExtent {
@@ -433,5 +450,14 @@ mod tests {
         assert!(more(90, 900));
         assert!(!more(90, 3_600));
         assert!(!more(90, 0), "a window without a length says nothing");
+    }
+
+    #[test]
+    fn only_a_queue_whose_parts_all_count_nobody_is_empty() {
+        let (nobody, somebody, unknown) = (Extent::times(0), Extent::times(1), Extent::default());
+        assert!(is_empty_queue([nobody.clone(), nobody.clone()]));
+        assert!(!is_empty_queue([nobody.clone(), somebody]));
+        assert!(!is_empty_queue([nobody, unknown]), "nobody counted this part");
+        assert!(!is_empty_queue([]), "nothing was read");
     }
 }

@@ -5,9 +5,11 @@ use super::{
 };
 use crate::telemetry::{
     CollectionDescription, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticSourceKind,
-    EngineIncident, ProviderIncident, SourceObservation, StateSnapshotDescription, TelemetryCollection,
-    diagnostic_original_input_qualification, diagnostic_original_source_kind,
+    EngineCondition, EngineConditionSource, EngineIncident, ProviderIncident, SourceObservation,
+    StateSnapshotDescription, TelemetryCollection, diagnostic_original_input_qualification,
+    diagnostic_original_source_kind,
 };
+use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 use culprit_clickhouse_knowledge::{
     evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseIncident},
     health::original::ClickHouseOriginalCondition,
@@ -15,10 +17,13 @@ use culprit_clickhouse_knowledge::{
 use culprit_model::{
     EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
 };
+use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
 use culprit_mysql_knowledge::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlChannelFailure};
-use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL};
+use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES};
+use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_postgres_knowledge::{
     diagnostic_incident::PostgresDiagnosticIncident, replication::slot::PostgresSlotLoss,
 };
@@ -39,7 +44,7 @@ fn database_queue(
         native_epoch: partition.native_epoch().map(str::to_owned),
         partition,
         population: DiagnosticPopulation::Source {
-            source: DiagnosticSourceKind::WorkerQueues,
+            source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::WorkerQueues)),
             range: TelemetryRange::Current,
         },
         measurement_scope: measurement,
@@ -52,7 +57,7 @@ fn database_queue(
     DiagnosticEpisode::start(
         scope,
         DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
+            condition: DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::WorkerQueue)),
             native_key: point.native_key.clone(),
         },
         culprit_model::UtcInstant::parse("2026-11-14T08:00:00Z").unwrap(),
@@ -105,11 +110,13 @@ fn a_database_original_needs_its_clickhouse_node_on_capture_and_replay() {
         CLICKHOUSE_OPERATIONAL_SOURCE,
         "system.part_log",
     );
-    let condition = DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-        incident: ClickHouseIncident::PartsLimit,
-        subject: Some("a".repeat(64)),
-    });
-    assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::ClickHouseOperational));
+    let condition = DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+        ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some("a".repeat(64)) },
+    )));
+    assert_eq!(
+        diagnostic_original_source_kind(&source),
+        Some(DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(ClickhouseConditionFamily::Operational)))
+    );
     let mut scope = source.diagnostic_scope().unwrap();
     assert_eq!(scope.measurement_scope, MeasurementScope::Database);
     assert!(condition.fits_original_scope(&scope));
@@ -131,8 +138,11 @@ fn an_exact_worker_member_cannot_claim_another_engines_operational_source_on_cap
         "operational-state",
         culprit_mssql::source_read::WORKER_QUEUE_SOURCE,
     );
-    let condition = DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue);
-    assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::WorkerQueues));
+    let condition = DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::WorkerQueue));
+    assert_eq!(
+        diagnostic_original_source_kind(&source),
+        Some(DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::WorkerQueues)))
+    );
     let mut scope = source.diagnostic_scope().unwrap();
     assert_eq!(scope.measurement_scope, MeasurementScope::Server);
     assert!(condition.fits_original_scope(&scope));
@@ -173,6 +183,44 @@ fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed
     ] {
         assert!(serde_json::from_str::<DiagnosticOriginalCondition>(invalid).is_err());
     }
+}
+
+#[test]
+fn a_failure_in_a_log_keeps_its_saved_name_and_its_engine() {
+    for (saved, engine, other) in [("mysql-error", MYSQL, MSSQL), ("postgres-failure", POSTGRES, MYSQL)] {
+        let original = format!(r#"{{"kind":"{saved}"}}"#);
+        let condition: DiagnosticOriginalCondition = serde_json::from_str(&original).unwrap();
+        assert_eq!(serde_json::to_string(&condition).unwrap(), original);
+        culprit_model::OwnerVisitor::walk(&condition, &mut |id| *id == engine).unwrap();
+        assert!(culprit_model::OwnerVisitor::walk(&condition, &mut |id| *id == other).is_err());
+    }
+}
+
+#[test]
+fn every_kind_of_source_keeps_its_saved_name_and_its_engine() {
+    for (saved, engine) in [
+        ("native-failures", None),
+        ("query-history", Some(MSSQL)),
+        ("deadlocks", None),
+        ("statement-counters", None),
+        ("memory-failures", Some(MSSQL)),
+        ("cleanup", Some(MSSQL)),
+        ("task-space", Some(MSSQL)),
+        ("worker-queues", Some(MSSQL)),
+        ("click-house-operational", Some(CLICKHOUSE)),
+    ] {
+        let original = format!(r#""{saved}""#);
+        let kind: DiagnosticSourceKind = serde_json::from_str(&original).unwrap();
+        assert_eq!(serde_json::to_string(&kind).unwrap(), original);
+        let mut owners = std::collections::BTreeSet::new();
+        culprit_model::OwnerVisitor::walk(&kind, &mut |id| {
+            owners.insert(id.clone());
+            true
+        })
+        .unwrap();
+        assert!(owners.iter().eq(engine.iter()), "{saved}: {owners:?}");
+    }
+    assert!(serde_json::from_str::<DiagnosticSourceKind>(r#""engine""#).is_err());
 }
 
 #[test]
@@ -218,9 +266,9 @@ fn a_recorded_event_is_finished_without_a_missing_answer() {
 fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
     let recorded = (DiagnosticAnalysisStatus::Recorded, None);
     for condition in [
-        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
-        DiagnosticOriginalCondition::MysqlError,
-        DiagnosticOriginalCondition::PostgresFailure,
+        DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::WorkerQueue)),
+        DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error)),
+        DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure)),
         DiagnosticOriginalCondition::DeadlockEvent,
     ] {
         for reported in [false, true] {

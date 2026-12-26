@@ -7,8 +7,8 @@ use super::{
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityWait, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus,
-    DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, PageWaitObservation, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, analyze_diagnostic_page_wait,
+    DiagnosticPopulation, DiagnosticSourceKind, EngineConditionSource, ExportedRecord, PageWaitObservation,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, analyze_diagnostic_page_wait,
 };
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticOriginalRow};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
@@ -21,6 +21,7 @@ use culprit_model::{
     identity::DatabaseIdentity,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
+use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -510,8 +511,10 @@ fn client_output_requires_the_activity_population_and_its_receipt_scope() {
 
     let original = client_output_episode(culprit_portable_roster::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO");
     let mut cleanup = original.clone();
-    cleanup.scope.population =
-        DiagnosticPopulation::Source { source: DiagnosticSourceKind::Cleanup, range: TelemetryRange::Current };
+    cleanup.scope.population = DiagnosticPopulation::Source {
+        source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::Cleanup)),
+        range: TelemetryRange::Current,
+    };
     cleanup.id = cleanup.expected_id().unwrap();
     let mut other_source = original;
     other_source.scope.source.push_str("-other");
@@ -567,8 +570,10 @@ fn an_activity_receipt_cannot_be_reassigned_by_recomputing_the_episode_id() {
         let mut scope = original.clone();
         scope.scope.measurement_scope = MeasurementScope::Node;
         let mut non_activity = original.clone();
-        non_activity.scope.population =
-            DiagnosticPopulation::Source { source: DiagnosticSourceKind::Cleanup, range: TelemetryRange::Current };
+        non_activity.scope.population = DiagnosticPopulation::Source {
+            source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::Cleanup)),
+            range: TelemetryRange::Current,
+        };
 
         for mut changed in [population, generation, scope, non_activity] {
             changed.id = changed.expected_id().unwrap();

@@ -50,6 +50,7 @@ mod native_time;
 pub mod operational_sections;
 pub mod operations;
 pub mod own_checks;
+mod own_conditions;
 mod own_failures;
 mod own_incidents;
 mod own_logs;

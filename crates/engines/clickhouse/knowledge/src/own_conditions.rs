@@ -1,0 +1,147 @@
+//! The troubles that ClickHouse's own tables show.
+
+use crate::{
+    evidence::{ClickHouseObservation, ClickhouseFact, OperationalSource},
+    health::original::{ClickHouseOriginalCondition, diagnostic_measurement, repeated_insert_context},
+    reads::{QualifiedOperationalPoint, ReadScope},
+};
+use culprit_check_kit::{
+    incident_limit::RecordedTrouble,
+    own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions},
+    own_incidents::{IncidentRead, Recorded},
+};
+use culprit_model::{MeasurementScope, Result};
+use culprit_protocol::{
+    CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
+    own_rows::{RowSource, RowView, StoredRow, describe},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+
+/// The captures in which ClickHouse's tables show a trouble.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = culprit_clickhouse_portable::ID)]
+pub enum ClickhouseConditionFamily {
+    #[serde(rename = "click-house-operational")]
+    Operational,
+}
+
+impl ConditionFamily for ClickhouseConditionFamily {
+    fn qualify(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> std::result::Result<MeasurementScope, DiagnosticInputIneligibility> {
+        diagnostic_measurement(target, partition, source)
+            .ok_or(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
+    }
+}
+
+/// A trouble in the form in which it is saved.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "kind")]
+#[engine_owners(api = culprit_model, fixed = culprit_clickhouse_portable::ID)]
+pub enum ClickhouseCondition {
+    #[serde(rename = "click-house")]
+    Recorded(ClickHouseOriginalCondition),
+}
+
+impl KnownCondition for ClickhouseCondition {
+    fn is_valid(&self) -> bool {
+        let Self::Recorded(condition) = self;
+        condition.is_valid()
+    }
+
+    fn declared(&self) -> RecordedTrouble {
+        let Self::Recorded(condition) = self;
+        condition.declared()
+    }
+
+    fn title(&self) -> ConditionTitle {
+        let Self::Recorded(condition) = self;
+        ConditionTitle::Own(condition.investigation_label())
+    }
+
+    fn group_namespace(&self) -> Option<&'static str> {
+        let Self::Recorded(condition) = self;
+        condition.group_namespace()
+    }
+
+    fn has_current_lifecycle(&self) -> bool {
+        false
+    }
+
+    fn fits_measurement(&self, measured: MeasurementScope) -> bool {
+        let Self::Recorded(condition) = self;
+        condition.fits_measurement(measured)
+    }
+}
+
+impl OwnCondition for ClickhouseCondition {
+    type Family = ClickhouseConditionFamily;
+
+    fn family(&self) -> Option<ClickhouseConditionFamily> {
+        Some(ClickhouseConditionFamily::Operational)
+    }
+}
+
+impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for ClickhouseFact {
+    type Condition = ClickhouseCondition;
+
+    fn reserves(source: &str) -> bool {
+        OperationalSource::from_name(source).is_some()
+    }
+
+    fn family(read: &IncidentRead<'_, Self, Source>) -> Option<ClickhouseConditionFamily> {
+        let is_plain = matches!((&read.recorded, &read.dataset), (Recorded::Nothing, DatasetFields::Operational));
+        (is_plain && <Self as OwnConditions<Source, Row>>::reserves(read.source.source_name()))
+            .then_some(ClickhouseConditionFamily::Operational)
+    }
+
+    fn condition(
+        _: ClickhouseConditionFamily,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &RowView<'_, Self, Row>,
+    ) -> Option<ClickhouseCondition> {
+        let description =
+            describe(read.source, |target, source| ReadScope::bind_operational(target, source, None)).ok()?;
+        let sample = row.row.sample();
+        let point = QualifiedOperationalPoint::bind(&description, observation(row), sample.source.as_str(), sample.key);
+        point.ok()?.incident().map(ClickhouseCondition::Recorded)
+    }
+
+    /// The entries of single inserts that failed, if one row counts them all.
+    fn left_out(
+        _: ClickhouseConditionFamily,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+    ) -> Result<BTreeSet<usize>> {
+        let points = || rows.iter().enumerate().filter_map(|(place, row)| Some((place, observation(row.as_ref()?)?)));
+        let Some(repeated) = repeated_insert_context(read.source.source_name(), points().map(|(_, point)| point))
+        else {
+            return Ok(BTreeSet::new());
+        };
+        Ok(points().filter(|(_, point)| repeated.is_represented(point)).map(|(place, _)| place).collect())
+    }
+
+    /// Its rows are events, and those are over when they are read.
+    fn cleared<'a>(
+        _: ClickhouseConditionFamily,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &[Option<RowView<'a, Self, Row>>],
+    ) -> Option<&'a str> {
+        None
+    }
+
+    /// Its log is a table, and a failure in it is a row like any other.
+    fn failure() -> Option<ClickhouseCondition> {
+        None
+    }
+}
+
+fn observation<'a, Row>(row: &RowView<'a, ClickhouseFact, Row>) -> Option<&'a ClickHouseObservation> {
+    let ClickhouseFact::Observation(point) = row.own? else { return None };
+    Some(point)
+}

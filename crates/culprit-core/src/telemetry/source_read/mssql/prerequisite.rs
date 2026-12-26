@@ -2,8 +2,8 @@
 use super::{MssqlPrerequisite, TelemetryRecord, current_work::names_work};
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticReport,
-    DiagnosticSignal, DiagnosticSourceKind, EngineSignal, NativeDiagnosticReport, SourceReadExecutionScope,
-    SourceReadPrerequisite, SourceReadQuestion, diagnostic_original_source_kind,
+    DiagnosticSignal, DiagnosticSourceKind, EngineCondition, EngineSignal, NativeDiagnosticReport,
+    SourceReadExecutionScope, SourceReadPrerequisite, SourceReadQuestion, diagnostic_original_source_kind,
 };
 use culprit_model::error::Result;
 use culprit_mssql::{query_store::failure, source_read::prerequisite::selection::ReadTrigger};
@@ -42,7 +42,8 @@ impl DiagnosticEpisode {
             ) => ReadTrigger::from_wait(wait, Some(report)),
             (
                 DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::Mssql(condition), ..
+                    condition: DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(condition)),
+                    ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
             ) => ReadTrigger::from_original(condition),
@@ -114,7 +115,7 @@ impl CollectionDescription {
             let failure = failure::from_runtime(&self.target.engine(), &self.source, runs);
             return is_history && failure.is_some_and(|failure| proof.matches_failure(&failure));
         }
-        let Some(DiagnosticOriginalCondition::Mssql(condition)) =
+        let Some(DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(condition))) =
             DiagnosticOriginalCondition::from_record(self, record)
         else {
             return false;

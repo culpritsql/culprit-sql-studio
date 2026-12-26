@@ -45,8 +45,8 @@ pub use engines::{
     NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports,
     NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
     NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
-    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, QualifiedDiagnosticInput,
-    ReplicationDetails, RetainedJobContext, RetainedStatements, SharingGap, StatementReport, native_spec,
+    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, ReplicationDetails,
+    RetainedJobContext, RetainedStatements, SharingGap, StatementReport, native_spec,
 };
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};

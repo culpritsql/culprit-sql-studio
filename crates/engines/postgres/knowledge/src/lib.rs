@@ -38,6 +38,7 @@ pub mod maintenance_progress;
 pub mod multixact;
 pub mod native_failures;
 mod own_answers;
+pub mod own_conditions;
 mod own_failures;
 pub mod own_histories;
 mod own_incidents;

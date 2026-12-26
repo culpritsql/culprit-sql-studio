@@ -22,7 +22,6 @@ impl super::NativeSourceVocabulary for ClickHouse {}
 impl NativeEngineSpec for ClickHouse {
     super::provide_policies! {
         catalog: NativeCatalogPolicy,
-        diagnostic_inputs: NativeDiagnosticInputs,
         evidence: NativeCheckEvidence,
         scan: NativeScan,
         sections: NativeSections,
@@ -34,6 +33,7 @@ impl NativeEngineSpec for ClickHouse {
         checks: NativeChecks,
         cleanup: NativeCleanup,
         commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
         history: NativeHistory,
         incidents: NativeIncidentReports,
@@ -121,41 +121,5 @@ impl super::NativeCheckEvidence for ClickHouse {}
 impl super::NativeScan for ClickHouse {
     fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources {
         &reads::SCAN_SOURCES
-    }
-}
-impl super::NativeDiagnosticInputs for ClickHouse {
-    fn reserves_source(&self, source: &str) -> bool {
-        culprit_clickhouse_knowledge::evidence::OperationalSource::from_name(source).is_some()
-    }
-
-    fn replay(
-        &self,
-        condition: &crate::telemetry::DiagnosticOriginalCondition,
-        scope: &crate::telemetry::DiagnosticScope,
-    ) -> super::QualifiedDiagnosticInput {
-        use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSourceKind};
-        let DiagnosticOriginalCondition::ClickHouse(native) = condition else {
-            return Err(culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource);
-        };
-        native
-            .fits_scope(&scope.target, &scope.partition, &scope.source, scope.measurement_scope)
-            .then_some((DiagnosticSourceKind::ClickHouseOperational, scope.measurement_scope))
-            .ok_or(culprit_protocol::DiagnosticInputIneligibility::InvalidSource)
-    }
-
-    fn snapshot(&self, source: &crate::telemetry::CollectionDescription) -> Option<super::QualifiedDiagnosticInput> {
-        use crate::telemetry::{DiagnosticSourceKind, SnapshotDataset, SourceObservation};
-        let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &source.observation else {
-            return None;
-        };
-        if snapshot.dataset != SnapshotDataset::Operational || !self.reserves_source(&source.source) {
-            return None;
-        }
-        let measurement = health::original::diagnostic_measurement(&source.target, &source.partition, &source.source);
-        Some(
-            measurement
-                .map(|scope| (DiagnosticSourceKind::ClickHouseOperational, scope))
-                .ok_or(culprit_protocol::DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
-        )
     }
 }

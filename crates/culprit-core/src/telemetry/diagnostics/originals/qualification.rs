@@ -2,13 +2,15 @@
 use super::{
     CollectionDescription, CollectionTarget, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
     DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition,
+    conditions::{self, permits_source},
 };
+use crate::NativeDiagnosticInputs;
 use crate::facts::FailureHistory;
 use crate::telemetry::{SourceObservation, recorded_history::counted_source};
-use crate::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 use culprit_model::{MeasurementScope, SharedResourceKind};
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_protocol::{DiagnosticInputIneligibility, QueryIdGeneration, qualify_history_reader};
+
+type QualifiedDiagnosticInput = Result<(DiagnosticSourceKind, MeasurementScope), DiagnosticInputIneligibility>;
 
 pub type DiagnosticInputQualification = culprit_protocol::DiagnosticInputQualification<DiagnosticSourceKind>;
 
@@ -28,7 +30,7 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedDiagnosticInpu
         return Err(DiagnosticInputIneligibility::InvalidSource);
     }
     let engine = target.engine();
-    if !<dyn NativeDiagnosticInputs>::permits_source(&engine, name) {
+    if !permits_source(&engine, name) {
         return Err(DiagnosticInputIneligibility::UnsupportedSource);
     }
     let input = match &source.observation {
@@ -77,8 +79,9 @@ fn qualify_snapshot(source: &CollectionDescription) -> QualifiedDiagnosticInput 
     {
         (counted.history)(partition).map(|_| (DiagnosticSourceKind::StatementCounters, MeasurementScope::Database))
     } else {
-        <dyn NativeDiagnosticInputs>::for_target(target, |owner| owner.snapshot(source))
+        conditions::qualify(source)
             .ok_or(DiagnosticInputIneligibility::UnsupportedSource)?
+            .map(|(family, measured)| (DiagnosticSourceKind::Engine(family), measured))
     };
     if !snapshot.is_valid() || !partition.is_valid_for(target) {
         return Err(DiagnosticInputIneligibility::InvalidSource);
@@ -137,7 +140,7 @@ impl DiagnosticOriginalCondition {
         // The hours of a history aren't tied to a run of the server, but to the IDs of its queries.
         if (!is_history && scope.native_epoch.as_deref() != partition.native_epoch())
             || self.admission_owner().is_some_and(|owner| owner != engine)
-            || !<dyn NativeDiagnosticInputs>::permits_source(&engine, &scope.source)
+            || !permits_source(&engine, &scope.source)
         {
             return false;
         }
@@ -153,13 +156,14 @@ impl DiagnosticOriginalCondition {
                 let input = incident.source();
                 return *source == DiagnosticSourceKind::Provider(input) && input.fits_scope(scope);
             }
-            Self::MysqlError
-            | Self::PostgresFailure
-            | Self::RepeatedFailure { .. }
-            | Self::Mssql(MssqlOriginalCondition::ExtendedEvent) => failure_scope(target, partition, &scope.source),
-            Self::ClickHouse(_) | Self::Mssql(_) => {
-                <dyn NativeDiagnosticInputs>::for_target(target, |owner| owner.replay(self, scope))
-            }
+            Self::RepeatedFailure { .. } => failure_scope(target, partition, &scope.source),
+            Self::Engine(condition) => match condition.family() {
+                None => failure_scope(target, partition, &scope.source),
+                Some(_) if !condition.known().fits_measurement(scope.measurement_scope) => return false,
+                Some(family) => family
+                    .qualify(target, partition, &scope.source)
+                    .map(|measured| (DiagnosticSourceKind::Engine(family), measured)),
+            },
             Self::DeadlockEvent if FailureHistory::for_engine(&engine).is_some() => deadlock_scope(target, partition),
             Self::DeadlockEvent | Self::HeavyStatement { .. } => return false,
         };

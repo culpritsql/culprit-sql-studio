@@ -86,6 +86,7 @@ fn export_engine_declarations() {
     crate::operations::compiler_receipts::CompilationAdmissionReport::export(&config).unwrap();
     crate::diagnostic_report::MssqlDiagnosticReport::export(&config).unwrap();
     crate::diagnostic_signal::MssqlDiagnosticSignal::export(&config).unwrap();
+    crate::dataset::IncidentFamily::export(&config).unwrap();
     crate::diagnostic_signal::original::MssqlOriginalCondition::export(&config).unwrap();
     crate::request_work::compiler::CompilerWaiterObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::MssqlPageTaskWait::export(&config).unwrap();

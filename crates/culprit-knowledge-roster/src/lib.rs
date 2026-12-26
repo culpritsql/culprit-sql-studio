@@ -315,6 +315,14 @@ macro_rules! each_engine {
             $each($crate::mysql::ID, $($union)+::Mysql),
         ]
     };
+    (conditions, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
+            $each($crate::mysql::ID, $($union)+::Mysql),
+            $each($crate::clickhouse::ID, $($union)+::Clickhouse),
+        ]
+    };
 }
 
 /// Declare the closed union of the reports that only their own engine has, and what they answer.
@@ -873,7 +881,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $families> for Option<&'a $crate::mssql::diagnostic_incident::MssqlIncidentFamily> {
             fn from(any: &'a $families) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $families::Mssql(own) => Some(own), _ => None }
             }
         }
@@ -887,7 +895,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $families> for Option<&'a $crate::postgres::incident_history::PostgresIncidentFamily> {
             fn from(any: &'a $families) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $families::Postgres(own) => Some(own), _ => None }
             }
         }
@@ -901,7 +909,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $families> for Option<&'a $crate::yugabyte::diagnostic_incident::YugabyteIncidentFamily> {
             fn from(any: &'a $families) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $families::Yugabyte(own) => Some(own), _ => None }
             }
         }
@@ -915,7 +923,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $families> for Option<&'a $crate::mysql::incidents::MysqlIncidentFamily> {
             fn from(any: &'a $families) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $families::Mysql(own) => Some(own), _ => None }
             }
         }
@@ -929,7 +937,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $incidents> for Option<&'a $crate::mssql::diagnostic_incident::MssqlDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $incidents::Mssql(own) => Some(own), _ => None }
             }
         }
@@ -943,7 +951,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $incidents> for Option<&'a $crate::postgres::diagnostic_incident::PostgresDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $incidents::Postgres(own) => Some(own), _ => None }
             }
         }
@@ -957,7 +965,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $incidents> for Option<&'a $crate::yugabyte::diagnostic_incident::YugabyteDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $incidents::Yugabyte(own) => Some(own), _ => None }
             }
         }
@@ -971,7 +979,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $incidents> for Option<&'a $crate::mysql::diagnostic_incident::MysqlDiagnosticIncident> {
             fn from(any: &'a $incidents) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $incidents::Mysql(own) => Some(own), _ => None }
             }
         }
@@ -990,7 +998,7 @@ macro_rules! engine_incidents {
         /// Its own, if it is this engine's.
         impl<'a> From<&'a $verdicts> for Option<&'a $crate::mysql::incidents::MysqlVerdict> {
             fn from(any: &'a $verdicts) -> Self {
-                #[allow(unreachable_patterns, reason = "One engine alone may find incidents")]
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $verdicts::Mysql(own) => Some(own), _ => None }
             }
         }
@@ -1010,6 +1018,147 @@ macro_rules! engine_incidents {
         impl $incidents {
             fn explained_by(&self, verdict: &$verdicts) -> Option<::culprit_protocol::own_incidents::IncidentDetail> {
                 match self { Self::Mssql(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Postgres(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Yugabyte(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), Self::Mysql(own) => Option::<&_>::from(verdict).and_then(|verdict| ::culprit_protocol::own_incidents::OwnIncident::explained_by(own, verdict)), }
+            }
+        }
+    };
+}
+
+/// Declare the closed unions of the troubles that only one engine's records show, and of the captures that hold them.
+#[macro_export]
+macro_rules! engine_conditions {
+    ($(#[$family_meta:meta])* $family_vis:vis enum $families:ident; $(#[$meta:meta])* $vis:vis enum $conditions:ident) => {
+        $(#[$family_meta])*
+        $family_vis enum $families {
+            Mssql($crate::mssql::dataset::IncidentFamily),
+            Clickhouse($crate::clickhouse::own_conditions::ClickhouseConditionFamily),
+        }
+
+        impl $families {
+            fn qualify(self, target: &::culprit_protocol::CollectionTarget, partition: &::culprit_protocol::SourcePartition, source: &str) -> Result<::culprit_model::MeasurementScope, ::culprit_protocol::DiagnosticInputIneligibility> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::ConditionFamily::qualify(own, target, partition, source), }
+            }
+
+            fn owner(&self) -> Option<::culprit_model::EngineId> {
+                match self { Self::Mssql(_) => Some($crate::mssql::ID), Self::Clickhouse(_) => Some($crate::clickhouse::ID), }
+            }
+        }
+
+        $(#[$meta])*
+        $vis enum $conditions {
+            Mssql($crate::mssql::diagnostic_signal::original::MssqlOriginalCondition),
+            Postgres($crate::postgres::own_conditions::PostgresOriginalCondition),
+            Mysql($crate::mysql::own_conditions::MysqlOriginalCondition),
+            Clickhouse($crate::clickhouse::own_conditions::ClickhouseCondition),
+        }
+
+        impl $conditions {
+            fn known(&self) -> &dyn ::culprit_check_kit::own_conditions::KnownCondition {
+                match self { Self::Mssql(own) => own, Self::Postgres(own) => own, Self::Mysql(own) => own, Self::Clickhouse(own) => own, }
+            }
+
+            /// `None` for an entry of a server's log, which the host qualifies.
+            fn family(&self) -> Option<$families> {
+                match self { Self::Mssql(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Postgres(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Mysql(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), Self::Clickhouse(own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), }
+            }
+
+            fn owner(&self) -> ::culprit_model::EngineId {
+                match self { Self::Mssql(_) => $crate::mssql::ID, Self::Postgres(_) => $crate::postgres::ID, Self::Mysql(_) => $crate::mysql::ID, Self::Clickhouse(_) => $crate::clickhouse::ID, }
+            }
+        }
+
+        impl From<$crate::mssql::dataset::IncidentFamily> for $families {
+            fn from(own: $crate::mssql::dataset::IncidentFamily) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $families> for Option<&'a $crate::mssql::dataset::IncidentFamily> {
+            fn from(any: &'a $families) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $families::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::clickhouse::own_conditions::ClickhouseConditionFamily> for $families {
+            fn from(own: $crate::clickhouse::own_conditions::ClickhouseConditionFamily) -> Self {
+                Self::Clickhouse(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $families> for Option<&'a $crate::clickhouse::own_conditions::ClickhouseConditionFamily> {
+            fn from(any: &'a $families) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $families::Clickhouse(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<::core::convert::Infallible> for $families {
+            fn from(none: ::core::convert::Infallible) -> Self {
+                match none {}
+            }
+        }
+
+        impl<'a> From<&'a $families> for Option<&'a ::core::convert::Infallible> {
+            fn from(_: &'a $families) -> Self {
+                None
+            }
+        }
+
+        impl From<$crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> for $conditions {
+            fn from(own: $crate::mssql::diagnostic_signal::original::MssqlOriginalCondition) -> Self {
+                Self::Mssql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $conditions> for Option<&'a $crate::mssql::diagnostic_signal::original::MssqlOriginalCondition> {
+            fn from(any: &'a $conditions) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $conditions::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::postgres::own_conditions::PostgresOriginalCondition> for $conditions {
+            fn from(own: $crate::postgres::own_conditions::PostgresOriginalCondition) -> Self {
+                Self::Postgres(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $conditions> for Option<&'a $crate::postgres::own_conditions::PostgresOriginalCondition> {
+            fn from(any: &'a $conditions) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $conditions::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::mysql::own_conditions::MysqlOriginalCondition> for $conditions {
+            fn from(own: $crate::mysql::own_conditions::MysqlOriginalCondition) -> Self {
+                Self::Mysql(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $conditions> for Option<&'a $crate::mysql::own_conditions::MysqlOriginalCondition> {
+            fn from(any: &'a $conditions) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $conditions::Mysql(own) => Some(own), _ => None }
+            }
+        }
+
+        impl From<$crate::clickhouse::own_conditions::ClickhouseCondition> for $conditions {
+            fn from(own: $crate::clickhouse::own_conditions::ClickhouseCondition) -> Self {
+                Self::Clickhouse(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        impl<'a> From<&'a $conditions> for Option<&'a $crate::clickhouse::own_conditions::ClickhouseCondition> {
+            fn from(any: &'a $conditions) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $conditions::Clickhouse(own) => Some(own), _ => None }
             }
         }
     };

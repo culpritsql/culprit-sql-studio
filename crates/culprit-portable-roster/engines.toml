@@ -52,6 +52,8 @@ plan_rules = [
 # recipe is the type of the focused questions that only this engine can ask.
 # incidents names the types of the incidents that this engine finds in its own captures, and of the captures that hold them.
 # verdict is the type of the reasons that its server gives for them, if it gives any.
+# conditions names the type of the troubles that the server's own records show, and of the captures that hold them besides
+# its log, if there are any.
 
 # The groups of questions that an engine's own facts answer. An engine answers a group whole or not at all: naming a
 # group in its `answers` makes the compiler ask it for every answer of that group.
@@ -101,6 +103,7 @@ datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQu
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 recipe = "focused_recipe::MssqlFocusedRecipeKind"
 incidents = { incident = "diagnostic_incident::MssqlDiagnosticIncident", family = "diagnostic_incident::MssqlIncidentFamily" }
+conditions = { condition = "diagnostic_signal::original::MssqlOriginalCondition", family = "dataset::IncidentFamily" }
 reports = "own_reports::MssqlReport"
 kept = { scan = "snapshot_facts::MssqlSnapshotFacts", table = "catalog::projection::MssqlTableExt", index = "catalog::projection::MssqlIndexExt", query = "query_store::compilation::CompileHistory" }
 prepared = "own_checks::MssqlPrepared"
@@ -128,6 +131,7 @@ histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
 gauge = "replication::PostgresReplicationGauge"
 incidents = { incident = "diagnostic_incident::PostgresDiagnosticIncident", family = "incident_history::PostgresIncidentFamily" }
+conditions = { condition = "own_conditions::PostgresOriginalCondition" }
 kept = { table = "timescale::HypertableStorage" }
 
 [[engines]]
@@ -174,6 +178,7 @@ datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "sourc
 histories = true
 gauge = "replication_trends::MysqlReplicationGauge"
 incidents = { incident = "diagnostic_incident::MysqlDiagnosticIncident", family = "incidents::MysqlIncidentFamily", verdict = "incidents::MysqlVerdict" }
+conditions = { condition = "own_conditions::MysqlOriginalCondition" }
 
 [[engines]]
 package = "culprit-sqlite-portable"
@@ -214,4 +219,5 @@ package = "culprit-clickhouse-knowledge"
 fact = "evidence::ClickhouseFact"
 over = []
 answers = ["samples", "request_work", "scopes", "selections"]
+conditions = { condition = "own_conditions::ClickhouseCondition", family = "own_conditions::ClickhouseConditionFamily" }
 kept = { query = "evidence::ClickHouseQueryResources" }

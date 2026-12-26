@@ -315,6 +315,22 @@ class EngineRosterTests(unittest.TestCase):
             row["knowledge"].pop("incidents", None)
         self.assertNotIn("engine_incidents", roster.render_knowledge_union(roster.parse_manifest(nobody)))
 
+    def test_every_engine_whose_records_show_a_trouble_answers_for_it(self):
+        text = roster.render_knowledge_union(self.manifest)
+        conditions = text.split("macro_rules! engine_conditions")[1].split("macro_rules!")[0]
+        asked = text.split("(conditions, ")[1].split("};")[0]
+        for owner in self.manifest.owners:
+            module, own = f"$crate::{owner.tag.replace('-', '_')}", owner.knowledge.conditions
+            for kind in ("condition", "family"):
+                path = getattr(own, kind, None)
+                shown = conditions.count(f"            {owner.variant}({module}::{path}),")
+                self.assertEqual(shown, 1 if path else 0, f"{owner.tag} {kind}")
+            self.assertEqual(f"$each({module}::ID, $($union)+::{owner.variant})" in asked, own is not None, owner.tag)
+        nobody = deepcopy(self.data)
+        for row in nobody["engines"]:
+            row["knowledge"].pop("conditions", None)
+        self.assertNotIn("engine_conditions", roster.render_knowledge_union(roster.parse_manifest(nobody)))
+
     def test_only_the_engine_that_asks_a_focused_question_states_its_rules(self):
         text = roster.render_knowledge_union(self.manifest)
         recipes = text.split("macro_rules! engine_recipes")[1].split("macro_rules!")[0]
@@ -352,6 +368,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"incidents": {"incident": "incidents::Own", "family": "own()"}}, "incidents must be the paths of two Rust types"),
             ({"kept": {"table": "table()"}}, "table must be the path of a Rust type"),
             ({"kept": {"column": "Column"}}, "kept must name types for scan, table, index, query"),
+            ({"conditions": {"family": "conditions::Family"}}, "conditions must be the path of a Rust type"),
+            ({"conditions": {"condition": "own()"}}, "conditions must be the path of a Rust type"),
             ({"limit": 5}, "knowledge must declare"),
         )
         for change, message in cases:

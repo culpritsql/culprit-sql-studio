@@ -17,7 +17,7 @@ mod sequences_tests;
 mod source;
 mod verdict;
 
-pub(super) use own::ByRow;
+pub(super) use own::{ByRow, read_of, view_of};
 pub(super) use source::shared_extent;
 
 culprit_knowledge_roster::engine_incidents! {

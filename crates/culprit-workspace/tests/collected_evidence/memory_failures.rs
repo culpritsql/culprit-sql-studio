@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::telemetry::EngineConditionSource;
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -8,6 +9,7 @@ use culprit_model::{
     message,
     plan::digest,
 };
+use culprit_mssql::dataset::IncidentFamily;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
@@ -401,7 +403,9 @@ async fn original_instance_qualification_and_missing_pool_process_authority_are_
         } else {
             assert!(matches!(
                 expected,
-                DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::MemoryFailures }
+                DiagnosticInputQualification::Qualified {
+                    source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::MemoryFailures))
+                }
             ));
         }
         assert_eq!(fixture.recovery_object_reads(), opened);

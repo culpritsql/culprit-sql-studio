@@ -97,15 +97,8 @@ impl ClickHouseOriginalCondition {
         self.subject.is_some() && self.incident.has_execution_lookup()
     }
 
-    pub fn fits_scope(
-        &self,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        source: &str,
-        scope: MeasurementScope,
-    ) -> bool {
-        diagnostic_measurement(target, partition, source) == Some(scope)
-            && scope == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
+    pub fn fits_measurement(&self, measured: MeasurementScope) -> bool {
+        measured == if self.incident.is_shared_node() { MeasurementScope::Node } else { MeasurementScope::Database }
     }
 
     pub fn execution_lookup(
@@ -351,6 +344,8 @@ mod meaning_key_tests {
         owns_operational_meaning,
     };
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
+    use crate::own_conditions::ClickhouseConditionFamily;
+    use culprit_check_kit::own_conditions::ConditionFamily;
     use culprit_model::{DatabaseIdentity, EngineId, ErrorDetail, SourceId, error_detail::DeliveryProblem};
     use culprit_protocol::{CollectionTarget, MeaningKey, SourcePartition, TelemetryStream};
 
@@ -403,8 +398,12 @@ mod meaning_key_tests {
             let source = CLICKHOUSE_OPERATIONAL_SOURCE;
             let partition = SourcePartition::Target;
             assert_eq!(diagnostic_measurement(&target, &partition, source).is_some(), expected);
-            assert_eq!(condition.fits_scope(&target, &partition, source, MeasurementScope::Database), expected);
-            assert!(!condition.fits_scope(&target, &partition, source, MeasurementScope::Node));
+            let kept = |measured| {
+                ClickhouseConditionFamily::Operational.qualify(&target, &partition, source) == Ok(measured)
+                    && condition.fits_measurement(measured)
+            };
+            assert_eq!(kept(MeasurementScope::Database), expected);
+            assert!(!kept(MeasurementScope::Node));
         }
     }
 }

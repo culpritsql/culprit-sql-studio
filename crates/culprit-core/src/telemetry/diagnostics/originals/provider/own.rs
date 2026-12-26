@@ -15,7 +15,7 @@ use culprit_check_kit::{
 use culprit_model::{EngineId, MeasurementScope, i18n::Message};
 use culprit_protocol::{
     own_incidents::{IncidentFamily, OwnIncident},
-    own_rows::{Lends, RowView},
+    own_rows::{FactOwner, Lends, RowView},
 };
 use std::{collections::BTreeMap, marker::PhantomData, sync::LazyLock};
 
@@ -75,6 +75,35 @@ where
     (engine, Box::new(Of::<Own>(PhantomData)))
 }
 
+/// The capture as this engine sees it.
+pub(in crate::telemetry::diagnostics::originals) fn read_of<Own: FactOwner>(
+    source: &CollectionDescription,
+) -> Option<IncidentRead<'_, Own, CollectionDescription>>
+where
+    EngineFact: Lends<Own>,
+    Option<Own::Dataset>: From<NativeDataset>,
+{
+    let snapshot = source.observation.snapshot()?;
+    let recorded = match &source.observation {
+        SourceObservation::Snapshot { header: None, scope: None, .. } => Recorded::Nothing,
+        SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::Acquisition { .. }), scope: None, ..
+        } => Recorded::Acquisition,
+        SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
+            Lends::<Own>::lend(scope).map_or(Recorded::Other, Recorded::Scope)
+        }
+        _ => Recorded::Other,
+    };
+    Some(IncidentRead { source, dataset: snapshot.dataset.try_map_native(Option::from)?, recorded })
+}
+
+pub(in crate::telemetry::diagnostics::originals) fn view_of<Own>(row: &Observation) -> RowView<'_, Own, Observation>
+where
+    EngineFact: Lends<Own>,
+{
+    RowView { own: row.body.engine_fact().and_then(Lends::lend), row }
+}
+
 struct Of<Own>(PhantomData<fn() -> Own>);
 
 type Incident<Own> = <Own as OwnIncidents<CollectionDescription, Observation>>::Incident;
@@ -86,30 +115,9 @@ where
     EngineFact: Lends<Own>,
     Option<Own::Dataset>: From<NativeDataset>,
 {
-    fn read(source: &CollectionDescription) -> Option<IncidentRead<'_, Own, CollectionDescription>> {
-        let snapshot = source.observation.snapshot()?;
-        let recorded = match &source.observation {
-            SourceObservation::Snapshot { header: None, scope: None, .. } => Recorded::Nothing,
-            SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::Acquisition { .. }),
-                scope: None,
-                ..
-            } => Recorded::Acquisition,
-            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
-                Lends::<Own>::lend(scope).map_or(Recorded::Other, Recorded::Scope)
-            }
-            _ => Recorded::Other,
-        };
-        Some(IncidentRead { source, dataset: snapshot.dataset.try_map_native(Option::from)?, recorded })
-    }
-
-    fn view(row: &Observation) -> RowView<'_, Own, Observation> {
-        RowView { own: row.body.engine_fact().and_then(Lends::lend), row }
-    }
-
     fn row(record: &TelemetryRecord) -> Option<IncidentRow<'_, Own, Observation>> {
         Some(match record {
-            TelemetryRecord::Operational(row) => IncidentRow::Operational(Self::view(row)),
+            TelemetryRecord::Operational(row) => IncidentRow::Operational(view_of(row)),
             TelemetryRecord::Replication(row) => IncidentRow::Replica {
                 source: &row.source,
                 sample: match &row.fact {
@@ -134,7 +142,7 @@ where
     OriginalObservationVerdict: From<<Incident<Own> as OwnIncident>::Verdict>,
 {
     fn classify(&self, source: &CollectionDescription) -> Option<(ProviderIncidentSource, MeasurementScope)> {
-        let read = Self::read(source)?;
+        let read = read_of(source)?;
         let mut fitting = Own::families(&read).iter().filter_map(|&family| {
             let measurement = family.measurement(&source.target, &source.partition, &source.source)?;
             Some((family.into(), measurement))
@@ -150,7 +158,7 @@ where
         record: &TelemetryRecord,
     ) -> Option<EngineIncident> {
         let family = *Option::<&Family<Own>>::from(&family)?;
-        Own::incident(family, &Self::read(source)?, &Self::row(record)?).map(EngineIncident::from)
+        Own::incident(family, &read_of(source)?, &Self::row(record)?).map(EngineIncident::from)
     }
 
     fn incidents_of_all<'a>(
@@ -160,8 +168,8 @@ where
         records: &[&'a TelemetryRecord],
     ) -> Option<ByRow<'a>> {
         let family = *Option::<&Family<Own>>::from(&family)?;
-        let rows: Vec<_> = records.iter().map(|record| Some(Self::view(record.operational()?))).collect();
-        let found = Own::incidents_of_all(family, &Self::read(source)?, &rows)?;
+        let rows: Vec<_> = records.iter().map(|record| Some(view_of(record.operational()?))).collect();
+        let found = Own::incidents_of_all(family, &read_of(source)?, &rows)?;
         let placed = |(place, incident): (usize, Incident<Own>)| {
             let row = records.get(place)?.operational()?;
             Some(((row.source.as_str(), row.key.as_str()), incident.into()))
@@ -176,7 +184,7 @@ where
         record: &TelemetryRecord,
     ) -> Option<bool> {
         let incident = Option::<&Incident<Own>>::from(incident)?;
-        Own::still_says(incident, &Self::read(source)?, &Self::row(record)?)
+        Own::still_says(incident, &read_of(source)?, &Self::row(record)?)
     }
 
     fn is_over(
@@ -185,7 +193,7 @@ where
         source: &CollectionDescription,
         record: &TelemetryRecord,
     ) -> bool {
-        let asked = Option::<&Family<Own>>::from(&family).zip(Self::read(source)).zip(Self::row(record));
+        let asked = Option::<&Family<Own>>::from(&family).zip(read_of(source)).zip(Self::row(record));
         asked.is_some_and(|((&family, read), row)| Own::is_over(family, &read, &row))
     }
 
@@ -196,7 +204,7 @@ where
         record: &TelemetryRecord,
     ) -> Option<OriginalObservationVerdict> {
         let incident = Option::<&Incident<Own>>::from(incident)?;
-        Own::verdict(incident, &Self::read(source)?, &Self::row(record)?).map(OriginalObservationVerdict::from)
+        Own::verdict(incident, &read_of(source)?, &Self::row(record)?).map(OriginalObservationVerdict::from)
     }
 
     fn detail(
@@ -206,10 +214,10 @@ where
         record: &TelemetryRecord,
     ) -> Option<Message> {
         let incident = Option::<&Incident<Own>>::from(incident)?;
-        Own::detail(incident, &Self::read(source)?, &Self::row(record)?)
+        Own::detail(incident, &read_of(source)?, &Self::row(record)?)
     }
 
     fn extent(&self, source: &CollectionDescription, row: &Observation) -> Option<Extent> {
-        Own::extent(&Self::read(source)?, &Self::view(row))
+        Own::extent(&read_of(source)?, &view_of(row))
     }
 }

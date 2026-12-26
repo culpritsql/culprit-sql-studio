@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
+    CollectionDescription, DiagnosticOriginalCondition, EngineCondition, EngineConditionSource, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use chrono::{DateTime, Utc};
 use culprit_clickhouse_knowledge::evidence::{
@@ -10,6 +10,7 @@ use culprit_clickhouse_knowledge::evidence::{
 };
 use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
+use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 use culprit_model::{
     MeasurementScope,
     coverage::StateSourceCoverage,
@@ -26,10 +27,9 @@ fn capture_holds(point: ClickHouseObservation, source: &CollectionDescription) -
 #[test]
 fn original_condition_keeps_the_canonical_diagnostic_wire_and_owner() {
     let subject = "a".repeat(64);
-    let condition = DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-        incident: ClickHouseIncident::PartsLimit,
-        subject: Some(subject.clone()),
-    });
+    let condition = DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+        ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some(subject.clone()) },
+    )));
     let expected = format!(r#"{{"kind":"click-house","incident":"parts-limit","subject":"{subject}"}}"#);
     assert_eq!(serde_json::to_string(&condition).unwrap(), expected);
     assert_eq!(serde_json::from_str::<DiagnosticOriginalCondition>(&expected).unwrap(), condition);
@@ -273,7 +273,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             )),
         ));
         assert!(
-            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {incident,subject:Some(_)})) if incident.is_shared_node())
+            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.is_shared_node())
         );
     }
     assert_eq!(source.diagnostic_scope().unwrap().measurement_scope, culprit_model::MeasurementScope::Node);
@@ -310,7 +310,9 @@ fn an_investigation_keeps_its_own_request_from_the_selection_to_the_retained_ran
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         population: DiagnosticPopulation::Source {
-            source: DiagnosticSourceKind::ClickHouseOperational,
+            source: DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(
+                ClickhouseConditionFamily::Operational,
+            )),
             range: TelemetryRange::Current,
         },
         measurement_scope: culprit_model::MeasurementScope::Database,

@@ -6,8 +6,8 @@ use super::{
     TS, TelemetryRecord, invalid,
 };
 use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident, RecordedTrouble};
-use culprit_check_kit::who;
-use culprit_checks::{blocking::is_empty_queue, work_share::incident};
+use culprit_check_kit::{own_conditions::ConditionTitle, who};
+use culprit_checks::work_share::incident;
 use culprit_model::{
     Digest,
     i18n::{Message, MessageValue},
@@ -18,14 +18,15 @@ use culprit_model::{
 };
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{OriginalAcquisition, RecoveryInventory, RevisionEpisode};
-use culprit_protocol::recipes::{Asks, SharedTrigger, Trigger};
+use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
-use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
+mod conditions;
+pub(crate) use conditions::logged_failure;
+pub use conditions::{EngineCondition, EngineConditionSource};
 mod provider;
 use provider::{ByRow, shared_extent};
 pub use provider::{EngineIncident, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource};
@@ -39,24 +40,20 @@ pub use qualification::{DiagnosticInputQualification, diagnostic_original_input_
 #[engine_owners(owner = Self::admission_owner)]
 pub enum DiagnosticSourceKind {
     Provider(ProviderIncidentSource),
-    ClickHouseOperational,
-    MemoryFailures,
     NativeFailures,
-    Cleanup,
-    TaskSpace,
     QueryHistory,
-    WorkerQueues,
     Deadlocks,
     StatementCounters,
+    #[serde(untagged)]
+    Engine(EngineConditionSource),
 }
 impl DiagnosticSourceKind {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
-            Self::ClickHouseOperational => Some(crate::engines::admission_ids::CLICKHOUSE),
-            Self::MemoryFailures | Self::Cleanup | Self::TaskSpace | Self::QueryHistory | Self::WorkerQueues => {
-                Some(crate::engines::admission_ids::MSSQL)
+            Self::QueryHistory => Some(crate::engines::admission_ids::MSSQL),
+            Self::Provider(_) | Self::Engine(_) | Self::NativeFailures | Self::Deadlocks | Self::StatementCounters => {
+                None
             }
-            Self::Provider(_) | Self::NativeFailures | Self::Deadlocks | Self::StatementCounters => None,
         }
     }
 
@@ -89,14 +86,9 @@ impl culprit_protocol::diagnostic_scope::DiagnosticSource for DiagnosticSourceKi
         match self {
             Self::QueryHistory => DiagnosticPeriod::NativeInterval,
             Self::Deadlocks => DiagnosticPeriod::TimeWindow,
-            Self::Provider(_)
-            | Self::ClickHouseOperational
-            | Self::MemoryFailures
-            | Self::NativeFailures
-            | Self::Cleanup
-            | Self::TaskSpace
-            | Self::StatementCounters
-            | Self::WorkerQueues => DiagnosticPeriod::Current,
+            Self::Provider(_) | Self::Engine(_) | Self::NativeFailures | Self::StatementCounters => {
+                DiagnosticPeriod::Current
+            }
         }
     }
 }
@@ -111,9 +103,6 @@ pub enum DiagnosticOriginalCondition {
     Provider {
         incident: ProviderIncident,
     },
-    ClickHouse(ClickHouseOriginalCondition),
-    MysqlError,
-    PostgresFailure,
     /// Retained deadlock graph occurrence from a qualified shared or database deadlock source.
     DeadlockEvent,
     /// The same failure of the same statement again and again in a server's log, where a single one means nothing.
@@ -131,8 +120,9 @@ pub enum DiagnosticOriginalCondition {
         /// The hour that opened it.
         opened: Box<HeavyStatement>,
     },
+    /// What only the engine itself knows from its server's records.
     #[serde(untagged)]
-    Mssql(MssqlOriginalCondition),
+    Engine(EngineCondition),
 }
 impl DiagnosticOriginalCondition {
     /// Only a provider's incident is explained by its own report. Any other event is complete once it is recorded.
@@ -151,13 +141,10 @@ impl DiagnosticOriginalCondition {
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::MysqlError => Some(crate::engines::admission_ids::MYSQL),
-            Self::PostgresFailure => Some(crate::engines::admission_ids::POSTGRES),
+            Self::Engine(condition) => Some(condition.owner()),
             Self::Provider { .. }
             | Self::DeadlockEvent
             | Self::RepeatedFailure { .. }
-            | Self::ClickHouse(_)
             | Self::HeavyStatement { .. } => None,
         }
     }
@@ -165,24 +152,20 @@ impl DiagnosticOriginalCondition {
     /// Each engine declares what it recorded itself. What every engine can record is declared here.
     #[deny(clippy::wildcard_enum_match_arm)]
     fn declared(&self) -> RecordedTrouble {
-        // The log says which statement failed, and why.
-        let failed = |limit| (limit, who::FAILED_STATEMENT, Trigger::Own(Asks::OwnReport));
         let (limit, responsible, trigger) = match self {
             Self::Provider { incident } => {
                 let native = incident.native();
                 (incident.incident_limit(), native.responsible(), native.trigger())
             }
-            Self::ClickHouse(condition) => return condition.declared(),
-            Self::Mssql(condition) => return condition.declared(),
+            Self::Engine(condition) => return condition.known().declared(),
             Self::DeadlockEvent => (
                 IncidentLimit::Once("the server ended the work of one of them"),
                 who::DEADLOCK,
                 Trigger::Shared(SharedTrigger::Deadlock),
             ),
-            Self::MysqlError | Self::PostgresFailure => {
-                failed(IncidentLimit::Once("only failures that count once become this condition"))
+            Self::RepeatedFailure { .. } => {
+                return RecordedTrouble { limit: IncidentLimit::SAME_EVENT, ..RecordedTrouble::LOGGED_FAILURE };
             }
-            Self::RepeatedFailure { .. } => failed(IncidentLimit::SAME_EVENT),
             Self::HeavyStatement { opened } if opened.is_about_failures() => (
                 IncidentLimit::Decided("it failed far more often in an hour than in the hours before"),
                 who::STOPPED_STATEMENT,
@@ -213,12 +196,14 @@ impl DiagnosticOriginalCondition {
         let of = |kind| message!("view.incident_history.condition", kind = MessageValue::keyword(kind));
         match self {
             Self::Provider { incident } => incident.native().title(),
-            Self::ClickHouse(condition) => condition.investigation_label(),
-            Self::Mssql(condition) => condition.investigation_label().unwrap_or_else(|| of("other")),
+            Self::Engine(condition) => match condition.known().title() {
+                ConditionTitle::Own(title) => title,
+                ConditionTitle::Failure => of("failure"),
+                ConditionTitle::Other => of("other"),
+            },
             Self::HeavyStatement { opened } => incident::title(opened).unwrap_or_else(|| of("other")),
             Self::DeadlockEvent => of("deadlock"),
-            // Whatever else a server recorded is a failure.
-            _ => of("failure"),
+            Self::RepeatedFailure { .. } => of("failure"),
         }
     }
 
@@ -237,19 +222,15 @@ impl DiagnosticOriginalCondition {
 
     fn is_valid(&self) -> bool {
         match self {
-            Self::Mssql(condition) => condition.is_valid(),
+            Self::Engine(condition) => condition.known().is_valid(),
             Self::Provider { incident } => incident.native().is_valid(),
-            Self::ClickHouse(condition) => condition.is_valid(),
             Self::HeavyStatement { opened } => opened.is_valid(),
             Self::RepeatedFailure { error, .. } => valid_evidence_key(error),
-            Self::MysqlError | Self::PostgresFailure | Self::DeadlockEvent => true,
+            Self::DeadlockEvent => true,
         }
     }
 
     pub(super) fn accepts_identity(&self, key: &NativeRecordIdentity) -> bool {
-        if let Self::Mssql(condition) = self {
-            return condition.accepts_identity(key);
-        }
         if !self.is_valid() || !key.is_valid() {
             return false;
         }
@@ -260,10 +241,7 @@ impl DiagnosticOriginalCondition {
                 Self::HeavyStatement { .. },
                 NativeRecordIdentity::Runtime(_) | NativeRecordIdentity::Operational { .. },
             ) => true,
-            (
-                Self::ClickHouse(_) | Self::MysqlError | Self::PostgresFailure | Self::RepeatedFailure { .. },
-                NativeRecordIdentity::Operational { .. },
-            ) => true,
+            (Self::Engine(_) | Self::RepeatedFailure { .. }, NativeRecordIdentity::Operational { .. }) => true,
             _ => false,
         }
     }
@@ -273,11 +251,10 @@ impl DiagnosticOriginalCondition {
     #[deny(clippy::wildcard_enum_match_arm)]
     fn group_namespace(&self) -> Option<&'static str> {
         match self {
-            Self::ClickHouse(condition) => condition.group_namespace(),
-            Self::Mssql(condition) => condition.group_namespace(),
+            Self::Engine(condition) => condition.known().group_namespace(),
             Self::Provider { incident } => incident.native().group_namespace(),
             Self::RepeatedFailure { .. } => Some("diagnostic-repeated-failure-v1"),
-            Self::MysqlError | Self::PostgresFailure | Self::DeadlockEvent | Self::HeavyStatement { .. } => None,
+            Self::DeadlockEvent | Self::HeavyStatement { .. } => None,
         }
     }
 
@@ -306,7 +283,7 @@ impl DiagnosticOriginalCondition {
 
     pub(super) fn has_current_lifecycle(&self) -> bool {
         match self {
-            Self::Mssql(condition) => condition.has_current_lifecycle(),
+            Self::Engine(condition) => condition.known().has_current_lifecycle(),
             Self::HeavyStatement { .. } => true,
             Self::Provider { incident } => {
                 incident.native().recovery_policy()
@@ -331,25 +308,9 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
-            (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
-                Self::ClickHouse(source.qualified_columnar_point(row).ok()?.incident()?)
+            (DiagnosticSourceKind::Engine(family), TelemetryRecord::Operational(row)) => {
+                Self::Engine(family.condition(source, row)?)
             }
-            (DiagnosticSourceKind::TaskSpace, TelemetryRecord::Operational(row)) => {
-                let (request, statement) = row.body.retaining_task_request(&source.target.engine())?;
-                Self::Mssql(MssqlOriginalCondition::TemporarySpace {
-                    request: request.clone(),
-                    statement_identity: statement.clone(),
-                })
-            }
-            (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
-                if shared_extent(source, row).is_some_and(|part| part.count > Some(0)) =>
-            {
-                Self::Mssql(MssqlOriginalCondition::WorkerQueue)
-            }
-            (
-                DiagnosticSourceKind::MemoryFailures | DiagnosticSourceKind::Cleanup,
-                TelemetryRecord::Operational(row),
-            ) => row.body.engine_fact()?.original_resource_condition(source_kind, &source.target.engine())?,
             _ => return None,
         };
         condition.is_valid().then_some(condition)
@@ -488,22 +449,9 @@ impl DiagnosticSourceKind {
             return Ok(OriginalAcquisition::Point(at));
         };
         let mut inventory = RecoveryInventory::from_snapshot(snapshot)?;
-        if self == Self::Cleanup && originals.rows().iter().all(|row| row.record.operational().is_some()) {
-            let points = originals.rows().iter().filter_map(|row| row.record.operational()?.cleanup_boundary());
-            let cleared = culprit_mssql::operations::transactions::cleared_boundary(
-                &source.target.engine(),
-                &snapshot.sources,
-                points,
-            );
-            inventory = inventory.with_cleared_source(cleared);
-        }
-        if self == Self::WorkerQueues {
-            let rows = originals.rows().iter().filter_map(|row| row.record.operational());
-            let parts: Vec<_> =
-                rows.filter_map(|row| Some((row.source.as_str(), shared_extent(source, row)?))).collect();
-            let queue = parts.first().map(|(source, _)| *source);
-            let is_empty = is_empty_queue(parts.into_iter().map(|(_, part)| part));
-            inventory = inventory.with_cleared_source(queue.filter(|_| is_empty));
+        if let Self::Engine(family) = self {
+            let records: Vec<_> = originals.rows().iter().map(|row| row.record).collect();
+            inventory = inventory.with_cleared_source(family.cleared(source, &records));
         }
         Ok(OriginalAcquisition::Snapshot(inventory))
     }

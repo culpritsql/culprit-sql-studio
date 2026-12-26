@@ -5,10 +5,11 @@ use super::{
 use crate::facts::ClickHouseInvestigationSelection;
 use crate::telemetry::{
     CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector,
+    DiagnosticSourceKind, EngineCondition, EngineConditionSource, ExportedRecord, FocusedRecipeKind, RecipeSelector,
 };
 use culprit_clickhouse_knowledge::evidence::ClickHouseInvestigation;
 use culprit_clickhouse_knowledge::health::original::recorded_execution_target;
+use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -32,7 +33,9 @@ pub struct RecordedExecutionFocus {
 impl DiagnosticOriginalCondition {
     pub fn recorded_execution_selector(&self) -> Option<RecipeSelector> {
         match self {
-            Self::ClickHouse(condition) if condition.allows_recorded_execution() => {
+            Self::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(condition)))
+                if condition.allows_recorded_execution() =>
+            {
                 Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
             }
             _ => None,
@@ -57,7 +60,12 @@ impl RecordedExecutionFocus {
         let database = scope.target.database()?;
         (matches!(
             scope.population,
-            DiagnosticPopulation::Source { source: DiagnosticSourceKind::ClickHouseOperational, .. }
+            DiagnosticPopulation::Source {
+                source: DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(
+                    ClickhouseConditionFamily::Operational
+                )),
+                ..
+            }
         ) && recorded_execution_target(database, &scope.source))
         .then_some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
     }
@@ -67,7 +75,7 @@ impl RecordedExecutionFocus {
         row: &ExportedRecord,
         parent: &DiagnosticEvidenceRef,
     ) -> Option<Self> {
-        let DiagnosticOriginalCondition::ClickHouse(condition) =
+        let DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(condition))) =
             DiagnosticOriginalCondition::from_record(source, &row.record)?
         else {
             return None;

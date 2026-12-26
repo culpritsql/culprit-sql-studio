@@ -1,3 +1,4 @@
+use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 use culprit_clickhouse_knowledge::{
     evidence::{
         ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent,
@@ -5,6 +6,7 @@ use culprit_clickhouse_knowledge::{
     },
     health::original::ClickHouseOriginalCondition,
 };
+use culprit_core::telemetry::{EngineCondition, EngineConditionSource};
 use culprit_model::{
     error_detail::CollectionStop,
     interactive::ExplainMode,
@@ -246,7 +248,10 @@ async fn disposable_http_source() {
         provider.telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &admission }).unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
-    assert_eq!(diagnostic_original_source_kind(&description), Some(DiagnosticSourceKind::ClickHouseOperational));
+    assert_eq!(
+        diagnostic_original_source_kind(&description),
+        Some(DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(ClickhouseConditionFamily::Operational)))
+    );
     let mut cursor = None;
     let mut failures = 0;
     let mut saw_redacted_sample = false;
@@ -274,10 +279,12 @@ async fn disposable_http_source() {
                     {
                         assert!(matches!(
                             DiagnosticOriginalCondition::from_record(&description, &record),
-                            Some(DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
-                                incident: ClickHouseIncident::PartsLimit,
-                                ..
-                            }))
+                            Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(
+                                ClickhouseCondition::Recorded(ClickHouseOriginalCondition {
+                                    incident: ClickHouseIncident::PartsLimit,
+                                    ..
+                                })
+                            )))
                         ));
                     }
                     if let Some(ClickHouseObservation::ExecutionPressure(pressure)) = record.clickhouse_observation()

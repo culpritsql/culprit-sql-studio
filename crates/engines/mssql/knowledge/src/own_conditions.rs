@@ -1,0 +1,132 @@
+//! The troubles that SQL Server's own records show: tasks that wait for a worker, an old transaction, a lack of memory
+//! and temporary space that a request holds.
+
+use crate::{
+    agent_jobs::AgentObservation,
+    dataset::IncidentFamily as Family,
+    diagnostic_signal::original::MssqlOriginalCondition,
+    facts::MssqlFact,
+    operations::transactions::cleared_boundary,
+    own_scans::{ScanRow, ScanSource},
+    request_work::compiler::focus::CompilerEvidence,
+};
+use culprit_check_kit::{
+    incident_limit::is_empty_queue,
+    own_conditions::{ConditionFamily, OwnCondition, OwnConditions},
+    own_incidents::{IncidentRead, OwnIncidents},
+};
+use culprit_model::{MeasurementScope, Result};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
+    activity::{ActivityFocusSource, ActivityIndex, ActivityLock, RequestPoint, RequestSession},
+    own_rows::{RowSource, RowView, StoredRow},
+};
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
+
+impl ConditionFamily for Family {
+    fn qualify(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        _: &str,
+    ) -> std::result::Result<MeasurementScope, DiagnosticInputIneligibility> {
+        Family::qualify(self, target, partition)
+    }
+}
+
+impl<Session, Lock, Source, Row> OwnConditions<Source, Row> for Fact<Session, Lock, Source, Row>
+where
+    Session: RequestSession,
+    Lock: ActivityLock,
+    RequestPoint<Session, Lock>: Serialize,
+    Source: RowSource<Row> + ScanSource<Row> + ActivityFocusSource,
+    Row: ScanRow<Self> + AgentObservation + CompilerEvidence<Request = RequestPoint<Session, Lock>> + StoredRow,
+{
+    type Condition = MssqlOriginalCondition;
+
+    /// Its names don't claim a source for it alone.
+    fn reserves(_: &str) -> bool {
+        false
+    }
+
+    fn family(read: &IncidentRead<'_, Self, Source>) -> Option<Family> {
+        Family::for_dataset(read.dataset, &crate::ID)
+    }
+
+    fn condition(
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        row: &RowView<'_, Self, Row>,
+    ) -> Option<MssqlOriginalCondition> {
+        match family {
+            Family::WorkerQueues => {
+                let waiting = <Self as OwnIncidents<Source, Row>>::extent(read, row)?.count?;
+                (waiting > 0).then_some(MssqlOriginalCondition::WorkerQueue)
+            }
+            Family::TaskSpace => {
+                let MssqlFact::TaskSpace(task) = row.own? else { return None };
+                let (request, statement) = task.retaining_task_request::<Session, Lock>(&crate::ID)?;
+                Some(MssqlOriginalCondition::TemporarySpace {
+                    request: request.clone(),
+                    statement_identity: statement.clone(),
+                })
+            }
+            Family::MemoryFailures | Family::Cleanup => {
+                row.own?.original_resource_condition().filter(|condition| condition.family() == Some(family))
+            }
+        }
+    }
+
+    /// A session whose generation the server didn't confirm says nothing about who holds the space.
+    fn left_out(
+        family: Family,
+        _: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+    ) -> Result<BTreeSet<usize>> {
+        if family != Family::TaskSpace {
+            return Ok(BTreeSet::new());
+        }
+        let requests = || {
+            rows.iter().enumerate().filter_map(|(place, row)| {
+                let MssqlFact::TaskSpace(task) = row.as_ref()?.own? else { return None };
+                Some((place, task.request.as_ref()?))
+            })
+        };
+        let refused = ActivityIndex::observed_generation_refusals(requests().map(|(_, request)| request), |request| {
+            request.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE)
+        })?;
+        Ok(requests().filter(|(_, request)| refused.contains(&request.key.session)).map(|(place, _)| place).collect())
+    }
+
+    /// One row says who holds the cleanup back. The queue of a server can lie in many rows.
+    fn cleared<'a>(
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'a, Self, Row>>],
+    ) -> Option<&'a str> {
+        let source = |row: &RowView<'a, Self, Row>| StoredRow::sample(row.row).source.as_str();
+        match family {
+            Family::Cleanup if rows.iter().all(Option::is_some) => {
+                let boundaries = rows.iter().flatten().filter_map(|row| {
+                    let MssqlFact::MssqlCleanupHorizon(boundary) = row.own? else { return None };
+                    Some((source(row), boundary))
+                });
+                cleared_boundary(&crate::ID, &read.source.operational_header()?.sources, boundaries)
+            }
+            Family::WorkerQueues => {
+                let part = |row| Some((source(row), <Self as OwnIncidents<Source, Row>>::extent(read, row)?));
+                let parts: Vec<_> = rows.iter().flatten().filter_map(part).collect();
+                let queue = parts.first()?.0;
+                is_empty_queue(parts.into_iter().map(|(_, waiting)| waiting)).then_some(queue)
+            }
+            Family::Cleanup | Family::MemoryFailures | Family::TaskSpace => None,
+        }
+    }
+
+    fn failure() -> Option<MssqlOriginalCondition> {
+        Some(MssqlOriginalCondition::ExtendedEvent)
+    }
+}
