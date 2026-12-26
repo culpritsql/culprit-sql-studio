@@ -17,11 +17,9 @@ culprit-plans.workspace = true
 culprit-check-kit.workspace = true
 culprit-checks.workspace = true
 culprit-evidence.workspace = true
-culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 culprit-knowledge-roster = { path = "../culprit-knowledge-roster" }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
-culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 flate2 = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -41,5 +39,7 @@ culprit-sqlite-knowledge.workspace = true
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false }
 tokio.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
+culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
+culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
