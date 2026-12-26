@@ -1,7 +1,9 @@
 //! An incident of an engine that asks two follow-up questions of its own.
 use super::super::*;
 use crate::{
-    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    custody::EvidenceOrigin,
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{
         DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OriginalSpan, RecoveryBasis,
@@ -11,7 +13,8 @@ use crate::{
     replication_pressure::ReplicationMeasurement,
 };
 use culprit_model::{
-    DatabaseIdentity, EngineId, i18n::Message, identity::SharedResourceIdentity, workload::family::StatementId,
+    CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, i18n::Message,
+    identity::SharedResourceIdentity, workload::family::StatementId,
 };
 
 const ENGINE: EngineId = EngineId::from_static("primary");
@@ -21,12 +24,26 @@ pub(super) fn database() -> CollectionTarget {
 }
 /// The row of this observation.
 pub(super) fn evidence(observation: &str) -> DiagnosticEvidenceRef {
-    serde_json::from_value(serde_json::json!({
-        "capture": { "observation_id": observation }, "manifest_sha256": "", "source_scope_id": "",
-        "stream": "operational-samples", "native_key": { "kind": "query-definition", "data": "task" },
-        "batch_id": "", "record_id": "", "payload_sha256": "", "representation_version": 1, "row_ordinal": 0,
-    }))
-    .unwrap()
+    let digest = |name: &str| Digest::sha256(name.as_bytes()).into_string();
+    let stream = TelemetryStream::OperationalSamples;
+    let row = DiagnosticEvidenceRef {
+        origin: EvidenceOrigin::Capture,
+        capture: CaptureIdentity {
+            observation_id: observation.into(),
+            revision: Some(CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() }),
+        },
+        manifest_sha256: digest(observation),
+        source_scope_id: digest("waits"),
+        stream,
+        native_key: NativeRecordIdentity::Operational { source: "waits".into(), key: digest("task") },
+        batch_id: batch_id(observation, stream).unwrap(),
+        record_id: digest("row"),
+        payload_sha256: digest("payload"),
+        representation_version: REPRESENTATION_VERSION,
+        row_ordinal: 0,
+    };
+    assert!(row.is_valid());
+    row
 }
 
 /// What this engine never records.
