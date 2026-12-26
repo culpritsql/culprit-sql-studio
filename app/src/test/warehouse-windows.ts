@@ -55,7 +55,7 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
     next: request.after == null ? { selection_key: "e".repeat(64), position: { resource_id: "a".repeat(64), source_id: "b".repeat(64), range_id: "c".repeat(64) } } : null,
     incidents: incident.report, incident_limitations: incident.analysis_limitations,
     answers: { cases: 3, worst: [{ kind: "finding", case_id: "presentation:window", analysis_id: "d".repeat(64), title: marker,
-      headline: "One statement took <b>most</b> of the run time.", statement: "supported", sql: "SELECT '<script>ranked</script>'",
+      headline: "One statement took <b>most</b> of the run time.", statement: { kind: "suffered", sql: "SELECT '<script>ranked</script>'" },
       status: "candidates-only", confidence: "medium", score: 40, action: "Historical action", is_open: true,
       seen_from: request.window.from, seen_until: request.window.until, readings: 1 }] },
     published: [{ context: { capture: gold, description: { analysis_id: "d".repeat(64),

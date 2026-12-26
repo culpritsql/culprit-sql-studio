@@ -4,8 +4,9 @@ use crate::{blocking::transaction_name, work_share::kind};
 use culprit_model::{
     Counter, LocalizedText, NativeQueryIdentity, Unit,
     derived_diagnosis::{
-        DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis, DerivedObjectKind, DerivedPartKind,
-        DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState, DerivedUnseen, DerivedWaitBasis,
+        AnsweredStatementKind, DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis,
+        DerivedObjectKind, DerivedPartKind, DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState,
+        DerivedUnseen, DerivedWaitBasis,
     },
     finding::Confidence,
     i18n::{Message, MessageValue},
@@ -299,6 +300,19 @@ pub(super) fn why(known: &Statement, of: &DerivedParticipant) -> Vec<Message> {
         Statement::Responsible { statement } => {
             vec![message!("view.case.statement.responsible"), proof_message(statement.proof())]
         }
+    }
+}
+
+/// The same in a list, which shows one statement of each case. There, nobody may take a statement that waited for the one
+/// that is responsible.
+pub fn answered(kind: AnsweredStatementKind) -> Message {
+    match kind {
+        AnsweredStatementKind::Responsible => message!("view.case.statement.responsible"),
+        AnsweredStatementKind::Supported => message!("view.case.statement.supported"),
+        AnsweredStatementKind::Possible => message!("view.case.statement.possible"),
+        AnsweredStatementKind::Suffered => message!("view.case.statement.suffered"),
+        AnsweredStatementKind::Current => message!("view.case.statement.current"),
+        AnsweredStatementKind::Previous => message!("view.case.statement.previous"),
     }
 }
 

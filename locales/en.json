@@ -11250,6 +11250,7 @@
   "view.case.statement.name.native": "the statement {id}",
   "view.case.statement.name.query": "query {id}",
   "view.case.statement.name.unknown": "another statement",
+  "view.case.statement.possible": "One of a few statements is responsible, and this may be the one.",
   "view.case.statement.previous": "It ran this statement last and was idle then. That alone doesn't make the statement responsible.",
   "view.case.statement.responsible": "This statement is responsible.",
   "view.case.statement.suffered": "This statement waited, failed or was slow.",

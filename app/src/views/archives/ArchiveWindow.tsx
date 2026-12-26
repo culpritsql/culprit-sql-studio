@@ -9,6 +9,7 @@ import type { WindowPublishedChange } from "../../gen/WindowPublishedChange";
 import { ObservationList } from "../../components/ObservationList";
 import { ChangesSummary } from "../../components/WhatChanged";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
+import { answeredStatement } from "../../lib/case-words";
 import { count, duration } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { ArchiveIncident } from "./ArchiveIncident";
@@ -53,7 +54,7 @@ function Answers({ listed: { cases, worst } }: { listed: RankedAnswers }) {
     <ol>{worst.map((answer) => <li key={`${answer.kind} ${answer.case_id}`}>
       <strong>{text(answer.title)}</strong>
       {answer.headline && <p>{text(answer.headline)}</p>}
-      {answer.sql && <pre>{text(answer.sql)}</pre>}
+      {answer.statement?.sql && <><p>{answeredStatement(answer.statement.kind)}</p><pre>{text(answer.statement.sql)}</pre></>}
     </li>)}</ol>
   </section>;
 }

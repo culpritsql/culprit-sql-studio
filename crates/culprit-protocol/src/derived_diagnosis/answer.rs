@@ -24,6 +24,17 @@ pub enum DerivedAnswerKind {
     Finding,
 }
 
+/// The statement to look at first. Its text never stands without what it is in the case, because it can be the one that
+/// had to wait.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct RankedStatement {
+    pub kind: AnsweredStatementKind,
+    /// The beginning of its text, without values. `None` if nobody could read it.
+    pub sql: Option<String>,
+}
+
 /// One line of the list that a reader sees first. The whole answer is in the incident or the finding with this ID.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -36,9 +47,7 @@ pub struct RankedAnswer {
     pub title: String,
     /// Who or what is responsible, or that it isn't known. `None` if the title says it.
     pub headline: Option<String>,
-    pub statement: Option<AnsweredStatementKind>,
-    /// The beginning of its text, without values.
-    pub sql: Option<String>,
+    pub statement: Option<RankedStatement>,
     pub status: DerivedAttributionStatus,
     pub confidence: Confidence,
     /// From 0 to 100. Incidents and findings are on the same scale.
@@ -135,6 +144,12 @@ impl DerivedCase {
         self.headline.as_ref().or(self.confidence.reasons.first()).map(|said| said.text().to_string())
     }
 
+    fn ranked_statement(&self) -> Option<RankedStatement> {
+        let (kind, _) = self.first_statement()?;
+        let sql = self.first_sql().map(|sql| format::text_excerpt(&sql, MOST_SQL_CHARACTERS));
+        Some(RankedStatement { kind, sql })
+    }
+
     fn answered_statement(&self) -> Option<AnsweredStatement> {
         let (kind, first) = self.first_statement()?;
         let (queries, plans) = first.history.as_ref().map(DerivedHistoryMatch::found).unwrap_or_default();
@@ -156,8 +171,7 @@ impl DerivedIncident {
             analysis_id: self.analysis_id.clone(),
             title: self.entry.title.as_str().to_owned(),
             headline: case.in_one_sentence(),
-            statement: case.first_statement().map(|(kind, _)| kind),
-            sql: case.first_sql().map(|sql| format::text_excerpt(&sql, MOST_SQL_CHARACTERS)),
+            statement: case.ranked_statement(),
             status: case.status,
             confidence: case.confidence.level,
             score: case.impact.score,
@@ -195,8 +209,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             analysis_id: analysis_id.to_owned(),
             title: self.finding.title.clone(),
             headline: case.in_one_sentence(),
-            statement: case.first_statement().map(|(kind, _)| kind),
-            sql: case.first_sql().map(|sql| format::text_excerpt(&sql, MOST_SQL_CHARACTERS)),
+            statement: case.ranked_statement(),
             status: case.status,
             confidence: case.confidence.level,
             score: case.impact.score,

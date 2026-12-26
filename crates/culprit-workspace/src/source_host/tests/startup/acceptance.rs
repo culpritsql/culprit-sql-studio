@@ -2,7 +2,7 @@
 //! collector, the archive, the tables of the warehouse and the product's own read. A test reads the answer that a person
 //! gets, never a value on the way there.
 
-use super::product_read::answers;
+use super::product_read::{answers, role, sql};
 use super::scripted_chain::{Chain, Holder, Member, PROCEDURE, Sent, State};
 use super::scripted_deadlock::{Party, ScriptedDeadlock};
 use super::scripted_server::{Collector, Owner, Row, Server, Wait, claims, parsed, string};
@@ -188,7 +188,7 @@ async fn a_chain_that_is_gone_before_anybody_asks_is_one_case_with_its_head_and_
     let told = answers(&pages);
     assert!(!told.is_empty());
     let first = told[0];
-    assert!(first.sql.as_deref().unwrap().contains("dbo.stock_days"), "{first:?}");
+    assert!(sql(first).unwrap().contains("dbo.stock_days"), "{first:?}");
     assert!(!format!("{pages:?}").contains("shop_id = 17"), "a value of a customer's statement");
 }
 
@@ -216,7 +216,7 @@ async fn only_the_statement_that_took_the_lock_is_called_responsible() {
         let is_proven = holder == Holder::OneStatement;
         assert_eq!(read_with_the_proof(&case).is_some(), is_proven, "{case:?}");
         assert_eq!(answer.headline.as_deref().unwrap().contains("UPDATE"), is_proven, "{answer:?}");
-        assert!(answer.sql.is_some(), "{holder:?}: {answer:?}");
+        assert!(sql(answer).is_some(), "{holder:?}: {answer:?}");
     }
 }
 
@@ -253,7 +253,7 @@ async fn a_blocker_that_we_may_not_see_keeps_its_number_and_nobody_who_waits_is_
     let pages = collector.told_about(SHOP, 1).await;
     let [answer] = answers(&pages)[..] else { panic!("one wait, one case") };
     assert_eq!(answer.status, DerivedAttributionStatus::Unestablished);
-    assert_ne!(answer.statement, Some(AnsweredStatementKind::Responsible));
+    assert_ne!(role(answer), Some(AnsweredStatementKind::Responsible));
     assert!(answer.headline.as_deref().unwrap().contains("99"), "{answer:?}");
 }
 
@@ -273,8 +273,8 @@ async fn a_statement_in_a_procedure_or_with_parameters_is_called_responsible_too
         assert_eq!(string(&case, "Participants").contains(PROCEDURE), sent == Sent::InProcedure, "{case:?}");
         let pages = collector.told_about(SHOP, 1).await;
         let [answer] = answers(&pages)[..] else { panic!("one wait, one case") };
-        assert_eq!(answer.statement, Some(AnsweredStatementKind::Responsible), "{sent:?}: {answer:?}");
-        assert!(answer.sql.as_deref().unwrap().contains("UPDATE dbo.stock_days"), "{sent:?}: {answer:?}");
+        assert_eq!(role(answer), Some(AnsweredStatementKind::Responsible), "{sent:?}: {answer:?}");
+        assert!(sql(answer).unwrap().contains("UPDATE dbo.stock_days"), "{sent:?}: {answer:?}");
     }
 }
 
@@ -313,12 +313,8 @@ async fn the_last_batch_of_an_idle_session_is_only_suspected_and_only_if_its_tra
         assert_eq!(with_role(&case, "head-blocker"), ["71"], "{holder:?}");
         let pages = collector.told_about(SHOP, 1).await;
         let [answer] = answers(&pages)[..] else { panic!("one wait, one case") };
-        assert!(answer.sql.as_deref().unwrap().contains("dbo.stock_days"), "{holder:?}: {answer:?}");
-        assert_eq!(
-            answer.statement == Some(AnsweredStatementKind::Supported),
-            holder == Holder::LastBatch,
-            "{answer:?}"
-        );
+        assert!(sql(answer).unwrap().contains("dbo.stock_days"), "{holder:?}: {answer:?}");
+        assert_eq!(role(answer) == Some(AnsweredStatementKind::Supported), holder == Holder::LastBatch, "{answer:?}");
     }
 }
 
@@ -344,7 +340,7 @@ async fn a_statement_with_several_ids_is_the_first_answer_with_its_share_of_seve
     assert!(collector.delivered().await.incidents.is_empty(), "nobody waited and nothing changed");
     let pages = collector.told_about(SHOP, 8).await;
     let told = answers(&pages);
-    let about = |answer: &&&RankedAnswer| answer.sql.as_deref().is_some_and(|sql| sql.contains("dbo.folders"));
+    let about = |answer: &&&RankedAnswer| sql(answer).is_some_and(|sql| sql.contains("dbo.folders"));
     let [answer] = told.iter().filter(about).collect::<Vec<_>>()[..] else { panic!("one case, not one of each ID") };
     assert_eq!(answer.kind, DerivedAnswerKind::Finding);
     assert_eq!(answer.case_id, told[0].case_id, "the worst comes first: {told:#?}");
@@ -377,10 +373,10 @@ async fn an_update_with_nearly_all_waits_for_locks_is_found_with_its_share_of_se
     assert_eq!(over_day(&collector, "dbo.stock_days", "wait").await, (38_518.0, 39_650.0, 7));
     let pages = collector.told_about(SHOP, 8).await;
     let told = answers(&pages);
-    let about = |answer: &&&RankedAnswer| answer.sql.as_deref().is_some_and(|sql| sql.contains("dbo.stock_days"));
+    let about = |answer: &&&RankedAnswer| sql(answer).is_some_and(|sql| sql.contains("dbo.stock_days"));
     let [answer] = told.iter().filter(about).collect::<Vec<_>>()[..] else { panic!("one case: {told:#?}") };
     // It waited for others, so it isn't called responsible.
-    assert_eq!((answer.kind, answer.statement), (DerivedAnswerKind::Finding, Some(AnsweredStatementKind::Suffered)));
+    assert_eq!((answer.kind, role(answer)), (DerivedAnswerKind::Finding, Some(AnsweredStatementKind::Suffered)));
 }
 
 /// Many sessions want the same page for a moment, and the polls see it five times. Who waits for a page may change it

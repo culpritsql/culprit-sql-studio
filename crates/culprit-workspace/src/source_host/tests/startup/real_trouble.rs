@@ -2,7 +2,7 @@
 //!
 //! Another program makes the trouble. An event session of the server records which statement took the lock, so nothing in
 //! Culprit decides what the right answer is. This test only watches the database and compares.
-use super::product_read::answers;
+use super::product_read::{answers, sql};
 use super::scripted_server::Collector;
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
 use culprit_model::plan::DefinitionPayload;
@@ -40,11 +40,7 @@ async fn a_controlled_wait_is_told_with_the_statement_that_the_server_recorded_o
     let proven = |status| status == DerivedAttributionStatus::StatementConfirmed;
     let proven = told.iter().filter(|answer| proven(answer.status)).collect::<Vec<_>>();
     for answer in &proven {
-        assert_eq!(
-            answer.sql.as_deref().map(str::trim),
-            Some(took_the_lock.trim()),
-            "a wrong statement is called proven"
-        );
+        assert_eq!(sql(answer).map(str::trim), Some(took_the_lock.trim()), "a wrong statement is called proven");
     }
     let expected = setting("CULPRIT_CONTROLLED_CONFIRMED") == "yes";
     assert_eq!(!proven.is_empty(), expected, "{told:?}");

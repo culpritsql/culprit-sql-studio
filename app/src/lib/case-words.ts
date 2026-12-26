@@ -1,3 +1,4 @@
+import type { AnsweredStatementKind } from "../gen/AnsweredStatementKind";
 import type { DerivedCase } from "../gen/DerivedCase";
 import type { DerivedClaim } from "../gen/DerivedClaim";
 import type { DerivedClaimKind } from "../gen/DerivedClaimKind";
@@ -75,6 +76,14 @@ const STATEMENT: Record<DerivedParticipantStatement["kind"], string> = {
   supported: key("view.case.statement.supported"),
   disputed: key("view.case.statement.disputed"),
   responsible: key("view.case.statement.responsible"),
+};
+const ANSWERED: Record<AnsweredStatementKind, string> = {
+  responsible: STATEMENT.responsible,
+  supported: STATEMENT.supported,
+  possible: key("view.case.statement.possible"),
+  suffered: STATEMENT.suffered,
+  current: STATEMENT.current,
+  previous: STATEMENT.previous,
 };
 const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request">, string> = {
   "writes-blocked-object": key("view.case.support.writes_blocked_object"),
@@ -321,6 +330,9 @@ function statementName({ statements }: DerivedParticipant, identity: DerivedStat
 
 export const statementOf = (known: DerivedParticipantStatement): DerivedStatement =>
   known.kind === "responsible" || known.kind === "disputed" ? known.statement.statement : known.statement;
+
+/** The same in a list, which shows one statement of each case. */
+export const answeredStatement = (kind: AnsweredStatementKind): string => t(ANSWERED[kind]);
 
 export function statementWords(known: DerivedParticipantStatement, participant: DerivedParticipant): string {
   const words = [t(STATEMENT[known.kind], known.kind === "disputed" ? {

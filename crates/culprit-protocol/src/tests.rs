@@ -763,6 +763,7 @@ fn export_protocol_declarations() {
     reports::session_census_report::SessionCensusRecentClients::export(&config).unwrap();
     activity::CountedSessions::export(&config).unwrap();
     derived_diagnosis::DerivedAnswerKind::export(&config).unwrap();
+    derived_diagnosis::RankedStatement::export(&config).unwrap();
     derived_diagnosis::RankedAnswer::export(&config).unwrap();
     derived_diagnosis::RankedAnswers::export(&config).unwrap();
     crate::custody::EvidenceOrigin::export(&config).unwrap();
