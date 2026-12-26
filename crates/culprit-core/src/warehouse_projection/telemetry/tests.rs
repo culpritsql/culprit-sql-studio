@@ -1,5 +1,8 @@
-use super::{EvidenceFamily, WarehouseWindowGap, ordered_samples};
-use crate::telemetry::{CollectionDescription, ResourceMeasurement, TelemetryRecord};
+use super::{BuiltinWarehouseProjection, EvidenceFamily, WarehouseWindowGap, ordered_samples, tells_of};
+use crate::EngineReportKind;
+use crate::telemetry::{
+    CollectionDescription, ResourceMeasurement, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
@@ -22,6 +25,23 @@ fn resource(at: &str, value: f64) -> ResourceMeasurement {
             limit_basis: ResourceLimitBasis::DatabaseLimit,
             value: Some(value),
         }],
+    }
+}
+
+/// A capture that the window doesn't expect is never read, so its report would be missing without a word.
+#[test]
+fn a_window_reads_every_capture_that_an_engines_own_report_puts_into_it() {
+    let (mut source, _) = captures::session_memory();
+    let header = source.observation.snapshot().unwrap().clone();
+    let reports = EngineReportKind::of_captures().filter_map(EngineReportKind::saved);
+    let listed: Vec<_> = reports.filter(|saved| saved.window.is_some()).collect();
+    assert!(!listed.is_empty());
+    for saved in listed {
+        for &dataset in &saved.datasets {
+            let header = StateSnapshotDescription { dataset, ..header.clone() };
+            source.observation = SourceObservation::plain_snapshot(header);
+            assert!(tells_of(&source, &BuiltinWarehouseProjection), "{:?}: {dataset:?}", saved.kind);
+        }
     }
 }
 
