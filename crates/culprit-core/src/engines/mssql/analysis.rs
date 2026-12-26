@@ -149,7 +149,8 @@ impl NativeCleanup for Mssql {
         if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
             && source.partition == culprit_protocol::SourcePartition::Target
         {
-            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+            let error = culprit_model::error_detail::DeliveryProblem::Integrity.error();
+            return Err(culprit_model::locate_error!(error, "mssql.cleanup.partition"));
         }
         source.retained_cleanup(rows).map(|_| ())
     }

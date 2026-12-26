@@ -380,6 +380,12 @@ impl CaptureSource<BuiltinCaptureFiles> for Read {
 
 type Recorded = (CollectionDescription, Vec<TelemetryRecord>);
 
+/// What a read that found nothing names as its source. An analysis refuses a cleanup read with one that SQL Server doesn't
+/// declare for it.
+fn empty_source(dataset: SnapshotDataset) -> &'static str {
+    if dataset == SnapshotDataset::Cleanup { culprit_mssql::sources::OPEN_TRANSACTIONS.name } else { "fixture" }
+}
+
 /// What the databases answer.
 pub(super) struct Reads {
     activity: Recorded,
@@ -489,7 +495,7 @@ impl Reads {
                             observed_from: at(1),
                             observed_until: at(0),
                             records: 0,
-                            sources: vec![StateSourceCoverage::collected("fixture".into(), 0)],
+                            sources: vec![StateSourceCoverage::collected(empty_source(*dataset).into(), 0)],
                         });
                     }
                 }

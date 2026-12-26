@@ -13,7 +13,7 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::SqlServerSession;
 use crate::sources;
-use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage};
+use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage, locate_error};
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
@@ -99,7 +99,7 @@ impl<'a> RetainedCleanup<'a> {
             _ => false,
         };
         if !eligible {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "mssql.cleanup.source"));
         }
         let mut read = Self { horizon: None, tempdb_bytes: None, persistent: false };
         for (source, point) in rows {
@@ -116,7 +116,9 @@ impl<'a> RetainedCleanup<'a> {
         Row: ResourceSample + SnapshotSample<NativeFact = MssqlFact<Request, Source, Point>> + 'a,
     {
         let (target, partition) = source.target_partition();
-        let snapshot = source.operational_header().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let snapshot = source
+            .operational_header()
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "mssql.cleanup.header"))?;
         let points = rows.into_iter().map(|row| (row.sample_identity().source.as_str(), CleanupPoint::of(row)));
         Self::from_snapshot(target, partition, snapshot, points)
     }
@@ -133,7 +135,7 @@ impl<'a> RetainedCleanup<'a> {
                 self.persistent = true;
             }
             (None, None) => {}
-            _ => return Err(DeliveryProblem::Integrity.error()),
+            _ => return Err(locate_error!(DeliveryProblem::Integrity.error(), "mssql.cleanup.point")),
         }
         Ok(())
     }
