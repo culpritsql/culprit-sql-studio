@@ -18,7 +18,7 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionBudget, DeliveryEntry, FleetCollectionEvent, OutboxCaptureState, OutboxLimits, QuarantineCounts,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, RecoveredQuarantine, SourcePartition, SourceShutdown,
+    QuarantinedCapture, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition, SourceShutdown,
     TelemetryStream,
 };
 mod archive_groups;
@@ -1075,7 +1075,7 @@ async fn startup_reports_existing_and_new_outbox_quarantines_once() {
     impl crate::collector::service::ServiceReporter for Reporter {
         fn saved_outbox_quarantines(
             &self,
-            entries: &[RecoveredQuarantine],
+            entries: &[QuarantinedCapture],
             rules: &QuarantineCounts,
             omitted: u32,
         ) -> Result<()> {

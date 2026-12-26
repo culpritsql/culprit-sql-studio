@@ -7,7 +7,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRange, CollectionStatus, OutboxCaptureState, OutboxLimits, OutboxRecovery, OutboxReplay,
-    RecoveredQuarantine, SourceWorkState, TelemetryStream,
+    QuarantinedCapture, SourceWorkState, TelemetryStream,
 };
 mod archive;
 mod completed_blocking;
@@ -578,7 +578,7 @@ impl CaptureStore {
         if let Some(report) = &mut self.recovery_quarantines {
             crate::collector::quarantine::count_rule(&mut report.quarantine_rules, rule.cloned());
             if report.entries.len() < crate::collector::quarantine::MAX_REPORTED_ENTRIES {
-                report.entries.push(RecoveredQuarantine {
+                report.entries.push(QuarantinedCapture {
                     observation_id: capture.identity.observation_id.clone(),
                     rule: rule.cloned(),
                 });

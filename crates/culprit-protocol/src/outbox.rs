@@ -65,7 +65,7 @@ pub struct OutboxRecovery {
     pub committed: u32,
     pub interrupted: u32,
     pub quarantined: u32,
-    pub quarantine_details: Vec<RecoveredQuarantine>,
+    pub quarantine_details: Vec<QuarantinedCapture>,
     pub quarantine_rules: crate::QuarantineCounts,
     pub omitted_quarantine_details: u32,
     pub source_debts: u32,
@@ -73,7 +73,7 @@ pub struct OutboxRecovery {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-pub struct RecoveredQuarantine {
+pub struct QuarantinedCapture {
     pub observation_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

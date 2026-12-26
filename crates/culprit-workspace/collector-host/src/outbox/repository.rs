@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRange, DiagnosticCaptureRef, DiscardedQuarantine, HeldCaptures, OutboxCaptureState, OutboxLimits,
-    RecoveredQuarantine, SourceWorkState, TelemetryCollection,
+    QuarantinedCapture, SourceWorkState, TelemetryCollection,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::marker::PhantomData;
@@ -1528,7 +1528,7 @@ fn read_quarantines(conn: &Connection, detail_limit: usize) -> Result<OutboxQuar
         let rule = quarantine::read_rule(row.get_ref(0).map_err(failed_here!())?);
         if report.entries.len() < detail_limit {
             let observation_id = row.get(1).map_err(failed_here!())?;
-            report.entries.push(RecoveredQuarantine { observation_id, rule: rule.clone() });
+            report.entries.push(QuarantinedCapture { observation_id, rule: rule.clone() });
         } else {
             report.omitted += 1;
         }

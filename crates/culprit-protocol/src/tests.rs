@@ -577,7 +577,7 @@ fn export_protocol_declarations() {
     OutboxLimits::export(&config).unwrap();
     OutboxRecovery::export(&config).unwrap();
     OutboxReplay::export(&config).unwrap();
-    RecoveredQuarantine::export(&config).unwrap();
+    QuarantinedCapture::export(&config).unwrap();
     SourceWorkState::export(&config).unwrap();
     CapturedRange::export(&config).unwrap();
     CollectedFile::export(&config).unwrap();

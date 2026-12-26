@@ -9,8 +9,8 @@ use culprit_model::{format, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
     ChangedDatabase, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
-    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, RangeDomain,
-    RecoveredQuarantine, TelemetryStream,
+    FleetScheduleRetry, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, QuarantinedCapture,
+    RangeDomain, TelemetryStream,
 };
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -157,7 +157,7 @@ pub trait ServiceReporter: Sync {
     }
     fn saved_outbox_quarantines(
         &self,
-        _entries: &[RecoveredQuarantine],
+        _entries: &[QuarantinedCapture],
         _rules: &QuarantineCounts,
         _omitted: u32,
     ) -> Result<()> {

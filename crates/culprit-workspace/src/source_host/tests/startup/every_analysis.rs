@@ -8,7 +8,7 @@ use culprit_collector::{
 use culprit_model::{Error, Result, error::NamedRule};
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
-    HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, RecoveredQuarantine,
+    HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, QuarantineCounts, QuarantinedCapture,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -51,7 +51,7 @@ impl ServiceReporter for EveryAnalysis<'_> {
         captures_held(connection: &str, held: HeldCaptures);
         outbox_context_dropped(kinds: &BTreeMap<String, u32>);
         discarded_quarantines(discarded: &[DiscardedQuarantine]);
-        saved_outbox_quarantines(entries: &[RecoveredQuarantine], rules: &QuarantineCounts, omitted: u32);
+        saved_outbox_quarantines(entries: &[QuarantinedCapture], rules: &QuarantineCounts, omitted: u32);
         saved_quarantines(role: DeliveryJournalRole, entries: &[DeliveryEntry], backlog: &DeliveryBacklog);
         collection(event: &FleetCollectionEvent);
         delivery(previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>);

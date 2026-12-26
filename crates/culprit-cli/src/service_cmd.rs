@@ -16,7 +16,7 @@ use culprit_native_collector::collector_service::config::CollectorConfig;
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DeliveryPhase, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
     FleetSummary, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, QuarantineCounts,
-    RecoveredQuarantine,
+    QuarantinedCapture,
 };
 use culprit_workspace::CollectorRuntime;
 use std::{
@@ -353,7 +353,7 @@ impl ServiceReporter for Reporter<'_> {
 
     fn saved_outbox_quarantines(
         &self,
-        entries: &[RecoveredQuarantine],
+        entries: &[QuarantinedCapture],
         rules: &QuarantineCounts,
         omitted: u32,
     ) -> Result<()> {
@@ -1308,7 +1308,7 @@ mod tests {
         let reporter = Reporter::new(&out);
         let counts = QuarantineCounts { unknown: 130, ..Default::default() };
         let captures = (0..128)
-            .map(|index| RecoveredQuarantine { observation_id: format!("{index:032x}"), rule: None })
+            .map(|index| QuarantinedCapture { observation_id: format!("{index:032x}"), rule: None })
             .collect::<Vec<_>>();
         let range = DeliveryEntry {
             range_id: "range".into(),
