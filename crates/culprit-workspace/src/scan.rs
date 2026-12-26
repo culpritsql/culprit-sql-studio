@@ -463,13 +463,12 @@ mod tests {
         use culprit_model::{
             LocalizedText, SourceId,
             coverage::{SourceOutcome, SourceState},
-            message,
             posture::{AUDIT_TRAIL_SOURCE, PostureSnapshot},
         };
         let outcome = |state, reason: Option<&str>| SourceOutcome {
             source: SourceId::parse(AUDIT_TRAIL_SOURCE).unwrap(),
             state,
-            reason: reason.map(LocalizedText::from),
+            reason: reason.map(LocalizedText::engine),
         };
         let scanned = |database: SourceOutcome, auditing_enabled, cloud: SourceOutcome| {
             let mut snapshot = recorded(engine_ids::MSSQL);

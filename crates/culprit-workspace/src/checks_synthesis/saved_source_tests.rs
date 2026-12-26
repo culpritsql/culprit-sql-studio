@@ -241,6 +241,7 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine_or_says_why_not() {
 /// Whoever adds a capture that reads the audit trail takes back the sentence that only a scan does.
 #[test]
 fn no_capture_brings_a_source_that_only_a_scan_reads() {
+    use culprit_check_kit::evidence::requirements::Requirement;
     let name = culprit_model::posture::AUDIT_TRAIL_SOURCE;
     assert!(OnlyLive::of_source(name).is_some());
     let roster = culprit_portable_roster::builtin_roster();
