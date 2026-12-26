@@ -309,7 +309,11 @@ impl<'a> IncidentExplanations<'a> {
             _ => None,
         });
         if unexplained {
-            let mut said = self.unanswered(episode, seen, roster)?;
+            let is_answered = episode.source_reads.iter().any(|stage| stage.answered().is_some());
+            let mut said = match seen {
+                None if is_answered => Explanation::default(),
+                seen => self.unanswered(episode, seen, roster)?,
+            };
             if case.has_claims() {
                 // An answer about the whole database gave the cause. It doesn't name the request that waited.
                 said = Explanation { victim_summary: said.victim_summary, ..Explanation::default() };

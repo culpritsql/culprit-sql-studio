@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::writing::WRITES_INDEXES;
 use crate::views::activity_fixture::{self, Point, Source, focus, frame, in_transaction, owner, quiet, running};
 use culprit_model::{
     Counter, NativeIdentity,
@@ -8,19 +9,18 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticLifecycle, UnknownWaitOwner,
     activity::{
-        ActivitySessionContext, ActivityWait, ChainAnswer, ChainAnswers, ChainMember, ChainRead, CodeContent,
-        CodeIdentity, HeldLock, LockTaker, LockedObject, RequestCode,
+        ActivityWait, ChainAnswer, ChainAnswers, ChainMember, ChainRead, CodeContent, CodeIdentity, HeldLock,
+        LockTaker, LockedObject, RequestCode,
     },
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::participants::DerivedUnproven,
-    identity::SessionLifecycle,
 };
 
 /// Its question is still open.
 const NOT_YET: Unexplained<'_> = Unexplained { issue: None, lifecycle: DiagnosticLifecycle::Active };
 
 /// What only the engine knows. The sentences only have to be told apart.
-const OWN: RequestPolicy = RequestPolicy {
+const WORDS: RequestPolicy = RequestPolicy {
     waits_between_statements: false,
     long_request: |request| {
         if request.is_compiling {
@@ -36,6 +36,13 @@ const OWN: RequestPolicy = RequestPolicy {
         end_session: || message!("view.case.role.holder"),
     }),
 };
+
+static WAIT_RULES: WaitRules =
+    WaitRules { class_for: |native| (native == "ON_CPU").then_some(WaitClass::Cpu), ..WaitRules::NONE };
+
+fn unanswered(case: Unexplained<'_>) -> Unanswered<'_> {
+    Unanswered { case, profile: &WRITES_INDEXES, wait_rules: &WAIT_RULES, requests: Some(WORDS) }
+}
 
 fn holders() -> String {
     message!("view.blocking.investigation").render()
@@ -92,9 +99,9 @@ fn behind<'a>(blocker: WaitNode<'a, Point>) -> Found<'a> {
     Found { root: Some(blocker.clone()), blocker: Some(blocker), waiters: 1, ..Found::default() }
 }
 
-const BLOCKED: Trouble = Trouble::Condition(Some(ActivityCondition::Blocked));
-const LONG_RUNNING: Trouble = Trouble::Condition(Some(ActivityCondition::LongRunning));
-const IDLE_BLOCKER: Trouble = Trouble::Condition(Some(ActivityCondition::IdleBlocker));
+const BLOCKED: Trouble = Trouble::Condition(ActivityCondition::Blocked);
+const LONG_RUNNING: Trouble = Trouble::Condition(ActivityCondition::LongRunning);
+const IDLE_BLOCKER: Trouble = Trouble::Condition(ActivityCondition::IdleBlocker);
 
 /// Everything that is said about the cause: what is known, and after it what isn't.
 fn told(explanation: &IncidentExplanation) -> String {
@@ -151,8 +158,8 @@ fn explained_with(
     };
     let reads = [read];
     let case = Unexplained { issue, lifecycle };
-    let explanation: IncidentExplanation =
-        explain(trouble, case, &frame, place, request, ChainReads::from(&reads[..]), Some(&OWN)).unwrap();
+    let seen = SeenInPoll { frame: &frame, request };
+    let explanation = unanswered(case).explain_at(place, trouble, &seen, ChainReads::from(&reads[..]));
     let text = |message: Option<Message>| message.map(|message| message.render());
     let mechanism = Some(told(&explanation)).filter(|said| !said.is_empty());
     let unknown = explanation.limitations.iter().map(Message::render).collect::<Vec<_>>().join(" ");
@@ -173,8 +180,9 @@ fn a_lock_wait_names_both_sessions_and_what_the_blocker_left_open() {
     );
     let mechanism = said.mechanism.unwrap();
     assert!(mechanism.starts_with(
-        "SQL Server named session 52 as the one that blocked it. Session 52 ran nothing at that moment, but it still \
-         had an open transaction. Session 52 came from application Reports, an unknown login and an unknown host."
+        "The server named session 52 as the one that blocked it. Session 52 ran nothing at that moment, but it still \
+         had an open transaction. Its locks stay until that transaction ends. Session 52 came from application \
+         Reports, an unknown login and an unknown host."
     ));
     assert!(mechanism.ends_with("It isn't known yet which table or row is locked and which statement locked it."));
     assert!(said.action.unwrap().contains("why it left its transaction open"));
@@ -199,7 +207,7 @@ fn a_blocker_that_the_poll_did_not_see_is_only_named() {
     let waiter = waits("61", "LOCK_S", Some(3_000), vec![owner.clone()]);
     let mechanism = words(BLOCKED, &waiter, &behind(unseen(owner))).mechanism.unwrap();
     assert!(mechanism.starts_with(
-        "SQL Server named session 52 as the one that blocked it. The poll didn't show session 52, so it isn't known \
+        "The server named session 52 as the one that blocked it. The poll didn't show session 52, so it isn't known \
          whether it was itself waiting. It isn't known yet"
     ));
 }
@@ -223,7 +231,7 @@ fn a_wait_without_a_blocking_session_says_what_sql_server_reported() {
     let own = blocked_by(&running("61"));
     for owners in [vec![], vec![unknown], vec![own]] {
         let said = words_alone(BLOCKED, &waits("61", "LOCK_S", Some(3_000), owners));
-        assert!(said.mechanism.unwrap().starts_with("SQL Server didn't name the session that blocked it."));
+        assert!(said.mechanism.unwrap().starts_with("The server didn't name the session that blocked it."));
         assert!(said.action.unwrap().contains(&holders()));
     }
     for (owner, reported) in [
@@ -246,7 +254,7 @@ fn a_request_that_another_session_blocked_without_a_lock_waited_for_no_lock() {
     let said = words(BLOCKED, &waiter, &behind(node(&blocker, WaitPosition::End)));
     assert!(said.victim.starts_with("Session 61 was blocked for 2.0 s (PAGE)."), "{}", said.victim);
     let mechanism = said.mechanism.unwrap();
-    assert!(mechanism.contains("SQL Server named session 52") && !mechanism.contains("table or row"), "{mechanism}");
+    assert!(mechanism.contains("The server named session 52") && !mechanism.contains("table or row"), "{mechanism}");
 
     let own = waits("61", "THREADS", Some(2_000), vec![blocked_by(&running("61"))]);
     let said = words_alone(BLOCKED, &own);
@@ -273,7 +281,7 @@ fn a_long_request_says_how_long_it_ran_and_whether_it_waited() {
     let blocker = running("52");
     let blocked = waits("61", "LOCK_S", Some(4_000), vec![blocked_by(&blocker)]);
     let said = words(LONG_RUNNING, &blocked, &behind(node(&blocker, WaitPosition::End)));
-    assert!(said.mechanism.unwrap().contains("SQL Server named session 52"));
+    assert!(said.mechanism.unwrap().contains("The server named session 52"));
     assert!(said.action.unwrap().contains("session 52"));
 }
 
@@ -297,7 +305,7 @@ fn the_end_of_the_incident_decides_what_can_still_become_known() {
     let lock = waits("61", "LOCK_S", Some(3_000), vec![]);
     for (condition, row) in [(ActivityCondition::LongRunning, long), (ActivityCondition::Blocked, lock)] {
         let cause = |lifecycle, issue| {
-            let trouble = Trouble::Condition(Some(condition));
+            let trouble = Trouble::Condition(condition);
             explained(trouble, &row, (lifecycle, issue), &Found::default(), true).mechanism.unwrap()
         };
         assert!(cause(DiagnosticLifecycle::Resolved, Some(&gone)).contains("had ended before a follow-up"));
@@ -319,8 +327,8 @@ fn a_poll_that_was_cut_off_says_how_many_sessions_it_shows() {
     let said = |source: &Source, trouble, row: usize| {
         let frame = frame(source, &rows, true);
         let place = behind(node(&blocker, WaitPosition::LastKnown));
-        let explanation: IncidentExplanation =
-            explain(trouble, NOT_YET, &frame, &place, &rows[row], ChainReads::default(), Some(&OWN)).unwrap();
+        let seen = SeenInPoll { frame: &frame, request: &rows[row] };
+        let explanation = unanswered(NOT_YET).explain_at(&place, trouble, &seen, ChainReads::default());
         told(&explanation)
     };
     assert!(!said(&source, BLOCKED, 0).contains("sessions"));
@@ -354,8 +362,8 @@ fn an_idle_blocker_says_how_long_it_was_idle_and_who_waited_for_it() {
     );
     assert_eq!(
         said.mechanism.unwrap(),
-        "Session 52 ran nothing at that moment, but it still had an open transaction. Session 52 came from \
-         application Reports, an unknown login and an unknown host. It isn't known which of its statements made the \
+        "Session 52 ran nothing at that moment, but it still had an open transaction. Its locks stay until \
+         that transaction ends. Session 52 came from application Reports, an unknown login and an unknown host. It isn't known which of its statements made the \
          others wait."
     );
     assert!(said.action.unwrap().contains("why it left its transaction open"));
@@ -368,14 +376,7 @@ fn an_idle_blocker_says_how_long_it_was_idle_and_who_waited_for_it() {
     let place = ahead(1, &first);
     let mut timed = blocker.clone();
     timed.transaction_age_ms = Some(Counter::new(300_000));
-    timed.session_context = Some(Box::new(ActivitySessionContext {
-        lifecycle: SessionLifecycle::Unknown,
-        login_age_ms: None,
-        last_request_end_age_ms: Some(Counter::new(240_000)),
-        client_library: None,
-        client_process_id: None,
-        native: None,
-    }));
+    timed.session_context.as_mut().unwrap().last_request_end_age_ms = Some(Counter::new(240_000));
     let said = words(IDLE_BLOCKER, &timed, &place);
     assert_eq!(
         said.victim,
@@ -445,10 +446,10 @@ fn a_blocker_that_waits_itself_leads_to_the_head_of_the_chain() {
     let said = words(BLOCKED, &victim, &place);
     assert_eq!(
         said.mechanism.unwrap(),
-        "SQL Server named session 60 as the one that blocked it. Session 60 was itself waiting for session 71. Session \
+        "The server named session 60 as the one that blocked it. Session 60 was itself waiting for session 71. Session \
          60 came from application Reports, an unknown login and an unknown host. The chain begins with session 71. \
-         Session 71 ran nothing at that moment, but it still had an open transaction. It isn't known yet which table \
-         or row is locked and which statement locked it."
+         Session 71 ran nothing at that moment, but it still had an open transaction. Its locks stay until that \
+         transaction ends. It isn't known yet which table or row is locked and which statement locked it."
     );
     let action = said.action.unwrap();
     assert!(action.contains("session 71") && action.contains("why it left its transaction open"), "{action}");
@@ -511,12 +512,6 @@ fn a_blocker_that_waits_for_no_single_session_says_only_that_it_waited() {
     assert!(mechanism.contains(named) && said.action.unwrap().contains(&holders()), "{mechanism}");
     let mechanism = words(BLOCKED, &victim, &in_line(&middle, None, None)).mechanism.unwrap();
     assert!(mechanism.contains("Session 60 was itself waiting. Session 60 came from"), "{mechanism}");
-}
-
-#[test]
-fn an_incident_without_a_condition_says_nothing() {
-    let said = words_alone(Trouble::Condition(None), &idle("52"));
-    assert!(said.victim.is_empty() && said.mechanism.is_none() && said.action.is_none());
 }
 
 /// The wait was over before anybody could ask. The server still knew what the lock was on, and who had taken it.
@@ -597,4 +592,111 @@ fn the_signal_of_an_engine_gets_the_same_words_around_it() {
     let said =
         words(Trouble::Own(OwnWords::Whole(Box::new(whole))), &waiter, &behind(node(&blocker, WaitPosition::End)));
     assert!(said.victim.is_empty() && said.mechanism.is_none() && said.action.is_none(), "nobody adds to it");
+}
+
+const END_IT: &str = "If the others can't wait until that transaction ends, END SESSION 52 ends session 52. That rolls back \
+                      everything its transaction has changed. Check first that it is still the same session.";
+const CLOSE_IT: &str = "ind out in the application of session 52 why it left its transaction open. Every code path has to end \
+                        the transaction with COMMIT or ROLLBACK, also after an error.";
+
+/// What helps now comes first, as long as somebody may still wait.
+#[test]
+fn an_open_transaction_is_ended_only_while_others_may_still_wait_for_it() {
+    let blocker = idle("52");
+    let waiter = waits("61", "LOCK_X", Some(12_000), vec![blocked_by(&blocker)]);
+    let [right, prevent] = [message!("view.case.role.holder"), message!("common.impact.setting")];
+    let [right, prevent] = [right.render(), prevent.render()];
+    let now = format!("{END_IT} {right} So that it doesn't happen again: f{CLOSE_IT} {prevent}");
+    let later = format!("F{CLOSE_IT} {prevent}");
+    for (lifecycle, expected) in [
+        (DiagnosticLifecycle::Active, &now),
+        (DiagnosticLifecycle::Uncertain, &now),
+        (DiagnosticLifecycle::NoLongerObserved, &now),
+        (DiagnosticLifecycle::NotFollowed, &now),
+        (DiagnosticLifecycle::Resolved, &later),
+        (DiagnosticLifecycle::Happened, &later),
+    ] {
+        let place = behind(node(&blocker, WaitPosition::End));
+        for (trouble, row, place) in [(BLOCKED, &waiter, place), (IDLE_BLOCKER, &blocker, Found::default())] {
+            let said = explained(trouble, row, (lifecycle, None), &place, true).action.unwrap();
+            assert_eq!(said, *expected, "{lifecycle:?}");
+        }
+    }
+}
+
+/// A server that only counts who waits shows the session that they wait for, and none of them.
+#[test]
+fn a_session_that_others_wait_for_is_never_worded_as_the_one_that_waited() {
+    let place = |blocker| Found { root: Some(node(blocker, WaitPosition::End)), waiters: 4, ..Found::default() };
+    let busy = running("52");
+    let said = words(BLOCKED, &busy, &place(&busy));
+    assert_eq!(said.victim, "4 sessions waited for session 52, directly or behind others.");
+    let mechanism = said.mechanism.unwrap();
+    assert!(mechanism.starts_with("Session 52 was running a request at that moment. It isn't known yet which table"));
+    assert!(!mechanism.contains("didn't name the session"), "{mechanism}");
+    assert!(said.action.unwrap().contains("what session 52 does in its transaction"));
+
+    let left = idle("52");
+    let said = words(BLOCKED, &left, &place(&left));
+    assert_eq!(said.victim, "4 sessions waited for session 52, directly or behind others.");
+    assert!(said.mechanism.unwrap().contains("Its locks stay until that transaction ends."));
+    assert!(said.action.unwrap().starts_with(END_IT));
+}
+
+#[test]
+fn a_client_that_takes_its_rows_slowly_is_the_cause_and_not_the_server() {
+    let waiter = waits("61", "CLIENT", Some(9_000), vec![]);
+    let said = words_alone(Trouble::Client, &waiter);
+    assert_eq!(
+        said.victim,
+        "Session 61 waited 9.0 s until its client took the next rows (CLIENT). Session 61 came from application \
+         Orders, login shop_app and host web-1."
+    );
+    let mechanism = said.mechanism.unwrap();
+    assert!(mechanism.contains("the cause isn't in the server"), "{mechanism}");
+    assert!(said.unknown.is_empty(), "nothing is left to find out: {}", said.unknown);
+    assert!(said.action.unwrap().starts_with("Let the application fetch the whole result"));
+}
+
+/// The poll can't tell more than its server does.
+#[test]
+fn only_a_server_that_names_every_wait_says_that_a_long_request_waited_for_nothing() {
+    let mut running = running("61");
+    let said = |request: &Point, requests| {
+        let source = activity_fixture::source(1);
+        let frame = frame(&source, std::slice::from_ref(request), true);
+        let seen = SeenInPoll { frame: &frame, request };
+        let words = Unanswered { requests, ..unanswered(NOT_YET) }.explain(LONG_RUNNING, &seen, ChainReads::default());
+        (words.claims.first().map(|(_, said)| said.render()), words.action.is_some())
+    };
+    let some = Some(RequestPolicy { names_every_wait: false, ..WORDS });
+    let nothing = Some("At that moment it wasn't waiting for anything.".into());
+    assert_eq!(said(&running, Some(WORDS)), (nothing, true));
+    let no_lock = Some("At that moment it wasn't waiting for a lock.".to_owned());
+    assert_eq!(said(&running, some), (no_lock.clone(), true));
+    assert_eq!(said(&running, None), (no_lock, false), "an engine without words of its own");
+    running.waiting_on_lock = None;
+    assert_eq!(said(&running, some), (None, true));
+    let computing = waits("61", "ON_CPU", Some(5), vec![]);
+    let on_cpu = Some("At that moment it was using a CPU or waiting for one (ON_CPU).".into());
+    assert_eq!(said(&computing, some), (on_cpu, true));
+}
+
+#[test]
+fn the_rows_of_the_poll_say_who_stands_where() {
+    let head = idle("52");
+    let middle = waits("60", "LOCK_X", Some(20_000), vec![blocked_by(&head)]);
+    let victim = waits("61", "LOCK_S", Some(5_000), vec![blocked_by(&middle)]);
+    let rows = [victim, middle, head];
+    let source = activity_fixture::source(rows.len());
+    let frame = frame(&source, &rows, true);
+    let of = |trouble, row: usize| {
+        let seen = SeenInPoll { frame: &frame, request: &rows[row] };
+        unanswered(NOT_YET).explain(trouble, &seen, ChainReads::default())
+    };
+    let said = told(&of(BLOCKED, 0));
+    assert!(said.contains("Session 60 was itself waiting for session 52."), "{said}");
+    assert!(said.contains("The chain begins with session 52."), "{said}");
+    let waited = of(IDLE_BLOCKER, 2).victim_summary.unwrap().render();
+    assert!(waited.starts_with("2 sessions waited for session 52, directly or behind others."), "{waited}");
 }

@@ -1,11 +1,15 @@
-//! What there is to say of an incident about a request while no report has explained it.
-use super::{DiagnosticEpisode, Explanation, IncidentExplanations, Result, Roster, activity};
+//! What there is to say of an incident about a request while no report has explained it. The words are the shared
+//! checks' and the engine's. This only hands them the poll and the answers.
+use super::{DiagnosticEpisode, DiagnosticSignal, Explanation, IncidentExplanations, Result, Roster, activity};
 use crate::{
     evidence::NativeProjection,
     telemetry::{ActivityObservation, CollectionDescription, SessionNativeContext},
 };
-use culprit_check_kit::own_signals::{OwnSignal, SeenInPoll, Unexplained};
-use culprit_checks::views::unanswered::{Trouble, explain};
+use culprit_check_kit::{
+    own_policies::OwnPolicies,
+    own_signals::{OwnSignal, SeenInPoll, Unexplained},
+};
+use culprit_checks::views::unanswered::{Trouble, Unanswered};
 use culprit_protocol::activity::ChainReads;
 
 type SeenRequest<'a> = SeenInPoll<'a, SessionNativeContext, crate::blocking::NativeLockEvidence, CollectionDescription>;
@@ -28,26 +32,16 @@ impl IncidentExplanations<'_> {
         let owner = roster.require(&poll.source().target.engine())?;
         let recorded = activity::recorded(poll)?;
         let frame = recorded.frame()?;
-        let trouble = match own {
-            Some(own) => Trouble::Own(own.unanswered(case, Some(SeenInPoll { frame: &frame, request }))?),
-            None => Trouble::Condition(episode.signal.request_condition()),
+        let seen = SeenInPoll { frame: &frame, request };
+        let trouble = match (own, episode.signal.request_condition(), &episode.signal) {
+            (Some(own), ..) => Trouble::Own(own.unanswered(case, Some(seen))?),
+            (None, Some(condition), _) => Trouble::Condition(condition),
+            (None, None, DiagnosticSignal::ClientResultOutput { .. }) => Trouble::Client,
+            (None, None, _) => return Ok(Explanation::default()),
         };
-        if owner.id() != culprit_mssql::ID {
-            return Ok(match trouble {
-                Trouble::Own(words) => words.alone(case),
-                Trouble::Condition(_) => Explanation::default(),
-            });
-        }
-        let place = crate::blocking::place_in(&frame, &request.key, owner);
         let answers = self.answers(episode)?;
-        explain(
-            trouble,
-            case,
-            &frame,
-            &place,
-            request,
-            ChainReads::from(answers.as_slice()),
-            crate::own_policies(&owner.id()).requests.as_ref(),
-        )
+        let answers = ChainReads::from(answers.as_slice());
+        let &OwnPolicies { wait_rules, requests, .. } = crate::own_policies(&owner.id());
+        Ok(Unanswered { case, profile: owner.spec(), wait_rules, requests }.explain(trouble, &seen, answers))
     }
 }

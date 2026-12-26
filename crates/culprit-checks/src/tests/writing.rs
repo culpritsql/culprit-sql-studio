@@ -1,4 +1,4 @@
-//! An engine whose dialect writes the statement that creates an index and the one that drops it.
+//! An engine whose dialect writes statements: one that creates an index, one that drops it, and one that ends a session.
 use culprit_check_kit::test_support::profile::{PROFILE, base_grammar};
 use culprit_model::{
     AdviceIdentifierQuote, AdviceSql, AdviceSyntax, Dialect, GrammarProfile, NewIndexSpec, OnlineIndexDdlKind, Profile,
@@ -20,6 +20,7 @@ declare_advice_fragments! {
         CREATE_INDEX => "CREATE INDEX ",
         ON => " ON ",
         DROP_INDEX => "DROP INDEX ",
+        END_SESSION => "END\nSESSION ",
     };
 }
 
@@ -46,7 +47,7 @@ static SYNTAX: AdviceSyntax = AdviceSyntax {
 static GRAMMAR: GrammarProfile = base_grammar();
 const QUOTE: AdviceIdentifierQuote = AdviceIdentifierQuote::Strict;
 
-/// Writes both statements, and builds an index in this way beside other work.
+/// Writes all three, and builds an index in this way beside other work.
 struct Writing(OnlineIndexDdlKind);
 
 impl Dialect for Writing {
@@ -67,6 +68,11 @@ impl Dialect for Writing {
         let mut sql = AdviceSql::builder();
         sql.fragment(DROP_INDEX).identifier(schema, QUOTE).fragment(DOT);
         sql.identifier(index, QUOTE).fragment(SEMICOLON);
+        Some(sql.build())
+    }
+    fn end_session_advice(&self, session: &str) -> Option<AdviceSql> {
+        let mut sql = AdviceSql::builder();
+        sql.fragment(END_SESSION).identifier(session, AdviceIdentifierQuote::UnquotedDigits).fragment(SEMICOLON);
         Some(sql.build())
     }
     fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {

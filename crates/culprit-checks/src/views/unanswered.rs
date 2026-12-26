@@ -1,72 +1,208 @@
 //! What the activity poll saw of a request, for an incident that no follow-up has explained. It names who waited, for
 //! how long and for what, and the session that the server named as the blocker. It never guesses a cause.
+use crate::blocking::Waits;
 use culprit_check_kit::{
     lock_advice::say_last_request_of_holder,
-    own_signals::{OwnWords, Unexplained, measured, waited},
+    own_signals::{OwnWords, SeenInPoll, Unexplained, measured, waited},
     request_policy::{LockWords, LongRequest, RequestPolicy},
 };
 use culprit_model::{
-    Result,
+    AdviceDisclosure, Profile,
     derived_diagnosis::DerivedClaimKind,
     i18n::{Message, MessageValue},
     key, message,
     plan::ActivityClient,
     wait_resources::ObservedWaitResource,
+    waits::WaitClass,
 };
 use culprit_protocol::{
-    ActivityCondition, ActivityWaitOwner, TransactionWaitOwner,
+    ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
     activity::{
         ActivityFrameEvidence, ActivityLock, ChainReads, CodePhase, NativeSessionDetails, PreviousRequest,
         RequestPoint, SessionKind,
     },
     blocking::{WaitNode, WaitPlace, WaitPosition},
     derived_diagnosis::explanation::IncidentExplanation,
+    wait_semantics::WaitRules,
 };
 
 /// Why the incident of a request was opened.
 pub enum Trouble {
     /// A signal that only its engine has, with what that engine says about it.
     Own(OwnWords),
-    Condition(Option<ActivityCondition>),
+    Condition(ActivityCondition),
+    /// The server had rows for the client, and the client took them slowly or not at all.
+    Client,
 }
 
-/// `case` says whether the cause can still become known. `place` is where the request, or the session that blocked
-/// others, stood in this poll. `answers` are what the server still said about them when the wait was over. `own` are the
-/// words that only its engine has.
-pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
-    trouble: Trouble,
-    case: Unexplained<'_>,
-    frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-    place: &Place<'_, N, L>,
-    request: &RequestPoint<N, L>,
-    answers: ChainReads<'_, RequestPoint<N, L>>,
-    own: Option<&RequestPolicy>,
-) -> Result<IncidentExplanation> {
-    let sought = match trouble {
-        Trouble::Own(OwnWords::Whole(words)) => return Ok(*words),
-        Trouble::Own(OwnWords::AroundTheWait { waited, action }) => Sought::Own { waited, action },
-        Trouble::Condition(Some(ActivityCondition::Blocked)) if request.waiting_on_lock == Some(true) => Sought::Lock,
-        Trouble::Condition(Some(ActivityCondition::Blocked)) => Sought::Turn,
-        Trouble::Condition(Some(ActivityCondition::LongRunning)) => Sought::End,
-        Trouble::Condition(Some(ActivityCondition::IdleBlocker)) => return Ok(idle_blocker(frame, place, request)),
-        Trouble::Condition(None) => return Ok(IncidentExplanation::default()),
-    };
-    // The incident of a lock wait stands for everybody behind the same session.
-    let on_lock = matches!(sought, Sought::Lock);
-    let others = (on_lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
-    // Somebody further down the chain can have taken another lock.
-    let taken = on_lock && wanted(request).any(|resource| answers.names_taker_of(resource));
-    let lock = on_lock.then(|| about_lock(request, answers, taken)).flatten();
-    let mut words = sought.words(case, place, request, others, lock, own);
-    if on_lock && !taken {
-        say_last_of_head(place, &mut words);
+/// An incident that nobody has explained, and what is known of the engine whose poll shows it.
+#[derive(Clone, Copy)]
+pub struct Unanswered<'a> {
+    /// Whether the cause can still become known.
+    pub case: Unexplained<'a>,
+    pub profile: &'a Profile,
+    pub wait_rules: &'a WaitRules,
+    /// `None` if the engine has no words of its own.
+    pub requests: Option<RequestPolicy>,
+}
+
+impl Unanswered<'_> {
+    /// `answers` are what the server still said about the request and about those who blocked it when the wait was over.
+    pub fn explain<N: NativeSessionDetails, L: ActivityLock, Source>(
+        self,
+        trouble: Trouble,
+        seen: &SeenInPoll<'_, N, L, Source>,
+        answers: ChainReads<'_, RequestPoint<N, L>>,
+    ) -> IncidentExplanation {
+        let everybody = Waits::for_anything(seen.frame.index(), seen.frame.sees_all(SessionKind::Waits));
+        let place = everybody.place(&seen.request.key, self.profile);
+        self.explain_at(&place, trouble, seen, answers)
     }
-    if place.blocker.is_some()
-        && let Some(missing) = cut_off(frame)
-    {
-        words.add_limitation(missing);
+
+    /// `place` is where the request, or the session that blocked others, stood in this poll.
+    fn explain_at<N: NativeSessionDetails, L: ActivityLock, Source>(
+        self,
+        place: &Place<'_, N, L>,
+        trouble: Trouble,
+        &SeenInPoll { frame, request }: &SeenInPoll<'_, N, L, Source>,
+        answers: ChainReads<'_, RequestPoint<N, L>>,
+    ) -> IncidentExplanation {
+        let sought = match trouble {
+            Trouble::Own(OwnWords::Whole(words)) => return *words,
+            Trouble::Own(OwnWords::AroundTheWait { waited, action }) => Sought::Own { waited, action },
+            Trouble::Client => return self.slow_client(request),
+            Trouble::Condition(ActivityCondition::IdleBlocker) => return self.idle_blocker(frame, place, request),
+            // A server that only counts who waits shows the session that they wait for, and none of them.
+            Trouble::Condition(ActivityCondition::Blocked) if is_waited_for(place, request) => {
+                return self.running_blocker(frame, place, request);
+            }
+            Trouble::Condition(ActivityCondition::Blocked) if request.waiting_on_lock == Some(true) => Sought::Lock,
+            Trouble::Condition(ActivityCondition::Blocked) => Sought::Turn,
+            Trouble::Condition(ActivityCondition::LongRunning) => Sought::End,
+        };
+        // The incident of a lock wait stands for everybody behind the same session.
+        let on_lock = matches!(sought, Sought::Lock);
+        let others = (on_lock && place.waiters > 1).then(|| waiting_for(frame, place)).flatten();
+        // Somebody further down the chain can have taken another lock.
+        let taken = on_lock && wanted(request).any(|resource| answers.names_taker_of(resource));
+        let lock = on_lock.then(|| about_lock(request, answers, taken)).flatten();
+        let mut words = self.words(sought, place, request, others, lock);
+        if on_lock && !taken {
+            say_last_of_head(place, &mut words);
+        }
+        if place.blocker.is_some()
+            && let Some(missing) = cut_off(frame)
+        {
+            words.add_limitation(missing);
+        }
+        words
     }
-    Ok(words)
+
+    /// The server waited, and not the other way round. So the cause is known, and nobody has to look for it here.
+    fn slow_client<N, L>(self, request: &RequestPoint<N, L>) -> IncidentExplanation {
+        let session = request.key.session.id.as_str();
+        let waited = waited(request, key!("view.unanswered.client_took_rows"));
+        let affected = waited.into_iter().chain(client(session, request.client.as_ref()));
+        IncidentExplanation {
+            victim_summary: paragraph(affected.collect()),
+            claims: observed(vec![message!("view.unanswered.client_cause")]),
+            action: Some(message!("view.unanswered.action.client")),
+            ..IncidentExplanation::default()
+        }
+    }
+
+    /// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.
+    fn idle_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
+        self,
+        frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+        place: &Place<'_, N, L>,
+        blocker: &RequestPoint<N, L>,
+    ) -> IncidentExplanation {
+        let session = blocker.key.session.id.as_str();
+        let mut words = IncidentExplanation {
+            victim_summary: waiting_for(frame, place),
+            claims: observed(
+                open_transaction(blocker).into_iter().chain(client(session, blocker.client.as_ref())).collect(),
+            ),
+            action: Some(self.close_transaction(session)),
+            ..IncidentExplanation::default()
+        };
+        say_ran_last(blocker, place, &mut words);
+        cut_off(frame).into_iter().for_each(|missing| words.add_limitation(missing));
+        words
+    }
+
+    /// Others waited for this session, and it waited for nobody.
+    fn running_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
+        self,
+        frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+        place: &Place<'_, N, L>,
+        blocker: &RequestPoint<N, L>,
+    ) -> IncidentExplanation {
+        if left_open(blocker) {
+            return self.idle_blocker(frame, place, blocker);
+        }
+        let session = blocker.key.session.id.as_str();
+        IncidentExplanation {
+            victim_summary: waiting_for(frame, place),
+            claims: observed(state(blocker).into_iter().chain(client(session, blocker.client.as_ref())).collect()),
+            limitations: [message!("view.unanswered.lock_cause", end = self.case.end())]
+                .into_iter()
+                .chain(cut_off(frame))
+                .collect(),
+            action: Some(message!("view.unanswered.action.blocker", session = session)),
+            ..IncidentExplanation::default()
+        }
+    }
+
+    /// First what helps those who wait now, if they may still wait. After it what keeps this from happening again.
+    fn close_transaction(self, session: &str) -> Message {
+        let now = self.end_session(session);
+        let again = if now.is_empty() { "no" } else { "yes" };
+        let find_out =
+            message!("view.unanswered.action.idle_blocker", session = session, again = MessageValue::keyword(again));
+        let prevent = self.profile.reporting.idle_in_transaction_prevention_advice.to_message();
+        Message::paragraph(now.into_iter().chain([find_out, prevent]).collect())
+    }
+
+    /// The statement that ends this session, what that costs, and who may do it. Nothing if the wait is over, or if the
+    /// engine can't end it by the name that the poll has for it.
+    fn end_session(self, session: &str) -> Vec<Message> {
+        if matches!(self.case.lifecycle, DiagnosticLifecycle::Resolved | DiagnosticLifecycle::Happened) {
+            return Vec::new();
+        }
+        let (dialect, grammar) = (self.profile.dialect(), self.profile.grammar());
+        let ends = |locks: LockWords| {
+            let sql = dialect.end_session_advice(session)?;
+            let sql = sql.render(AdviceDisclosure::Granted, dialect, grammar).ok()?;
+            let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+            let sql = MessageValue::name(sql.trim_end_matches(';'));
+            Some(vec![
+                message!("view.unanswered.action.end_session", session = session, sql = sql),
+                (locks.end_session)(),
+            ])
+        };
+        self.locks().and_then(ends).unwrap_or_default()
+    }
+
+    fn locks(self) -> Option<LockWords> {
+        self.requests?.locks
+    }
+}
+
+/// Nobody blocks this session, and the chain of those who wait ends with it.
+fn is_waited_for<N, L>(place: &Place<'_, N, L>, request: &RequestPoint<N, L>) -> bool {
+    let is_own = |root: &WaitNode<'_, RequestPoint<N, L>>| root.party.session().as_ref() == Some(&request.key.session);
+    place.blocker.is_none() && place.waiters > 0 && place.root.as_ref().is_some_and(is_own)
+}
+
+/// One sentence after the other, all of them read from the server.
+fn observed(details: Vec<Message>) -> Vec<(DerivedClaimKind, Message)> {
+    paragraph(details).map(|said| (DerivedClaimKind::Observed, said)).into_iter().collect()
+}
+
+fn paragraph(sentences: Vec<Message>) -> Option<Message> {
+    (!sentences.is_empty()).then(|| Message::paragraph(sentences))
 }
 
 /// A poll that has only some of the sessions can lack one that matters here.
@@ -114,25 +250,6 @@ fn about_lock<N, L>(
 
 fn wanted<N, L>(request: &RequestPoint<N, L>) -> impl Iterator<Item = &ObservedWaitResource> {
     request.wait.iter().flat_map(|wait| &wait.identified_resources)
-}
-
-/// The session needed nothing. Others waited for it, because it left a transaction open and ran nothing.
-fn idle_blocker<N: NativeSessionDetails, L: ActivityLock, Source>(
-    frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
-    place: &Place<'_, N, L>,
-    blocker: &RequestPoint<N, L>,
-) -> IncidentExplanation {
-    let session = blocker.key.session.id.as_str();
-    let details = std::iter::once(open_transaction(blocker)).chain(client(session, blocker.client.as_ref()));
-    let mut words = IncidentExplanation {
-        victim_summary: waiting_for(frame, place),
-        claims: vec![(DerivedClaimKind::Observed, Message::paragraph(details.collect()))],
-        action: Some(message!("view.unanswered.action.idle_blocker", session = session)),
-        ..IncidentExplanation::default()
-    };
-    say_ran_last(blocker, place, &mut words);
-    cut_off(frame).into_iter().for_each(|missing| words.add_limitation(missing));
-    words
 }
 
 /// What the two start times say about the idle session at the end of the chain. They say nothing without both.
@@ -187,53 +304,131 @@ enum Sought {
     End,
 }
 
-impl Sought {
+impl Unanswered<'_> {
     fn words<N, L>(
         self,
-        case: Unexplained<'_>,
+        sought: Sought,
         place: &Place<'_, N, L>,
         request: &RequestPoint<N, L>,
         others: Option<Message>,
         lock: Option<AboutLock>,
-        own: Option<&RequestPolicy>,
     ) -> IncidentExplanation {
         let who = client(&request.key.session.id, request.client.as_ref());
-        let affected: Vec<_> = self.wanted(request).into_iter().chain(who).chain(others).collect();
-        let victim_summary = (!affected.is_empty()).then(|| Message::paragraph(affected));
+        let affected = sought.wanted(request).into_iter().chain(who).chain(others);
         let mut details = Vec::new();
-        if matches!(self, Self::End) {
-            details.extend(current_wait(request));
+        if matches!(sought, Sought::End) {
+            details.extend(self.current_wait(request));
         }
         match &place.blocker {
-            Some(blocker) => details.extend(blocked_by(blocker, place, own)),
-            None if matches!(self, Self::Lock) => details.push(message!("view.unanswered.no_blocker")),
+            Some(blocker) => details.extend(self.blocked_by(blocker, place)),
+            None if matches!(sought, Sought::Lock) => details.push(message!("view.unanswered.no_blocker")),
             None => {}
         }
         // What the answers still said about the lock is known, and only the rest is unknown.
         let (locked, unknown) = match lock {
             Some(lock) => (lock.object, lock.unknown),
             None => {
-                let nothing = match self {
-                    Self::End => message!("view.unanswered.long_request_cause", end = case.end()),
-                    Self::Lock => message!("view.unanswered.lock_cause", end = case.end()),
-                    _ => case.cause(),
+                let nothing = match sought {
+                    Sought::End => message!("view.unanswered.long_request_cause", end = self.case.end()),
+                    Sought::Lock => message!("view.unanswered.lock_cause", end = self.case.end()),
+                    _ => self.case.cause(),
                 };
                 (None, Some(nothing))
             }
         };
         details.extend(locked);
         IncidentExplanation {
-            victim_summary,
-            claims: (!details.is_empty())
-                .then(|| (DerivedClaimKind::Observed, Message::paragraph(details)))
-                .into_iter()
-                .collect(),
+            victim_summary: paragraph(affected.collect()),
+            claims: observed(details),
             limitations: unknown.into_iter().collect(),
-            action: self.next_step(place, request, own),
+            action: self.next_step(sought, place, request),
             ..IncidentExplanation::default()
         }
     }
 
+    /// `None` if nobody can say where to look on this server.
+    fn next_step<N, L>(self, sought: Sought, place: &Place<'_, N, L>, request: &RequestPoint<N, L>) -> Option<Message> {
+        if let Some((session, seen)) = where_to_look(place) {
+            return Some(match seen.filter(|row| left_open(row)) {
+                Some(_) => self.close_transaction(session),
+                None => message!("view.unanswered.action.blocker", session = session),
+            });
+        }
+        let session = request.key.session.id.as_str();
+        match sought {
+            Sought::Own { action, .. } => Some(action),
+            Sought::Lock => self.locks().map(|locks| (locks.holders)(session)),
+            Sought::Turn | Sought::End => {
+                let is_compiling = matches!(sought, Sought::End) && is_compiling(request);
+                self.requests.map(|own| (own.long_request)(LongRequest { session, is_compiling }))
+            }
+        }
+    }
+
+    /// What a request that ran for long did at the moment of the poll. A server that doesn't name every kind of wait
+    /// can't say that it waited for nothing.
+    fn current_wait<N, L>(self, request: &RequestPoint<N, L>) -> Option<Message> {
+        if request.wait.is_none() {
+            let names_every_wait = self.requests.is_some_and(|own| own.names_every_wait);
+            return match request.waiting_on_lock {
+                Some(true) => None,
+                _ if names_every_wait => Some(message!("view.unanswered.no_wait")),
+                known => known.map(|_| message!("view.unanswered.no_lock_wait")),
+            };
+        }
+        let wait = request.request_wait()?;
+        let native = wait.native_type.as_deref()?;
+        // Some servers list the use of a CPU among the waits.
+        if self.wait_rules.class(native) == Some(WaitClass::Cpu) {
+            return Some(message!("view.unanswered.on_cpu", wait = native));
+        }
+        let (timed, time) = measured(wait.elapsed_ms);
+        Some(message!("view.unanswered.current_wait", wait = native, timed = timed, time = time))
+    }
+
+    /// What the server named as the blocker, and what the poll shows of that session. If it waited itself, the trouble
+    /// doesn't begin with it.
+    fn blocked_by<N, L>(self, blocker: &WaitNode<'_, RequestPoint<N, L>>, place: &Place<'_, N, L>) -> Vec<Message> {
+        let id = match &blocker.party {
+            ActivityWaitOwner::Session { id, .. } => id.as_str(),
+            ActivityWaitOwner::Transaction { owner, .. } => return vec![transaction(*owner)],
+            ActivityWaitOwner::Unknown { .. } => return Vec::new(),
+        };
+        let mut words = vec![message!("view.unanswered.blocker", session = id)];
+        if blocker.position != WaitPosition::Waits {
+            words.extend(self.session(id, blocker));
+            return words;
+        }
+        words.extend(queued(id, place.behind.as_ref()));
+        words.extend(client(id, blocker.row().and_then(|row| row.client.as_ref())));
+        if let Some(root) = &place.root
+            && let ActivityWaitOwner::Session { id, .. } = &root.party
+        {
+            if root.position == WaitPosition::End {
+                words.push(message!("view.unanswered.chain_head", session = id.as_str()));
+            }
+            words.extend(self.session(id, root));
+        }
+        words
+    }
+
+    /// What a session did at the moment of the poll, and to whom it belongs.
+    fn session<N, L>(self, id: &str, node: &WaitNode<'_, RequestPoint<N, L>>) -> Vec<Message> {
+        let Some(row) = node.row() else {
+            // A server names a blocker by its number, also if this login can't see the session. Only the login time is
+            // missing then.
+            if node.party.has_causal_identity() {
+                return vec![message!("view.unanswered.blocker_unseen", session = id)];
+            }
+            let right = self.locks().map(|locks| (locks.all_sessions)());
+            let hidden = message!("view.unanswered.blocker_not_visible", session = id);
+            return [hidden].into_iter().chain(right).collect();
+        };
+        state(row).into_iter().chain(client(id, row.client.as_ref())).collect()
+    }
+}
+
+impl Sought {
     fn wanted<N, L>(&self, request: &RequestPoint<N, L>) -> Option<Message> {
         match self {
             Self::End => {
@@ -246,79 +441,10 @@ impl Sought {
             Self::Own { waited, .. } => waited.clone(),
         }
     }
-
-    fn next_step<N, L>(
-        self,
-        place: &Place<'_, N, L>,
-        request: &RequestPoint<N, L>,
-        own: Option<&RequestPolicy>,
-    ) -> Option<Message> {
-        if let Some((session, seen)) = where_to_look(place) {
-            return Some(if seen.is_some_and(left_open) {
-                message!("view.unanswered.action.idle_blocker", session = session)
-            } else {
-                message!("view.unanswered.action.blocker", session = session)
-            });
-        }
-        let session = request.key.session.id.as_str();
-        match self {
-            Self::Lock => own?.locks.map(|locks| (locks.holders)(session)),
-            Self::Own { action, .. } => Some(action),
-            Self::Turn | Self::End => {
-                let is_compiling = matches!(self, Self::End) && is_compiling(request);
-                own.map(|own| (own.long_request)(LongRequest { session, is_compiling }))
-            }
-        }
-    }
 }
 
 fn is_compiling<N, L>(request: &RequestPoint<N, L>) -> bool {
     request.code.as_ref().is_some_and(|code| code.phase == CodePhase::Compiling)
-}
-
-/// What the server named as the blocker, and what the poll shows of that session. If it waited itself, the trouble
-/// doesn't begin with it.
-fn blocked_by<N, L>(
-    blocker: &WaitNode<'_, RequestPoint<N, L>>,
-    place: &Place<'_, N, L>,
-    own: Option<&RequestPolicy>,
-) -> Vec<Message> {
-    let id = match &blocker.party {
-        ActivityWaitOwner::Session { id, .. } => id.as_str(),
-        ActivityWaitOwner::Transaction { owner, .. } => return vec![transaction(*owner)],
-        ActivityWaitOwner::Unknown { .. } => return Vec::new(),
-    };
-    let mut words = vec![message!("view.unanswered.blocker", session = id)];
-    if blocker.position != WaitPosition::Waits {
-        words.extend(session(id, blocker, own));
-        return words;
-    }
-    words.extend(queued(id, place.behind.as_ref()));
-    words.extend(client(id, blocker.row().and_then(|row| row.client.as_ref())));
-    if let Some(root) = &place.root
-        && let ActivityWaitOwner::Session { id, .. } = &root.party
-    {
-        if root.position == WaitPosition::End {
-            words.push(message!("view.unanswered.chain_head", session = id.as_str()));
-        }
-        words.extend(session(id, root, own));
-    }
-    words
-}
-
-/// What a session did at the moment of the poll, and to whom it belongs.
-fn session<N, L>(id: &str, node: &WaitNode<'_, RequestPoint<N, L>>, own: Option<&RequestPolicy>) -> Vec<Message> {
-    let Some(row) = node.row() else {
-        // A server names a blocker by its number, also if this login can't see the session. Only the login time is missing
-        // then.
-        if node.party.has_causal_identity() {
-            return vec![message!("view.unanswered.blocker_unseen", session = id)];
-        }
-        let locks: Option<LockWords> = own.and_then(|own| own.locks);
-        let right = locks.map(|locks| (locks.all_sessions)());
-        return [message!("view.unanswered.blocker_not_visible", session = id)].into_iter().chain(right).collect();
-    };
-    std::iter::once(state(row)).chain(client(id, row.client.as_ref())).collect()
 }
 
 fn queued(session: &str, behind: Option<&ActivityWaitOwner>) -> Vec<Message> {
@@ -349,28 +475,29 @@ fn where_to_look<'p, 'a, N, L>(place: &'p Place<'a, N, L>) -> Option<(&'p str, O
 }
 
 /// What a session did at the moment of the poll.
-fn state<N, L>(row: &RequestPoint<N, L>) -> Message {
+fn state<N, L>(row: &RequestPoint<N, L>) -> Vec<Message> {
     if left_open(row) {
-        return open_transaction(row);
+        return open_transaction(row).into();
     }
     let state = if row.key.request.is_some() { "running" } else { "idle" };
     let session = row.key.session.id.as_str();
-    message!("view.unanswered.blocker_state", session = session, state = MessageValue::keyword(state))
+    vec![message!("view.unanswered.blocker_state", session = session, state = MessageValue::keyword(state))]
 }
 
-/// For how long the session ran nothing while its transaction stayed open, and when that began.
-fn open_transaction<N, L>(row: &RequestPoint<N, L>) -> Message {
+/// For how long the session ran nothing while its transaction stayed open, when that began, and what follows from it.
+fn open_transaction<N, L>(row: &RequestPoint<N, L>) -> [Message; 2] {
     let idle_ms = row.session_context.as_ref().and_then(|context| context.last_request_end_age_ms);
     let (idle, idle_time) = measured(idle_ms);
     let (begun, age) = measured(row.transaction_age_ms);
-    message!(
+    let left = message!(
         "view.unanswered.idle_blocker",
         session = row.key.session.id.as_str(),
         idle = idle,
         idle_time = idle_time,
         begun = begun,
         age = age
-    )
+    );
+    [left, message!("view.unanswered.locks_stay")]
 }
 
 fn transaction(owner: TransactionWaitOwner) -> Message {
@@ -385,15 +512,6 @@ fn transaction(owner: TransactionWaitOwner) -> Message {
 /// The session runs nothing and still has a transaction open, so nothing on the server will end it.
 fn left_open<N, L>(row: &RequestPoint<N, L>) -> bool {
     row.key.request.is_none() && row.open_transactions.is_some_and(|open| open > 0)
-}
-
-fn current_wait<N, L>(request: &RequestPoint<N, L>) -> Option<Message> {
-    if request.wait.is_none() {
-        return Some(message!("view.unanswered.no_wait"));
-    }
-    let wait = request.request_wait()?;
-    let (timed, time) = measured(wait.elapsed_ms);
-    Some(message!("view.unanswered.current_wait", wait = wait.native_type.as_deref()?, timed = timed, time = time))
 }
 
 /// Which application, login and host a session belongs to, as far as the poll recorded one of them.

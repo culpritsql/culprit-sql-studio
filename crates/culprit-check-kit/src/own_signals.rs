@@ -81,6 +81,14 @@ pub struct SeenInPoll<'a, N, L, Source> {
     pub request: &'a RequestPoint<N, L>,
 }
 
+impl<N, L, Source> Clone for SeenInPoll<'_, N, L, Source> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<N, L, Source> Copy for SeenInPoll<'_, N, L, Source> {}
+
 impl<N, L, Source> SeenInPoll<'_, N, L, Source> {
     /// See [`waited`].
     pub fn waited(&self, sentence: CatalogKey<'static>) -> Option<Message> {
