@@ -42,16 +42,20 @@ culprit_check_kit::own_reports! {
 }
 
 /// What a scan makes of the whole captures that it keeps.
-impl<Row, Read, Focus> OwnReports for MysqlFact<Row, Read, Focus>
+impl<Row, Read, Focus, Scan> OwnReports<Scan> for MysqlFact<Row, Read, Focus>
 where
     Row: 'static,
     Read: SavedCapture + LendsRead<Self> + 'static,
     Focus: 'static,
+    Scan: ScanFacts<Self> + 'static,
 {
     type Report = MysqlReport;
-    const REPORTS: &'static [ReportDecl<Self, MysqlReport>] = &[
-        ReportDecl { slot: slot::GROUP_REPLICATION, explain: members::scanned::<GroupReplicationReport, _, _, _> },
-        ReportDecl { slot: slot::GALERA, explain: members::scanned::<GaleraReport, _, _, _> },
+    const REPORTS: &'static [ReportDecl<Scan, MysqlReport>] = &[
+        ReportDecl {
+            slot: slot::GROUP_REPLICATION,
+            explain: members::scanned::<GroupReplicationReport, Row, Read, Focus, Scan>,
+        },
+        ReportDecl { slot: slot::GALERA, explain: members::scanned::<GaleraReport, Row, Read, Focus, Scan> },
     ];
 }
 

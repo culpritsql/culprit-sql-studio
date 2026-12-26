@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use culprit_check_kit::{
-    own_reports::{Refused, ReportContext, only},
+    own_reports::{Explained, ReportContext, only},
     presentation::{
         entries::ENTRY_LIMIT,
         mask::{mask_replication_field, mask_source_outcome},
@@ -150,22 +150,22 @@ impl MemberReport for GaleraReport {
 }
 
 /// A scan has no rows of its own here. Its captures keep their own servers and times, and nothing joins them with it.
-pub(super) fn scanned<Report, Row, Read, Focus>(
-    _: &ReportContext<'_>,
-    facts: &[&MysqlFact<Row, Read, Focus>],
-) -> Option<std::result::Result<MysqlReport, Refused>>
+pub(super) fn scanned<Report, Row, Read, Focus, Scan>(_: &ReportContext<'_>, scan: &Scan) -> Explained<MysqlReport>
 where
     Report: MemberReport,
-    Read: SavedCapture + LendsRead<MysqlFact<Row, Read, Focus>>,
+    Row: 'static,
+    Read: SavedCapture + LendsRead<MysqlFact<Row, Read, Focus>> + 'static,
+    Focus: 'static,
+    Scan: ScanFacts<MysqlFact<Row, Read, Focus>>,
 {
     let reports = capture_history::explain(
-        facts.iter().filter_map(|&fact| Report::recorded(fact)),
+        scan.facts().filter_map(Report::recorded),
         recorded::<Report, Row, Read, Focus>,
         Report::unavailable,
         Report::invalid_original(),
         Report::presentation_limited,
-    )?;
-    Some(Ok(Report::LIST(reports)))
+    );
+    reports.map(|reports| Ok(Report::LIST(reports))).into()
 }
 
 fn recorded<Report, Row, Read, Focus>(recorded: &RecordedRead<Read>) -> Result<Report>

@@ -2,13 +2,16 @@
 //!
 //! Only the finished report lends SQL. A raw task row never does.
 
-use super::MssqlReport;
+use super::{MssqlReport, explained};
 use crate::{
-    facts::MssqlFact,
+    facts::{
+        MssqlFact,
+        scan::{self, OwnScan},
+    },
     request_work::task_space::{TaskSpaceObservation, report},
 };
 use culprit_check_kit::{
-    own_reports::{Refused, ReportContext},
+    own_reports::{Explained, ReportContext},
     presentation::{
         activity::mask_activity_key,
         entries::{ENTRY_LIMIT, summary},
@@ -32,19 +35,19 @@ use serde_json::{Value, json};
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 
-pub(super) fn scanned<Session: RequestSession, Lock: ActivityLock, Source, Row>(
-    context: &ReportContext<'_>,
-    facts: &[&Fact<Session, Lock, Source, Row>],
-) -> Option<std::result::Result<MssqlReport, Refused>> {
-    let captured =
-        facts.iter().find_map(|fact| if let MssqlFact::TaskSpaceRead(read) = fact { Some(read) } else { None })?;
-    let refused = || Refused { source: captured.source.clone(), reason: message!("view.task_space.invalid_capture") };
-    if !captured.is_valid_for_database(&context.server.database) {
-        return Some(Err(refused()));
-    }
-    let rows: Vec<_> = captured.observations.iter().collect();
-    let explained = report::explain(&rows, context.source(&captured.source), PROFILE.grammar());
-    Some(explained.map(|made| MssqlReport::TaskSpace(Box::new(made))).map_err(|_| refused()))
+pub(super) fn scanned<Scan: OwnScan>(context: &ReportContext<'_>, scan: &Scan) -> Explained<MssqlReport> {
+    let captured = scan::task_space(scan);
+    let made = captured.and_then(|captured| {
+        let reason = message!("view.task_space.invalid_capture");
+        let report = if captured.is_valid_for_database(&context.server.database) {
+            let rows: Vec<_> = captured.observations.iter().collect();
+            report::explain(&rows, context.source(&captured.source), PROFILE.grammar())
+        } else {
+            Err(locate_error!(invalid()))
+        };
+        explained(&captured.source, reason, report)
+    });
+    Explained::from(made).map(|made| MssqlReport::TaskSpace(Box::new(made)))
 }
 
 pub(super) fn saved<Session: RequestSession, Lock: ActivityLock, Source, Row>(
@@ -131,7 +134,7 @@ pub(super) fn local<Session: RequestSession, Lock: ActivityLock, Source, Row>(
     rows: &dyn SavedRows<Fact<Session, Lock, Source, Row>>,
     _: Option<SqlDisclosure>,
 ) -> Result<Value> {
-    let MssqlReport::TaskSpace(report) = report;
+    let MssqlReport::TaskSpace(report) = report else { return Err(locate_error!(invalid())) };
     let entries = report
         .entries
         .iter()

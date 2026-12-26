@@ -1,11 +1,10 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
-use crate::facts::EngineFact;
 use crate::{
     EngineReport, JobsReport, NativeDetail, ReportSection, ResolvedSnapshot, SectionSet, SharedDetail,
     SnapshotDraft as Snapshot,
 };
-use culprit_check_kit::own_reports::{Refused, ReportContext, ReportRun};
+use culprit_check_kit::own_reports::{Explained, Refused, ReportContext, ReportRun};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
 use culprit_check_kit::sections::GenericDecl;
 use culprit_model::engine_access::EngineAccess;
@@ -62,11 +61,14 @@ impl ReportPreparation<'_> {
         }
     }
 
-    /// A report that only this engine has. The engine computes it from its own facts, and the result is written here.
-    fn own(&mut self, explain: &ReportRun<EngineFact, EngineReport>) {
-        let facts: Vec<_> = self.snapshot.observations.iter().filter_map(|row| row.body.engine_fact()).collect();
-        let explained = explain(&context(self.snapshot, self.access), &facts);
-        if let Some(report) = explained.and_then(|report| self.admit(report)) {
+    /// A report that only this engine has. The engine computes it from what the scan lends it, and the result is written
+    /// here.
+    fn own(&mut self, explain: &ReportRun<Snapshot, EngineReport>) {
+        let Explained { report, refused } = explain(&context(self.snapshot, self.access), self.snapshot);
+        for refused in refused {
+            self.snapshot.record_unavailable_evidence(&refused.source, refused.reason);
+        }
+        if let Some(report) = report {
             self.sections.push(report.bind(self.origin.clone()));
         }
     }

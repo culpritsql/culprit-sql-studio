@@ -553,19 +553,19 @@ macro_rules! engine_reports {
                 match self { Self::Mssql(own) => $kinds::Mssql(own.kind()), Self::Mysql(own) => $kinds::Mysql(own.kind()), }
             }
 
-            /// What a scan of this engine makes of its own facts, in the places its owner chose.
+            /// The reports that this engine makes of a scan, in the places its owner chose.
             $vis fn scanned(
                 engine: &::culprit_model::EngineId,
-            ) -> Vec<::culprit_check_kit::preparation::PreparationStep<::culprit_check_kit::own_reports::ReportRun<$facts, Self>>> {
+            ) -> Vec<::culprit_check_kit::preparation::PreparationStep<::culprit_check_kit::own_reports::ReportRun<$scan, Self>>> {
                 let mut steps = Vec::new();
                 if *engine == $crate::mssql::ID {
-                    steps.extend(::culprit_check_kit::own_reports::bind_reports(
+                    steps.extend(::culprit_check_kit::own_reports::bind_reports::<_, $scan, _, _>(
                         |fact: &$facts| match fact { $facts::Mssql(own) => Some(own), _ => None },
                         Self::Mssql,
                     ));
                 }
                 if *engine == $crate::mysql::ID {
-                    steps.extend(::culprit_check_kit::own_reports::bind_reports(
+                    steps.extend(::culprit_check_kit::own_reports::bind_reports::<_, $scan, _, _>(
                         |fact: &$facts| match fact { $facts::Mysql(own) => Some(own), _ => None },
                         Self::Mysql,
                     ));

@@ -25,6 +25,7 @@ use crate::{
     facts::{
         MssqlFact,
         scan::{OwnScan, ReadIn, SavedIn},
+        snapshot::FactIn,
     },
     operational_sections as slot, report_sections,
 };
@@ -39,7 +40,7 @@ use culprit_protocol::{
     activity::{ActivityLock, RequestPoint, RequestSession},
     capture_history::{self, RecordedRead},
     captured_snapshot::CapturedSnapshotRead,
-    own_scan::ScanFacts,
+    own_scan::{RowOf, ScanFacts},
     saved_report::{
         Archive, Keep, LocalReport, ReadSources, ReportPlace, SavedReportDecl, SavedReports, WithoutQueryGrant,
     },
@@ -59,16 +60,10 @@ culprit_check_kit::own_reports! {
     }
 }
 
-/// What a scan makes of its own facts.
-impl<Session, Lock, Source, Row> OwnReports for MssqlFact<RequestPoint<Session, Lock>, Source, Row>
-where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
-    Source: 'static,
-    Row: 'static,
-{
+/// What SQL Server makes of a scan.
+impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
     type Report = MssqlReport;
-    const REPORTS: &'static [ReportDecl<Self, MssqlReport>] =
+    const REPORTS: &'static [ReportDecl<Scan, MssqlReport>] =
         &[ReportDecl { slot: slot::TASK_SPACE, explain: task_space::scanned }];
 }
 

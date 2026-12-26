@@ -42,20 +42,60 @@ pub struct Refused {
     pub reason: Message,
 }
 
-/// `None` is a scan that never asked for the report.
-pub type Explain<Fact, Report> = fn(&ReportContext<'_>, &[&Fact]) -> Option<Result<Report, Refused>>;
-
-/// One report of an engine.
-pub struct ReportDecl<Fact: 'static, Report: 'static> {
-    /// Its place among all sections of a report.
-    pub slot: PreparationSlot,
-    pub explain: Explain<Fact, Report>,
+/// What an engine makes of a scan for one of its reports. A part that doesn't hold up takes no other part with it.
+#[derive(Debug)]
+pub struct Explained<Report> {
+    /// `None` is a scan that never asked for the report, or one in which no part of it holds up.
+    pub report: Option<Report>,
+    pub refused: Vec<Refused>,
 }
 
-/// An engine's facts, and every report that a scan can make of them.
-pub trait OwnReports: Sized + 'static {
+impl<Report> Explained<Report> {
+    /// A report with several parts. Without a part that holds up there is no report.
+    pub fn parts<Part>(
+        parts: impl IntoIterator<Item = Result<Part, Refused>>,
+        report: impl FnOnce(Vec<Part>) -> Report,
+    ) -> Self {
+        let (mut held, mut refused) = (Vec::new(), Vec::new());
+        for part in parts {
+            match part {
+                Ok(part) => held.push(part),
+                Err(reason) => refused.push(reason),
+            }
+        }
+        Self { report: (!held.is_empty()).then(|| report(held)), refused }
+    }
+
+    pub fn map<Other>(self, other: impl FnOnce(Report) -> Other) -> Explained<Other> {
+        Explained { report: self.report.map(other), refused: self.refused }
+    }
+}
+
+/// A report in one piece. `None` is a scan that never asked for it.
+impl<Report> From<Option<Result<Report, Refused>>> for Explained<Report> {
+    fn from(explained: Option<Result<Report, Refused>>) -> Self {
+        match explained {
+            Some(Ok(report)) => Self { report: Some(report), refused: Vec::new() },
+            Some(Err(refused)) => Self { report: None, refused: vec![refused] },
+            None => Self { report: None, refused: Vec::new() },
+        }
+    }
+}
+
+pub type Explain<Scan, Report> = fn(&ReportContext<'_>, &Scan) -> Explained<Report>;
+
+/// One report of an engine.
+pub struct ReportDecl<Scan: 'static, Report: 'static> {
+    /// Its place among all sections of a report.
+    pub slot: PreparationSlot,
+    pub explain: Explain<Scan, Report>,
+}
+
+/// An engine's facts, and every report that it makes of a host's scan. The engine says itself what it needs of the scan
+/// beside its facts.
+pub trait OwnReports<Scan: 'static>: Sized + 'static {
     type Report: OwnReport + 'static;
-    const REPORTS: &'static [ReportDecl<Self, Self::Report>];
+    const REPORTS: &'static [ReportDecl<Scan, Self::Report>];
 }
 
 /// What a report says about the captures behind it.
@@ -140,20 +180,18 @@ impl<Report: OwnReport> Serialize for SavedBody<'_, Report> {
     }
 }
 
-/// One report of any engine, over the host's union of facts.
-pub type ReportRun<Fact, Report> =
-    Box<dyn Fn(&ReportContext<'_>, &[&Fact]) -> Option<Result<Report, Refused>> + Send + Sync>;
+/// One report of any engine, over the host's scan.
+pub type ReportRun<Scan, Report> = Box<dyn Fn(&ReportContext<'_>, &Scan) -> Explained<Report> + Send + Sync>;
 
-/// Bind an engine's list to the unions of its host.
-pub fn bind_reports<Own: OwnReports, Fact: 'static, Report: 'static>(
-    own: fn(&Fact) -> Option<&Own>,
+/// Bind the list of the engine whose facts `_fact` lends to the scan and the union of its host.
+pub fn bind_reports<Own: OwnReports<Scan>, Scan: 'static, Fact, Report: 'static>(
+    _fact: fn(&Fact) -> Option<&Own>,
     report: fn(Own::Report) -> Report,
-) -> impl Iterator<Item = PreparationStep<ReportRun<Fact, Report>>> {
+) -> impl Iterator<Item = PreparationStep<ReportRun<Scan, Report>>> {
     Own::REPORTS.iter().map(move |declared| {
-        declared.slot.bind(Box::new(move |context: &ReportContext<'_>, facts: &[&Fact]| {
-            let own: Vec<&Own> = facts.iter().filter_map(|fact| own(fact)).collect();
-            Some((declared.explain)(context, &own)?.map(report))
-        }) as ReportRun<Fact, Report>)
+        declared.slot.bind(Box::new(move |context: &ReportContext<'_>, scan: &Scan| {
+            (declared.explain)(context, scan).map(report)
+        }) as ReportRun<Scan, Report>)
     })
 }
 
@@ -253,7 +291,7 @@ macro_rules! own_reports {
 mod tests {
     use super::*;
     use crate::test_support::ScanFixture;
-    use culprit_model::{SourceId, SourceState};
+    use culprit_model::{SourceId, SourceState, message};
     use serde_json::json;
 
     #[test]
@@ -299,6 +337,71 @@ mod tests {
             river => River(Box<Level>) { own_screen: "a map", header: no_header, text: text, shown: shown },
             gauges => Gauges(Vec<Level>) { own_screen: "a list", header: no_header, text: text, shown: shown },
         }
+    }
+
+    /// Its host's scan: the river, and what each saved read of a gauge said.
+    struct Survey {
+        metres: Option<u32>,
+        gauges: Vec<Option<u32>>,
+    }
+
+    /// What it recorded. Its reports need more of the scan than that.
+    struct Reading;
+
+    fn dry(source: &str) -> Refused {
+        Refused { source: source.into(), reason: message!("view.case.who.lock") }
+    }
+
+    fn river(_: &ReportContext<'_>, survey: &Survey) -> Explained<River> {
+        let level = survey.metres.map(|metres| if metres == 0 { Err(dry("river")) } else { Ok(Level { metres }) });
+        Explained::from(level).map(|level| River::River(Box::new(level)))
+    }
+
+    fn gauges(_: &ReportContext<'_>, survey: &Survey) -> Explained<River> {
+        let read = |metres: &Option<u32>| metres.map(|metres| Level { metres }).ok_or_else(|| dry("gauge"));
+        Explained::parts(survey.gauges.iter().map(read), River::Gauges)
+    }
+
+    impl OwnReports<Survey> for Reading {
+        type Report = River;
+        const REPORTS: &'static [ReportDecl<Survey, River>] = &[
+            ReportDecl { slot: PreparationSlot::new(2), explain: gauges },
+            ReportDecl { slot: PreparationSlot::new(1), explain: river },
+        ];
+    }
+
+    #[test]
+    fn a_part_that_does_not_hold_up_is_named_and_takes_no_other_part_with_it() {
+        let scan = ScanFixture::healthy().admit();
+        let server = &scan.base().fields().server;
+        let access = EngineAccess::admitted(scan.engine());
+        let context = ReportContext { server, identity: None, taken_at: "", sources: &[], access };
+        let runs = crate::preparation::ordered(bind_reports::<_, Survey, _, _>(
+            |reading: &Reading| Some(reading),
+            |report| report,
+        ))
+        .unwrap();
+        let said = |metres, gauges| {
+            let survey = Survey { metres, gauges };
+            let told = runs.iter().map(|run| run(&context, &survey));
+            told.map(|told| {
+                let refused: Vec<_> = told.refused.into_iter().map(|refused| refused.source).collect();
+                (told.report.map(|report| report.text().all()), refused)
+            })
+            .collect::<Vec<_>>()
+        };
+        let texts = |texts: &[&str]| Some(texts.iter().map(|text| text.to_string()).collect::<Vec<_>>());
+        let none = Vec::<String>::new;
+
+        // In the order of their places, not of the list.
+        assert_eq!(
+            said(Some(3), vec![Some(4), None, Some(5)]),
+            [(texts(&["3 m"]), none()), (texts(&["4 m", "5 m"]), vec!["gauge".to_owned()])]
+        );
+        // Nothing holds up: every reason stands, and no empty report.
+        assert_eq!(said(Some(0), vec![None]), [(None, vec!["river".to_owned()]), (None, vec!["gauge".to_owned()])]);
+        // Never asked for.
+        assert_eq!(said(None, vec![]), [(None, none()), (None, none())]);
     }
 
     #[test]

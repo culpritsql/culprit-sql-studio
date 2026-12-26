@@ -791,16 +791,16 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "                match self { " + " ".join(f"Self::{v}(own) => $kinds::{v}(own.kind())," for v, _, _ in reporting) + " }",
             "            }",
             "",
-            "            /// What a scan of this engine makes of its own facts, in the places its owner chose.",
+            "            /// The reports that this engine makes of a scan, in the places its owner chose.",
             "            $vis fn scanned(",
             "                engine: &::culprit_model::EngineId,",
-            f"            ) -> Vec<::culprit_check_kit::preparation::PreparationStep<{contract}::ReportRun<$facts, Self>>> {{",
+            f"            ) -> Vec<::culprit_check_kit::preparation::PreparationStep<{contract}::ReportRun<$scan, Self>>> {{",
             "                let mut steps = Vec::new();",
         ]
         for variant, crate, _ in reporting:
             rows.extend([
                 f"                if *engine == {crate}::ID {{",
-                f"                    steps.extend({contract}::bind_reports(",
+                f"                    steps.extend({contract}::bind_reports::<_, $scan, _, _>(",
                 f"                        {variant_of('$facts', variant)},",
                 f"                        Self::{variant},",
                 "                    ));",
