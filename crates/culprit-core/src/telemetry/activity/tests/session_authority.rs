@@ -478,6 +478,7 @@ fn invalid_activity_key_refuses_session_generation_authority_even_with_native_co
             request_schema: None,
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
         }))),
     }));
 

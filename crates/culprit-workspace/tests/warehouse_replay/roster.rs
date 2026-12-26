@@ -393,6 +393,7 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                     request_schema: Some("orders".into()),
                     thread_type: None,
                     thread_name: None,
+                    last_statement_ms: None,
                 }))),
             }));
         }

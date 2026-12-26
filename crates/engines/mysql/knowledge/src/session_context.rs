@@ -1,6 +1,6 @@
 use crate::reads::NativeEvidenceRow;
 use culprit_model::{
-    ActivityKey, Result,
+    ActivityKey, Counter, Result,
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -25,8 +25,23 @@ pub struct MysqlSessionContext {
     /// Original server instrument NAME, independent of client program/login labels.
     #[serde(deserialize_with = "Option::deserialize")]
     pub thread_name: Option<String>,
+    /// How long the last statement of a session took that runs nothing. The server keeps it until the next one.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub last_statement_ms: Option<Counter>,
 }
 impl MysqlSessionContext {
+    /// What a session does, and how long ago its last statement ended if it does nothing.
+    pub fn phase(point: &crate::activity::MysqlActivityPoint) -> (SessionLifecycle, Option<Counter>) {
+        let ended = point.session_context.last_statement_ended_ms(point.last_request_age_ms);
+        (Self::lifecycle(point.idle, point.key.request.is_some()), ended)
+    }
+
+    /// How long ago the last statement ended, if it began this long ago.
+    fn last_statement_ended_ms(&self, began: Option<Counter>) -> Option<Counter> {
+        // The time since it began is in whole seconds, so it can be a little shorter than the statement.
+        Some(Counter::new(began?.get().saturating_sub(self.last_statement_ms?.get())))
+    }
+
     /// The server doesn't name the plan of a statement that still runs.
     pub fn plan_id(&self) -> Option<&str> {
         None
@@ -88,6 +103,7 @@ impl MysqlSessionContext {
             request_schema: current_request.then_some(request_schema).flatten(),
             thread_type: row.native_text("thread_type")?,
             thread_name: row.native_text("thread_name")?,
+            last_statement_ms: None,
         })
     }
 
@@ -114,6 +130,7 @@ impl MysqlSessionContext {
             })
             && self.thread_type.as_deref().is_none_or(valid_activity_label)
             && self.thread_name.as_deref().is_none_or(valid_activity_label)
+            && (idle || self.last_statement_ms.is_none())
             && positive(&key.session.id)
             && positive(&key.session.generation)
             && key.request.as_ref().is_none_or(|request| {
@@ -177,6 +194,7 @@ mod tests {
             request_schema: None,
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
         };
         let key = |generation: &str| ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
@@ -212,7 +230,29 @@ mod tests {
             request_schema: Some("statement-default".into()),
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
         }
+    }
+
+    #[test]
+    fn only_a_session_that_runs_nothing_has_a_last_statement_and_its_end_is_never_in_the_future() {
+        let count = |ms: u64| Some(Counter::new(ms));
+        let native = MysqlSessionContext { request_schema: None, last_statement_ms: count(3_002), ..mysql() };
+        assert_eq!(native.last_statement_ended_ms(count(9_000)), count(5_998));
+        assert_eq!(native.last_statement_ended_ms(count(3_000)), count(0));
+        assert_eq!(native.last_statement_ended_ms(None), None);
+        assert_eq!(
+            MysqlSessionContext { last_statement_ms: None, ..native.clone() }.last_statement_ended_ms(count(9_000)),
+            None
+        );
+
+        let session = NativeActivityIdentity { id: "42".into(), generation: "1001".into() };
+        let idle = ActivityKey { session, request: None, transaction: None };
+        let request = Some(NativeActivityIdentity { id: "3".into(), generation: "4".into() });
+        let running = ActivityKey { request, ..idle.clone() };
+        assert!(native.is_valid(&idle, true));
+        assert!(!native.is_valid(&running, false));
+        assert!(MysqlSessionContext { last_statement_ms: None, ..native }.is_valid(&running, false));
     }
 
     #[test]

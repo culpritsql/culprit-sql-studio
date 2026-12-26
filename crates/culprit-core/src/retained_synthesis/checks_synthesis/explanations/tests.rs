@@ -175,6 +175,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         request_schema: None,
         thread_type: None,
         thread_name: None,
+        last_statement_ms: None,
     })));
     assert!(actor.is_valid());
     let later = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(

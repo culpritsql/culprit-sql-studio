@@ -277,6 +277,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
             request_schema: (!idle).then(|| "db".into()),
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
         }))),
     }));
     actor.client = Some(ActivityClient {

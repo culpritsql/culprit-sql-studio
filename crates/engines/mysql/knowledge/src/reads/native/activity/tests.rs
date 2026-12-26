@@ -391,3 +391,27 @@ fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
     .map(|part| order.find(part).unwrap_or_else(|| panic!("{part} in {order}")));
     assert!(places.is_sorted(), "{order}");
 }
+
+/// The server counts the seconds of an idle session from the start of its last statement, not from its end.
+#[test]
+fn an_idle_session_says_when_it_began_its_last_statement_and_how_long_that_took() {
+    let last = |command, current, changes: &[(&str, Value)]| {
+        let changed = [("seconds", Value::from(9u64)), ("elapsed_ps", Value::from(3_002_000_000_000u64))];
+        let row = row_with(1, command, current, &changed).with_fields(changes);
+        let point = decode(&row, "shop", true).unwrap().unwrap();
+        (point.last_request_age_ms.map(Counter::get), point.session_context.last_statement_ms.map(Counter::get))
+    };
+    assert_eq!(last("Sleep", false, &[]), (Some(9_000), Some(3_002)));
+    let took = |ms: u64| [("elapsed_ps", Value::from(ms * 1_000_000_000))];
+    assert_eq!(last("Sleep", false, &took(10_000)), (Some(9_000), Some(10_000)), "the seconds are rounded");
+    let unknown = (None, None);
+    assert_eq!(last("Sleep", false, &took(10_001)), unknown, "the session has sent something else since");
+    for lacks in ["event_id", "end_event_id", "elapsed_ps", "seconds"] {
+        assert_eq!(last("Sleep", false, &[(lacks, Value::Null)]), unknown, "{lacks}");
+    }
+    assert_eq!(last("Sleep", false, &[("instrumented", "NO".into())]), unknown);
+    assert_eq!(last("Query", true, &[]), unknown, "it still runs");
+    assert_eq!(last("Query", false, &[]), unknown, "nobody knows what it does now");
+    let row = row_with(1, "Sleep", false, &[]);
+    assert!(decode(&row, "shop", false).unwrap().unwrap().last_request_age_ms.is_none(), "the server records nothing");
+}

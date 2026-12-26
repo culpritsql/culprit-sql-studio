@@ -1,4 +1,4 @@
-use super::bind_mysql_frozen;
+use super::{bind_mysql_activity_point, bind_mysql_frozen};
 use crate::telemetry::{CollectionRequest, CollectionSelection, SourceObservation};
 use culprit_model::{SharedResourceIdentity, SourceState, StateSourceCoverage};
 use culprit_mysql_knowledge::{
@@ -129,4 +129,32 @@ fn thread_pool_admission_preserves_partial_groups_and_refuses_a_false_complete_c
     assert!(bind(vec![first], true).is_err());
     assert!(bind(vec![first, first], true).is_err());
     assert!(bind(vec![first, MariadbThreadGroup { group_count: 3, ..second }], false).is_err());
+}
+
+/// A report says when the last statement ended, whichever engine the session is from.
+#[test]
+fn an_idle_session_ended_its_last_statement_as_long_after_its_start_as_that_took() {
+    use culprit_mysql_knowledge::reads::{native::activity::decode, session::Rec};
+    let row = Rec::from_values(vec![
+        ("id", 2u64.into()),
+        ("thread_id", 102u64.into()),
+        ("thread_type", "FOREGROUND".into()),
+        ("thread_name", "thread/sql/one_connection".into()),
+        ("db", "shop".into()),
+        ("user_name", "app".into()),
+        ("host", "client".into()),
+        ("command", "Sleep".into()),
+        ("state", "".into()),
+        ("seconds", 9u64.into()),
+        ("instrumented", "YES".into()),
+        ("event_id", 3u64.into()),
+        ("timer_start", 4u64.into()),
+        ("elapsed_ps", 3_000_000_000_000u64.into()),
+        ("end_event_id", 3u64.into()),
+        ("request_db", "shop".into()),
+        ("query_hash", "digest".into()),
+    ]);
+    let session = bind_mysql_activity_point(decode(&row, "shop", true).unwrap().unwrap());
+    let ended = session.session_context.as_ref().unwrap().last_request_end_age_ms;
+    assert_eq!([session.last_request_age_ms, ended].map(|age| age.map(|age| age.get())), [Some(9_000), Some(6_000)]);
 }

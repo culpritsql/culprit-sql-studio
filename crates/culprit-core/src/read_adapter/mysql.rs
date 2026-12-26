@@ -227,14 +227,14 @@ pub fn bind_mysql_activity_point(
     point: culprit_mysql_knowledge::activity::MysqlActivityPoint,
 ) -> crate::telemetry::ActivityObservation {
     use crate::telemetry::{ActivitySessionContext, SessionNativeContext};
-    use culprit_mysql_knowledge::session_context::MysqlSessionContext;
-    let lifecycle = MysqlSessionContext::lifecycle(point.idle, point.key.request.is_some());
+    let (lifecycle, last_request_end_age_ms) =
+        culprit_mysql_knowledge::session_context::MysqlSessionContext::phase(&point);
     point.map_native(
         |native| {
             Some(Box::new(ActivitySessionContext {
                 lifecycle,
                 login_age_ms: None,
-                last_request_end_age_ms: None,
+                last_request_end_age_ms,
                 client_library: None,
                 client_process_id: None,
                 native: Some(Box::new(SessionNativeContext::Mysql(native))),

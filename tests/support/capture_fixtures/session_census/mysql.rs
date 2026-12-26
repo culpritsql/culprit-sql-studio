@@ -73,6 +73,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                         request_schema: request_schema.clone(),
                         thread_type: Some("FOREGROUND".into()),
                         thread_name: Some("thread/sql/one_connection".into()),
+                        last_statement_ms: None,
                     }))),
                 })),
                 blocking_status: ActivityBlockingStatus::Unknown,

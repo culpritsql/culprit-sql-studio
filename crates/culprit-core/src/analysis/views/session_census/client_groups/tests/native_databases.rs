@@ -62,6 +62,7 @@ fn mysql_read() -> ActivityCensusRead {
             request_schema: Some("statement-default".into()),
             thread_type: Some("FOREGROUND".into()),
             thread_name: Some("thread/sql/one_connection".into()),
+            last_statement_ms: None,
         }))),
     }));
     read

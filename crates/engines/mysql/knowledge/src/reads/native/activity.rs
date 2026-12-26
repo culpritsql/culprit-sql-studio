@@ -152,6 +152,30 @@ async fn sessions<R: QueryRead>(reader: &mut R, meta: &metadata::Metadata, limit
     let sql = crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, meta.process_wide);
     reader.read(&sql, vec![Value::from(server.database_name.as_str())], limit).await
 }
+
+/// When a session that runs nothing began its last statement, and how long that took.
+struct LastStatement {
+    began_ms_ago: Counter,
+    took_ms: Counter,
+}
+
+impl LastStatement {
+    /// The server keeps the statement until the session sends the next one, and it counts the seconds of the state "Sleep"
+    /// from the start of what the session sent last. Checked on MySQL 8.4 and MariaDB 11.8.
+    fn from_native(row: &Rec) -> Result<Option<Self>> {
+        if row.unsigned("event_id")?.is_none() || row.unsigned("end_event_id")?.is_none() {
+            return Ok(None);
+        }
+        let Some((seconds, picoseconds)) = row.unsigned("seconds")?.zip(row.unsigned("elapsed_ps")?) else {
+            return Ok(None);
+        };
+        let (began_ms_ago, took_ms) = (seconds.saturating_mul(1_000), picoseconds / 1_000_000_000);
+        // A statement that took longer than that isn't what the session sent last. Seconds are rounded.
+        let is_the_last = took_ms <= began_ms_ago.saturating_add(1_000);
+        Ok(is_the_last.then_some(Self { began_ms_ago: Counter::new(began_ms_ago), took_ms: Counter::new(took_ms) }))
+    }
+}
+
 pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Result<Option<MysqlActivityPoint>> {
     let Some(command) = row.native_text("command")?.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -169,11 +193,9 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
     let elapsed = row.unsigned("elapsed_ps")?;
     let event = row.unsigned("event_id")?;
     let started = row.unsigned("timer_start")?;
-    let request = if !idle
-        && instrumentation_enabled
-        && row.native_text("instrumented")?.as_deref() == Some("YES")
-        && row.unsigned("end_event_id")?.is_none()
-    {
+    let instrumented = instrumentation_enabled && row.native_text("instrumented")?.as_deref() == Some("YES");
+    let last = if idle && instrumented { LastStatement::from_native(row)? } else { None };
+    let request = if !idle && instrumented && row.unsigned("end_event_id")?.is_none() {
         event
             .zip(started)
             .map(|(id, generation)| NativeActivityIdentity { id: id.to_string(), generation: generation.to_string() })
@@ -196,13 +218,14 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         None => (state.clone(), None),
     };
     let pauses = lock_wait.is_none() && request.is_some() && state.eq_ignore_ascii_case(OWN_PAUSE_STATE);
-    let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
+    let mut native_context = MysqlSessionContext::from_native(row, request.is_some())?;
+    native_context.last_statement_ms = last.as_ref().map(|last| last.took_ms);
     let request_db = native_context.request_schema.clone();
     let default_database = native_context.default_database.clone();
     let observation = MysqlActivityPoint {
         session_context: native_context,
         blocking_status: ActivityBlockingStatus::Unknown,
-        last_request_age_ms: None,
+        last_request_age_ms: last.map(|last| last.began_ms_ago),
         transaction_age_ms: transaction.as_ref().and_then(|transaction| transaction.age_ms),
         open_transactions: transaction.as_ref().map(|_| 1),
         session_counters: ActivityCounters::default(),
