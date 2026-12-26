@@ -130,7 +130,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix LimitedResource MeasuredLoad MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadLog UnreadLockWaits UnplacedAnswer MissingRight ClosedSource ClosedSources ListedTables CatalogPart CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
+    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadLog UnreadLockWaits UnplacedAnswer MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables CatalogPart CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
@@ -264,7 +264,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RecipeSubject
     AttemptPurpose CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
-    ArchiveRootRead DamagedRows FailedWork ReadLacks Recorded UnseenEnd DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryReader SecondaryRecoveryPoint
+    LiveShortage MemoryQueue QueryMemory Told ArchiveRootRead DamagedRows FailedWork ReadLacks Recorded UnseenEnd DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryReader SecondaryRecoveryPoint
     ProviderReadCoverage ProviderReadDisposition ProviderReadGap ProviderSetupAccounting
     SourceObservation
     ActivityRequestFocus ActivityWaitFocus
@@ -459,7 +459,7 @@ def binding_owners():
             ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            FinishedRuns MemoryRequests MssqlStatementPlan NamedStatement StatementShare
+            FinishedRuns MemoryRequests MssqlStatementPlan NamedStatement StatementShare TemporaryShare
             CollectedPageServerReadsAnalysis MssqlTableIndexOperation
             MssqlRecoveryEndpoint MssqlRedoRequest
 
