@@ -1,10 +1,15 @@
 //! An analysis that has no time to end. The limit says something about the machine and nothing about the sample, so it is
 //! tried again after a while, a fixed number of times. The others don't wait for it.
 use super::{failures::NewRules, *};
-use crate::collector::outbox::ServiceRecords;
+use crate::collector::{outbox::ServiceRecords, synthesis::LostMemory};
 use culprit_collector::failing::Stage;
 use culprit_model::{ErrorCode, error_detail::CollectionStop};
-use std::{collections::BTreeSet, time::Duration};
+use rusqlite::hooks::Action;
+use std::{
+    collections::BTreeSet,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 use tokio::time::advance;
 
 /// The samples for which there is no time.
@@ -123,6 +128,106 @@ async fn after_its_last_try_the_analysis_is_given_up_and_everybody_can_see_which
     assert_eq!((state.pending, state.failure_watermark.total), (0, 1));
     assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Idle));
     assert_eq!(counts(&outbox).await, (0, 6, 5, 0));
+}
+
+/// It says something else with each run, as if other hours had been saved in between.
+struct Reworded {
+    ordinary: QueueAnalysis,
+    runs: AtomicUsize,
+}
+impl Synthesizer for Reworded {
+    fn analyzer(&self) -> ComponentVersion {
+        self.ordinary.analyzer()
+    }
+    fn rules_version(&self) -> &str {
+        self.ordinary.rules_version()
+    }
+    fn synthesize(&self, input: &SynthesisInput) -> Result<Synthesis> {
+        const SAID: [DerivedOutputGap; 3] = [
+            DerivedOutputGap::NoDiagnosticRevisions,
+            DerivedOutputGap::AnalysisSourceUnavailable,
+            DerivedOutputGap::CatalogComparisonUnavailable,
+        ];
+        let reason = SAID[self.runs.fetch_add(1, Ordering::AcqRel) % SAID.len()];
+        let mut synthesis = self.ordinary.synthesize(input)?;
+        synthesis.diagnosis.description.output_coverage.findings = DerivedOutputCoverage::ContextUnavailable { reason };
+        Ok(synthesis)
+    }
+}
+
+fn reworded() -> AutomaticSynthesis {
+    let ordinary = QueueAnalysis { seen: Arc::default(), cancel: None };
+    let analyzer = Arc::new(Reworded { ordinary, runs: AtomicUsize::default() });
+    AutomaticSynthesis::new(analyzer, CompletedCaptureBudget::default()).unwrap()
+}
+
+/// The journal notes an output before it is written. The time of the first one ends at that moment.
+async fn end_the_time_of_the_first_output(outbox: &Outbox) {
+    outbox
+        .files
+        .run(|| {
+            |files| {
+                let mut is_first = true;
+                let end = move |_: Action, _: &str, table: &str, _: i64| {
+                    if table == "synthesized_outputs" && std::mem::take(&mut is_first) {
+                        let time = CompletedCaptureBudget::default().timeout + Duration::from_secs(1);
+                        tokio::runtime::Handle::current().block_on(advance(time));
+                    }
+                };
+                files.journal.test_conn_mut().update_hook(Some(end)).unwrap();
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_analysis_whose_time_ends_while_it_is_written_waits_its_turn_like_any_other() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, mut outbox) = box_at(&temp);
+    let automatic = reworded();
+    install(&mut outbox, &automatic).await;
+    let late = complete_for(&mut outbox, "one").await.capture.observation_id;
+    let next = complete_for(&mut outbox, "two").await.capture.observation_id;
+    end_the_time_of_the_first_output(&outbox).await;
+    assert!(waits(&turn(&outbox, &automatic).await));
+    assert_eq!(told(outbox.records()), [(Stage::Synthesis, late.clone(), false)], "this try counts");
+    assert!(is_about(&turn(&outbox, &automatic).await, &next), "the next sample goes on at once");
+    assert!(matches!(turn(&outbox, &automatic).await, SynthesisTurn::Idle), "it rests");
+
+    advance(MINUTE).await;
+    assert!(is_about(&turn(&outbox, &automatic).await, &late), "what it says now is written, and not what was begun");
+    assert_eq!(counts(&outbox).await, (0, 2, 2, 0));
+    assert_eq!(outbox.status(10, None).await.unwrap().ready, 4, "two samples and two analyses");
+}
+
+/// Its first try wrote it, but the queue doesn't know that. The second one would say something else.
+#[tokio::test(start_paused = true)]
+async fn an_analysis_that_is_written_stays_as_it_is_and_doesnt_hold_up_the_queue() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, mut outbox) = box_at(&temp);
+    let automatic = reworded();
+    install(&mut outbox, &automatic).await;
+    let first = complete_for(&mut outbox, "one").await.capture.observation_id;
+    let next = complete_for(&mut outbox, "two").await.capture.observation_id;
+    journal_fault(
+        &outbox,
+        "CREATE TRIGGER fail_synthesis_ack BEFORE DELETE ON synthesis_jobs BEGIN SELECT RAISE(ABORT,'controlled'); END",
+    )
+    .await;
+    let SynthesisTurn::Committed { output: written, queue_retired: false, .. } = turn(&outbox, &automatic).await else {
+        panic!("the queue can't take it off")
+    };
+    journal_fault(&outbox, "DROP TRIGGER fail_synthesis_ack").await;
+    let again = turn(&outbox, &automatic).await;
+    let SynthesisTurn::Committed { primary, output, queue_retired: true, lost, .. } = again else {
+        panic!("{again:?}")
+    };
+    assert_eq!((primary.capture.observation_id, output), (first, written));
+    assert_eq!(lost, Some(LostMemory::IncidentAnswers), "what later analyses need of it is missing, and that is said");
+    assert!(is_about(&turn(&outbox, &automatic).await, &next));
+    assert_eq!(counts(&outbox).await, (0, 2, 2, 0));
 }
 
 /// Then nothing is wrong with any of the samples.

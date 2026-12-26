@@ -150,8 +150,8 @@ impl Files {
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        // The queue analyzes the originals in their order, and what it keeps of them is saved only with their results. So a
-        // second attempt starts from the same hours and answers and gives the same result.
+        // What the queue keeps of an original is saved only with its result, so a second attempt doesn't find its own hours
+        // and answers. But another original can have its turn in between, and then this one can say something else.
         let (hours, answers, seen_waits) = self.journal.with_conn(|conn| {
             let (source, rows) = (input.primary().source(), input.primary().records());
             let beside = input.context().iter().map(|read| (read.source(), read.records()));

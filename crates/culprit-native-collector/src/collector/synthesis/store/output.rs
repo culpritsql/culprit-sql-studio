@@ -23,8 +23,13 @@ const OUTPUT_PAGE_BYTES: u32 = 512 * 1024;
 const OUTPUT_BYTES: u32 = MAX_DERIVED_OUTPUT_BYTES as u32;
 
 impl Files {
-    pub(super) fn synthesis_output_started(&self, primary: &str, policy: &str) -> Result<bool> {
-        self.journal.with_conn(|conn| outputs::started(conn, primary, policy))
+    /// The analysis that these rules have written of this capture. One that was only begun is settled first: either recovery
+    /// completes it, or it counts for nothing.
+    pub(super) fn written_output(&mut self, primary: &str, policy: &str) -> Result<Option<DiagnosticCaptureRef>> {
+        if !self.local_output_mutation_ready()? {
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
+        }
+        self.journal.with_conn(|conn| outputs::written(conn, primary, policy))
     }
 
     pub(crate) fn commit_synthesized_output(
@@ -50,10 +55,10 @@ impl Files {
         let output_digest = content_digest(&diagnosis)?;
         let stored = self.journal.with_conn(|conn| outputs::lookup(conn, &analysis_id))?;
         let retry = if let Some(stored) = stored {
-            if stored.output_digest != output_digest {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
-            }
             if let Some(encoded) = stored.receipt {
+                if stored.output_digest != output_digest {
+                    return Err(locate_error!(DeliveryProblem::Conflict.error()));
+                }
                 let receipt: DiagnosticCaptureRef = capture_journal::decode(&encoded)?;
                 if !receipt.is_valid() || receipt.capture.observation_id != stored.observation_id {
                     return Err(locate_error!(integrity()));

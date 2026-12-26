@@ -38,16 +38,6 @@ pub fn enroll(
     Ok(())
 }
 
-/// Whether these rules have begun to write their analysis of the capture. One by other rules says nothing about it.
-pub fn started(conn: &JournalRead<'_>, primary: &str, policy: &str) -> Result<bool> {
-    conn.db()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1 AND policy_key=?2)",
-            [primary, policy],
-            |row| row.get(0),
-        )
-        .map_err(failed_here!())
-}
 /// The analysis of the capture that these rules have written completely. It stays known as long as the capture is here.
 pub fn written(conn: &JournalRead<'_>, primary: &str, policy: &str) -> Result<Option<DiagnosticCaptureRef>> {
     let receipt: Option<String> = conn

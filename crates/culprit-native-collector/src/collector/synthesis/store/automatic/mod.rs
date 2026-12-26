@@ -195,10 +195,15 @@ impl OutboxDelivery {
                     {
                         return Ok(deferred(SynthesisDeferral::NativeCaptureOwned));
                     }
-                    // An allocated local output may already be durably complete even if its caller lost a receipt.
-                    // Keep the job for the existing recovery/idempotence owner; never record a guessed failure.
-                    if files.synthesis_output_started(&job.primary.capture.observation_id, &registration.key()?)? {
-                        return Err(stopped.unwrap_or(error));
+                    // This try or an earlier one can have written the analysis without the queue knowing it. Then it counts,
+                    // and only what later analyses need of it can be missing.
+                    let written = files.written_output(&job.primary.capture.observation_id, &registration.key()?)?;
+                    if let Some(output) = written {
+                        files.journal.with_accounted_tx(|tx| journal::complete(tx, &job, &output))?;
+                        let (primary, lost) = (job.primary, Some(LostMemory::IncidentAnswers));
+                        let turn =
+                            SynthesisTurn::Committed { primary, output, queue_retired: true, lost, refused: vec![] };
+                        return Ok(CaptureWork::Committed(Attempt::Ended(turn)));
                     }
                     if stopped.is_none() && OutboxProblem::refused_for_room(&error) {
                         return Ok(deferred(SynthesisDeferral::QueueBackpressure));
