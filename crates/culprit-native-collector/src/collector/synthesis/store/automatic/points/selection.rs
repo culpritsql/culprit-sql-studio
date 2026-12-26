@@ -30,7 +30,6 @@ pub(super) fn select(conn: &JournalRead<'_>, anchor: &Anchor) -> Result<PointSel
     let mut grouped = BTreeMap::<String, Vec<heads::Hint>>::new();
     let mut outside_window = false;
     for hint in candidates {
-        let dataset = dataset(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
         let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
         if !owner_matches(&context, &anchor.context) {
             return Err(locate_error!(integrity()));
@@ -39,11 +38,13 @@ pub(super) fn select(conn: &JournalRead<'_>, anchor: &Anchor) -> Result<PointSel
             outside_window = true;
             continue;
         }
-        if !role_matches(dataset, &context, &anchor.context) {
+        if !role_matches(&hint.source, &context, &anchor.context) {
             add_issue(&mut issues, SynthesisContextIssue::IndependentPointRole);
             continue;
         }
-        if matches!(context.target, CollectionTarget::Database(_))
+        // The role of statements is settled above, also on a server that has none.
+        if anchor.purpose != Purpose::StatementWorkload
+            && matches!(context.target, CollectionTarget::Database(_))
             && (context.database_writable.is_none() || context.database_writable != anchor.context.database_writable)
         {
             add_issue(&mut issues, SynthesisContextIssue::IndependentPointRole);

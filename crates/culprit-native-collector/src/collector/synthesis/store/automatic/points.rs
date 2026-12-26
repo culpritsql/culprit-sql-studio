@@ -412,15 +412,19 @@ fn owner_matches(point: &NativeReadContext, anchor: &NativeReadContext) -> bool 
         _ => false,
     }
 }
-fn role_matches(dataset: SnapshotDataset, point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
-    // The bounded transaction statistic can support producer subtraction only with known unchanged role.
-    // Statement definitions and counter deltas also stay within the same observed primary/standby role.
-    !(dataset == SnapshotDataset::Cleanup
-        || matches!(
-            dataset.retained_point_family(),
-            Some(RetainedPointFamily::Statement | RetainedPointFamily::TransactionMetadata)
-        ))
-        || point.database_writable.is_some() && point.database_writable == anchor.database_writable
+/// The bounded transaction statistic can support producer subtraction only with known unchanged role. What belongs to
+/// statements also stays within the role that the read observed, if its server has one: a read that names its owner was
+/// only accepted without a role if there is none.
+fn role_matches(source: &CollectionDescription, point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
+    let Some(dataset) = dataset(source) else { return false };
+    let known = point.database_writable.is_some();
+    let settled = match dataset.retained_point_family() {
+        Some(RetainedPointFamily::Statement) => known || source.observation.snapshot_acquisition_context().is_some(),
+        Some(RetainedPointFamily::TransactionMetadata) => known,
+        _ if dataset == SnapshotDataset::Cleanup => known,
+        _ => return true,
+    };
+    settled && point.database_writable == anchor.database_writable
 }
 fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
     let (Some(from), Some(until)) = (instant(&point.observed_from), instant(&point.observed_until)) else {
@@ -447,6 +451,6 @@ fn matches_bound_anchor(point: &SynthesisCapture, anchor: Result<AnchorSelection
     };
     anchor.accepts(dataset)
         && owner_matches(&context, &anchor.context)
-        && role_matches(dataset, &context, &anchor.context)
+        && role_matches(point.source(), &context, &anchor.context)
         && near(&context, &anchor)
 }

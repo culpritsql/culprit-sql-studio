@@ -159,7 +159,8 @@ async fn counted(
     };
     let mut capture =
         PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget).after(earlier.cloned());
-    capture.describe(&mut reader).await.unwrap();
+    let header = capture.describe(&mut reader).await.unwrap();
+    assert!(header.execution().unwrap().names_its_server(false), "a node, and every node writes");
     assert_eq!(capture.request().unwrap().sql.contains("pg_stat_statements_info"), told.reset.is_some());
     let epoch = [("all_reset", told.reset), ("removals", Some("3"))];
     let epoch = if told.reset.is_some() { &epoch[..] } else { &[] };
@@ -176,8 +177,10 @@ async fn counted(
     }
     assert!(capture.remembered().is_none(), "the read hasn't checked its node again");
     reader.notices = told.notices;
-    capture.recheck(&mut reader).await.unwrap();
+    let check = capture.recheck(&mut reader).await.unwrap();
     assert!(reader.replies.is_empty());
+    let answered = check.execution.map(|execution| execution.partition);
+    assert_eq!(answered.as_ref(), check.unchanged.then_some(header.partition()), "the same node at the end");
     (listed, since, capture.remembered())
 }
 

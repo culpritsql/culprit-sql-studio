@@ -400,9 +400,13 @@ impl NativeReadContext {
     /// Confirm one already-acquired read owner while preserving its original start. This is neither data
     /// namespace qualification nor permission to run a source question on that member.
     pub fn completes_read(&self, original: &Self) -> bool {
-        original.database_writable.is_some()
-            && self.same_owner_and_role(original)
-            && self.preserves_read_window(original)
+        original.database_writable.is_some() && self.ends_read(original)
+    }
+
+    /// Like [`Self::completes_read`], but two reads that both don't know the role match too. The caller knows whether the
+    /// server has one.
+    pub(crate) fn ends_read(&self, original: &Self) -> bool {
+        self.same_owner_and_role(original) && self.preserves_read_window(original)
     }
 
     /// The caller checks owner continuity under its own logical, local or shared authority.
@@ -443,6 +447,16 @@ impl NativeReadContext {
         self.has_qualified_local_owner()
             && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
                 if member.kind == SharedResourceKind::Instance)
+    }
+
+    /// The read says which server ran it, and in which role. A server that `has_role` is an instance, and it can hold a
+    /// copy that nobody may write to. Otherwise it's a node of a cluster in which every node writes.
+    pub fn names_its_server(&self, has_role: bool) -> bool {
+        let expected = if has_role { SharedResourceKind::Instance } else { SharedResourceKind::Node };
+        self.has_qualified_local_owner()
+            && self.database_writable.is_some() == has_role
+            && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
+                if member.kind == expected)
     }
 
     /// A service that hides its instances. The database is known by its own incarnation.

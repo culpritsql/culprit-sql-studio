@@ -300,6 +300,45 @@ fn counter_and_definition_acquisitions_use_the_exact_member_population_without_a
 }
 
 #[test]
+fn a_node_without_a_role_can_only_own_what_it_counts_of_statements() {
+    use culprit_portable_roster::engine_ids::{POSTGRES, YUGABYTE};
+    let own = |dataset, engine: &culprit_model::EngineId, kind, role| {
+        let mut source = source(true);
+        let SourceObservation::PagedSnapshot {
+            snapshot,
+            header: Some(PagedCaptureHeader::Acquisition { execution, settings_context }),
+            ..
+        } = &mut source.observation
+        else {
+            panic!()
+        };
+        snapshot.dataset = dataset;
+        *settings_context = None;
+        execution.database_writable = role;
+        let CollectionTarget::Database(database) = &mut execution.target else { panic!() };
+        database.engine = engine.clone();
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut execution.partition else { panic!() };
+        (member.engine, member.kind) = (engine.clone(), kind);
+        (source.target, source.partition) = (execution.target.clone(), execution.partition.clone());
+        source.partition_is_consistent()
+    };
+    let (node, instance) = (SharedResourceKind::Node, SharedResourceKind::Instance);
+    for dataset in
+        [SnapshotDataset::StatementCounters, SnapshotDataset::StatementDefinitions, SnapshotDataset::RetainedPlans]
+    {
+        assert!(own(dataset, &YUGABYTE, node, None), "{dataset:?}");
+        assert!(!own(dataset, &YUGABYTE, node, Some(true)), "{dataset:?}: it has none");
+        assert!(!own(dataset, &YUGABYTE, instance, None), "{dataset:?}");
+        assert!(own(dataset, &POSTGRES, instance, Some(false)), "{dataset:?}");
+        assert!(!own(dataset, &POSTGRES, instance, None), "{dataset:?}: a standby may have answered");
+        assert!(!own(dataset, &POSTGRES, node, None), "{dataset:?}");
+    }
+    for dataset in [SnapshotDataset::Replication, SnapshotDataset::Tables] {
+        assert!(!own(dataset, &YUGABYTE, node, None), "{dataset:?}");
+    }
+}
+
+#[test]
 fn settings_decoder_metadata_is_required_originally_and_exact_on_the_final_native_bound() {
     let original = source(true);
     assert!(original.observation.snapshot_settings_context().is_none(), "pending is not final original metadata");

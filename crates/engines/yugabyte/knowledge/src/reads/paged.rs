@@ -21,7 +21,7 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
+    CatalogDefinitionKind, CollectionBudget, CollectionStop, NativeReadContext, SnapshotRecheck, SnapshotScope,
     query_definitions::seen::SeenStatements,
     text_query::{ArrayParameter, NoticeRead, Row, left_out_rows},
 };
@@ -38,14 +38,12 @@ pub struct EarlierStatements {
 pub(super) const STATEMENTS_LIMIT: CollectionBudget =
     CollectionBudget { max_snapshot_rows: MAX_LISTED, ..CollectionBudget::upper_limits() };
 
-fn partition(recipe: Recipe, meta: &Metadata) -> Result<SourcePartition> {
-    if counts_statements(recipe) {
-        return meta
-            .completed_action_context(meta)
-            .map(|context| context.partition)
-            .ok_or_else(|| CollectionStop::SourceUnavailable.error());
+/// Each node has its own statements and plans, so such a read says which node it asked and since when that one runs.
+fn execution(recipe: Recipe, before: &Metadata, after: &Metadata) -> Result<Option<NativeReadContext>> {
+    if !counts_statements(recipe) && recipe != Recipe::Plans {
+        return Ok(None);
     }
-    Ok(SourcePartition::Target)
+    before.completed_action_context(after).map(Some).ok_or_else(|| CollectionStop::SourceUnavailable.error())
 }
 
 /// How many rows of the node a read takes. Only statements share a record with others.
@@ -208,7 +206,7 @@ impl PageCapture {
         let description = PageHeader {
             read: self.recipe,
             target: meta.database.clone(),
-            partition: partition(self.recipe, &meta)?,
+            execution: execution(self.recipe, &meta, &meta)?,
             node: meta.node.clone(),
             database_oid: meta.probe.oid,
             version: meta.probe.version.clone(),
@@ -281,11 +279,13 @@ impl PageCapture {
         let unchanged = before.metadata.same_source(&after) && self.visible(reader).await?;
         let complete = reader.notices() == before.notices;
         self.complete = unchanged && complete && !cut;
+        // If something else answers at the end, the host drops the read with all its rows.
+        let execution = if unchanged { execution(self.recipe, &before.metadata, &after)? } else { None };
         Ok(SnapshotRecheck {
             unchanged,
             observed_until: after.probe.now,
             settings_context: None,
-            execution: None,
+            execution: execution.map(Box::new),
             scopes: vec![SnapshotScope::Available {
                 source: self.recipe.source().into(),
                 complete,

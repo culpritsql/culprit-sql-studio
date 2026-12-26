@@ -102,17 +102,17 @@ impl<D> DatasetFields<D> {
     where
         D: AcquisitionPolicy<Settings>,
     {
-        if execution.target.database().is_none()
-            || execution.database_writable.is_none()
-            || !same_time(from, &execution.observed_from)
-        {
+        if execution.target.database().is_none() || !same_time(from, &execution.observed_from) {
             return None;
         }
+        let engine = execution.target.engine();
         match (self, settings) {
+            (Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans, None) => {
+                execution.names_its_server(D::servers_have_role(&engine)).then_some(&execution.partition)
+            }
+            _ if execution.database_writable.is_none() => None,
             (Self::Settings, Some(settings)) => D::settings_partition(execution, settings),
-            _ if !execution.names_its_instance() => None,
-            (Self::StatementCounters | Self::StatementDefinitions, None) => Some(&execution.partition),
-            (Self::Replication, None) if D::owns_database_replication(&execution.target.engine()) => {
+            (Self::Replication, None) if execution.names_its_instance() && D::owns_database_replication(&engine) => {
                 Some(&execution.partition)
             }
             _ => None,

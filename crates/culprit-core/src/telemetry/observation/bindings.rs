@@ -23,6 +23,10 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
     fn owns_database_replication(engine: &EngineId) -> bool {
         <dyn crate::NativeReplication>::for_engine(engine).known_property().is_some()
     }
+    fn servers_have_role(engine: &EngineId) -> bool {
+        let statements = crate::engines::native_spec_for_id(engine).statements();
+        statements.report().is_none_or(|report| report.has_role())
+    }
     fn settings_partition<'a>(
         execution: &'a NativeReadContext,
         settings: &NativeSettingsContext,
@@ -74,5 +78,12 @@ mod tests {
         let owns = NativeDataset::owns_database_replication;
         assert_eq!([engine_ids::POSTGRES, engine_ids::MYSQL].map(|engine| owns(&engine)), [true; 2]);
         assert_eq!([engine_ids::MSSQL, engine_ids::SQLITE].map(|engine| owns(&engine)), [false; 2]);
+    }
+
+    #[test]
+    fn only_the_servers_of_a_cluster_that_writes_everywhere_have_no_role() {
+        let has_role = NativeDataset::servers_have_role;
+        let engines = [engine_ids::POSTGRES, engine_ids::MYSQL, engine_ids::MSSQL, engine_ids::YUGABYTE];
+        assert_eq!(engines.map(|engine| has_role(&engine)), [true, true, true, false]);
     }
 }

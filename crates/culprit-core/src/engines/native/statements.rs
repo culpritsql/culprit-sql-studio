@@ -53,6 +53,9 @@ pub trait NativeStatementCounters: Send + Sync {
 impl NativeStatementCounters for super::Portable {}
 
 pub trait StatementReport: Send + Sync {
+    /// Whether its servers can hold a copy of the database that nobody may write to.
+    fn has_role(&self) -> bool;
+
     /// Project guarded retained statement-counter points joined with same-owner SQL definitions.
     fn project_retained<'a>(
         &self,
@@ -74,6 +77,10 @@ impl<Server: CountedServer<Costs = Infallible>> CountedReport<Server> {
 }
 
 impl<Server: CountedServer> StatementReport for CountedReport<Server> {
+    fn has_role(&self) -> bool {
+        Server::HAS_ROLE
+    }
+
     fn project_retained<'a>(
         &self,
         counters: &'a SavedCounters<'a>,

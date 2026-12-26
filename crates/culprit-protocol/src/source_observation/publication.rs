@@ -42,7 +42,8 @@ enum PublicObservation<'a, D, Settings, Profile, Blocking> {
         snapshot: &'a StateSnapshotDescription<D>,
         settings_context: Option<&'a Settings>,
         acquisition_key: String,
-        database_writable: bool,
+        /// `None` if the server has no role, because every node of its cluster writes.
+        database_writable: Option<bool>,
     },
     LocalResourceContext {
         snapshot: &'a StateSnapshotDescription<D>,
@@ -215,9 +216,7 @@ where
                         "evidence.publication_context.acquisition_serialize"
                     )
                 })?),
-                database_writable: execution.database_writable.ok_or_else(|| {
-                    locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.database_writable")
-                })?,
+                database_writable: execution.database_writable,
             },
             Self::Snapshot {
                 snapshot,

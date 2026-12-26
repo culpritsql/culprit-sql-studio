@@ -177,6 +177,45 @@ fn a_read_names_the_server_then_its_start_time_then_the_role_it_lacks() {
 }
 
 #[test]
+fn a_node_of_a_cluster_that_writes_everywhere_names_itself_without_a_role() {
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
+    let read = |kind, database_writable, epoch: Option<&str>| NativeReadContext {
+        target: database.clone().into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(resource(kind, "cluster")),
+            epoch: epoch.map(str::to_owned),
+        },
+        database_writable,
+        observed_from: "2026-01-01T00:00:00Z".into(),
+        observed_until: "2026-01-01T00:00:01Z".into(),
+    };
+    let (node, instance) = (SharedResourceKind::Node, SharedResourceKind::Instance);
+    let started = Some("start");
+    for (kind, role, epoch, with_role, without) in [
+        (node, None, started, false, true),
+        (node, None, None, false, false),
+        (node, Some(true), started, false, false),
+        (instance, Some(true), started, true, false),
+        (instance, Some(false), started, true, false),
+        (instance, None, started, false, false),
+    ] {
+        let read = read(kind, role, epoch);
+        let named = [true, false].map(|has_role| read.names_its_server(has_role));
+        assert_eq!(named, [with_role, without], "{kind:?} {role:?} {epoch:?}");
+    }
+
+    let first = read(node, None, started);
+    let mut end = first.clone();
+    end.observed_until = "2026-01-01T00:00:02Z".into();
+    assert!(end.ends_read(&first) && !end.completes_read(&first));
+    assert!(!first.ends_read(&end), "a read doesn't end before its last answer");
+    end.database_writable = Some(true);
+    assert!(!end.ends_read(&first), "the role came up during the read");
+    let restarted = read(node, None, Some("another start"));
+    assert!(!restarted.ends_read(&first));
+}
+
+#[test]
 fn shared_requests_require_the_exact_native_resource_and_cannot_fall_back_to_the_connection_database() {
     let pool = |namespace: &str| SharedResourceIdentity {
         engine: ENGINE,

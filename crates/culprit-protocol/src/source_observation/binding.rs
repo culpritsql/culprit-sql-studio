@@ -70,6 +70,8 @@ pub trait AcquisitionPolicy<S>: Sized {
     fn accepts_local_resource(snapshot: &StateSnapshotDescription<DatasetFields<Self>>) -> bool;
     fn accepts_local_read(dataset: DatasetFields<Self>, execution: &NativeReadContext) -> bool;
     fn owns_database_replication(engine: &EngineId) -> bool;
+    /// Whether a server that counts statements can hold a copy of the database that nobody may write to.
+    fn servers_have_role(engine: &EngineId) -> bool;
     fn settings_partition<'a>(execution: &'a NativeReadContext, settings: &S) -> Option<&'a SourcePartition>;
 }
 

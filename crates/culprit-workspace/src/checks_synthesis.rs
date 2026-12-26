@@ -159,3 +159,5 @@ mod test_support;
 mod tests;
 #[cfg(test)]
 mod warehouse_tests;
+#[cfg(all(test, feature = "collector", feature = "yugabyte"))]
+mod yugabyte_statement_tests;

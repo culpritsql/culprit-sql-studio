@@ -64,7 +64,7 @@ fn header(read: PageRead) -> PageHeader {
         read,
         owner: crate::reads::fixture_owner(),
         target: DatabaseIdentity::server(culprit_yugabyte_portable::ID, "shop", "test.invalid", 5433, None),
-        partition: SourcePartition::Target,
+        execution: None,
         node: NODE.into(),
         database_oid: DATABASE,
         version: "2025.2.0.0".into(),

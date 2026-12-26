@@ -14,8 +14,8 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, DatasetFields, PagedSnapshotDescription, ShownStatements, SourcePartition,
-    StatementCounterBlock, StatementCounterSample, StatementPopulation,
+    CatalogDefinitionKind, DatasetFields, NativeReadContext, PagedSnapshotDescription, ShownStatements,
+    SourcePartition, StatementCounterBlock, StatementCounterSample, StatementPopulation,
     query_definitions::{
         DefinitionSource, NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
     },
@@ -28,8 +28,12 @@ impl PageHeader {
         &self.target
     }
 
+    pub fn execution(&self) -> Option<&NativeReadContext> {
+        self.execution.as_ref()
+    }
+
     pub fn partition(&self) -> &SourcePartition {
-        &self.partition
+        self.execution().map_or(&SourcePartition::Target, |execution| &execution.partition)
     }
 
     pub fn snapshot<D>(&self) -> PagedSnapshotDescription<DatasetFields<D>> {

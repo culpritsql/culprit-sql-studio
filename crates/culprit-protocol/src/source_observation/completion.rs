@@ -88,7 +88,8 @@ where
                 None,
                 Some(SnapshotCompletionHeader::Acquisition { execution, settings_context }),
             ) => {
-                if !execution.completes_read(initial) {
+                // The description of a read without a role was only accepted if its server has none.
+                if !execution.ends_read(initial) {
                     return Ok(None);
                 }
                 if initial_settings != &settings_context {

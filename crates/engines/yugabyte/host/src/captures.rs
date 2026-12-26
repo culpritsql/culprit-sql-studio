@@ -21,11 +21,16 @@ pub struct YugabytePageBinding;
 
 impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBinding {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
+        let snapshot = header.snapshot();
+        let observation = match header.execution() {
+            Some(execution) => SourceObservation::paged_acquisition(snapshot, execution.clone(), None),
+            None => SourceObservation::paged(snapshot),
+        };
         Ok(CollectionDescription::of_read(
             header.target().clone().into(),
             header.partition().clone(),
             header.source(),
-            SourceObservation::paged(header.snapshot()),
+            observation,
         ))
     }
 
