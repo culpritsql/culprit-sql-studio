@@ -206,6 +206,28 @@ fn queries_match_only_in_a_statement_whose_runs_were_counted() {
     assert!(!of(10.0, |page| page.matching_calls.values_mut().for_each(BTreeMap::clear)));
 }
 
+/// Without anything else said, a statement goes on under its own ID.
+#[test]
+fn a_page_says_how_a_statement_goes_on_only_if_its_numbers_do_not() {
+    let id = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let on = |hash: &str| FollowedAs::Statement { id: id(hash) };
+    let mut page = page();
+    for hash in ["0A", "0B", "0C"] {
+        let calls = LedgerKey::calls_of(id(hash));
+        page.measured.insert(calls.measure);
+        page.entries.insert(calls, sum(20.0));
+    }
+    let own = (id("0A"), on("0A"));
+    let others = [(id("0B"), on("0F")), (id("0C"), FollowedAs::OneOfSeveral), (id("0D"), on("0D"))];
+    let all: BTreeMap<_, _> = others.iter().cloned().chain([own.clone()]).collect();
+    page.follow(all.clone());
+    assert_eq!(page.followed, others.into(), "0D has no number here");
+    assert_eq!(page.statements(), all);
+    assert!(page.is_valid());
+    page.followed.extend([own]);
+    assert!(!page.is_valid());
+}
+
 #[test]
 fn a_part_of_an_hour_has_its_first_and_last_time() {
     let hour = UtcHour::containing(&UtcInstant::parse("2030-05-06T04:00:00Z").unwrap());
