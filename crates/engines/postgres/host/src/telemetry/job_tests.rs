@@ -24,7 +24,7 @@ async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
     let (capture, coverage) =
         collect_from(&mut io, "fixture.invalid", 5432, &Route::Jobs.bounded(&CollectionBudget::default()))
             .await
-            .bind(culprit_core::facts::postgres::bind_timescale_job_read);
+            .bind(crate::captures::bind_timescale_job_read);
     assert!(capture.is_some());
     let outcomes = coverage.outcomes();
     assert_eq!(
@@ -62,7 +62,7 @@ async fn unconfirmed_close_never_publishes_positive_or_empty_job_evidence() {
         let (snapshot, coverage) =
             collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
                 .await
-                .bind(culprit_core::facts::postgres::bind_timescale_job_read);
+                .bind(crate::captures::bind_timescale_job_read);
         assert!(snapshot.is_none());
         assert!(io.closed);
         assert!(coverage.outcomes().iter().all(|source| source.state == culprit_model::SourceState::Unavailable));
@@ -76,7 +76,7 @@ async fn source_failure_survives_shutdown_failure_without_a_success_or_reconnect
     let (snapshot, coverage) =
         collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
             .await
-            .bind(culprit_core::facts::postgres::bind_timescale_job_read);
+            .bind(crate::captures::bind_timescale_job_read);
     assert!(snapshot.is_none());
     assert!(io.closed);
     assert_eq!(io.calls.len(), 3);

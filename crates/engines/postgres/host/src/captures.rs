@@ -8,9 +8,10 @@ use culprit_core::{
 use culprit_model::error::Result;
 use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRow},
+    replication::{ReplicationPoint, ReplicationRead},
     settings::cohort::PostgresSettingsContext,
 };
-use culprit_protocol::StatementPopulation;
+use culprit_protocol::{CollectionStop, StatementPopulation};
 
 pub struct PostgresPageBinding;
 
@@ -73,9 +74,7 @@ fn bind_row(
         PageRow::Index(row) | PageRow::Sequence(row) => {
             TelemetryRecord::from_catalog(source, culprit_model::catalog::CatalogEvidence::Counters(row))?
         }
-        PageRow::Replication(row) => {
-            TelemetryRecord::Replication(culprit_core::facts::postgres::bind_replication_point(*row))
-        }
+        PageRow::Replication(row) => TelemetryRecord::Replication(bind_replication_point(*row)),
         PageRow::Table(set) | PageRow::Counters(_, set) => {
             TelemetryRecord::Operational(Observation::from_counters(source, set)?)
         }
@@ -92,11 +91,24 @@ fn bind_row(
     })
 }
 
+pub(crate) fn bind_replication_point(point: ReplicationPoint) -> ReplicationObservation {
+    ReplicationObservation { source: point.source, fact: ReplicationFact::Native(Box::new(point.sample)) }
+}
+pub(crate) fn bind_replication_read(read: ReplicationRead) -> Result<ReplicationSnapshot> {
+    let snapshot = ReplicationSnapshot {
+        context: read.context.into(),
+        sources: read.sources,
+        observations: read.observations.into_iter().map(bind_replication_point).collect(),
+    };
+    snapshot.is_valid().then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
 mod activity;
 pub use activity::{bind_locked_point, bind_postgres_activity};
 
 mod jobs;
 pub use jobs::bind_postgres_jobs;
+pub(crate) use jobs::bind_timescale_job_read;
 
 mod recovery;
 pub use recovery::bind_postgres_recovery;

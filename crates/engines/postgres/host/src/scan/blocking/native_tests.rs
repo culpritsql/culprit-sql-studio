@@ -296,7 +296,7 @@ impl Fixture {
         let blocking = culprit_core::blocking::analyze_in(
             roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
             &sessions,
-            &blocked.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
+            &blocked.locks.iter().cloned().map(crate::interactive::bind_backend_lock).collect::<Vec<_>>(),
             &unresolved_owners(&blocked),
         )
         .unwrap();

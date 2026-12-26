@@ -280,11 +280,8 @@ fn a_blocking_read_keeps_the_native_fact_of_its_own_request() {
         culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand::CreateIndexConcurrently;
     point.phase = "waiting for writers before build".into();
     let read = |result: crate::telemetry::ActivityBlockingFocusResult| {
-        crate::facts::postgres::focused_blocking_with_maintenance_progress(
-            snapshot.clone(),
-            result,
-            Some(point.clone()),
-        )
+        let progress = EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point.clone()));
+        crate::telemetry::SourceObservation::focused_blocking(snapshot.clone(), result, Some(progress))
     };
     assert!(read(result.clone()).covers_request());
     result.request_end = BlockingRequestState::Changed;

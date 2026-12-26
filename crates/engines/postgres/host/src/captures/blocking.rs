@@ -1,6 +1,6 @@
 //! Bind the selected original to the PostgreSQL closure and authenticate the full published frame.
 
-use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_core::{facts::PostgresFact, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
@@ -10,10 +10,10 @@ pub fn bind_postgres_blocking(read: BlockingRead, request: &CollectionRequest) -
     };
     let result = read.receipt(focus.as_ref().clone(), chain);
     let frame = read.frame;
-    let observation = culprit_core::facts::postgres::focused_blocking_with_maintenance_progress(
+    let observation = SourceObservation::focused_blocking(
         frame.snapshot,
         Box::new(result),
-        read.detail,
+        read.detail.map(|progress| PostgresFact::BlockingMaintenanceProgress(progress).into()),
     );
     culprit_core::adapter_capture::blocking_frame(
         request,

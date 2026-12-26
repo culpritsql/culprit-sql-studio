@@ -150,7 +150,7 @@ fn a_live_view_without_some_sessions_is_complete_about_blocking_if_every_wait_is
             session_actions: vec![],
             session_actions_note: None,
         };
-        let live = culprit_core::facts::postgres::bind_sessions(engine, read);
+        let live = crate::interactive::bind_sessions(engine, read);
         assert_eq!(live.notes.len(), 1);
         assert_eq!(live.blocking_incomplete(), incomplete);
     }
@@ -249,7 +249,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
         let blocking = culprit_core::blocking::analyze_in(
             roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
             &sessions,
-            &frame.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
+            &frame.locks.iter().cloned().map(crate::interactive::bind_backend_lock).collect::<Vec<_>>(),
             &unresolved_owners(&frame),
         )
         .unwrap();

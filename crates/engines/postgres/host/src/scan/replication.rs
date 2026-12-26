@@ -71,7 +71,7 @@ async fn denied_optional_calls_keep_the_real_receiver_and_unknown_values_with_th
     assert_eq!(sample.measurements.properties["replay_pause_access"], "{\"requested\":false,\"state\":false}");
     assert!(!sample.measurements.properties.contains_key("replay_pause_requested"));
     assert!(!sample.measurements.properties.contains_key("replay_pause_state"));
-    assert!(culprit_core::facts::postgres::bind_replication_read(acquired.snapshot.clone()).unwrap().is_valid());
+    assert!(crate::captures::bind_replication_read(acquired.snapshot.clone()).unwrap().is_valid());
 }
 fn reader(rows: Vec<Row>, visible: bool) -> Reader {
     Reader { replies: [Ok(vec![context(false, visible)]), Ok(rows)].into(), ..Default::default() }
@@ -93,7 +93,7 @@ async fn one_existing_acquisition_retains_raw_facts_source_counts_and_legacy_pro
         acquired.snapshot.context.native().is_none(),
         "drained acquisition does not create native member/epoch proof"
     );
-    assert!(culprit_core::facts::postgres::bind_replication_read(acquired.snapshot.clone()).unwrap().is_valid());
+    assert!(crate::captures::bind_replication_read(acquired.snapshot.clone()).unwrap().is_valid());
     assert!(
         acquired
             .snapshot

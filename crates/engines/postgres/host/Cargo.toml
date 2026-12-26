@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 async-trait.workspace = true
+culprit-checks.workspace = true
 culprit-core.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-pgwire-host.workspace = true

@@ -1,11 +1,13 @@
 //! Join PostgreSQL's plans, pressure, settings and scheduled jobs to the snapshot of a finished scan.
+use crate::{
+    captures::{bind_replication_read, bind_timescale_job_read},
+    interactive::bind_plan,
+};
 use culprit_core::{
-    NativeTableFacts, Observation, ObservationBody, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative,
+    ConnectionOutcomeSnapshot, NativeTableFacts, Observation, ObservationBody, Snapshot, SnapshotAcquisition,
+    SnapshotNative, TableNative,
     adapter_capture::split_workload,
-    facts::{
-        EngineFact, PostgresFact,
-        postgres::{bind_database_outcomes, bind_plan, bind_replication_read, bind_timescale_job_read},
-    },
+    facts::{EngineFact, PostgresFact},
     source_id,
     waits::PressureNative,
 };
@@ -104,6 +106,17 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
 
 fn scan_fact(source: &str, value: PostgresFact) -> Observation {
     Observation::database(source, ObservationBody::Engine(EngineFact::Postgres(value)))
+}
+
+fn bind_database_outcomes(
+    read: culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes,
+) -> ConnectionOutcomeSnapshot {
+    ConnectionOutcomeSnapshot {
+        target: read.target,
+        context: read.context,
+        sources: vec![read.source],
+        observations: read.observation.into_iter().collect(),
+    }
 }
 
 #[cfg(test)]

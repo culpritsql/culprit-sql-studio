@@ -1,5 +1,6 @@
 //! Bind settled Postgres operations and owner-native plans at provider registration.
-use culprit_core::{LiveState, SnapshotAcquisition, facts::postgres::bind_plan};
+use crate::interactive::{bind_plan, bind_sessions};
+use culprit_core::{LiveState, SnapshotAcquisition};
 use culprit_model::{
     Engine, ServerInfo, SessionAction,
     error::Result,
@@ -48,6 +49,7 @@ impl PostgresBinding {
 
 mod builtin_safety;
 mod captures;
+mod interactive;
 mod recipes;
 mod snapshot;
 mod telemetry;
@@ -144,7 +146,7 @@ impl Provider for PostgresBinding {
         bind_plan(self.0.explain_hypothetical(sql, indexes).await?)
     }
     async fn live(&self) -> Result<LiveState> {
-        self.0.live().await.map(|read| culprit_core::facts::postgres::bind_sessions(self.0.engine(), read))
+        self.0.live().await.map(|read| bind_sessions(self.0.engine(), read))
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.run(sql, limit).await

@@ -307,18 +307,6 @@ snapshot_field!(Postgres, PostgresFact::MaintenanceProgressRead(MaintenanceProgr
     set #[cfg(test)] set_maintenance_progress_read(MaintenanceProgressSnapshot)
 );
 
-pub fn focused_blocking_with_maintenance_progress(
-    snapshot: ActivitySnapshotDescription,
-    result: impl Into<Box<ActivityBlockingFocusResult>>,
-    progress: Option<Box<PostgresMaintenanceProgressObservation>>,
-) -> SourceObservation {
-    SourceObservation::focused_blocking(
-        snapshot,
-        result,
-        progress.map(|point| EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),
-    )
-}
-
 impl CollectionDescription {
     pub fn maintenance_progress_in_blocking(&self) -> Option<&PostgresMaintenanceProgressObservation> {
         match &self.observation {
@@ -354,115 +342,6 @@ impl EngineFact {
 impl From<PostgresLogFailuresSnapshot> for EngineFact {
     fn from(snapshot: PostgresLogFailuresSnapshot) -> Self {
         PostgresFact::LogFailures(Box::new(snapshot)).into()
-    }
-}
-
-/// Attach a plan finalized by its native owner to the host report.
-pub fn bind_plan(
-    plan: culprit_model::plan::PlanWire<culprit_postgres_portable::plan::OwnerFacts>,
-) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
-    if plan.engine_id() != &culprit_postgres_portable::ID {
-        return Err(culprit_model::EngineRefusal::InvalidSource.into());
-    }
-    let (portable, _) = plan.into_parts();
-    culprit_portable_roster::BuiltinPlan::new(portable)
-}
-
-pub fn bind_replication_point(
-    point: culprit_postgres_knowledge::replication::ReplicationPoint,
-) -> crate::telemetry::ReplicationObservation {
-    crate::telemetry::ReplicationObservation {
-        source: point.source,
-        fact: crate::telemetry::ReplicationFact::Native(Box::new(point.sample)),
-    }
-}
-pub fn bind_replication_read(
-    read: culprit_postgres_knowledge::replication::ReplicationRead,
-) -> culprit_model::error::Result<crate::telemetry::ReplicationSnapshot> {
-    let snapshot = crate::telemetry::ReplicationSnapshot {
-        context: read.context.into(),
-        sources: read.sources,
-        observations: read.observations.into_iter().map(bind_replication_point).collect(),
-    };
-    snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
-}
-
-pub fn bind_database_outcomes(
-    read: culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes,
-) -> crate::ConnectionOutcomeSnapshot {
-    crate::ConnectionOutcomeSnapshot {
-        target: read.target,
-        context: read.context,
-        sources: vec![read.source],
-        observations: read.observation.into_iter().collect(),
-    }
-}
-
-pub fn bind_timescale_job_read(
-    read: culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead,
-    byte_limit: usize,
-) -> culprit_model::error::Result<crate::telemetry::TimescaleJobsSnapshot> {
-    use culprit_model::serialization::{JsonSizeError, json_size};
-    use culprit_postgres_knowledge::timescale::jobs::{
-        acquisition::JobValue,
-        evidence::{TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE},
-    };
-    let observations = read
-        .observations
-        .into_iter()
-        .map(|row| {
-            let (key, value) = row.into_parts();
-            let (source, fact) = match value {
-                JobValue::State(point) => (TIMESCALE_JOBS_SOURCE, super::PostgresFact::TimescaleJobState(point)),
-                JobValue::Run(point) => (TIMESCALE_JOB_RUNS_SOURCE, super::PostgresFact::TimescaleJobRun(point)),
-                JobValue::Aggregate(point) => {
-                    (TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, super::PostgresFact::TimescaleContinuousAggregate(point))
-                }
-            };
-            crate::Observation::engine_sample(source, key, fact.into())
-        })
-        .collect();
-    let snapshot = crate::telemetry::TimescaleJobsSnapshot {
-        observations,
-        context: read.context,
-        metadata: read.metadata,
-        sources: read.sources,
-    };
-    if !snapshot.is_valid() {
-        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
-    }
-    json_size(&snapshot, byte_limit).map_err(|error| match error {
-        JsonSizeError::LimitExceeded => culprit_protocol::CollectionStop::ByteLimit.error(),
-        JsonSizeError::Serialization => culprit_protocol::CollectionStop::InvalidPage.error(),
-    })?;
-    Ok(snapshot)
-}
-
-pub fn bind_backend_lock(
-    lock: culprit_protocol::activity::LockWait<culprit_postgres_knowledge::relation_locks::PostgresLockPoint>,
-) -> crate::LockWait {
-    lock.map_native(|point| crate::blocking::NativeLockEvidence::Postgres(Box::new(point)))
-}
-
-pub fn bind_sessions(
-    owner: culprit_model::Engine,
-    read: culprit_postgres_knowledge::backend_activity::LiveSessions,
-) -> crate::LiveState {
-    let waits = read.wait_stats();
-    let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
-    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unresolved_owners);
-    crate::LiveState {
-        finished: crate::model::FinishedRead { notes_beside_blocking: read.blocking_is_complete, ..Default::default() },
-        taken_at: read.taken_at,
-        sessions: read.sessions,
-        waits,
-        blocking,
-        session_actions: read.session_actions,
-        session_action_route: None,
-        session_actions_note: read.session_actions_note,
-        notes: culprit_checks::blocking::with_missing_parts(read.notes, &read.missing),
-        session_census: None,
-        activity_census: None,
     }
 }
 
