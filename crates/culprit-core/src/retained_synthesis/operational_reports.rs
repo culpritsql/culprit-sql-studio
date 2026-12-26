@@ -82,7 +82,7 @@ pub fn explain_in(
         LocalCaptureAnalysisKind::Engine(own) => {
             engine::explain_local(own, verified, access).map(LocalSnapshotReport::Engine)
         }
-        other => crate::native_spec(owner).operational().explain_local_report(other, verified, context, access),
+        LocalCaptureAnalysisKind::Mssql(own) => own.explain_retained_read(verified, context, access),
     }
 }
 

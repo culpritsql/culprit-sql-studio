@@ -15,7 +15,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn evidence(&self) -> &dyn NativeCheckEvidence;
     fn history(&self) -> &dyn NativeHistory;
     fn incidents(&self) -> &dyn NativeIncidentReports;
-    fn operational(&self) -> &dyn NativeOperationalReports;
     fn pressure(&self) -> &dyn NativePressure;
     fn publication(&self) -> &dyn NativeOperationalPublication;
     fn query_history(&self) -> &dyn NativeQueryHistory;
@@ -45,7 +44,6 @@ mod digest;
 mod evidence;
 mod history;
 mod incidents;
-mod operational;
 mod pressure;
 mod publication;
 mod query_history;
@@ -69,7 +67,6 @@ pub(crate) use evidence::EngineEvidence;
 pub use evidence::NativeCheckEvidence;
 pub use history::NativeHistory;
 pub use incidents::{NativeIncidentReports, RetainedJobContext};
-pub use operational::NativeOperationalReports;
 pub use pressure::NativePressure;
 pub use publication::NativeOperationalPublication;
 pub use query_history::{NativePageSummarizer, NativeQueryHistory};
@@ -123,7 +120,6 @@ impl NativeEngineSpec for Portable {
         evidence: NativeCheckEvidence,
         history: NativeHistory,
         incidents: NativeIncidentReports,
-        operational: NativeOperationalReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,

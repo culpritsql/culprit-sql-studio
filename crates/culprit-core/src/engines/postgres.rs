@@ -21,7 +21,6 @@ impl NativeEngineSpec for Postgres {
         diagnostic_inputs: NativeDiagnosticInputs,
         digest: NativeDigest,
         history: NativeHistory,
-        operational: NativeOperationalReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,

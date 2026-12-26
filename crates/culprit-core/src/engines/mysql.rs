@@ -22,7 +22,6 @@ impl NativeEngineSpec for Mysql {
         evidence: NativeCheckEvidence,
         history: NativeHistory,
         incidents: NativeIncidentReports,
-        operational: NativeOperationalReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,

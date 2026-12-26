@@ -1,9 +1,8 @@
 //! Current requests and operational evidence used in local and incident reports.
 
 use super::Mssql;
-use crate::engines::{NativeIncidentReports, NativeOperationalReports, NativeRequests};
+use crate::engines::{NativeIncidentReports, NativeRequests};
 use crate::retained_synthesis::checks_synthesis::explanations;
-use culprit_model::{error_detail::DeliveryProblem, locate_error};
 
 impl NativeRequests for Mssql {
     fn explain_pages(&self, pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
@@ -19,21 +18,6 @@ impl NativeRequests for Mssql {
 
     fn reports_sql_agent_step(&self) -> bool {
         true
-    }
-}
-
-impl NativeOperationalReports for Mssql {
-    fn explain_local_report(
-        &self,
-        kind: crate::LocalCaptureAnalysisKind,
-        read: &crate::telemetry::VerifiedOperationalRead,
-        context: culprit_protocol::NativeReadContext,
-        access: culprit_model::engine_access::EngineAccess,
-    ) -> culprit_model::Result<crate::LocalSnapshotReport> {
-        let crate::LocalCaptureAnalysisKind::Mssql(kind) = kind else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        };
-        kind.explain_retained_read(read, context, access)
     }
 }
 

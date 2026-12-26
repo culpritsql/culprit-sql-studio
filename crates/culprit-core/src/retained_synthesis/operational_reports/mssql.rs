@@ -10,6 +10,7 @@ use culprit_mssql::{
     request_work::memory,
 };
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
+use culprit_portable_roster::engine_ids::MSSQL;
 use culprit_protocol::NativeReadContext;
 
 pub fn task_space(original: &NativeProjection<'_>, access: RetainedAccess<'_>) -> Result<TaskSpaceReport> {
@@ -44,6 +45,8 @@ impl MssqlCaptureAnalysis {
         context: NativeReadContext,
         access: EngineAccess,
     ) -> Result<LocalSnapshotReport> {
+        // The dataset fits the report by now. Another owner means that the capture contradicts itself, even without a row.
+        access.require_owner(MSSQL).map_err(|_| locate_error!(invalid()))?;
         match self {
             MssqlCaptureAnalysis::InstanceResources => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(Box::new(

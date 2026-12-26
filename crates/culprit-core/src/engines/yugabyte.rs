@@ -20,7 +20,6 @@ impl NativeEngineSpec for Yugabyte {
         digest: NativeDigest,
         history: NativeHistory,
         incidents: NativeIncidentReports,
-        operational: NativeOperationalReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,

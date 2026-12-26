@@ -49,10 +49,10 @@ pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use native::{
     CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCheckEvidence, NativeChecks, NativeCleanup,
     NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory,
-    NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports, NativePageSummarizer,
-    NativePressure, NativeQueryHistory, NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan,
-    NativeSections, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters,
-    PreparedSettings, RetainedJobContext, SharingGap, native_spec,
+    NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory,
+    NativeRequests, NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings,
+    NativeSnapshotRedaction, NativeSourceScope, NativeStatementCounters, PreparedSettings, RetainedJobContext,
+    SharingGap, native_spec,
 };
 pub(crate) use native::{EngineEvidence, native_spec_for_id, recorded_capability_label};
 pub use own_policies::own_policies;

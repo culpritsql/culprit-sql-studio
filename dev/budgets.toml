@@ -39,8 +39,8 @@ name-lookups = 36
 one-engine-code = 122
 # Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
 # silent, so a new engine isn't told about the question. Why these stay:
-# - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
-#   NativeOperationalPublication, NativeQueryHistory, NativeIncidentReports: whether a stored row may be used and
+# - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalPublication,
+#   NativeQueryHistory, NativeIncidentReports: whether a stored row may be used and
 #   what it adds. The default refuses the row or adds nothing. One default lets a row through, and an engine with
 #   incident rows of its own has to answer it: validate_dataset.
 # - NativeSnapshotRedaction: the default withholds the value.
