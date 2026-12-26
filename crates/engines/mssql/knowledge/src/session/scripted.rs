@@ -113,8 +113,18 @@ pub struct FakeRead {
     held: Held,
     generation_change_at: Option<u32>,
     binding: Option<Box<dyn ReadBinding>>,
+    /// The replies that a statement took beside its first one.
+    joined: u32,
 }
 impl FakeRead {
+    /// How far the script is, counted in its replies. One statement can take several of them: the question which server
+    /// it is has a reply about the server, one about its process and one about its database.
+    pub fn position(&self) -> u32 {
+        self.queries() + self.joined
+    }
+    fn pauses_after(&self, began: u32) -> bool {
+        self.pause_at.is_some_and(|at| (began as usize + 1..=self.position() as usize).contains(&at))
+    }
     pub fn admit_dispatch(&self) -> ReadResult<()> {
         if self.query_limit.is_some_and(|limit| self.queries() >= limit) {
             return Err(ReadError::Stopped(CollectionStop::QueryLimit));
@@ -138,6 +148,7 @@ impl FakeRead {
             held: Held::new(1),
             generation_change_at: None,
             binding: None,
+            joined: 0,
         }
     }
     /// The session of a read whose row says this.
@@ -145,6 +156,7 @@ impl FakeRead {
         self.uses = uses;
         self
     }
+    /// The statement that takes this reply of the script gets no answer.
     pub fn pause_on_query(mut self, position: usize) -> Self {
         assert!(position > 0);
         self.pause_at = Some(position);
@@ -163,8 +175,9 @@ impl FakeRead {
         self.binding = Some(Box::new(binding));
         self
     }
-    pub fn change_generation_at(mut self, query: u32) -> Self {
-        self.generation_change_at = Some(query);
+    /// The connection is another one as soon as the script gave this reply.
+    pub fn change_generation_at(mut self, position: u32) -> Self {
+        self.generation_change_at = Some(position);
         self
     }
     pub fn with_query_limit(mut self, limit: u32) -> Self {
@@ -196,8 +209,9 @@ impl SqlServerSession for FakeRead {
     ) -> ReadResult<Vec<NativeRow>> {
         self.held.before_query(self.binding.as_deref())?;
         self.admit_dispatch()?;
+        let began = self.position();
         self.record_call(sql, parameters, row_limit);
-        if self.pause_at == Some(self.calls.len()) {
+        if self.pauses_after(began) {
             std::future::pending::<()>().await;
         }
         let everybody = crate::activity::reads::roster::fixture::answer(sql, self.replies.front()).map(Ok);
@@ -205,11 +219,28 @@ impl SqlServerSession for FakeRead {
         self.held.after_query(&reply, self.binding.as_deref());
         reply
     }
+    /// Each result is the next reply. The batch ends at the first one that is an error.
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<NativeRow>>> {
+        self.held.before_query(self.binding.as_deref())?;
+        self.admit_dispatch()?;
+        self.record_call(sql, parameters, row_limits.iter().sum());
+        let left = self.replies.len();
+        let next = |_: &usize| self.replies.pop_front().expect("unexpected result of a batch");
+        let reply = row_limits.iter().map(next).collect::<ReadResult<Vec<_>>>();
+        self.joined += (left - self.replies.len()).saturating_sub(1) as u32;
+        self.held.after_query(&reply, self.binding.as_deref());
+        reply
+    }
     fn queries(&self) -> u32 {
         self.calls.len() as u32 + self.held.checks()
     }
     fn connection_generation(&self) -> Option<u64> {
-        let changed = self.generation_change_at.is_some_and(|at| self.queries() >= at);
+        let changed = self.generation_change_at.is_some_and(|at| self.position() >= at);
         self.held.generation().map(|value| value + u64::from(changed))
     }
     async fn close(&mut self) -> SourceShutdown {
@@ -240,6 +271,14 @@ impl SqlServerSession for &mut FakeRead {
         row_limit: usize,
     ) -> ReadResult<Vec<NativeRow>> {
         <FakeRead as SqlServerSession>::query(self, sql, parameters, row_limit).await
+    }
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<NativeRow>>> {
+        <FakeRead as SqlServerSession>::query_results(self, sql, parameters, row_limits).await
     }
     fn queries(&self) -> u32 {
         <FakeRead as SqlServerSession>::queries(self)

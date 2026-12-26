@@ -15,12 +15,14 @@ mod output;
 pub(crate) mod qualification;
 #[cfg(test)]
 mod refusal_tests;
+#[cfg(test)]
+mod results_tests;
 pub(crate) mod session_work;
 pub(crate) mod steps;
 #[cfg(test)]
 mod stopped_tests;
-use output::Output;
 pub(crate) use output::ReadBatch;
+use output::{AnswerLimits, Output, Results};
 use std::{sync::Arc, time::Duration};
 
 use culprit_driver_stream::{RetentionControl, next_stream_batch, session::StreamingCursor};
@@ -62,7 +64,7 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
 }
 
 /// The connection comes back with the answer whenever it can serve another statement.
-type OwnedRead = tokio::task::JoinHandle<(Option<MsClient>, ReadResult<Vec<Rec>>)>;
+type OwnedRead = tokio::task::JoinHandle<(Option<MsClient>, ReadResult<Results>)>;
 
 // These observational handles follow one dispatched read; their existing finish/drop owners stay unchanged.
 struct ReadObservations {
@@ -74,8 +76,7 @@ struct ReadObservations {
 struct ReadQuery {
     sql: String,
     parameters: Vec<Parameter>,
-    row_limit: usize,
-    byte_limit: usize,
+    limits: AnswerLimits,
     output: Output,
     admission: Option<Arc<qualification::Admission>>,
     profile: Option<culprit_read::NativeProfileGuard>,
@@ -90,8 +91,7 @@ impl ReadQuery {
     fn new(
         sql: &str,
         parameters: Vec<Parameter>,
-        row_limit: usize,
-        byte_limit: usize,
+        limits: AnswerLimits,
         output: Output,
         dispatch: QueryDispatch,
         lock_wait_ms: u32,
@@ -105,7 +105,7 @@ impl ReadQuery {
             #[cfg(any(test, feature = "native-test-support"))]
             QueryDispatch::OwnedApplication => sql.into(),
         };
-        Self { sql, parameters, row_limit, byte_limit, output, admission: None, profile: None }
+        Self { sql, parameters, limits, output, admission: None, profile: None }
     }
 }
 
@@ -389,10 +389,26 @@ impl ReadSession {
     ) -> ReadResult<Vec<Rec>> {
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.is_some() {
-            return self.scripted_query(sql, parameters, row_limit).await;
+            let query = scripted::Question::Statement(row_limit);
+            return self.scripted_query(sql, parameters, query).await.map(|rows| rows.into_iter().flatten().collect());
         }
         self.prove_no_transaction().await?;
         self.run(sql, parameters, row_limit, dispatch).await
+    }
+    pub(crate) async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.is_some() {
+            return self.scripted_query(sql, parameters, scripted::Question::Batch(row_limits)).await;
+        }
+        self.prove_no_transaction().await?;
+        let limits = AnswerLimits::of_batch(row_limits, self.budget.page_bytes);
+        let answer = self.answer(sql, parameters, limits, QueryDispatch::Monitoring).await?;
+        answer.of_batch(row_limits.len())
     }
     async fn run(
         &mut self,
@@ -401,9 +417,17 @@ impl ReadSession {
         row_limit: usize,
         dispatch: QueryDispatch,
     ) -> ReadResult<Vec<Rec>> {
-        let owner = self
-            .start(sql, parameters, row_limit, self.budget.page_bytes as usize, Output::buffered(), dispatch)
-            .await?;
+        let limits = AnswerLimits::of_statement(row_limit, self.budget.page_bytes);
+        self.answer(sql, parameters, limits, dispatch).await.map(Results::of_statement)
+    }
+    async fn answer(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        limits: AnswerLimits,
+        dispatch: QueryDispatch,
+    ) -> ReadResult<Results> {
+        let owner = self.start(sql, parameters, limits, Output::buffered(), dispatch).await?;
         culprit_read::until_settled(self.finish_active(), owner).await
     }
     pub(crate) async fn begin_stream(
@@ -426,9 +450,8 @@ impl ReadSession {
             self.streaming = Some(StreamingCursor::new(owner, receiver, generation));
             return Ok(());
         }
-        let owner = self
-            .start(sql, parameters, row_limit, self.budget.total_bytes as usize, output, QueryDispatch::Monitoring)
-            .await?;
+        let limits = AnswerLimits::of_statement(row_limit, self.budget.total_bytes);
+        let owner = self.start(sql, parameters, limits, output, QueryDispatch::Monitoring).await?;
         self.streaming = Some(StreamingCursor::new(owner, receiver, Some(self.connection_generation)));
         Ok(())
     }
@@ -443,8 +466,7 @@ impl ReadSession {
         &mut self,
         sql: &str,
         parameters: Vec<Parameter>,
-        row_limit: usize,
-        byte_limit: usize,
+        limits: AnswerLimits,
         output: Output,
         dispatch: QueryDispatch,
     ) -> ReadResult<tokio::sync::oneshot::Sender<()>> {
@@ -468,7 +490,7 @@ impl ReadSession {
         let reworded = self.pool.reworded.map(|reword| reword(sql));
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         let sql = reworded.as_deref().unwrap_or(sql);
-        let mut query = ReadQuery::new(sql, parameters, row_limit, byte_limit, output, dispatch, wait);
+        let mut query = ReadQuery::new(sql, parameters, limits, output, dispatch, wait);
         query.admission = self.admission.clone();
         query.profile = self.profile.clone();
         let transport = self.pool.transport_owner();
@@ -489,7 +511,7 @@ impl ReadSession {
         )));
         Ok(owner)
     }
-    async fn finish_active(&mut self) -> ReadResult<Vec<Rec>> {
+    async fn finish_active(&mut self) -> ReadResult<Results> {
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.as_ref().is_some_and(scripted::Session::has_active) {
             return self.finish_scripted_active().await;
@@ -752,6 +774,14 @@ impl SqlServerSession for ReadSession {
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         ReadSession::query(self, sql, parameters, row_limit).await
     }
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        ReadSession::query_results(self, sql, parameters, row_limits).await
+    }
     fn queries(&self) -> u32 {
         self.queries()
     }
@@ -783,7 +813,7 @@ impl NativeStreamRead for ReadSession {
 }
 
 pub(crate) enum ReadOutcome {
-    Completed(Vec<Rec>),
+    Completed(Results),
     QuiescentStop(CollectionStop),
     /// SQL Server's complete answer is this error.
     Refused(Error),
@@ -791,7 +821,7 @@ pub(crate) enum ReadOutcome {
 }
 
 async fn finish_or_interrupt<E: Into<Failure<ReadError>>>(
-    work: impl std::future::Future<Output = std::result::Result<Vec<Rec>, E>>,
+    work: impl std::future::Future<Output = std::result::Result<Results, E>>,
     timeout: Duration,
     mut cancelled: tokio::sync::oneshot::Receiver<()>,
     retention: RetentionControl,
@@ -802,7 +832,7 @@ async fn finish_or_interrupt<E: Into<Failure<ReadError>>>(
         progress.rows.load(std::sync::atomic::Ordering::Relaxed) > 0
     };
     match until_ended(work, timeout, &mut cancelled, stopping).await {
-        Ended::Itself(Ok(rows)) => ReadOutcome::Completed(rows),
+        Ended::Itself(Ok(answer)) => ReadOutcome::Completed(answer),
         Ended::Itself(Err(failure)) => match failure.into() {
             Failure::Refused(error) => ReadOutcome::Refused(error),
             Failure::Unsettled(error) => ReadOutcome::NeedsAttention(error),
@@ -832,7 +862,7 @@ async fn read_owned(
     cancelled: tokio::sync::oneshot::Receiver<()>,
     transport: Option<Arc<dyn culprit_protocol::connection::ConnectionTransport>>,
     observations: ReadObservations,
-) -> (Option<MsClient>, ReadResult<Vec<Rec>>) {
+) -> (Option<MsClient>, ReadResult<Results>) {
     // An SSH route must outlive the caller until Attention acknowledgement or disconnect.
     let _transport = transport;
     let ReadObservations { metrics, template, connection_phase } = observations;
@@ -847,7 +877,7 @@ async fn read_owned(
     };
     let mut accounting = crate::read_metrics::requested(&outcome);
     let (client, result) = match outcome {
-        ReadOutcome::Completed(rows) => (Some(client), Ok(rows)),
+        ReadOutcome::Completed(answer) => (Some(client), Ok(answer)),
         ReadOutcome::QuiescentStop(reason) => {
             let keep = holds_session && reason == CollectionStop::TimedOut && stop::confirmed(&mut client).await;
             (keep.then_some(client), Err(ReadError::Stopped(reason)))
@@ -883,22 +913,18 @@ async fn read(
     client: &mut MsClient,
     request: ReadQuery,
     progress: Arc<crate::read_metrics::Progress>,
-) -> std::result::Result<Vec<Rec>, Failure<ReadError>> {
-    let ReadQuery { sql, parameters, row_limit, byte_limit, mut output, admission, profile: _ } = request;
+) -> std::result::Result<Results, Failure<ReadError>> {
+    let ReadQuery { sql, parameters, mut limits, mut output, admission, profile: _ } = request;
     let mut query = Query::new(&sql);
     for parameter in &parameters {
         bind_parameter(&mut query, parameter);
     }
     let mut stream = query.query(&mut **client).await?;
-    let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
-    let mut sets = 0;
     while let Some(item) = stream.try_next().await? {
         match item {
             QueryItem::Metadata(_) => {
-                sets += 1;
-                if sets > 1 {
-                    return Err(ReadError::Stopped(CollectionStop::InvalidPage).into());
-                }
+                limits.begin_result()?;
+                output.result_begins();
             }
             QueryItem::Row(row) => {
                 // Hand the socket to Attention at a complete row boundary. Reading on until
@@ -906,7 +932,7 @@ async fn read(
                 if output.discarding() {
                     return Err(ReadError::Stopped(CollectionStop::Cancelled).into());
                 }
-                budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
+                limits.row_started()?;
                 let row = crate::value::from_tds(&row);
                 progress.row_arrived();
                 let row_bytes = row.value_bytes();
@@ -914,9 +940,7 @@ async fn read(
                 if let Some(admission) = &admission {
                     admission.charge(row_bytes).map_err(ReadError::Stopped)?;
                 }
-                budget
-                    .charge_values(row_bytes)
-                    .map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
+                limits.charge_values(row_bytes)?;
                 output.push(row, row_bytes).await?;
             }
         }
@@ -1185,6 +1209,10 @@ mod tests {
             reader.begin_stream(sql, vec![], 1).await,
             Err(ReadError::Stopped(CollectionStop::InvalidPage))
         ));
+        assert!(matches!(
+            reader.query_results(sql, vec![], &[1, 1]).await,
+            Err(ReadError::Stopped(CollectionStop::InvalidPage))
+        ));
         assert_eq!(reader.queries(), 0);
         assert!(reader.owned_connection_generation().is_none());
         assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
@@ -1282,7 +1310,7 @@ mod tests {
         let work = async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
             done.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(vec![])
+            Ok(Results::default())
         };
         tokio::spawn(async {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1329,7 +1357,7 @@ mod tests {
             let work = async {
                 progress.rows.store(1, std::sync::atomic::Ordering::Relaxed);
                 tokio::time::sleep(timeout + remaining).await;
-                Ok(vec![])
+                Ok(Results::default())
             };
             let start = Instant::now();
             let outcome =

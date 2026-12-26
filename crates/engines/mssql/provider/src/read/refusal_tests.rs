@@ -39,6 +39,8 @@ pub(super) enum Reply {
     CutOff(Vec<u8>),
     /// The statement runs on.
     Never,
+    /// The statement runs on after a part of its answer.
+    Unfinished(Vec<u8>),
     /// The answer goes on in a second packet and ends only when the test says so.
     Held {
         first: Vec<u8>,
@@ -105,9 +107,11 @@ async fn serve(
             Reply::WholeThenClosed(answer) => return reply(&mut client, &answer).await,
             Reply::CutOff(answer) => return part(&mut client, &answer).await,
             Reply::Never => {}
+            Reply::Unfinished(answer) => part(&mut client, &answer).await,
             Reply::Held { first, second, sent, end } => {
-                part(&mut client, &first).await;
-                part(&mut client, &second).await;
+                for packet in [first, second].iter().filter(|packet| !packet.is_empty()) {
+                    part(&mut client, packet).await;
+                }
                 sent.notify_one();
                 end.notified().await;
                 reply(&mut client, &DONE).await;

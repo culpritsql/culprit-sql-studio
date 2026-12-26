@@ -152,6 +152,14 @@ impl<R: NativeRead> SqlServerSession for Stepped<R> {
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.session.query(sql, parameters, row_limit).await
     }
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        self.session.query_results(sql, parameters, row_limits).await
+    }
     fn queries(&self) -> u32 {
         self.session.queries()
     }

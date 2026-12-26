@@ -1,6 +1,7 @@
 //! Supply one held native reader to a test provider. Only its query results cross this boundary.
 use super::{
-    NativeRead, NativeStreamRead, Output, Parameter, ReadBatch, ReadError, ReadOutcome, ReadResult, ReadSession,
+    AnswerLimits, NativeRead, NativeStreamRead, Output, Parameter, ReadBatch, ReadError, ReadOutcome, ReadResult,
+    ReadSession, Results,
 };
 use crate::{MssqlProvider, value::Rec};
 use culprit_model::{Environment, Result};
@@ -13,16 +14,32 @@ use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpe
 use culprit_read::ReadTaskOutcome;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
+/// What a script is asked, with the limit of each result.
+#[derive(Clone, Copy)]
+pub(super) enum Question<'a> {
+    Statement(usize),
+    Batch(&'a [usize]),
+}
+
 enum Reader {
     Query(Box<dyn NativeRead + Sync>),
     Stream(Box<dyn NativeStreamRead + Sync>),
 }
 
 impl Reader {
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        match self {
-            Self::Query(reader) => reader.query(sql, parameters, limit).await,
-            Self::Stream(reader) => reader.query(sql, parameters, limit).await,
+    async fn answer(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        question: Question<'_>,
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        let session: &mut (dyn SqlServerSession + Sync) = match self {
+            Self::Query(reader) => reader.as_mut(),
+            Self::Stream(reader) => reader.as_mut(),
+        };
+        match question {
+            Question::Statement(limit) => session.query(sql, parameters, limit).await.map(|rows| vec![rows]),
+            Question::Batch(limits) => session.query_results(sql, parameters, limits).await,
         }
     }
 
@@ -196,7 +213,7 @@ impl NativeStreamRead for RoutedRead {
     }
 }
 
-type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Vec<Rec>>)>;
+type ScriptedActive = tokio::task::JoinHandle<(Reader, ReadResult<Results>)>;
 
 pub(super) struct Session {
     reader: Option<Reader>,
@@ -270,22 +287,23 @@ impl ReadSession {
         &mut self,
         sql: &str,
         parameters: Vec<Parameter>,
-        limit: usize,
-    ) -> ReadResult<Vec<Rec>> {
+        question: Question<'_>,
+    ) -> ReadResult<Vec<Vec<Rec>>> {
         self.script.as_ref().unwrap().ready()?;
         let timeout = self.admit()?;
         let script = self.script.as_mut().unwrap();
         script.pending = true;
         let template = if script.measured { self.metrics.begin(sql) } else { None };
         let started = std::time::Instant::now();
-        let answer = tokio::time::timeout(timeout, script.reader.as_mut().unwrap().query(sql, parameters, limit)).await;
+        let answer =
+            tokio::time::timeout(timeout, script.reader.as_mut().unwrap().answer(sql, parameters, question)).await;
         script.pending = answer.is_err();
         let result = answer.unwrap_or(Err(ReadError::Stopped(CollectionStop::TimedOut)));
         if let Some(template) = &template {
             let progress = crate::read_metrics::Progress::default();
             let outcome = match &result {
-                Ok(rows) => {
-                    rows.iter().for_each(|_| progress.row_arrived());
+                Ok(results) => {
+                    results.iter().flatten().for_each(|_| progress.row_arrived());
                     progress.drained.store(true, Ordering::Relaxed);
                     Default::default()
                 }
@@ -297,15 +315,23 @@ impl ReadSession {
         if !script.pending && script.generation().is_none() {
             self.session_ended(&result);
         }
-        let rows = result?;
-        let mut budget = culprit_protocol::ReadBudget::new(limit, self.budget.page_bytes as usize);
-        for row in &rows {
-            budget
-                .row_started()
-                .and_then(|_| budget.charge_values(row.value_bytes()))
-                .map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
+        let results = result?;
+        let limits = match &question {
+            Question::Statement(limit) => std::slice::from_ref(limit),
+            Question::Batch(limits) => *limits,
+        };
+        if results.len() != limits.len() {
+            return Err(ReadError::Stopped(CollectionStop::InvalidPage));
         }
-        Ok(rows)
+        let mut budget = AnswerLimits::of_batch(limits, self.budget.page_bytes);
+        for rows in &results {
+            budget.begin_result()?;
+            for row in rows {
+                budget.row_started()?;
+                budget.charge_values(row.value_bytes())?;
+            }
+        }
+        Ok(results)
     }
 
     pub(super) fn start_scripted_stream(
@@ -343,7 +369,7 @@ impl ReadSession {
         Ok((owner, generation))
     }
 
-    pub(super) async fn finish_scripted_active(&mut self) -> ReadResult<Vec<Rec>> {
+    pub(super) async fn finish_scripted_active(&mut self) -> ReadResult<Results> {
         let handle = self.script.as_mut().unwrap().active.as_mut().expect("the scripted session owns its stream task");
         let joined = handle.await;
         let script = self.script.as_mut().unwrap();
@@ -379,7 +405,7 @@ async fn read_scripted_owned(
     cancelled: tokio::sync::oneshot::Receiver<()>,
     metrics: crate::read_metrics::Metrics,
     template: Option<String>,
-) -> (Reader, ReadResult<Vec<Rec>>) {
+) -> (Reader, ReadResult<Results>) {
     let started = std::time::Instant::now();
     let progress = Arc::new(crate::read_metrics::Progress::default());
     let retention = query.output.retention_control();
@@ -397,7 +423,7 @@ async fn read_scripted_owned(
     };
     let mut accounting = crate::read_metrics::requested(&outcome);
     let result = match outcome {
-        ReadOutcome::Completed(rows) => Ok(rows),
+        ReadOutcome::Completed(answer) => Ok(answer),
         ReadOutcome::QuiescentStop(reason) => Err(ReadError::Stopped(reason)),
         ReadOutcome::Refused(error) => Err(ReadError::Source(error)),
         ReadOutcome::NeedsAttention(error) if progress.drained.load(Ordering::Relaxed) => Err(error),
@@ -416,7 +442,7 @@ async fn read_scripted(
     reader: &mut Reader,
     request: ScriptedStreamQuery,
     progress: Arc<crate::read_metrics::Progress>,
-) -> ReadResult<Vec<Rec>> {
+) -> ReadResult<Results> {
     let ScriptedStreamQuery { sql, parameters, row_limit, byte_limit, mut output, admission, profile: _ } = request;
     let Reader::Stream(stream) = reader else {
         return Err(ReadError::Stopped(CollectionStop::InvalidPage));

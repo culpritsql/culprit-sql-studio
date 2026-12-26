@@ -236,6 +236,18 @@ pub trait SqlServerSession: Send {
     fn engine(&self) -> culprit_model::Engine;
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, row_limit: usize)
     -> ReadResult<Vec<NativeRow>>;
+    /// One dispatch, with a row limit per result. The statement timeout and the page byte budget apply to
+    /// the entire batch, so collecting several related results cannot extend either allowance.
+    ///
+    /// All results or none: an error, a missing result or one too many ends the batch. Callers use [`results`].
+    async fn query_results(
+        &mut self,
+        _sql: &str,
+        _parameters: Vec<SqlParameter>,
+        _row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<NativeRow>>> {
+        Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")).into())
+    }
     fn queries(&self) -> u32;
     /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
     /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
@@ -244,6 +256,18 @@ pub trait SqlServerSession: Send {
         None
     }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
+}
+
+/// The answers of one batch, each at the place of its question. A result that is missing is an error and never an empty
+/// answer.
+pub async fn results<const N: usize>(
+    io: &mut impl SqlServerSession,
+    sql: &str,
+    parameters: Vec<SqlParameter>,
+    row_limits: [usize; N],
+) -> ReadResult<[Vec<NativeRow>; N]> {
+    let results = io.query_results(sql, parameters, &row_limits).await?;
+    results.try_into().map_err(|_| ReadError::Stopped(CollectionStop::InvalidPage))
 }
 
 /// Consecutive native reads share a stop condition. Passing an unpolled future

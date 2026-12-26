@@ -15,6 +15,7 @@ use std::sync::{
 #[derive(Default)]
 pub struct ReadTrace {
     streams: AtomicU32,
+    position: AtomicU32,
     pub retire_after: AtomicU32,
     pub pause_at: AtomicUsize,
     pub unconfirmed: AtomicBool,
@@ -26,6 +27,19 @@ impl ReadTrace {
     pub fn record(&self, sql: &str, parameters: &[SqlParameter], limit: usize) {
         self.calls.lock().unwrap().push(Call { sql: sql.to_owned(), parameters: parameters.to_vec(), limit });
     }
+    /// Before `read` answers this statement.
+    pub fn asks(&self, read: &mut FakeRead, sql: &str, parameters: &[SqlParameter], limit: usize) {
+        self.record(sql, parameters, limit);
+        let pause = self.pause_at.load(Ordering::SeqCst);
+        if pause > 0 {
+            read.pause_at = Some(pause);
+        }
+        self.position.store(read.position() + 1, Ordering::SeqCst);
+    }
+    /// `read` has answered.
+    pub fn answered(&self, read: &FakeRead) {
+        self.position.store(read.position(), Ordering::SeqCst);
+    }
     pub fn begin_stream(&self, sql: &str, parameters: &[SqlParameter], limit: usize) {
         self.streams.fetch_add(1, Ordering::SeqCst);
         self.record(sql, parameters, limit);
@@ -36,16 +50,22 @@ impl ReadTrace {
     pub fn calls(&self) -> Vec<Call> {
         self.calls.lock().unwrap().clone()
     }
+    /// As [`FakeRead::position`]. A statement that still waits for its answer counts too.
+    pub fn position(&self) -> u32 {
+        self.position.load(Ordering::SeqCst)
+    }
     pub fn close_count(&self) -> u32 {
         self.closed.load(Ordering::SeqCst)
     }
-    pub fn change_generation_at(&self, query: u32) {
-        assert!(query > 0);
-        self.retire_after.store(query, Ordering::SeqCst);
+    /// As [`FakeRead::change_generation_at`].
+    pub fn change_generation_at(&self, position: u32) {
+        assert!(position > 0);
+        self.retire_after.store(position, Ordering::SeqCst);
     }
-    pub fn pause_on_query(&self, query: usize) {
-        assert!(query > 0);
-        self.pause_at.store(query, Ordering::SeqCst);
+    /// As [`FakeRead::pause_on_query`].
+    pub fn pause_on_query(&self, position: usize) {
+        assert!(position > 0);
+        self.pause_at.store(position, Ordering::SeqCst);
     }
     pub fn unconfirmed_shutdown(&self) {
         self.unconfirmed.store(true, Ordering::SeqCst);
@@ -67,19 +87,28 @@ impl SqlServerSession for TracedRead {
         self.inner.engine()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
-        self.trace.record(sql, &parameters, limit);
-        let pause = self.trace.pause_at.load(Ordering::SeqCst);
-        if pause > 0 {
-            self.inner.pause_at = Some(pause);
-        }
-        self.inner.query(sql, parameters, limit).await
+        self.trace.asks(&mut self.inner, sql, &parameters, limit);
+        let answer = self.inner.query(sql, parameters, limit).await;
+        self.trace.answered(&self.inner);
+        answer
+    }
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<NativeRow>>> {
+        self.trace.asks(&mut self.inner, sql, &parameters, row_limits.iter().sum());
+        let answer = self.inner.query_results(sql, parameters, row_limits).await;
+        self.trace.answered(&self.inner);
+        answer
     }
     fn queries(&self) -> u32 {
         self.inner.queries()
     }
     fn connection_generation(&self) -> Option<u64> {
         let at = self.trace.retire_after.load(Ordering::SeqCst);
-        let retired = self.trace.retired.load(Ordering::SeqCst) || (at > 0 && self.queries() >= at);
+        let retired = self.trace.retired.load(Ordering::SeqCst) || (at > 0 && self.inner.position() >= at);
         self.inner.connection_generation().map(|generation| generation + u64::from(retired))
     }
     async fn close(&mut self) -> SourceShutdown {

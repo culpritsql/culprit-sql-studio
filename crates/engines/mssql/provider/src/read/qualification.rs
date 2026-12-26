@@ -400,6 +400,16 @@ impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
         let result = self.owner()?.query(sql, parameters, limit).await;
         self.result(result)
     }
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        self.start().await?;
+        let result = self.owner()?.query_results(sql, parameters, row_limits).await;
+        self.result(result)
+    }
     fn queries(&self) -> u32 {
         if self.preparation.is_some() { self.owner.as_ref().map_or(0, SqlServerSession::queries) } else { 0 }
     }
