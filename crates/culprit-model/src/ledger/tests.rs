@@ -72,7 +72,13 @@ fn sum(amount: f64) -> LedgerValue {
 }
 
 fn valid(change: impl FnOnce(&mut HourPage)) -> bool {
-    let mut page = HourPage {
+    let mut page = page();
+    change(&mut page);
+    page.is_valid()
+}
+
+fn page() -> HourPage {
+    HourPage {
         scope: "database-1".into(),
         source: "history".into(),
         hour: UtcHour(500_000),
@@ -87,9 +93,24 @@ fn valid(change: impl FnOnce(&mut HourPage)) -> bool {
         left_out: [(LOCKS, LeftOut { subjects: 2, value: sum(1.0), unidentified: 1.0 })].into(),
         matching_calls: BTreeMap::new(),
         followed: BTreeMap::new(),
-    };
-    change(&mut page);
-    page.is_valid()
+    }
+}
+
+#[test]
+fn an_hour_with_a_gap_or_with_skipped_statements_is_not_whole() {
+    let whole = |covered, skipped| HourPage { covered, skipped, ..page() }.is_whole();
+    assert!(whole(Covered::whole(), false));
+    assert!(!whole(part(0, 1800), false) && !whole(Covered::whole(), true));
+}
+
+/// What somebody caused is a part of a number that has its busiest hours already.
+#[test]
+fn a_day_keeps_the_busiest_hours_only_of_a_sum_of_the_subject_itself() {
+    let longest = |by| LedgerKey { measure: LedgerMeasure::LongestRun, ..key("shop", by) };
+    assert!(key("shop", None).has_busiest_hours());
+    for other in [key("shop", Some("web")), longest(None), longest(Some("web"))] {
+        assert!(!other.has_busiest_hours(), "{other:?}");
+    }
 }
 
 #[test]
@@ -101,6 +122,8 @@ fn a_page_has_only_numbers_that_it_can_explain() {
     assert!(!valid(|page| page.covered = Covered::default()));
     assert!(!valid(|page| page.measured.clear()));
     assert!(!valid(|page| page.left_out.get_mut(&LOCKS).unwrap().subjects = 0));
+    // The rest needs a measure that was read, too.
+    assert!(!valid(|page| _ = page.left_out.insert(LedgerMeasure::Failures, page.left_out[&LOCKS].clone())));
     let unidentified = |part| valid(|page| page.left_out.get_mut(&LOCKS).unwrap().unidentified = part);
     assert!(unidentified(0.0) && !unidentified(1.5) && !unidentified(-1.0) && !unidentified(f64::NAN));
     // The part that somebody caused needs the number that it's a part of.

@@ -166,6 +166,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_read_selects_only_if_the_server_has_more_statements_than_it_lists() {
+        struct Counted(&'static str);
+        impl NativeRow for Counted {
+            fn value(&self, name: &str) -> Option<Option<&str>> {
+                Some(Some(if name == "statements" { self.0 } else { "5" }))
+            }
+        }
+        let selected = |statements| {
+            let selection = work().selection(&Counted(statements), 500, vec![]).unwrap();
+            selection.map(|selection| selection.all.statements)
+        };
+        assert_eq!([selected("499"), selected("500"), selected("501")], [None, None, Some(501)]);
+    }
+
     fn work() -> Work {
         let native = |column: &'static str| (column, RuntimeMetricKey::Native(format!("fixture.{column}")));
         Work {
