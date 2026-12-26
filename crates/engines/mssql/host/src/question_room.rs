@@ -133,7 +133,9 @@ fn largest_answer(focus: &DiagnosticFocus) -> usize {
 /// question belongs into this test. The question about statements is one of these.
 fn requests_taken_along(earlier: &MssqlPrerequisite) -> usize {
     match earlier {
-        MssqlPrerequisite::ObservedCurrentExecutionRequest(_) | MssqlPrerequisite::ObservedClientOutputWait { .. } => 1,
+        MssqlPrerequisite::ObservedCurrentExecutionRequest(_)
+        | MssqlPrerequisite::ObservedClientOutputWait { .. }
+        | MssqlPrerequisite::ObservedEndedRequest { .. } => 1,
         MssqlPrerequisite::CompilationAdmission { .. }
         | MssqlPrerequisite::ObservedLogRateWait
         | MssqlPrerequisite::ObservedCleanupBoundary { .. }
