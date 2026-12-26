@@ -9,10 +9,13 @@ use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
 use culprit_model::Roster;
 use culprit_model::{
-    NativeActivityIdentity,
-    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap},
+    EngineRefusal, NativeActivityIdentity,
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap,
+    },
     error_detail::DeliveryProblem,
     identity::SessionLifecycle,
+    t,
     time::{SourceContinuity, canonical_time},
 };
 use culprit_protocol::{ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};
@@ -251,6 +254,30 @@ fn incident_claim(
     open(reference).unwrap()
 }
 
+/// The incident stays and says that a part of its evidence is refused. What the foreign row recorded reaches neither the
+/// incident nor a finding.
+#[track_caller]
+fn assert_left_out(diagnosis: &DerivedDiagnosis, foreign: &ActivityObservation) {
+    diagnosis.validate().unwrap();
+    let [incident] = diagnosis.incidents.as_slice() else { panic!("one incident") };
+    let says = t!("view.synthesis.limit.evidence_refused");
+    assert!(incident.entry.reasons.iter().any(|reason| reason == &says), "{:?}", incident.entry.reasons);
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+    assert!(incident.case.participants.is_empty() && incident.case.claims.is_empty(), "{:?}", incident.case);
+    assert!(diagnosis.findings.is_empty(), "{:?}", diagnosis.findings);
+    let sql = foreign.statement.whole_text().expect("the foreign row has a statement");
+    assert!(!serde_json::to_string(diagnosis).unwrap().contains(sql), "the foreign statement was published");
+}
+
+/// Without the owner of a row, nobody can say what the row means. So nothing is analyzed.
+#[track_caller]
+fn assert_unknown_owner(reply: culprit_model::Result<DerivedDiagnosis>, engine: &str) {
+    assert_eq!(
+        serde_json::to_value(reply.unwrap_err()).unwrap(),
+        serde_json::to_value(culprit_model::Error::from(EngineRefusal::unknown(engine))).unwrap(),
+    );
+}
+
 #[tokio::test]
 async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let (source, rows) =
@@ -288,13 +315,10 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
 
     let primary = ReadOnlyFixture::capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
-    for roster in [
-        culprit_portable_roster::builtin_roster(),
-        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
-    ] {
-        let error = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-    }
+    let reply = |roster| analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
+    assert_left_out(&reply(culprit_portable_roster::builtin_roster()).unwrap(), actor);
+    let only_the_incidents = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]);
+    assert_unknown_owner(reply(only_the_incidents.unwrap()), "postgres");
 }
 
 #[tokio::test]
@@ -396,16 +420,15 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
             ReadOnlyFixture::capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
         let display =
             DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
-        for roster in [
-            culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
+        for (roster, knows_mysql) in [
+            (culprit_portable_roster::builtin_roster(), true),
+            (culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(), false),
         ] {
             let reply = analyzer(roster).synthesize_captures(&primary, &[&activity], at, &display);
-            if foreign_database || foreign_native {
-                assert_eq!(
-                    serde_json::to_value(reply.unwrap_err()).unwrap(),
-                    serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap(),
-                );
+            if foreign_native && !knows_mysql {
+                assert_unknown_owner(reply, "mysql");
+            } else if foreign_database || foreign_native {
+                assert_left_out(&reply.unwrap(), actor);
             } else {
                 let result = reply.unwrap();
                 assert!(result.incidents[0].only(Role::Affected).actor.is_some());
