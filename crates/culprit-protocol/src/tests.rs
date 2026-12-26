@@ -809,6 +809,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::HeldUnit::export(&config).unwrap();
     derived_diagnosis::participants::DerivedParticipant::export(&config).unwrap();
     derived_diagnosis::participants::DerivedActor::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedEndCount::export(&config).unwrap();
     derived_diagnosis::participants::DerivedSighting::export(&config).unwrap();
     derived_diagnosis::participants::DerivedSightingWait::export(&config).unwrap();
     derived_diagnosis::participants::DerivedTransaction::export(&config).unwrap();
