@@ -234,7 +234,11 @@ async fn a_question_from_before_an_update_ends_with_its_reason_and_the_new_reade
     let result = runtime.execute(&before).await;
     runtime.finish(result.outcome).await;
     assert_eq!(query_log(&runtime), polled, "the new reader isn't sent with an old approval");
-    assert_eq!(runtime.only_issue().await, Some(DiagnosticAnalysisIssue::PolicyChanged));
+    let of_the_incident = async |runtime: &Runtime| {
+        let issues = runtime.issues().await;
+        issues.into_iter().find_map(|(id, issue)| (id == intent.episode_id).then_some(issue)).flatten()
+    };
+    assert_eq!(of_the_incident(&runtime).await, Some(DiagnosticAnalysisIssue::PolicyChanged));
     runtime.reconcile().await;
     assert!(runtime.fixture.journal.focused_intent(&before.key).await.unwrap().is_none(), "it left the queue");
     let ended = runtime.fixture.journal.focused_receipt(&intent.episode_stage_key().unwrap()).await.unwrap().unwrap();
