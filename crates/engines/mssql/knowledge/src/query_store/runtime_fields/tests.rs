@@ -127,7 +127,8 @@ fn optional_native_layouts_compile_typed_nulls_without_references_to_unsupported
 /// The rows of a closed hour never change, so a read that ends here would lose that hour for good.
 #[test]
 fn a_statistic_that_cannot_be_right_is_missing_and_the_others_of_its_row_stay() {
-    let row = crate::query_store::reads::fixture::runtime_row(1000);
+    let known = [("max_rowcount", Val::Int(3)), ("stdev_dop", Val::Float(0.5))];
+    let row = replace(&crate::query_store::reads::fixture::runtime_row(1000), &known);
     let whole = decoded(&row).metrics;
     for (field, value, key) in [
         ("max_rowcount", Val::Int(-1), Key::Rows),
