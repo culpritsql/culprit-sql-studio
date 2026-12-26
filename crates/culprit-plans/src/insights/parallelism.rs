@@ -19,12 +19,12 @@ pub(super) fn spilled_bytes(n: &PlanNode) -> Option<f64> {
     disk_kb.map(|kb| kb * 1024.0).or_else(|| culprit_model::plan::spill_pages(n).map(|p| p * 8192.0))
 }
 
-pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
+pub(super) fn spill(cx: &Cx) -> Vec<InsightDraft> {
     let mut out = Vec::new();
     // The shared misestimate threshold establishes an observed mismatch, not the spill's cause.
     let misestimated: HashMap<u32, f64> = cx.plan.root.misestimates().into_iter().collect();
     for n in cx.nodes.iter().filter(|n| n.warnings.contains(&PlanWarning::Spill)) {
-        let mut d = Draft::new(PortablePlanRule::Spill.id(), InsightArea::Memory, cx.share(n), vec![n.id]);
+        let mut d = InsightDraft::new(PortablePlanRule::Spill.id(), InsightArea::Memory, cx.share(n), vec![n.id]);
         // Native spill size describes temporary work; it does not measure elapsed cost.
         match spilled_bytes(n) {
             Some(bytes) if bytes < SPILL_MATERIAL_BYTES => d.cap = Severity::Low,
@@ -142,7 +142,7 @@ fn statement_grant_detail(plan: &Plan) -> Option<Message> {
     Some(Message::paragraph(vec![detail, message!("insight.spill.tempdb.grant.scope")]))
 }
 
-pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
+pub(super) fn parallel_skew(cx: &Cx) -> Vec<InsightDraft> {
     let Some(rows) = cx.parallel_worker_rows else { return Vec::new() };
     let mut out = Vec::new();
     for n in &cx.nodes {
@@ -156,8 +156,12 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
         }
         // Skew costs time only in proportion to the work involved, and a TOP makes uneven threads normal.
         let has_top = cx.nodes.iter().any(|x| x.op == "Top" || x.op == "Limit");
-        let mut d =
-            Draft::new(PortablePlanRule::ParallelSkew.id(), InsightArea::Parallelism, cx.share(n) * 0.3, vec![n.id]);
+        let mut d = InsightDraft::new(
+            PortablePlanRule::ParallelSkew.id(),
+            InsightArea::Parallelism,
+            cx.share(n) * 0.3,
+            vec![n.id],
+        );
         d.cap = if has_top || total < 100_000.0 { Severity::Low } else { Severity::Medium };
         if rows.unit == ParallelWorkerUnit::Processes {
             d.title = recipe(|| {

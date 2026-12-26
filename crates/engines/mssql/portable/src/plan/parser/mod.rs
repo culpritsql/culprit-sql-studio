@@ -431,7 +431,7 @@ fn parse_relop(relop: Node, depth: usize, native: &mut MssqlPlanFacts) -> Result
     // Rows read across every execution, like `act_rows`: counted by SQL Server when it did (ActualRowsRead), else its
     // estimate per execution times the executions (the measured ones in an actual plan).
     node.rows_read = rows_read.or_else(|| estimated_read.map(|per_run| per_run * node.runs()));
-    let returned = node.act_rows.unwrap_or_else(|| node.est_rows_total());
+    let returned = node.rows_out();
     if node.predicate.is_some()
         && node
             .rows_read

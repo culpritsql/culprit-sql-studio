@@ -8,7 +8,7 @@ use culprit_model::{
     message,
 };
 
-pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
+pub(super) fn misestimate(cx: &Cx) -> Vec<InsightDraft> {
     if !cx.node_ids_unique {
         return Vec::new();
     }
@@ -29,7 +29,7 @@ pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
         .collect();
     let mut causes = causes;
     causes.sort_by(|a, b| {
-        let w = |n: &PlanNode| found[&n.id].abs() * rows_out(n).max(n.est_rows_for_runs()).log10().max(1.0);
+        let w = |n: &PlanNode| found[&n.id].abs() * n.rows_out().max(n.est_rows_for_runs()).log10().max(1.0);
         w(b).total_cmp(&w(a))
     });
     causes
@@ -38,7 +38,7 @@ pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
         .map(|n| {
             let factor = found[&n.id];
             let est = n.est_rows_for_runs();
-            let act = rows_out(n);
+            let act = n.rows_out();
             // MySQL's EXPLAIN ANALYZE estimates the filter in a Filter node above the table it reads.
             let subject_node = if n.names.relation.is_some() || n.object.is_some() {
                 Some(n)
@@ -65,7 +65,8 @@ pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
                     || p.facts().hash_build_input.is_some();
             }
             let impact = (cx.subtree(n) + above).min(1.0);
-            let mut d = Draft::new(PortablePlanRule::Misestimate.id(), InsightArea::Statistics, impact, vec![n.id]);
+            let mut d =
+                InsightDraft::new(PortablePlanRule::Misestimate.id(), InsightArea::Statistics, impact, vec![n.id]);
             d.floor = if factor.abs() >= 100.0 { Severity::Medium } else { Severity::Low };
             if !consumers {
                 // Nothing in this plan was sized from it; the statistics still decide other plans on the table.

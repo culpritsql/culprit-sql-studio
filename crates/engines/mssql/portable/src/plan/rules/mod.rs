@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use culprit_model::plan::{
     ContributionInput, InsightArea, InsightDraft as Draft, MISESTIMATE_FACTOR, NodeKind, PlanFacts, PlanInsight,
-    PlanKind, PlanNode, PlanWarning, PortablePlan,
+    PlanKind, PlanNode, PlanWarning, PortablePlan, SCAN_ROWS,
 };
 use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_model::{PlanPolicy, PlanRuleId, Result, Severity, format, t};
@@ -35,7 +35,6 @@ pub use statistics::{StaleIndexStatistics, stale_index_statistics, stale_index_s
 pub(crate) use table_input_loops::has_relational_input;
 
 const MANY_RUNS: f64 = 1_000.0;
-const MANY_ROWS: f64 = 10_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlPlanRule {
@@ -206,14 +205,6 @@ fn on_system_objects(cx: &Cx<'_>, draft: &Draft) -> bool {
     let mut objects = involved.into_iter().filter_map(|node| node.object.as_deref()).peekable();
     objects.peek().is_some()
         && objects.all(|name| cx.policy.is_system_object(name) || (catalog_plan && !name.contains('.')))
-}
-
-fn rows_out(n: &PlanNode) -> f64 {
-    n.act_rows.unwrap_or_else(|| n.est_rows_total())
-}
-
-fn rows_read(n: &PlanNode) -> f64 {
-    n.rows_read_total().unwrap_or_else(|| rows_out(n))
 }
 
 fn relation_has_non_plain(relation: &culprit_model::PlanRelationName, grammar: &culprit_model::GrammarProfile) -> bool {

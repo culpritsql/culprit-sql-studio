@@ -268,6 +268,11 @@ impl PlanNode {
         self.est_rows * self.est_executions.max(1.0)
     }
 
+    /// Rows this operator hands to its parent across all its runs: measured, or else estimated.
+    pub fn rows_out(&self) -> f64 {
+        self.act_rows.unwrap_or_else(|| self.est_rows_total())
+    }
+
     /// Whether the plan has the rows and the runs of this operator from a real execution. A saved plan can claim to be an
     /// actual one without them.
     pub fn has_run(&self) -> bool {
@@ -329,7 +334,7 @@ impl PlanNode {
         if self.act_rows.is_none() && self.facts().estimated_rows_unavailable {
             return None;
         }
-        let kept = self.act_rows.unwrap_or_else(|| self.est_rows_total());
+        let kept = self.rows_out();
         let read = self.rows_read_total()?;
         (read > 0.0).then(|| (kept / read).min(1.0))
     }
@@ -343,6 +348,11 @@ impl PlanNode {
                 .then(|| self.table_rows.map(|t| t * self.runs()))
                 .flatten()
         })
+    }
+
+    /// Rows this operator read ([`PlanNode::rows_read_total`]), or what it returned if nobody knows them.
+    pub fn rows_read_or_out(&self) -> f64 {
+        self.rows_read_total().unwrap_or_else(|| self.rows_out())
     }
 
     /// Whether the operator reads its whole table on each run: a scan of a table, unless the collector marked it as one
@@ -796,14 +806,15 @@ pub struct PlanInsights {
 /// Minimum measured execution duration (milliseconds) for a plan or problem to count as material work.
 pub const MATERIAL_MS: f64 = 10.0;
 
-fn plan_elapsed_ms(plan: &PortablePlan) -> Option<f64> {
-    plan.facts()
-        .elapsed_ms
-        .or_else(|| plan.root.act_time_ms.filter(|_| plan.kind == PlanKind::Actual))
-        .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || super::actual::self_times(plan).is_some()))
-}
-
 impl PortablePlan {
+    /// The measured run time of the statement, if the plan has one. A zero counts only beside times of its steps.
+    pub fn elapsed_ms(&self) -> Option<f64> {
+        self.facts()
+            .elapsed_ms
+            .or_else(|| self.root.act_time_ms.filter(|_| self.kind == PlanKind::Actual))
+            .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || super::actual::self_times(self).is_some()))
+    }
+
     pub fn cost_input(&self) -> crate::PlanCostInput<'_> {
         let facts = self.facts();
         crate::PlanCostInput {
@@ -817,7 +828,7 @@ impl PortablePlan {
 /// Whether the plan does real work: a measured run of at least [`MATERIAL_MS`], or, unmeasured, an estimated cost of at
 /// least the supplied threshold.
 pub fn does_real_work_for(plan: &PortablePlan, threshold: impl FnOnce() -> Option<f64>) -> bool {
-    match plan_elapsed_ms(plan) {
+    match plan.elapsed_ms() {
         Some(ms) => ms >= MATERIAL_MS,
         None => threshold().is_some_and(|threshold| plan.total_cost.max(plan.root.subtree_cost) >= threshold),
     }

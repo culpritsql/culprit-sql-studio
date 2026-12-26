@@ -108,17 +108,7 @@ impl InsightDraft {
 }
 
 fn handled(n: &PlanNode) -> f64 {
-    n.children.iter().map(rows_out).fold(rows_read(n).max(rows_out(n)), f64::max)
-}
-
-/// Rows an operator hands to its parent across all its executions.
-fn rows_out(n: &PlanNode) -> f64 {
-    n.act_rows.unwrap_or_else(|| n.est_rows_total())
-}
-
-/// Rows an operator read (see `PlanNode::rows_read_total`), else what it returned.
-fn rows_read(n: &PlanNode) -> f64 {
-    n.rows_read_total().unwrap_or_else(|| rows_out(n))
+    n.children.iter().map(PlanNode::rows_out).fold(n.rows_read_or_out().max(n.rows_out()), f64::max)
 }
 
 /// The cost of this subtree relative to the plan's cost, allowing for limits on child work.

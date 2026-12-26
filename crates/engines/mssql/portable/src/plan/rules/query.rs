@@ -98,12 +98,13 @@ pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
         let names = n.facts().user_functions.join(", ");
         // In a seek's keys a function is worked out once per seek, not per row.
         let in_seek = n.facts().functions_in_seek_only == Some(true);
-        let calls = if in_seek { n.runs() } else { rows_out(n).max(n.children.first().map_or(0.0, rows_out)) };
+        let calls =
+            if in_seek { n.runs() } else { n.rows_out().max(n.children.first().map_or(0.0, PlanNode::rows_out)) };
         // The plan's costs leave the function's body out, so its own share says little: the measured time does, and
         // without it the number of calls is the evidence.
         let impact = measured.map_or_else(|| cx.share(n), |(_, share)| share);
         let mut d = Draft::new(MssqlPlanRule::ScalarUdf.id(), InsightArea::Query, impact, vec![n.id]);
-        if measured.is_none() && calls >= MANY_ROWS {
+        if measured.is_none() && calls >= SCAN_ROWS {
             d.floor = Severity::Medium;
         }
         d.title = if in_seek {
@@ -217,7 +218,7 @@ pub(super) fn remote_query(cx: &Cx) -> Vec<Draft> {
             // Remote Insert, Update and Delete send rows the other way: each one is a round trip to the other server.
             let writes = ["Remote Insert", "Remote Update", "Remote Delete"].contains(&n.op.as_str());
             if writes {
-                let rows = n.children.first().map_or_else(|| rows_out(n), rows_out);
+                let rows = n.children.first().map_or_else(|| n.rows_out(), PlanNode::rows_out);
                 d.title = recipe(|| {
                     t!("insight.remote_query.writes.title", n = plural_n(rows), count = rows_text(rows), op = &n.op)
                 });
@@ -225,7 +226,7 @@ pub(super) fn remote_query(cx: &Cx) -> Vec<Draft> {
                 d.fix = message!("insight.remote_query.writes.fix");
                 d.verify = message!("insight.remote_query.writes.verify");
             } else {
-                let rows = rows_out(n);
+                let rows = n.rows_out();
                 d.title =
                     recipe(|| t!("insight.remote_query.reads.title", n = plural_n(rows), count = rows_text(rows)));
                 d.detail = message!("insight.remote_query.reads.detail");

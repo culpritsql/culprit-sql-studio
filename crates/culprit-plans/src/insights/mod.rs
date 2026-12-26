@@ -14,8 +14,8 @@ use culprit_model::EngineId;
 use culprit_model::Severity;
 use culprit_model::format;
 use culprit_model::plan::{
-    INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanPurpose, PlanWarning,
-    PortablePlan as Plan,
+    INDEX_KEEPS_AT_MOST, InsightDraft, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanPurpose, PlanWarning,
+    PortablePlan as Plan, SCAN_ROWS,
 };
 use culprit_model::sql::clean_identifier;
 use culprit_model::{
@@ -63,10 +63,6 @@ pub fn table_gone(plan: &Plan, insight: &PlanInsight) -> Option<String> {
 /// Rows of the lookups/loops a rule needs before it's worth saying anything.
 const MANY_RUNS: f64 = 1_000.0;
 const MANY_LOOPS: f64 = 10_000.0;
-
-/// The materiality gate (`Draft::finish`): an insight is more than Low only when the operators it is about handle at
-/// least this many rows (`MANY_ROWS`) in a plan that does real work (`MATERIAL_MS`).
-const MANY_ROWS: f64 = 10_000.0;
 
 /// The note on a plan that updates optimizer statistics: no query advice applies to it.
 fn statistics_note() -> ReportText {
@@ -183,7 +179,7 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
         return Vec::new();
     }
     let cx = Cx::from_input(input);
-    let rules: &[fn(&Cx) -> Vec<Draft>] = &[
+    let rules: &[fn(&Cx) -> Vec<InsightDraft>] = &[
         growth::deep_pagination,
         scan_filter,
         non_sargable,
@@ -207,7 +203,7 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
             {
                 continue;
             }
-            let mut insight = d.finish(&cx);
+            let mut insight = d.finish(cx.plan, &cx.input.policy());
             // An index for a table that is gone: nothing to create, whatever the plan read.
             if let Some(table) = table_gone_label(cx.plan, &insight, cx.input.policy()) {
                 insight.fix = culprit_model::message!("insight.table_gone.fix", table = table).into();
@@ -224,7 +220,7 @@ pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
 /// Whether an insight advises an index, a rewrite or statistics for nothing but the engine's own objects: a monitoring
 /// query's plan reads the catalog, whose tables and views no one can index, rewrite or analyze. Its objects are those
 /// of the operators it is about, or of everything below one that reads none (a sort, a join, the whole plan).
-fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
+fn on_system_objects(cx: &Cx, d: &InsightDraft) -> bool {
     if !matches!(d.area, InsightArea::Index | InsightArea::Query | InsightArea::Statistics) {
         return false;
     }
@@ -284,8 +280,7 @@ pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
     if input.is_system_object(object) || (!is_qualified_node(input.policy().plan, n) && reads_only_the_catalog(input)) {
         return false;
     }
-    let bar = culprit_model::plan::SCAN_ROWS;
-    n.table_rows.is_some_and(|rows| rows >= bar) || n.rows_read_total().is_some_and(|rows| rows >= bar)
+    n.table_rows.is_some_and(|rows| rows >= SCAN_ROWS) || n.rows_read_total().is_some_and(|rows| rows >= SCAN_ROWS)
 }
 
 // ── context ──────────────────────────────────────────────────────────────────────────────────────
@@ -299,8 +294,6 @@ struct Cx<'a> {
     node_ids_unique: bool,
     parent: HashMap<u32, &'a PlanNode>,
     total: f64,
-    /// Whether the plan does real work (see `MATERIAL_MS`).
-    material: bool,
     /// Whether the plan can state cost shares for unguessed steps.
     states_shares: bool,
     /// Steps whose cost rests on a default guess for a parameter ([`Plan::guesses`]).
@@ -320,8 +313,7 @@ impl<'a> Cx<'a> {
         // Under a Postgres Limit, children's costs assume they run to completion and add up to more than the root's.
         let own: f64 = nodes.iter().map(|n| n.self_cost).sum();
         let total = plan.total_cost.max(plan.root.subtree_cost).max(own);
-        let material = input.does_real_work();
-        let states_shares = plan.weighed() && material && input.uncosted_steps().is_empty();
+        let states_shares = input.states_shares();
         let guessed = plan.guesses().into_iter().map(|(id, _)| id).collect();
         Cx {
             input,
@@ -332,7 +324,6 @@ impl<'a> Cx<'a> {
             node_ids_unique: plan.root.has_unique_node_ids(),
             parent,
             total: if total > 0.0 { total } else { 1.0 },
-            material,
             states_shares,
             guessed,
         }
@@ -379,103 +370,6 @@ impl<'a> Cx<'a> {
 
     fn statement(&self) -> String {
         self.plan.statement.clone().unwrap_or_default().to_ascii_lowercase()
-    }
-}
-
-struct Draft {
-    rule: culprit_model::plan::PlanRuleId,
-    area: InsightArea,
-    floor: Severity,
-    cap: Severity,
-    impact: f64,
-    nodes: Vec<u32>,
-    index_hint: Option<culprit_model::plan::PlanIndexHint>,
-    /// Exact original node selected as an objectless operator’s index-advice subject.
-    index_subject_node: Option<u32>,
-    /// The insight is about everything below its first operator (the whole plan, a parallel branch): the materiality
-    /// gate counts the rows of the busiest operator there.
-    subtree: bool,
-    /// Time the problem itself measurably costs (compiling, JIT, waiting for memory): the gate weighs that instead of
-    /// rows.
-    cost_ms: Option<f64>,
-    /// `impact` is the rule's weight, not a share (see [`PlanInsight::fixed_weight`]).
-    fixed_weight: bool,
-    title: Message,
-    detail: Message,
-    fix: Message,
-    fix_sql: Option<culprit_model::AdviceSql>,
-    verify: Message,
-}
-
-impl Draft {
-    fn new(rule: culprit_model::plan::PlanRuleId, area: InsightArea, impact: f64, nodes: Vec<u32>) -> Draft {
-        Draft {
-            rule,
-            area,
-            floor: Severity::Low,
-            cap: Severity::High,
-            impact,
-            nodes,
-            index_hint: None,
-            index_subject_node: None,
-            subtree: false,
-            cost_ms: None,
-            fixed_weight: false,
-            title: Message::from(""),
-            detail: Message::from(""),
-            fix: Message::from(""),
-            fix_sql: None,
-            verify: Message::from(""),
-        }
-    }
-
-    /// Severity from the share of the plan's work, within the rule's floor and cap, then the one materiality gate: at
-    /// most Low unless the problem costs real work (`MANY_ROWS` rows in a material plan, or `MATERIAL_MS` of its own),
-    /// so no floor lifts a cheap plan's quirk.
-    fn finish(self, cx: &Cx) -> PlanInsight {
-        let by_impact = if self.fixed_weight {
-            Severity::Low
-        } else if self.impact >= 0.3 {
-            Severity::High
-        } else if self.impact >= 0.08 {
-            Severity::Medium
-        } else {
-            Severity::Low
-        };
-        let mut severity = by_impact.max(self.floor).min(self.cap);
-        if !self.material(cx) {
-            severity = severity.min(Severity::Low);
-        }
-        PlanInsight {
-            scan_context: Some(false),
-            rule: self.rule,
-            area: self.area,
-            severity,
-            impact: (self.impact * 1000.0).round() / 1000.0,
-            fixed_weight: self.fixed_weight,
-            nodes: self.nodes,
-            index_hint: self.index_hint,
-            title: self.title.into(),
-            detail: self.detail.into(),
-            fix: self.fix.into(),
-            fix_sql: self.fix_sql,
-            verify: self.verify.into(),
-        }
-    }
-
-    fn material(&self, cx: &Cx) -> bool {
-        if let Some(ms) = self.cost_ms {
-            return ms >= MATERIAL_MS;
-        }
-        let mut involved: Vec<&PlanNode> = Vec::new();
-        for n in self.nodes.iter().filter_map(|id| cx.node(*id)) {
-            if self.subtree {
-                n.walk(&mut involved);
-            } else {
-                involved.push(n);
-            }
-        }
-        cx.material && involved.into_iter().map(handled).fold(0.0, f64::max) >= MANY_ROWS
     }
 }
 
@@ -631,30 +525,7 @@ pub fn working_step_in(input: PlanInput<'_>) -> Option<&PlanNode> {
     input.wire().hottest().filter(|_| input.does_real_work())
 }
 
-/// The statement's measured run time, when the plan has one.
-fn elapsed_ms(plan: &Plan) -> Option<f64> {
-    plan.facts()
-        .elapsed_ms
-        .or_else(|| plan.root.act_time_ms.filter(|_| plan.kind == PlanKind::Actual))
-        .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || culprit_model::plan::self_times(plan).is_some()))
-}
-
-/// Rows an operator handles: what it reads, returns, or takes from its inputs.
-fn handled(n: &PlanNode) -> f64 {
-    n.children.iter().map(rows_out).fold(rows_read(n).max(rows_out(n)), f64::max)
-}
-
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────────
-
-/// Rows an operator hands to its parent across all its executions.
-fn rows_out(n: &PlanNode) -> f64 {
-    n.act_rows.unwrap_or_else(|| n.est_rows_total())
-}
-
-/// Rows an operator read (see `PlanNode::rows_read_total`), else what it returned.
-fn rows_read(n: &PlanNode) -> f64 {
-    n.rows_read_total().unwrap_or_else(|| rows_out(n))
-}
 
 fn actionable_relation<'a>(
     policy: &culprit_model::PlanProfile,
@@ -890,6 +761,28 @@ mod tests {
 
     fn policy_of(profile: PlanProfile) -> PlanPolicy {
         PlanPolicy { plan: Box::leak(Box::new(profile)), ..crate::redact::test_plan_policy() }
+    }
+
+    /// The weight is Model's. Here it meets an engine's limit for real work: a cost of 1,000.
+    #[test]
+    fn a_finding_is_low_unless_its_steps_handle_many_rows_or_it_costs_time_itself() {
+        let weighed = |cost: f64, change: fn(&mut InsightDraft)| {
+            let scan = step(3, "Table scan", NodeKind::Scan, Some(20_000.0), Vec::new());
+            let filter = step(2, "Filter", NodeKind::Other, Some(5.0), vec![scan]);
+            let mut root = step(1, "Limit", NodeKind::Other, Some(1.0), vec![filter]);
+            root.subtree_cost = cost;
+            with_input(root, |plan| {
+                let mut draft = InsightDraft::new(PortablePlanRule::BigSort.id(), InsightArea::Query, 0.5, vec![1]);
+                change(&mut draft);
+                draft.finish(plan.wire(), &plan.policy()).severity
+            })
+        };
+        assert_eq!(weighed(1_000.0, |_| ()), Severity::Low, "its own step and its input have five rows");
+        assert_eq!(weighed(1_000.0, |draft| draft.subtree = true), Severity::High);
+        assert_eq!(weighed(1_000.0, |draft| draft.nodes = vec![2]), Severity::High, "it takes 20,000 rows");
+        assert_eq!(weighed(999.0, |draft| draft.nodes = vec![2]), Severity::Low, "a cheap plan");
+        assert_eq!(weighed(999.0, |draft| draft.cost_ms = Some(10.0)), Severity::High);
+        assert_eq!(weighed(1_000.0, |draft| (draft.nodes, draft.cost_ms) = (vec![2], Some(9.0))), Severity::Low);
     }
 
     fn reads(id: u32, object: &str, expected: f64, rows: f64, runs: f64) -> PlanNode {
