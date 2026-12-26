@@ -28,11 +28,11 @@ pub struct DeadlockProcess {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub query_hash: Option<String>,
-    /// The server's handle of what the session sent. Only if it had no text of the statement that waited: then `statement`
-    /// is all that was sent, or the call around it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub batch_handle: Option<String>,
+    /// The server had no text of the statement that waited. Then `statement` is all that the session sent, or the call around
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub is_only_batch: bool,
     /// Stored procedure or function the statement ran in.
     pub procedure: Option<String>,
     pub login: Option<ClientName>,
@@ -977,7 +977,7 @@ fn redact_participants(
             victim,
             statement,
             query_hash,
-            batch_handle,
+            is_only_batch,
             procedure,
             login,
             host,
@@ -987,7 +987,7 @@ fn redact_participants(
             wait_mode,
             log_used,
         } = process;
-        public((id, session, victim, query_hash, batch_handle, login, host, application, database, log_used));
+        public((id, session, victim, query_hash, is_only_batch, login, host, application, database, log_used));
         *statement = statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
         name(procedure);
         word(isolation, disclosure::isolation);

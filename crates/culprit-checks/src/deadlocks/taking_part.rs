@@ -4,7 +4,7 @@
 //! which statement took the lock that the others waited for.
 use crate::blocking::largest_that_fits;
 use culprit_model::{
-    Engine, NativeIdentity, Result, UtcInstant,
+    Engine, Result, UtcInstant,
     derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedWaitBasis},
     plan::{
         ActivityClient, DefinitionPayload, PayloadUnavailable,
@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef,
-    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
+    activity::RequestCode,
     derived_diagnosis::participants::{
         DerivedActor, DerivedParticipant, DerivedParticipantStatement, DerivedParticipants, DerivedSighting,
         DerivedStatement, DerivedWaitBlocker, DerivedWaitEdge, DerivedWaitResource, DerivedWhen, MAX_WAIT_EDGES, text,
@@ -161,16 +161,10 @@ impl Case<'_> {
         }
         let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
         let text = sql.map_or(missing.clone(), |sql| DefinitionPayload::sql_with_grammar(sql, self.owner.grammar()));
-        let mut statement = match &process.batch_handle {
-            Some(handle) => DerivedStatement {
-                code: Some(RequestCode {
-                    identity: CodeIdentity::new(NativeIdentity::new(handle)),
-                    content: CodeContent::Batch { text },
-                    phase: CodePhase::Unknown,
-                }),
-                ..DerivedStatement::new(missing)
-            },
-            None => DerivedStatement::new(text),
+        let mut statement = if process.is_only_batch {
+            DerivedStatement { code: RequestCode::sent(text), ..DerivedStatement::new(missing) }
+        } else {
+            DerivedStatement::new(text)
         };
         statement.query_hash.clone_from(&process.query_hash);
         statement.observed_at.clone_from(&self.at);

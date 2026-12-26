@@ -6,7 +6,8 @@ use ts_rs::TS;
 /// Room for a schema and a name of 128 characters each.
 const MAX_MODULE_NAME_BYTES: usize = 1024;
 
-/// The server's handle of a batch or a procedure. It is no statement: counters, plans and Query Store are kept for each
+/// The server's handle of a batch or a procedure, or the name of a batch that its source shows without one. It is no
+/// statement: counters, plans and Query Store are kept for each
 /// statement, so this has a type of its own, and nothing there can be looked up with it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]
@@ -110,6 +111,14 @@ impl CodeContent {
 }
 
 impl RequestCode {
+    /// What a session sent, from a source that has its text and not the server's handle. The masked text names it, so
+    /// nobody can confirm a guess about a value with that name. `None` without a text.
+    pub fn sent(text: DefinitionPayload) -> Option<Self> {
+        let digest = NativeIdentity::new(text.digest()?.as_str()).qualified("of", "masked-text");
+        let identity = CodeIdentity::new(digest);
+        Some(Self { identity, content: CodeContent::Batch { text }, phase: CodePhase::Unknown })
+    }
+
     pub fn is_valid(&self) -> bool {
         self.identity.is_valid()
             && match &self.content {
@@ -194,6 +203,16 @@ mod tests {
         assert!(!contains(&statement.clone().qualified("database", "8")), "the same handle in another database");
         assert!(!contains(&NativeIdentity::new("AB").qualified("database", "7")), "nobody knows what kind it is");
         assert!(!contains(&NativeIdentity::new("AB")));
+    }
+
+    #[test]
+    fn a_batch_without_a_handle_goes_by_its_masked_text() {
+        let sent = |text: &str| RequestCode::sent(DefinitionPayload::from_redacted_text(text.into())).unwrap();
+        let batch = sent("EXECUTE dbo.close_shop @shop = ?");
+        assert!(batch.is_valid() && batch.is_known());
+        assert_eq!(batch, sent("EXECUTE dbo.close_shop @shop = ?"));
+        assert_ne!(batch.identity, sent("EXECUTE dbo.open_shop @shop = ?").identity);
+        assert_eq!(RequestCode::sent(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }), None);
     }
 
     #[test]

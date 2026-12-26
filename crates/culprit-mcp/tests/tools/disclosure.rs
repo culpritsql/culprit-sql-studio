@@ -1647,7 +1647,7 @@ impl ProviderReads for CanarySweepProvider {
                 victim: true,
                 statement: Some(SQL.into()),
                 query_hash: None,
-                batch_handle: None,
+                is_only_batch: false,
                 procedure: Some("canary_secret_database_8471.shop.sp_order".into()),
                 login: Some("canary_secret_login_9214".into()),
                 host: Some("canary_secret_host_6352.internal".into()),

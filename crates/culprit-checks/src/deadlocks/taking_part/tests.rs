@@ -165,7 +165,7 @@ fn a_statement_without_a_text_of_its_own_shows_the_batch_and_keeps_its_hash() {
     let mut graph = two_updates(AT);
     let batch = "SET NOCOUNT ON; UPDATE shop.items SET state = 1";
     graph.processes[0].statement = Some(batch.into());
-    graph.processes[0].batch_handle = Some("020A".into());
+    graph.processes[0].is_only_batch = true;
     graph.processes[0].query_hash = Some("5F61".into());
     graph.processes[1].statement = None;
     graph.processes[1].query_hash = Some("5F62".into());

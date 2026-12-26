@@ -1043,7 +1043,7 @@ mod tests {
             victim: true,
             statement: Some(sql("statement")),
             query_hash: Some(name("query_hash")),
-            batch_handle: Some(name("batch_handle")),
+            is_only_batch: true,
             procedure: Some(value("procedure")),
             login: client("login"),
             host: client("host"),

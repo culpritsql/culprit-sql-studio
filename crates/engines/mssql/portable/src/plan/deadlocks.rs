@@ -128,13 +128,13 @@ fn attr(node: Node, name: &str) -> Option<String> {
 struct Ran {
     text: Option<String>,
     query_hash: Option<String>,
-    batch_handle: Option<String>,
+    is_only_batch: bool,
     procedure: Option<String>,
 }
 
 impl Ran {
     /// The first frame is the statement that waited, and the next ones called it. Azure SQL Database often gives a frame only
-    /// its hash and its handle. Then what the session sent is the only text, and it can hold more than that statement.
+    /// its hash. Then what the session sent is the only text, and it can hold more than that statement.
     fn of(process: Node) -> Self {
         let stack = child(process, "executionStack");
         let mut frames =
@@ -146,11 +146,12 @@ impl Ran {
             .and_then(|(frame, _)| attr(*frame, "procname"))
             .filter(|name| !matches!(name.to_ascii_lowercase().as_str(), "adhoc" | "unknown"))
             .and_then(|name| object_of(&name));
-        let is_its_own = shown.as_ref().is_some_and(|(frame, _)| Some(*frame) == waited);
+        let is_its_own = shown.as_ref().map(|(frame, _)| *frame) == waited;
+        let text = shown.map(|(_, text)| text).or_else(|| child(process, "inputbuf").and_then(text_of));
         Self {
-            text: shown.map(|(_, text)| text).or_else(|| child(process, "inputbuf").and_then(text_of)),
+            is_only_batch: !is_its_own && text.is_some(),
+            text,
             query_hash: waited.and_then(|frame| hex(frame, "queryhash")),
-            batch_handle: waited.filter(|_| !is_its_own).and_then(|frame| hex(frame, "sqlhandle")),
             procedure,
         }
     }
@@ -183,7 +184,7 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                 session: attr(p, "spid"),
                 statement: ran.text,
                 query_hash: ran.query_hash,
-                batch_handle: ran.batch_handle,
+                is_only_batch: ran.is_only_batch,
                 procedure: ran.procedure,
                 login: attr(p, "loginname").map(ClientName::from),
                 host: attr(p, "hostname").map(ClientName::from),
