@@ -124,6 +124,11 @@ impl<Read, Command: From<MaintenanceCommand>, Wait> OwnProgress<Command, Wait> f
         Self::collect_maintenance_limitations([self], limitations);
         Ok(entry)
     }
+
+    /// Its read of a chain doesn't look at the progress of an index.
+    fn entry_beside_blocking(&self) -> Option<Result<MaintenanceProgressEntry<Command, Wait>>> {
+        None
+    }
 }
 
 pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";

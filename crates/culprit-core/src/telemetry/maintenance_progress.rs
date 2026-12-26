@@ -1,7 +1,10 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
-use super::FocusedRequestResult;
-use crate::{NativeMaintenanceCommand, NativeMaintenanceWait, facts::EngineFact};
-use culprit_model::{EngineId, coverage::StateSourceCoverage};
+use super::{ActivityCaptureHeader, CollectionDescription, FocusedRequestResult, SourceObservation};
+use crate::{
+    MaintenanceProgressEntry, NativeMaintenanceCommand, NativeMaintenanceWait,
+    facts::{EngineFact, ask},
+};
+use culprit_model::{EngineId, Result, coverage::StateSourceCoverage};
 use culprit_protocol::{
     NativeReadContext,
     maintenance_progress::{MaintenanceProgressSnapshot as Snapshot, OwnProgress, ProgressCapture, ProgressSources},
@@ -51,6 +54,21 @@ fn accepts_coverage(target: &culprit_protocol::CollectionTarget, coverage: &Stat
         return owner.admits(coverage);
     }
     !crate::facts::RequestWorkRules::reads(&coverage.source)
+}
+
+impl CollectionDescription {
+    /// What the request does for maintenance whose chain of waits this capture read.
+    pub fn maintenance_in_blocking(&self) -> Option<Result<MaintenanceProgressEntry>> {
+        let SourceObservation::Activity {
+            header: Some(ActivityCaptureHeader::FocusedBlocking { .. }),
+            scope: Some(fact),
+            ..
+        } = &self.observation
+        else {
+            return None;
+        };
+        ask!(maintenance, fact, |fact| fact.entry_beside_blocking(), None)
+    }
 }
 
 pub type MaintenanceProgressSnapshot = Snapshot<FocusedRequestResult, crate::Observation>;

@@ -598,7 +598,7 @@ async fn absent_or_denied_progress_and_a_tight_budget_preserve_the_observed_bloc
         reader.replies.extend(response);
         let output = capture(&mut reader, "fixture.invalid", 9, &request).await.unwrap();
         let (_, result) = output.description.observation.focused_blocking_result().unwrap();
-        assert!(output.description.maintenance_progress_in_blocking().is_none());
+        assert!(output.description.maintenance_in_blocking().is_none());
         assert_eq!(result.chain.missing, missing);
         assert_eq!(result.binding, FocusedRequestBinding::Matched);
         assert_eq!(result.closure.status, BlockingClosureStatus::Observed);

@@ -418,6 +418,11 @@ where
         Self::collect_maintenance_limitations([self], limitations);
         Ok(entry)
     }
+
+    fn entry_beside_blocking(&self) -> Option<Result<MaintenanceProgressEntry<Command, Wait>>> {
+        let Self::BlockingMaintenanceProgress(point) = self else { return None };
+        Some(point.entry())
+    }
 }
 
 pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";

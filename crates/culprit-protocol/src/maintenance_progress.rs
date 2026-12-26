@@ -13,6 +13,8 @@ pub trait OwnProgress<Command, Wait> {
     const SOURCES: &'static ProgressSources;
     /// A report has one entry for each row. The limits of the reading are added once.
     fn progress_entry(&self, limitations: &mut Vec<String>) -> Result<MaintenanceProgressEntry<Command, Wait>>;
+    /// The same for the request that a chain of waits was read for, if that read also looked at its maintenance.
+    fn entry_beside_blocking(&self) -> Option<Result<MaintenanceProgressEntry<Command, Wait>>>;
 }
 
 /// One route may search several views. Only the view that returned a
