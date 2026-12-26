@@ -68,6 +68,7 @@ impl Case {
         if let Some(line) = later.small_holders {
             self.keep_small_holders(line);
         }
+        later.counted_ends.into_iter().for_each(|counted| self.keep_end_count(counted));
         Ok(())
     }
 

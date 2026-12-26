@@ -61,7 +61,7 @@ impl HeldAmount {
         Some(self.amount.get() as f64 / total.get() as f64)
     }
 
-    fn is_valid(&self) -> bool {
+    pub(super) fn is_valid(&self) -> bool {
         self.total.is_none_or(|total| total >= self.amount)
     }
 }

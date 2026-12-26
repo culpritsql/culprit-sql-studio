@@ -50,35 +50,33 @@ impl Case {
         proofs.collect()
     }
 
-    pub(super) fn ends(&self) -> Vec<End<'_>> {
+    /// Everybody who was the end of a wait at one look, and as what.
+    pub(super) fn places_of_ends(&self) -> impl Iterator<Item = (&DerivedParticipant, &DerivedWhen, Role)> {
         let blocks = [Role::HeadBlocker, Role::LastKnownBlocker, Role::IntermediateBlocker];
         let has_chain = self.participants.entries.iter().any(|entry| blocks.iter().any(|role| entry.is(*role)));
         let is_free = !has_chain && self.participants.parts.is_empty();
-        let mut ends = Vec::new();
-        for entry in &self.participants.entries {
-            for DerivedRolesAt { when, roles } in &entry.roles {
-                let is_end = |role: &&Role| match role {
-                    Role::HeadBlocker | Role::LastKnownBlocker => true,
-                    // A ring has no end, so each of its members counts as one.
-                    Role::IntermediateBlocker => self.participants.waits_in_ring(entry.id(), when),
-                    Role::Holder | Role::Contributor => is_free,
-                    Role::Affected | Role::Ended | Role::Context => false,
-                };
-                let is_concluded = self.follows_only_from(DerivedWaitBasis::is_concluded, entry, when);
-                let is_only_candidate =
-                    self.follows_only_from(|basis| basis == DerivedWaitBasis::OnlyCandidate, entry, when);
-                let known = |role: &Role| End {
-                    entry,
-                    when,
-                    role: *role,
-                    known: self.known_at(entry, when, *role),
-                    is_concluded,
-                    is_only_candidate,
-                };
-                ends.extend(roles.iter().filter(is_end).map(known));
-            }
-        }
-        ends
+        let roles = self.participants.entries.iter().flat_map(|entry| {
+            entry.roles.iter().flat_map(move |at| at.roles.iter().map(move |role| (entry, &at.when, *role)))
+        });
+        roles.filter(move |(entry, when, role)| match role {
+            Role::HeadBlocker | Role::LastKnownBlocker => true,
+            // A ring has no end, so each of its members counts as one.
+            Role::IntermediateBlocker => self.participants.waits_in_ring(entry.id(), when),
+            Role::Holder | Role::Contributor => is_free,
+            Role::Affected | Role::Ended | Role::Context => false,
+        })
+    }
+
+    pub(super) fn ends(&self) -> Vec<End<'_>> {
+        let end = |(entry, when, role)| End {
+            entry,
+            when,
+            role,
+            known: self.known_at(entry, when, role),
+            is_concluded: self.follows_only_from(DerivedWaitBasis::is_concluded, entry, when),
+            is_only_candidate: self.follows_only_from(|basis| basis == DerivedWaitBasis::OnlyCandidate, entry, when),
+        };
+        self.places_of_ends().map(end).collect()
     }
 
     /// Whether the server neither named it for one of the others nor counted those who waited for it, but all of that

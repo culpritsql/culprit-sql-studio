@@ -21,6 +21,7 @@ impl Case {
     /// Puts who matters most first, so that a reader who shows only a part leaves out the end. Then makes the case small
     /// enough to be saved, and says what it left out.
     pub(super) fn limit(&mut self) -> Vec<Message> {
+        self.count_ends();
         self.give_waits_their_rows();
         let rows = looks::rows(&self.participants);
         let mut order: Vec<_> =
@@ -43,6 +44,7 @@ impl Case {
             let fewer = order.len() - 1;
             self.keep(&mut order, fewer);
         }
+        self.forget_end_counts_of_whole_lists();
         let case = &mut self.participants;
         // Some of those that the earlier answer left out can be the same ones, so a sum would count them twice.
         if let Some(before) = &self.before {

@@ -8,6 +8,8 @@ pub const MAX_WAIT_EDGES: usize = 64;
 pub const MAX_SHARED_WAITS: usize = 16;
 /// More of them no longer say where to look.
 pub const MAX_NARROWED_STATEMENTS: usize = 16;
+/// The looks at which most of them aren't listed.
+pub const MAX_END_COUNTS: usize = 8;
 /// Half of what one saved incident may have.
 pub const MAX_PARTICIPANT_BYTES: usize = 128 * 1024;
 
@@ -25,6 +27,7 @@ impl DerivedParticipants {
         self.entries.len() <= MAX_PARTICIPANTS
             && self.edges.len() <= MAX_WAIT_EDGES
             && self.shared_waits.len() <= MAX_SHARED_WAITS
+            && self.counted_ends.len() <= MAX_END_COUNTS
             && statements.flat_map(DerivedStatement::texts).all(has_room_for_text)
             && json_size(self, MAX_PARTICIPANT_BYTES).is_ok()
     }

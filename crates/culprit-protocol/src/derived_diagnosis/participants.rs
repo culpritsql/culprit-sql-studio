@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use ts_rs::TS;
 
+mod end_counts;
 mod holding;
 mod limits;
 mod parts;
@@ -40,9 +41,10 @@ mod statements;
 #[cfg(test)]
 mod tests;
 
+pub use end_counts::DerivedEndCount;
 pub use holding::{DerivedHolding, DerivedSmallHolders, HeldAmount, HeldUnit};
 pub use limits::{
-    MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
+    MAX_END_COUNTS, MAX_NARROWED_STATEMENTS, MAX_PARTICIPANT_BYTES, MAX_PARTICIPANTS, MAX_SHARED_WAITS, MAX_WAIT_EDGES,
     has_room_for_text,
 };
 pub use parts::{DerivedPartProof, ResponsiblePart};
@@ -77,6 +79,8 @@ pub struct DerivedParticipants {
     pub omitted_shared_waits: u32,
     /// The latest look at those who had only little of what ran short. Some of them can be listed too.
     pub small_holders: Option<DerivedSmallHolders>,
+    /// How many were the end of a wait at one look, where not all of them are listed.
+    pub counted_ends: Vec<DerivedEndCount>,
     /// Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
     /// stay.
     pub omits_looks: bool,
@@ -810,6 +814,7 @@ impl DerivedParticipants {
             && self.edges.iter().all(|edge| edge.is_valid() && self.has_ends_of(edge) && self.shows(edge))
             && self.shared_waits.iter().all(DerivedSharedWait::is_valid)
             && self.small_holders.as_ref().is_none_or(DerivedSmallHolders::is_valid)
+            && self.counted_ends.iter().all(|counted| self.lists_a_part_of(counted))
             && self.parts.iter().all(|part| self.has_worker_of(part))
     }
 

@@ -98,4 +98,4 @@ fn small_holders(case: &DerivedParticipants, at: &str) -> Option<SmallHolders> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

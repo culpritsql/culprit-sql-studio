@@ -5,7 +5,7 @@ use culprit_protocol::derived_diagnosis::participants::{DerivedSightingWait, Hel
 
 const KIB: u64 = 1024;
 
-fn amount(kibibytes: u64) -> DerivedHolding {
+pub(in crate::case) fn amount(kibibytes: u64) -> DerivedHolding {
     let bytes = |kibibytes: u64| Counter::new(kibibytes * KIB);
     DerivedHolding::Measured(HeldAmount::new(bytes(kibibytes), Some(bytes(1_069_704)), HeldUnit::Bytes))
 }
@@ -17,11 +17,11 @@ fn waited(mut entry: DerivedParticipant, elapsed_ms: u64) -> DerivedParticipant 
 }
 
 /// It has memory, and it waits for its client.
-fn holder(session: &str, held: DerivedHolding, elapsed_ms: u64, at: &str) -> DerivedParticipant {
+pub(in crate::case) fn holder(session: &str, held: DerivedHolding, elapsed_ms: u64, at: &str) -> DerivedParticipant {
     waited(from_row(&row(session), Role::Holder, at, None), elapsed_ms).holding(held)
 }
 
-fn waiter() -> DerivedParticipant {
+pub(in crate::case) fn waiter() -> DerivedParticipant {
     waited(affected("66"), 50_000)
 }
 

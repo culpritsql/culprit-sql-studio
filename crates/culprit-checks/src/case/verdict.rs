@@ -1,7 +1,7 @@
 //! What a reader sees of a case first: who is responsible, how sure that is, and how much it cost. None of it depends on
 //! a hypothesis.
 use super::{
-    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, holders::held_at, looks::waiters,
+    Case, DerivedParticipant, DerivedWhen, Role, Status, attribution::End, end_counts::held_together, looks::waiters,
     still_waiting::StillWaiting, words,
 };
 use culprit_check_kit::{severity_score, share_score};
@@ -22,7 +22,7 @@ use culprit_protocol::{
     blocking::{Contended, KnownClient},
     derived_diagnosis::{
         CaseVerdict, DerivedConfidence, DerivedImpact, DerivedWaiting,
-        participants::{DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity, HeldAmount},
+        participants::{DerivedParticipantStatement, DerivedParticipants, DerivedStatementIdentity},
         responsibility::Responsibility,
     },
 };
@@ -296,7 +296,7 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         return words::responsible_part(part, case).into_iter().next();
     }
     if status == Status::Ring {
-        return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring)));
+        return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring, ring.len())));
     }
     let ends = judged.ends();
     let place = |role: Role| match role {
@@ -315,7 +315,10 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     named.sort_by_key(|end| Reverse(end.status()));
     let named: Vec<_> = named.iter().map(|end| end.entry).collect();
     let is_named = |end: &&End| named.iter().any(|entry| entry.id() == end.entry.id());
-    let who = names(&named);
+    // The list can have lost some of them.
+    let counted = judged.end_count(first.role, first.when);
+    let count = counted.map_or(named.len(), |counted| usize::try_from(counted.count).unwrap_or(usize::MAX));
+    let who = names(&named, count);
     // The ones who waited can have been read at another moment than who held them up. That is no doubt if nobody else did.
     let is_only_end = ends.iter().all(|end| is_named(&end));
     let overall = waits.impact.waiting.as_ref().filter(|_| is_only_end);
@@ -351,7 +354,11 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         }
     };
     let mut said = vec![kept_waiting];
-    said.extend(held_by(&named, first.when).map(|held| words::part_held(&held, named.len())));
+    let held = match counted {
+        Some(counted) => counted.together.clone(),
+        None => held_together(&named, first.when),
+    };
+    said.extend(held.map(|held| words::part_held(&held, count)));
     if ends.iter().filter(is_named).any(|end| end.is_only_candidate) {
         said.push(message!("core.blocking.headline.likely"));
     }
@@ -393,7 +400,8 @@ fn untaken_rows(case: &DerivedParticipants) -> Option<Message> {
     }
     let mut said = vec![waited];
     if !hosts.is_empty() {
-        let hosts = first_of(hosts.into_iter().map(Message::from).collect());
+        let count = hosts.len();
+        let hosts = first_of(hosts.into_iter().map(Message::from).collect(), count);
         said.push(message!("view.case.headline.client_hosts", hosts = hosts));
     }
     // The case can leave some of the requests out.
@@ -423,23 +431,14 @@ fn ran(entry: &DerivedParticipant) -> impl Iterator<Item = &NativeIdentity> {
     })
 }
 
-/// What they had together of what ran short at that look. `None` if that isn't known of each of them.
-fn held_by(named: &[&DerivedParticipant], when: &DerivedWhen) -> Option<HeldAmount> {
-    let DerivedWhen::Look { at } = when else { return None };
-    let held = named.iter().map(|entry| held_at(entry, at)).collect::<Option<Vec<_>>>()?;
-    let first = held.first().filter(|first| held.iter().all(|held| held.unit == first.unit))?;
-    let together = held.iter().map(|held| held.amount.get()).fold(0, u64::saturating_add);
-    Some(HeldAmount::new(Counter::new(together), first.total, first.unit))
-}
-
-fn names(entries: &[&DerivedParticipant]) -> Message {
-    first_of(entries.iter().map(|entry| words::who(entry)).collect())
+fn names(entries: &[&DerivedParticipant], count: usize) -> Message {
+    first_of(entries.iter().map(|entry| words::who(entry)).collect(), count)
 }
 
 /// Names a few of them, and says how many more there are.
-fn first_of(mut names: Vec<Message>) -> Message {
-    let more = names.len().saturating_sub(MOST_NAMES);
+fn first_of(mut names: Vec<Message>, count: usize) -> Message {
     names.truncate(MOST_NAMES);
+    let more = count.saturating_sub(names.len());
     if more > 0 {
         names.push(message!("view.case.headline.more", n = more, count = MessageValue::Count(more as f64)));
     }

@@ -34,7 +34,7 @@ export function foundByCheck(reference: DiagnosticEvidenceRef, sql: DefinitionPa
           code: null, query_hash: null, history_name: null, object: null, sql, observed_at: null, history: null,
         } }],
       }],
-      edges: [], shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0, small_holders: null, omits_looks: false, shortens_texts: false,
+      edges: [], shared_waits: [], parts: [], omitted_entries: 0, omitted_edges: 0, omitted_shared_waits: 0, small_holders: null, counted_ends: [], omits_looks: false, shortens_texts: false,
     },
   };
 }
