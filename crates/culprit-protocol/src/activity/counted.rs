@@ -103,17 +103,27 @@ impl CountedSessions {
 
     /// One session more, which the read found after the server had counted.
     pub fn add<S: ActivitySession, L: ActivityLock>(&mut self, row: &ActivityPoint<S, L>) {
+        self.of_its_kinds(row).filter_map(Option::as_mut).for_each(|counted| *counted += 1);
+    }
+
+    /// The read left out a session that the server had counted, and then read it on its own. By then it can be of
+    /// another kind, so the number of these kinds no longer shows who is missing.
+    pub fn no_longer_say_who_is_missing<S: ActivitySession, L: ActivityLock>(&mut self, row: &ActivityPoint<S, L>) {
+        self.of_its_kinds(row).for_each(|counted| *counted = None);
+    }
+
+    fn of_its_kinds<S: ActivitySession, L: ActivityLock>(
+        &mut self,
+        row: &ActivityPoint<S, L>,
+    ) -> impl Iterator<Item = &mut Option<u32>> {
         let Self { waiting_for_lock, waiting, running, idle_in_transaction } = self;
-        for (kind, counted) in [
+        let kinds = [
             (SessionKind::WaitsForLock, waiting_for_lock),
             (SessionKind::Waits, waiting),
             (SessionKind::Runs, running),
             (SessionKind::IdleInTransaction, idle_in_transaction),
-        ] {
-            if let Some(counted) = counted.as_mut().filter(|_| kind.includes(row)) {
-                *counted += 1;
-            }
-        }
+        ];
+        kinds.into_iter().filter(move |(kind, _)| kind.includes(row)).map(|(_, counted)| counted)
     }
 
     /// Whether these are all the sessions of `kind` that the server counted.

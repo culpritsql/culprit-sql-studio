@@ -2644,7 +2644,8 @@ of each kind:
 
 If the poll has as many sessions of a kind as it counted, nobody of that kind is missing. If one is missing, the
 incident stays open. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
-`track_activities` off, leaves the number unknown.
+`track_activities` off, leaves the number unknown. On PostgreSQL, so does a blocker that the poll had left out and then
+read on its own, for the kinds that it belongs to by then.
 
 A statement can spend most of an hour in such waits. So the collector keeps the longest lock waits that the polls of an
 hour saw, each with everybody who took part, for a day. When a statement stands out in the query history of that hour

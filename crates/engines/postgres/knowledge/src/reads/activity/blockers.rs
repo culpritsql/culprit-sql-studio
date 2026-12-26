@@ -176,9 +176,13 @@ impl Polled {
         let ActivityFrame { snapshot, rows, .. } = &mut self.frame;
         // A poll that left sessions out has counted all of its database, so only the others are new to the count.
         let left_some_out = snapshot.cut_off().is_some();
-        for row in added.iter().filter(|row| !left_some_out || !super::is_counted(row)) {
-            snapshot.native_rows = (snapshot.native_rows + 1).min(MAX_ACTIVITY_NATIVE_ROWS);
-            snapshot.counted.add(row);
+        for row in &added {
+            if left_some_out && super::is_counted(row) {
+                snapshot.counted.no_longer_say_who_is_missing(row);
+            } else {
+                snapshot.native_rows = (snapshot.native_rows + 1).min(MAX_ACTIVITY_NATIVE_ROWS);
+                snapshot.counted.add(row);
+            }
         }
         let excess = (rows.len() + added.len()).saturating_sub(self.limit);
         if excess > 0 {

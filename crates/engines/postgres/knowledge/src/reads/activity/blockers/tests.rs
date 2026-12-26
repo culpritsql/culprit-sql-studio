@@ -302,6 +302,26 @@ fn a_blocker_takes_the_last_place_and_the_session_that_had_it_counts_as_left_out
     }
 }
 
+/// It can have begun or ended something since the server counted. Otherwise the poll would seem to have everybody who
+/// runs something, although it left one of them out.
+#[test]
+fn a_blocker_that_was_counted_and_read_later_says_nothing_about_who_else_is_missing() {
+    let all =
+        CountedSessions { waiting_for_lock: Some(1), waiting: Some(1), running: Some(4), idle_in_transaction: Some(1) };
+    let after = |blocker: Row| {
+        let mut poll = poll(vec![waiting(1, Some("a"), Some(2_000)), running(2), running(3)], 9);
+        poll.frame.snapshot.counted = all;
+        ask(poll, Ok(vec![named("9", "[1]", "1", Some(blocker))])).0.snapshot.counted
+    };
+    assert_eq!(after(session("9", &[])), CountedSessions { running: None, ..all });
+    assert_eq!(after(idle_holder("9")), CountedSessions { idle_in_transaction: None, ..all });
+    let queued = [("wait_event_type", Some("Lock")), ("wait_event", Some("transactionid"))];
+    let only_left_open = CountedSessions { idle_in_transaction: Some(1), ..CountedSessions::default() };
+    assert_eq!(after(session("9", &queued)), only_left_open);
+    let elsewhere = [("database_oid", Some("77")), ("database", Some("billing"))];
+    assert_eq!(after(session("9", &elsewhere)), CountedSessions { running: Some(5), ..all }, "nobody had counted it");
+}
+
 #[test]
 fn a_waiter_that_loses_its_place_is_missing_and_whoever_the_answer_is_about_stays() {
     let rows = vec![

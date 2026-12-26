@@ -447,7 +447,7 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     assert!(
         counted.running.is_some_and(|running| running >= 14) && counted.waiting.is_some_and(|waiting| waiting >= 14)
     );
-    assert!(counted.idle_in_transaction.is_some_and(|left_open| left_open >= 1), "{counted:?}");
+    assert_eq!(counted.idle_in_transaction, None, "the holder was read later than it was counted");
     assert!(poll.snapshot.is_valid() && poll.snapshot.native_rows >= 27 && poll.snapshot.observations == 13);
     assert_eq!(poll.snapshot.coverage.stopped, Some(CollectionStop::RowLimit));
     run("ROLLBACK").await.unwrap();
