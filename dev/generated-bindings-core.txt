@@ -45,7 +45,6 @@ JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LimitUse.ts
 LogRateGovernanceReason.ts
 MetadataQueueResource.ts
-MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts
@@ -60,7 +59,7 @@ OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 PageDamage.ts
 PlanHistory.ts PlanIndexUse.ts
-PopulationSnapshots.ts PostgresAnswer.ts
+PopulationSnapshots.ts
 PostgresCopyWorkObservation.ts
 Pressure.ts
 ProviderIncident.ts ProviderIncidentSource.ts

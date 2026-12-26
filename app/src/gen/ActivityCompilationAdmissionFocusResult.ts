@@ -3,13 +3,13 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { ChainAnswers } from "./ChainAnswers";
 import type { CompilationAdmissionMembership } from "./CompilationAdmissionMembership";
 import type { FocusSourceState } from "./FocusSourceState";
-import type { NativeIdentity } from "./NativeIdentity";
 
 export type ActivityCompilationAdmissionFocusResult<Row> = { focus: ActivityRequestFocus<Row>, observed_from: string, observed_until: string, source: FocusSourceState, membership: CompilationAdmissionMembership, 
 /**
- * Exact independently read gateway roster. Membership of the affected request in these pools is unknown.
+ * How many gateways the server has. The rows name them, because many resource pools have no room in the file that
+ * describes the capture. Which pool the request belongs to is unknown.
  */
-gateways: Array<NativeIdentity>, 
+gateways: number, 
 /**
  * What the server said about those who waited in the poll, also if nobody waits any more. `None` if nobody asked.
  */

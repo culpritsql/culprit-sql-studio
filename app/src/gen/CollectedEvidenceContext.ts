@@ -3,9 +3,10 @@ import type { CaptureIdentity } from "./CaptureIdentity";
 import type { CollectedAnalysisRecord } from "./CollectedAnalysisRecord";
 import type { CollectedEvidenceMetrics } from "./CollectedEvidenceMetrics";
 import type { EvidenceGap } from "./EvidenceGap";
+import type { OriginalDigest } from "./OriginalDigest";
 import type { TelemetryStream } from "./TelemetryStream";
 
 /**
  * Original read proof and rows, separate from any analysis of their meaning.
  */
-export type CollectedEvidenceContext<Description, Row> = { range_id: string, recovery_manifest_sha256: string, capture_manifest_sha256: string, source: Description, capture: CaptureIdentity, collected_from: string, collected_until: string, selected_streams: Array<TelemetryStream>, read_gaps: Array<EvidenceGap>, metrics: CollectedEvidenceMetrics, records: Array<CollectedAnalysisRecord<Row>>, };
+export type CollectedEvidenceContext<Description, Row> = { range_id: string, recovery_manifest_sha256: OriginalDigest, capture_manifest_sha256: OriginalDigest, source: Description, capture: CaptureIdentity, collected_from: string, collected_until: string, selected_streams: Array<TelemetryStream>, read_gaps: Array<EvidenceGap>, metrics: CollectedEvidenceMetrics, records: Array<CollectedAnalysisRecord<Row>>, };

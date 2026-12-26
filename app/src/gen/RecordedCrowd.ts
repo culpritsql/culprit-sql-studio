@@ -8,4 +8,8 @@ export type RecordedCrowd = {
 /**
  * The digest of what the read covers.
  */
-scope: string, crowd: WaitCrowd, };
+scope: string, 
+/**
+ * Where the server lists those who wait.
+ */
+source: string, crowd: WaitCrowd, };

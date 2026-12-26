@@ -6,6 +6,11 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
  */
 export type DiagnosticReport<Verdict, Native> = { "kind": "original-observation", observation: DiagnosticEvidenceRef, peers: Array<DiagnosticEvidenceRef>, 
 /**
+ * So many more rows of the same read show the same trouble. They count, but only the ones that show most of it are
+ * listed.
+ */
+left_out: number, 
+/**
  * The rows with the text of what was measured, if another capture has it.
  */
 definitions: Array<DiagnosticEvidenceRef>, verdict?: Verdict, } | { "kind": "blocking", observation: DiagnosticEvidenceRef, participants: Array<DiagnosticEvidenceRef>, } | { "kind": "current-request-work", observation: DiagnosticEvidenceRef, } | Native;

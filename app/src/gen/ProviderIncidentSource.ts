@@ -2,5 +2,9 @@
 import type { MssqlIncidentFamily } from "./MssqlIncidentFamily";
 import type { MysqlIncidentFamily } from "./MysqlIncidentFamily";
 import type { PostgresIncidentFamily } from "./PostgresIncidentFamily";
+import type { YugabyteIncidentFamily } from "./YugabyteIncidentFamily";
 
-export type ProviderIncidentSource = "ysql-operational" | MssqlIncidentFamily | PostgresIncidentFamily | MysqlIncidentFamily;
+/**
+ * The captures in which an engine finds incidents by itself.
+ */
+export type ProviderIncidentSource = MssqlIncidentFamily | PostgresIncidentFamily | YugabyteIncidentFamily | MysqlIncidentFamily;
