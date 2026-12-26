@@ -1,5 +1,6 @@
 //! Render the typed stage, observed facts and interval evidence without reinterpreting native payloads.
 use super::{CommitPipelineContextBinding, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS};
+use culprit_check_kit::own_commits::CommitWords;
 use culprit_model::{
     coverage::SourceState,
     format, key,
