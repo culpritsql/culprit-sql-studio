@@ -82,8 +82,9 @@ pub struct RetainedCleanup<'a> {
 }
 
 impl<'a> RetainedCleanup<'a> {
-    /// A dedicated read requires the originating instance and epoch even if
-    /// every point is missing. A database Operational read can also carry other sources.
+    /// A dedicated read names the instance that answered and its epoch even if every point is missing, or says like
+    /// [`cleanup_read_context`] that Azure SQL Database told neither. A database Operational read can also carry other
+    /// sources.
     pub fn from_snapshot<D>(
         target: &CollectionTarget,
         partition: &SourcePartition,
@@ -92,7 +93,8 @@ impl<'a> RetainedCleanup<'a> {
     ) -> Result<Self> {
         let eligible = match snapshot.dataset {
             DatasetFields::Cleanup => {
-                crate::dataset::IncidentFamily::Cleanup.qualify(target, partition).is_ok()
+                (knows_only_its_database(target, partition)
+                    || crate::dataset::IncidentFamily::Cleanup.qualify(target, partition).is_ok())
                     && snapshot.sources.iter().all(|entry| CleanupFamily::declared(&entry.source).is_some())
             }
             DatasetFields::Operational => target.engine() == crate::ID && target.database().is_some(),
@@ -294,6 +296,15 @@ impl FrozenDeclaration for Capture {
         Ok(true)
     }
 }
+/// How [`cleanup_read_context`] saves the primary of a database in Azure whose process nobody could name. Its transactions
+/// are still those of this database at that time. Nothing says that a later read reaches the same process, so no incident
+/// follows one of its sessions.
+fn knows_only_its_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    *partition == SourcePartition::Target
+        && target.engine() == crate::ID
+        && target.database().is_some_and(|database| database.incarnation.is_some())
+}
+
 pub fn cleanup_read_context(before: &Context, observed_until: &str) -> Result<NativeReadContext> {
     let partition = if before.is_qualified() { before.source_partition()? } else { SourcePartition::Target };
     let context = NativeReadContext {
