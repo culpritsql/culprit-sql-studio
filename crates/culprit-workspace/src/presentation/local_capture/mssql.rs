@@ -105,7 +105,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &MemoryParticipantsR
         };
         let request = qualified_grant_request(entry, grant)?;
         let participant = request.map(|request| {
-            super::participant_for(
+            culprit_check_kit::presentation::participant::participant_for(
                 request,
                 &grant.observed_at,
                 (grant.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement)

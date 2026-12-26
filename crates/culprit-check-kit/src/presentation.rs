@@ -6,6 +6,7 @@ pub mod entries;
 pub mod mask;
 pub mod memory_participants;
 pub mod metadata_queue;
+pub mod participant;
 pub mod request_labels;
 pub mod statement;
 pub mod text;

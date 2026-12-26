@@ -400,6 +400,14 @@ impl<N: super::NativeSessionDetails, L> ActivityPoint<Option<Box<super::Activity
     pub fn has_session_generation_authority_for_profile(&self, profile: &culprit_model::Profile) -> bool {
         super::ActivitySessionContext::has_authority_for_profile(self.session_context.as_deref(), &self.key, profile)
     }
+
+    /// The same for a row of which only its capture says the engine. An engine that nobody knows proves nothing.
+    pub fn has_session_generation_authority_for_engine(&self, engine: &culprit_model::EngineId) -> bool
+    where
+        N: super::RequestSession,
+    {
+        N::profile_for_engine(engine).is_some_and(|profile| self.has_session_generation_authority_for_profile(profile))
+    }
 }
 
 impl<N: super::NativeSessionDetails, L> ActivityPoint<Option<Box<super::ActivitySessionContext<N>>>, L> {

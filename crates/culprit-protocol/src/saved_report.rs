@@ -23,6 +23,8 @@ pub trait SavedRows<Fact> {
     fn fact(&self, key: &str) -> Result<&Fact>;
     /// How an answer names the row without its native key.
     fn reference(&self, key: &str) -> String;
+    /// What the read recorded about itself, if it did.
+    fn scope(&self) -> Result<Option<&Fact>>;
 }
 
 /// What a reader without the grant for query text gets.
@@ -239,6 +241,11 @@ impl<Fact, Own> SavedRows<Own> for OwnRows<'_, Fact, Own> {
 
     fn reference(&self, key: &str) -> String {
         self.rows.reference(key)
+    }
+
+    fn scope(&self) -> Result<Option<&Own>> {
+        let own = |scope| (self.own)(scope).ok_or_else(|| DeliveryProblem::Integrity.error());
+        self.rows.scope()?.map(own).transpose()
     }
 }
 

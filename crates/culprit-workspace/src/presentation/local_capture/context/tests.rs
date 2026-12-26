@@ -148,7 +148,7 @@ fn an_idle_session_shows_its_last_statement_beside_the_current_one_it_doesnt_hav
     let text = DefinitionPayload::from_redacted_text("UPDATE orders SET total = ?".into());
     row.previous = Some(PreviousRequest::Statement { text });
     let shown = |authority| {
-        crate::presentation::local_capture::participant_with_authority(
+        culprit_check_kit::presentation::participant::participant_with_authority(
             &row,
             "2026-11-13T10:00:00Z",
             Some(&row.statement),

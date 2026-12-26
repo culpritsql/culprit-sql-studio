@@ -1,20 +1,19 @@
 //! Public projections of authenticated local captures. Tool transports keep their own authorization and limits.
 use super::query_history::Fragment;
 use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
-use culprit_core::telemetry::CapturedActivity;
-use culprit_core::telemetry::{ActivityObservation, CollectionDescription};
+use culprit_check_kit::presentation::participant::participant_for;
+use culprit_core::telemetry::CollectionDescription;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     error::Result,
     error_detail::DeliveryProblem,
     identity::FocusedRequestBinding,
-    plan::{DefinitionPayload, digest},
+    plan::digest,
 };
 use culprit_model::{hide_secrets, without_secrets};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use serde_json::{Value, json};
 
-use super::statement::{code_json, statement_json};
 mod blocking;
 mod context;
 mod engine_report;
@@ -145,73 +144,6 @@ pub(crate) fn native_snapshot_with(analysis: &LocalSnapshotAnalysis, policy: Opt
     }
 }
 
-/// This is one observed request's context, never an allocator, business service or source-code ownership claim.
-/// A withheld statement stays absent even if the surrounding observation retains a native SQL payload.
-pub fn participant_for(
-    row: &ActivityObservation,
-    observed_at: &str,
-    qualified_statement: Option<&DefinitionPayload>,
-    engine: &culprit_model::EngineId,
-) -> Value {
-    participant_for_with(row, observed_at, qualified_statement, engine, None)
-}
-
-pub(crate) fn participant_for_with(
-    row: &ActivityObservation,
-    observed_at: &str,
-    qualified_statement: Option<&DefinitionPayload>,
-    engine: &culprit_model::EngineId,
-    policy: Option<SqlDisclosure>,
-) -> Value {
-    participant_with_authority(
-        row,
-        observed_at,
-        qualified_statement,
-        row.has_session_generation_authority_for_engine(engine),
-        policy,
-    )
-}
-
-fn participant_with_authority(
-    row: &ActivityObservation,
-    observed_at: &str,
-    qualified_statement: Option<&DefinitionPayload>,
-    session_authority: bool,
-    policy: Option<SqlDisclosure>,
-) -> Value {
-    let statement = qualified_statement
-        .filter(|_| row.key.request.is_some() && session_authority)
-        .map(|payload| statement_json(payload, policy));
-    let code = row.code.as_ref().filter(|_| session_authority).map(|code| code_json(code, policy));
-    let mut value = match policy.is_some_and(|policy| !policy.allows_original()) {
-        true => json!({
-            "actor": culprit_check_kit::presentation::activity::mask_activity_key(&row.key),
-            "observed_at": observed_at,
-            "scope": row.scope,
-            "state": row.state,
-            "command": row.command,
-            "client": super::mask::shown_client(row.client.as_ref()),
-            "database": row.database.as_deref().map(|db| without_secrets(db).into_owned()),
-            "idle": row.idle,
-            "session_generation_disqualified": !session_authority,
-            "statement": statement,
-            "code": code,
-        }),
-        false => json!({
-            "actor":row.key, "observed_at":observed_at, "scope":row.scope,
-            "state":row.state, "command":row.command, "client":super::mask::shown_client(row.client.as_ref()),"database":row.database,
-            "idle":row.idle,"session_generation_disqualified":!session_authority,
-            "statement":statement,
-            "code":code,
-        }),
-    };
-    if let Some(previous) = row.previous.as_ref().filter(|_| session_authority) {
-        let statement = previous.text().map(|text| statement_json(text, policy));
-        value["previous"] = json!({"context": previous.context(), "statement": statement});
-    }
-    value
-}
-
 /// Match the original through the existing native result, not a session-number lookup in a later frame.
 pub fn focused_original(source: &CollectionDescription) -> Option<Value> {
     let focus = if let Some((_, result)) = source.observation.current_request_work_result() {
@@ -273,7 +205,11 @@ pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
 mod tests {
     use super::*;
     use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
-    use culprit_core::{ObservationBody, facts, telemetry::TelemetryRecord};
+    use culprit_check_kit::presentation::participant::participant_for_with;
+    use culprit_core::{
+        ObservationBody, facts,
+        telemetry::{ActivityObservation, TelemetryRecord},
+    };
     use culprit_model::plan::ActivityClient;
 
     fn stored_request() -> ActivityObservation {
