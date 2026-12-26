@@ -261,7 +261,7 @@ fn the_same_incident_goes_on_and_ends_after_three_quiet_hours() {
             until: hour_of_day(5).start().unwrap(),
         }
     );
-    assert_eq!(ended.checkpoint.episodes, [revision.episode.clone()], "it can still come back");
+    assert_eq!(ended.checkpoint.episodes, std::slice::from_ref(&revision.episode), "it can still come back");
     assert!(last.evidence().unwrap().confirms_recovery(&revision.episode, proof));
     assert!(!quiet(3).evidence().unwrap().confirms_recovery(&revision.episode, proof), "another hour");
     assert!(!revision.episode.was_seen_in_hour_of(&last.source));
