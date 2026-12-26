@@ -15,6 +15,7 @@ pub fn context(at: &str) -> Vec<Result<Vec<Rec>>> {
             ("login", Value::from("observer@localhost")),
             ("performance_schema", Value::UInt(1)),
             ("read_only", Value::UInt(0)),
+            ("innodb_read_only", Value::UInt(0)),
             ("observed_at", Value::from(at)),
         ])]),
         Ok(vec![Rec::from_values(vec![
@@ -32,6 +33,7 @@ pub fn event(name: &str) -> Rec {
         ("source_connection_id", Value::UInt(55)),
         ("source_member", Value::from("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")),
         ("source_read_only", Value::UInt(0)),
+        ("source_innodb_read_only", Value::UInt(0)),
         ("source_time_zone", Value::from("+00:00")),
         ("source_scheduler", Value::from("OFF")),
         ("event_schema", Value::from("shop")),

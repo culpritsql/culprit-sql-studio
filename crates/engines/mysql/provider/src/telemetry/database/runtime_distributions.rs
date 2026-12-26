@@ -45,6 +45,7 @@ fn context_on_server(at: &str, server_id: u64) -> Result<Vec<Rec>> {
         ("login", "reader@%".into()),
         ("performance_schema", 1u64.into()),
         ("read_only", 0u64.into()),
+        ("innodb_read_only", 0u64.into()),
         ("observed_at", at.into()),
     ])])
 }

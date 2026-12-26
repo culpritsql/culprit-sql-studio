@@ -231,7 +231,8 @@ fn validate_data_owner(row: &Rec, before: &Context) -> Result<String> {
     let resource = instance::resource(before.connection.flavor, &text(row, "source_member")?)?;
     if resource != before.identity.resource
         || integer(row, "source_connection_id")? != before.connection.connection_id
-        || super::flag(row, "source_read_only")? != before.connection.read_only
+        || crate::instance::reads_only(row, "source_read_only", "source_innodb_read_only")?
+            != before.connection.read_only
         || row.native_text("source_time_zone")? != before.configuration.time_zone
         || scheduler(row, "source_scheduler")? != before.configuration.scheduler
     {

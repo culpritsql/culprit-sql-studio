@@ -106,6 +106,7 @@ fn native_member_process_connection_database_role_setting_and_clock_changes_refu
             (5, "connection_id", Value::UInt(56)),
             (5, "database_name", Value::from("other")),
             (5, "read_only", Value::UInt(1)),
+            (5, "innodb_read_only", Value::UInt(1)),
             (6, "server_uuid", Value::from("bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")),
             (6, "event_scheduler", Value::from("ON")),
             (6, "observed_at", Value::from("2026-11-20T11:00:00Z")),
@@ -218,6 +219,7 @@ fn actual_data_frame_member_socket_role_or_configuration_change_cannot_borrow_ma
             ("source_member", Value::from("bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")),
             ("source_connection_id", Value::UInt(56)),
             ("source_read_only", Value::UInt(1)),
+            ("source_innodb_read_only", Value::UInt(1)),
             ("source_scheduler", Value::from("ON")),
             ("source_time_zone", Value::from("+01:00")),
         ] {

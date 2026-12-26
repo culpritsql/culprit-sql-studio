@@ -34,14 +34,29 @@ pub fn decode_member(flavor: Flavor, row: &impl NativeEvidenceRow) -> Result<Sha
     resource(flavor, &row_text(row, member_field(flavor))?)
 }
 
+/// NULL on a MariaDB server without InnoDB. It doesn't have the setting, and naming it directly would fail the statement.
+/// The first statement of a connection runs before anybody knows which product answers. MariaDB skips a comment with a
+/// version from 50700 to 99999, and only MariaDB runs one that starts with `M!`.
+/// https://mariadb.com/docs/server/reference/sql-statements/comment-syntax
+pub const INNODB_READ_ONLY: &str = "COALESCE(NULL/*!50700 ,@@GLOBAL.innodb_read_only */\
+/*M! ,(SELECT VARIABLE_VALUE='ON' FROM information_schema.GLOBAL_VARIABLES WHERE VARIABLE_NAME='INNODB_READ_ONLY') */)";
+
 pub fn connection_context_sql() -> String {
     format!(
         "SELECT ({RESOLVE_SCHEMA}) AS database_name,
           @@GLOBAL.server_id AS server_id, @@hostname AS server_name, CONNECTION_ID() AS connection_id,
           VERSION() AS version, CURRENT_USER() AS login, @@performance_schema AS performance_schema,
-          @@GLOBAL.read_only AS read_only,
+          @@GLOBAL.read_only AS read_only, {INNODB_READ_ONLY} AS innodb_read_only,
           DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at"
     )
+}
+
+/// Whether the server takes no writes. An Aurora reader says so only in `innodb_read_only`. Where that one is unknown,
+/// `read_only` decides alone.
+pub fn reads_only(row: &impl NativeEvidenceRow, server: &str, storage: &str) -> Result<bool> {
+    let server = row_flag(row, server)?;
+    let storage = if row.unsigned(storage)?.is_some() { row_flag(row, storage)? } else { false };
+    Ok(server || storage)
 }
 
 /// Whether the login sees every session of the server. Bind its `grantee`.

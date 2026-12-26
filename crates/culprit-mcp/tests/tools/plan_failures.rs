@@ -640,6 +640,7 @@ mod mysql_progress_peer {
                 ("login", Some("fixture@localhost")),
                 ("performance_schema", Some("1")),
                 ("read_only", Some("0")),
+                ("innodb_read_only", Some("0")),
                 ("observed_at", Some("2020-01-01T06:00:00Z")),
             ]
         } else if sql.contains("SELECT VERSION()") {

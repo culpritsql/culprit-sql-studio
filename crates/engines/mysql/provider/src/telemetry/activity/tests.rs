@@ -38,6 +38,7 @@ pub(in crate::telemetry) fn context(at: &str, server: u64) -> Result<Vec<Rec>> {
         ("login", "reader@%".into()),
         ("performance_schema", 1u64.into()),
         ("read_only", 0u64.into()),
+        ("innodb_read_only", 0u64.into()),
         ("observed_at", at.into()),
     ])])
 }
@@ -329,6 +330,7 @@ async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
     for (index, field, value, reason) in [
         (0, "performance_schema", 0u64, SourceRefusal::switched_off("performance_schema")),
         (0, "read_only", 1, SourceRefusal::ReadOnly),
+        (0, "innodb_read_only", 1, SourceRefusal::ReadOnly),
     ] {
         let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
         let row = reader.io.replies[index].as_mut().unwrap().remove(0);

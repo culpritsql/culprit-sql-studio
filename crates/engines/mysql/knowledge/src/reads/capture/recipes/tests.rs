@@ -221,6 +221,7 @@ impl Session {
             ("login", "reader@%".into()),
             ("performance_schema", u64::from(self.host.instrumented).into()),
             ("read_only", 0u64.into()),
+            ("innodb_read_only", 0u64.into()),
             ("observed_at", AT.into()),
             ("observed_second", 1_577_858_400u64.into()),
             ("uptime", 100u64.into()),
