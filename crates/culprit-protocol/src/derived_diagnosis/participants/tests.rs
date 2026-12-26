@@ -1,7 +1,7 @@
 use super::*;
 use crate::derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference};
 use crate::{
-    NativeRecordIdentity, TelemetryStream,
+    Look, NativeRecordIdentity, TelemetryStream,
     activity::{
         ActivitySessionContext, ActivityWait, CodeContent, CodeIdentity, CodePhase, PreviousRequest, RequestCode,
         RunKey, RunningRequest,
@@ -411,6 +411,32 @@ fn a_session_number_without_its_generation_identifies_nobody() {
     };
     assert!(owner(Some("g1")).is_identified() && !owner(None).is_identified());
     assert!(DerivedActor::Activity(key("61")).is_identified());
+}
+
+#[test]
+fn a_session_number_is_enough_where_one_look_is_all_there_is() {
+    let engine = culprit_model::EngineId::new("made-up").unwrap();
+    let look = |taken_at: &str| Look::live_view(&engine, taken_at).unwrap();
+    let row = |look: &Look, session: &str, place| {
+        look.row(NativeRecordIdentity::Operational { source: "sessions".into(), key: session.into() }, place).unwrap()
+    };
+    let numbered = |evidence: DiagnosticEvidenceRef| {
+        let mut entry = head("61");
+        entry.actor = Some(DerivedActor::WaitOwner(ActivityWaitOwner::Session { id: "61".into(), generation: None }));
+        entry.sightings[0].evidence = evidence;
+        entry
+    };
+    let (now, later) = (look(FIRST), look(LATER));
+    let mut seen = numbered(row(&now, "61", 0));
+    assert!(seen.is_identified());
+    seen.evidence.push(row(&now, "75", 1));
+    assert!(seen.is_identified(), "the one that waits for it was read in the same look");
+    seen.evidence.push(row(&later, "75", 1));
+    assert!(!seen.is_identified(), "at another look the number can belong to somebody else");
+    // The collector looks again and again, and this session was named only by the others.
+    assert!(!numbered(receipt("61")).is_identified());
+    let unseen = DerivedParticipant { sightings: vec![], evidence: vec![row(&now, "75", 1)], ..numbered(sample()) };
+    assert!(!unseen.is_identified());
 }
 
 #[test]

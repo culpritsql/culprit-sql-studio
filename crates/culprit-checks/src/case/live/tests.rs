@@ -211,6 +211,8 @@ fn a_session_without_an_identity_of_its_own_is_named_by_its_number() {
     }
     // The waits still lead from one to the next.
     assert_eq!(case.participants.edges.len(), 2);
+    // Within one look a number means one session, so the one at the head is known.
+    assert_eq!(case.status, Status::ActorOnly);
 }
 
 #[test]

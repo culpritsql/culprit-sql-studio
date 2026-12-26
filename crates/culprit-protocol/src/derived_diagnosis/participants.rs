@@ -8,7 +8,8 @@
 //! who has which role, what two readings amount to and what is confirmed. Nothing here does.
 use super::{valid_derived_utc as utc, validation::valid_receipts};
 use crate::{
-    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, UnknownWaitOwner,
+    ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity,
+    UnknownWaitOwner,
     activity::{ActivitySession as _, CountedWaiters, NativeSessionDetails, RequestPoint},
 };
 use culprit_model::{
@@ -382,6 +383,19 @@ impl DerivedParticipant {
         participant
     }
 
+    /// Whether it's certain which session or transaction it is. A number can be used again later, but not within one look. So
+    /// it's enough on the screen and in a saved scan, where one look is all there is, if that look showed the session.
+    pub fn is_identified(&self) -> bool {
+        let Some(actor) = &self.actor else { return false };
+        actor.is_identified()
+            || matches!(actor, DerivedActor::WaitOwner(ActivityWaitOwner::Session { .. }))
+                && self.sightings.first().is_some_and(|first| {
+                    let mut rows = self.sightings.iter().map(|seen| &seen.evidence).chain(&self.evidence);
+                    first.evidence.origin != EvidenceOrigin::Capture
+                        && rows.all(|row| row.is_of_the_read_of(&first.evidence))
+                })
+    }
+
     /// What an event, a measurement or the query history tells of a statement that failed, waited or was slow. None of them
     /// names a session.
     pub fn without_session(
@@ -718,9 +732,9 @@ impl DerivedParticipants {
             |at: &DerivedRolesAt| at.roles.iter().any(|role| !matches!(role, Role::Affected | Role::Context));
         match status {
             Status::Unestablished => true,
-            Status::ActorOnly => self.entries.iter().any(|entry| {
-                entry.actor.as_ref().is_some_and(DerivedActor::is_identified) && entry.roles.iter().any(had_part)
-            }),
+            Status::ActorOnly => {
+                self.entries.iter().any(|entry| entry.is_identified() && entry.roles.iter().any(had_part))
+            }
             Status::CandidatesOnly => self.entries.iter().any(|entry| {
                 entry.statements.iter().any(|known| match known {
                     Known::Supported { support, .. } => support
