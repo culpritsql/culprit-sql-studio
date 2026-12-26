@@ -393,6 +393,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     FocusRetry::LocalFailure
                     | FocusRetry::Stopped
                     | FocusRetry::Unanswered
+                    | FocusRetry::NoConnection
                     | FocusRetry::DatabaseUnavailable,
                 source_work: SourceWorkState::Unconfirmed,
                 ..
@@ -447,7 +448,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             family.first_due = after(cadence::FIRST_FOLLOWUP_REST)?;
         }
         let postponed = self.active.as_ref().map_or(Duration::ZERO, |work| work.postponed);
-        let asked = AskedDatabase::by_question(&pending.job);
+        let asked = AskedDatabase::by_question(&pending.job, outcome);
         let for_pool = self.silent.for_pool(kind, asked);
         let mut resource = self.resource_completion(
             &pending.job.resource,
@@ -477,7 +478,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         load: &LoadCheck,
     ) -> Result<()> {
         let completion = self.focus_completion(key, now, outcome, cost, load)?;
-        self.silent.learn(outcome.kind(), AskedDatabase::by_question(&completion.pending.job), now);
+        self.silent.learn(outcome.kind(), AskedDatabase::by_question(&completion.pending.job, outcome), now);
         self.resources.insert(completion.pending.job.resource.clone(), completion.resource);
         self.focused_families.insert(completion.pending.job.family.clone(), completion.family);
         self.focused.insert(key.into(), completion.pending);

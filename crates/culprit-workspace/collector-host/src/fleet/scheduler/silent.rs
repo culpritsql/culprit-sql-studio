@@ -2,9 +2,11 @@
 //! is nearly always due. So such a database rests as a whole, longer each time, and then one of its reads tries.
 //!
 //! The other databases of its pool go on until a second one is silent as well. Then it is probably their server, so the
-//! whole pool rests. After that one database is asked first, and the pool goes on only when it answers.
+//! whole pool rests. After that one database is asked first, and the pool goes on only when it answers. As long as their
+//! server doesn't accept a connection, the pool rests longer each time: a server that hangs in its sign-in may keep
+//! every login that somebody has tried.
 use super::{
-    BTreeMap, Duration, FocusedJob, Job, MIN_RESOURCE_GAP_SECONDS, OutcomeKind, RESOURCE_GAP, Route, ScheduleClass,
+    BTreeMap, Duration, FocusRetry, FocusedJob, Job, MIN_RESOURCE_GAP_SECONDS, Outcome, OutcomeKind, RESOURCE_GAP, Route, ScheduleClass,
     failure_delay,
 };
 use std::collections::BTreeSet;
@@ -29,6 +31,9 @@ pub struct PoolSilence {
 
 struct PoolRest {
     silence: PoolSilence,
+    /// How many logins in a row the server didn't accept.
+    unaccepted: u32,
+    until: Duration,
     /// Until then only a database may be asked that isn't silent itself, if the pool has one.
     others_first_until: Duration,
 }
@@ -47,7 +52,7 @@ impl Pool {
         self.silent.iter().any(|silent| silent != connection)
     }
 
-    fn falls_silent(&mut self, connection: &str, now: Duration) {
+    fn falls_silent(&mut self, connection: &str, accepts_logins: bool, now: Duration) {
         if !self.silent.iter().any(|silent| silent == connection) {
             self.silent.push(connection.to_owned());
         }
@@ -55,8 +60,15 @@ impl Pool {
             let databases = [first.clone(), connection.to_owned()];
             let has_others = self.silent.len() < self.databases.len();
             let silence = PoolSilence { since: now, databases };
-            let rest = self.rests.get_or_insert(PoolRest { silence, others_first_until: now });
-            rest.others_first_until = if has_others { now.saturating_add(RESOURCE_GAP * 2) } else { now };
+            let begun = PoolRest { silence, unaccepted: 0, until: now, others_first_until: now };
+            let rest = self.rests.get_or_insert(begun);
+            rest.unaccepted = if accepts_logins { 0 } else { rest.unaccepted.saturating_add(1) };
+            let rests = match rest.unaccepted {
+                0 => RESOURCE_GAP,
+                logins => failure_delay(MIN_RESOURCE_GAP_SECONDS, logins),
+            };
+            rest.until = now.saturating_add(rests);
+            rest.others_first_until = if has_others { rest.until.saturating_add(RESOURCE_GAP) } else { now };
         }
     }
 }
@@ -73,17 +85,23 @@ pub(super) struct AskedDatabase<'a> {
     connection: &'a str,
     pool: &'a str,
     is_poll: bool,
+    accepts_logins: bool,
 }
 
 impl<'a> AskedDatabase<'a> {
-    pub fn by_schedule<N>(job: &'a Job<N>) -> Self {
+    pub fn by_schedule<N>(job: &'a Job<N>, outcome: &Outcome) -> Self {
         let is_poll = ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident;
-        Self { connection: &job.connection, pool: &job.resource, is_poll }
+        Self { connection: &job.connection, pool: &job.resource, is_poll, accepts_logins: accepts_logins(outcome) }
     }
 
-    pub fn by_question(job: &'a FocusedJob) -> Self {
-        Self { connection: &job.connection, pool: &job.resource, is_poll: false }
+    pub fn by_question(job: &'a FocusedJob, outcome: &Outcome) -> Self {
+        let accepts_logins = accepts_logins(outcome);
+        Self { connection: &job.connection, pool: &job.resource, is_poll: false, accepts_logins }
     }
+}
+
+fn accepts_logins(outcome: &Outcome) -> bool {
+    !matches!(outcome, Outcome::NoConnection | Outcome::FocusedRetry { reason: FocusRetry::NoConnection, .. })
 }
 
 impl SilentDatabases {
@@ -98,9 +116,10 @@ impl SilentDatabases {
     /// From when on this database may be asked.
     pub fn rests_until(&self, pool: &str, connection: &str) -> Duration {
         let own = self.databases.get(connection).map_or(Duration::ZERO, |silence| silence.rests_until);
-        let pool = self.pools.get(pool).filter(|pool| pool.silent.iter().any(|silent| silent == connection));
-        let rest = pool.and_then(|pool| pool.rests.as_ref());
-        rest.map_or(own, |rest| own.max(rest.others_first_until))
+        let Some(pool) = self.pools.get(pool) else { return own };
+        let Some(rest) = &pool.rests else { return own };
+        let is_silent = pool.silent.iter().any(|silent| silent == connection);
+        own.max(if is_silent { rest.until.max(rest.others_first_until) } else { rest.until })
     }
 
     pub fn resting_pools(&self) -> impl Iterator<Item = (&str, &PoolSilence)> {
@@ -149,7 +168,7 @@ impl SilentDatabases {
                     silence.rests_until = now.saturating_add(failure_delay(MIN_RESOURCE_GAP_SECONDS, rests));
                 }
                 if matches!(kind, OutcomeKind::Unanswered) || pool.rests.is_some() {
-                    pool.falls_silent(read.connection, now);
+                    pool.falls_silent(read.connection, read.accepts_logins, now);
                 }
             }
             // Nothing was asked, or this says nothing about whether the database answers.

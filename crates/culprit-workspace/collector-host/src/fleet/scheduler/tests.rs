@@ -60,6 +60,7 @@ fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
     let ended = Some(SourceWorkState::Quiescent);
     assert!(matches!(Outcome::after_stop(CollectionStop::Cancelled, None, ended), Outcome::Failed));
     assert!(matches!(Outcome::after_stop(CollectionStop::TimedOut, None, ended), Outcome::Unanswered));
+    assert!(matches!(Outcome::after_stop(CollectionStop::NoConnection, None, ended), Outcome::NoConnection));
     let before_start = Some(SourceWorkState::NotStarted);
     assert!(matches!(Outcome::after_stop(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
     let unavailable = Outcome::after_stop(CollectionStop::SourceUnavailable, None, before_start);

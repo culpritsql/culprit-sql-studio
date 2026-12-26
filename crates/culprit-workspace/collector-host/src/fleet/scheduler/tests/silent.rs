@@ -18,6 +18,14 @@ fn timed_out() -> Outcome {
     Outcome::after_stop(CollectionStop::TimedOut, Some(ErrorCode::Timeout), Some(SourceWorkState::Quiescent))
 }
 
+/// The longest limit of a login.
+const LOGIN: Duration = Duration::from_secs(15);
+
+fn no_connection() -> Outcome {
+    let ended = Some(SourceWorkState::Quiescent);
+    Outcome::after_stop(CollectionStop::NoConnection, Some(ErrorCode::ConnectionFailed), ended)
+}
+
 fn unavailable() -> Outcome {
     let ended = Some(SourceWorkState::Quiescent);
     Outcome::after_stop(CollectionStop::DatabaseUnavailable, Some(ErrorCode::ConnectionFailed), ended)
@@ -70,6 +78,28 @@ fn a_database_that_never_answers_rests_alone_and_the_polls_of_its_pool_keep_thei
         // The first answer ends its rest, so all its other reads follow at their usual pace.
         let after = all["0"].iter().filter(|start| **start >= hours).collect::<Vec<_>>();
         assert!(*after[0] <= hours + seconds(900 + 75) && after.len() >= 5, "{case}: {after:?}");
+    }
+}
+
+/// A server can hang in what it runs for every sign-in, and then keeps each login that somebody has tried. One attempt at
+/// a time and ever longer rests leave it a handful, however many databases it has.
+#[test]
+fn a_server_that_accepts_no_connection_gets_a_handful_of_logins_in_ten_minutes() {
+    for databases in [1, 5, 40] {
+        let mut scheduler = Scheduler::new(&pool_of(databases), "one").unwrap();
+        let hours = seconds(3 * 3_600);
+        let (all, _) =
+            run(&mut scheduler, hours + seconds(1_200), |_, now| (now < hours).then(|| (LOGIN, no_connection())));
+        let mut logins = all.into_values().flatten().collect::<Vec<_>>();
+        logins.sort();
+        let in_ten_minutes = logins.iter().filter(|login| **login < seconds(600)).count();
+        assert_eq!(in_ten_minutes, 5, "{databases}: {:?}", &logins[..in_ten_minutes]);
+        let tried = logins.iter().filter(|login| **login < hours).collect::<Vec<_>>();
+        let gaps = tried.windows(2).map(|pair| *pair[1] - *pair[0]).collect::<Vec<_>>();
+        assert!(gaps.is_sorted(), "{databases}: each rest is at least as long as the one before: {gaps:?}");
+        assert!(gaps.last().unwrap() >= &seconds(900), "{databases}: {gaps:?}");
+        let back = logins.iter().find(|login| **login >= hours).unwrap();
+        assert!(*back <= hours + seconds(900 + 75), "{databases}: {back:?}");
     }
 }
 

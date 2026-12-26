@@ -130,6 +130,8 @@ pub enum Outcome {
     ReadStopped,
     /// The read has ended, and its database gave no answer. The module `silent` says who rests then.
     Unanswered,
+    /// The same, but the server didn't even accept a connection, so it was sent nothing.
+    NoConnection,
     /// The server said that this database can't be used now, which concerns no other one.
     DatabaseUnavailable,
     /// The read may still run, or this machine can't keep the next one. Everything in its pool waits.
@@ -167,6 +169,7 @@ pub enum FocusRetry {
     /// [`Outcome::ReadStopped`].
     Stopped,
     Unanswered,
+    NoConnection,
     DatabaseUnavailable,
     Failed,
     Pressure,
@@ -247,7 +250,8 @@ impl Outcome {
             }
             CollectionStop::SourceUnavailable => Self::after_error(code),
             CollectionStop::DatabaseUnavailable => Self::DatabaseUnavailable,
-            CollectionStop::TimedOut | CollectionStop::NoConnection => Self::Unanswered,
+            CollectionStop::TimedOut => Self::Unanswered,
+            CollectionStop::NoConnection => Self::NoConnection,
             // The server may be another one by now, or somebody has just changed a table.
             CollectionStop::SourceChanged => Self::ReadStopped,
             CollectionStop::Cancelled
@@ -292,7 +296,11 @@ impl Outcome {
             Self::NoRoom | Self::FocusedRetry { reason: FocusRetry::NoRoom, .. } => OutcomeKind::NoRoom,
             Self::FocusedRetry { reason: FocusRetry::Withheld, .. } => OutcomeKind::Withheld,
             Self::ReadStopped | Self::FocusedRetry { reason: FocusRetry::Stopped, .. } => OutcomeKind::Stopped,
-            Self::Unanswered | Self::FocusedRetry { reason: FocusRetry::Unanswered, .. } => OutcomeKind::Unanswered,
+            Self::Unanswered
+            | Self::NoConnection
+            | Self::FocusedRetry { reason: FocusRetry::Unanswered | FocusRetry::NoConnection, .. } => {
+                OutcomeKind::Unanswered
+            }
             Self::DatabaseUnavailable | Self::FocusedRetry { reason: FocusRetry::DatabaseUnavailable, .. } => {
                 OutcomeKind::DatabaseUnavailable
             }
@@ -640,7 +648,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                 }
                 let index = self.static_index(key)?;
                 let completion = self.completion(index, now, &outcome, cost, load)?;
-                self.silent.learn(outcome.kind(), AskedDatabase::by_schedule(&completion.job.job), now);
+                self.silent.learn(outcome.kind(), AskedDatabase::by_schedule(&completion.job.job, &outcome), now);
                 self.resources.insert(completion.job.job.resource.clone(), completion.resource);
                 if let Some(due) = completion.family_due {
                     self.families.insert(completion.job.job.family.clone(), due);
@@ -721,7 +729,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             (spacing.batch, spacing.focus) = (ScheduleClass::poll_gap(), ScheduleClass::poll_gap());
         }
         let reservation = native_reservation(&schedule.budget);
-        let asked = AskedDatabase::by_schedule(&pending.job);
+        let asked = AskedDatabase::by_schedule(&pending.job, outcome);
         let for_pool = self.silent.for_pool(kind, asked);
         let mut resource =
             self.resource_completion(&pending.job.resource, now, for_pool, spacing, reservation, is_poll)?;
