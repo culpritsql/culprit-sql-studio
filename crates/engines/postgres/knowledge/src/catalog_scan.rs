@@ -63,6 +63,25 @@ pub enum SizeRead {
     Physical,
     CatalogEstimate,
 }
+
+/// The relations of these kinds that a read lists, and how many the database has. A limit applies here, before the server
+/// looks anything up for them. At the end of the statement it makes the planner prefer a plan that compares every index
+/// with every relation: 6,000 indexes took PostgreSQL 18 two seconds of CPU instead of 0.2.
+fn listed(kinds: &str, schemas: &str, limit: Option<usize>) -> (String, String) {
+    let limit = limit.map_or_else(String::new, |limit| format!(" LIMIT {limit}"));
+    let relations = format!(
+        "pg_class k JOIN pg_namespace ns ON ns.oid = k.relnamespace
+         WHERE k.relkind IN ({kinds}) AND ns.nspname NOT IN ('pg_catalog', 'information_schema') AND {schemas}"
+    );
+    let first = format!("(SELECT k.oid FROM {relations} ORDER BY k.oid{limit}) listed");
+    (first, format!("(SELECT count(*) FROM {relations}) AS all_rows"))
+}
+
+/// How many rows the source of this row has, also if the read has only the first ones.
+pub fn all_rows(row: &impl NativeRow) -> Result<u64> {
+    integer(row, "all_rows")
+}
+
 pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> String {
     let exact = "pg_total_relation_size(s.relid) AS total_bytes, pg_table_size(s.relid) AS data_bytes, pg_indexes_size(s.relid) AS index_bytes,
                  pg_relation_size(s.relid) AS in_row_bytes,
@@ -80,9 +99,11 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> S
         SizeRead::Physical => exact,
         SizeRead::CatalogEstimate => estimated,
     };
-    let sql = {
-        format!(
-            "SELECT s.schemaname AS schema_name, s.relname AS table_name,
+    // The view has a partitioned table since PostgreSQL 14.
+    let kinds = if version_num >= 140_000 { "'r', 'm', 'p'" } else { "'r', 'm'" };
+    let (listed, all_rows) = listed(kinds, "ns.nspname !~ '^pg_toast'", limit);
+    format!(
+        "SELECT s.schemaname AS schema_name, s.relname AS table_name,
                     {rows} AS rows,
                     {sizes},
                     EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = s.relid AND k.contype = 'p') AS has_pk,
@@ -96,18 +117,14 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<usize>) -> S
                     s.relid::text AS relation_id, c.relkind::text AS relation_kind,
                     pg_catalog.to_jsonb(s)::text AS native_stats,
                     (SELECT oid::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AS database_oid,
-                    '{size_basis}'::text AS size_basis
-             FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid",
-            rows = ROWS_SQL,
-            vacuum = iso_micros("greatest(s.last_vacuum, s.last_autovacuum)"),
-            analyze = iso_micros("greatest(s.last_analyze, s.last_autoanalyze)"),
-            partition_of = if version_num >= 100_000 { partition_parent("c") } else { "NULL::text".to_string() },
-        )
-    };
-    match limit {
-        Some(limit) => format!("{sql} ORDER BY c.oid LIMIT {limit}"),
-        None => sql,
-    }
+                    '{size_basis}'::text AS size_basis, {all_rows}
+             FROM {listed} JOIN pg_stat_user_tables s ON s.relid = listed.oid JOIN pg_class c ON c.oid = s.relid
+             ORDER BY c.oid",
+        rows = ROWS_SQL,
+        vacuum = iso_micros("greatest(s.last_vacuum, s.last_autovacuum)"),
+        analyze = iso_micros("greatest(s.last_analyze, s.last_autoanalyze)"),
+        partition_of = if version_num >= 100_000 { partition_parent("c") } else { "NULL::text".to_string() },
+    )
 }
 
 /// A table's row count. `n_live_tup` is a statistics counter: after a reset (`pg_stat_reset()`, crash recovery, a
@@ -158,7 +175,8 @@ pub fn index_query(version_num: u32, deparse: bool, limit: Option<usize>) -> Str
     let key_expression = if deparse { "pg_get_indexdef(x.indexrelid, k, true)" } else { "NULL::text" };
     let filter = if deparse { "pg_get_expr(x.indpred, x.indrelid, true)" } else { "NULL::text" };
     let definition = if deparse { "pg_get_indexdef(x.indexrelid)" } else { "NULL::text" };
-    let sql = format!(
+    let (listed, all_rows) = listed("'i', 'I'", "ns.nspname !~ '^pg_(toast|temp)'", limit);
+    format!(
         "SELECT n.nspname AS schema_name, t.relname AS table_name, i.relname AS index_name, am.amname AS kind,
                 x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {build} AS {answer}, {missing_parts} AS {MISSING},
                 (SELECT string_agg(
@@ -195,25 +213,20 @@ pub fn index_query(version_num: u32, deparse: bool, limit: Option<usize>) -> Str
                 x.indoption::text AS native_options, x.indisvalid AS native_valid, x.indislive AS native_live,
                 t.relhassubclass AS table_has_children,
                 (x.indpred IS NOT NULL) AS has_predicate,
-                md5(x.indpred::text) AS predicate_md5, md5(x.indexprs::text) AS expressions_md5
-         FROM pg_index x
+                md5(x.indpred::text) AS predicate_md5, md5(x.indexprs::text) AS expressions_md5, {all_rows}
+         FROM {listed}
+         JOIN pg_index x ON x.indexrelid = listed.oid
          JOIN pg_class i ON i.oid = x.indexrelid
          JOIN pg_class t ON t.oid = x.indrelid
          JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_am am ON am.oid = i.relam
          LEFT JOIN pg_stat_user_indexes s ON s.indexrelid = x.indexrelid
-         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-           AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'
-           AND t.relkind IN ('r', 'm', 'p')",
+         ORDER BY x.indexrelid",
         answer = ANSWER,
         partition_of = partition_parent("i"),
         counted_since = counted_since(version_num),
         null_place = crate::family::catalog::NULL_PLACE,
-    );
-    match limit {
-        Some(limit) => format!("{sql} ORDER BY i.oid LIMIT {limit}"),
-        None => sql,
-    }
+    )
 }
 
 pub const INDEX_SIZES_SQL: &str =
