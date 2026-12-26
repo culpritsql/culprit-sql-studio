@@ -38,11 +38,15 @@ pub struct ReadableSecondaryFixture {
     primary: Actor,
     standby: Actor,
     reader: Option<Actor>,
+    /// More readers of the same table, which wait and use no CPU.
+    sleepers: Vec<Actor>,
     unrelated: Option<Actor>,
     schema: String,
     schema_created: bool,
     oracle_reads: u32,
     initial_conflicts: i64,
+    awaited_conflicts: usize,
+    replayed_changes: u32,
     observed_lock_rows: i64,
     recovery_conflict_confirmed: bool,
 }
@@ -63,7 +67,7 @@ impl ReadableSecondaryFixture {
                 "max_connections":128,"max_locks_per_transaction":256,"max_prepared_transactions":16,
                 "standby_streaming_delay_seconds":120,"recovery_conflict_response_confirmed":fixture.recovery_conflict_confirmed,
                 "reader_statement_timeout_seconds":READER_STATEMENT_TIMEOUT.as_secs(),"reader_idle_timeout_seconds":READER_IDLE_TIMEOUT.as_secs(),
-                "fixture_actor_dispatches":fixture.primary.queries+fixture.standby.queries+fixture.reader.as_ref().map_or(0,|actor|actor.queries)+fixture.unrelated.as_ref().map_or(0,|actor|actor.queries),
+                "fixture_actor_dispatches":fixture.primary.queries+fixture.standby.queries+fixture.reader.iter().chain(&fixture.sleepers).map(|actor|actor.queries).sum::<u32>()+fixture.unrelated.as_ref().map_or(0,|actor|actor.queries),
                 "native_cpu":null,"native_cost_measured":false,"source_limits_changed":false,
             }),
         );
@@ -139,11 +143,14 @@ impl ReadableSecondaryFixture {
             primary,
             standby,
             reader: None,
+            sleepers: Vec::new(),
             unrelated: None,
             schema: format!("culprit_recovery_{nonce}"),
             schema_created: false,
             oracle_reads: 0,
             initial_conflicts: 0,
+            awaited_conflicts: 0,
+            replayed_changes: 0,
             observed_lock_rows: 0,
             recovery_conflict_confirmed: false,
         }
@@ -184,12 +191,25 @@ impl ReadableSecondaryFixture {
                 .unwrap(),
         );
         self.unrelated.as_mut().unwrap().execute(&format!("SELECT pg_catalog.pg_advisory_lock(7315,number) FROM pg_catalog.generate_series(1,{UNRELATED_LOCKS}) number")).await.unwrap();
-        self.reader = Some(
+        let reader = Box::pin(self.open_reader(format!(
+            "BEGIN;SELECT count(*) FROM (SELECT pg_catalog.generate_series(1,1000000000000) FROM {}.items
+             WHERE id=1) AS work",
+            quote_ident(&self.schema)
+        )))
+        .await;
+        self.reader_identity = reader.identity.clone();
+        self.reader = Some(reader);
+    }
+    /// It holds its lock on the table until its transaction ends.
+    async fn open_reader(&self, work: String) -> Actor {
+        let roster = crate::DRIVER.roster();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
+        let connector = crate::wire::connector(&self.specification, engine).unwrap();
+        let marker = format!("culprit_replication_{}", super::owner());
+        let mut reader =
             Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-readable-secondary", &self.cancellation))
                 .await
-                .unwrap(),
-        );
-        let reader = self.reader.as_mut().unwrap();
+                .unwrap();
         reader
             .execute(&format!(
                 "SET statement_timeout='{}s';SET idle_in_transaction_session_timeout='{}s'",
@@ -198,14 +218,30 @@ impl ReadableSecondaryFixture {
             ))
             .await
             .unwrap();
-        self.reader_identity = reader.identity.clone();
+        reader.start_workload(work).unwrap();
         reader
-            .start_workload(format!(
-                "BEGIN;SELECT count(*) FROM (SELECT pg_catalog.generate_series(1,1000000000000) FROM {}.items
-                 WHERE id=1) AS work",
+    }
+    /// The server cancels all of them for the next change that it replays, and counts each one.
+    pub async fn hold_by_many(&mut self, sessions: usize) {
+        for _ in 0..sessions {
+            let work = format!(
+                "BEGIN;SELECT pg_catalog.pg_sleep({}) FROM {}.items WHERE id=1",
+                READER_STATEMENT_TIMEOUT.as_secs(),
                 quote_ident(&self.schema)
-            ))
-            .unwrap();
+            );
+            let sleeper = Box::pin(self.open_reader(work)).await;
+            self.sleepers.push(sleeper);
+        }
+        let relation = format!("{}.items", self.schema);
+        let until = tokio::time::Instant::now() + NATIVE_PHASE_TIMEOUT;
+        loop {
+            let row = self.oracle("SELECT count(DISTINCT pid) FROM pg_catalog.pg_locks WHERE locktype='relation' AND granted AND mode='AccessShareLock' AND relation=$1::text::regclass", &[&relation]).await;
+            if usize::try_from(row.get::<_, i64>(0)).unwrap() >= sessions {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < until, "every reader has to hold the table");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
     async fn oracle(
         &mut self,
@@ -255,10 +291,10 @@ impl ReadableSecondaryFixture {
     }
 
     pub async fn begin_replay_conflict(&mut self) {
-        self.primary
-            .execute(&format!("ALTER TABLE {}.items ADD COLUMN recovered integer", quote_ident(&self.schema)))
-            .await
-            .unwrap();
+        self.replayed_changes += 1;
+        let (schema, change) = (quote_ident(&self.schema), self.replayed_changes);
+        let sql = format!("ALTER TABLE {schema}.items ADD COLUMN recovered_{change} integer");
+        self.primary.execute(&sql).await.unwrap();
     }
     pub async fn relation_edge_observed(&mut self) -> bool {
         let pid = self.reader_identity.id.parse::<i32>().unwrap();
@@ -270,9 +306,20 @@ impl ReadableSecondaryFixture {
     }
     pub async fn await_native_conflict(&mut self) {
         self.reader.as_mut().unwrap().settle_recovery_conflict(CONFLICT_JOIN_TIMEOUT).await.unwrap();
+        self.wait_for_conflicts(1).await;
+    }
+    pub async fn await_conflicts_of_many(&mut self) {
+        for sleeper in &mut self.sleepers {
+            sleeper.settle_recovery_conflict(CONFLICT_JOIN_TIMEOUT).await.unwrap();
+        }
+        self.wait_for_conflicts(self.sleepers.len()).await;
+    }
+    async fn wait_for_conflicts(&mut self, more: usize) {
+        self.awaited_conflicts += more;
+        let total = self.initial_conflicts + i64::try_from(self.awaited_conflicts).unwrap();
         let until = tokio::time::Instant::now() + NATIVE_PHASE_TIMEOUT;
         loop {
-            if self.conflicts().await > self.initial_conflicts {
+            if self.conflicts().await >= total {
                 break;
             }
             assert!(tokio::time::Instant::now() < until, "real same-database conflict counter must increase");
@@ -369,7 +416,7 @@ impl ReadableSecondaryFixture {
     }
     async fn cleanup(&mut self) -> bool {
         let mut settled = true;
-        if let Some(reader) = &mut self.reader {
+        for reader in self.reader.iter_mut().chain(&mut self.sleepers) {
             settled &= reader.retire().await;
         }
         if let Some(actor) = &mut self.unrelated {

@@ -13,9 +13,16 @@ use culprit_native_collector::collector::{
 use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
 use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxLimits, collector_fleet::ActivityPolicy};
 
+/// From so many new ones between two reads on, a counter of conflicts opens an incident.
+const NEW_ERRORS: usize = 10;
+const LOCK: PostgresReplicationError =
+    PostgresReplicationError::Recovery { conflict: PostgresRecoveryConflictKind::Lock };
+
+/// One cancelled query is normal on a standby. The standby gives every query 120 seconds before it cancels it, so both
+/// parts together take four minutes.
 #[tokio::test]
 #[ignore = "requires the owned physical PostgreSQL standby and its native recovery deadline"]
-async fn scheduled_captures_report_the_native_lock_conflict_once() {
+async fn one_lock_conflict_stays_in_the_captures_and_ten_open_one_incident() {
     ReadableSecondaryFixture::run("standby-error-interval", |fixture| Box::pin(verify(fixture))).await;
 }
 
@@ -38,17 +45,32 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
-    let mut captures = Vec::new();
-    for _ in 0..3 {
-        if captures.len() == 1 {
+    let mut captured = Vec::new();
+    for read in 0..4 {
+        if read == 1 {
             fixture.begin_replay_conflict().await;
             fixture.await_native_conflict().await;
         }
+        if read == 2 {
+            fixture.hold_by_many(NEW_ERRORS).await;
+            fixture.begin_replay_conflict().await;
+            fixture.await_conflicts_of_many().await;
+        }
         let raw = capture_reserved(&mut outbox, &fixture.specification, request.clone(), &fixture.cancellation).await;
-        captures.push(raw.manifest.capture);
+        captured.push(raw);
         assert_eq!(analyze_pending(&mut outbox, &policies, &fixture.cancellation, 1, None).await.unwrap(), 1);
     }
-    let mut count = 0;
+    let evidence: Vec<_> = captured.iter().map(|read| read.original_evidence()).collect();
+    let frames: Vec<_> = evidence.iter().map(|read| read.postgres_error_frame().unwrap()).collect();
+    let increases = frames.windows(2).map(|pair| {
+        let changes = pair[1].changes_since(pair[0]);
+        changes.iter().map(|change| (change.error, change.increase().unwrap())).collect::<Vec<_>>()
+    });
+    let expected = [vec![(LOCK, 1)], vec![(LOCK, NEW_ERRORS as u64)], vec![]];
+    assert_eq!(increases.collect::<Vec<_>>(), expected, "the captures keep every conflict");
+
+    let captures: Vec<_> = captured.iter().map(|read| &read.manifest.capture).collect();
+    let mut incidents = 0;
     for entry in outbox.status(16, None).await.unwrap().entries {
         let CollectionSelection::Diagnostics { parent, .. } = &entry.request.selection else { continue };
         let id = entry.capture.observation_id;
@@ -68,20 +90,16 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
                 let TelemetryRecord::Operational(row) = exported.record else { continue };
                 let culprit_core::ObservationBody::DiagnosticRevision(revision) = row.body else { continue };
                 let Some(interval) = revision.episode.signal.postgres_error_interval() else { continue };
-                assert_eq!(
-                    interval.error,
-                    PostgresReplicationError::Recovery { conflict: PostgresRecoveryConflictKind::Lock }
-                );
-                assert_eq!(interval.increase(), Some(1));
+                assert_eq!((interval.error, interval.increase()), (LOCK, Some(NEW_ERRORS as u64)));
                 assert_eq!(interval.subject, fixture.specification.database.as_deref().unwrap());
-                assert_eq!(parent.capture, captures[1]);
-                assert_eq!(interval.before.reference.capture, captures[0]);
-                assert_eq!(interval.after.reference.capture, captures[1]);
+                assert_eq!(&parent.capture, captures[2]);
+                assert_eq!(&interval.before.reference.capture, captures[1]);
+                assert_eq!(&interval.after.reference.capture, captures[2]);
                 assert!(revision.inputs.contains(&interval.before.reference));
                 assert!(revision.inputs.contains(&interval.after.reference));
-                count += 1;
+                incidents += 1;
             }
         }
     }
-    assert_eq!(count, 1, "the following unchanged native total cannot open another incident");
+    assert_eq!(incidents, 1, "neither the single conflict nor the unchanged total opens one");
 }
