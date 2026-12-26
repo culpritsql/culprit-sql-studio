@@ -2,7 +2,6 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    bind_postgres_maintenance,
 };
 use crate::capture_fixtures::{activity::activity_observation, fixture};
 use culprit_model::Counter;
@@ -64,8 +63,8 @@ fn evidence(
     let mut records = Vec::new();
     if membership == FocusedRequestMembership::Observed {
         let obs = match engine.as_str() {
-            "postgres" => bind_postgres_maintenance(
-                PostgresMaintenanceProgressObservation {
+            "postgres" => {
+                let point = PostgresMaintenanceProgressObservation {
                     observed_at: at.into(),
                     actor: focus.original.key.clone(),
                     statement: focus.statement_identity.clone(),
@@ -82,10 +81,13 @@ fn evidence(
                             ..Default::default()
                         }),
                     },
-                },
-                "pg_stat_progress_create_index",
-            )
-            .unwrap(),
+                };
+                culprit_core::Observation::engine_sample(
+                    "pg_stat_progress_create_index",
+                    point.key().unwrap(),
+                    point.into(),
+                )
+            }
             "yugabyte" => {
                 let point = YsqlMaintenanceProgressObservation {
                     observed_at: at.into(),

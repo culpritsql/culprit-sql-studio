@@ -4,7 +4,6 @@ use super::{
     FROM, FocusedRequestResult, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, UNTIL,
     focus_from_original,
 };
-use culprit_core::telemetry::bind_postgres_copy;
 use culprit_model::CaptureIdentity;
 use culprit_model::Counter;
 use culprit_model::{
@@ -130,7 +129,11 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 tuples_skipped: None,
             }),
         };
-        vec![TelemetryRecord::Operational(bind_postgres_copy(point, "pg_stat_progress_copy").unwrap())]
+        vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+            "pg_stat_progress_copy",
+            point.key().unwrap(),
+            point.into(),
+        ))]
     } else {
         vec![]
     };

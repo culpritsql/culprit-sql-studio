@@ -184,9 +184,7 @@ use culprit_protocol::QueryHistoryDescription;
 pub use culprit_protocol::diagnostic_revision::DiagnosticInvestigationOutcome;
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
-pub use current_request_work::{
-    CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_postgres_copy, mssql_request_work_observation,
-};
+pub use current_request_work::{CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, mssql_request_work_observation};
 pub(crate) fn plan_for_profile(raw: &str, profile: &culprit_model::Profile) -> culprit_model::plan::DefinitionPayload {
     culprit_plans::redact::plan_for_profile(raw, profile.plan, profile.grammar())
 }
@@ -238,7 +236,7 @@ pub use jobs::{
 pub(crate) use jobs::{
     agent_metadata_matches_source, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
 };
-pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance};
+pub use maintenance_progress::MaintenanceProgressSnapshot;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
     FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus,

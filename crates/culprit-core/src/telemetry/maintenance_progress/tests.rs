@@ -1,4 +1,4 @@
-use super::{FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage, bind_postgres_maintenance};
+use super::{FocusedRequestResult, MaintenanceProgressSnapshot, StateSourceCoverage};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
@@ -101,7 +101,11 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![bind_postgres_maintenance(base_pg_point(), "pg_stat_progress_create_index").unwrap()],
+        observations: vec![crate::Observation::engine_sample(
+            "pg_stat_progress_create_index",
+            base_pg_point().key().unwrap(),
+            base_pg_point().into(),
+        )],
     }
 }
 

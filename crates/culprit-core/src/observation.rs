@@ -111,14 +111,6 @@ impl Observation {
         Self { source: source.into(), key: key.into(), scope, identity: None, window: None, coverage: None, body }
     }
 
-    pub(crate) fn statements(source: &str, block: Box<culprit_protocol::StatementCounterBlock>) -> Result<Self> {
-        Ok(Self::sample(source, block.key()?, ObservationBody::StatementCounterBlock(block)))
-    }
-
-    pub(crate) fn all_statements(source: &str, all: Box<culprit_protocol::StatementPopulation>) -> Self {
-        Self::sample(source, culprit_protocol::StatementPopulation::KEY, ObservationBody::StatementPopulation(all))
-    }
-
     pub fn engine_sample(source: impl Into<SourceId>, key: impl Into<String>, fact: EngineFact) -> Self {
         Self::sample(source, key, ObservationBody::Engine(fact))
     }

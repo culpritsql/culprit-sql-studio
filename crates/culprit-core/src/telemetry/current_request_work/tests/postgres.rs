@@ -4,7 +4,7 @@ use super::{
     NativeIdentity, SourceObservation, SourcePartition, TelemetryRecord, focus, snapshot, source,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{FocusedSnapshotHeader, SnapshotCaptureHeader, bind_postgres_copy};
+use crate::telemetry::{FocusedSnapshotHeader, SnapshotCaptureHeader};
 use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_postgres_knowledge::request_work::{
@@ -81,7 +81,8 @@ pub(in crate::telemetry) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    input.observations = vec![bind_postgres_copy(point, input.source.clone()).unwrap()];
+    input.observations =
+        vec![crate::Observation::engine_sample(input.source.as_str(), point.key().unwrap(), point.into())];
     input
 }
 

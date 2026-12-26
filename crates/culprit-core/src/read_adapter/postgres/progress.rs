@@ -1,5 +1,6 @@
 //! Bind the selected PostgreSQL reading to the original investigation or independent Live request.
 
+use crate::Observation;
 use crate::adapter_capture::{current_work_frame, current_work_snapshot, request_frame};
 use crate::read_adapter::FrozenObservation;
 use crate::telemetry::*;
@@ -7,9 +8,13 @@ use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::{
     family::activity_point::BackendPoint,
-    request_work::acquisition::{PostgresProgressFrame, ProgressRead},
+    maintenance_progress::PostgresMaintenanceProgressObservation,
+    request_work::{
+        acquisition::{PostgresProgressFrame, ProgressRead},
+        copy::PostgresCopyWorkObservation,
+    },
 };
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{NativeReadContext, ObservedSourceId};
 
 pub struct PostgresProgressRead {
     pub progress: BoundPostgresProgress,
@@ -35,13 +40,19 @@ pub fn bind_postgres_progress(
     let focus = original.cloned().map(Box::new);
     let progress = match read.progress {
         PostgresProgressFrame::Maintenance(frame) => BoundPostgresProgress::Maintenance(
-            MaintenanceProgressSnapshot::from_read(frame.bind(focus, bind_postgres_maintenance)?)?,
+            MaintenanceProgressSnapshot::from_read(frame.bind(focus, bind_maintenance)?)?,
         ),
         PostgresProgressFrame::CurrentWork(frame) => {
-            BoundPostgresProgress::CurrentWork(current_work_snapshot(frame, focus, bind_postgres_copy)?)
+            BoundPostgresProgress::CurrentWork(current_work_snapshot(frame, focus, bind_copy)?)
         }
     };
     Ok(PostgresProgressRead { progress, actor: read.actor, sql: read.sql })
+}
+fn bind_maintenance(point: PostgresMaintenanceProgressObservation, source: ObservedSourceId) -> Result<Observation> {
+    Ok(Observation::engine_sample(source, point.key()?, point.into()))
+}
+fn bind_copy(point: PostgresCopyWorkObservation, source: ObservedSourceId) -> Result<Observation> {
+    Ok(Observation::engine_sample(source, point.key()?, point.into()))
 }
 
 use culprit_postgres_knowledge::request_work::acquisition::{FocusedProgress, MAINTENANCE_SOURCE};

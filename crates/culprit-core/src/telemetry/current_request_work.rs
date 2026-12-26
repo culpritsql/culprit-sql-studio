@@ -10,9 +10,7 @@ use culprit_protocol::NativeReadContext;
 mod mssql;
 mod native;
 pub use mssql::mssql_request_work_observation;
-mod postgres;
 pub use native::CurrentRequestWorkProfile;
-pub use postgres::bind_postgres_copy;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
