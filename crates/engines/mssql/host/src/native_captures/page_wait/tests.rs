@@ -1,6 +1,8 @@
 use super::*;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
-use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_mssql::request_work::page_waits::{
+    PageReadOnce, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 fn focus() -> ActivityWaitFocus {
     culprit_core::telemetry::fixture::recorded::page_wait_evidence_cases()
@@ -27,27 +29,65 @@ fn result(focus: &ActivityWaitFocus) -> ActivityWaitFocusResult {
         wait: PageWaitRelation::Unqualified,
     }
 }
+/// The request of the poll, whose page was read after its wait.
+fn page(focus: &ActivityWaitFocus) -> PageWaitObservation {
+    let at = focus.participant.original_observed_at.clone();
+    let numbers = focus.resource.native.id.split(':').map(|part| part.parse().unwrap()).collect::<Vec<u32>>();
+    let address = PageWaitAddress { database_id: numbers[0], file_id: numbers[1], page_id: numbers[2] };
+    PageWaitObservation {
+        source: culprit_core::source_id::PAGE_WAIT_TARGETS.into(),
+        observed_from: at.clone(),
+        observed_until: at.clone(),
+        request: focus.participant.original.clone(),
+        task_wait: None,
+        before_check: Some(PageWaitRecheck {
+            observed_at: at.clone(),
+            request: PageWaitRequestState::Missing,
+            wait: PageWaitRelation::Unqualified,
+        }),
+        after_check: None,
+        statement_identity: None,
+        plan_identity: None,
+        resource: focus.resource.clone(),
+        observed_address: Some(address),
+        resolution: PageWaitResolution::ReadOnce,
+        target: None,
+        index_operations: None,
+        read_once: Some(PageReadOnce::new(address, at.clone(), at, None)),
+    }
+}
+fn record(page: PageWaitObservation) -> TelemetryRecord {
+    TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWait(Box::new(page))),
+    ))
+}
 #[test]
-fn ended_control_requires_the_same_original_and_known_source_without_current_rows_or_page_permission() {
+fn ended_control_requires_the_same_original_and_known_source_and_only_the_page_of_that_request() {
     let focus = focus();
+    let ended = record(page(&focus));
     for request in [PageWaitRequestState::Missing, PageWaitRequestState::Changed] {
         let mut result = result(&focus);
         result.request = request;
-        require_ended_focus(&focus, &result, 0, 0).unwrap();
+        require_ended_focus(&focus, &result, &[&ended]).unwrap();
     }
-    for mutation in ["source", "request", "wait", "receipt", "native-rows", "body"] {
+    let mut other = page(&focus);
+    other.request.key.session.id = "another session".into();
+    let other = record(other);
+    for mutation in ["source", "request", "wait", "receipt", "no-row", "second-row", "another-request"] {
         let mut result = result(&focus);
-        let mut native_rows = 0;
-        let mut rows = 0;
+        let mut rows = vec![&ended];
         match mutation {
             "source" => result.source = FocusSourceState::Unverified,
             "request" => result.request = PageWaitRequestState::SameStatement,
             "wait" => result.wait = PageWaitRelation::OriginalObserved,
             "receipt" => result.focus.participant.parent.manifest_sha256 = digest(b"foreign original"),
-            "native-rows" => native_rows = 1,
-            _ => rows = 1,
+            "no-row" => rows.clear(),
+            "second-row" => rows.push(&ended),
+            _ => rows = vec![&other],
         }
-        assert!(require_ended_focus(&focus, &result, native_rows, rows).is_err(), "{mutation}");
+        assert!(require_ended_focus(&focus, &result, &rows).is_err(), "{mutation}");
     }
 }
 #[test]
@@ -98,7 +138,7 @@ fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_c
     assert_eq!(enrichment_observed(&metrics), Some(false));
     metrics.templates[0].statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     assert_eq!(enrichment_observed(&metrics), None);
-    let forbidden = "SELECT page_id FROM sys.dm_db_page_info(7,1,42,'LIMITED')";
+    let forbidden = "SELECT text FROM sys.dm_exec_sql_text(0x01)";
     metrics.templates[0].statement = DefinitionPayload::Available {
         text: forbidden.into(),
         sha256: culprit_model::Digest::sha256(forbidden.as_bytes()),

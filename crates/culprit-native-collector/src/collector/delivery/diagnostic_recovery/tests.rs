@@ -101,6 +101,7 @@ impl CapturedInvestigation {
             resolution: PageWaitResolution::Unavailable,
             target: None,
             index_operations: None,
+            read_once: None,
         };
         assert!(result.accepts_observation(&page));
         let source = CollectionDescription {
@@ -336,6 +337,7 @@ async fn owned_report_rejects_replaced_lineage_even_when_native_payload_and_rece
     episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
         observation: reference,
         blocking_contexts: vec![],
+        after_wait: false,
     }));
     let authenticated =
         authenticate_owned_report(&fixture.store, &fixture.native, &episode, &mut BTreeSet::new()).await.unwrap();

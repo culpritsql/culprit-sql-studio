@@ -91,6 +91,7 @@ fn export_engine_declarations() {
     crate::request_work::page_waits::PageIndexOperationRelation::export(&config).unwrap();
     crate::request_work::page_waits::PageIndexOperations::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitAddress::export(&config).unwrap();
+    crate::request_work::page_waits::PageReadOnce::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitRecheck::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitResolution::export(&config).unwrap();
     crate::request_work::page_waits::PageWaitObservation::<()>::export(&config).unwrap();

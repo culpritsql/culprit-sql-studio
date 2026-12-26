@@ -24,7 +24,7 @@ impl MssqlDiagnosticSignal {
             Self::PageTaskWait { .. } => [Some(Recipe::PageTaskHolders), None],
             Self::RequestMemory { .. } => [Some(Recipe::RequestMemory), None],
             Self::CompilationAdmission { .. } => [Some(Recipe::CompilationAdmission), None],
-            Self::PageWait { .. } if matches!(report, Some(MssqlDiagnosticReport::PageWait { .. })) => {
+            Self::PageWait { .. } if report.is_some_and(|report| report.found_page().is_some()) => {
                 [Some(Recipe::PageWaitWriters), Some(Recipe::PageWait)]
             }
             Self::PageWait { .. } => [Some(Recipe::PageWait), None],

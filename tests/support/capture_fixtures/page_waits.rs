@@ -551,6 +551,7 @@ fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) 
         observed_until: "2020-01-01T12:00:00.750000000Z".into(),
         request,
         task_wait: None,
+        read_once: None,
         before_check: Some(PageWaitRecheck {
             observed_at: "2020-01-01T12:00:00.300000000Z".into(),
             request: PageWaitRequestState::SameStatement,

@@ -139,6 +139,7 @@ const RESOLUTION: Record<PageWaitResolution, string> = {
   "unverified-source": key("view.page_waits.unresolved.unverified_source"),
   "unrecognized-address": key("view.page_waits.unresolved.unrecognized_address"),
   limit: key("view.page_waits.unresolved.limit"),
+  "read-once": key("ui.page_waits.resolution.read_once"),
 };
 
 const REQUEST_CHECK: Record<Exclude<PageWaitRequestState, "same-statement">, string> = {

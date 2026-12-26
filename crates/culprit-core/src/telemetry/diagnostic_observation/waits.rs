@@ -112,7 +112,7 @@ impl DiagnosticEpisode {
     pub(super) fn count_sample(&mut self, seen: &[&ActivityObservation], long: &[LongRequest], watch: &PollWatch) {
         if self.signal.is_only_slow() {
             let case = too_long_again(self.long_runs(), seen, long, watch);
-            if asks_about_another_run(self.long_runs(), &case, self.report.is_some(), self.issue.as_ref()) {
+            if asks_about_another_run(self.long_runs(), &case, self.has_answer(), self.issue.as_ref()) {
                 (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
             }
             self.recurrence = Some(Recurrence::Runs(case));
@@ -121,7 +121,7 @@ impl DiagnosticEpisode {
         let Some(resource) = self.signal.contended_resource() else { return };
         let waiters = u32::try_from(seen.len()).unwrap_or(u32::MAX);
         let case = seen_again(self.seen_waits(), resource, waiters, watch);
-        if asks_again(&case, self.report.is_some(), self.issue.as_ref()) {
+        if asks_again(&case, self.has_answer(), self.issue.as_ref()) {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
         }
         self.recurrence = Some(Recurrence::Wait(case));
@@ -130,7 +130,7 @@ impl DiagnosticEpisode {
     /// Whether a later poll can raise its general question once more, although a read for it has ended.
     pub fn may_ask_again(&self) -> bool {
         let comes_back = self.seen_waits().is_some() || self.long_runs().is_some_and(|runs| !runs.keys.is_empty());
-        comes_back && may_ask_again(self.report.is_some(), self.analysis.needs_work(), self.issue.as_ref())
+        comes_back && may_ask_again(self.has_answer(), self.analysis.needs_work(), self.issue.as_ref())
     }
 }
 

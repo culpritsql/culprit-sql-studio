@@ -35,6 +35,7 @@ mod current_request_work;
 mod investigations;
 mod limits;
 mod long_runs;
+mod page_read_once;
 mod page_writers;
 mod partitions;
 mod planning;
@@ -1097,6 +1098,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
         resolution: PageWaitResolution::Unavailable,
         target: None,
         index_operations: None,
+        read_once: None,
     };
     let focused =
         focus_frame(focus.clone(), PageWaitRequestState::SameStatement, PageWaitRelation::OriginalObserved, vec![page]);

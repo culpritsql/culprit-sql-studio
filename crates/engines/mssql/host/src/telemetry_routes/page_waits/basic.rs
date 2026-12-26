@@ -5,6 +5,7 @@ use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
+    busy_page::PageContent,
     capture::{ActivityRequestSelector, AskedRequests},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -84,6 +85,8 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
             Ok(vec![azure_platform()]),
             Ok(vec![page_context(5)]),
             Ok(vec![page_context(5)]),
+            Ok(vec![healthy_resources()]),
+            Ok(vec![header_row(0, 4144)]),
             Ok(vec![page_context(5)]),
             Ok(vec![page_context(5)]),
         ],
@@ -100,7 +103,7 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     else {
         panic!("expected focused page wait result")
     };
-    assert_eq!(snapshot.records, 0);
+    assert_eq!(snapshot.records, 1);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert_eq!(result.request, PageWaitRequestState::Missing);
     let CollectionSelection::Snapshot {
@@ -111,14 +114,23 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
         panic!("expected wait focus")
     };
     assert_eq!(result.focus, **focus);
-    assert_eq!(source.query_count(), 4);
-    assert!(matches!(
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap(),
-        CollectionRead::Page { records, next_cursor: None } if records.is_empty()
-    ));
-    assert_eq!(source.query_count(), 4, "paging the retained terminal outcome performs no native work");
+    assert_eq!(source.query_count(), 6);
+    let CollectionRead::Page { records, next_cursor: None } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!("expected operational page")
+    };
+    let [record] = records.as_slice() else { panic!("the page is the one thing that is still there") };
+    let exported = export_roundtrip(&description, "ended-child", record.clone());
+    let TelemetryRecord::Operational(row) = exported.record else { panic!("expected operational record") };
+    let page = row.body.page_wait().unwrap();
+    assert_eq!(page.request, focus.participant.original, "the poll saw this request, and no later one replaces it");
+    assert!(page.target.is_none() && page.statement_identity.is_none());
+    assert_eq!(page.resolution, PageWaitResolution::ReadOnce);
+    assert!(matches!(page.content(), Some(PageContent::Table(table)) if table.name == "orders"));
+    assert_eq!(source.query_count(), 6, "paging the retained terminal outcome performs no native work");
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 5);
+    assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

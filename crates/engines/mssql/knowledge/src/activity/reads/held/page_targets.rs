@@ -9,6 +9,7 @@ pub mod file_epoch;
 pub mod focus;
 pub mod holders;
 pub mod index_context;
+mod page_alone;
 
 pub mod participants;
 pub mod rows;
@@ -675,6 +676,7 @@ fn finish(
                 statement_identity: candidate.statement_identity,
                 plan_identity: candidate.plan_identity,
                 index_operations: candidate.index_operations,
+                read_once: None,
             })
         })
         .collect::<Result<Vec<_>>>()?;

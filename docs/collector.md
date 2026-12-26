@@ -619,6 +619,11 @@ SQL Server can show a request as `AWAITING COMMAND`, without an active statement
 Its wait is followed up like any other. The rechecks compare its login, request and start time, and it stays the
 same request only while it still has no statement. The report says that there is no SQL to show. When SQL Server
 named no session as the holder, the report says that too and offers no current session instead.
+Most waits for a page in memory are over within milliseconds, before the question about them arrives. The question then
+reads the page once and says which table or index it belongs to, and how long after the poll it was read. During the wait
+it can still have belonged to another table, so this makes nobody responsible, and after two minutes the page isn't read
+any more. In tempdb, pages change hands so quickly that only a system table counts. The question does the same for a
+request that waits for a page of tempdb while it works in another database.
 Statement links require matching statement checks and trusted source context; plan links require matching native
 plans too. Unresolved context outside the database remains unowned. Equal page metadata does not establish
 continuous physical identity, a latch holder or an exact causal share. Parallel workers keep separate capture-local

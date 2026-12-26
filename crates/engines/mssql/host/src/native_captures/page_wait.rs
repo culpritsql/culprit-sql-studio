@@ -93,19 +93,20 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
     else {
         return Err(Error::invalid("native followup lost its original typed focus"));
     };
-    require_ended_focus(&focus, result, snapshot.records, detail.records.len())?;
+    let records = detail.records.iter().map(|row| &row.record).collect::<Vec<_>>();
+    let page = require_ended_focus(&focus, result, &records)?;
     let enrichment_observed = enrichment_observed(
         detail.manifest.read_metrics.as_ref().ok_or_else(|| Error::invalid("native read metrics absent"))?,
     );
     if enrichment_observed == Some(true) {
-        return Err(Error::invalid("ended focus performed header or SQL enrichment"));
+        return Err(Error::invalid("ended focus read the SQL of another request"));
     }
     let report = original.with_activity_frame(|frame| {
         let [coverage] = snapshot.sources.as_slice() else {
             return Err(Error::invalid("native source coverage changed"));
         };
         culprit_core::analysis::page_waits::explain(
-            &[],
+            &[page],
             Some(&SourceOutcome {
                 source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
                 state: coverage.state,
@@ -126,7 +127,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
             "original_manifest":original.manifest,"original_reference":focus.participant.parent,
             "focused_manifest":detail.manifest,"report":report,
             "native_request_outcome":result.request,"current_page_rows":snapshot.records,
-            "header_or_sql_enrichment_observed":enrichment_observed,"header_lookup_eligible":result.permits_page_lookup(),
+            "sql_enrichment_observed":enrichment_observed,"page_read_once":page.read_once,"header_lookup_eligible":result.permits_page_lookup(),
             "original_sealed_files_reverified":true,"actors_joined":completed.len(),
             "completed_fixture_inserts":completed.iter().map(|worker|worker.inserts).sum::<u64>(),
             "baseline_captures":baseline_captures,"baseline_capture_limit":MAX_BASELINES,
@@ -197,24 +198,27 @@ fn select_original(capture: &Captured) -> Result<Option<ActivityWaitFocus>> {
     Ok(None)
 }
 
-fn require_ended_focus(
+/// The one row that is left is the request of the poll. Its page was read once, or the row says why not.
+fn require_ended_focus<'a>(
     expected: &ActivityWaitFocus,
     result: &ActivityWaitFocusResult,
-    native_rows: u32,
-    rows: usize,
-) -> Result<()> {
+    records: &[&'a TelemetryRecord],
+) -> Result<&'a PageWaitObservation> {
+    let page = match records {
+        [TelemetryRecord::Operational(row)] => row.body.page_wait(),
+        _ => None,
+    };
     if !result.is_valid()
         || result.focus != *expected
         || result.source != FocusSourceState::Matched
         || !matches!(result.request, PageWaitRequestState::Missing | PageWaitRequestState::Changed)
         || result.wait != PageWaitRelation::Unqualified
-        || native_rows != 0
-        || rows != 0
         || result.permits_page_lookup()
     {
         return Err(Error::invalid("ended native work was replaced or promoted to a current mapped page"));
     }
-    Ok(())
+    page.filter(|page| page.request == expected.participant.original && page.came_after_wait())
+        .ok_or_else(|| Error::invalid("ended native work left no page, or the page of another request"))
 }
 /// Restricted/oversized accounting previews cannot prove zero enrichment. The typed source still must
 /// refuse lookup and publish no current page; visible forbidden work remains a hard fixture failure.
@@ -223,7 +227,7 @@ fn enrichment_observed(metrics: &ReadWorkMetrics) -> Option<bool> {
     for template in &metrics.templates {
         match &template.statement {
             DefinitionPayload::Available { text, .. } => {
-                if text.contains("sys.dm_db_page_info(") || text.contains("sys.dm_exec_sql_text(") {
+                if text.contains("sys.dm_exec_sql_text(") {
                     return Some(true);
                 }
             }
@@ -247,7 +251,7 @@ fn require_original_incident(focus: &ActivityWaitFocus, report: &PageWaitReport)
         || incident.resource != focus.resource
         || incident.observed_at != focus.participant.original_observed_at
         || incident.sql != expected_sql
-        || !report.entries.is_empty()
+        || report.entries.iter().any(|entry| entry.request_key != focus.participant.original.key)
     {
         return Err(Error::invalid("retired incident borrowed a later request, SQL or page target"));
     }

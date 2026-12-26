@@ -191,6 +191,7 @@ fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
             }),
         })),
         index_operations: None,
+        read_once: None,
     }
 }
 

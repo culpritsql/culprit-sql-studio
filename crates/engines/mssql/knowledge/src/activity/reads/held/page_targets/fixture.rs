@@ -165,6 +165,11 @@ pub fn header(ordinal: usize, page: i64) -> NativeRow {
     )
 }
 
+/// What one look at a page reads, if its waiter can't be followed to it.
+pub fn one_look(header: NativeRow) -> [ReadResult<Vec<NativeRow>>; 2] {
+    [Ok(vec![healthy_resources()]), Ok(vec![header])]
+}
+
 pub fn successful_replies(rows: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     let participants = rows.iter().enumerate().map(|(index, row)| participant(index, row)).collect::<Vec<_>>();
     let addresses = rows

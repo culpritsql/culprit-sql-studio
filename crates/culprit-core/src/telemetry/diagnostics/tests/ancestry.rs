@@ -26,6 +26,7 @@ fn one_ancestry_walk_preserves_original_positions_and_independent_first_latest_p
     row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
         observation: result.clone(),
         blocking_contexts: vec![],
+        after_wait: false,
     }));
     row.episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     row.inputs.push(result.clone());

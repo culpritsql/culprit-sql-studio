@@ -809,6 +809,7 @@ fn coordinator_focus_cannot_accept_a_parallel_task_with_the_same_request_and_pag
         resolution: PageWaitResolution::UnverifiedSource,
         target: None,
         index_operations: None,
+        read_once: None,
     };
     assert!(page.is_valid());
     assert!(result.accepts_observation(&page));

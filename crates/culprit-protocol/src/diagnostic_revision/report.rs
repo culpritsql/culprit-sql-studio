@@ -7,6 +7,9 @@ use ts_rs::TS;
 pub trait NativeAnswer {
     fn inputs(&self) -> DiagnosticInputs<'_>;
     fn roles_are_valid(&self) -> bool;
+    /// Whether the question reached the server while there was still something to see. What was read later can be worth
+    /// showing, but it doesn't answer the question.
+    fn came_in_time(&self) -> bool;
 }
 
 /// A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
@@ -49,6 +52,11 @@ impl<Verdict: Copy, Native> DiagnosticReport<Verdict, Native> {
 }
 
 impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
+    /// Whether it answers the question that it belongs to.
+    pub fn came_in_time(&self) -> bool {
+        if let Self::Native(answer) = self { answer.came_in_time() } else { true }
+    }
+
     fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
             Self::OriginalObservation { observation, peers, definitions, .. } => {

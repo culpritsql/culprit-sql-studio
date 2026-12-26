@@ -466,6 +466,7 @@ fn attach_page_report(input: &DiagnosticInput, episode_id: &str, focus: &Activit
     episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
         observation: input.rows[0].reference.clone(),
         blocking_contexts: vec![],
+        after_wait: false,
     }));
     let analyzed_at = "2026-11-14T08:03:00Z";
     let mut revision = DiagnosticRevision::between(Some(before), episode, analyzed_at).unwrap().unwrap();
@@ -523,6 +524,7 @@ fn a_valid_page_report_cannot_be_attached_to_another_native_actor_in_the_same_da
         resolution: PageWaitResolution::Unavailable,
         target: None,
         index_operations: None,
+        read_once: None,
     };
     let result = ActivityWaitFocusResult {
         focus: question.clone(),

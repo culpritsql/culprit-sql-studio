@@ -1,11 +1,14 @@
 use super::fixture::{lookup, lookup_with};
 use super::*;
 use crate::activity::reads::held::fixture::awaiting_command;
-use crate::activity::reads::held::page_targets::fixture::{context, page_wait, reader, successful_replies};
-use crate::row::{Val, replace};
+use crate::activity::reads::held::page_targets::fixture::{
+    context, header, healthy_resources, one_look, page_wait, reader, successful_replies,
+};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::refusal;
 use crate::sql_parameter::SqlParameter;
-use culprit_model::NativeIdentity;
-use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_model::{ErrorCode, NativeIdentity};
+use culprit_protocol::{CollectionStop, SourceShutdown, request_work::RequestOrigin};
 
 #[tokio::test]
 async fn focus_uses_only_the_original_native_request_and_retains_baseline_context_separately() {
@@ -117,7 +120,7 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
 }
 
 #[tokio::test]
-async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replacement_reads() {
+async fn a_changed_request_or_wait_never_takes_the_place_of_the_original_one() {
     let original = page_wait(42, "PAGELATCH_EX", "7:1:4144");
     let lookup = lookup(&original);
     for (field, value, request, wait) in [
@@ -144,19 +147,19 @@ async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replaceme
         ),
     ] {
         let changed = replace(&original, &[(field, value)]);
-        let mut native = reader(vec![Ok(vec![context()]), Ok(vec![changed]), Ok(vec![context()])]);
+        // Nobody knows whether a request without its statement still waits. Then nobody looks at the page either.
+        let is_over = request != PageWaitRequestState::Unverified;
+        let mut replies = vec![Ok(vec![context()]), Ok(vec![changed])];
+        replies.extend(one_look(header(0, 4144)).into_iter().filter(|_| is_over));
+        replies.push(Ok(vec![context()]));
+        let mut native = reader(replies);
         let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
         assert_eq!(check.request, request, "{field}");
         assert_eq!(check.wait, wait, "{field}");
-        assert!(capture.snapshot.observations.is_empty());
-        assert_eq!(native.query_count(), 3);
-        assert!(
-            native
-                .session()
-                .calls
-                .iter()
-                .all(|call| !call.sql.contains("sys.dm_db_page_info(") && !call.sql.contains("sys.dm_exec_sql_text("))
-        );
+        assert!(capture.snapshot.observations.is_empty(), "nothing of the later request is kept");
+        assert_eq!(check.page.is_some(), is_over, "{field}");
+        assert_eq!(native.query_count(), if is_over { 5 } else { 3 });
+        assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_exec_sql_text(")));
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -164,13 +167,127 @@ async fn changed_generation_statement_or_wait_cannot_trigger_header_or_replaceme
 #[tokio::test]
 async fn absent_original_does_not_get_replaced_by_another_active_page_waiter() {
     let lookup = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
-    let mut native = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]);
+    let mut native = reader(after_the_wait(header(0, 4144)));
     let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
     assert_eq!(check.request, PageWaitRequestState::Missing);
     assert!(!check.permits_page_lookup(lookup.origin.as_origin().observed_at));
     assert!(capture.snapshot.observations.is_empty());
-    assert_eq!(native.query_count(), 3);
+    assert_eq!(native.query_count(), 5);
     assert!(native.session().calls[1].sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
+}
+
+/// The replies of a follow-up whose request has gone.
+fn after_the_wait(page: NativeRow) -> Vec<crate::session::ReadResult<Vec<NativeRow>>> {
+    let mut replies = vec![Ok(vec![context()]), Ok(vec![context()])];
+    replies.extend(one_look(page));
+    replies.push(Ok(vec![context()]));
+    replies
+}
+
+/// What the read says about the page alone, and with how many statements.
+async fn alone(resource: &str, replies: Vec<crate::session::ReadResult<Vec<NativeRow>>>) -> (PageAlone, u32) {
+    let lookup = lookup(&page_wait(42, "PAGELATCH_EX", resource));
+    let mut native = reader(replies);
+    let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert!(capture.snapshot.observations.is_empty());
+    let queries = native.query_count();
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    (check.page.unwrap(), queries)
+}
+
+#[tokio::test]
+async fn a_page_is_read_once_after_its_wait_and_says_whom_it_belongs_to() {
+    let (page, queries) = alone("7:1:4144", after_the_wait(header(0, 4144))).await;
+    assert_eq!((page.resolution, queries), (PageWaitResolution::ReadOnce, 5));
+    assert_eq!(page.address, PageWaitAddress { database_id: 7, file_id: 1, page_id: 4144 });
+    let read = page.read.unwrap();
+    assert_eq!((page.checked_at, &read.observed_at), (read.observed_at.clone(), &read.observed_at));
+    let owner = read.owner().unwrap();
+    assert_eq!((owner.name.as_str(), owner.index_name.as_deref()), ("orders", Some("PK_orders")));
+}
+
+#[tokio::test]
+async fn a_page_that_nobody_can_read_says_why() {
+    let nothing = || vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])];
+    let (space, queries) = alone("7:1:8088", nothing()).await;
+    assert_eq!(
+        (space.resolution, space.read, queries),
+        (PageWaitResolution::ReadOnce, None, 3),
+        "the number is enough"
+    );
+    let (elsewhere, queries) = alone("9:1:4144", nothing()).await;
+    assert_eq!((elsewhere.resolution, queries), (PageWaitResolution::OutsideDatabase, 3));
+
+    let refused = |code, number| {
+        let mut replies = after_the_wait(header(0, 4144));
+        replies[3] = Err(refusal(code, number));
+        replies
+    };
+    let (denied, _) = alone("7:1:4144", refused(ErrorCode::PermissionDenied, 297)).await;
+    assert_eq!((denied.resolution, denied.read), (PageWaitResolution::PermissionDenied, None));
+    let (unsupported, _) = alone("7:1:4144", refused(ErrorCode::Unsupported, 208)).await;
+    assert_eq!((unsupported.resolution, unsupported.read), (PageWaitResolution::Unsupported, None));
+
+    let gone = ["database_id", "file_id", "page_id", "object_id", "index_id", "partition_id"];
+    let gone = replace(&header(0, 4144), &gone.map(|field| (field, Val::Null)));
+    let (gone, _) = alone("7:1:4144", after_the_wait(gone)).await;
+    assert_eq!(gone.resolution, PageWaitResolution::ReadOnce);
+    assert!(gone.read.unwrap().owner().is_none(), "the file no longer has this page");
+}
+
+/// Tempdb belongs to everybody, so a request of any other database waits for its pages.
+#[tokio::test]
+async fn a_page_of_tempdb_is_read_for_a_request_of_another_database() {
+    let system_table = replace(
+        &header(0, 122),
+        &[
+            ("target_database_id", Val::Int(2)),
+            ("database_id", Val::Int(2)),
+            ("object_id", Val::Int(34)),
+            ("catalog_object_id", Val::Int(34)),
+            ("schema_name", Val::Text("sys".into())),
+            ("object_name", Val::Text("sysschobjs".into())),
+        ],
+    );
+    let waiter = page_wait(42, "PAGELATCH_EX", "2:1:122");
+    let lookup = lookup(&waiter);
+    for (still_waits, frame) in [(false, context()), (true, waiter)] {
+        let mut replies = after_the_wait(system_table.clone());
+        replies[1] = Ok(vec![frame]);
+        let mut native = reader(replies);
+        let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+        assert_eq!(check.permits_page_lookup(lookup.origin.as_origin().observed_at), still_waits);
+        assert!(capture.snapshot.observations.is_empty());
+        let page = check.page.unwrap();
+        assert_eq!(page.read.unwrap().owner().unwrap().name, "sysschobjs");
+        let sql = &native.session().calls[3].sql;
+        assert!(sql.contains("sys.dm_db_page_info(2,") && sql.contains("tempdb.sys.all_objects"), "{sql}");
+        assert_eq!(native.query_count(), 5);
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn a_page_is_not_read_when_the_poll_was_too_long_ago() {
+    let mut lookup = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    lookup.origin = RequestOrigin { observed_at: "2020-01-01T05:57:59Z", ..lookup.origin.as_origin() }.into_owned();
+    let mut native = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]);
+    let (_, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
+    assert_eq!(check.request, PageWaitRequestState::Missing);
+    assert!(check.page.is_none(), "the table would say nothing about the wait any more");
+    assert_eq!(native.query_count(), 3);
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_page_is_not_read_while_the_database_is_busy() {
+    let lookup = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let busy = replace(&healthy_resources(), &[("avg_cpu_percent", Val::Float(80.0))]);
+    let mut native = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![busy])]);
+    let error = native.read_page_wait_focus(&lookup, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::Pressure);
+    assert_eq!(native.query_count(), 3);
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -253,12 +370,14 @@ async fn a_request_between_commands_is_the_same_only_while_nothing_about_it_chan
         ("no wait", vec![("wait_type", Val::Null)], same(PageWaitRelation::NoLongerObserved)),
         ("another page", vec![("wait_resource", Val::Text("7:1:4145".into()))], same(PageWaitRelation::Different)),
     ] {
-        let current = replace(&original, &change);
-        let mut native = reader(vec![Ok(vec![context()]), Ok(vec![current]), Ok(vec![context()])]);
+        let mut replies = after_the_wait(header(0, 4144));
+        replies[1] = Ok(vec![replace(&original, &change)]);
+        let mut native = reader(replies);
         let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
         assert_eq!((check.request, check.wait), expected, "{what}");
         assert!(capture.snapshot.observations.is_empty(), "{what}");
-        assert_eq!(native.query_count(), 3, "{what}: no page was read");
+        assert_eq!(check.page.unwrap().resolution, PageWaitResolution::ReadOnce, "{what}");
+        assert_eq!(native.query_count(), 5, "{what}: the page was read once, and not for the next command");
         assert_eq!(native.close().await, SourceShutdown::Quiescent);
     }
 }

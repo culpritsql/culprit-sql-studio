@@ -1011,6 +1011,7 @@ fn focused_frame(
                 resolution,
                 target: None,
                 index_operations: None,
+                read_once: None,
             };
             assert!(page.is_valid());
             TelemetryRecord::Operational(culprit_core::Observation::sample(

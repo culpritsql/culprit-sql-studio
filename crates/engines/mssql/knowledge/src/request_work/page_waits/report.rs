@@ -13,8 +13,8 @@ use culprit_model::{
 };
 
 use super::{
-    MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
-    PageTargetIdentityBasis, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
+    MAX_PAGE_WAIT_OBSERVATIONS, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
+    PageTargetIdentityBasis, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
     PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, busy_page::PageContent,
 };
 use crate::catalog::index_operations::MssqlIndexCounter;
@@ -127,31 +127,27 @@ enum Investigation {
     },
     MemoryTarget(PageWaitTargetKind),
     MemoryLeaf(LeafPosition),
+    /// The page is known, and what the requests did with it isn't.
+    NextWait,
 }
 
 impl Investigation {
     fn for_observation<Request>(observation: &PageWaitObservation<Request>, wait: WaitKind) -> Self {
-        let Some(target) = &observation.target else {
-            return Self::Unresolved;
-        };
+        let Some(content) = observation.content() else { return Self::Unresolved };
         if matches!(wait, WaitKind::Io) {
-            Self::Storage
-        } else if let content = content(target)
-            && let Some(advice) = content.advice()
-        {
-            Self::Content { explained: content.explain(&[]), advice }
-        } else if let Some(position) = LeafPosition::from_target(target) {
-            Self::MemoryLeaf(position)
-        } else {
-            Self::MemoryTarget(target.kind)
+            return Self::Storage;
+        }
+        if let Some(advice) = content.advice() {
+            return Self::Content { explained: content.explain(&[]), advice };
+        }
+        match (&observation.target, content) {
+            (Some(target), _) => {
+                LeafPosition::from_target(target).map_or(Self::MemoryTarget(target.kind), Self::MemoryLeaf)
+            }
+            (None, PageContent::FreeSpace { kind, .. }) => Self::MemoryTarget(kind),
+            (None, _) => Self::NextWait,
         }
     }
-}
-
-fn content(target: &MappedPageTarget) -> PageContent<'_> {
-    let header = &target.header;
-    let page = PageWaitAddress { database_id: header.database_id, file_id: header.file_id, page_id: header.page_id };
-    PageContent::new(page, target.object.as_ref())
 }
 
 enum IndexPoint {
@@ -303,6 +299,9 @@ fn render<Request: PageWaitRequest>(
         if let Investigation::Content { explained, .. } = &case.investigation {
             details.push(explained.clone());
         }
+    } else if let Some(content) = observation.content() {
+        details.push(content.explain(&[]));
+        details.extend(observation.how_owner_is_known(&content));
     } else {
         details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
     }
@@ -471,6 +470,7 @@ fn unresolved_message(resolution: PageWaitResolution) -> &'static str {
         PageWaitResolution::Limit => key!("view.page_waits.unresolved.limit"),
         // is_valid rejects an observed-at-both-bounds row without its native target.
         PageWaitResolution::ObservedAtBothBounds => key!("view.page_waits.unresolved.unavailable"),
+        PageWaitResolution::ReadOnce => key!("view.page_waits.page.unknown"),
     }
 }
 
@@ -497,6 +497,7 @@ fn investigation_message(investigation: Investigation) -> Message {
         Investigation::Unresolved => key!("view.page_waits.investigation.unresolved"),
         Investigation::Storage => key!("view.page_waits.investigation.io"),
         Investigation::MemoryLeaf(_) => key!("view.page_waits.investigation.leaf_position"),
+        Investigation::NextWait => key!("view.page_waits.unexplained.action"),
         Investigation::MemoryTarget(kind) => match kind {
             PageWaitTargetKind::IndexLeaf => key!("view.page_waits.investigation.leaf"),
             PageWaitTargetKind::IndexBranch => key!("view.page_waits.investigation.branch"),

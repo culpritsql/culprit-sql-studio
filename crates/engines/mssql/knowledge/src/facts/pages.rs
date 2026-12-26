@@ -4,6 +4,7 @@ use super::MssqlFact;
 use crate::{
     dataset::MssqlDataset,
     request_work::page_waits::{
+        PageWaitObservation,
         budget::{record_limit, writer_record_limit},
         capture::{ActivityRequestSelector, PagePopulation, PagePopulationSelection, PageWaitFocusCheck},
         focus::{PageFollowup, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
@@ -74,11 +75,12 @@ impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
         }
     }
 
+    /// The scope of the read, and the row that a check adds when it couldn't follow the request to its page.
     pub fn population_scope<Source, Row>(
         self,
         context: &NativeReadContext,
         check: Option<PageWaitFocusCheck>,
-    ) -> Result<MssqlFact<RequestPoint<N, L>, Source, Row>>
+    ) -> Result<(MssqlFact<RequestPoint<N, L>, Source, Row>, Option<PageWaitObservation<RequestPoint<N, L>>>)>
     where
         N: Clone,
         L: Clone,
@@ -91,12 +93,14 @@ impl<N: RequestSession, L: ActivityLock> PageSelection<'_, RequestPoint<N, L>> {
                 }
                 Some(activity.clone())
             }
-            (Self::Focused { focus, .. }, Some(check)) => {
-                return Ok(MssqlFact::FocusedPageWaitScope { result: Box::new(check.bind(focus)?) });
+            (Self::Focused { focus, .. }, Some(mut check)) => {
+                let page = check.page_alone(focus);
+                return Ok((MssqlFact::FocusedPageWaitScope { result: Box::new(check.bind(focus)?) }, page));
             }
             _ => return Err(invalid_data()),
         };
-        Ok(MssqlFact::PageWaitTargetsScope { database_writable: context.database_writable, original_activity })
+        let database_writable = context.database_writable;
+        Ok((MssqlFact::PageWaitTargetsScope { database_writable, original_activity }, None))
     }
 
     pub fn followup_scope<Source, Row>(

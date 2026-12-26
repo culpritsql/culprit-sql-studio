@@ -538,6 +538,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         wrong.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
             observation: reference,
             blocking_contexts: vec![],
+            after_wait: false,
         }));
         assert!(!wrong.is_valid(), "a holder result cannot satisfy a coordinator or writer question");
     }

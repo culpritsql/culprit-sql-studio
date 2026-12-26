@@ -22,6 +22,10 @@ pub enum MssqlDiagnosticReport {
     PageWait {
         observation: DiagnosticEvidenceRef,
         blocking_contexts: Vec<DiagnosticEvidenceRef>,
+        /// The wait was already over, so this only says what the page belonged to by then.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        after_wait: bool,
     },
     PageWaitWriters {
         observation: DiagnosticEvidenceRef,
@@ -43,6 +47,11 @@ pub enum MssqlDiagnosticReport {
     },
 }
 impl MssqlDiagnosticReport {
+    /// The read that found the page while somebody waited for it. Its writers can be looked for.
+    pub fn found_page(&self) -> Option<&DiagnosticEvidenceRef> {
+        if let Self::PageWait { observation, after_wait: false, .. } = self { Some(observation) } else { None }
+    }
+
     pub fn answers(&self, signal: &crate::diagnostic_signal::MssqlDiagnosticSignal) -> bool {
         use crate::diagnostic_signal::MssqlDiagnosticSignal as Signal;
         matches!(
@@ -58,7 +67,7 @@ impl MssqlDiagnosticReport {
 impl culprit_protocol::diagnostic_revision::NativeAnswer for MssqlDiagnosticReport {
     fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
-            Self::PageWait { observation, blocking_contexts } => {
+            Self::PageWait { observation, blocking_contexts, .. } => {
                 DiagnosticInputs::from_observation(observation, blocking_contexts)
             }
             Self::PageWaitWriters { observation, page, candidates, blocking_contexts } => DiagnosticInputs {
@@ -78,6 +87,10 @@ impl culprit_protocol::diagnostic_revision::NativeAnswer for MssqlDiagnosticRepo
                 DiagnosticInputs::from_observation(&report.observation, &report.gateways)
             }
         }
+    }
+
+    fn came_in_time(&self) -> bool {
+        !matches!(self, Self::PageWait { after_wait: true, .. })
     }
 
     fn roles_are_valid(&self) -> bool {

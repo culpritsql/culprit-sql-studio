@@ -1,7 +1,8 @@
 //! A checked page may justify a later writer or holder question. It says nothing about whether others still wait for it.
 use super::MssqlDiagnosticReport;
 use crate::request_work::page_waits::{
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, RequestPageEvidence,
+    busy_page::PageContent,
     focus::{ActivityWaitFocusResult, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
     writers::{PageWaitWriterObservation, PageWriterTargetState},
@@ -47,24 +48,36 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
         page: &PageWaitObservation<RequestPoint<N, L>>,
         blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
-        let report = MssqlDiagnosticReport::PageWait { observation: receipt.clone(), blocking_contexts };
+        let of = |after_wait| MssqlDiagnosticReport::PageWait {
+            observation: receipt.clone(),
+            blocking_contexts,
+            after_wait,
+        };
         if page.target.is_some() && PageWaitWriterFocus::eligibility(source, page, &self.focus).is_err() {
-            return FocusResult::analyzed(report);
+            return FocusResult::analyzed(of(false));
         }
         let issue = match page.resolution {
             PageWaitResolution::Limit => Issue::BudgetExhausted,
             PageWaitResolution::Unsupported | PageWaitResolution::OutsideDatabase => Issue::Unsupported,
+            // The next question would be refused as well.
+            PageWaitResolution::PermissionDenied => Issue::EvidenceUnavailable,
+            // What the page belonged to later is worth showing. The next wait for it can still show more.
+            _ if page.came_after_wait() => {
+                return FocusResult::unresolved(Some(of(true)), Issue::NativeContextGone).with_gaps();
+            }
+            // The request still waits, and nobody can say more about a page of another database.
+            PageWaitResolution::ReadOnce if page.content().is_some_and(|content| content != PageContent::Unknown) => {
+                return FocusResult::analyzed(of(false));
+            }
             _ => Issue::EvidenceUnavailable,
         };
-        FocusResult::partial(Some(report), issue)
+        FocusResult::partial(Some(of(false)), issue)
     }
 
     fn missing_page_issue(&self) -> Issue {
-        match (self.source, self.request) {
-            (FocusSourceState::Changed, _) => Issue::SourceChanged,
-            (FocusSourceState::Matched, PageWaitRequestState::Missing | PageWaitRequestState::Changed) => {
-                Issue::NativeContextGone
-            }
+        match self.source {
+            FocusSourceState::Changed => Issue::SourceChanged,
+            FocusSourceState::Matched if self.request.ends_wait(self.wait) => Issue::NativeContextGone,
             _ => Issue::EvidenceUnavailable,
         }
     }

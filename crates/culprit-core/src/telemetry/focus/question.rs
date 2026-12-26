@@ -82,7 +82,7 @@ impl DiagnosticFocus {
         match self.origin() {
             Origin::Execution(_) => false,
             Origin::Source(focus) => focus.cannot_wait(),
-            Origin::Request(_) => episode.report.is_none(),
+            Origin::Request(_) => !episode.has_answer(),
         }
     }
     pub fn activity_participant(&self) -> Option<&ActivityRequestFocus> {

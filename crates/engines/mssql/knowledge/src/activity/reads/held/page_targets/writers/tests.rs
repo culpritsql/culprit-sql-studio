@@ -193,6 +193,16 @@ async fn vanished_wait_or_changed_mapping_withholds_contemporary_writers_and_ear
 }
 
 #[tokio::test]
+async fn nobody_reads_the_page_again_once_its_waiter_has_gone() {
+    let focus = writer_lookup().await;
+    let mut owner = reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]);
+    let result = owner.read_page_wait_writers(&focus, native_wire_size).await.unwrap().read;
+    assert_eq!(result.observation.target_state, PageWriterTargetState::NoLongerObserved);
+    assert_eq!(owner.query_count(), 3, "the question already knows whom the page belongs to");
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
 async fn missing_current_index_catalog_name_is_unavailable_not_a_different_write_target() {
     let focus = writer_lookup().await;
     let mut supplied = replies();

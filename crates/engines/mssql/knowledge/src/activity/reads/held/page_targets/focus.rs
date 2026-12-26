@@ -3,13 +3,31 @@ use super::*;
 use crate::activity::reads::held::RequestLocator;
 use crate::activity::reads::held::participants::Check;
 
+use crate::request_work::page_waits::RequestPageEvidence;
 use crate::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup};
+
+/// What to do if the request can't be followed to its page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Otherwise {
+    Stop,
+    /// Look at the page alone. It can still tell what it belongs to.
+    ReadPage,
+}
 
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn read_page_wait_focus(
         &mut self,
         lookup: &PageWaitLookup,
         resource: Option<(&SharedResourceIdentity, &SourcePartition)>,
+    ) -> Result<(PageWaitCapture, PageWaitFocusCheck)> {
+        self.follow_page_wait(lookup, resource, Otherwise::ReadPage).await
+    }
+
+    pub(super) async fn follow_page_wait(
+        &mut self,
+        lookup: &PageWaitLookup,
+        resource: Option<(&SharedResourceIdentity, &SourcePartition)>,
+        otherwise: Otherwise,
     ) -> Result<(PageWaitCapture, PageWaitFocusCheck)> {
         let origin = lookup.origin.as_origin();
         if !RequestLocator::accepts(origin.work()) {
@@ -51,9 +69,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
             recheck.as_ref().map_or((PageWaitRequestState::Missing, PageWaitRelation::Unqualified), |check| {
                 (check.request, check.wait)
             });
-        let mut result =
-            PageWaitFocusCheck { observed_from: current.at, observed_until: frame.context.at.clone(), request, wait };
-        let capture = if result.permits_page_lookup(origin.observed_at) {
+        let mut result = PageWaitFocusCheck {
+            observed_from: current.at,
+            observed_until: frame.context.at.clone(),
+            request,
+            wait,
+            page: None,
+        };
+        let still_waits = result.permits_page_lookup(origin.observed_at);
+        let address = PageAddress::parse(&lookup.resource.native.id);
+        // Everybody shares tempdb, so a request of another database can't be followed to its pages.
+        let elsewhere =
+            address.is_some_and(|address| shared_tempdb::Context::accepts(address) && !initial.accepts(address));
+        let capture = if still_waits && !elsewhere {
             // This focus is the original request/coordinator point, not permission to discover other tasks.
             let tasks = vec![None; frame.records.len()];
             self.capture_selected_page_wait_targets(
@@ -63,7 +91,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             )
             .await?
         } else {
-            // Return only the recheck outcome for a changed or disappeared participant.
+            let is_known = still_waits || request.ends_wait(wait);
+            if let Some(address) = address.filter(|_| is_known && otherwise == Otherwise::ReadPage) {
+                result.page = self.read_page_alone(address, &initial, origin.observed_at, &frame.context.at).await?;
+            }
+            // The request of the poll stays the only one. Nobody else takes the place of one that has gone.
             let frame = ActivityFrame { context: frame.context, records: Vec::new() };
             self.finish_page_capture(frame, Vec::new(), false, initial).await?
         };
@@ -76,6 +108,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         if !result.is_valid_after(origin.observed_at) {
             return Err(invalid_data());
+        }
+        let read_at = result.page.as_ref().and_then(|page| Some(page.read.as_ref()?.observed_at.as_str()));
+        if read_at.is_some_and(|at| !chronological(&[at, &result.observed_until])) {
+            return Err(CollectionStop::SourceChanged.error());
         }
         Ok((capture, result))
     }

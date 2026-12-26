@@ -188,6 +188,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         resolution: PageWaitResolution::Unavailable,
         target: None,
         index_operations: None,
+        read_once: None,
     };
     let rows = if with_row {
         vec![TelemetryRecord::Operational(culprit_core::Observation::sample(

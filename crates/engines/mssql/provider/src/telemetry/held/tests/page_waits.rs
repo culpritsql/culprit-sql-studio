@@ -6,7 +6,7 @@ use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;
 use culprit_model::{ErrorCode, SourceState, t};
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::{
-    context, page_wait, reader, reader_with_native, successful_replies,
+    context, header, one_look, page_wait, reader, reader_with_native, successful_replies,
 };
 use culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::fixture::{replies, task_row};
 use culprit_mssql_knowledge::activity::reads::visibility::missing_right;
@@ -101,16 +101,20 @@ async fn focused_factory_is_lazy_and_preserves_stricter_caller_bounds() {
 #[tokio::test]
 async fn disappeared_focus_remains_a_published_typed_outcome() {
     let (_, lookup) = native_wait_lookup().await;
-    let mut source = Reader::new(
-        reader(vec![Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()]), Ok(vec![context()])]),
-        PagePopulation::Focused { lookup: Box::new(lookup), shared: None },
-    );
+    let mut replies = vec![Ok(vec![context()]), Ok(vec![context()])];
+    replies.extend(one_look(header(0, 4144)));
+    replies.extend([Ok(vec![context()]), Ok(vec![context()])]);
+    let mut source = Reader::new(reader(replies), PagePopulation::Focused { lookup: Box::new(lookup), shared: None });
     let captured = source.observe().await.unwrap();
     assert!(captured.snapshot.observations.is_empty());
-    assert_eq!(captured.focus.as_ref().unwrap().request, PageWaitRequestState::Missing);
-    assert_eq!(source.query_count(), 3);
+    let focus = captured.focus.as_ref().unwrap();
+    assert_eq!(focus.request, PageWaitRequestState::Missing);
+    let page = focus.page.as_ref().unwrap();
+    assert_eq!(page.resolution, PageWaitResolution::ReadOnce);
+    assert!(page.read.is_some());
+    assert_eq!(source.query_count(), 5);
     assert!(source.verify().await.unwrap());
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

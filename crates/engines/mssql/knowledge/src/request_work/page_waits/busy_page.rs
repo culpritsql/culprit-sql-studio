@@ -2,7 +2,10 @@
 //!
 //! The address of the page and the code of the waiting requests are enough. No session has to be asked again, so this also
 //! answers when every wait is long over.
-use super::{PageWaitAddress, PageWaitObject, PageWaitTargetKind, space_page};
+use super::{
+    PageReadOnce, PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitResolution, PageWaitTargetKind,
+    space_page,
+};
 use culprit_model::{
     NativeIdentity,
     i18n::{Message, MessageValue},
@@ -10,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::activity::{CodeContent, CodePhase, RequestCode};
 
-const TEMPDB: u32 = 2;
+pub(super) const TEMPDB: u32 = 2;
 const MAX_NAMED_PROCEDURES: usize = 3;
 
 /// The system tables that change whenever a session creates or removes a temporary table.
@@ -30,6 +33,21 @@ pub enum PageContent<'a> {
     /// The rows of any other table or index.
     Table(&'a PageWaitObject),
     Unknown,
+}
+
+impl<Request> PageWaitObservation<Request> {
+    /// What the page is for. `None` if nobody could look at it.
+    pub fn content(&self) -> Option<PageContent<'_>> {
+        if let Some(target) = &self.target {
+            let header = &target.header;
+            let page =
+                PageWaitAddress { database_id: header.database_id, file_id: header.file_id, page_id: header.page_id };
+            return Some(PageContent::new(page, target.object.as_ref()));
+        }
+        let page = self.observed_address.filter(|_| self.resolution == PageWaitResolution::ReadOnce)?;
+        let owner = self.read_once.as_ref().and_then(PageReadOnce::owner);
+        Some(if self.wait_is_over() { PageContent::read_later(page, owner) } else { PageContent::new(page, owner) })
+    }
 }
 
 impl<'a> PageContent<'a> {

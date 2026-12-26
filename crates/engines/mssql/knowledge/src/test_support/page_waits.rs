@@ -187,6 +187,7 @@ pub fn observation() -> NativePageWait {
         resolution: PageWaitResolution::ObservedAtBothBounds,
         target: Some(Box::new(target())),
         index_operations: None,
+        read_once: None,
     }
 }
 
@@ -602,6 +603,7 @@ pub fn waiting<Request: PageWaitRequest + DeserializeOwned>(
         statement_identity: Some(NativeIdentity::new("native-handle").qualified("statement_start_offset", "0")),
         plan_identity: None,
         index_operations: None,
+        read_once: None,
         resource,
         observed_address: Some(PageWaitAddress { database_id: 7, file_id: 1, page_id: 4144 }),
         resolution: PageWaitResolution::ObservedAtBothBounds,

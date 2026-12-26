@@ -148,7 +148,12 @@ impl DiagnosticEpisode {
         (self.history().matches_request_source(focus) && self.is_valid()).then_some(signal)
     }
 
-    pub(super) fn native_report(&self) -> Option<&NativeDiagnosticReport> {
+    /// Whether a follow-up answered its general question. It can also have come too late and still show something.
+    pub fn has_answer(&self) -> bool {
+        self.report.as_ref().is_some_and(DiagnosticReport::came_in_time)
+    }
+
+    pub(in crate::telemetry) fn native_report(&self) -> Option<&NativeDiagnosticReport> {
         let DiagnosticReport::Native(answer) = self.report.as_ref()? else { return None };
         Some(answer)
     }

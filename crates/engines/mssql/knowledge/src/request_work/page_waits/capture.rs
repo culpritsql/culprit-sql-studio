@@ -1,5 +1,8 @@
 //! Only the originally admitted activity population can select paired task reads.
-use super::{NativePageWaitSnapshot, PageWaitObservation, PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
+use super::{
+    NativePageWaitSnapshot, PageReadOnce, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation,
+    PageWaitRequestState, PageWaitResolution, RequestPageEvidence,
+};
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
 use culprit_model::{ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, locate_error};
@@ -201,7 +204,8 @@ impl PagePopulationRead {
         {
             return Err(invalid_data());
         }
-        let count = u32::try_from(snapshot.observations.len()).map_err(|_| invalid_data())?;
+        let alone = usize::from(self.focus.as_ref().is_some_and(|check| check.page.is_some()));
+        let count = u32::try_from(snapshot.observations.len() + alone).map_err(|_| invalid_data())?;
         let hidden = self.task_visibility_unavailable.then(|| SourceFailure::missing(crate::rights::SERVER_STATE));
         let mut coverage = page_coverage(count).with_failure(hidden).with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.stopped();
@@ -253,7 +257,20 @@ pub struct PageWaitFocusCheck {
     pub observed_until: String,
     pub request: PageWaitRequestState,
     pub wait: PageWaitRelation,
+    /// The page on its own, if the check couldn't follow the request to it.
+    pub page: Option<PageAlone>,
 }
+
+/// What a page is without the request that waited for it.
+pub struct PageAlone {
+    /// When the request was looked for.
+    pub checked_at: String,
+    pub address: PageWaitAddress,
+    /// `ReadOnce`, or why the page couldn't be read.
+    pub resolution: PageWaitResolution,
+    pub read: Option<PageReadOnce>,
+}
+
 /// A focused recheck is bounded to one coordinator. A later check can
 /// supersede that point, so absence at the end does not require an empty read.
 pub fn matches_focused_snapshot<D>(
@@ -283,6 +300,35 @@ impl PageWaitFocusCheck {
             wait: self.wait,
         };
         if result.is_valid() { Ok(result) } else { Err(invalid_data()) }
+    }
+
+    /// The request as the poll saw it, with what its page belongs to.
+    pub fn page_alone<N: RequestSession + Clone, L: ActivityLock + Clone>(
+        &mut self,
+        focus: &ActivityWaitFocus<RequestPoint<N, L>>,
+    ) -> Option<PageWaitObservation<RequestPoint<N, L>>> {
+        let page = self.page.take()?;
+        Some(PageWaitObservation {
+            source: PAGE_WAIT_TARGETS.id.into(),
+            observed_from: self.observed_from.clone(),
+            observed_until: self.observed_until.clone(),
+            request: focus.participant().original.clone(),
+            task_wait: None,
+            before_check: Some(PageWaitRecheck {
+                observed_at: page.checked_at,
+                request: self.request,
+                wait: self.wait,
+            }),
+            after_check: None,
+            statement_identity: None,
+            plan_identity: None,
+            resource: focus.resource.clone(),
+            observed_address: Some(page.address),
+            resolution: page.resolution,
+            target: None,
+            index_operations: None,
+            read_once: page.read,
+        })
     }
 
     pub fn is_valid_after(&self, original_at: &str) -> bool {

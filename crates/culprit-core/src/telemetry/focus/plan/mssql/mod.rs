@@ -4,9 +4,9 @@ use super::{
     DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
 };
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, DiagnosticReport, EngineSignal,
-    MssqlDiagnosticFocus, MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation,
-    PageWaitWriterFocus, TelemetryRecord,
+    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, EngineSignal, MssqlDiagnosticFocus,
+    MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus,
+    TelemetryRecord,
 };
 use culprit_protocol::activity::RequestWork;
 use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
@@ -173,7 +173,7 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
-        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &self.report else {
+        let Some(observation) = self.native_report().and_then(NativeDiagnosticReport::found_page) else {
             return Ok(DiagnosticFocusPlan::NotRequired);
         };
         if observation != reference || !self.matches_page_wait_focus(original) {
@@ -214,7 +214,7 @@ impl DiagnosticEpisode {
         if let Some(point) = self.signal.task_point() {
             return Some(PairedFocusRequirement::PairedOriginal { primary: point.page, activity_parent: point.parent });
         }
-        if let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &self.report {
+        if let Some(observation) = self.native_report().and_then(NativeDiagnosticReport::found_page) {
             return Some(PairedFocusRequirement::FocusedFollowup { observation });
         }
         if selector.requires_original_population() {

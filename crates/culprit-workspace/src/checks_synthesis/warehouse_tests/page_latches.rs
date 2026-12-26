@@ -476,6 +476,7 @@ async fn synthesize_focused_page(
         episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
             observation: page_ref,
             blocking_contexts: vec![],
+            after_wait: false,
         }));
     }
     let diag_cap = seal_diagnostics(episode, seq + 3).await;

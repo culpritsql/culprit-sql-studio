@@ -10,7 +10,7 @@ use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use crate::request_work::memory::RequestMemorySnapshot;
 use crate::request_work::page_waits::{
-    PageIndexOperationRelation, PageIndexOperations, PageWaitResolution, PageWaitSnapshot,
+    PageIndexOperationRelation, PageIndexOperations, PageReadOnce, PageWaitResolution, PageWaitSnapshot,
 };
 use crate::request_work::task_space::TaskSpaceSnapshot;
 
@@ -147,6 +147,9 @@ impl<Request> PageWaitSnapshot<Request> {
             }
             if let Some(PageIndexOperations::Observed { object: Some(object), .. }) = &mut row.index_operations {
                 redact_native_identity(object);
+            }
+            if let Some(owner) = row.read_once.as_mut().and_then(PageReadOnce::owner_id_mut) {
+                redact_native_identity(owner);
             }
         }
     }

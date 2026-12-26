@@ -163,6 +163,7 @@ impl SharedInvestigation {
                 resolution: PageWaitResolution::Unavailable,
                 target: None,
                 index_operations: None,
+                read_once: None,
             };
             vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
                 page.source.clone(),

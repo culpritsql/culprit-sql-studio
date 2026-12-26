@@ -238,6 +238,7 @@ fn analysis_success_requires_a_durable_typed_result_and_contiguous_revision() {
     row.episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
         observation: result.clone(),
         blocking_contexts: vec![],
+        after_wait: false,
     }));
     row.id = row.expected_id().unwrap();
     assert!(!row.is_valid(), "result must be one of the exact input receipts");

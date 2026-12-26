@@ -4,6 +4,7 @@ pub mod fixture;
 pub mod plan;
 pub mod sql;
 
+use super::focus::Otherwise;
 use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::activity::reads::held::participants::{self as requests, Check, RequestState};
@@ -43,7 +44,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         wire_size: WriterWireSize,
     ) -> Result<PageWaitWriterCapture> {
         validate_native_selectors(focus)?;
-        let (captured, _) = self.read_page_wait_focus(&focus.waiter, None).await?;
+        let (captured, _) = self.follow_page_wait(&focus.waiter, None, Otherwise::Stop).await?;
         let context = NativeReadContext {
             target: captured.collection_target(),
             partition: captured.source_partition()?,

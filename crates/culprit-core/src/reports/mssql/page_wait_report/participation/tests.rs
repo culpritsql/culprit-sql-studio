@@ -102,6 +102,7 @@ impl Fixture {
             resolution: PageWaitResolution::Unavailable,
             target: None,
             index_operations: None,
+            read_once: None,
         };
         assert!(original.is_valid());
         assert!(page.is_valid());

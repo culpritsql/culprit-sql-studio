@@ -68,16 +68,11 @@ impl CaptureBinding for PagePopulation {
     fn bind(read: PagePopulationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
         let coverage = read.coverage()?;
         let PagePopulationRead { context, snapshot, focus, .. } = read;
-        let scope = selected_page(request).ok_or_else(invalid_data)?.population_scope(&context, focus)?;
+        let (scope, page) = selected_page(request).ok_or_else(invalid_data)?.population_scope(&context, focus)?;
         let description = scoped_snapshot(context, coverage, scope)?;
-        let records = snapshot
-            .observations
-            .into_iter()
-            .map(|row| {
-                native_sample(&description.source, MssqlFact::PageWait(Box::new(bind_page_wait(row))))
-                    .map(TelemetryRecord::Operational)
-            })
-            .collect::<Result<_>>()?;
+        let pages = snapshot.observations.into_iter().map(bind_page_wait).chain(page);
+        let samples = pages.map(|page| native_sample(&description.source, MssqlFact::PageWait(Box::new(page))));
+        let records = samples.map(|sample| sample.map(TelemetryRecord::Operational)).collect::<Result<_>>()?;
         Ok(FrozenObservation { description, records })
     }
 }

@@ -1910,6 +1910,7 @@
   "ui.page_waits.request_scope.transaction": "Transaction database context only",
   "ui.page_waits.resolution": "Mapping outcome",
   "ui.page_waits.resolution.observed": "Page metadata observed at both bounds.",
+  "ui.page_waits.resolution.read_once": "Read once. This doesn’t show what the page belonged to during the wait.",
   "ui.page_waits.schema": "Observed schema name",
   "ui.page_waits.scope": "Affected requests and current page metadata",
   "ui.page_waits.state": "Originally observed request state",
