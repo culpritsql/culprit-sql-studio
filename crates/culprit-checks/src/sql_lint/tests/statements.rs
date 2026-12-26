@@ -18,7 +18,7 @@ static NATIVE: SqlLintContribution = SqlLintContribution {
     supports_bare_column_type_alter: true,
     supports_modify_change_column: true,
     forbids_online_index_in_transaction: true,
-    ..SqlLintContribution::EMPTY
+    ..PLAIN
 };
 
 static RESERVES: GrammarProfile = GrammarProfile {

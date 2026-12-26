@@ -73,7 +73,7 @@ one-engine-questions = 43
 #   between two statements, only MySQL's scan names the error of a statement, only YugabyteDB says which node counted.
 # - SqlLintContribution: the grammar of ALTER TABLE. GenericDecl: only SQL Server has sections of labels and values.
 # - ReportingProfile and the structs with one or two fields: a word or a limit of one engine in a shared sentence.
-one-engine-settings = 180
+one-engine-settings = 175
 
 # Lines of code of a single engine, for each package that all engines share, without comments and tests. A line counts if
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.

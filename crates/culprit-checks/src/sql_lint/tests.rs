@@ -444,12 +444,32 @@ fn sample_custom_index_rule(ctx: &LintStatementContext<'_>, outcome: &mut SqlLin
     }
 }
 
+/// An engine with nothing to add.
+const PLAIN: SqlLintContribution = SqlLintContribution {
+    auto_generated_column_keywords: &[],
+    volatile_default_functions: &[],
+    type_aliases: &[],
+    type_spec_aliases: &[],
+    non_column_add_keywords: &[],
+    alter_add_index_modifiers: &[],
+    alter_add_index_keywords: &[],
+    column_type_terminators: &[],
+    transaction_begin_keywords: &[],
+    supports_bare_column_type_alter: false,
+    supports_modify_change_column: false,
+    fk_trailing_keywords: &[],
+    forbids_online_index_in_transaction: false,
+    fix_refreshes_statistics: None,
+    statement_rules: &[],
+    alter_table_rules: &[],
+};
+
 static FIXTURE_CONTRIBUTION: SqlLintContribution = SqlLintContribution {
     auto_generated_column_keywords: &["AUTOSEQ"],
     volatile_default_functions: &["FIXTURE_RAND"],
     type_aliases: &[("int4", "integer")],
     statement_rules: &[sample_custom_index_rule],
-    ..SqlLintContribution::EMPTY
+    ..PLAIN
 };
 
 fn lint(sql: &str) -> SqlLintOutcome {

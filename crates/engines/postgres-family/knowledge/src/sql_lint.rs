@@ -1,11 +1,11 @@
 //! PostgreSQL-family DDL syntax and maintenance semantics shared by both owners.
-use culprit_check_kit::sql_lint::{SqlLintContribution, split_statements, tokenize};
+use culprit_check_kit::sql_lint::{split_statements, tokenize};
 use culprit_model::dialect::GrammarProfile;
 
-const AUTO_GENERATED_COLUMN_KEYWORDS: &[&str] =
+pub const AUTO_GENERATED_COLUMN_KEYWORDS: &[&str] =
     &["SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL4", "SERIAL8", "SERIAL2"];
 
-const VOLATILE_DEFAULT_FUNCTIONS: &[&str] = &[
+pub const VOLATILE_DEFAULT_FUNCTIONS: &[&str] = &[
     "GEN_RANDOM_UUID",
     "UUID_GENERATE_V4",
     "UUID_GENERATE_V1",
@@ -16,7 +16,7 @@ const VOLATILE_DEFAULT_FUNCTIONS: &[&str] = &[
     "UUID",
 ];
 
-const TYPE_ALIASES: &[(&str, &str)] = &[
+pub const TYPE_ALIASES: &[(&str, &str)] = &[
     ("int4", "integer"),
     ("serial", "integer"),
     ("int8", "bigint"),
@@ -25,26 +25,15 @@ const TYPE_ALIASES: &[(&str, &str)] = &[
     ("smallserial", "smallint"),
 ];
 
-const TYPE_SPEC_ALIASES: &[(&str, &str)] = &[("bit varying", "varbit")];
+pub const TYPE_SPEC_ALIASES: &[(&str, &str)] = &[("bit varying", "varbit")];
 
-const NON_COLUMN_ADD_KEYWORDS: &[&str] = &["EXCLUDE"];
+pub const NON_COLUMN_ADD_KEYWORDS: &[&str] = &["EXCLUDE"];
 
-const TRANSACTION_BEGIN_KEYWORDS: &[&str] = &["DEFERRABLE"];
-
-pub const SYNTAX: SqlLintContribution = SqlLintContribution {
-    auto_generated_column_keywords: AUTO_GENERATED_COLUMN_KEYWORDS,
-    volatile_default_functions: VOLATILE_DEFAULT_FUNCTIONS,
-    type_aliases: TYPE_ALIASES,
-    type_spec_aliases: TYPE_SPEC_ALIASES,
-    non_column_add_keywords: NON_COLUMN_ADD_KEYWORDS,
-    transaction_begin_keywords: TRANSACTION_BEGIN_KEYWORDS,
-    fix_refreshes_statistics: Some(vacuum_refreshes_statistics),
-    ..SqlLintContribution::EMPTY
-};
+pub const TRANSACTION_BEGIN_KEYWORDS: &[&str] = &["DEFERRABLE"];
 
 /// Whether a PostgreSQL-family maintenance fix already includes a `VACUUM ... ANALYZE` option (never matching
 /// quoted table names or comments).
-fn vacuum_refreshes_statistics(sql: &str, grammar: &GrammarProfile) -> bool {
+pub fn vacuum_refreshes_statistics(sql: &str, grammar: &GrammarProfile) -> bool {
     split_statements(sql, grammar).iter().any(|stmt| {
         let Some(tokens) = tokenize(stmt, grammar) else { return false };
         let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();

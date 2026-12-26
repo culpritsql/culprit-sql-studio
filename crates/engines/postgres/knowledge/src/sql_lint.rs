@@ -5,20 +5,35 @@ use std::collections::HashSet;
 use culprit_check_kit::index_findings::subject;
 use culprit_check_kit::severity_score as base_score;
 use culprit_check_kit::sql_lint::{
-    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, IndexTarget, LintStatementContext, LintSubject, LintTable,
-    RewriteCursor, ScriptTokens, SqlLintContribution, SqlLintOutcome, compact_sql, established_index,
+    AlterTableClause, AlterTableRuleContext, GB, HIGH_TABLE_ROWS, IndexTarget, LintStatementContext, LintSubject,
+    LintTable, RewriteCursor, ScriptTokens, SqlLintContribution, SqlLintOutcome, compact_sql, established_index,
     established_table, find_table, is_large_table, lint_finding, push_table_metrics, split_top_level_commas,
     table_bytes, table_matches, table_rows, table_size_label, unquote_ident_for_grammar,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, Profile, Severity, t};
+use family_knowledge::sql_lint::{
+    AUTO_GENERATED_COLUMN_KEYWORDS, NON_COLUMN_ADD_KEYWORDS, TRANSACTION_BEGIN_KEYWORDS, TYPE_ALIASES,
+    TYPE_SPEC_ALIASES, VOLATILE_DEFAULT_FUNCTIONS, vacuum_refreshes_statistics,
+};
 
 pub static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
+    auto_generated_column_keywords: AUTO_GENERATED_COLUMN_KEYWORDS,
+    volatile_default_functions: VOLATILE_DEFAULT_FUNCTIONS,
+    type_aliases: TYPE_ALIASES,
+    type_spec_aliases: TYPE_SPEC_ALIASES,
+    non_column_add_keywords: NON_COLUMN_ADD_KEYWORDS,
+    alter_add_index_modifiers: &[],
+    alter_add_index_keywords: &[],
+    column_type_terminators: &[],
+    transaction_begin_keywords: TRANSACTION_BEGIN_KEYWORDS,
+    supports_bare_column_type_alter: false,
+    supports_modify_change_column: false,
     fk_trailing_keywords: &["NOT", "VALID"],
     forbids_online_index_in_transaction: true,
+    fix_refreshes_statistics: Some(vacuum_refreshes_statistics),
     statement_rules: &[check_concurrent_in_tx, check_create_index, check_drop_index, check_maintenance],
-    alter_table_clause_rules: &[check_constraint_additions, check_set_not_null],
-    ..family_knowledge::sql_lint::SYNTAX
+    alter_table_rules: &[check_large_table_changes],
 };
 
 fn supports_concurrent_index(profile: &Profile, table: &LintTable<'_>) -> bool {
@@ -443,11 +458,20 @@ fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcom
     outcome.findings.push(f);
 }
 
+/// The changes for which PostgreSQL reads or indexes a whole table while nobody can write to it.
+fn check_large_table_changes(scope: &AlterTableRuleContext<'_>, outcome: &mut SqlLintOutcome) {
+    if !is_large_table(scope.table) {
+        return;
+    }
+    for clause in scope.clauses {
+        check_constraint_additions(scope, clause, outcome);
+        check_set_not_null(scope, clause, outcome);
+    }
+}
+
 fn check_constraint_additions(
     scope: &AlterTableRuleContext<'_>,
-    tokens: &[String],
-    upper: &[String],
-    _had_rewrite: bool,
+    &AlterTableClause { tokens, upper, .. }: &AlterTableClause<'_>,
     outcome: &mut SqlLintOutcome,
 ) {
     if upper.first().map(String::as_str) != Some("ADD") {
@@ -559,12 +583,10 @@ fn check_constraint_additions(
 
 fn check_set_not_null(
     scope: &AlterTableRuleContext<'_>,
-    _tokens: &[String],
-    upper: &[String],
-    had_rewrite: bool,
+    &AlterTableClause { upper, rewrites_table, .. }: &AlterTableClause<'_>,
     outcome: &mut SqlLintOutcome,
 ) {
-    if had_rewrite || upper.first().map(String::as_str) != Some("ALTER") {
+    if rewrites_table || upper.first().map(String::as_str) != Some("ALTER") {
         return;
     }
     if !upper.windows(3).any(|w| w == ["SET", "NOT", "NULL"]) {
