@@ -2,11 +2,17 @@
 use super::{
     runtime::Runtime,
     source_reads::{self, archive::Archive, archive::open_incidents},
-    support::Harness,
+    support::{Frame, Harness},
 };
-use crate::collector::fleet::{FleetJournal, FleetRunner, test_support};
+use crate::{
+    capture_fixtures::investigations::investigation_fixture,
+    collector::fleet::{FleetJournal, FleetRunner, test_support},
+};
 use culprit_core::telemetry::*;
-use culprit_model::DatabaseIdentity;
+use culprit_model::{
+    DatabaseIdentity, EngineId,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent, SourcePartition,
     diagnostic_revision::ReadLacks,
@@ -92,17 +98,33 @@ async fn the_incident_of_a_database_that_nobody_reads_ends_after_an_hour_of_one_
     assert_ne!(again.id, before.id, "nobody saw what happened in between");
 }
 
+/// The poll that opened its incident named the server that answered.
+async fn incident_of_a_server() -> Runtime {
+    let fixture = investigation_fixture();
+    let mut source = fixture.baseline_source;
+    source.partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: EngineId::from_static("mssql"),
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("fixture-replica-set"),
+            native: NativeIdentity::new("fixture-server"),
+        }),
+        epoch: source.observation.activity().unwrap().epoch.clone(),
+    };
+    let poll = Frame { source, records: vec![fixture.baseline_record.record] };
+    Runtime::from_fixture(Harness::with_activity(poll).await).await
+}
+
 fn another_copy(server: &SourcePartition) -> SourcePartition {
     let SourcePartition::InstanceLocal { member: Some(member), epoch } = server.clone() else { panic!("{server:?}") };
-    let native = culprit_model::NativeIdentity::new("another copy");
-    let member = culprit_model::SharedResourceIdentity { native, ..member };
+    let member = SharedResourceIdentity { native: NativeIdentity::new("another copy"), ..member };
     SourcePartition::InstanceLocal { member: Some(member), epoch }
 }
 
 /// Another copy is read every minute, which says nothing about this one.
 #[tokio::test(start_paused = true)]
 async fn the_incident_of_a_server_that_is_read_every_two_hours_waits_for_two_planned_reads() {
-    let mut runtime = Runtime::new().await;
+    let mut runtime = incident_of_a_server().await;
     let [before] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
     let (database, server) = (before.scope.target.database().unwrap().clone(), before.scope.partition.clone());
     let other = another_copy(&server);
@@ -124,7 +146,7 @@ async fn the_incident_of_a_server_that_is_read_every_two_hours_waits_for_two_pla
 /// A failover leads its connection to another copy, and nothing proves that this one took over.
 #[tokio::test(start_paused = true)]
 async fn the_incident_of_a_server_ends_an_hour_after_another_one_answers_for_its_database() {
-    let mut runtime = Runtime::new().await;
+    let mut runtime = incident_of_a_server().await;
     let [before] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("one incident");
     let (database, server) = (before.scope.target.database().unwrap().clone(), before.scope.partition.clone());
     let other = another_copy(&server);
