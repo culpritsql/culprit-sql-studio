@@ -26,6 +26,8 @@ use culprit_evidence::delivery::{
 };
 pub(crate) use originals::authenticate_original_capture;
 pub use originals::authenticate_original_history;
+#[cfg(test)]
+pub(crate) use source_reads::authenticate as authenticate_followup;
 pub(super) use staged::validate_staged;
 
 const MAX_DIAGNOSTIC_RECOVERY_BYTES: u64 = 16 * 1024 * 1024;
@@ -171,6 +173,8 @@ pub(super) fn validate_pending_input(
     }
     Ok(())
 }
+/// One capture with its rows. If it's the answer to a further question, this doesn't look at what the question started
+/// from: the analysis of the answer reads that, and ends the question if it's gone.
 pub async fn load_diagnostic_input(
     store: &dyn RecoveryRead<NativeRange>,
     range_id: &str,
@@ -187,13 +191,12 @@ pub async fn load_diagnostic_input(
         range.manifest().source.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ) {
-        let intent = range
+        range
             .manifest()
             .investigation
             .as_ref()
             .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.input.source_read_lineage_present"))?
             .intent_for_source(&range.manifest().source)?;
-        source_reads::authenticate(store, intent).await?;
         // A control input attests the committed capture pointer. It neither loads nor interprets history rows.
         if BuiltinCaptureFiles::result_focus(&range.manifest().source, range.manifest().investigation.as_ref())?
             .is_none()

@@ -1,11 +1,13 @@
 //! Actual durable Ready/control boundaries survive a lost process without opening a replacement source.
 
+use super::archive::{Archive, open_incidents};
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
+use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission_state::FocusStatus;
 use crate::collector::fleet::investigations::Investigations;
@@ -413,6 +415,45 @@ async fn an_answer_whose_admission_was_lost_with_the_queue_ends_the_question() {
     let refused = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
     assert_eq!(cold.delivery().newest_refusals(), [refused].into());
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 0);
+}
+
+/// A new process has nothing but the archive, and there the capture that led to the question is gone or damaged. The start
+/// doesn't look for it. Without it the answer can't be used, so the question ends and its incident says why.
+#[tokio::test]
+async fn an_answer_ends_its_question_if_the_archive_has_lost_what_the_question_started_from() {
+    for is_gone in [true, false] {
+        let archive = Archive::new().await;
+        let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&archive.owner)).await).await;
+        let original = gateway_answer(&mut runtime).await;
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!("{:?}", intent.focus) };
+        let started_from = &focus.prerequisite.observation().unwrap().capture.observation_id;
+        let Outcome::FocusedComplete { result } = runtime.execute(&job).await.outcome else { panic!("no answer") };
+        let archived = archive.acknowledge(&mut runtime).await;
+        let origin = format!("ranges/{}.json", archived[started_from].manifest().range_id);
+        if is_gone {
+            archive.blobs.lose(&origin)
+        } else {
+            archive.blobs.damage(&origin)
+        }
+
+        let reads = archive.blobs.reads_of(&origin);
+        let directory = tempfile::tempdir().unwrap();
+        let answer = &archived[&result.capture.observation_id].manifest().range_id;
+        let mut cold = cold_start(directory.path(), &archive.store, &archive.owner, answer).await;
+        assert_eq!(archive.blobs.reads_of(&origin), reads, "the start doesn't wait for it");
+
+        drain_pending(&mut cold, &runtime.policies(), &CancellationToken::new(), Some(&archive.store)).await.unwrap();
+        let incident = open_incidents(&cold).await.into_iter().find(|incident| incident.id == original.id).unwrap();
+        let stage = incident.source_reads.get(focus.question).unwrap();
+        let ended = SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::EvidenceUnavailable };
+        assert_eq!(stage.state, ended, "gone: {is_gone}");
+        assert_eq!(incident.report, original.report, "gone: {is_gone}");
+        let refused = (("saved-source".to_owned(), DiagnosisRefusal::HistoryMissing), 1);
+        assert_eq!(cold.delivery().newest_refusals(), [refused].into(), "gone: {is_gone}");
+    }
 }
 
 pub(in crate::collector::fleet::investigations::tests) async fn archive_ready(

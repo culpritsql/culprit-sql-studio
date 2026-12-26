@@ -26,9 +26,7 @@ use culprit_model::{Result, locate_error};
 use culprit_protocol::{
     DiagnosticEvidenceRef, ExportedRecord,
     activity::{ActivityLock, RequestPoint, RequestSession},
-    own_followups::{
-        AnswerFact, FollowupCapture, FollowupRecord, FreshRead, Nomination, OwnAnswers, OwnFollowups, VerifiedRead,
-    },
+    own_followups::{AnswerFact, FollowupCapture, FollowupRecord, FreshRead, Nomination, OwnAnswers, VerifiedRead},
     source_observation::CollectionSource,
 };
 

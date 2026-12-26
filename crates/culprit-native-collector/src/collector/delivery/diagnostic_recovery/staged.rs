@@ -262,7 +262,9 @@ impl<'a> StagedDiagnostics<'a> {
                     None => validate_source_read_intent(intent, episode)?,
                     Some(asked) => validate_shared_answer(intent, asked)?,
                 }
-                source_reads::authenticate(store, intent).await?;
+                if !authenticated.contains(&intent.proof()?) {
+                    source_reads::authenticate(store, intent).await?;
+                }
             }
             let Some(report) = &episode.report else { continue };
             if accepted.is_some_and(|before| before.report.as_ref() == Some(report)) {

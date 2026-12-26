@@ -887,7 +887,7 @@ fn exact_closed_gateway_prerequisite_cannot_be_missing_foreign_or_rebound_to_a_s
     let mut rebound = original.focus.clone();
     rebound.prerequisite = foreign.focus.prerequisite.clone();
     assert!(rebound.is_valid());
-    let waiting = rebound.prerequisite.compilation_admission().unwrap();
+    let waiting = rebound.prerequisite.observation().unwrap();
     assert!(foreign.prerequisite_source.own_answer_about(waiting, &prerequisite_rows(&foreign)).is_some());
     assert!(!rebound.matches_prerequisite_input(
         &original.source,
