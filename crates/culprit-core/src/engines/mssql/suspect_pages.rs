@@ -7,7 +7,6 @@ use crate::{
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::suspect_pages::{self, READ};
-use culprit_mssql_portable::capture::LabelledSection;
 
 pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     claims: |key| READ.owns_retained_read(key),
@@ -18,7 +17,7 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     },
     meaning: SelectedReport {
         source: READ.selected.source,
-        kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(LabelledSection::SuspectPages)),
+        kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(suspect_pages::LABELLED)),
         publish: |source| {
             let description = suspect_pages::recorded_description(source)?;
             let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
@@ -27,7 +26,7 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
         project: |read| {
             let retained = suspect_pages::read_capture(read)?;
             Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Section {
-                section: LabelledSection::SuspectPages,
+                section: suspect_pages::LABELLED,
                 report: Box::new((READ.selected.section)(&retained)?),
             }))
         },

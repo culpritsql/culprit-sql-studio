@@ -109,7 +109,7 @@ one-engine-settings = 174
 # in dev/budgets.py.
 [limits.neutral-names]
 "OperationalSpace" = 10
-"SuspectPages" = 3
+"SuspectPages" = 2
 "TuningFact" = 24
 "TuningObservation" = 14
 "collect_memory_failures" = 10

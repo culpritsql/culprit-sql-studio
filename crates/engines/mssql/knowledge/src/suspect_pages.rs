@@ -15,7 +15,7 @@ use culprit_model::{
     Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceContinuity, SourceState,
     StateSourceCoverage, UtcInstant, coverage::source_outcome, i18n::MessageValue, message,
 };
-use culprit_mssql_portable::ID;
+use culprit_mssql_portable::{ID, capture::LabelledSection};
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescription, CollectionDescriptionFields, CollectionStop,
     CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, Sample, SourcePartition,
@@ -32,6 +32,8 @@ pub use section::{SECTION, build_section, from_retained, from_scan};
 
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
+/// The name of [`SECTION`] among SQL Server's sections of labels and values.
+pub const LABELLED: LabelledSection = LabelledSection::SuspectPages;
 pub const MAX_ROWS: u32 = 1;
 /// How many damaged pages the query names, the ones that were seen last. `TOP` in [`QUERY`] is the same number.
 pub const MAX_PAGES: usize = 10;
