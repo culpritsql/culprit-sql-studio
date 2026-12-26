@@ -6,9 +6,8 @@ use super::{
 use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::resources::FileScope;
-use culprit_mssql::operations::storage::OperationalSample;
 use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
-use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocationKind, SpaceReading};
+use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocationKind};
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
@@ -36,9 +35,10 @@ fn row() -> crate::Observation {
     space.database = None;
     space.native_name = Some("tempdb".into());
     space.parts.clear();
-    crate::Observation::allocation_sample(
+    crate::Observation::sample(
         crate::source_id::LOG_CAPACITY,
-        SpaceReading { key: "shared-tempdb-log".into(), space },
+        "shared-tempdb-log",
+        crate::ObservationBody::OperationalSpace(space),
     )
 }
 

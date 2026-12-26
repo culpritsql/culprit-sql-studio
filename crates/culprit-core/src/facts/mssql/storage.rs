@@ -1,19 +1,18 @@
 //! Bind captured SQL Server storage rows to the native observation union.
 use crate::{Observation, ObservationBody, facts::MssqlFact};
-use culprit_mssql::{
-    operations::storage::{OperationalSample, SequenceReading},
-    resources::{files::MssqlDatabaseFile, space::SpaceReading},
-};
+use culprit_mssql::operations::storage::OperationalRow;
 
-impl OperationalSample for Observation {
-    fn allocation_sample(source: &str, reading: SpaceReading) -> Self {
-        Self::sample(source, reading.key, ObservationBody::OperationalSpace(reading.space))
-    }
-    fn file_sample(source: &str, key: String, file: MssqlDatabaseFile) -> Self {
-        Self::engine_sample(source, key, MssqlFact::MssqlDatabaseFile(Box::new(file)).into())
-    }
-    fn sequence_sample(source: &str, reading: SequenceReading) -> Self {
-        Self::sample(source, reading.key, ObservationBody::Sequence(reading.capacity))
+pub fn bind_storage_row(source: &str, row: OperationalRow) -> Observation {
+    match row {
+        OperationalRow::Allocation(reading) => {
+            Observation::sample(source, reading.key, ObservationBody::OperationalSpace(reading.space))
+        }
+        OperationalRow::File { key, file } => {
+            Observation::engine_sample(source, key, MssqlFact::MssqlDatabaseFile(Box::new(file)).into())
+        }
+        OperationalRow::Sequence(reading) => {
+            Observation::sample(source, reading.key, ObservationBody::Sequence(reading.capacity))
+        }
     }
 }
 
@@ -28,9 +27,11 @@ mod tests {
 
         let files = || OperationalRows::Files { spaces: Vec::new(), files: Vec::new(), unread_counts: Vec::new() };
         let sequences = || OperationalRows::Sequences(Vec::new());
-        assert!(files().into_samples::<crate::Observation>(FILE_CAPACITY.name).unwrap().is_empty());
-        assert!(files().into_samples::<crate::Observation>(LOG_CAPACITY.name).is_err());
-        assert!(sequences().into_samples::<crate::Observation>(SEQUENCE_CAPACITY.name).unwrap().is_empty());
-        assert!(sequences().into_samples::<crate::Observation>(FILE_CAPACITY.name).is_err());
+        let rows =
+            |rows: OperationalRows, source| rows.into_samples(source, |row| super::bind_storage_row(source, row));
+        assert!(rows(files(), FILE_CAPACITY.name).unwrap().is_empty());
+        assert!(rows(files(), LOG_CAPACITY.name).is_err());
+        assert!(rows(sequences(), SEQUENCE_CAPACITY.name).unwrap().is_empty());
+        assert!(rows(sequences(), FILE_CAPACITY.name).is_err());
     }
 }
