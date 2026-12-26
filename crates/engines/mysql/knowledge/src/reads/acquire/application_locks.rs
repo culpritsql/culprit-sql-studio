@@ -5,7 +5,7 @@ use crate::{
     activity::waits_for_the_application,
     application_locks::{AwaitedLock, MAX_QUESTIONS, MODE, RESOURCE, WAITING_SQL, holders_query},
     reads::{
-        native,
+        Flavor, native,
         native::locks::LiveLockWait,
         session::{QueryRead, Rec, Value, query, query_with},
         sources::METADATA_LOCKS,
@@ -20,6 +20,7 @@ pub async fn add_holders(
     reader: &mut impl QueryRead,
     live: &LiveRows,
     blocking: &mut BlockingEvidence,
+    flavor: Flavor,
     grammar: &GrammarProfile,
 ) {
     let mut coverage = Coverage::default();
@@ -46,7 +47,12 @@ pub async fn add_holders(
             blocking.locks.push(LiveLockWait { session: id, mode, resource, object: None, index: None });
         }
     }
-    blocking.notes.extend(super::deadlocks::notes(coverage));
+    // The first look at the locks may have said the same already.
+    for note in super::deadlocks::notes(coverage, Some(flavor)) {
+        if !blocking.notes.contains(&note) {
+            blocking.notes.push(note);
+        }
+    }
 }
 
 /// Which lock each session waits for in `GET_LOCK()`, if its statement says that.
@@ -101,7 +107,13 @@ mod tests {
         let live = LiveRows::of(rows);
         let mut blocking = BlockingEvidence::default();
         let mut reader = Read::with(replies);
-        complete(add_holders(&mut reader, &live, &mut blocking, culprit_mysql_portable::PROFILE.grammar()));
+        complete(add_holders(
+            &mut reader,
+            &live,
+            &mut blocking,
+            Flavor::Mysql,
+            culprit_mysql_portable::PROFILE.grammar(),
+        ));
         assert!(reader.replies.is_empty());
         assert_eq!(blocking.locks.len(), blocking.blockers.len());
         let BlockingEvidence { blockers, likely, notes, .. } = blocking;
@@ -150,5 +162,23 @@ mod tests {
         assert_eq!(blockers(vec![waits(8, "SELECT GET_LOCK(?, 30)")], vec![]).0, []);
         let (nobody, notes, _) = blockers(vec![waits(8, ALONE)], vec![Err(CollectionStop::TimedOut.error())]);
         assert_eq!((nobody, notes), (vec![], 1));
+    }
+
+    #[test]
+    fn a_right_that_both_looks_at_the_locks_lack_is_named_once() {
+        let denied = || Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "access denied"));
+        let mut first = Coverage::default();
+        assert!(first.read(&METADATA_LOCKS, denied() as Result<Vec<Rec>>).is_none());
+        let mut blocking = BlockingEvidence {
+            notes: super::super::deadlocks::notes(first, Some(Flavor::Mariadb)),
+            ..Default::default()
+        };
+        let said = blocking.notes.clone();
+        assert_eq!(said.len(), 1);
+        let (live, mut reader) = (LiveRows::of(vec![waits(8, ALONE)]), Read::with(vec![denied()]));
+        let grammar = culprit_mysql_portable::PROFILE.grammar();
+        complete(add_holders(&mut reader, &live, &mut blocking, Flavor::Mariadb, grammar));
+        assert!(reader.replies.is_empty());
+        assert_eq!(blocking.notes, said);
     }
 }

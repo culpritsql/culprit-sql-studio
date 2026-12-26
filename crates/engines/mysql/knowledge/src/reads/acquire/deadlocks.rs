@@ -53,7 +53,7 @@ async fn blocking_for_version(
     let mut coverage = Coverage::default();
     let version =
         version.and_then(|row| crate::reads::native::text(&row.ok_or_else(crate::reads::native::invalid)?, "version"));
-    let platforms = version.as_deref().map(|version| Flavor::of_version(version).platforms()).unwrap_or_default();
+    let flavor = version.as_deref().map(Flavor::of_version);
     let mut rows =
         coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, &version).await).unwrap_or_default();
     let metadata = coverage.read(&crate::reads::sources::METADATA_LOCKS, metadata_waits(conn, &version).await);
@@ -91,7 +91,7 @@ async fn blocking_for_version(
         likely: likely.iter().map(u64::to_string).collect(),
         locks,
         resources,
-        notes: notes(coverage),
+        notes: notes(coverage, flavor),
         lists_table_locks,
     }
 }
@@ -129,9 +129,10 @@ async fn blockers(
     named.collect()
 }
 
-/// What the live view says about the reads that didn't answer.
-pub fn notes(coverage: Coverage) -> Vec<ReportText> {
-    let notes = coverage.finish().2.into_iter().map(|note| {
+/// What the live view says about the reads that didn't answer. The server decides which right would open them.
+pub fn notes(coverage: Coverage, flavor: Option<Flavor>) -> Vec<ReportText> {
+    let platforms = flavor.map(Flavor::platforms).unwrap_or_default();
+    let notes = coverage.on_platforms(platforms).problems().into_iter().map(|note| {
         let (source, said) = (note.collector, note.message.message());
         message!("provider.mysql.live.source_note", source = source, message = said).into()
     });
