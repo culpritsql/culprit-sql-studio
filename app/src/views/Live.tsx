@@ -32,6 +32,7 @@ import { DEADLOCK_GRAPHS_TAB, type LiveTab } from "../lib/live-tabs";
 import { canOpenDeadlocks, openLive } from "../lib/navigation";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
+import { Shortages } from "./Shortages";
 
 /** Live for engines with sessions; for one without a server (SQLite) a calm word on where lock waits show instead. */
 export default function Live({ connection }: { connection: string }) {
@@ -93,6 +94,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
 
   const sessions = state?.sessions ?? [];
   const chains = state?.blocking?.chains ?? [];
+  const shortages = state?.shortages ?? [];
   const heads = new Set(chains.map((chain) => chain.head));
   // The engine's own classification, made in the backend; never read from the native state text.
   const idleInTransaction = new Set(state?.idle_in_transaction ?? []);
@@ -155,8 +157,10 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           {error.hint && <span className="muted"> {error.hint}</span>}
           <NativeErrorDetail text={failure?.nativeDetail} />
         </div>
-      ) : chains.length > 0 && state?.blocking ? (
-        <BlockingChains
+      ) : state && (chains.length > 0 || shortages.length > 0) ? (
+        <>
+        {shortages.length > 0 && <Shortages shortages={shortages} />}
+        {chains.length > 0 && state.blocking && <BlockingChains
           blocking={state.blocking}
           connection={connection}
           route={route}
@@ -165,7 +169,8 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           onInterrupt={interrupt}
           onLocate={locate}
           onRefresh={paused || hidden ? null : refreshByHand}
-        />
+        />}
+        </>
       ) : (
         <LiveCalm state={state} active={census.active} stopped={paused || hidden} />
       )}

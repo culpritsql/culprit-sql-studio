@@ -44,7 +44,8 @@ export function ArchiveCase({ answer, onArtifacts }: { answer: DerivedCase; onAr
   </>;
 }
 
-function Participant({ participant, onArtifacts }: { participant: DerivedParticipant; onArtifacts?: InspectArtifacts }) {
+/** Who it is, what part it had, and what it ran. */
+export function Participant({ participant, onArtifacts }: { participant: DerivedParticipant; onArtifacts?: InspectArtifacts }) {
   const references = participantOriginals(participant);
   const inspect = (sql: DerivedStatement["sql"] | null) => onArtifacts && references.length > 0
     && <button type="button" className="btn" onClick={() => onArtifacts({ references, sql })}>{t("artifact.ui.open")}</button>;

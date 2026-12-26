@@ -164,6 +164,11 @@
   overflow-y: auto;
 }
 
+/* The chains and the table of sessions have to stay in sight below it. */
+.block-chains.shortages {
+  max-height: 30vh;
+}
+
 .block-note {
   margin: 0;
 }
