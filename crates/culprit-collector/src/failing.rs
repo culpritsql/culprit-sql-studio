@@ -3,14 +3,9 @@
 //!
 //! When different pieces of different connections fail for the same reason one after the other, not they are broken but
 //! what works on them. Then nothing is given up, and one try now and then shows whether it works again.
-use crate::{delivery::recovery::unreachable, ending::Ending};
+use crate::{delivery::recovery::unreachable, ending::Ending, service::FailedWork};
 use culprit_evidence::analytical::answer::has_other_columns;
-use culprit_model::{
-    Error,
-    error::FailureClass,
-    error_detail::{CollectionStop, OutboxProblem},
-    format, locate_error, t, valid_digest,
-};
+use culprit_model::{Error, error::FailureClass, error_detail::OutboxProblem, format, t, valid_digest};
 use culprit_protocol::{FailedPiece, FailedStage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -111,14 +106,6 @@ pub fn rule_of(error: &Error) -> String {
     place.map_or_else(|| format!("{:?}", error.code), str::to_owned)
 }
 
-/// The place of all work that had no time. The code is right, and so is the piece: this machine is too slow for it now.
-const OUT_OF_TIME: &str = "work.out_of_time";
-
-/// Why a piece rests that didn't end within its limit of time.
-pub fn out_of_time() -> Error {
-    locate_error!(CollectionStop::TimedOut.error(), "work.out_of_time")
-}
-
 /// The last failures of one stage since something went well.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,6 +115,8 @@ struct Streak {
     /// The connections of these pieces. A piece without one stands for itself.
     sources: Vec<String>,
     is_broken: bool,
+    /// The newest of them had no time.
+    out_of_time: bool,
 }
 impl Streak {
     /// Work that is never given up has no pieces, so there every failure counts.
@@ -141,6 +130,7 @@ impl Streak {
                 names.push(name.into());
             }
         }
+        self.out_of_time = failed.out_of_time;
         // One connection with many bad pieces is no broken stage, unless there is no other one.
         self.is_broken = self.pieces.len() >= IN_A_ROW && self.sources.len() >= IN_A_ROW.min(failed.connections);
     }
@@ -217,6 +207,9 @@ pub struct Failed<'a> {
     pub is_final: bool,
     /// The piece itself breaks a rule. That says nothing about the stage, whatever happens to the other pieces.
     pub is_own_fault: bool,
+    /// It didn't end within the collector's own limit. The code is right, and so is the piece: this machine is too slow for
+    /// it now.
+    pub out_of_time: bool,
     /// It comes back anyway, so it is never given up.
     pub comes_back: bool,
     /// How many connections the collector reads.
@@ -225,8 +218,17 @@ pub struct Failed<'a> {
 impl<'a> Failed<'a> {
     pub fn new(stage: Stage, piece: &'a str) -> Self {
         let comes_back = stage.tries().is_none();
-        let (is_final, is_own_fault) = (false, false);
-        Self { stage, piece, connection: None, group: None, is_final, is_own_fault, comes_back, connections: 1 }
+        Self {
+            stage,
+            piece,
+            connection: None,
+            group: None,
+            is_final: false,
+            is_own_fault: false,
+            out_of_time: false,
+            comes_back,
+            connections: 1,
+        }
     }
 
     /// The connection that the piece came from. A saved digest instead of its name names nobody.
@@ -396,8 +398,12 @@ impl Failing {
     /// The rule that every piece of this stage breaks now. None while the stage works, or once it has had nothing to try
     /// for a while.
     pub fn broken(&self, stage: Stage, now_ms: i64) -> Option<&str> {
+        self.broken_by(stage, now_ms).map(|streak| streak.rule.as_str())
+    }
+
+    fn broken_by(&self, stage: Stage, now_ms: i64) -> Option<&Streak> {
         let failures = self.0.get(&stage)?;
-        (failures.streak.is_broken && failures.is_recent(now_ms)).then_some(failures.streak.rule.as_str())
+        (failures.streak.is_broken && failures.is_recent(now_ms)).then_some(&failures.streak)
     }
 }
 
@@ -407,9 +413,11 @@ pub fn stages(lists: &[Failing], now_ms: i64) -> Vec<FailedStage> {
     let of = |&stage: &Stage| {
         let resting = || lists.iter().flat_map(|list| list.resting(stage, now_ms));
         let given_up = || lists.iter().flat_map(|list| list.given_up_today(stage, now_ms));
+        let broken = lists.iter().find_map(|list| list.broken_by(stage, now_ms));
         FailedStage {
             stage: stage.word().into(),
-            broken: lists.iter().find_map(|list| list.broken(stage, now_ms)).map(str::to_owned),
+            broken: broken.map(|streak| streak.rule.clone()),
+            out_of_time: broken.is_some_and(|streak| streak.out_of_time),
             resting: resting().count() as u32,
             given_up_today: given_up().count() as u32,
             given_up: lists.iter().map(|list| list.given_up_in_all(stage)).sum(),
@@ -422,10 +430,10 @@ pub fn stages(lists: &[Failing], now_ms: i64) -> Vec<FailedStage> {
 /// What an operator reads about a stage in which something failed lately.
 pub fn sentence(failed: &FailedStage) -> Option<String> {
     let stage = failed.stage.as_str();
-    if failed.broken.as_deref() == Some(OUT_OF_TIME) {
-        return Some(t!("collector.ready.work_out_of_time", stage = stage));
-    }
     if let Some(rule) = &failed.broken {
+        if failed.out_of_time {
+            return Some(t!("collector.ready.work_out_of_time", stage = stage));
+        }
         return Some(t!("collector.ready.work_broken", stage = stage, rule = rule.as_str()));
     }
     let FailedPiece { piece, rule } = failed.example.as_ref()?;
@@ -439,16 +447,16 @@ pub fn sentence(failed: &FailedStage) -> Option<String> {
     ))
 }
 
-/// What the log says of a piece when it fails for the first time, and when it's given up.
-pub(crate) fn told(stage: Stage, piece: &str, rule: &str, given_up: bool) -> String {
-    let stage = stage.word();
-    if !given_up {
-        return t!("outbox.work_failed", stage = stage, piece = piece, rule = rule);
+impl FailedWork {
+    /// What the log says of a piece when it fails for the first time, and when it's given up.
+    pub fn sentence(&self) -> String {
+        let (stage, piece, rule) = (self.stage.word(), self.piece.as_str(), self.rule.as_str());
+        match self.given_up {
+            false => t!("outbox.work_failed", stage = stage, piece = piece, rule = rule),
+            true if self.out_of_time => t!("outbox.work_out_of_time", stage = stage, piece = piece),
+            true => t!("outbox.work_given_up", stage = stage, piece = piece, rule = rule),
+        }
     }
-    if rule == OUT_OF_TIME {
-        return t!("outbox.work_out_of_time", stage = stage, piece = piece);
-    }
-    t!("outbox.work_given_up", stage = stage, piece = piece, rule = rule)
 }
 
 /// The list, shared by whoever works on the pieces and whoever reports about them. Its journal saves it.

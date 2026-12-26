@@ -156,6 +156,8 @@ pub struct FailedStage {
     pub stage: String,
     /// The place in the code at which every piece fails now. Nothing is given up then.
     pub broken: Option<String>,
+    /// It's broken because its work takes longer than it may. So no code is wrong, but this machine is too slow for it.
+    pub out_of_time: bool,
     /// How many are to be tried again.
     pub resting: u32,
     pub given_up_today: u32,

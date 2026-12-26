@@ -555,10 +555,11 @@ impl ServiceReporter for Reporter<'_> {
         Ok(())
     }
     fn work_failed(&self, work: &FailedWork) -> Result<()> {
-        let FailedWork { stage, piece, connection, rule, given_up } = work;
+        let FailedWork { stage, piece, connection, rule, out_of_time, given_up } = work;
         if self.out.format() == Format::Json {
             return self.out.event(serde_json::json!({
-                "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"rule":rule,"given_up":given_up
+                "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"rule":rule,"out_of_time":out_of_time,
+                "given_up":given_up
             }));
         }
         self.out.warning(&work.sentence());
@@ -1166,6 +1167,7 @@ mod tests {
             piece: "question".into(),
             connection: Some("orders".into()),
             rule: "fixture.rule".into(),
+            out_of_time: given_up,
             given_up,
         };
         for given_up in [false, true] {
@@ -1174,7 +1176,7 @@ mod tests {
         let expected = [false, true].map(|given_up| {
             serde_json::json!({
                 "kind":"work-failed","stage":"asked-questions","piece":"question","connection":"orders",
-                "rule":"fixture.rule","given_up":given_up
+                "rule":"fixture.rule","out_of_time":given_up,"given_up":given_up
             })
         });
         assert_eq!(read_events(output), expected);

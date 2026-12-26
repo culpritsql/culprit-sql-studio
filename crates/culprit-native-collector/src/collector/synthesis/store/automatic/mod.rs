@@ -11,7 +11,7 @@ use crate::collector::outbox::{
 };
 use crate::collector::synthesis::*;
 use crate::collector::{answers, ledger};
-use culprit_collector::failing::{Failed, Stage, out_of_time, rule_of};
+use culprit_collector::failing::{Failed, Stage, rule_of};
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
@@ -89,10 +89,10 @@ impl OutboxDelivery {
             }
             Attempt::OutOfTime(late) => {
                 let sample = &late.job.primary.capture.observation_id;
-                let failed = Failed::new(Stage::Synthesis, sample).of(&late.connection);
-                // The same reason whatever step it was in, so that a machine without time for any analysis can be told from a
+                let failed = Failed { out_of_time: true, ..Failed::new(Stage::Synthesis, sample).of(&late.connection) };
+                // The same name whatever step it was in, so that a machine without time for any analysis can be told from a
                 // sample that takes too long.
-                let error = out_of_time();
+                let error = locate_error!(CollectionStop::TimedOut.error(), "synthesis.out_of_time");
                 if records.failed(failed, &error).await?.is_given_up() {
                     return self.files.run(|| move |files| files.give_up(&late.job, &error)).await;
                 }

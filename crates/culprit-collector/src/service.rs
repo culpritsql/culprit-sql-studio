@@ -2,7 +2,7 @@
 use crate::{
     delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker},
     ending::Ended,
-    failing::{Failed, Fate, Stage, rule_of, told},
+    failing::{Failed, Fate, Stage, rule_of},
 };
 use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result, error::NamedRule};
 use culprit_model::{format, t};
@@ -46,6 +46,8 @@ pub struct FailedWork {
     pub connection: Option<String>,
     /// The place in the code that reported the error.
     pub rule: String,
+    /// It didn't end within the collector's own limit.
+    pub out_of_time: bool,
     /// It isn't tried again.
     pub given_up: bool,
 }
@@ -56,12 +58,9 @@ impl FailedWork {
             piece: failed.piece.into(),
             connection: failed.connection.map(str::to_owned),
             rule: rule_of(error),
+            out_of_time: failed.out_of_time,
             given_up: fate.is_given_up(),
         }
-    }
-
-    pub fn sentence(&self) -> String {
-        told(self.stage, &self.piece, &self.rule, self.given_up)
     }
 }
 

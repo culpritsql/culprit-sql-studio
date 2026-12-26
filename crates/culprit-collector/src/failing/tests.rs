@@ -391,33 +391,29 @@ fn a_failure_is_named_by_its_place_in_the_code_or_by_its_kind() {
     assert_eq!(rule_of(&bare), format!("{:?}", bare.code));
 }
 
-/// Nobody can repair a place in the code because a machine is slow, so the operator reads what helps.
+/// Nobody can repair the code because a machine is slow, so the operator reads what helps.
 #[test]
 fn work_without_time_asks_for_a_faster_machine_and_never_for_a_report() {
-    let mut failing = Failing::default();
-    for piece in ["a", "b", "c"] {
-        failing.failed(Failed::new(Stage::Synthesis, piece), &out_of_time(), NOW);
+    for out_of_time in [true, false] {
+        let failed = |piece| Failed { out_of_time, ..Failed::new(Stage::Synthesis, piece) };
+        let mut failing = Failing::default();
+        let first = failing.failed(failed("a"), &damaged(), NOW);
+        let rests = FailedWork::new(failed("a"), &damaged(), first).sentence();
+        let given_up = FailedWork::new(failed("a"), &damaged(), Fate::GivenUp { failures: 6 }).sentence();
+        failing.failed(failed("b"), &damaged(), NOW);
+        failing.failed(failed("c"), &damaged(), NOW);
+        // What was saved says the same after a restart.
+        let failing: Failing = serde_json::from_str(&serde_json::to_string(&failing).unwrap()).unwrap();
+        let stages = stages(&[failing], NOW);
+        let broken = stages.iter().find(|failed| failed.broken.is_some()).unwrap();
+        assert_eq!(broken.out_of_time, out_of_time);
+        for text in [sentence(broken).unwrap(), given_up] {
+            assert!(text.contains("`synthesis`"), "{text}");
+            assert_eq!(text.contains("more CPU") && text.contains("fewer databases"), out_of_time, "{text}");
+            assert_eq!(text.contains("report this rule"), !out_of_time, "{text}");
+        }
+        assert!(rests.contains("tried again") && !rests.contains("report"), "{rests}");
     }
-    let of = |failing: &Failing| {
-        let stages = stages(std::slice::from_ref(failing), NOW);
-        sentence(stages.iter().find(|failed| failed.stage == "synthesis").unwrap()).unwrap()
-    };
-    assert!(failing.broken(Stage::Synthesis, NOW).is_some());
-    let mut said = vec![of(&failing), told(Stage::Synthesis, "a", &rule_of(&out_of_time()), true)];
-    for text in &said {
-        assert!(
-            text.contains("`synthesis`") && text.contains("more CPU") && text.contains("fewer databases"),
-            "{text}"
-        );
-    }
-    let mut broken = Failing::default();
-    for piece in ["a", "b", "c"] {
-        broken.failed(Failed::new(Stage::Synthesis, piece), &damaged(), NOW);
-    }
-    let reports = [of(&broken), told(Stage::Synthesis, "a", &rule_of(&damaged()), true)];
-    assert!(reports.iter().all(|text| text.contains("report this rule") && text.contains("outbox.test.damaged")));
-    said.push(told(Stage::Synthesis, "a", &rule_of(&out_of_time()), false));
-    assert!(said.iter().all(|text| !text.contains("report")), "{said:?}");
 }
 
 #[test]
