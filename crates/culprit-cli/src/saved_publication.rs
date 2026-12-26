@@ -3,6 +3,7 @@
 use std::io::{Read, Seek};
 use std::sync::Arc;
 
+use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use clap::Parser;
 use culprit_workspace::{Workspace, reports::fixtures::ReportFixture, secrets::Memory};
 
@@ -105,7 +106,17 @@ async fn two_scans_that_differ_only_in_a_hidden_value_look_the_same_to_whoever_m
     use culprit_workspace::{AgentAccess, NewConnection, reports};
     use disclosure_probe::{TABLE, VALUE};
     const OTHER: &str = "YypWbk8nY3pQ";
+    /// An export says when it was made. That's another minute if the clock goes on between the two scans.
+    fn without_the_minutes_since(started: DateTime<Utc>, mut answer: String) -> String {
+        let mut minute = started.duration_trunc(TimeDelta::minutes(1)).unwrap();
+        while minute <= Utc::now() {
+            answer = answer.replace(&minute.format("%Y-%m-%d %H:%M UTC").to_string(), "now");
+            minute += TimeDelta::minutes(1);
+        }
+        answer
+    }
 
+    let started = Utc::now();
     for engine in disclosure_snapshot::engines() {
         let first = serde_json::to_string(&disclosure_snapshot::marked_snapshot(&engine)).unwrap();
         let mut answers = Vec::new();
@@ -152,12 +163,16 @@ async fn two_scans_that_differ_only_in_a_hidden_value_look_the_same_to_whoever_m
                     answer.push((tool, reply.content[0].as_text().unwrap().text.clone()));
                 }
             }
-            answers.push(answer);
+            let answer = answer.into_iter().map(|(door, text)| (door, without_the_minutes_since(started, text)));
+            answers.push(answer.collect::<Vec<_>>());
         }
         let [other, first] = answers.as_slice() else { unreachable!() };
         assert_eq!(other.len(), first.len());
         for ((door, other), (_, first)) in other.iter().zip(first) {
-            assert!(other == first, "{}: {door} tells the two values apart", engine.as_str());
+            let same = other.chars().zip(first.chars()).take_while(|(other, first)| other == first).count();
+            let differs = |text: &str| text.chars().skip(same.saturating_sub(80)).take(160).collect::<String>();
+            let both = [differs(other), differs(first)];
+            assert!(other == first, "{}: {door} tells the two values apart: {both:#?}", engine.as_str());
         }
         let cases = first.iter().filter(|(door, _)| *door == "show");
         assert!(cases.into_iter().any(|(_, answer)| answer.contains(TABLE)), "{}", engine.as_str());
