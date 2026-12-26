@@ -17,7 +17,8 @@ impl IncidentExplanations<'_> {
         let Some(opened) = self.originals.capture(&episode.opened_in().capture_ref())? else { return Ok(said) };
         let opened = opened.projection().source();
         let Some(machines) = Machines::of(&opened.target.engine()) else { return Ok(said) };
-        let originals = self.originals.all().iter().map(|original| (*original, original.source()));
+        let usable = self.originals.usable();
+        let originals = usable.iter().map(|original| (*original, original.source()));
         let now =
             nearest_to_machines(opened, originals).and_then(|original| Some((original, read_at(original.source())?)));
         // The collector keeps only the last reads, and an incident can last longer than that. What was read closer to its
