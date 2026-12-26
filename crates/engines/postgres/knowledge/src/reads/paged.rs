@@ -1,4 +1,5 @@
 //! Select and authenticate a native page read on the session provided by the caller.
+mod relation_list;
 mod rows;
 mod statements;
 #[cfg(test)]
@@ -26,11 +27,13 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
     SnapshotScope, SourcePartition,
+    list_parts::{ListLimits, Took},
     query_definitions::seen::SeenStatements,
     text_query::{ArrayParameter, QueryRead, ReadBinding, Row, left_out_rows},
 };
+use relation_list::{Kind, RelationList};
 pub(super) use statements::statements;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 /// What the last complete read of the statement counters leaves for the next one.
 pub struct EarlierStatements {
@@ -55,6 +58,8 @@ pub struct PageStatement {
     pub sql: String,
     pub limit: usize,
     pub parameter: Option<ArrayParameter>,
+    /// How long the server rests before it.
+    pub pause: Duration,
 }
 
 pub struct PageObservation {
@@ -64,8 +69,8 @@ pub struct PageObservation {
     memory_access: native::memory::Access,
     acquisition: Option<native::local_context::Context>,
     rows_read: usize,
-    /// How many rows the server has. Only a list of tables or indexes says so.
-    all_rows: Option<u64>,
+    /// Only for the tables or the indexes, which can need more than one statement.
+    list: Option<RelationList>,
     /// Only for the statement counters.
     statements: Option<StatementRead>,
     unread_texts: Option<UnreadAnswer>,
@@ -99,19 +104,43 @@ pub(super) const SETTINGS_LIMIT: CollectionBudget = CollectionBudget {
     ..TELEMETRY
 };
 
-/// The session's own setup, two database and member bounds, and one list. A database with more tables or indexes than this
-/// keeps the largest ones, and the capture says how many there are.
+/// The session's own setup, and two database and member bounds.
+const CONTEXT_QUERIES: u32 = 5;
+
+/// The tables or the indexes of a database, in parts if there are many. A database with more than this keeps the first
+/// ones by number, and the capture says how many tables there are.
 ///
 /// On PostgreSQL 14 to 18, 2,000 tables with 6,000 indexes cost up to 0.15 s of CPU for the tables and 0.2 s for the
-/// indexes. With 100,000 tables both lists end before the time of one read is over.
+/// indexes.
 pub(super) const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
-    max_snapshot_rows: 10_000,
     page_rows: 250,
     page_bytes: 4 * 1024 * 1024,
-    total_bytes: 32 * 1024 * 1024,
-    max_queries: 6,
-    ..TELEMETRY
+    total_bytes: 128 * 1024 * 1024,
+    max_queries: CONTEXT_QUERIES + 110,
+    statement_timeout_ms: 1_000,
+    total_timeout_ms: 15_000,
+    ..CollectionBudget::upper_limits()
 };
+
+/// A statement that runs into its time limit loses all that it has read. So it looks nothing more up after three fifths of
+/// that time, and has the rest to sort its rows and to send them.
+fn list_limits(budget: &CollectionBudget) -> ListLimits {
+    ListLimits {
+        statement: Duration::from_millis((budget.statement_timeout_ms * 3 / 5).into()),
+        read: Duration::from_millis(budget.total_timeout_ms.into()),
+        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES),
+        rows: budget.max_snapshot_rows as usize,
+    }
+}
+
+/// What a page lists in several statements if there is much of it.
+fn listed(page: Recipe) -> Option<Kind> {
+    match page {
+        Recipe::Tables => Some(Kind::Tables),
+        Recipe::Indexes => Some(Kind::Indexes),
+        _ => None,
+    }
+}
 
 /// The read whose releases a profile for this page may use. The definitions come from the view of the counters.
 fn measured_with(page: Recipe) -> Option<Recipe> {
@@ -266,28 +295,33 @@ impl PageRequest {
         let memory_access = self.memory_access(io, meta.version).await?;
         let limit = row_limit(self.recipe, &self.budget) + 1;
         let selection = self.selection(io, &meta).await?;
-        let sql = match &selection {
+        let list = listed(self.recipe).map(|kind| RelationList::new(kind, meta.version, list_limits(&self.budget)));
+        let one = |sql| PageStatement {
+            sql,
+            limit,
+            parameter: matches!(self.recipe, Recipe::Settings).then(native::settings::capture_parameter),
+            pause: Duration::ZERO,
+        };
+        let statement = match (&selection, &list) {
             // Between the two reads another statement can exceed the survey. It mustn't end a read that is full.
-            Some(chosen) => native::statements::query(
+            (Some(chosen), _) => one(native::statements::query(
                 &meta,
                 false,
                 Some(&chosen.condition),
                 limit - 1,
                 self.budget.max_sql_bytes as usize,
                 self.owner.spec(),
-            )?,
-            None => rows::query(self.recipe, &meta, &self.budget, memory_access, self.owner.spec(), limit)?,
+            )?),
+            (None, Some(list)) => list.statement().ok_or_else(native::invalid)?,
+            (None, None) => {
+                one(rows::query(self.recipe, &meta, &self.budget, memory_access, self.owner.spec(), limit)?)
+            }
         };
         if (matches!(self.recipe, Recipe::Replication | Recipe::Cleanup) && !meta.full_visibility)
             || !self.statistics_visible(io).await?
         {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
         }
-        let statement = PageStatement {
-            sql,
-            limit,
-            parameter: matches!(self.recipe, Recipe::Settings).then(native::settings::capture_parameter),
-        };
         let execution = acquisition.as_ref().map(native::local_context::Context::read_context).transpose()?;
         let header = self.header(&meta, target, execution)?;
         let statements = matches!(self.recipe, Recipe::Statements)
@@ -312,7 +346,7 @@ impl PageRequest {
             memory_access,
             acquisition,
             rows_read: 0,
-            all_rows: None,
+            list,
             statements,
             unread_texts: None,
         };
@@ -332,14 +366,9 @@ impl PageObservation {
         Some(Arc::new(EarlierStatements { metadata: self.metadata, statements }))
     }
 
+    /// The one statement of this read ended at its limit of rows.
     fn is_cut(&self) -> bool {
-        left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget)) || self.ran_out_of_time()
-    }
-
-    /// The list ended below its limit of rows although the server has more.
-    fn ran_out_of_time(&self) -> bool {
-        let limit = row_limit(self.request.recipe, &self.request.budget);
-        !left_out_rows(self.rows_read, limit) && self.all_rows.is_some_and(|all| (self.rows_read as u64) < all)
+        self.list.is_none() && left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget))
     }
 
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
@@ -353,16 +382,21 @@ impl PageObservation {
         Some(PageRow::ShownStatements(known))
     }
 
-    /// The records of these rows. `last` says that no more rows follow.
+    /// The server has sent all rows of the last statement. None if there is nothing more to ask for.
+    pub fn next_statement(&mut self, took: Took) -> Option<PageStatement> {
+        let list = self.list.as_mut()?;
+        list.complete(took);
+        list.statement()
+    }
+
+    /// The records of these rows. `last` says that no more rows of this statement follow.
     pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let request = &self.request;
         self.rows_read += rows.len();
         if let Some(read) = &mut self.statements {
             return rows::statements(read, rows, last, &self.metadata, self.acquisition.is_some());
         }
-        if matches!(request.recipe, Recipe::Tables | Recipe::Indexes) && self.all_rows.is_none() {
-            self.all_rows = rows.first().map(crate::catalog_scan::all_rows).transpose()?;
-        }
+        let rows = self.list.as_mut().map_or(Ok(rows), |list| list.rows(rows))?;
         rows.iter()
             .map(|row| {
                 rows::decode(request.recipe, row, &self.metadata, request.owner.grammar(), self.acquisition.is_some())
@@ -405,12 +439,12 @@ impl PageObservation {
         let sources = rows::sources(recipe, before);
         let cut = self.is_cut();
         let complete_scope = visible && !cut;
-        // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
-        let part = cut.then_some(match self.all_rows {
-            Some(of) if self.ran_out_of_time() => SourcePart::RowsInTime { of },
-            of if sources.len() == 1 => SourcePart::FirstRows { of },
-            _ => SourcePart::UnknownRest,
-        });
+        let part = match &self.list {
+            Some(list) => list.part(),
+            None if cut && sources.len() == 1 => Some(SourcePart::FirstRows { of: None }),
+            // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
+            None => cut.then_some(SourcePart::UnknownRest),
+        };
         Ok(SnapshotRecheck {
             settings_context: self.acquisition.as_ref().and_then(|_| self.request.settings(after.version)),
             execution,

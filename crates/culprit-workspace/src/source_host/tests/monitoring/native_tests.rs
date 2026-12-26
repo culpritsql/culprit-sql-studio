@@ -31,6 +31,8 @@ fn most_queries(schedule: &str) -> u32 {
         "postgres.blocking" => super::BLOCKING_QUERIES,
         "postgres.readable-secondary-recovery" => 9,
         "postgres.activity" | "postgres.statement-counters" => 7,
+        // Enough for a long list in parts.
+        "postgres.tables" | "postgres.indexes" => 115,
         _ => 6,
     }
 }

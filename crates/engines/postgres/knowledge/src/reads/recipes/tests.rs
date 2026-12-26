@@ -29,6 +29,7 @@ use crate::{
 use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, error::SourceRefusal};
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext,
+    list_parts::Took,
     query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
     text_query::{ArrayParameter, MeteredQuery, QueryRead, ReadBinding, Row, TimedQuery},
@@ -83,6 +84,15 @@ impl Host {
             ("pgss_version", counters.extension_version.as_deref()),
             ("pgss_max_entries", Some("5001")),
         ])
+    }
+
+    /// The first state has more tables than one statement of a list takes. When a list ends, there is a new one.
+    fn tables(&self, again: bool) -> Vec<Row> {
+        let there_are = if self.first { 600 } else { 2 } + u32::from(again);
+        let table = |oid: u32| {
+            row(&[("table_oid", Some(&oid.to_string())), ("schema_name", Some("public")), ("table_name", Some("t"))])
+        };
+        (1..=there_are).map(table).collect()
     }
 
     /// The second state has one statement more than a read lists.
@@ -181,6 +191,9 @@ impl Session {
         let catalogs = [MetadataCatalogs::Activity, MetadataCatalogs::Statements, MetadataCatalogs::Operational];
         let coverage = |standby| serde_json::to_string(&retention::read::coverage(standby)).unwrap();
         match sql {
+            _ if sql.starts_with("SELECT k.oid::text AS table_oid") => {
+                self.host.tables(self.sent.iter().filter(|before| *before == sql).count() > 1)
+            }
             _ if catalogs.into_iter().any(|catalogs| sql == metadata_sql(catalogs)) => vec![self.host.metadata()],
             _ if sql == instance_sql(version).unwrap() => vec![member("127.0.0.1")],
             _ if sql == memory::access_sql() => {
@@ -433,8 +446,17 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 earlier: None,
             };
             let metadata = request.metadata(session).await?;
-            let (_, statement, observation) = request.describe(session, metadata, profile).await?;
-            session.sent.push(statement.sql);
+            let (_, statement, mut observation) = request.describe(session, metadata, profile).await?;
+            let is_list = matches!(recipe, Tables | Indexes);
+            let mut statement = Some(statement);
+            while let Some(sent) = statement {
+                session.sent.push(sent.sql.clone());
+                if is_list {
+                    observation.decode(&session.answer(&sent.sql), true)?;
+                }
+                let time = std::time::Duration::from_millis(1);
+                statement = observation.next_statement(Took { statement: time, read: time });
+            }
             let after = observation.metadata(session).await?;
             observation.recheck(session, after).await.map(drop)
         }
@@ -495,9 +517,14 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
         assert_eq!(read.guarded_templates().is_ok(), read.is_guarded(), "{}", read.id);
         read.limit.validate().unwrap();
         let queries = match read.route {
-            Route::Snapshot(Settings | Definitions | Tables | Indexes) => 6,
-            Route::Snapshot(Statements) => 7,
-            Route::Activity | Route::CurrentRequestWork => 8,
+            Route::Snapshot(Settings | Definitions) => 6,
+            Route::Snapshot(Tables | Indexes) => {
+                assert_eq!((read.limit.max_queries, read.limit.total_timeout_ms), (115, 15_000), "{}", read.id);
+                assert_eq!((read.limit.statement_timeout_ms, read.limit.max_snapshot_rows), (1_000, 100_000));
+                continue;
+            }
+            Route::Activity | Route::Snapshot(Statements) => 7,
+            Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery | Route::Jobs => 9,
             Route::MaintenanceProgress => 11,
             Route::TransactionMetadata => 12,

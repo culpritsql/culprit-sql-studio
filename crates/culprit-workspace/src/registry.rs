@@ -260,7 +260,8 @@ mod tests {
                 approved.filter(|recipe| !recipe.budget.fits_within(&ordinary)).map(|recipe| recipe.id.clone()),
             );
         }
-        assert_eq!(larger, ["mysql.tables", "mysql.indexes"]);
+        larger.sort_unstable();
+        assert_eq!(larger, ["mysql.indexes", "mysql.tables", "postgres.indexes", "postgres.tables"]);
     }
 
     /// The rule for every engine: a baseline read with a built-in policy belongs to the default schedule. The answer

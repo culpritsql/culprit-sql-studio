@@ -96,6 +96,9 @@ impl NativeRead for Read {
 }
 #[async_trait::async_trait]
 impl SnapshotIo for Read {
+    fn elapsed(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     async fn begin_stream(
         &mut self,
         sql: &str,

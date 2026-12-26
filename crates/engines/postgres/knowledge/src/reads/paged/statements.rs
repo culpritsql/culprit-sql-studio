@@ -1,5 +1,5 @@
 //! The text of each page, for every role, permission and extension state that a server can have.
-use super::{Recipe, native, rows};
+use super::{Recipe, native, relation_list, rows};
 use crate::{
     family::catalog::statistics_visibility_sql,
     instance::{self, Metadata, MetadataCatalogs, StatementCatalog},
@@ -25,6 +25,10 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     let mut statements = vec![instance::metadata_sql(catalogs(page))];
     if names_instance(page, version) {
         statements.push(instance::instance_sql(version)?);
+    }
+    if let Some(kind) = super::listed(page) {
+        statements.extend(relation_list::declared(kind, version, super::list_limits(&read.limit)));
+        return Ok(statements);
     }
     let limit = super::row_limit(page, &read.limit) + 1;
     for (server, access) in servers(page, version) {

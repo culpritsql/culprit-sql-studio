@@ -13,11 +13,12 @@ use culprit_postgres_knowledge::{
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown,
+    CollectionBudget, CollectionStop, CollectionSubject, SnapshotRecheck, SourceShutdown, list_parts::Took,
     query_definitions::seen::SeenStatements, text_query::ReadBinding,
 };
 use culprit_read::{LastRead, NativePagedCapture, NativeProfileGuard, ReadBatch};
 use std::sync::Arc;
+use tokio::time::Instant;
 
 /// The last complete read of the statement counters. Without one a read lists every statement.
 pub type LastStatements = LastRead<EarlierStatements>;
@@ -26,6 +27,8 @@ pub struct PostgresSnapshotReader<R = ReadSession> {
     io: R,
     stream: Option<Stream>,
     generation: Option<u64>,
+    /// When it sent its last statement.
+    began: Instant,
     profile: Option<NativeProfileGuard>,
     last: LastStatements,
     /// What the polls have learned. None outside of the collector.
@@ -72,7 +75,8 @@ impl PostgresSnapshotReader {
 
 impl<R> PostgresSnapshotReader<R> {
     fn with_request(io: R, request: PageRequest, profile: Option<NativeProfileGuard>, last: LastStatements) -> Self {
-        Self { io, stream: Some(Stream::Pending(Box::new(request))), generation: None, profile, last, seen: None }
+        let stream = Some(Stream::Pending(Box::new(request)));
+        Self { io, stream, generation: None, began: Instant::now(), profile, last, seen: None }
     }
 
     pub fn with_seen_statements(mut self, seen: Option<Arc<dyn SeenStatements>>) -> Self {
@@ -132,6 +136,13 @@ impl<R: SnapshotIo> PostgresSnapshotReader<R> {
         }
         Ok(())
     }
+
+    async fn send(&mut self, statement: PageStatement) -> Result<()> {
+        tokio::time::sleep(statement.pause).await;
+        self.began = Instant::now();
+        self.io.begin_stream(&statement.sql, statement.limit, statement.parameter).await?;
+        self.check_profile()
+    }
 }
 #[async_trait::async_trait]
 impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
@@ -163,8 +174,7 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
         let Some(Stream::Ready(statement, observation)) = self.stream.take() else {
             return Err(native::invalid());
         };
-        self.io.begin_stream(&statement.sql, statement.limit, statement.parameter).await?;
-        self.check_profile()?;
+        self.send(statement).await?;
         self.stream = Some(Stream::Reading(observation));
         Ok(())
     }
@@ -173,16 +183,26 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
         let Some(Stream::Reading(mut observation)) = self.stream.take() else {
             return Err(native::invalid());
         };
-        let batch = self.io.next_batch().await?;
-        self.check_profile()?;
-        let mut rows = observation.decode(&batch.rows, batch.complete)?;
-        if batch.complete
-            && let Some(seen) = &self.seen
-        {
-            rows.extend(observation.known_statements(seen.as_ref()).await);
+        loop {
+            let batch = self.io.next_batch().await?;
+            self.check_profile()?;
+            let mut rows = observation.decode(&batch.rows, batch.complete)?;
+            let took = Took { statement: self.began.elapsed(), read: self.io.elapsed() };
+            let next = if batch.complete { observation.next_statement(took) } else { None };
+            let complete = batch.complete && next.is_none();
+            if let Some(next) = next {
+                self.send(next).await?;
+            }
+            if complete && let Some(seen) = &self.seen {
+                rows.extend(observation.known_statements(seen.as_ref()).await);
+            }
+            // The names of the tables aren't saved.
+            if rows.is_empty() && !complete {
+                continue;
+            }
+            self.stream = Some(if complete { Stream::Drained(observation) } else { Stream::Reading(observation) });
+            return Ok(ReadBatch { rows, complete });
         }
-        self.stream = Some(if batch.complete { Stream::Drained(observation) } else { Stream::Reading(observation) });
-        Ok(ReadBatch { rows, complete: batch.complete })
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck<PostgresSettingsContext>> {
         self.check_profile()?;

@@ -18,7 +18,7 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay> SavedCatalog
         requires_local_owner_without_incarnation: false,
         shares_cluster_catalog: false,
         numbers: Some(crate::family::retained_catalog::numbers),
-        listed_table: None,
+        listed_table: Some(crate::family::retained_catalog::listed_table),
     };
     const SOURCES: CatalogSources = CatalogSources::Shared;
     type Table = TableStat;

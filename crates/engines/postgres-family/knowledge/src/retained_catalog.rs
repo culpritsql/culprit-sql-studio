@@ -71,6 +71,11 @@ pub fn numbers<'a>(row: SavedObject<'a>) -> SavedNumbers<'a> {
     }
 }
 
+/// Which table a row of a list in parts is about, by the number that the list names it with.
+pub fn listed_table<'a>(row: SavedObject<'a>) -> Option<&'a str> {
+    Some(numbers(row).table?.number)
+}
+
 fn original_vector(text: &str) -> Option<Vec<i32>> {
     text.split_ascii_whitespace().map(|value| value.parse().ok()).collect()
 }

@@ -2020,25 +2020,27 @@ its source. Three cases still fail as a whole: a capture without room for even o
 capture of a SQLite file fails at its row limit too.
 
 The reads of tables and indexes of PostgreSQL, YugabyteDB, MySQL and MariaDB run by themselves every six hours. An index is
-one row, with its columns in their order. On PostgreSQL and YugabyteDB, such a read takes up to 10,000 rows in one second.
-PostgreSQL begins with the largest ones and looks no further one up after 0.6 seconds, so a very large database gives a part
-and not a failed read. YugabyteDB has to put its whole list together before the first row comes, which took up to 0.5 seconds
-for 2,000 tables with 6,000 indexes. If it needs more than the second, the read fails at its limit.
+one row, with its columns in their order. YugabyteDB takes up to 10,000 rows in one second. It has to put its whole list
+together before the first row comes, which took up to 0.5 seconds for 2,000 tables with 6,000 indexes. If it needs more than
+the second, the read fails at its limit.
 
 No check judges a part of a catalog, so each check that needs this one reports that it had no evidence, and why: the
 read, its limit and the number of rows. The same holds for a catalog of SQL Server that was read only in part.
 
-### Many tables on MySQL and MariaDB
+### Many tables on PostgreSQL, MySQL and MariaDB
 
-Up to 500 tables, one statement lists them all. MariaDB opens each table to list it, so with 20,000 tables one statement took
-up to 11 seconds. A database with more than 500 tables is therefore read in parts:
+Up to 500 tables, one statement lists them all. With 20,000 tables, one statement took up to 11 seconds on MariaDB, which
+opens each table to list it, and up to 4.5 seconds on PostgreSQL. A database with more than 500 tables is therefore read in
+parts:
 
 - **What it does.** The read asks for the names of the tables, then for the rows of 500 tables at a time. After each part it
   rests for as long as the part took. Each statement may take one second, and the whole read 15 seconds with its pauses.
-  Meanwhile, the other reads of this collector wait. A list has at most 100,000 rows.
+  Meanwhile, the other reads of this collector wait. A list has at most 100,000 rows. PostgreSQL looks no further table or
+  index up after 0.6 seconds, so a statement that takes too long still gives a part.
 - **Tables that change meanwhile.** At the end, the read asks for the names again. New tables are read then. The rows of a
   table that was dropped or renamed stay in the file, but nobody judges them, so no advice names a table that is gone, and no
-  index counts twice. If more than one table in 100 came or went, and more than 10, the parts don't make one list. The
+  index counts twice. PostgreSQL's tables are compared by their numbers, which a rename doesn't change. Its temporary tables
+  aren't in the list, because each belongs to one session. If more than one table in 100 came or went, and more than 10, the parts don't make one list. The
   source says so, and the next read tries again.
 - **Large lists come once a day.** If a list had more than 10,000 rows, or if it ended before its last table, its next read
   comes a day later and not after six hours.

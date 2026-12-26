@@ -64,46 +64,113 @@ pub enum SizeRead {
     CatalogEstimate,
 }
 
-/// How much of a list one read of the collector takes: the largest relations first.
+/// Which tables a statement of the collector is about.
 #[derive(Clone, Copy)]
-pub struct ListLimit {
+pub enum OfTables {
+    Every,
+    /// Those with these two numbers and all between them.
+    Between(u32, u32),
+    /// Those whose numbers are the parameter of the statement.
+    These,
+}
+
+/// What one statement of the collector takes, in the order of the tables.
+#[derive(Clone, Copy)]
+pub struct ListPart {
+    pub of: OfTables,
     pub rows: usize,
     /// No further relation is looked up after this time, so that the server ends the statement in good order and the read
     /// keeps what it has.
     pub within: std::time::Duration,
 }
 
-/// Looks up `details` for one `listed.oid` after the other, and says how many the database has. The list comes first: with
-/// a limit at the end of the statement, the planner compares every index with every relation, and 6,000 indexes took
-/// PostgreSQL 18 two seconds of CPU instead of 0.2. `OFFSET 0` keeps the planner from looking up all of them at once.
-/// The first relation is always looked up. Without it nobody would know how many there are.
-fn one_by_one(details: &str, kinds: &str, schemas: &str, limit: Option<ListLimit>) -> String {
-    let relations = format!(
-        "pg_class k JOIN pg_namespace ns ON ns.oid = k.relnamespace
+/// The relations of a list, and which column has the number of the table that each belongs to.
+struct Relations {
+    all: String,
+    table: &'static str,
+}
+
+/// A temporary table belongs to one session and is gone with it, so a list that somebody judges later has none.
+const LASTING: &str = "ns.nspname !~ '^pg_(toast|temp)'";
+
+impl Relations {
+    fn tables(kinds: &str, schemas: &str) -> Self {
+        Self { all: Self::of("pg_class k", kinds, schemas), table: "k.oid" }
+    }
+
+    fn indexes() -> Self {
+        let indexes = "pg_index of_table JOIN pg_class k ON k.oid = of_table.indexrelid";
+        Self { all: Self::of(indexes, "'i', 'I'", LASTING), table: "of_table.indrelid" }
+    }
+
+    fn of(classes: &str, kinds: &str, schemas: &str) -> String {
+        format!(
+            "{classes} JOIN pg_namespace ns ON ns.oid = k.relnamespace
          WHERE k.relkind IN ({kinds}) AND ns.nspname NOT IN ('pg_catalog', 'information_schema') AND {schemas}"
-    );
-    let listed = match limit {
-        None => format!("SELECT k.oid FROM {relations} ORDER BY k.oid"),
-        Some(ListLimit { rows, within }) => format!(
-            "SELECT placed.oid FROM (SELECT largest.oid, row_number() OVER () AS place
-                FROM (SELECT k.oid FROM {relations} ORDER BY k.relpages DESC, k.oid LIMIT {rows}) largest) placed
-              WHERE placed.place = 1 OR clock_timestamp() < statement_timestamp() + interval '{} ms' OFFSET 0",
-            within.as_millis()
-        ),
-    };
+        )
+    }
+
+    fn part(&self, of: OfTables) -> String {
+        let table = self.table;
+        let these = match of {
+            OfTables::Every => String::new(),
+            OfTables::Between(first, last) => format!(" AND {table} BETWEEN {first} AND {last}"),
+            OfTables::These => format!(" AND {table} = ANY ($1::bigint[]::oid[])"),
+        };
+        format!("{}{these}", self.all)
+    }
+}
+
+/// The view has a partitioned table since PostgreSQL 14.
+fn counted_kinds(version_num: u32) -> &'static str {
+    if version_num >= 140_000 { "'r', 'm', 'p'" } else { "'r', 'm'" }
+}
+
+/// Which tables there are, in the order of their numbers. The indexes of a partitioned table are listed on every version.
+pub fn table_names_query(version_num: u32, for_indexes: bool, rows: usize) -> String {
+    let kinds = if for_indexes { "'r', 'm', 'p'" } else { counted_kinds(version_num) };
+    let tables = Relations::tables(kinds, LASTING).all;
     format!(
-        "SELECT found.*, (SELECT count(*) FROM {relations}) AS all_rows
-         FROM ({listed}) listed CROSS JOIN LATERAL ({details} OFFSET 0) found
-         ORDER BY listed.oid"
+        "SELECT k.oid::text AS table_oid, ns.nspname AS schema_name, k.relname AS table_name
+         FROM {tables} ORDER BY k.oid LIMIT {rows}"
     )
 }
 
-/// How many rows the source of this row has, also if the read has only the first ones.
+/// Looks up `details` for one `listed.oid` after the other. The list comes first: with a limit at the end of the
+/// statement, the planner compares every index with every relation, and 6,000 indexes took PostgreSQL 18 two seconds of CPU
+/// instead of 0.2. `OFFSET 0` keeps the planner from looking up all of them at once.
+///
+/// Each row of a part says how many the part has. The first relation is always looked up. Without it nobody would know.
+/// They are counted while they are listed: a second read of them made a part of 500 tables twice as expensive.
+fn one_by_one(details: &str, relations: &Relations, part: Option<ListPart>) -> String {
+    let (listed, all_rows, order) = match part {
+        None => (format!("SELECT k.oid FROM {} ORDER BY k.oid", relations.all), "", "oid"),
+        Some(ListPart { of, rows, within }) => {
+            let (relations, table) = (relations.part(of), relations.table);
+            let listed = format!(
+                "SELECT placed.oid, placed.all_rows, placed.place
+                 FROM (SELECT part.oid, part.all_rows, row_number() OVER () AS place
+                         FROM (SELECT k.oid, count(*) OVER () AS all_rows
+                                 FROM {relations} ORDER BY {table}, k.oid LIMIT {rows}) part) placed
+              WHERE placed.place = 1 OR clock_timestamp() < statement_timestamp() + interval '{} ms' OFFSET 0",
+                within.as_millis()
+            );
+            (listed, ", listed.all_rows", "place")
+        }
+    };
+    format!(
+        "SELECT found.*{all_rows}
+         FROM ({listed}) listed CROSS JOIN LATERAL ({details} OFFSET 0) found
+         ORDER BY listed.{order}"
+    )
+}
+
+/// How many rows the server has for the statement that this row belongs to.
 pub fn all_rows(row: &impl NativeRow) -> Result<u64> {
     integer(row, "all_rows")
 }
 
-pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<ListLimit>) -> String {
+pub fn table_query(version_num: u32, sizes: SizeRead, part: Option<ListPart>) -> String {
     let exact = "pg_total_relation_size(s.relid) AS total_bytes, pg_table_size(s.relid) AS data_bytes, pg_indexes_size(s.relid) AS index_bytes,
                  pg_relation_size(s.relid) AS in_row_bytes,
                  CASE WHEN c.reltoastrelid = 0 THEN 0 ELSE pg_total_relation_size(c.reltoastrelid) END AS lob_bytes";
@@ -120,8 +187,7 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<ListLimit>) 
         SizeRead::Physical => exact,
         SizeRead::CatalogEstimate => estimated,
     };
-    // The view has a partitioned table since PostgreSQL 14.
-    let kinds = if version_num >= 140_000 { "'r', 'm', 'p'" } else { "'r', 'm'" };
+    let schemas = if part.is_some() { LASTING } else { "ns.nspname !~ '^pg_toast'" };
     let details = format!(
         "SELECT s.schemaname AS schema_name, s.relname AS table_name,
                     {rows} AS rows,
@@ -145,7 +211,7 @@ pub fn table_query(version_num: u32, sizes: SizeRead, limit: Option<ListLimit>) 
         analyze = iso_micros("greatest(s.last_analyze, s.last_autoanalyze)"),
         partition_of = if version_num >= 100_000 { partition_parent("c") } else { "NULL::text".to_string() },
     );
-    one_by_one(&details, kinds, "ns.nspname !~ '^pg_toast'", limit)
+    one_by_one(&details, &Relations::tables(counted_kinds(version_num), schemas), part)
 }
 
 /// A table's row count. `n_live_tup` is a statistics counter: after a reset (`pg_stat_reset()`, crash recovery, a
@@ -189,7 +255,7 @@ fn counted_since(version_num: u32) -> String {
     ))
 }
 
-pub fn index_query(version_num: u32, deparse: bool, limit: Option<ListLimit>) -> String {
+pub fn index_query(version_num: u32, deparse: bool, part: Option<ListPart>) -> String {
     let last_read = if version_num >= 160_000 { iso_micros("s.last_idx_scan") } else { "NULL::text".to_string() };
     let build = index_builds::answer_sql(version_num);
     let missing_parts = index_parts::missing_sql();
@@ -246,7 +312,7 @@ pub fn index_query(version_num: u32, deparse: bool, limit: Option<ListLimit>) ->
         counted_since = counted_since(version_num),
         null_place = crate::family::catalog::NULL_PLACE,
     );
-    one_by_one(&details, "'i', 'I'", "ns.nspname !~ '^pg_(toast|temp)'", limit)
+    one_by_one(&details, &Relations::indexes(), part)
 }
 
 pub const INDEX_SIZES_SQL: &str =

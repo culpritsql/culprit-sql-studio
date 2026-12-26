@@ -240,6 +240,10 @@ impl ReadSession {
         }
         Ok(value)
     }
+    /// How much of its time the read has used.
+    pub fn elapsed(&self) -> Duration {
+        self.time.elapsed()
+    }
     fn remaining(&self) -> Result<Duration> {
         Ok(self.remaining_total()?.min(Duration::from_millis(self.budget.statement_timeout_ms.into())))
     }
