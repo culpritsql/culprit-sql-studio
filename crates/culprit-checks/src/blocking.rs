@@ -32,7 +32,7 @@ pub use long_runs::{
     EarlierRuns, OpenRuns, RunLimits, SameWork, asks_about_another_run, ended_runs, how_long, known_limit_ms,
     long_requests, running_limit_ms, runs_are_over, runs_to_look_up, same_work, too_long_again,
 };
-pub use missing_texts::about_gaps;
+pub use missing_texts::{about_gaps, with_missing_parts};
 pub use most_often::hit_most_often;
 pub use output::output_blocking;
 pub(crate) use participants::around_the_waiter;

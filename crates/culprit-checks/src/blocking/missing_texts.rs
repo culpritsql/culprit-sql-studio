@@ -3,7 +3,7 @@
 use super::wording::how_to_find_the_name;
 use crate::views::incident_history::issue_message;
 use culprit_model::{
-    i18n::{Message, MessageValue},
+    i18n::{Message, MessageValue, ReportText},
     message,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
@@ -31,6 +31,12 @@ pub fn about_gaps<Row>(
         .chain(missing.into_iter().map(about_missing_part))
         .chain(about_unnamed_object(reads))
         .collect()
+}
+
+/// A live view keeps its sessions and says which part of the answer about them didn't come.
+pub fn with_missing_parts(mut notes: Vec<ReportText>, missing: &[MissingPart]) -> Vec<ReportText> {
+    notes.extend(missing.iter().map(|one| about_missing_part(one).into()));
+    notes
 }
 
 /// `None` if every text was asked for. Each one that didn't come then has its own reason.

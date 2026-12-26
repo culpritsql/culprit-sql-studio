@@ -462,8 +462,8 @@ pub fn bind_sessions(
         blocking,
         session_actions: read.session_actions,
         session_action_route: None,
-        session_actions_note: None,
-        notes: read.notes,
+        session_actions_note: read.session_actions_note,
+        notes: culprit_checks::blocking::with_missing_parts(read.notes, &read.missing),
         session_census: None,
         activity_census: None,
     }

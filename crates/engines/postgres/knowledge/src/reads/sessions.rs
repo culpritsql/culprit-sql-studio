@@ -3,7 +3,10 @@
 use super::native::{self, local_context::Context};
 use crate::{
     backend_activity::LiveSessions,
-    family::{activity::left_out, session::actions},
+    family::{
+        activity::left_out,
+        session::{actions, parts::Parts},
+    },
 };
 use culprit_model::{
     Engine, Environment, Error, Result, SessionAction,
@@ -12,6 +15,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, MAX_BLOCKING_LOOKUPS, Session, SessionActionOutcome, SessionActionTarget,
+    activity::AnswerPart,
     text_query::{ArrayParameter, QueryRead},
 };
 
@@ -31,6 +35,8 @@ pub async fn live(
     let mut frame = native::activity::observe(reader, &meta, budget).await?;
     let mut notes: Vec<_> = left_out(frame.records.len(), frame.native_rows).into_iter().collect();
     let has_every_wait = frame.has_every_wait();
+    // The sessions are there. Everything after them only adds a part.
+    let mut parts = Parts::default();
     let walk = native::activity::observe_blocking(
         reader,
         &mut frame,
@@ -41,21 +47,26 @@ pub async fn live(
             // The blockers get places of their own. They can be in another database, or among those left out.
             max_snapshot_rows: (budget.max_snapshot_rows + MAX_BLOCKING_LOOKUPS) as usize,
         },
-    )
-    .await?;
-    native::activity::name_locks(reader, &mut frame, meta.version, &walk.asked).await?;
-    if walk.status.is_limited() {
-        notes.push(limited_walk(&walk));
+    );
+    let walk = parts.ask(AnswerPart::Locks, walk).await?;
+    // Only the connection that read the sessions can say that they are still of the same server.
+    let session_actions_note = (action_context.is_some() && parts.has_lost_its_session())
+        .then(|| t!("provider.postgres.sessions.actions_need_connection"));
+    let action_context = match action_context {
+        Some(context) if !parts.has_lost_its_session() => context.recheck(reader, host, port).await?,
+        _ => None,
+    };
+    if let Some(walk) = &walk {
+        let names = native::activity::name_locks(reader, &mut frame, meta.version, &walk.asked);
+        parts.ask(AnswerPart::ObjectName, names).await?;
+        notes.extend(walk.status.is_limited().then(|| limited_walk(walk)));
     }
     let keys = frame.observations().into_iter().map(|row| row.key).collect();
     let cap = (budget.page_bytes as usize / frame.records.len().max(1))
         .saturating_sub(SESSION_OVERHEAD_BYTES)
         .min(budget.max_sql_bytes as usize);
-    native::activity::enrich(reader, &mut frame, &keys, cap, owner.grammar()).await?;
-    let action_context = match action_context {
-        Some(context) => context.recheck(reader, host, port).await?,
-        None => None,
-    };
+    let texts = native::activity::enrich(reader, &mut frame, &keys, cap, owner.grammar());
+    parts.ask(AnswerPart::Statements, texts).await?;
 
     let sessions: Vec<Session> = frame
         .records
@@ -73,11 +84,13 @@ pub async fn live(
     Ok(LiveSessions {
         taken_at: frame.at,
         notes,
-        blocking_is_complete: has_every_wait && !walk.status.is_limited(),
+        missing: parts.into_missing(),
+        blocking_is_complete: has_every_wait && walk.is_some_and(|walk| !walk.status.is_limited()),
         sessions,
         unresolved_owners,
         locks: frame.locks,
         session_actions,
+        session_actions_note,
     })
 }
 

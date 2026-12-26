@@ -11,7 +11,7 @@ use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
     activity::{
         ActivityDetailStatus, ActivityLock, ActivityPoint, ActivitySession, ActivitySessionContext, ActivityWaitOwner,
-        LockWait, NativeSessionDetails,
+        LockWait, MissingPart, NativeSessionDetails,
     },
 };
 use family_knowledge::{
@@ -238,12 +238,14 @@ pub struct LiveSessions {
     pub taken_at: String,
     /// What this view can't show, in the user's words.
     pub notes: Vec<ReportText>,
-    /// The notes don't concern who waits for whom.
+    pub missing: Vec<MissingPart>,
+    /// Neither the notes nor a missing part concern who waits for whom.
     pub blocking_is_complete: bool,
     pub sessions: Vec<Session>,
     pub unresolved_owners: Vec<ActivityWaitOwner>,
     pub locks: Vec<LockWait<PostgresLockPoint>>,
     pub session_actions: Vec<culprit_model::SessionAction>,
+    pub session_actions_note: Option<String>,
 }
 
 /// Active PostgreSQL backend wait bucket parsed from `"wait_event_type: wait_event"` (or `"CPU"` when none).

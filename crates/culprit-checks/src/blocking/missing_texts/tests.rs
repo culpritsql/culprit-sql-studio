@@ -157,3 +157,13 @@ fn a_locked_object_without_a_name_says_how_a_person_finds_it() {
     );
     assert_eq!(said(&[&read, &named]), None, "a later answer had the name");
 }
+
+#[test]
+fn a_live_view_says_what_did_not_come_after_its_other_notes() {
+    let note = || vec![ReportText::from(message!("view.blocking.texts.coming"))];
+    let locks = MissingPart { part: AnswerPart::Locks, reason: MissingReason::NotInTime };
+    let said = with_missing_parts(note(), &[locks]);
+    let said: Vec<_> = said.iter().map(|note| note.as_str()).collect();
+    assert_eq!(said[1..], ["Culprit's question about the locks of these sessions ran out of time."]);
+    assert_eq!(with_missing_parts(note(), &[]).len(), 1);
+}

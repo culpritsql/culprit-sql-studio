@@ -58,6 +58,7 @@
   "provider.postgres.sample.idle": "No session was running a statement at any of the samples: the database was idle.",
   "provider.postgres.sample.method": "This database's pg_stat_activity sampled every second for {seconds} s; observations are weighted over the measured sample duration",
   "provider.postgres.session.own": "Session {pid} is Culprit's own",
+  "provider.postgres.sessions.actions_need_connection": "Culprit lost the connection that read these sessions, so it can't confirm that they are still the same and offers no way to cancel or end them. Refresh to try again.",
   "provider.postgres.sessions.blockers_missing": "A session here waits for more sessions than this view can show. It names {limit} of them.",
   "provider.postgres.sessions.waits_not_followed": "Asked whom {asked} of the {waiting} waiting sessions wait for. The longest wait for each lock came first, and the others usually stand behind it.",
   "provider.postgres.shared_memory_allocations.permission_required": "Reading shared-memory allocations requires access to pg_shmem_allocations and the privileges of pg_read_all_stats.",

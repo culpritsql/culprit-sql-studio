@@ -146,11 +146,13 @@ fn a_live_view_without_some_sessions_is_complete_about_blocking_if_every_wait_is
         let read = culprit_postgres_knowledge::backend_activity::LiveSessions {
             taken_at: AT.into(),
             notes: culprit_postgres_knowledge::family::activity::left_out(2, 800).into_iter().collect(),
+            missing: vec![],
             blocking_is_complete,
             sessions: vec![],
             unresolved_owners: vec![],
             locks: vec![],
             session_actions: vec![],
+            session_actions_note: None,
         };
         let live = culprit_core::facts::postgres::bind_sessions(engine, read);
         assert_eq!(live.notes.len(), 1);
