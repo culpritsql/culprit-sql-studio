@@ -12,7 +12,7 @@ use culprit_check_kit::SharedCheck;
 use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_protocol::saved_scan::{
     CaptureSubject, RowUse,
-    RowUse::{AwaitsCheck, EvidenceOnly, Judged},
+    RowUse::{EvidenceOnly, Judged},
     RowsBySource, SavedSource, rows_by_source,
 };
 use std::collections::BTreeSet;
@@ -47,7 +47,7 @@ const DECIDED: &[(&str, RowUse)] = &[
     (sources::GEO_REPLICATION_LINKS.name, Judged(COPIES)),
     (MSSQL_AZURE_REPLICA_STATE_SOURCE, Judged(COPIES)),
     // Which copies a database has and whom each one follows. Nothing in it says how late one is.
-    (MSSQL_HYPERSCALE_REPLICAS_SOURCE, AwaitsCheck(COPIES)),
+    (MSSQL_HYPERSCALE_REPLICAS_SOURCE, EvidenceOnly(EvidenceUse::Report)),
     (sources::TUNING_OPTIONS.name, TUNING),
     (sources::TUNING_RECOMMENDATIONS.name, TUNING),
     (sources::FORCED_PLANS.name, TUNING),
