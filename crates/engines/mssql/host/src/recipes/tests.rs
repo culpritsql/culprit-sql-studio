@@ -82,7 +82,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.settings", 8),
             ("mssql.statement-grants", 3),
             ("mssql.index-operations", 3),
-            ("mssql.tables", 10),
+            ("mssql.tables", 11),
             ("mssql.foreign-keys", 4),
             ("mssql.columns", 3),
             ("mssql.statistics", 3),
