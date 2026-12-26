@@ -1,4 +1,4 @@
-//! Reproduce a refused TCP login after the reserved administrator slot is occupied on an owned server.
+//! Reproduce refused TCP logins after the reserved administrator slot is occupied on an owned server.
 use super::*;
 use culprit_mysql_knowledge::operational_history::OperationalChange;
 use support::{Conn, NativeError, Opts, Queryable};
@@ -8,7 +8,7 @@ const REFUSALS: &str = "SHOW GLOBAL STATUS LIKE 'Connection_errors_max_connectio
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned standalone MySQL or MariaDB fixture"]
-async fn operational_interval_explains_a_login_refused_at_the_server_connection_limit() {
+async fn operational_interval_explains_logins_refused_at_the_server_connection_limit() {
     let fixture = OwnedServer::open();
     let mut admin = fixture.control().await;
 
@@ -17,11 +17,11 @@ async fn operational_interval_explains_a_login_refused_at_the_server_connection_
     let (_, initial): (String, u64) = admin.query_first(REFUSALS).await.unwrap().unwrap();
     let previous_limit: u32 = admin.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
     admin.query_drop(format!("SET GLOBAL max_connections={FIXTURE_MAX_CONNECTIONS}")).await.unwrap();
-    let number = provoke_refusal(admin.opts()).await;
+    let refused = provoke_refusals(admin.opts()).await;
     admin.query_drop(format!("SET GLOBAL max_connections={previous_limit}")).await.unwrap();
-    assert_eq!(number.unwrap(), Some(1040));
+    assert_eq!(refused.unwrap(), [1040; NEW_ERRORS as usize]);
     let (_, final_count): (String, u64) = admin.query_first(REFUSALS).await.unwrap().unwrap();
-    assert_eq!(final_count.checked_sub(initial), Some(1));
+    assert_eq!(final_count.checked_sub(initial), Some(NEW_ERRORS.into()));
     let after = fixture.capture(&mut captures, "connection-refusals").await;
     let earlier = original_evidence(&before);
     let latest = original_evidence(&after).with_counter_history(earlier.counter_frame()).unwrap();
@@ -36,24 +36,26 @@ async fn operational_interval_explains_a_login_refused_at_the_server_connection_
             }
             _ => None,
         })
-        .expect("the recorded refusal must produce an incident");
-    assert_eq!(interval.increase(), Some(1));
+        .expect("the recorded refusals must produce an incident");
+    assert_eq!(interval.increase(), Some(NEW_ERRORS.into()));
     assert_eq!(interval.before.reference.capture, before.manifest.capture);
     assert_eq!(interval.seconds_since_flush.reference.capture, after.manifest.capture);
     assert_eq!(before.manifest.source_queries, after.manifest.source_queries);
     admin.disconnect().await.unwrap();
 }
 
-async fn provoke_refusal(options: &Opts) -> std::result::Result<Option<u16>, NativeError> {
+async fn provoke_refusals(options: &Opts) -> std::result::Result<Vec<u16>, NativeError> {
     let mut connections = Vec::new();
-    let mut code = None;
+    let mut codes = Vec::new();
     // The original administration connection occupies one slot. The server may reserve one more for an admin.
-    for _ in 0..=FIXTURE_MAX_CONNECTIONS {
+    for _ in 0..FIXTURE_MAX_CONNECTIONS + NEW_ERRORS {
         match Conn::new(options.clone()).await {
             Ok(connection) => connections.push(connection),
             Err(NativeError::Server(error)) => {
-                code = Some(error.code);
-                break;
+                codes.push(error.code);
+                if codes.len() == NEW_ERRORS as usize {
+                    break;
+                }
             }
             Err(error) => return Err(error),
         }
@@ -61,5 +63,5 @@ async fn provoke_refusal(options: &Opts) -> std::result::Result<Option<u16>, Nat
     for connection in connections {
         connection.disconnect().await?;
     }
-    Ok(code)
+    Ok(codes)
 }
