@@ -18,7 +18,7 @@ use culprit_model::{
     resources::CountBaseline,
 };
 
-pub use baselines::{apply_native_baselines, apply_operations, growth_baseline};
+pub use baselines::{apply_native_baselines, apply_operations, growth_baseline, has_digest_start, start_digest_at};
 pub use indexes::{MAX_BACKFILL, date_new_indexes, set_aside_replica_usage};
 
 /// The file clock narrows I/O. Eligibility always uses the timestamp in the admitted observation.

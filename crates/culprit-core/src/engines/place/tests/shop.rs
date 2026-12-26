@@ -6,13 +6,14 @@ use culprit_check_kit::{
     Check, CheckDecl, Findings, Scan, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{
-        BesideShared, CatalogRead, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice,
+        BesideShared, CatalogRead, DigestIndexes, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
+        OwnIndexAdvice,
     },
     workload_family,
 };
 use culprit_model::{
-    DatabaseIdentity, EngineId, Result, ServerInfo, i18n::CatalogKey, reports::advice::IndexCandidate,
-    workload::Workload,
+    DatabaseIdentity, EngineId, Result, ServerInfo, catalog::IndexStat, finding::Finding, i18n::CatalogKey,
+    reports::advice::IndexCandidate, workload::Workload,
 };
 use culprit_portable_roster::AnyNativePlan;
 use culprit_yugabyte_knowledge::{catalog_scan::DocdbIndex, statement_metrics::DocdbStatementMetrics};
@@ -84,6 +85,14 @@ impl OwnIndexAdvice for Shop {
     fn requested_indexes(_: &dyn OwnEvidence<'_, Self>, _: &CatalogLinks<'_>) -> Result<Vec<IndexCandidate>> {
         Ok(Vec::new())
     }
+
+    fn digest_indexes<'a, Facts: 'a>(
+        _: &OwnFacts<'_, Self>,
+        _: &[IndexStat],
+        _: impl Iterator<Item = &'a Finding<Facts>> + Clone,
+    ) -> DigestIndexes {
+        DigestIndexes::default()
+    }
 }
 
 pub(crate) fn place() -> Place<Shop> {
@@ -91,6 +100,7 @@ pub(crate) fn place() -> Place<Shop> {
         engine: EngineId::from_static("shop"),
         fact: |fact| if let EngineFact::Postgres(_) = fact { Some(&Shop { database: "shop" }) } else { None },
         recorded: |_| None,
+        recorded_mut: |_| None,
         measured: |costs| if let NativeQueryCosts::Yugabyte(own) = costs { Some(own) } else { None },
         on_index: |index| if let NativeIndexFacts::Yugabyte(own) = index { Some(own) } else { None },
         planned: |plan| if let AnyNativePlan::Yugabyte(own) = plan { Some(own) } else { None },

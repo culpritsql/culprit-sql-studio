@@ -1,8 +1,8 @@
 //! Select bounded, earlier observations. Each source owner checks its own counter populations.
 use super::{Engine, ScanHistory, Snapshot};
-use crate::operations;
+use crate::{engines::place::engine_of, operations};
 use culprit_checks::history::baselines::{
-    CounterWindow, GROWTH_CANDIDATES, MAX_COUNTER_READS, UnchangedCounters, growth_cutoff, predates,
+    CounterWindow, EarlierScan, GROWTH_CANDIDATES, MAX_COUNTER_READS, growth_cutoff, predates,
 };
 use culprit_model::period::epoch;
 use culprit_model::resources::SizeBaseline;
@@ -11,6 +11,7 @@ use std::borrow::Cow;
 const MAX_BASELINE_READS: usize = 32;
 
 pub fn apply_native_baselines(history: &impl ScanHistory, snapshot: &mut Snapshot, immediate: Option<&Snapshot>) {
+    let Some(engine) = engine_of(&snapshot.server.engine) else { return };
     let id = snapshot.id.clone();
     let taken_at = snapshot.taken_at.clone();
     let earlier = |key: &str, time: &str| key != id && predates(time, &taken_at);
@@ -25,7 +26,7 @@ pub fn apply_native_baselines(history: &impl ScanHistory, snapshot: &mut Snapsho
         earlier(&previous.id, &previous.taken_at)
             && previous.options.as_ref().is_none_or(|options| options.workload_population.is_none())
     });
-    crate::engines::native_spec_for_id(&snapshot.server.engine).history().apply_baselines(snapshot, &mut candidates);
+    engine.start_at_newest(snapshot, &mut candidates);
 }
 
 /// How big each table was at the newest earlier scan of the same database that is old enough for a daily growth rate.
@@ -74,25 +75,27 @@ pub fn apply_operations(
     // The immediate scan can include every retained plan and query. Only disk reads need owned snapshots.
     let candidates =
         immediate.into_iter().map(|(age, p)| (age, Cow::Borrowed(p))).chain(saved.map(|(age, p)| (age, Cow::Owned(p))));
-    let counters = snapshot.index_counters();
-    let candidates = candidates.map(|(age, prior)| {
-        let indexes = counters.baselines_from(prior.index_counters());
-        (age, (prior, indexes))
-    });
-    let Some(baselines) = window.choose(
-        candidates,
-        |(_, points)| points.escalations.is_some() || points.contention.is_some(),
-        |(_, points)| UnchangedCounters {
-            escalations: points.unchanged_escalations,
-            contention: points.unchanged_locks,
-        },
-    ) else {
-        return;
-    };
+    let own = engine_of(&engine.id());
+    let own_since = own.map(|own| own.counted_since(snapshot));
+    let since = move |earlier: &Snapshot| own_since.as_ref().map(|since| since(earlier)).unwrap_or_default();
+    let candidates = candidates.map(move |(age, scan)| EarlierScan { age, since: since(&scan), scan });
+    let Some(baselines) = window.choose(candidates) else { return };
 
-    operations::compare_in(&baselines.closest.0, snapshot, engine);
-    if let Some(facts) = snapshot.mssql_mut() {
-        facts.escalations_before = baselines.escalations().and_then(|(_, points)| points.escalations.clone());
-        facts.contention_before = baselines.contention().and_then(|(_, points)| points.contention.clone());
+    operations::compare_in(baselines.closest(), snapshot, engine);
+    if let Some(own) = own {
+        own.start_counters(snapshot, &|group| baselines.start_of(group).map(|scan| &**scan));
     }
+}
+
+/// Whether the counters that a digest tells about already start at an earlier report.
+pub fn has_digest_start(snapshot: &Snapshot) -> bool {
+    engine_of(&snapshot.server.engine).is_some_and(|engine| engine.has_digest_start(snapshot))
+}
+
+/// Lets the counters that a digest tells about start at its previous report. Without a report that can be compared with this
+/// one they have no start.
+pub fn start_digest_at(snapshot: &mut Snapshot, previous: Option<&Snapshot>) {
+    let Some(engine) = engine_of(&snapshot.server.engine) else { return };
+    let previous = previous.filter(|previous| previous.report_comparison(snapshot).allows_comparison());
+    engine.start_digest(snapshot, previous);
 }

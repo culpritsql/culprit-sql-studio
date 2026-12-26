@@ -21,7 +21,7 @@ use crate::{
     },
     plan_cache::{grants::StatementGrantSnapshot, runtime::read::CachedRuntimeRead},
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
-    query_store::compilation::{baseline::CompilationBaseline, capture::CompilationSnapshot},
+    query_store::compilation::capture::CompilationSnapshot,
     request_work::{
         compiler::snapshot::CompilerAdmissionSnapshot, memory::RequestMemorySnapshot, page_waits::PageWaitSnapshot,
         task_space::TaskSpaceSnapshot,
@@ -35,7 +35,7 @@ use crate::{
     },
     snapshot_facts::MssqlSnapshotFacts,
 };
-use culprit_model::{MeasurementScope, Result, ScanReference, SourceOutcome, coverage::sources::INDEXES};
+use culprit_model::{MeasurementScope, Result, SourceOutcome, coverage::sources::INDEXES};
 use culprit_mssql_portable::{
     capture::{LabelledSection, MssqlChangeCaptureFamily},
     reports::page_reads::PageServerReadSummary,
@@ -319,17 +319,4 @@ where
     for read in reads {
         scan.add(STATEMENT_GRANTS.id, MeasurementScope::Database, MssqlFact::StatementGrants(Box::new(read)));
     }
-}
-
-/// The compilations that a later scan compares its own with. They cover each query as a whole, so they come from one
-/// original read and never from the sum of what several reads selected.
-pub fn compilation_baseline(
-    scan: &impl OwnScan,
-    sources: &[SourceOutcome],
-    reference: ScanReference,
-) -> Option<CompilationBaseline> {
-    let database = reference.database.as_ref()?;
-    let read = query_compilation(scan).filter(|read| read.is_valid_for_database(database))?;
-    let state = sources.iter().find(|source| *source.source == *read.source).map(|source| source.state);
-    read.baseline(state, reference).ok()
 }

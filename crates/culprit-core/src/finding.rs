@@ -5,6 +5,8 @@ use crate::SnapshotDraft;
 
 mod telemetry_finding {
     use super::{Deserialize, Serialize, SnapshotDraft, TS};
+    use crate::engines::place::engine_of;
+    use culprit_check_kit::own_history::PlanRecovery;
     use culprit_model::finding::{LockedCheck, Summary};
     use culprit_model::reports::digest::PlanBaseline;
 
@@ -159,9 +161,8 @@ mod telemetry_finding {
             baseline: Option<&PlanBaseline>,
         ) -> Option<String> {
             self.coverage().finding_absence_problem(finding, check, queries, baseline, |baseline| {
-                crate::engines::native_spec_for_id(&self.snapshot.server.engine)
-                    .history()
-                    .plan_recovery(baseline, &self.snapshot)
+                engine_of(&self.snapshot.server.engine)
+                    .map_or(PlanRecovery::Unsupported, |engine| engine.plan_recovery(baseline, &self.snapshot))
             })
         }
     }

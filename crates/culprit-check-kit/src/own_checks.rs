@@ -9,9 +9,14 @@ use crate::{
 };
 use culprit_model::{
     DatabaseIdentity, ResolvedServer, Result, SectionProvenance, ServerInfo, SourceOutcome,
+    catalog::IndexStat,
+    finding::Finding,
     i18n::CatalogKey,
     plan::PortablePlan,
-    reports::advice::IndexCandidate,
+    reports::{
+        advice::IndexCandidate,
+        digest::{DigestIndexCreate, DigestIndexDrop},
+    },
     resources::SpaceUsage,
     workload::{LoggedFailure, Workload},
 };
@@ -54,10 +59,14 @@ pub struct OwnFacts<'s, Own: OwnChecks> {
 impl<'s, Own: OwnChecks> OwnFacts<'s, Own> {
     /// The one fact of its kind. Two of them contradict each other, so neither counts.
     pub fn only<T>(&self, read: impl Fn(&'s Own) -> Option<&'s T>) -> Option<&'s T> {
-        let mut found = self.observed.iter().filter_map(|fact| read(fact));
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+        only_one(&self.observed, read)
     }
+}
+
+pub(crate) fn only_one<'s, Own, T>(facts: &[&'s Own], read: impl Fn(&'s Own) -> Option<&'s T>) -> Option<&'s T> {
+    let mut found = facts.iter().filter_map(|fact| read(fact));
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
 }
 
 /// How well a scan knows what its indexes are used for.
@@ -159,6 +168,20 @@ pub trait OwnIndexAdvice: OwnChecks {
         evidence: &dyn OwnEvidence<'_, Self>,
         findings: &CatalogLinks<'_>,
     ) -> Result<Vec<IndexCandidate>>;
+    /// The indexes that the engine itself recommends, for a digest. A finding whose statement was taken back also takes it
+    /// from here.
+    fn digest_indexes<'a, Facts: 'a>(
+        facts: &OwnFacts<'_, Self>,
+        indexes: &[IndexStat],
+        findings: impl Iterator<Item = &'a Finding<Facts>> + Clone,
+    ) -> DigestIndexes;
+}
+
+/// What an engine recommends in a digest, before it's counted and cut with the rest.
+#[derive(Default)]
+pub struct DigestIndexes {
+    pub creates: Vec<DigestIndexCreate>,
+    pub drops: Vec<DigestIndexDrop>,
 }
 
 /// The tables that a scan read, and how that read ended.

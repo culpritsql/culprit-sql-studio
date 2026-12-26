@@ -3,7 +3,7 @@
 //! The generated list has a place for every engine that checks something of its own. Core goes through the list, lends
 //! each engine the scan that it opened, and names none of them.
 use crate::{
-    NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, ObservationBody, SnapshotDraft,
+    Finding, NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, SnapshotDraft,
     analysis::checks::{KitCheck, context::CheckContext, own},
     engines::OperationalDashboard,
     facts::EngineFact,
@@ -11,16 +11,19 @@ use crate::{
 use culprit_check_kit::{
     Check, CheckDecl, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{BoundCheck, CheckPlace, OwnFacts, OwnIndexAdvice},
+    own_checks::{BoundCheck, CheckPlace, DigestIndexes, OwnFacts, OwnIndexAdvice},
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
     own_history::OwnHistory,
 };
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::{
-    BaselineReference, CheckPlans, EngineId, Result, ScanReference, i18n::CatalogKey, reports::advice::IndexCandidate,
+    CheckPlans, EngineId, Result, catalog::IndexStat, i18n::CatalogKey, reports::advice::IndexCandidate,
 };
 use culprit_portable_roster::AnyNativePlan;
 use std::sync::LazyLock;
+
+pub(crate) mod history;
+use history::EngineHistory;
 
 culprit_knowledge_roster::engine_places! {
     pub(crate) struct EnginePrepared of
@@ -39,7 +42,7 @@ pub(crate) fn engine_of(id: &EngineId) -> Option<&'static dyn EnginePlace> {
     engines().find(|engine| engine.id() == id)
 }
 
-pub(crate) trait EnginePlace: Send + Sync {
+pub(crate) trait EnginePlace: EngineHistory + Send + Sync {
     fn id(&self) -> &EngineId;
     /// The checks that only this engine has, with their place in the order.
     fn checks(&'static self) -> Vec<(CheckPlace, Box<dyn KitCheck>)>;
@@ -58,11 +61,8 @@ pub(crate) trait EnginePlace: Send + Sync {
         shared: &'static CheckDecl,
         context: &CheckContext<'s>,
     ) -> Result<Vec<BoundCheck<'s>>>;
-    /// Whether an earlier scan can give one of the engine's own facts its start.
-    fn compares(&self, snapshot: &SnapshotDraft) -> bool;
-    fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference);
-    /// The earlier scans that the engine's own facts were compared with.
-    fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference>;
+    /// The indexes that the engine itself recommends, for a digest.
+    fn digest_indexes(&self, snapshot: &SnapshotDraft, indexes: &[IndexStat], findings: &[Finding]) -> DigestIndexes;
     /// What the engine adds to the advice to keep a query on one plan.
     fn pinning_note(&self, snapshot: &SnapshotDraft) -> Option<CatalogKey<'static>>;
     /// Whether the engine's tuning advice is about the statements that the scan measured.
@@ -82,6 +82,7 @@ pub(crate) struct Place<Own: OwnIndexAdvice> {
     engine: EngineId,
     fact: fn(&EngineFact) -> Option<&Own>,
     recorded: fn(&NativeSnapshotFacts) -> Option<&Own::Recorded>,
+    recorded_mut: fn(&mut NativeSnapshotFacts) -> Option<&mut Own::Recorded>,
     measured: fn(&NativeQueryCosts) -> Option<&Own::Measured>,
     on_index: fn(&NativeIndexFacts) -> Option<&Own::OnIndex>,
     pub(crate) planned: fn(&AnyNativePlan) -> Option<&Own::Planned>,
@@ -145,21 +146,8 @@ where
         own::engine_beside(self, check, shared, context)
     }
 
-    fn compares(&self, snapshot: &SnapshotDraft) -> bool {
-        self.facts(snapshot).observed.iter().any(|fact| fact.comparison().is_some())
-    }
-
-    fn compare(&self, previous: &SnapshotDraft, current: &mut SnapshotDraft, scan: &ScanReference) {
-        let earlier = self.facts(previous);
-        for row in &mut current.observations {
-            let Some(own) = row.body.engine_fact().and_then(self.fact) else { continue };
-            let Some(comparison) = own.comparison() else { continue };
-            row.body = ObservationBody::Engine(comparison(own, &earlier, scan).into());
-        }
-    }
-
-    fn baselines(&self, snapshot: &SnapshotDraft) -> Vec<BaselineReference> {
-        Own::baselines(&self.facts(snapshot))
+    fn digest_indexes(&self, snapshot: &SnapshotDraft, indexes: &[IndexStat], findings: &[Finding]) -> DigestIndexes {
+        Own::digest_indexes(&self.facts(snapshot), indexes, findings.iter().map(|finding| &finding.base))
     }
 
     fn pinning_note(&self, snapshot: &SnapshotDraft) -> Option<CatalogKey<'static>> {

@@ -1,6 +1,7 @@
 //! What a second scan can say about a finding: fixed, still there, or not known.
 use super::*;
 use crate::refine::test_support::{finding, subject};
+use culprit_check_kit::own_history::PlanRecovery;
 use culprit_model::{
     Capability, CheckId, LocalizedText,
     check_evidence::{CheckAssessment, CheckStatus},

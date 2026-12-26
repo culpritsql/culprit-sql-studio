@@ -5,6 +5,8 @@ use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot
 /// What Workspace still asks SQL Server through Core, until its own files of SQL Server move too.
 pub use culprit_mssql::{attach_options, catalog, facts::scan, operations, own_reports, query_store, resources};
 
+#[cfg(any(test, feature = "test-support"))]
+mod index_history;
 mod investigations;
 mod kept;
 #[cfg(test)]

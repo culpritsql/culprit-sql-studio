@@ -1,4 +1,5 @@
 //! Evidence a check must have before a missing finding can count as a fix.
+use culprit_check_kit::own_history::PlanRecovery;
 use culprit_model::{
     Profile,
     check_evidence::{CheckAssessment, CheckStatus},
@@ -7,13 +8,6 @@ use culprit_model::{
     reports::digest::PlanBaseline,
     t,
 };
-
-/// Only an engine that understands the retained baseline may confirm recovery.
-pub enum PlanRecovery {
-    Unsupported,
-    Unproven(String),
-    Confirmed,
-}
 
 pub struct Coverage<'a> {
     pub locked: &'a [LockedCheck],

@@ -5,7 +5,6 @@ use super::NativeEngineSpec;
 mod analysis;
 mod catalog;
 mod diagnostics;
-mod digest;
 mod history;
 mod operations;
 mod sharing;
@@ -19,8 +18,6 @@ impl NativeEngineSpec for Mssql {
         checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
-        digest: NativeDigest,
-        history: NativeHistory,
         incidents: NativeIncidentReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,

@@ -45,15 +45,18 @@ use crate::{
 use culprit_check_kit::{
     Check, Contributed, SharedCheck,
     index_findings::links::CatalogLinks,
-    own_checks::{BesideShared, CatalogRead, CheckPlace, OwnCheck, OwnChecks, OwnEvidence, OwnFacts, OwnIndexAdvice},
+    own_checks::{
+        BesideShared, CatalogRead, CheckPlace, DigestIndexes, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
+        OwnIndexAdvice,
+    },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
-    own_history::{Comparison, OwnHistory},
 };
 use culprit_model::{
-    BaselineReference, DatabaseIdentity, Result, ServerInfo,
+    DatabaseIdentity, Result, ServerInfo,
     catalog::{ForeignKey, IndexStat},
     catalog_key,
     engine_access::EngineAccess,
+    finding::Finding,
     i18n::CatalogKey,
     reports::advice::IndexCandidate,
     workload::Workload,
@@ -291,16 +294,14 @@ impl<Row: OwnRow<Source: StatementSource> + 'static> OwnIndexAdvice for FactIn<R
         let inputs = optimizer(evidence)?;
         Ok(advisor::candidates(&inputs, evidence.server(), evidence.policies(), tuning, findings))
     }
-}
 
-/// What SQL Server compares with an earlier scan is in the facts that a scan holds once, and already has its start.
-impl<Row: OwnRow<Source: StatementSource> + 'static> OwnHistory for FactIn<Row> {
-    fn comparison(&self) -> Option<Comparison<Self>> {
-        None
-    }
-
-    fn baselines(facts: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
-        facts.recorded.map(MssqlSnapshotFacts::baseline_references).unwrap_or_default()
+    fn digest_indexes<'a, Facts: 'a>(
+        facts: &OwnFacts<'_, Self>,
+        indexes: &[IndexStat],
+        findings: impl Iterator<Item = &'a Finding<Facts>> + Clone,
+    ) -> DigestIndexes {
+        let tuning = facts.recorded.and_then(|recorded| recorded.tuning.as_ref());
+        tuning.map(|tuning| tuning.digest_indexes(indexes, findings)).unwrap_or_default()
     }
 }
 

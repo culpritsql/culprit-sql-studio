@@ -58,6 +58,7 @@ mod own_commits;
 mod own_conditions;
 mod own_failures;
 pub mod own_focus;
+mod own_history;
 mod own_incidents;
 mod own_later_rows;
 mod own_logs;

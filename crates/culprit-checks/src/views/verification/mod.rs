@@ -1,6 +1,6 @@
 //! Verify changes between scans using the evidence available to the checks.
 mod coverage;
-pub use coverage::{Coverage, PlanRecovery};
+pub use coverage::Coverage;
 
 use crate::{cause::recorded_work, refine::PortableFacts};
 use culprit_model::{

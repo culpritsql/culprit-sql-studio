@@ -1,5 +1,7 @@
-use crate::SnapshotDraft as Snapshot;
-use crate::SnapshotDraft;
+use crate::{
+    SnapshotDraft, SnapshotDraft as Snapshot,
+    analysis::history::{has_digest_start, start_digest_at},
+};
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::ResetMarker,
@@ -302,4 +304,26 @@ fn a_shared_scan_still_compares_its_index_counters() {
         Some(100.0)
     );
     assert_eq!(counters(&mut current).source_owner, Some(owner("native-member-a-private")));
+}
+
+#[test]
+fn a_digest_lets_escalations_start_only_at_a_report_that_it_can_compare() {
+    let (previous, mut current) = (before(), after());
+    let started = |snapshot: &SnapshotDraft| {
+        let facts = snapshot.mssql().unwrap();
+        assert_eq!(facts.escalations_before.is_some(), has_digest_start(snapshot));
+        (facts.escalations_before.is_some(), facts.contention_before.is_some())
+    };
+    let known = current.index_baselines_from(&previous).contention;
+    current.mssql_mut().unwrap().contention_before = known;
+    start_digest_at(&mut current, Some(&previous));
+    assert_eq!(started(&current), (true, true));
+    let mut elsewhere = previous.clone();
+    elsewhere.server.database = "another".into();
+    elsewhere.identity.as_mut().unwrap().database = "another".into();
+    for report in [Some(&elsewhere), None] {
+        start_digest_at(&mut current, Some(&previous));
+        start_digest_at(&mut current, report);
+        assert_eq!(started(&current), (false, true), "a digest says nothing about lock waits, so their start stays");
+    }
 }

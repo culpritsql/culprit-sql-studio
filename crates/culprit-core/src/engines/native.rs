@@ -8,10 +8,6 @@ pub trait NativeEngineSpec: Send + Sync {
     fn checks(&self) -> &dyn NativeChecks;
     fn commit_pipeline(&self) -> &dyn NativeCommitPipeline;
     fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs;
-
-    /// Engines with native event or index evidence supply their digest policy here.
-    fn digest(&self) -> &dyn NativeDigest;
-    fn history(&self) -> &dyn NativeHistory;
     fn incidents(&self) -> &dyn NativeIncidentReports;
     fn pressure(&self) -> &dyn NativePressure;
     fn publication(&self) -> &dyn NativeOperationalPublication;
@@ -34,8 +30,6 @@ mod cached_plans;
 mod checks;
 mod commit_pipeline;
 mod diagnostic_inputs;
-mod digest;
-mod history;
 mod incidents;
 mod pressure;
 mod publication;
@@ -51,8 +45,6 @@ pub use cached_plans::NativeCachedPlans;
 pub use checks::NativeChecks;
 pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
 pub use diagnostic_inputs::NativeDiagnosticInputs;
-pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
-pub use history::NativeHistory;
 pub use incidents::NativeIncidentReports;
 pub use pressure::NativePressure;
 pub use publication::NativeOperationalPublication;
@@ -87,8 +79,6 @@ impl NativeEngineSpec for Portable {
         checks: NativeChecks,
         commit_pipeline: NativeCommitPipeline,
         diagnostic_inputs: NativeDiagnosticInputs,
-        digest: NativeDigest,
-        history: NativeHistory,
         incidents: NativeIncidentReports,
         pressure: NativePressure,
         publication: NativeOperationalPublication,

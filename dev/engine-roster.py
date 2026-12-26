@@ -596,9 +596,9 @@ LISTED = ("request_work", "failures", "questions", "cleanup", "failure_files", "
           "machines", "maintenance", "request_signals")
 
 
-def variant_of(union: str, variant: str) -> str:
+def variant_of(union: str, variant: str, borrowed: str = "&") -> str:
     """How a generated list gets one engine's own value out of the host's union. The variant also gives it its type."""
-    return f"|fact: &{union}| match fact {{ {union}::{variant}(own) => Some(own), _ => None }}"
+    return f"|fact: {borrowed}{union}| match fact {{ {union}::{variant}(own) => Some(own), _ => None }}"
 
 
 def render_knowledge_union(manifest: Manifest) -> str:
@@ -864,6 +864,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 f"                        fact: {variant_of('$facts', owner.variant)},",
                 *(f"                        {field}: {variant_of(f'${field}', owner.variant) if place in knowledge.kept else '|_| None'},"
                   for place, field in kept_at),
+                f"                        recorded_mut: {variant_of('$recorded', owner.variant, '&mut ') if 'scan' in knowledge.kept else '|_| None'},",
                 f"                        planned: {variant_of('$planned', owner.native_variant) if owner.native_plan_facts else '|_| None'},",
                 f"                        prepared: |prepared| &prepared.{module},",
                 "                    }),",

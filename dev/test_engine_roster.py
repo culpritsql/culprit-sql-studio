@@ -532,6 +532,8 @@ class EngineRosterTests(unittest.TestCase):
             for field, variant, known in (*fields, ("planned", owner.native_plan_facts and owner.native_variant, owner.native_plan_facts)):
                 lends = f"{field}: |fact: &${field}| match fact {{ ${field}::{variant}(own) => Some(own), _ => None }},"
                 self.assertIn(lends if known else f"{field}: |_| None,", places[owner.tag], (owner.tag, field))
+            writes = f"recorded_mut: |fact: &mut $recorded| match fact {{ $recorded::{owner.variant}(own) => Some(own), _ => None }},"
+            self.assertIn(writes if "scan" in owner.knowledge.kept else "recorded_mut: |_| None,", places[owner.tag], owner.tag)
 
     def test_manifest_rejects_bad_knowledge_declarations(self):
         cases = (

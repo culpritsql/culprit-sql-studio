@@ -1,40 +1,7 @@
-//! Historical baselines, captured plans and runtime measurements.
+//! Captured plans and runtime measurements.
 
 use super::Mssql;
-use crate::engines::{NativeCachedPlans, NativeHistory, NativeQueryHistory};
-use culprit_mssql::facts::scan;
-
-impl NativeHistory for Mssql {
-    fn apply_baselines(
-        &self,
-        current: &mut crate::SnapshotDraft,
-        previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
-    ) {
-        if scan::query_compilation(current).is_none() {
-            return;
-        }
-        let Some(facts) = current.mssql_mut() else { return };
-        // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
-        for prior in previous {
-            if let Some(baseline) = scan::compilation_baseline(&*prior, &prior.sources, (&*prior).into()) {
-                facts.compilations_before = Some(baseline);
-                return;
-            }
-        }
-    }
-
-    fn plan_recovery(
-        &self,
-        baseline: &culprit_model::reports::digest::PlanBaseline,
-        current: &crate::SnapshotDraft,
-    ) -> culprit_checks::views::verification::PlanRecovery {
-        use culprit_checks::views::verification::PlanRecovery;
-        match culprit_mssql::plan_replacement::recovery_problem(baseline, current.workload.as_ref(), &current.sources) {
-            Some(reason) => PlanRecovery::Unproven(reason),
-            None => PlanRecovery::Confirmed,
-        }
-    }
-}
+use crate::engines::{NativeCachedPlans, NativeQueryHistory};
 
 impl NativeQueryHistory for Mssql {
     fn accepts_properties(&self, history: &culprit_protocol::QueryHistoryDescription) -> bool {

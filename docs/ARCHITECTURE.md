@@ -83,10 +83,14 @@ the census: the databases, the fields of its own and the client that a session b
 YugabyteDB record the same, so their family answers once. The census of an engine without such a type
 still counts its sessions.
 
-The same registration supplies [NativeDigest](../crates/culprit-core/src/engines/native/digest.rs)
-and [NativeReplication](../crates/culprit-core/src/engines/native/replication.rs). Digest comparisons
-use the owning engine's counter and index evidence. An unsupported counter stays unknown, including
-when a previous scan recorded a total. A replication read uses its target owner, or a single owner
+What an engine compares of two scans is in its [OwnHistory](../crates/culprit-check-kit/src/own_history.rs). Each group of
+its counters says how far an earlier scan goes for it, and the
+[window](../crates/culprit-checks/src/history/baselines.rs) that all engines share chooses the scan at which the
+group starts. Core [finds the scans](../crates/culprit-core/src/analysis/history/baselines.rs) and lends them to the
+engine. A digest asks the same place how many events came since its previous report. An unsupported counter stays
+unknown, including when a previous scan recorded a total.
+
+A [replication read](../crates/culprit-core/src/engines/replication.rs) uses its target owner, or a single owner
 that claims every source. Without a common owner, the view resolves each admitted row independently.
 An unrecognized row cannot supply native session details or conditions.
 
@@ -137,15 +141,15 @@ from their manifests. An all-target dependency check uses the edge kinds specifi
 The request roster admits an engine. The engine supplies the decisions. Core owns the order of
 operations, the lifetime of each projection and the handling of missing evidence.
 
-| Consumer | Selected policy | Responsibility |
+| Consumer | Where the engine answers | Responsibility |
 |---|---|---|
 | [Snapshot sharing](../crates/culprit-core/src/redact/snapshot.rs) | [`snapshot_redaction()`](../crates/culprit-core/src/engines/native/snapshot_redaction.rs) | Sanitize a page summary, resource counters, tuning advice or statement grants. |
-| [Source labels](../crates/culprit-core/src/redact/sources.rs) | [`source_vocabulary()`](../crates/culprit-core/src/engines/native/vocabulary.rs) | Recognize the source names, replication terms and error codes that may remain public. |
-| [Scan coverage](../crates/culprit-workspace/src/scan.rs) | [`scan()`](../crates/culprit-core/src/engines/native/scan.rs) | Supply the source declaration and account for optional evidence. |
-| Catalog and drift | [`catalog()`](../crates/culprit-core/src/engines/native/catalog.rs) | Interpret partitions, definitions and index eligibility. The destination owns drift SQL. |
-| Snapshot comparisons | [`history()`](../crates/culprit-core/src/engines/native/history.rs) | Apply prior measurements and decide whether a plan comparison proves recovery. |
+| [Source labels](../crates/culprit-core/src/redact/sources.rs) | [`OwnPolicies`](../crates/culprit-check-kit/src/own_policies.rs) | Recognize the sources, replication views, properties and error codes that may remain public. |
+| [Scan coverage](../crates/culprit-workspace/src/scan.rs) | [`ScanSources`](../crates/culprit-protocol/src/scan_sources.rs) | Declare the reads of a scan and account for optional evidence. |
+| Catalog and drift | [`OwnCatalog`](../crates/culprit-check-kit/src/own_catalog.rs) | Interpret definitions, key columns and index eligibility. The destination owns drift SQL. |
+| Snapshot comparisons | [`OwnHistory`](../crates/culprit-check-kit/src/own_history.rs) | Say since when its counters count and whether a plan comparison proves recovery. |
 | Retained query history | [`query_history()`](../crates/culprit-core/src/engines/native/query_history.rs) | Choose a page summarizer once for every population of an admitted capture. |
-| Local reports | [`operational()`](../crates/culprit-core/src/engines/native/operational.rs) | Interpret the captured dataset under the admitted owner, including a read with zero rows. |
+| Local reports | [`OwnReports`](../crates/culprit-check-kit/src/own_reports.rs) | Interpret the captured dataset under the admitted owner, including a read with zero rows. |
 
 During export, `SnapshotShare` gets redaction and vocabulary from the same registration.
 Each export owns one mutable label map. Core walks the plans once, drops rejected page summaries

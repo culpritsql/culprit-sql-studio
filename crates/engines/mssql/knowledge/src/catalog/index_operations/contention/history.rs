@@ -3,11 +3,14 @@
 
 use std::collections::BTreeMap;
 
+use culprit_check_kit::own_history::CountedSince;
 use culprit_model::{catalog::IndexStat, format::epoch_seconds, identity::ScanReference};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod events;
+#[cfg(test)]
+mod tests;
 
 use super::{
     IndexContention, IndexEscalationCounts, IndexLockCounts, index_reset_at_or_before, same_index_counter_generation,
@@ -50,14 +53,6 @@ pub struct IndexPopulation<'a> {
     measured_tables: usize,
     locks: BTreeMap<String, IndexLockCounts>,
     tables: BTreeMap<String, EscalationPoints>,
-}
-
-#[derive(Default)]
-pub struct IndexBaselines {
-    pub contention: Option<ContentionBaseline>,
-    pub escalations: Option<EscalationBaseline>,
-    pub unchanged_locks: bool,
-    pub unchanged_escalations: bool,
 }
 
 fn index_key(schema: &str, table: &str, name: &str) -> String {
@@ -181,43 +176,63 @@ impl<'a> IndexPopulation<'a> {
         .then_some(())
     }
 
-    /// Keep observations with comparable lifetimes, never a partial table total. An older scan can prove
-    /// absence over the requested window only if every measured index or table is covered.
-    pub fn baselines_from(&self, mut previous: IndexPopulation<'_>) -> IndexBaselines {
-        let reference = previous.reference;
-        let taken_at = &reference.taken_at;
-        if self.accepts(Some(&reference), taken_at).is_none() {
-            return IndexBaselines::default();
-        }
-        let mut lock_growth = false;
-        previous.locks.retain(|key, then| {
-            let Some(delta) = self.lock_delta(key, then, taken_at) else { return false };
-            lock_growth |= delta.waits > 0.0 || delta.wait_ms > 0.0;
-            true
-        });
-        let mut escalation_growth = false;
-        previous.tables.retain(|key, then| {
-            let Some(delta) = self.escalation_delta(key, then, taken_at) else { return false };
-            escalation_growth |= delta > 0.0;
-            true
-        });
+    /// The lock counters that an earlier scan and this one can compare, with what was counted since. Never a counter whose
+    /// lifetime changed.
+    fn comparable_locks<'p>(
+        &'p self,
+        earlier: &'p IndexPopulation<'_>,
+    ) -> impl Iterator<Item = (&'p String, &'p IndexLockCounts, IndexLockCounts)> {
+        let taken_at = &earlier.reference.taken_at;
+        let locks = self.accepts(Some(&earlier.reference), taken_at).map(|()| &earlier.locks);
+        locks
+            .into_iter()
+            .flatten()
+            .filter_map(move |(key, then)| Some((key, then, self.lock_delta(key, then, taken_at)?)))
+    }
 
-        IndexBaselines {
-            unchanged_locks: !lock_growth && self.measured_indexes > 0 && previous.locks.len() == self.measured_indexes,
-            unchanged_escalations: !escalation_growth
-                && self.measured_tables > 0
-                && previous.tables.len() == self.measured_tables,
-            contention: (!previous.locks.is_empty()).then(|| ContentionBaseline {
-                taken_at: taken_at.clone(),
-                indexes: previous.locks,
-                reference: Some(reference.clone()),
-            }),
-            escalations: (!previous.tables.is_empty()).then(|| EscalationBaseline {
-                taken_at: reference.taken_at.clone(),
-                tables: previous.tables,
-                reference: Some(reference),
-            }),
-        }
+    /// The tables whose escalations both can compare. Every index of such a table is in both scans, so it's never a part of
+    /// a total.
+    fn comparable_escalations<'p>(
+        &'p self,
+        earlier: &'p IndexPopulation<'_>,
+    ) -> impl Iterator<Item = (&'p String, &'p EscalationPoints, f64)> {
+        let taken_at = &earlier.reference.taken_at;
+        let tables = self.accepts(Some(&earlier.reference), taken_at).map(|()| &earlier.tables);
+        tables
+            .into_iter()
+            .flatten()
+            .filter_map(move |(key, then)| Some((key, then, self.escalation_delta(key, then, taken_at)?)))
+    }
+
+    pub fn locks_since(&self, earlier: &IndexPopulation<'_>) -> CountedSince {
+        let grew = self.comparable_locks(earlier).map(|(_, _, since)| since.waits > 0.0 || since.wait_ms > 0.0);
+        CountedSince::of(grew, self.measured_indexes)
+    }
+
+    pub fn escalations_since(&self, earlier: &IndexPopulation<'_>) -> CountedSince {
+        let grew = self.comparable_escalations(earlier).map(|(_, _, since)| since > 0.0);
+        CountedSince::of(grew, self.measured_tables)
+    }
+
+    /// What this scan's lock counters start from. `None` if the earlier scan has nothing to compare them with.
+    pub fn locks_from(&self, earlier: &IndexPopulation<'_>) -> Option<ContentionBaseline> {
+        let indexes: BTreeMap<_, _> =
+            self.comparable_locks(earlier).map(|(key, then, _)| (key.clone(), then.clone())).collect();
+        (!indexes.is_empty()).then(|| ContentionBaseline {
+            taken_at: earlier.reference.taken_at.clone(),
+            indexes,
+            reference: Some(earlier.reference.clone()),
+        })
+    }
+
+    pub fn escalations_from(&self, earlier: &IndexPopulation<'_>) -> Option<EscalationBaseline> {
+        let tables: BTreeMap<_, _> =
+            self.comparable_escalations(earlier).map(|(key, then, _)| (key.clone(), then.clone())).collect();
+        (!tables.is_empty()).then(|| EscalationBaseline {
+            taken_at: earlier.reference.taken_at.clone(),
+            tables,
+            reference: Some(earlier.reference.clone()),
+        })
     }
 
     fn lock_delta(&self, key: &str, then: &IndexLockCounts, at: &str) -> Option<IndexLockCounts> {

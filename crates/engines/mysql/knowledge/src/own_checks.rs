@@ -14,15 +14,19 @@ use culprit_check_kit::{
     Check, Contributed, SharedCheck,
     index_findings::links::CatalogLinks,
     own_checks::{
-        BesideShared, CatalogRead, CheckPlace, NothingShared, OwnCheck, OwnChecks, OwnEvidence, OwnFacts,
-        OwnIndexAdvice,
+        BesideShared, CatalogRead, CheckPlace, DigestIndexes, NothingShared, OwnCheck, OwnChecks, OwnEvidence,
+        OwnFacts, OwnIndexAdvice,
     },
     own_dashboard::{DashboardFacts, OwnDashboard, OwnTiles},
-    own_history::{Comparison, OwnHistory},
+    own_history::{ComparedScan, Comparison, CountedFinding, CounterStart, NewestStart, OwnHistory, PlanRecovery},
 };
 use culprit_model::{
-    BaselineReference, DatabaseIdentity, Result, ServerInfo, i18n::CatalogKey, reports::advice::IndexCandidate,
-    workload::Workload,
+    BaselineReference, DatabaseIdentity, Result, ScanReference, ServerInfo, SourceOutcome,
+    catalog::IndexStat,
+    finding::Finding,
+    i18n::CatalogKey,
+    reports::{advice::IndexCandidate, digest::PlanBaseline},
+    workload::{PlanVariant, Workload},
 };
 use std::convert::Infallible;
 
@@ -97,17 +101,51 @@ impl<Row: 'static, Read: 'static, Focus: 'static> OwnIndexAdvice for MysqlFact<R
     fn requested_indexes(_: &dyn OwnEvidence<'_, Self>, _: &CatalogLinks<'_>) -> Result<Vec<IndexCandidate>> {
         Ok(Vec::new())
     }
+
+    fn digest_indexes<'a, Facts: 'a>(
+        _: &OwnFacts<'_, Self>,
+        _: &[IndexStat],
+        _: impl Iterator<Item = &'a Finding<Facts>> + Clone,
+    ) -> DigestIndexes {
+        DigestIndexes::default()
+    }
 }
 
 /// Nothing in a scan takes its start from an earlier one. Only saved captures show a recent pause of a cluster, and they are
 /// compared before they become a fact.
 impl<Row: 'static, Read: 'static, Focus: 'static> OwnHistory for MysqlFact<Row, Read, Focus> {
+    type Compared<'s> = NothingShared<'s>;
+    const COUNTERS: &'static [CounterStart<Self>] = &[];
+    const NEWEST: &'static [NewestStart<Self>] = &[];
+
     fn comparison(&self) -> Option<Comparison<Self>> {
         None
     }
 
     fn baselines(_: &OwnFacts<'_, Self>) -> Vec<BaselineReference> {
         Vec::new()
+    }
+
+    fn event_count(_: CountedFinding<'_>) -> Option<f64> {
+        None
+    }
+
+    fn events_since(
+        _: &Self::Recorded,
+        _: &ComparedScan<'_, Self>,
+        _: CountedFinding<'_>,
+        _: CountedFinding<'_>,
+        _: &ScanReference,
+    ) -> Option<f64> {
+        None
+    }
+
+    fn plan_recovery<P, C, R, W>(
+        _: &PlanBaseline,
+        _: Option<&Workload<P, C, PlanVariant<R>, W>>,
+        _: &[SourceOutcome],
+    ) -> PlanRecovery {
+        PlanRecovery::Unsupported
     }
 }
 

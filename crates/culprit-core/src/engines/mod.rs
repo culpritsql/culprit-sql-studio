@@ -40,10 +40,10 @@ pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub(crate) use native::native_spec_for_id;
 pub use native::{
-    CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeChecks, NativeCommitPipeline,
-    NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeHistory, NativeIncidentReports,
-    NativeOperationalPublication, NativePageSummarizer, NativePressure, NativeQueryHistory, NativeRequests,
-    NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, SharingGap, native_spec,
+    CommitLogIncreases, NativeCachedPlans, NativeChecks, NativeCommitPipeline, NativeDiagnosticInputs,
+    NativeEngineSpec, NativeIncidentReports, NativeOperationalPublication, NativePageSummarizer, NativePressure,
+    NativeQueryHistory, NativeRequests, NativeSamples, NativeScan, NativeSettings, NativeSnapshotRedaction,
+    NativeSourceScope, SharingGap, native_spec,
 };
 pub use own_policies::own_policies;
 pub(crate) use own_policies::{every_engine, owns_generic_section, permits_generic_section};
