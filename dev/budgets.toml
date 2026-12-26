@@ -79,9 +79,9 @@ one-engine-settings = 181
 # it names an engine or sits in a file named after one. The goal is 0. A package that isn't listed has none.
 [limits.engine-lines]
 "crates/culprit-cloud" = 0
-"crates/culprit-core" = 9766
+"crates/culprit-core" = 9347
 "crates/culprit-native-collector" = 0
-"crates/culprit-workspace" = 1589
+"crates/culprit-workspace" = 1587
 
 # Packages of an engine in the manifest of a shared package. At 0 the compiler refuses such code by itself.
 [limits.engine-packages]
