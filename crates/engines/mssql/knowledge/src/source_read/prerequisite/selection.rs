@@ -15,7 +15,7 @@ use culprit_protocol::{
 };
 
 #[derive(Clone)]
-pub enum ReadTrigger<'a> {
+pub(crate) enum ReadTrigger<'a> {
     Admission(&'a CompilationAdmissionReport),
     /// A query of which many runs failed, far more than usual.
     History {

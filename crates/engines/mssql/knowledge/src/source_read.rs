@@ -164,7 +164,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
 }
 
 /// What SQL Server can ask about a trouble that every engine can have.
-pub fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MssqlQuestion> {
+fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MssqlQuestion> {
     match cause {
         FollowupCause::ClientOutput { .. } => CauseQuestions::Asks(&[MssqlQuestion::OutputGrantRetention]),
         FollowupCause::CurrentWork(_) => {

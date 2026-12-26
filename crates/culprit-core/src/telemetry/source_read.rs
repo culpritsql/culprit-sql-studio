@@ -39,8 +39,7 @@ mod mssql;
 mod preference;
 pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
-pub use culprit_mssql::source_read::MssqlAnswer;
-pub use mssql::{CurrentExecutionPrerequisite, MssqlPrerequisite};
+pub use mssql::{CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
 pub(crate) use readable_secondary_recovery::{recovery_answer_is_valid, recovery_answer_matches_observation};
 
