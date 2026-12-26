@@ -19,6 +19,12 @@ pub fn storage_subject(file: &FileIo, identities: StorageIdentities<'_>) -> Opti
     identities.key(&unnamed)
 }
 
+/// The subject of a finding about each of these files, with the position of the file's row in a saved capture.
+pub fn storage_rows<'f>(database: &str, files: impl IntoIterator<Item = (usize, &'f FileIo)>) -> Vec<(String, usize)> {
+    let identities = StorageIdentities::new(database);
+    files.into_iter().filter_map(|(row, file)| Some((storage_subject(file, identities)?, row))).collect()
+}
+
 /// The storage check assesses data reads and log writes, never cache pages or non-durable/bookkeeping activity.
 pub fn timed_storage_operation(file: &FileIo) -> bool {
     let (accounting, operations, time) = match file.kind {

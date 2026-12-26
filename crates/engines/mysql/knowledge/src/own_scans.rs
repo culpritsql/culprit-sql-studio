@@ -11,21 +11,23 @@ use crate::{
     incidents::group_recovered,
     operations::{FILES, GLOBAL_STATUS, INNODB_METRICS, TABLE_IO, TRANSACTIONS, WAITS},
     paged_capture::MysqlSnapshotKind,
-    reads::sources::CLUSTER_HEALTH,
+    reads::sources::{CLUSTER_HEALTH, FILE_LATENCY},
     saved_cluster::{self, Lasting},
     scan::{
         pressure::{oldest_saved_transaction, readings::PressureReadings},
         project_channel,
+        signals::file_io,
     },
 };
-use culprit_check_kit::SharedCheck;
+use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
     Result, Source as DeclaredSource, SourceState, StateSourceCoverage,
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
     error_detail::DeliveryProblem,
     locate_error,
-    resources::{Pressure, Replica},
+    native_counters::{MeasurementValue, NativeCounterSet},
+    resources::{FileIo, Pressure, Replica},
 };
 use culprit_protocol::{
     DatasetFields::*,
@@ -83,8 +85,14 @@ where
         }
     }
 
-    fn supplies(_: SavedSource<MysqlCaptureDataset>) -> &'static [DeclaredSource] {
-        &[]
+    fn supplies(source: SavedSource<MysqlCaptureDataset>) -> &'static [DeclaredSource] {
+        match source {
+            SavedSource::Snapshot(Operational) => &[FILE_LATENCY],
+            SavedSource::Snapshot(Native(MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)) => {
+                &[CLUSTER_HEALTH]
+            }
+            _ => &[],
+        }
     }
 
     fn rows(source: SavedSource<MysqlCaptureDataset>, _: CaptureSubject) -> RowsBySource {
@@ -105,16 +113,9 @@ where
 
 /// Only the captures with more than one source are here. One source has the answer of its dataset.
 const DECIDED: &[(&str, RowUse)] = &[
-    (
-        GLOBAL_STATUS,
-        RowUse::Judged(&[
-            SharedCheck::Config.name(),
-            SharedCheck::WorkerPressure.name(),
-            MysqlCheck::RowLockWaits.name(),
-        ]),
-    ),
+    (GLOBAL_STATUS, RowUse::Judged(&[SharedCheck::WorkerPressure.name(), MysqlCheck::RowLockWaits.name()])),
     (INNODB_METRICS, RowUse::Judged(&[SharedCheck::HeldCleanup.name()])),
-    (FILES, RowUse::AwaitsCheck(&[SharedCheck::SlowStorage.name()])),
+    (FILES, RowUse::Judged(&[SharedCheck::SlowStorage.name()])),
     (WAITS, RowUse::AwaitsCheck(&[])),
     (TABLE_IO, RowUse::AwaitsCheck(&[])),
     (MYSQL_GROUP_MEMBERS_SOURCE, RowUse::Judged(&[MysqlCheck::ClusterHealth.name()])),
@@ -193,16 +194,42 @@ fn copy<Own>(fact: CopyFact<'_, Own>) -> Option<Replica> {
     project_channel(&row.measurements)
 }
 
-/// The row locks since the start, and the undo logs that wait for purge.
-fn operational<Own, Source, Row: SavedRow>(
+/// The row locks since the start, the undo logs that wait for purge, and how long each file took.
+fn operational<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
 ) -> Result<ScanParts<Own, Infallible>> {
     let readings =
         PressureReadings::from_saved(capture.counters_of(GLOBAL_STATUS), capture.counters_of(INNODB_METRICS));
-    let mut parts = ScanParts::new(ScanSources::AsRead);
+    let invalid = || locate_error!(DeliveryProblem::Integrity.error());
+    let sources = &capture.source.operational_header().ok_or_else(invalid)?.sources;
+    let outcomes = sources.iter().map(|read| {
+        let rows = capture.rows().filter(|row| row.sample().source.as_str() == read.source).count();
+        // A live scan reads the files under the name that all engines share.
+        let name = if read.source == FILES { FILE_LATENCY.name } else { read.source.as_str() };
+        read_outcome(&StateSourceCoverage { source: name.into(), ..read.clone() }, rows, capture.complete)
+    });
+    let mut parts = ScanParts::new(ScanSources::Explained(outcomes.collect::<Result<_>>()?));
     // A read that gave no signal leaves the pressure unknown. An empty one would pass for a quiet server.
     parts.pressure = Some(readings.into_pressure()).filter(|pressure| !pressure.signals.is_empty());
+    let files = capture.rows.iter().filter(|(_, row)| row.sample().source.as_str() == FILES);
+    let files: Vec<_> = files.filter_map(|&(row, saved)| Some((row, saved_file(saved.counters()?)))).collect();
+    if !files.is_empty() {
+        // Files belong to the server, so their subject names no database.
+        parts.about = storage_rows("", files.iter().map(|(row, file)| (*row, file)));
+        parts.pressure.get_or_insert_default().keep_files(files.into_iter().map(|(_, file)| file).collect());
+    }
     Ok(parts)
+}
+
+fn saved_file(counters: &NativeCounterSet) -> FileIo {
+    let event = counters.properties.get("event_name").map_or("", String::as_str);
+    // Picoseconds outgrow the numbers that a float holds exactly within hours. An average doesn't need the last digits.
+    file_io(&counters.identity.id, event, |name| {
+        match counters.counters.iter().find(|counter| counter.key == name)?.value {
+            MeasurementValue::Integer(count) => Some(count.get() as f64),
+            MeasurementValue::Real(value) => Some(value),
+        }
+    })
 }
 
 fn cleanup<Own, Source, Row: SavedRow>(

@@ -37,7 +37,7 @@ const DECIDED: &[(&str, RowUse)] = &[
     (sources::CONFIGURED_LOG_RATES.name, EvidenceOnly(EvidenceUse::Report)),
     // Pages that SQL Server itself found damaged. The scan shows them in a report and has no finding for them either.
     (sources::SUSPECT_PAGES.name, AwaitsCheck(&[SharedCheck::OperationalErrors.name()])),
-    (sources::FILE_LATENCY.name, AwaitsCheck(&[SharedCheck::SlowStorage.name()])),
+    (sources::FILE_LATENCY.name, Judged(&[SharedCheck::SlowStorage.name()])),
     (sources::PENDING_GRANTS.name, AwaitsCheck(&[MssqlCheck::MemoryQueue.name()])),
     (sources::WORKER_QUEUE.name, AwaitsCheck(&[SharedCheck::WorkerPressure.name()])),
     (sources::COMPILATION_QUEUE.name, AwaitsCheck(&[MssqlCheck::CompileQueue.name()])),

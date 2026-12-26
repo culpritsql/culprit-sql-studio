@@ -14,9 +14,9 @@ use crate::{
     replication::{self, concerns_database},
     retention::{self, RetentionCoverage, RetentionSnapshot, cleanup::RetentionRow},
     scan::pressure::{ScanPressure, project_cleanup, push_checkpoint_signals},
-    scan_sources::{CHECKPOINTS, MULTIXACTS},
+    scan_sources::{CHECKPOINTS, FILE_LATENCY, MULTIXACTS, SESSIONS},
 };
-use culprit_check_kit::SharedCheck;
+use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
     Error, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage,
     catalog::Setting,
@@ -38,6 +38,9 @@ use culprit_protocol::{
 };
 use std::convert::Infallible;
 
+mod files;
+use files::{IO_SOURCE, SavedFiles, saved_files};
+
 const DATABASE_AGE: &str = "pg_database";
 const LOG_LOCK_WAITS: &str = "log_lock_waits";
 const MULTIXACT_AGE: &str = "mxid_age";
@@ -57,7 +60,7 @@ const DECIDED: &[(&str, RowUse)] = &[
     (ARCHIVER_SOURCE, ERRORS),
     (CHECKPOINT_COUNTS[0].source, CHECKPOINT),
     (CHECKPOINT_COUNTS[1].source, CHECKPOINT),
-    ("pg_stat_io", RowUse::AwaitsCheck(&[SharedCheck::SlowStorage.name()])),
+    (IO_SOURCE, RowUse::Judged(&[SharedCheck::SlowStorage.name()])),
     // The report about commits shows it.
     ("pg_stat_wal", RowUse::EvidenceOnly(EvidenceUse::Report)),
     (STATEMENTS_INFO_SOURCE, RowUse::AwaitsCheck(&[])),
@@ -86,6 +89,9 @@ const CHECKPOINT_COUNTS: [CheckpointCounts; 2] = [
     CheckpointCounts { source: "pg_stat_checkpointer", timed: "num_timed", requested: "num_requested" },
     CheckpointCounts { source: "pg_stat_bgwriter", timed: "checkpoints_timed", requested: "checkpoints_req" },
 ];
+
+/// PostgreSQL counts its deadlocks beside the sessions of a database.
+const COUNTED_DEADLOCKS: DeclaredSource = DeclaredSource { name: DEADLOCKS, ..SESSIONS };
 
 /// What only a scan of PostgreSQL has a place for.
 pub enum PostgresParts {}
@@ -134,8 +140,11 @@ where
         matches!(source, SavedSource::Snapshot(Operational)).then_some(ScanUse::Read(ScanRead::Rows(instance)))
     }
 
-    fn supplies(_: SavedSource<PostgresDataset>) -> &'static [DeclaredSource] {
-        &[]
+    fn supplies(source: SavedSource<PostgresDataset>) -> &'static [DeclaredSource] {
+        match source {
+            SavedSource::Snapshot(Operational) => &[CHECKPOINTS, COUNTED_DEADLOCKS, FILE_LATENCY, MULTIXACTS],
+            _ => &[],
+        }
     }
 
     fn rows(source: SavedSource<PostgresDataset>, subject: CaptureSubject) -> RowsBySource {
@@ -205,7 +214,7 @@ fn outcome_of(source: &str, read: &StateSourceCoverage, rows: usize, complete: b
     read_outcome(&StateSourceCoverage { source: source.into(), ..read.clone() }, rows, complete)
 }
 
-/// The checkpoints since the counters were reset. No check asks for the other counters of a server yet.
+/// The checkpoints since the counters were reset, and how long the server took to read and write.
 fn instance<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     capture: &SavedCapture<'_, Own, Source, Row>,
 ) -> Result<ScanParts<Own, PostgresParts>> {
@@ -213,23 +222,39 @@ fn instance<Own, Source: OperationalSource<Row>, Row: SavedRow>(
     let read = CHECKPOINT_COUNTS
         .iter()
         .find_map(|counts| Some((counts, sources.iter().find(|read| read.source == counts.source)?)));
-    let Some((counts, read)) = read else {
-        return Ok(ScanParts::new(ScanSources::Explained(Vec::new())));
-    };
+    let mut outcomes = Vec::new();
+    let mut pressure = ScanPressure::default();
+    if let Some((counts, read)) = read {
+        let rows = checkpoints(capture, counts, &mut pressure);
+        outcomes.push(outcome_of(CHECKPOINTS.name, read, rows, capture.complete)?);
+    }
+    let mut about = Vec::new();
+    if let Some(read) = sources.iter().find(|read| read.source == IO_SOURCE) {
+        let SavedFiles { rows, files } = saved_files(capture);
+        outcomes.push(outcome_of(FILE_LATENCY.name, read, rows, capture.complete)?);
+        about = storage_rows("", files.iter().flat_map(|(rows, file)| rows.iter().map(move |row| (*row, file))));
+        pressure.base.keep_files(files.into_iter().map(|(_, file)| file).collect());
+    }
+    let mut parts = ScanParts::new(ScanSources::Explained(outcomes));
+    parts.about = about;
+    let read_any = !pressure.base.signals.is_empty() || !pressure.base.files.is_empty();
+    parts.pressure = Some(pressure.base).filter(|_| read_any);
+    Ok(parts)
+}
+
+/// How many rows there were.
+fn checkpoints<Own, Source, Row: SavedRow>(
+    capture: &SavedCapture<'_, Own, Source, Row>,
+    counts: &CheckpointCounts,
+    pressure: &mut ScanPressure,
+) -> usize {
     let row = capture.counters_of(counts.source).next();
     let count = |key| match row?.counters.iter().find(|counter| counter.key == key)?.value {
         MeasurementValue::Integer(count) => Some(count),
         MeasurementValue::Real(_) => None,
     };
-    let mut pressure = ScanPressure::default();
-    push_checkpoint_signals(
-        &Checkpoints { timed: count(counts.timed), requested: count(counts.requested) },
-        &mut pressure,
-    );
-    let outcome = outcome_of(CHECKPOINTS.name, read, usize::from(row.is_some()), capture.complete)?;
-    let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
-    parts.pressure = Some(pressure.base).filter(|pressure| !pressure.signals.is_empty());
-    Ok(parts)
+    push_checkpoint_signals(&Checkpoints { timed: count(counts.timed), requested: count(counts.requested) }, pressure);
+    usize::from(row.is_some())
 }
 
 fn cleanup<Own, Source: OperationalSource<Row>, Row: RetentionRow>(

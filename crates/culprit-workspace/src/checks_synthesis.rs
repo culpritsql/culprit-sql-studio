@@ -143,6 +143,8 @@ mod sampled_share_tests;
 #[cfg(test)]
 mod saved_source_tests;
 #[cfg(test)]
+mod saved_storage_tests;
+#[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
 mod statement_counter_tests;

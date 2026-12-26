@@ -255,10 +255,16 @@ pub fn is_shared(source: SavedSource<NativeDataset>) -> bool {
 }
 
 /// What this kind of capture can supply to the checks of its engine. Its rows can lack some of it.
-pub fn supplied(engine: Engine, source: SavedSource<NativeDataset>) -> (Captured, BTreeSet<Capability>) {
-    let own = captures_of(&engine.id()).supplies(source);
+pub fn supplied(
+    engine: Engine,
+    source: SavedSource<NativeDataset>,
+    subject: CaptureSubject,
+) -> (Captured, BTreeSet<Capability>) {
+    let captures = captures_of(&engine.id());
+    let own = captures.supplies(source);
     let mut kind: &[&'static str] = &[];
     let mut names: Vec<_> = own.iter().map(|source| source.name).collect();
+    names.extend(captures.rows(source, subject).iter().map(|(name, _)| *name));
     let mut delivered: BTreeSet<_> = own.iter().flat_map(|source| source.delivers).copied().collect();
     let sources = crate::native_spec(engine).scan().sources();
     match source {

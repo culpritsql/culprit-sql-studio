@@ -25,24 +25,26 @@ use crate::{
         self, RecordedMode,
         compilation::{capture::CompilationSample, saved},
     },
-    read_sources::catalog::SEQUENCE_CAPACITY,
+    read_sources::{catalog::SEQUENCE_CAPACITY, resources::FILE_LATENCY},
     request_work::page_waits::shared_thing,
     resources::{
-        sample::ResourceSample,
+        reads::storage_io,
+        sample::{ResourcePoint, ResourceSample},
         space::read::{StorageEvidence, StorageRead, StorageSource},
     },
     snapshot_facts::MssqlSnapshotFacts,
     workload_advice::TuningAdvice,
 };
+use culprit_check_kit::storage::storage_rows;
 use culprit_model::{
-    Error, LocalizedText, Result, Source as DeclaredSource, SourceId, SourceState, StateSourceCoverage,
+    Error, LocalizedText, POSTURE_SOURCE, Result, Source as DeclaredSource, SourceId, SourceState, StateSourceCoverage,
     catalog::{MissingIndex, Setting},
     coverage::read_outcome,
     derived_diagnosis::EvidenceUse,
     error_detail::DeliveryProblem,
     finding::FindingCause,
     locate_error, message,
-    resources::{Pressure, Replica},
+    resources::{FileIoCounters, Pressure, Replica},
 };
 use culprit_protocol::{
     DatasetFields, StateSnapshotDescription,
@@ -64,6 +66,10 @@ mod rows;
 /// stands on its own.
 const SAVED_TUNING: DeclaredSource =
     DeclaredSource { delivers: crate::sources::QUERY_STORE.delivers, ..crate::sources::TUNING };
+
+/// A live scan looks for the last check of a database together with its backups and settings.
+const SAVED_INTEGRITY_CHECK: DeclaredSource =
+    DeclaredSource { name: POSTURE_SOURCE, ..crate::sources::DATABASE_PROPERTIES };
 
 type Fact<Session, Lock, Source, Row> = MssqlFact<RequestPoint<Session, Lock>, Source, Row>;
 type Parts<Session, Lock, Source, Row> = Result<ScanParts<Fact<Session, Lock, Source, Row>, MssqlParts<Source>>>;
@@ -181,7 +187,11 @@ where
     }
 
     fn supplies(source: SavedSource<MssqlDataset>) -> &'static [DeclaredSource] {
-        let SavedSource::Snapshot(DatasetFields::Native(dataset)) = source else { return &[] };
+        let dataset = match source {
+            SavedSource::Snapshot(DatasetFields::Operational) => return &[SAVED_INTEGRITY_CHECK],
+            SavedSource::Snapshot(DatasetFields::Native(dataset)) => dataset,
+            _ => return &[],
+        };
         match dataset.scan_use() {
             ScanUse::Read(DatabaseAnalysis::SuggestedIndexes) => &[crate::sources::MISSING_INDEXES],
             ScanUse::Read(DatabaseAnalysis::Tuning) => &[SAVED_TUNING],
@@ -207,6 +217,15 @@ where
     let mut outcomes = Vec::new();
     let mut parts = ScanParts::new(ScanSources::AsRead);
     parts.pressure = oldest_transaction(capture)?;
+    if let Some(read) = sources.iter().find(|read| read.source == FILE_LATENCY.id) {
+        let files = files_of(capture);
+        outcomes.push(read_outcome(read, files.len(), capture.complete)?);
+        let context = capture.source.operational_context()?;
+        let database = context.target.database().ok_or_else(|| locate_error!(invalid()))?;
+        let used: Vec<_> = files.iter().filter_map(|(row, file)| Some((*row, storage_io::used_file(file)?))).collect();
+        parts.about = storage_rows(&database.database, used.iter().map(|(row, file)| (*row, file)));
+        parts.pressure.get_or_insert_default().keep_files(used.into_iter().map(|(_, file)| file).collect());
+    }
     if let Some(read) = sources.iter().find(|read| read.source == SEQUENCE_CAPACITY.id) {
         let rows = capture.rows().filter(|row| row.sample().source.as_str() == SEQUENCE_CAPACITY.id);
         let sequences = rows.map(|row| row.sequence().cloned().ok_or_else(|| locate_error!(invalid())));
@@ -229,6 +248,20 @@ where
     }
     parts.sources = ScanSources::Explained(outcomes);
     Ok(parts)
+}
+
+/// How long the server took to read and write each file, with the position of the row.
+fn files_of<'a, Session, Lock, Source, Row>(
+    capture: &SavedCapture<'a, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Vec<(usize, &'a FileIoCounters)>
+where
+    Row: ResourceSample,
+{
+    let files = capture.rows.iter().filter_map(|&(position, row)| match row.resource_point() {
+        Some(ResourcePoint::FileIo(file)) => Some((position, file)),
+        _ => None,
+    });
+    files.collect()
 }
 
 fn cleanup<Session, Lock, Source, Row>(

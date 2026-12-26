@@ -63,8 +63,11 @@ where
         None
     }
 
-    fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
-        &[]
+    fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+        match source {
+            SavedSource::Snapshot(Operational) => &[TERMINATIONS],
+            _ => &[],
+        }
     }
 
     fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {

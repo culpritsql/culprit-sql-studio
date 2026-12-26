@@ -114,6 +114,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("checkpoint-pressure", &["postgres.instance-operational"]),
         ("cluster-health", &["mariadb.galera", "mysql.group-replication"]),
         ("deadlocks", &["mssql.system-health-deadlocks"]),
+        ("slow-storage", &["postgres.instance-operational"]),
         ("tier-limit", &["mssql.managed-instance-resource-history", "mssql.pool-resource-history"]),
     ];
 
@@ -151,6 +152,7 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
     assert_eq!(judges, JUDGES_A_SERVER.iter().map(|(check, _)| *check).collect::<Vec<_>>());
     let mut read_for_them: Vec<_> = JUDGES_A_SERVER.iter().flat_map(|(_, recipes)| *recipes).collect();
     read_for_them.sort();
+    read_for_them.dedup();
     assert_eq!(read_of_a_server.iter().collect::<Vec<_>>(), read_for_them);
     let awaits: Vec<(&str, Vec<&str>)> =
         awaits.iter().map(|(recipe, checks)| (&**recipe, checks.iter().map(|check| &**check).collect())).collect();
@@ -168,17 +170,14 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
         ("clickhouse", "system.disks", &["clickhouse-health"]),
         ("mssql", "azure-local-database-replica-state", &["replica-lag"]),
         ("mssql", "compilation queue", &["compile-queue"]),
-        ("mssql", "file latency", &["slow-storage"]),
         ("mssql", "hyperscale-replica-topology", &["replica-lag"]),
         ("mssql", "memory grants", &["memory-queue"]),
         ("mssql", "suspect_pages", &["operational-errors"]),
         ("mssql", "worker queue", &["worker-pressure"]),
         ("mysql", "performance_schema.events_waits_summary_global_by_event_name", &[]),
-        ("mysql", "performance_schema.file_summary_by_instance", &["slow-storage"]),
         ("mysql", "performance_schema.table_io_waits_summary_by_table", &[]),
         ("postgres", "pg_stat_archiver", &["operational-errors"]),
         ("postgres", "pg_stat_database_conflicts", &["operational-errors"]),
-        ("postgres", "pg_stat_io", &["slow-storage"]),
         ("postgres", "pg_stat_statements_info", &[]),
         ("postgres", "pg_stat_subscription_stats", &["operational-errors"]),
         ("postgres", "shared memory allocations", &[]),
@@ -193,7 +192,7 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
         let read = answers(engine)
             .into_iter()
             .filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Registered));
-        for Answer { recipe, source, rows, .. } in read {
+        for Answer { recipe, source, subject, rows, .. } in read {
             if rows.is_empty() {
                 wrong.push(format!("{recipe} is read, and its engine names no source of it"));
             }
@@ -201,7 +200,7 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
             if rows.len() < 2 {
                 continue;
             }
-            let (brings, _) = supplied(engine, source);
+            let (brings, _) = supplied(engine, source, subject);
             let reads = |name: &str| {
                 pipeline.checks().iter().any(|check| {
                     let info = check.info_in(CheckEngines::Admitted(&roster));
@@ -254,7 +253,7 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine() {
         let judged = answers(engine)
             .into_iter()
             .filter(|one| matches!(one.of_the_engine, ScanUse::Read(()) | ScanUse::Shared | ScanUse::Registered));
-        let captures: Vec<_> = judged.map(|one| supplied(engine, one.source)).collect();
+        let captures: Vec<_> = judged.map(|one| supplied(engine, one.source, one.subject)).collect();
         for check in pipeline.checks() {
             let info = check.info_in(CheckEngines::Admitted(&roster));
             let needs = info.requires.iter().filter(|_| info.engines.contains(&engine.id()));
@@ -273,7 +272,7 @@ fn what_a_check_needs_comes_with_a_capture_of_its_engine() {
     assert_eq!(only_live, expected);
 }
 
-type Capture = (CollectionDescription, Vec<TelemetryRecord>);
+pub(super) type Capture = (CollectionDescription, Vec<TelemetryRecord>);
 
 /// The state of the findings after the whole way of a capture, and the checks that found something.
 async fn published((source, records): Capture) -> (DerivedOutputCoverage, Vec<String>) {
@@ -587,6 +586,11 @@ fn postgres_checkpoints(version: u32, timed: u64, requested: u64) -> Capture {
     } else {
         ("pg_stat_bgwriter", serde_json::json!({ "checkpoints_timed": timed, "checkpoints_req": requested }))
     };
+    postgres_server(version, id, values)
+}
+
+/// The saved state of a PostgreSQL server, with one row of this source.
+pub(super) fn postgres_server(version: u32, id: &'static str, values: serde_json::Value) -> Capture {
     let (mut source, _) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
     let instance = culprit_postgres_knowledge::instance::endpoint("10.0.0.5", "5432", "7").unwrap();
     source.partition =

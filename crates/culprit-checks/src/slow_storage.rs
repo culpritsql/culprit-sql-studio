@@ -3,7 +3,8 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, Judges, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict, Wording,
+    Words,
     evidence::{MEDIUM_MS_A_DAY, requirements::Requirement},
     settings::counter_rate_per_day_since,
     storage::{STORAGE_MIN_OPERATIONS, storage_subject, timed_storage_operation},
@@ -27,6 +28,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         },
     );
     declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
+    declaration.judges = Judges::WholeServerToo;
     declaration
 });
 
@@ -320,8 +322,9 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
         let bulk = !g.write && g.bulk();
         // Reads of an unknown size may be large ones too.
         let may_be_bulk = bulk || (!g.write && g.avg_bytes().is_none());
-        let shared = g.sample.scope != Some(FileScope::Database)
-            || g.sample.database.as_deref().is_none_or(|db| !db.eq_ignore_ascii_case(&server.database));
+        let of_this_database = g.sample.scope == Some(FileScope::Database)
+            && g.sample.database.as_deref().is_some_and(|db| db.eq_ignore_ascii_case(&server.database));
+        let shared = scan.whole_server().is_none() && !of_this_database;
         let amount =
             g.sample.stats_reset.as_ref().and_then(|at| {
                 counter_rate_per_day_since(g.ms, &ResetMarker::At(at.clone()), scan.taken_at().as_str())

@@ -78,6 +78,7 @@ impl Captured {
             }
             Requirement::Query(_) => own(named(&[sources::WORKLOAD])),
             Requirement::Deadlocks => own(named(&[sources::DEADLOCKS])),
+            Requirement::Pressure { timed_files: true, .. } => own(named(&[sources::FILE_LATENCY])),
             Requirement::Posture(_) => own(named(&[culprit_model::posture::POSTURE_SOURCE])),
             Requirement::Observed(..)
             | Requirement::Additional(_)
