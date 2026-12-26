@@ -865,7 +865,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             culprit_model::parse_utc_instant(run.occurred_at.as_ref().unwrap().as_str()).unwrap(),
             culprit_model::parse_utc_instant(&event.at).unwrap(),
         );
-        assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
+        assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, std::slice::from_ref(&event));
         assert!(reopened.provenance.collection.unwrap().completed_at.is_none());
     }
 }

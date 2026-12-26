@@ -637,7 +637,7 @@ fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
 fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_without_resolving_the_wait() {
     let scenario = scenario(2);
     let blocker = scenario.baseline.2[1].0.clone();
-    assert_eq!(blockers(&scenario.mapped.checkpoint.episodes[0]), [blocker.clone()]);
+    assert_eq!(blockers(&scenario.mapped.checkpoint.episodes[0]), std::slice::from_ref(&blocker));
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
     let update = analyze_diagnostic_own_answer(

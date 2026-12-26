@@ -73,9 +73,9 @@ fn a_refused_plan_names_the_same_statements_as_no_plan() {
         Some(EngineRefusal::UnknownEngine { tag: "postgres".into() }),
     );
     assert!(named(&snapshot, &with_postgres).is_empty(), "A plan that counts says which tables its statement reads");
-    assert_eq!(named(&snapshot, &sql_server), [id.clone()]);
+    assert_eq!(named(&snapshot, &sql_server), std::slice::from_ref(&id));
     snapshot.workload.as_mut().unwrap().queries[0].plan = None;
-    assert_eq!(named(&snapshot, &sql_server), [id.clone()]);
+    assert_eq!(named(&snapshot, &sql_server), std::slice::from_ref(&id));
     let found = test_own_run(&hot_rows::DECLARATION, &snapshot);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].queries.iter().map(|query| query.id.clone()).collect::<Vec<_>>(), [id]);
