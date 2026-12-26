@@ -1693,6 +1693,13 @@ later try of one of them costs the pool such a rest. `collect outbox status` nam
 the two databases, and so does every incident whose follow-up waits for such a pool. A pool with only one database
 rests for a minute after each poll without an answer.
 
+Nothing is sent to a server that doesn't accept a connection, so there is nothing to wait for or to acknowledge. Culprit
+closes the connection when it gives up, and the server can end the login. A server can still keep it for a while, for
+example because a logon trigger of SQL Server hangs. So the collector tries one login at a time for all databases of the
+server or pool, and as long as none is accepted, the pool rests longer each time, too: one minute, then twice as long, up
+to 15 minutes. That makes five logins in the first ten minutes. `/ready` says since when nothing was read and when the
+collector last tried.
+
 When the collector can prove a timeout or cancellation happened before dispatch, or when only the archive failed
 and the database wasn't asked, it backs off the affected schedule and leaves existing pool timers unchanged. The same
 holds for a read that it knows it can't make there, for example because the saved connection's engine has no such read. A
@@ -3034,6 +3041,10 @@ shard is held, or if a hold needs an operator: the answer will never tell, or an
 `/metrics` has `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds` with the group
 as their label. The first one also has the label `ends`: `by-itself` or `when-confirmed`.
 
+Only a statement can still run, and the settings that Culprit sends first on every connection are statements, too. A
+connection that was given up before them holds nothing, whether the server never answered or stopped in the middle of the
+login.
+
 A hold ends in one of three ways: the server says that the read has ended, the server's own time limit has ended it by
 now, or somebody acknowledges it.
 
@@ -3098,8 +3109,8 @@ be in the record that was written before the read was sent:
   | MariaDB | `max_statement_time` | every statement that runs, but not one that is still being prepared |
   | MySQL | `max_execution_time` | only a `SELECT` that runs. `SHOW` and a statement that is still being prepared have no limit |
 
-- Every connection of the read had finished its login. A login confirms no limit, so after one that was lost only an
-  answer or an acknowledgement ends the hold.
+- Every connection of the read had confirmed its settings. If they were sent and never answered, nobody knows which limit
+  that session has, so only an answer or an acknowledgement ends the hold.
 - No proxy or connection pooler stands between the collector and the server. Behind one, the session that confirmed the
   limit may not be the one that ran the read. Culprit compares the ID that the login was answered with and the ID of the
   session that answers. Both have to be equal in the last three connections to that server, with a different ID each
@@ -3530,6 +3541,7 @@ collector unready. These are its reasons, and the last column says what does:
 | `room` | The outbox is full. | Never |
 | `refused` | The login lacks a right, or the server has another release or setting than the read needs. The text names it. | `every-read-failing`, if no database can be read |
 | `denied`, `unreachable`, `unavailable`, `late`, `failed` | The last read met this. With `unavailable` the server answers, but says that this database can't be used now. | `every-read-failing`, if no database can be read |
+| `no-connection` | The server didn't accept a connection within the time limit of a login: it can't be reached, or it is too busy or too full. The text says when the collector last tried. | `every-read-failing`, if no database can be read |
 | `held` | An earlier read may still run on the server. | `group-needs-operator` or `every-group-held` |
 | `changed` | The connection leads to another database than before. | `database-changed` |
 | `unusable` | The saved connection has to be corrected. | Never |
@@ -3846,6 +3858,7 @@ Each schedule also tells what its last attempt brought:
 | Only a part could be read | 0 | absent | `partial` | since that read |
 | The read failed | 1 | for example `invalid-page` or `timed-out` | absent, or `partial` | since the last complete read, so it grows |
 | The source couldn't be read | 1 | `source-unavailable` | absent | since the last complete read, so it grows |
+| The server accepted no connection, so nothing was sent | 1 | `no-connection` | absent | since the last complete read, so it grows |
 | The collector wasn't ready to start the read within five seconds, so nothing was sent | 1 | `admission-expired` | absent | since the last complete read, so it grows |
 | The server or its pool was busy | 1 | `pressure`, or `pressure-unavailable` when its load is unknown | absent | since the last complete read, so it grows |
 
