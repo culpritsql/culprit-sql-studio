@@ -11,7 +11,7 @@ use crate::{
             blocking::tests::{edge, waiter},
             events::tests::STATUS,
             paged::PagedRead,
-            profile::{CaptureHost, CaptureProfile},
+            profile::{CaptureHost, CaptureProfile, Releases, check_release},
             progress::test_support as request,
         },
         native::{

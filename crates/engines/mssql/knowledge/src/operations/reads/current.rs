@@ -107,7 +107,7 @@ impl Capture {
         }
         let remaining = match rows.remaining(&source) {
             Ok(remaining) => remaining,
-            Err(unread) => return Ok(unread),
+            Err(unread) => return Ok(*unread),
         };
         let held = HeldSubject::new(owner, self.profile.as_ref());
         held.admit(io).await?;
@@ -174,10 +174,10 @@ impl Populations {
         Self { batches: vec![], remaining: limit as usize, rights }
     }
     /// Without room for another row the group that comes next stays unread. The groups before it keep their rows.
-    fn remaining(&self, source: &str) -> std::result::Result<usize, StateSourceCoverage> {
+    fn remaining(&self, source: &str) -> std::result::Result<usize, Box<StateSourceCoverage>> {
         if self.remaining == 0 {
             let stop = CollectionStop::RowLimit;
-            return Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)));
+            return Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into());
         }
         Ok(self.remaining)
     }
@@ -244,7 +244,7 @@ impl FrozenDeclaration for Capture {
         if detail == GovernanceProjection::ConfiguredLogRates {
             let room = rows.remaining(CONFIGURED_LOG_RATES_SOURCE);
             sources.push(match (read.configured_log_rates, room) {
-                (Ok(Some(_)), Err(unread)) => unread,
+                (Ok(Some(_)), Err(unread)) => *unread,
                 (Ok(Some(point)), Ok(_)) => {
                     if let Some(at) = &point.observed_at
                         && UtcInstant::parse(at)? < UtcInstant::parse(&from)?

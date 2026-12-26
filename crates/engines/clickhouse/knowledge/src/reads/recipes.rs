@@ -5,7 +5,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 use super::{Activity, DeclaredRead, READS, Read, Use};
 
-mod rights;
+pub(super) mod rights;
 
 pub const HISTORY_MINUTES: u32 = 15;
 pub const MAX_ROWS_PER_SOURCE: u32 = 128;

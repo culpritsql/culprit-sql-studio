@@ -198,7 +198,7 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
 fn a_recipe_names_the_tables_that_its_statements_read() {
     for recipe in recipes() {
         let [right] = recipe.rights else { panic!("{} names {:?}", recipe.id, recipe.rights) };
-        assert_eq!(right.right, rights::to_read(&recipe.templates().collect::<Vec<_>>()), "{}", recipe.id);
+        assert_eq!(right.right, recipes::rights::to_read(&recipe.templates().collect::<Vec<_>>()), "{}", recipe.id);
     }
 }
 

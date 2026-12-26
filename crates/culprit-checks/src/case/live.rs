@@ -15,7 +15,7 @@ use culprit_protocol::{
     SessionStatementContext,
     activity::{
         ActivityFrameEntry, ActivityIndex, ActivitySessionContext, ActivityWait, LockWait, NativeSessionDetails,
-        PreviousRequest, RequestPoint,
+        PreviousRequest, RequestPoint, RunKey, RunningRequest,
     },
     blocking::{BlockNode, Blocking, BlockingChain, BlockingClassifier, HeadKind},
     derived_diagnosis::{
@@ -149,6 +149,9 @@ impl NativeSessionDetails for NoDetails {
         match *self {}
     }
     fn remembers_ended_work(&self) -> bool {
+        match *self {}
+    }
+    fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
         match *self {}
     }
 }

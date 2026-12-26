@@ -82,7 +82,7 @@ pub(super) async fn add_texts<R: QueryRead>(
 ) -> Result<Option<MissingReason>> {
     let Frame { rows, statements, .. } = frame;
     let others = rows.iter_mut().filter(|row| row.key != *focus.actor && (row.idle || row.key.request.is_some()));
-    let mut asked: Vec<_> = others
+    let asked: Vec<_> = others
         .filter_map(|row| {
             let (_, statement) = statements.iter().find(|(session, _)| *session == row.key.session.id)?;
             Some((*statement, row))

@@ -1,7 +1,7 @@
 //! Bracket the declared process-list read on the same native session.
 use super::*;
 use crate::{
-    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, CurrentRequestWork},
+    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK},
     reads::ProcessRow,
 };
 use culprit_model::{
