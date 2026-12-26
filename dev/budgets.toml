@@ -29,7 +29,7 @@ credentials-outside-secret = 0
 cut-lists = 0
 # Lines of all guards, of the trials that forget a step on purpose, and of the tests of both. A guard that a better proof
 # replaced is deleted, with its tests. The count may stay up to 300 below the limit, which is the room for the next guard.
-guard-lines = 17578
+guard-lines = 17580
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
 name-lookups = 36
@@ -124,7 +124,7 @@ one-engine-settings = 150
 "crates/telemetry/culprit-store-clickhouse" = 3
 
 [loosened]
-guard-lines = { to = 17578, reason = "The guard for changed rules goes on with what the last run of a pull request left. Before, a large one never got to its largest packages. And only culprit-checks may decide how far a cause is known. That guard and its tests are 72 lines. And only tests may switch on what leads past the usual start of an engine's adapter: 18 lines. And only culprit-checks and Core may build the answer to a case, so that no surface has a second one: 24 lines. And only an engine's adapter may build captures through Core: 32 lines. And nobody counts the rows of a capture by hand: 20 lines. And that guard has to know an empty value of each new type that a rule returns: one line." }
+guard-lines = { to = 17580, reason = "The guard for changed rules goes on with what the last run of a pull request left. Before, a large one never got to its largest packages. And only culprit-checks may decide how far a cause is known. That guard and its tests are 72 lines. And only tests may switch on what leads past the usual start of an engine's adapter: 18 lines. And only culprit-checks and Core may build the answer to a case, so that no surface has a second one: 24 lines. And only an engine's adapter may build captures through Core: 32 lines. And nobody counts the rows of a capture by hand: 20 lines. And that guard has to know an empty value of each new type that a rule returns: one line. And one test needs somebody who makes a wait on a real server: two lines." }
 one-engine-code = { to = 315, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
 one-engine-lines = { reason = "engine-lines replaces it. It counts every shared package, and also single lines in shared files." }
 one-engine-settings = { to = 157, reason = "It now looks at EvidencePolicy too, which every engine fills in as well: three fields more." }
