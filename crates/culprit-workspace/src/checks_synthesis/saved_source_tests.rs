@@ -167,11 +167,8 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
     // Rows that are saved and that could give findings. No name can be added: a new source comes with its check, or with
     // the reason why it needs none. A line without a check is a source that no check exists for.
     const AWAITS_CHECK: &[(&str, &str, &[&str])] = &[
-        ("mssql", "compilation queue", &["compile-queue"]),
         ("mssql", "hyperscale-replica-topology", &["replica-lag"]),
-        ("mssql", "memory grants", &["memory-queue"]),
         ("mssql", "suspect_pages", &["operational-errors"]),
-        ("mssql", "worker queue", &["worker-pressure"]),
         ("mysql", "performance_schema.events_waits_summary_global_by_event_name", &[]),
         ("mysql", "performance_schema.table_io_waits_summary_by_table", &[]),
         ("postgres", "pg_stat_statements_info", &[]),

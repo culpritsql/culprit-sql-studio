@@ -20,6 +20,9 @@ use std::collections::BTreeSet;
 const CLEANUP: RowUse = Judged(&[SharedCheck::HeldCleanup.name()]);
 const COPIES: &[&str] = &[SharedCheck::ReplicaLag.name()];
 const LIMITS: RowUse = Judged(&[MssqlCheck::TierLimit.name()]);
+/// How many requests wait right now. The polls look at the same waits every minute and open an incident when they last. A
+/// capture every quarter of an hour sees one moment, and that alone is no finding.
+const QUEUE: RowUse = EvidenceOnly(EvidenceUse::Incidents);
 const STORAGE: RowUse = Judged(&[MssqlCheck::StorageCapacity.name()]);
 const TUNING: RowUse = Judged(&[MssqlCheck::TuningAdvice.name()]);
 
@@ -38,9 +41,9 @@ const DECIDED: &[(&str, RowUse)] = &[
     // Pages that SQL Server itself found damaged. The scan shows them in a report and has no finding for them either.
     (sources::SUSPECT_PAGES.name, AwaitsCheck(&[SharedCheck::OperationalErrors.name()])),
     (sources::FILE_LATENCY.name, Judged(&[SharedCheck::SlowStorage.name()])),
-    (sources::PENDING_GRANTS.name, AwaitsCheck(&[MssqlCheck::MemoryQueue.name()])),
-    (sources::WORKER_QUEUE.name, AwaitsCheck(&[SharedCheck::WorkerPressure.name()])),
-    (sources::COMPILATION_QUEUE.name, AwaitsCheck(&[MssqlCheck::CompileQueue.name()])),
+    (sources::PENDING_GRANTS.name, QUEUE),
+    (sources::WORKER_QUEUE.name, QUEUE),
+    (sources::COMPILATION_QUEUE.name, QUEUE),
     (sources::AVAILABILITY_GROUP_STATE.name, Judged(COPIES)),
     (sources::GEO_REPLICATION_LINKS.name, Judged(COPIES)),
     (MSSQL_AZURE_REPLICA_STATE_SOURCE, Judged(COPIES)),
@@ -70,5 +73,25 @@ fn saved_source(selects: Selects) -> Option<SavedSource<MssqlDataset>> {
         Selects::ResourceHistory => Some(SavedSource::ResourceHistory),
         Selects::DeadlockHistory => Some(SavedSource::DeadlockHistory),
         Selects::Blocking | Selects::CurrentRequestWork | Selects::Focused(_) | Selects::Question(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::waits::{COMPILATION_ADMISSION_WAIT, activity_wait_class};
+
+    #[test]
+    fn a_queue_without_a_finding_is_one_whose_waits_open_an_incident() {
+        let opens = [
+            (sources::PENDING_GRANTS.name, "RESOURCE_SEMAPHORE"),
+            (sources::WORKER_QUEUE.name, "THREADPOOL"),
+            (sources::COMPILATION_QUEUE.name, COMPILATION_ADMISSION_WAIT),
+        ];
+        for (_, wait) in opens {
+            assert!(activity_wait_class(wait).is_some(), "{wait}");
+        }
+        let left = DECIDED.iter().filter(|(_, used)| *used == QUEUE).map(|(source, _)| *source);
+        assert_eq!(left.collect::<BTreeSet<_>>(), opens.map(|(source, _)| source).into());
     }
 }
