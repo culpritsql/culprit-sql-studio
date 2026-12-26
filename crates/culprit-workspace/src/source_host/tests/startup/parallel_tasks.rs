@@ -69,7 +69,7 @@ fn case() -> Case {
         WAITED,
         "A task of session 42 had waited 6.0 s for page 7:1:4144 (PAGELATCH_EX) when SQL Server named session 43 as the \
          one that held it. SQL Server doesn't say since when it held the page.",
-        "A reported holder is not a measured share of wait time, a proven page writer or the cause of the incident.",
+        "The read doesn't show how much of the waiting this task caused, or whether it changed the page.",
         "INSERT dbo.orders(id) VALUES(?)",
         "app_user",
     ];

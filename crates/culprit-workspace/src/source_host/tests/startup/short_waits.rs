@@ -266,10 +266,10 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     let [change, read] = ["PAGELATCH_EX", "PAGELATCH_SH"];
     let expected = [group(0, change, 12), group(0, read, 1), group(1, change, 6), group(1, read, 2)];
     assert_eq!(groups, BTreeMap::from(expected));
+    // The incident shows what the requests ran, and nothing shows a value from it.
     let everything = format!("{:?}", (&after.activity, &after.incidents));
-    for words in ["UPDATE orders", "4111-1111"] {
-        assert!(CUSTOMER_TEXT.contains(words) && !everything.contains(words), "nobody asked for the statement");
-    }
+    assert!(CUSTOMER_TEXT.contains("4111-1111") && !everything.contains("4111"), "a value of the statement is shown");
+    assert!(everything.contains("UPDATE orders SET card = ?"), "the statement is missing");
 
     // However many requests wait, one poll sends the same four statements, and one follow-up its five.
     let servers = collector.servers.lock().unwrap();

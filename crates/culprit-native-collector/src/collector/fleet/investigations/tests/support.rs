@@ -839,7 +839,7 @@ impl Harness {
         let SourceObservation::Activity { snapshot: frame, .. } = &mut source.observation else { panic!() };
         frame.native_rows = rows as u32;
         frame.observations = rows as u32;
-        frame.coverage.records = rows as u32;
+        frame.coverage = StateSourceCoverage::collected(frame.coverage.source.clone(), rows as u32);
         let activity = supplied.unwrap_or_else(|| Frame { source: source.clone(), records });
         source = activity.source.clone();
         if let Some((snapshot, _)) = source.observation.local_resource_writable() {

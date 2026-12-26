@@ -62,15 +62,22 @@ async fn owed(runtime: &Runtime) -> Vec<DiagnosticEpisode> {
         })
         .collect()
 }
+/// The newest state of the incident with the question about workers, whether it goes on or is over. A later diagnosis can
+/// be about another incident.
 async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
     let status = runtime.fixture.outbox.status(100, None).await.unwrap();
     assert!(status.next_cursor.is_none());
-    let latest = status
-        .entries
-        .into_iter()
-        .filter(|entry| entry.request.collection() == TelemetryCollection::Diagnostics)
-        .max_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap())
-        .unwrap();
+    let is_diagnosis = |entry: &OutboxEntry| entry.request.collection() == TelemetryCollection::Diagnostics;
+    let mut diagnoses = status.entries.into_iter().filter(is_diagnosis).collect::<Vec<_>>();
+    diagnoses.sort_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
+    for diagnosis in diagnoses.iter().rev() {
+        if let Some(incident) = about_workers(runtime, diagnosis).await {
+            return incident;
+        }
+    }
+    panic!("no incident asks about workers")
+}
+async fn about_workers(runtime: &Runtime, latest: &OutboxEntry) -> Option<DiagnosticEpisode> {
     let operation = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     runtime
         .fixture
@@ -104,7 +111,6 @@ async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
             },
         )
         .await
-        .unwrap()
         .unwrap()
 }
 #[tokio::test]
@@ -174,6 +180,8 @@ async fn the_workers_are_asked_about_first_and_then_what_those_who_wait_run() {
     runtime.finish(result.outcome).await;
     let policies = runtime.policies();
     analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
+    // The answered question gives its place back.
+    runtime.reconcile().await;
     runtime.follow_read().await;
     // The answered question stays in the queue until the next cleaning.
     let mut asked = runtime.fixture.journal.focused_intents().await.unwrap();
