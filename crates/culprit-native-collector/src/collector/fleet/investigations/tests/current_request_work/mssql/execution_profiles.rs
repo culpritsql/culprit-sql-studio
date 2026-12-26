@@ -152,15 +152,17 @@ async fn an_incident_that_refuses_a_shared_answer_does_not_take_it_from_the_othe
     };
     for refuses_asker in [true, false] {
         let mut runtime = asks_for_profiles(poll_of(&["42", "43"], "00000000000000AB"), true).await;
-        let (job, intent) = loop {
-            assert!(runtime.enroll().await);
+        // The question about the work of both is in the queue before one asks about its plan. After an answer about the
+        // same statement, the plan would go first.
+        assert!(runtime.enroll().await);
+        for _ in 0..2 {
             let job = runtime.take_focus().await;
             let intent = intent_of(&runtime, &job).await;
-            if matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
-                break (job, intent);
-            }
             look_at_its_work(&mut runtime, &intent, &job).await;
-        };
+        }
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        let intent = intent_of(&runtime, &job).await;
         let before = open_episodes(&runtime).await;
         assert!(before.len() == 2 && before.iter().all(|incident| incident.source_reads.get(q).is_some()));
         let asker = intent.episode_id.clone();
