@@ -7,6 +7,7 @@ use culprit_clickhouse_knowledge::{
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
+    format,
     i18n::LanguageContext,
     limits, message,
 };
@@ -36,6 +37,8 @@ const STOP_INTERVAL: Duration = Duration::from_secs(1);
 /// A setting that the login's profile doesn't let a statement change.
 const READONLY: u32 = 164;
 const SETTING_CONSTRAINT_VIOLATION: u32 = 452;
+/// The result passed a limit, Culprit's own or one of the login's profile.
+const RESULT_TOO_LARGE: u32 = 396;
 type Settings = &'static [(&'static str, &'static str)];
 /// Applied to every read of Culprit's own and bound into scheduled read grants.
 pub(crate) const READ_SETTINGS: Settings = &[
@@ -67,6 +70,8 @@ const PERSON_SETTINGS: Settings = &[
     ("readonly", "1"),
 ];
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
+/// ClickHouse names the statement in each of its answers. Something else at this address doesn't.
+const ANSWERED_ID: &str = "X-ClickHouse-Query-Id";
 
 #[derive(Clone)]
 pub struct Client {
@@ -653,6 +658,9 @@ impl Client {
             Ok(reply) => reply,
             Err(error) => {
                 let (unsent, error) = culprit_http::take_unsent(error);
+                // The first bytes weren't HTTP. ClickHouse's ports for other protocols answer like that, and none of
+                // them runs a statement that comes as HTTP.
+                let other_protocol = matches!(error, ureq::Error::Protocol(_));
                 let class = match error {
                     ureq::Error::Timeout(_) => DatabaseFailure::Timeout,
                     ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => DatabaseFailure::Timeout,
@@ -663,7 +671,7 @@ impl Client {
                     _ => DatabaseFailure::Other,
                 };
                 return (
-                    unsent,
+                    unsent || other_protocol,
                     Err(Error::database(ErrorCode::ConnectionFailed, class, None)
                         .with_message(message!("provider.clickhouse.connect"))),
                 );
@@ -676,22 +684,50 @@ impl Client {
             .and_then(|v| v.to_str().ok())
             .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|v| v.parse::<u32>().ok());
+        let same_id = reply.headers().get(ANSWERED_ID).map(|answered| answered.as_bytes() == id.as_bytes());
+        // Only the person who wrote a statement can ask for less.
+        let ask_for_less = |failure: Error| match output {
+            QueryOutput::Display { .. } => failure.with_hint(message!("provider.clickhouse.ask_for_less")),
+            QueryOutput::Native | QueryOutput::PruningPlan => failure,
+        };
         if !status.is_success() || code.is_some() {
             let failure = clickhouse_failure(status.as_u16(), code);
-            let consistent = reply.headers().get("X-ClickHouse-Query-Id").is_none_or(|v| v.as_bytes() == id.as_bytes());
-            return (code.is_some() && consistent, Err(failure));
+            let failure = if code == Some(RESULT_TOO_LARGE) { ask_for_less(failure) } else { failure };
+            let ended = match code {
+                Some(_) => same_id != Some(false),
+                None => same_id.is_none() && turned_away(status),
+            };
+            return (ended, Err(failure));
         }
-        let matching_id = reply.headers().get("X-ClickHouse-Query-Id").is_some_and(|v| v.as_bytes() == id.as_bytes());
-        let bytes =
-            reply.body_mut().with_config().limit(MAX_RESPONSE_BYTES).read_to_vec().map_err(|_| invalid_response());
-        if matching_id
-            && bytes.is_ok()
-            && let Some(session) = &self.session
-        {
-            session.established.store(true, Ordering::Release);
+        let body = reply.body_mut().with_config().limit(MAX_RESPONSE_BYTES).read_to_vec();
+        match (same_id, body) {
+            (Some(true), Ok(body)) => {
+                if let Some(session) = &self.session {
+                    session.established.store(true, Ordering::Release);
+                }
+                (true, Ok(body))
+            }
+            // Because of `wait_end_of_query`, the answer begins when the statement has ended.
+            (Some(true), Err(ureq::Error::BodyExceedsLimit(_))) => {
+                let size = format::bytes(MAX_RESPONSE_BYTES as f64);
+                let failure =
+                    Error::new(ErrorCode::QueryFailed, message!("provider.clickhouse.too_large", size = size));
+                (true, Err(ask_for_less(failure)))
+            }
+            // A complete answer that isn't ClickHouse's: nothing there runs a statement.
+            (None, Ok(_)) if status.as_u16() == 200 => {
+                let failure = Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Other, None);
+                (true, Err(failure.with_message(message!("provider.clickhouse.other_server"))))
+            }
+            _ => (false, Err(invalid_response())),
         }
-        (matching_id && bytes.is_ok(), if matching_id { bytes } else { Err(invalid_response()) })
     }
+}
+
+/// Whether the request went no further than whoever gave this answer. After a 5xx, a proxy may have passed it on to
+/// ClickHouse, and also after a 408 or a 499, which speak of the time that passed.
+fn turned_away(status: ureq::http::StatusCode) -> bool {
+    status.is_redirection() || status.is_client_error() && !matches!(status.as_u16(), 408 | 499)
 }
 
 fn clickhouse_failure(status: u16, code: Option<u32>) -> Error {

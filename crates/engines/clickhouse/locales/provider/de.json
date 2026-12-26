@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "provider.clickhouse.ask_for_less": "b554ab1c2c4df7ea9814c2369da480c8571e43489e4276ab9ddc4895de88c185",
       "provider.clickhouse.auth": "547e87323146b15140be21a8368593aca910ba738a685e840175773eb242303b",
       "provider.clickhouse.connect": "927530740c3475005010ec51254dee712a01e5bff644c55810c00218523eb6ed",
       "provider.clickhouse.credentials": "1e99e536e2df2d6c54b810672fb3cb33b4869f80dede0b6c757d95d94fb52abd",
@@ -8,6 +9,7 @@
       "provider.clickhouse.gateway": "f24f9f904319f642fd6688ffd0817d4f832627ab53dfb0d5431ac43a5b8ac08e",
       "provider.clickhouse.live": "e6a7bede21cda5bbb52917fb8893c0aefd008c5bc4fba3f07bf3292f59a97068",
       "provider.clickhouse.native": "b42e549ed40b607e21cff19ddca50ebd263b2ea3637d4ec49cb3fb849c30909a",
+      "provider.clickhouse.other_server": "5567ae5375d39f4989f5b779a48238792a8415defcafa76d0b564355dd1e1893",
       "provider.clickhouse.permission": "9ff1a6026060aa26f3114df5fdb1e446a3dbb94c319922f8e0a6b4f8b3fe506a",
       "provider.clickhouse.profile": "5c39040f7250709df37c72c012290cae857b50430d5f60c7ee47bf2132f4da80",
       "provider.clickhouse.readonly": "5f881d64df53c15399f2b7ef238916270fd220bf4282c3a9000aa64b7bc198be",
@@ -41,10 +43,12 @@
       "provider.clickhouse.table_lock": "49566760fdaf55ddc929ab63353b8d6bb32d201ffc651bf0ad8be5aa80e52154",
       "provider.clickhouse.timeline": "cfd3c8732d7a6ec3bb9a87c6a24af713a059938a7d8898ff827d5e7482417483",
       "provider.clickhouse.timeout": "de18f85dbde20cd9fba26cc32b10c3cad40edcd7755374df14c0a3ed858463ae",
+      "provider.clickhouse.too_large": "bbcf802c5603d6854726a2d77b3147239137414b8ded972aa55cb5a5dd2225a0",
       "provider.clickhouse.truncated": "11923f1661d5fcba9d7af8c1ae4eace2dd4c615522a6900b705d510b20fb7c2e",
       "provider.clickhouse.window_changed": "5cdc63e48a4e61c7eb9fb37e81a5f88f2c00ea616861d446012d89e58e670c02"
     }
   },
+  "provider.clickhouse.ask_for_less": "Fragen Sie weniger Zeilen, weniger Spalten oder kürzere Werte ab.",
   "provider.clickhouse.auth": "ClickHouse erfordert ein Quellkonto mit Passwort oder ein ausdrücklich ohne Passwort konfiguriertes Konto.",
   "provider.clickhouse.connect": "Verbindung zum ClickHouse-HTTP-Endpunkt fehlgeschlagen. Prüfen Sie Adresse, Port und TLS-Konfiguration.",
   "provider.clickhouse.credentials": "ClickHouse hat die Zugangsdaten der Quelle abgelehnt. Prüfen Sie den für diese Verbindung konfigurierten Benutzernamen und das Passwort.",
@@ -52,6 +56,7 @@
   "provider.clickhouse.gateway": "Der Endpunkt hat HTTP {status} ohne ClickHouse-Ausnahme zurückgegeben. Prüfen Sie HTTP-Port, Proxy und TLS-Einstellungen.",
   "provider.clickhouse.live": "Aktive initiale Abfragen auf diesem Knoten mit der ausgewählten Standarddatenbank",
   "provider.clickhouse.native": "ClickHouse hat HTTP {status} zurückgegeben. {failure}",
+  "provider.clickhouse.other_server": "Unter dieser Adresse hat etwas geantwortet, aber nicht wie ClickHouse. Prüfen Sie den Host, den HTTP-Port und einen Proxy dazwischen.",
   "provider.clickhouse.permission": "Dem Quellkonto fehlt die Berechtigung zum Lesen dieser ClickHouse-Quelle. Prüfen Sie seine SELECT-Berechtigungen.",
   "provider.clickhouse.profile": "Das ClickHouse-Einstellungsprofil hat die schreibgeschützte Sitzung oder ihre Abfragelimits abgelehnt. Prüfen Sie die zulässigen Einstellungen pro Abfrage für dieses Quellkonto.",
   "provider.clickhouse.readonly": "Diese Quelle unterstützt die integrierten schreibgeschützten Beobachtungen.",
@@ -85,6 +90,7 @@
   "provider.clickhouse.table_lock": "Dieser Lesevorgang hat bis zu seinem Zeitlimit auf eine gesperrte Tabelle gewartet. Suchen Sie die lange Anweisung auf dieser Tabelle, oder versuchen Sie es nach ihrem Ende erneut.",
   "provider.clickhouse.timeline": "Jede Ausführung wird gezählt, sobald ihre initiale Abfrage auf diesem Knoten beendet wurde. Protokollierungsfilter, Aufbewahrungsfristen und Flush-Zeitpunkte beeinflussen die Abdeckung.",
   "provider.clickhouse.timeout": "ClickHouse hat diesen Lesevorgang beim Erreichen des Ausführungszeitlimits beendet.",
+  "provider.clickhouse.too_large": "Die Antwort von ClickHouse ist größer als {size}. Mehr nimmt Culprit von einer Anweisung nicht an.",
   "provider.clickhouse.truncated": "Das Limit aufbewahrter Zeilen wurde erreicht. Möglicherweise sind weitere Einträge vorhanden.",
   "provider.clickhouse.window_changed": "ClickHouse hat zwischen den Lesevorgängen weitere Einträge des Abfragelogs geschrieben. Die Familiensummen und Zeitintervalle umfassen unterschiedliche Einträge."
 }

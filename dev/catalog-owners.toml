@@ -74,6 +74,7 @@ prefixes = [
   "provider.clickhouse.source.",
 ]
 keys = [
+  "provider.clickhouse.ask_for_less",
   "provider.clickhouse.auth",
   "provider.clickhouse.connect",
   "provider.clickhouse.credentials",
@@ -82,6 +83,7 @@ keys = [
   "provider.clickhouse.gateway",
   "provider.clickhouse.live",
   "provider.clickhouse.native",
+  "provider.clickhouse.other_server",
   "provider.clickhouse.permission",
   "provider.clickhouse.profile",
   "provider.clickhouse.readonly",
@@ -90,6 +92,7 @@ keys = [
   "provider.clickhouse.table_lock",
   "provider.clickhouse.timeline",
   "provider.clickhouse.timeout",
+  "provider.clickhouse.too_large",
   "provider.clickhouse.truncated",
   "provider.clickhouse.window_changed",
 ]

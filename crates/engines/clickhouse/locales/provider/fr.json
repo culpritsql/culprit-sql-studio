@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "provider.clickhouse.ask_for_less": "b554ab1c2c4df7ea9814c2369da480c8571e43489e4276ab9ddc4895de88c185",
       "provider.clickhouse.auth": "547e87323146b15140be21a8368593aca910ba738a685e840175773eb242303b",
       "provider.clickhouse.connect": "927530740c3475005010ec51254dee712a01e5bff644c55810c00218523eb6ed",
       "provider.clickhouse.credentials": "1e99e536e2df2d6c54b810672fb3cb33b4869f80dede0b6c757d95d94fb52abd",
@@ -8,6 +9,7 @@
       "provider.clickhouse.gateway": "f24f9f904319f642fd6688ffd0817d4f832627ab53dfb0d5431ac43a5b8ac08e",
       "provider.clickhouse.live": "e6a7bede21cda5bbb52917fb8893c0aefd008c5bc4fba3f07bf3292f59a97068",
       "provider.clickhouse.native": "b42e549ed40b607e21cff19ddca50ebd263b2ea3637d4ec49cb3fb849c30909a",
+      "provider.clickhouse.other_server": "5567ae5375d39f4989f5b779a48238792a8415defcafa76d0b564355dd1e1893",
       "provider.clickhouse.permission": "9ff1a6026060aa26f3114df5fdb1e446a3dbb94c319922f8e0a6b4f8b3fe506a",
       "provider.clickhouse.profile": "5c39040f7250709df37c72c012290cae857b50430d5f60c7ee47bf2132f4da80",
       "provider.clickhouse.readonly": "5f881d64df53c15399f2b7ef238916270fd220bf4282c3a9000aa64b7bc198be",
@@ -41,10 +43,12 @@
       "provider.clickhouse.table_lock": "49566760fdaf55ddc929ab63353b8d6bb32d201ffc651bf0ad8be5aa80e52154",
       "provider.clickhouse.timeline": "cfd3c8732d7a6ec3bb9a87c6a24af713a059938a7d8898ff827d5e7482417483",
       "provider.clickhouse.timeout": "de18f85dbde20cd9fba26cc32b10c3cad40edcd7755374df14c0a3ed858463ae",
+      "provider.clickhouse.too_large": "bbcf802c5603d6854726a2d77b3147239137414b8ded972aa55cb5a5dd2225a0",
       "provider.clickhouse.truncated": "11923f1661d5fcba9d7af8c1ae4eace2dd4c615522a6900b705d510b20fb7c2e",
       "provider.clickhouse.window_changed": "5cdc63e48a4e61c7eb9fb37e81a5f88f2c00ea616861d446012d89e58e670c02"
     }
   },
+  "provider.clickhouse.ask_for_less": "Demandez moins de lignes, moins de colonnes ou des valeurs plus courtes.",
   "provider.clickhouse.auth": "ClickHouse nécessite un compte source et un mot de passe, ou un compte sans mot de passe explicitement configuré.",
   "provider.clickhouse.connect": "Impossible de se connecter au point de terminaison HTTP ClickHouse. Vérifiez son adresse, son port et sa configuration TLS.",
   "provider.clickhouse.credentials": "ClickHouse a rejeté les identifiants de la source. Vérifiez le nom d’utilisateur et le mot de passe configurés pour cette connexion.",
@@ -52,6 +56,7 @@
   "provider.clickhouse.gateway": "Le point de terminaison a renvoyé le code HTTP {status} sans exception ClickHouse. Vérifiez le port HTTP, le proxy et les paramètres TLS.",
   "provider.clickhouse.live": "Requêtes initiales actives sur ce nœud utilisant la base par défaut sélectionnée",
   "provider.clickhouse.native": "ClickHouse a renvoyé le code HTTP {status}. {failure}",
+  "provider.clickhouse.other_server": "Quelque chose a répondu à cette adresse, mais pas comme ClickHouse. Vérifiez l’hôte, le port HTTP et tout proxy intermédiaire.",
   "provider.clickhouse.permission": "Le compte source n’a pas l’autorisation de lire cette source ClickHouse. Vérifiez ses autorisations SELECT.",
   "provider.clickhouse.profile": "Le profil de paramètres ClickHouse a rejeté la session en lecture seule ou ses limites de requête. Vérifiez les paramètres par requête autorisés pour ce compte source.",
   "provider.clickhouse.readonly": "Cette source accepte les observations intégrées en lecture seule.",
@@ -85,6 +90,7 @@
   "provider.clickhouse.table_lock": "Cette lecture a attendu une table verrouillée jusqu’à sa limite de temps. Recherchez l’instruction longue sur cette table, ou réessayez une fois qu’elle est terminée.",
   "provider.clickhouse.timeline": "Chaque exécution est comptée à la fin de sa requête initiale sur ce nœud. Les filtres de journalisation, la rétention et le délai de vidage influent sur la couverture.",
   "provider.clickhouse.timeout": "ClickHouse a interrompu cette lecture à sa limite de temps d’exécution.",
+  "provider.clickhouse.too_large": "La réponse de ClickHouse dépasse {size}, le maximum que Culprit accepte pour une instruction.",
   "provider.clickhouse.truncated": "La limite de lignes conservées a été atteinte. D’autres enregistrements peuvent exister.",
   "provider.clickhouse.window_changed": "ClickHouse a vidé de nouveaux enregistrements du journal des requêtes entre deux lectures. Les totaux par famille et les tranches horaires portent sur des enregistrements différents."
 }

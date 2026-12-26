@@ -323,6 +323,69 @@ async fn a_person_s_statement_has_settings_of_its_own_and_culprit_s_reads_keep_t
     }
 }
 
+/// Nothing runs where nothing of ClickHouse is. After a wrong port, the person corrects it and tries again.
+#[tokio::test]
+async fn an_answer_that_isn_t_clickhouse_s_says_so_and_blocks_only_where_a_proxy_may_have_passed_the_statement_on() {
+    let gateway = |status: u16| culprit_model::t!("provider.clickhouse.gateway", status = status);
+    let other = culprit_model::t!("provider.clickhouse.other_server");
+    let cases: [(&'static [u8], String, SourceShutdown); 9] = [
+        // ClickHouse's port for its own protocol.
+        (
+            b"HTTP/1.0 400 Bad Request\r\n\r\nPort 9000 is for clickhouse-client program\r\n",
+            gateway(400),
+            SourceShutdown::Quiescent,
+        ),
+        // Its port for the protocol of MySQL.
+        (b"J\0\0\0\x0a26.8.1.1\0", culprit_model::t!("provider.clickhouse.connect"), SourceShutdown::Quiescent),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>", other, SourceShutdown::Quiescent),
+        (
+            b"HTTP/1.1 302 Found\r\nLocation: https://login.example.test/\r\nContent-Length: 0\r\n\r\n",
+            gateway(302),
+            SourceShutdown::Quiescent,
+        ),
+        (b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", gateway(404), SourceShutdown::Quiescent),
+        (b"HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\n\r\n", gateway(408), SourceShutdown::Unconfirmed),
+        (b"HTTP/1.1 499 Closed\r\nContent-Length: 0\r\n\r\n", gateway(499), SourceShutdown::Unconfirmed),
+        (b"HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\n\r\n", gateway(504), SourceShutdown::Unconfirmed),
+        (
+            b"HTTP/1.1 200 OK\r\nContent-Length: 60\r\n\r\n<html>",
+            culprit_model::t!("provider.clickhouse.response"),
+            SourceShutdown::Unconfirmed,
+        ),
+    ];
+    for (answer, message, shutdown) in cases {
+        let (provider, _) = serve(None, move |_, socket, _, _| socket.write_all(answer).unwrap());
+        let error = provider.run(&format!("SELECT id FROM {TABLE}"), 10).await.unwrap_err();
+        let answer = String::from_utf8_lossy(answer);
+        assert_eq!((error.message, provider.source_shutdown()), (message, shutdown), "{answer}");
+    }
+}
+
+/// ClickHouse has finished such a statement, so the next one can start.
+#[tokio::test]
+async fn a_result_that_is_too_large_says_what_to_do_and_the_connection_goes_on() {
+    let (provider, _) = serve(None, |server, socket, id, request| {
+        if statements(&server.seen.lock().unwrap()).count() == 1 {
+            let long = "7".repeat(8 * 1024 * 1024);
+            reply(socket, id, "200 OK", "", &table("id", &long), 0);
+        } else {
+            refuse(socket, id, if request.contains("LIMIT") { 60 } else { 396 });
+        }
+    });
+    let hint = Some(culprit_model::t!("provider.clickhouse.ask_for_less"));
+    let error = provider.run(&format!("SELECT id FROM {TABLE}"), 10).await.unwrap_err();
+    assert_eq!(
+        error.message,
+        culprit_model::t!("provider.clickhouse.too_large", size = culprit_model::format::bytes(8.0 * 1024.0 * 1024.0))
+    );
+    assert_eq!((error.hint, provider.source_shutdown()), (hint.clone(), SourceShutdown::Quiescent));
+    // The other way to the same end: the server itself stops at the limit that Culprit sent.
+    let error = provider.run(&format!("SELECT id FROM {TABLE}"), 10).await.unwrap_err();
+    assert_eq!((error.hint, provider.source_shutdown()), (hint, SourceShutdown::Quiescent));
+    let error = provider.run(&format!("SELECT id FROM {TABLE} LIMIT 1"), 10).await.unwrap_err();
+    assert_eq!(error.hint, None, "another refusal has another reason");
+}
+
 #[tokio::test]
 async fn two_statements_at_once_both_answer() {
     let (provider, _) = serve(None, |server, socket, id, request| {
