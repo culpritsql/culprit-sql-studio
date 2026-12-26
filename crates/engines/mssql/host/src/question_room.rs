@@ -12,7 +12,7 @@ use culprit_core::telemetry::{
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision, ClientName, Digest, NativeIdentity,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION},
 };
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementLocator,
@@ -75,16 +75,23 @@ async fn widest(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
 /// The same request with as much text as a question takes along. Other engines record it, and they ask some of the same
 /// questions.
 fn with_text(mut focus: ActivityRequestFocus) -> ActivityRequestFocus {
-    let quotes = MAX_QUESTION_TEXT_BYTES - "\"\"".len();
-    let text = "x".repeat(quotes);
-    focus.original.statement = DefinitionPayload::Available {
+    focus.original.statement = cut_text(MAX_QUESTION_TEXT_BYTES - "\"\"".len());
+    focus
+}
+
+/// A text as a reader saves it, with everything that can stand beside it. The version is the only one that anybody writes,
+/// and no reader takes another.
+fn cut_text(length: usize) -> DefinitionPayload {
+    let text = "x".repeat(length);
+    let saved = DefinitionPayload::Available {
         sha256: Digest::sha256(text.as_bytes()),
         text,
-        redaction_version: u32::MAX,
+        redaction_version: REDACTION_VERSION,
         recompile_on_execution: Some(true),
         is_cut: true,
     };
-    focus
+    assert!(saved.is_valid());
+    saved
 }
 
 /// What the answer says beside its question, at most.
@@ -223,16 +230,9 @@ async fn a_compile_answer_with_every_gateway_and_everybodys_texts_fits_into_the_
         other.key.session.id = session.to_string();
         ChainMember::of(&other)
     }));
-    let text = "x".repeat(MAX_QUESTION_TEXT_BYTES);
     let answers = waiters.members.iter().map(|member| {
         let mut answer = ChainAnswer::about(member);
-        answer.statement = DefinitionPayload::Available {
-            sha256: Digest::sha256(text.as_bytes()),
-            text: text.clone(),
-            redaction_version: u32::MAX,
-            recompile_on_execution: Some(true),
-            is_cut: true,
-        };
+        answer.statement = cut_text(MAX_QUESTION_TEXT_BYTES);
         answer
     });
     let said = waiter.take_answers(&waiters, answers.collect(), vec![]);
