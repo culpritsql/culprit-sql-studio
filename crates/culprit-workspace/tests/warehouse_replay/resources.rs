@@ -538,8 +538,9 @@ async fn all_existing_session_read_routes_charge_metadata_before_publication_or_
             + stored[&format!("manifests/{}.json", manifest.digest().unwrap())].len() as u64;
         (root, read)
     };
-    // The manifest never changes, so the same action opens it once. The namespace is asked about again for each read.
-    for (max_proof_bytes, reads) in [(read_bytes + root, 2), (read_bytes + root - 1, 1)] {
+    // The manifest never changes, so the same action opens it once. The namespace is asked about again for each read, and
+    // something has to be left for the read itself.
+    for (max_proof_bytes, reads) in [(read_bytes + root + 1, 2), (read_bytes + root, 1)] {
         archive.store.requests.store(0, Ordering::SeqCst);
         let budget = EvidenceReadBudget { max_proof_bytes, ..Default::default() };
         let mut session = archive.service.session(budget, &cancellation).unwrap();
