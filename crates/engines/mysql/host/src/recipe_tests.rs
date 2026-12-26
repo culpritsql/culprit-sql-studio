@@ -160,7 +160,14 @@ fn each_recipe_has_the_version_of_its_row_without_qualifying_cost() {
 #[test]
 fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost() {
     let declarations = declarations();
-    for id in ["mysql.activity", "mysql.statement-counters", "mysql.operational", "mysql.native-failures"] {
+    for id in [
+        "mysql.activity",
+        "mysql.statement-counters",
+        "mysql.operational",
+        "mysql.native-failures",
+        "mysql.tables",
+        "mysql.indexes",
+    ] {
         assert_eq!(declarations.iter().find(|recipe| recipe.id == id).unwrap().purpose, RecipePurpose::Baseline);
     }
     for id in [
@@ -170,7 +177,6 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
         "mysql.group-replication",
         "mariadb.galera",
         "mysql.runtime-distributions",
-        "mysql.tables",
         "mysql.statement-definitions",
         "mysql.current-request-work",
     ] {
@@ -212,7 +218,8 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
         assert_eq!(request.budget.intersection(&registration.budget), strict, "{}", registration.id);
     }
     let activity = declarations().into_iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
-    assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (20, 500));
+    // The first poll of a session sends 20. Two more only if the server counts more waits for rows than it lists.
+    assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (22, 500));
     assert_eq!((activity.budget.statement_timeout_ms, activity.budget.total_timeout_ms), (1000, 5000));
     let blocking = declarations().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
     assert_eq!(blocking.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
