@@ -1,15 +1,16 @@
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, ProviderIncident, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticOriginalEvidence,
+    DiagnosticOriginalRow, DiagnosticSignal, ExportedRecord, ProviderIncident, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
 };
-use culprit_model::EngineId;
+use culprit_model::{CaptureIdentity, CaptureRevision, EngineId, plan::digest};
 use culprit_model::{
     MeasurementScope,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
 use culprit_model::{NativeIdentity, SourceContinuity, StateSourceCoverage};
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 use std::collections::BTreeMap;
 
 fn capture(
@@ -169,22 +170,56 @@ fn allocator_incidents_require_few_remaining_native_steps_and_the_selected_schem
     }
 }
 
+/// The incident that one row opens, and what the capture with this row says.
+fn opened_by(source: &CollectionDescription, row: &TelemetryRecord) -> (DiagnosticEpisode, DiagnosticOriginalEvidence) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &source.target.engine());
+    let revision = CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "1".into() };
+    let capture = CaptureIdentity { observation_id: "sequences".into(), revision: Some(revision) };
+    let row = ExportedRecord::new_in(source, &capture, row.clone(), engine).unwrap();
+    let reference = DiagnosticEvidenceRef::from_export(source, &digest(b"sequences"), &row, 0).unwrap();
+    let (input, rows) =
+        (reference.capture_ref(), [DiagnosticOriginalRow { reference: &reference, record: &row.record }]);
+    let update = observe_diagnostic_original(source, &input, &rows, None, &[], "2020-01-01T00:00:02Z").unwrap();
+    let [revision] = update.revisions.as_slice() else { panic!("one incident") };
+    (revision.episode.clone(), DiagnosticOriginalEvidence::new(source, &input, &rows).unwrap())
+}
+
+/// Each number that somebody takes makes the count smaller, so a row with another count belongs to the same incident.
 #[test]
-fn a_reopened_warning_must_match_the_step_count_in_its_original_evidence() {
-    let (source, row) =
-        capture(culprit_portable_roster::engine_ids::POSTGRES, "app", "public.invoice_id", "99", "1", Some("f"));
-    let Some(DiagnosticOriginalCondition::Provider { incident }) =
-        DiagnosticOriginalCondition::from_record(&source, &row)
-    else {
-        panic!("missing early warning")
+fn a_warning_says_what_its_first_row_said_and_holds_for_rows_with_other_counts() {
+    let sequence =
+        |name, value| capture(culprit_portable_roster::engine_ids::POSTGRES, "app", name, value, "1", Some("f"));
+    let warning = |source: &CollectionDescription, row: &TelemetryRecord| {
+        let Some(DiagnosticOriginalCondition::Provider { incident }) =
+            DiagnosticOriginalCondition::from_record(source, row)
+        else {
+            panic!("missing early warning")
+        };
+        incident
     };
+    let (source, row) = sequence("public.invoice_id", "98");
+    let incident = warning(&source, &row);
+    let (_, later) = sequence("public.invoice_id", "99");
+    let (_, other) = sequence("public.order_id", "98");
     assert_eq!(
-        incident.native().title().render(),
+        warning(&source, &later).native().title().render(),
         "From the allocation high-water mark for public.invoice_id, only 1 step remains before the effective sequence limit."
     );
-    let (_, other_row) =
-        capture(culprit_portable_roster::engine_ids::POSTGRES, "app", "public.invoice_id", "98", "1", Some("f"));
-    assert!(!incident.matches_point(&source, &other_row));
+    assert!(incident.matches_point(&source, &later));
+    assert!(!incident.matches_point(&source, &other));
+
+    let (episode, evidence) = opened_by(&source, &row);
+    assert!(evidence.starts_episode(&episode).unwrap());
+    let DiagnosticSignal::OriginalObservation { native_key, .. } = &episode.signal else { panic!("an original") };
+    let condition = DiagnosticOriginalCondition::Provider { incident: warning(&source, &later) };
+    let mut forged = episode.clone();
+    forged.signal = DiagnosticSignal::OriginalObservation { condition, native_key: native_key.clone() };
+    assert!(!evidence.starts_episode(&forged).unwrap(), "its first row counted 2 steps, not 1");
+}
+
+#[test]
+fn a_warning_about_a_column_counts_its_steps() {
     let (source, row) = capture(
         culprit_portable_roster::engine_ids::MYSQL,
         "app",
