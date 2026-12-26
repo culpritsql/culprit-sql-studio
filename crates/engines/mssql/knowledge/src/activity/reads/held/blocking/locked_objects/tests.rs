@@ -1,10 +1,16 @@
 use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
-use super::super::{BlockingRead, ChainEnd};
+use super::super::metadata_locks::fixture as schema_locks;
+use super::super::{BlockingRead, ChainEnd, RecordedWork};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
+use crate::activity::reads::held::telemetry::participants::{
+    MAX_BLOCKING_READER_QUERIES, MAX_ENDED_WAIT_QUERIES, MAX_ROW_LOCK_QUERIES,
+};
 use crate::request_work::lock_proof::tests::{recorded, row};
 use crate::row::{Val, replace};
 use crate::session::ReadResult;
+use crate::session::scripted::refusal;
+use culprit_model::identity::FocusedRequestBinding::{Matched, ParticipantMissing};
 use culprit_model::{Error, ErrorCode};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use serde_json::json;
@@ -149,6 +155,39 @@ async fn nobody_asks_for_names_without_a_lock_that_has_one() {
     reader.name_locked_objects(&one, true, &mut answers).await.unwrap();
     assert!(answers.is_empty());
     assert_eq!((reader.close().await, reader.query_count()), (SourceShutdown::Quiescent, 0));
+}
+
+/// The longest way through each kind of follow-up fits into its limit exactly, also if the request is gone. The tests
+/// against a real server compare with the same limits.
+#[tokio::test]
+async fn a_follow_up_that_needs_every_question_sends_exactly_as_many_queries_as_are_declared() {
+    let rows = vec![waiting(42, 55, "LCK_M_X", "KEY: 5:72057594047234048 (8194443284a0)"), owner()];
+    let mut schema = schema_locks::actors();
+    schema[1] = replace(&schema[1], &[("wait_resource", Val::Text(PROCEDURE.into()))]);
+    let locks = || schema_locks::endpoint(schema_locks::entries());
+    for (sessions, mut values, most, binding) in [
+        (rows.clone(), replies(vec![], false, false), MAX_ENDED_WAIT_QUERIES, ParticipantMissing),
+        (rows.clone(), replies(rows, true, true), MAX_ROW_LOCK_QUERIES, Matched),
+        (schema, schema_locks::replies(locks(), locks()), MAX_BLOCKING_READER_QUERIES, Matched),
+    ] {
+        let asked = asked(sessions.clone()).await;
+        let lookup = BlockingLookup {
+            recorded: asked.iter().filter_map(RecordedWork::of).collect(),
+            ends: ChainEnd::all_in(&asked),
+            locks: asked.iter().filter_map(WantedName::of).collect(),
+            ..lookup_of(sessions[0].clone()).await
+        };
+        // Somebody begins to change a procedure while the texts are read, so they are read again.
+        values.push(Err(refusal(ErrorCode::Timeout, 1222)));
+        values.push(Ok(vec![]));
+        values.push(Ok(vec![row(0, &recorded("8v"))]));
+        values.push(Ok(vec![name(0, "dbo.close_day", None, "P ")]));
+        let mut current =
+            reader(values, CollectionBudget::default()).map_fixture_session(|session| session.with_query_limit(most));
+        let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!((read.outcome.binding, current.query_count()), (binding, most));
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[test]

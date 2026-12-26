@@ -2,15 +2,18 @@
 
 use super::{Captured, OwnedCaptures};
 use culprit_core::{blocking::*, telemetry::*};
-use culprit_model::error::{Error, Result};
+use culprit_model::error::Result;
 use culprit_model::{
     blocking::MetadataQueueStatus,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
+use culprit_mssql::activity::reads::held::telemetry::participants::{
+    MAX_BASELINE_READER_QUERIES, MAX_BLOCKING_READER_QUERIES, MAX_ENDED_WAIT_QUERIES,
+};
 use culprit_mssql_provider::native_test_support::{
     GATE_APP, OTHER_APP, PageFixture, VICTIM_APP, finish_case, receipt_directory, require_active, run_page_case,
-    save_cost_receipt,
+    save_cost_receipt, unexpected,
 };
 use culprit_protocol::CollectionStatus;
 use std::time::Duration;
@@ -18,7 +21,8 @@ use tokio_util::sync::CancellationToken;
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 const FIXTURE_DISPATCH_CAP: u32 = 22;
-const SOURCE_TOTAL_CAP: u32 = 28; // Activity8 +selectedBlocking12 +endedBlocking8, each including SET.
+/// The poll, the follow-up and the one after the end, each with its SET.
+const SOURCE_TOTAL_CAP: u32 = MAX_BASELINE_READER_QUERIES + MAX_BLOCKING_READER_QUERIES + MAX_ENDED_WAIT_QUERIES + 3;
 #[tokio::test]
 #[ignore = "requires nonce-owned SQL16 edition3 loopback supervisor, seeded guard database and explicit private receipt directory; correctness only, no automatic/cost admission"]
 async fn same_owned_schema_queue_excludes_the_other_object_and_ended_request() {
@@ -47,7 +51,7 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
     _ = tokio::time::sleep(Duration::from_millis(1500))=>{}}
     require_active(cancellation)?;
     if fixture.any_worker_finished() {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
     let original = Box::new(captures.capture(CollectionSelection::plain_activity(), cancellation).await?);
@@ -72,11 +76,11 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
     if report.metadata_queue.evidence.status != MetadataQueueStatus::Observed
         || report.metadata_queue.evidence.cascades.len() != 1
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let case = &report.metadata_queue.evidence.cascades[0];
     let MetadataQueueResource::MssqlObject(resource) = &case.resource else {
-        return Err(invalid());
+        return Err(unexpected());
     };
     if resource.associated_entity_id != object.to_string()
         || resource.associated_entity_id == other.to_string()
@@ -87,50 +91,52 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
         || case.holders[0].actor.request.is_some()
         || case.holders[0].actor.transaction.is_none()
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let mut applications = Vec::new();
     for row in &current.records {
         let TelemetryRecord::Activity(point) = &row.record else {
-            return Err(invalid());
+            return Err(unexpected());
         };
         applications.push(point.client.as_ref().and_then(|client| client.application.as_deref()).unwrap_or_default());
     }
     if !applications.contains(&GATE_APP) || !applications.contains(&VICTIM_APP) || applications.contains(&OTHER_APP) {
-        return Err(invalid());
+        return Err(unexpected());
     }
-    if current.source()?.target.database().ok_or_else(invalid)?.incarnation.is_some() {
-        return Err(invalid());
+    if current.source()?.target.database().ok_or(unexpected())?.incarnation.is_some() {
+        return Err(unexpected());
     }
     fixture.release_holder_gate().await?;
     let completed = fixture.finish_workload().await?;
     if completed.len() != 3 || completed.iter().any(|actor| actor.inserts != if actor.pattern == 1 { 100 } else { 1 }) {
-        return Err(invalid());
+        return Err(unexpected());
     }
     require_active(cancellation)?;
     let ended = Box::new(captures.capture(CollectionSelection::focused_blocking(focus), cancellation).await?);
     let Some((_, result)) = ended.source()?.observation.focused_blocking_result() else {
-        return Err(invalid());
+        return Err(unexpected());
     };
     if !matches!(result.binding, FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged)
         || result.membership != FocusedRequestMembership::NotObserved
         || !ended.records.is_empty()
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     for captured in [&original, &current, &ended] {
         captures.verify_retained(captured).await?;
         if captured.manifest.status != CollectionStatus::Complete {
-            return Err(invalid());
+            return Err(unexpected());
         }
-        let metrics = captured.manifest.read_metrics.as_ref().ok_or_else(invalid)?;
+        let metrics = captured.manifest.read_metrics.as_ref().ok_or(unexpected())?;
         if metrics.has_unconfirmed_work() || metrics.active_tasks != 0 || metrics.untracked_tasks != 0 {
-            return Err(invalid());
+            return Err(unexpected());
         }
     }
-    if original.manifest.source_queries > 7 || current.manifest.source_queries > 11 || ended.manifest.source_queries > 7
+    if original.manifest.source_queries > MAX_BASELINE_READER_QUERIES
+        || current.manifest.source_queries > MAX_BLOCKING_READER_QUERIES
+        || ended.manifest.source_queries > MAX_ENDED_WAIT_QUERIES
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     save_cost_receipt(
         &receipt_directory(),
@@ -148,13 +154,13 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
 }
 fn focus(original: &Captured) -> Result<ActivityRequestFocus> {
     let source = original.source()?;
-    let native = source.observation.activity().ok_or_else(invalid)?;
+    let native = source.observation.activity().ok_or(unexpected())?;
     if !native.coverage.complete_scope || !original.activity_context()?.has_qualified_local_owner() {
-        return Err(invalid());
+        return Err(unexpected());
     }
     for (ordinal, row) in original.records.iter().enumerate() {
         let TelemetryRecord::Activity(actor) = &row.record else {
-            return Err(invalid());
+            return Err(unexpected());
         };
         if actor.client.as_ref().and_then(|client| client.application.as_deref()) != Some(VICTIM_APP)
             || actor.waiting_on_lock != Some(true)
@@ -167,7 +173,7 @@ fn focus(original: &Captured) -> Result<ActivityRequestFocus> {
             partition: source.partition.clone(),
             database_writable: native.database_writable,
             source: source.source.clone(),
-            epoch: native.epoch.clone().ok_or_else(invalid)?,
+            epoch: native.epoch.clone().ok_or(unexpected())?,
             original_observed_at: native.at.clone(),
             statement_identity: actor.statement_identity.clone(),
             original: actor.as_ref().clone(),
@@ -176,7 +182,7 @@ fn focus(original: &Captured) -> Result<ActivityRequestFocus> {
             return Ok(focus);
         }
     }
-    Err(invalid())
+    Err(unexpected())
 }
 fn save_observation(phase: &str, captured: &Captured) -> Result<()> {
     save_cost_receipt(
@@ -191,11 +197,6 @@ fn save_observation(phase: &str, captured: &Captured) -> Result<()> {
             "records": captured.records,
         }),
     )
-}
-#[track_caller]
-fn invalid() -> Error {
-    eprintln!("owned schema queue fixture premise failed at {}", std::panic::Location::caller());
-    CollectionStop::SourceUnavailable.error()
 }
 #[test]
 fn actual_schema_queue_body_future_has_bounded_inline_storage() {

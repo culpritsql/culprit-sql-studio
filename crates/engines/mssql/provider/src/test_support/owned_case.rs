@@ -1,6 +1,6 @@
 //! A case deadline signals cancellation, then awaits the same body. Only a borrowed query future may be
 //! interrupted: its caller retains the native reader and must close it before returning.
-use culprit_model::Result;
+use culprit_model::{Error, ErrorCode, Result};
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::CollectionStop;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -17,6 +17,16 @@ use tokio_util::sync::CancellationToken;
 /// its original caller must await that result and retire the same reader/client before another phase.
 pub fn require_active(cancellation: &CancellationToken) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
+}
+
+/// An expectation of a live test that failed. It says where, so that nobody takes it for a read that the server stopped.
+#[track_caller]
+pub fn unexpected() -> Error {
+    let at = std::panic::Location::caller();
+    Error::new(
+        ErrorCode::InvalidInput,
+        format!("an expectation of the live test failed at {}:{}", at.file(), at.line()),
+    )
 }
 
 /// A completed failed phase withdraws peer admission. It publishes no submission/readiness signal and never

@@ -2,14 +2,17 @@
 
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
-use culprit_model::error::{Error, Result};
+use culprit_model::error::Result;
 use culprit_model::{
     ActivityScopeBasis,
-    error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_mssql::activity::reads::held::telemetry::participants::{
+    MAX_BASELINE_READER_QUERIES, MAX_ENDED_WAIT_QUERIES, MAX_ROW_LOCK_QUERIES,
 };
 use culprit_mssql_provider::native_test_support::{
     PageFixture, WRITER_APPLICATIONS, finish_case, receipt_directory, require_active, run_page_case, save_cost_receipt,
+    unexpected,
 };
 use culprit_protocol::{CollectionStatus, activity::BlockingClosureStatus};
 use futures_util::FutureExt;
@@ -20,7 +23,8 @@ use tokio_util::sync::CancellationToken;
 // cleanup1, gate SET/start/release3. These actor/setup dispatches never enter a production source allowance.
 const FIXTURE_DISPATCH_CAP: u32 = 44;
 const SOURCE_CAPTURE_CAP: u32 = 3;
-const SOURCE_TOTAL_ALLOWANCE: u32 = 8 + 12 * 2;
+/// The poll, the follow-up and the one after the end, each with its SET.
+const SOURCE_TOTAL_ALLOWANCE: u32 = MAX_BASELINE_READER_QUERIES + MAX_ROW_LOCK_QUERIES + MAX_ENDED_WAIT_QUERIES + 3;
 const CASE_DEADLINE: Duration = Duration::from_secs(60);
 
 #[tokio::test]
@@ -55,18 +59,18 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
     captures.verify_retained(&original).await?;
     let current = Box::new(captures.capture(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?);
     let Some((_, result)) = current.source()?.observation.focused_blocking_result() else {
-        return Err(invalid());
+        return Err(unexpected());
     };
     if result.binding != FocusedRequestBinding::Matched
         || result.membership != FocusedRequestMembership::Observed
         || result.request_end != BlockingRequestState::SameStatement
         || result.closure.status != BlockingClosureStatus::Observed
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let report = current.with_activity_frame(|frame| {
         if !frame.has_complete_owner_context(result) {
-            return Err(invalid());
+            return Err(unexpected());
         }
         let rows = frame.rows().collect::<Vec<_>>();
         culprit_core::analysis::focused_blocking::explain_in_roster(
@@ -77,43 +81,43 @@ async fn prove(fixture: &mut PageFixture<'_>, cancellation: &CancellationToken) 
         )
     })?;
     if report.relationships.is_empty() || report.relationships.iter().any(|edge| !edge.owner_observed) {
-        return Err(invalid());
+        return Err(unexpected());
     }
     // Same retained fixture owner releases its seed lock and joins the original actors; no replacement workload.
     fixture.release_holder_gate().await?;
     let completed = fixture.finish_workload().await?;
     if completed.len() != 16 || completed.iter().any(|worker| worker.inserts == 0 || worker.inserts > 2048) {
-        return Err(invalid());
+        return Err(unexpected());
     }
     require_active(cancellation)?;
     let ended = Box::new(captures.capture(CollectionSelection::focused_blocking(focus.clone()), cancellation).await?);
     let Some((_, last)) = ended.source()?.observation.focused_blocking_result() else {
-        return Err(invalid());
+        return Err(unexpected());
     };
     if !matches!(last.binding, FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged)
         || last.membership != FocusedRequestMembership::NotObserved
         || !ended.records.is_empty()
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     let mut reader_queries = 0;
     for captured in [&original, &current, &ended] {
         captures.verify_retained(captured).await?;
         if captured.manifest.status != CollectionStatus::Complete {
-            return Err(invalid());
+            return Err(unexpected());
         }
         reader_queries += captured.manifest.source_queries;
-        let metrics = captured.manifest.read_metrics.as_ref().ok_or_else(invalid)?;
+        let metrics = captured.manifest.read_metrics.as_ref().ok_or(unexpected())?;
         if metrics.has_unconfirmed_work() || metrics.active_tasks != 0 || metrics.untracked_tasks != 0 {
-            return Err(invalid());
+            return Err(unexpected());
         }
     }
-    if original.manifest.source_queries > 7
-        || current.manifest.source_queries > 9
-        || ended.manifest.source_queries > 7
+    if original.manifest.source_queries > MAX_BASELINE_READER_QUERIES
+        || current.manifest.source_queries > MAX_ROW_LOCK_QUERIES
+        || ended.manifest.source_queries > MAX_ENDED_WAIT_QUERIES
         || reader_queries > SOURCE_TOTAL_ALLOWANCE
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     save_prerequisite_receipt(&original, &current, &ended, &focus, &report, reader_queries, work.elapsed())
 }
@@ -160,16 +164,16 @@ fn save_case_outcome(expired: bool, settled: bool, cancelled: bool) -> Result<()
 }
 fn select_original(capture: &Captured) -> Result<ActivityRequestFocus> {
     let source = capture.source()?;
-    let native = source.observation.activity().ok_or_else(invalid)?;
+    let native = source.observation.activity().ok_or(unexpected())?;
     let context = capture.activity_context()?;
     if !native.coverage.complete_scope
         || !context.has_qualified_local_owner()
         || context.database_writable != Some(true)
     {
-        return Err(invalid());
+        return Err(unexpected());
     }
     for (ordinal, row) in capture.records.iter().enumerate() {
-        let TelemetryRecord::Activity(original) = &row.record else { return Err(invalid()) };
+        let TelemetryRecord::Activity(original) = &row.record else { return Err(unexpected()) };
         if original.waiting_on_lock != Some(true)
             || original.scope != ActivityScopeBasis::RequestDatabase
             || !original
@@ -186,7 +190,7 @@ fn select_original(capture: &Captured) -> Result<ActivityRequestFocus> {
             partition: source.partition.clone(),
             database_writable: context.database_writable,
             source: source.source.clone(),
-            epoch: native.epoch.clone().ok_or_else(invalid)?,
+            epoch: native.epoch.clone().ok_or(unexpected())?,
             original_observed_at: native.at.clone(),
             statement_identity: original.statement_identity.clone(),
             original: original.as_ref().clone(),
@@ -195,10 +199,7 @@ fn select_original(capture: &Captured) -> Result<ActivityRequestFocus> {
             return Ok(focus);
         }
     }
-    Err(invalid())
-}
-fn invalid() -> Error {
-    CollectionStop::SourceUnavailable.error()
+    Err(unexpected())
 }
 
 #[test]

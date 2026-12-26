@@ -157,7 +157,7 @@ pub use crate::telemetry::{
 };
 pub use crate::test_support::AgentJob;
 
-pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
+pub use crate::test_support::owned_case::{finish_case, require_active, unexpected, until_cancelled};
 pub use crate::test_support::query_store_probes::seed_closed_interval;
 #[cfg(debug_assertions)]
 pub use crate::test_support::suspect_pages_scan;
