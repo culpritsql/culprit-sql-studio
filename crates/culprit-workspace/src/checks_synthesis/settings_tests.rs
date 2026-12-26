@@ -653,6 +653,10 @@ async fn the_saved_settings_of_an_azure_sql_database_are_judged_as_its_own() {
         let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
         output.validate().unwrap();
         assert_eq!(output.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+        // The groups of the settings have names of their own, and none of them measures anything.
+        let judged = &output.description.finding_evaluations.checks;
+        let about = |check: &str| judged.iter().any(|state| state.check == check);
+        assert!(about("config") && !about("replica-lag") && !about("slow-storage"));
         let subjects = output.findings.iter().filter(|row| row.finding.check == "config");
         subjects.map(|row| row.finding.subject.name.clone()).collect::<Vec<_>>()
     };

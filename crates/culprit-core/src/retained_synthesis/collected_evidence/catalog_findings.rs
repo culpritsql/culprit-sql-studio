@@ -3,7 +3,7 @@
 use super::{AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, catalogs, finish_retained_report, invalid};
 use crate::Report;
 use crate::evidence::NativeProjection;
-use culprit_check_kit::{Contributions, captured::Captured};
+use culprit_check_kit::Contributions;
 use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
@@ -64,8 +64,7 @@ pub(in crate::retained_synthesis) fn analyze_selected(
     let companion_inputs = context.inputs().iter().copied().filter(|&idx| idx > 0).collect();
     let issues = context.issues().to_vec();
     let provenance = context.apply_primary(&mut snapshot, engine.owner().tables_dataset_proves_statistics_coverage());
-    let contributions =
-        Contributions { captured: Some(Captured::new(super::declared_sources(source))), ..Contributions::default() };
+    let contributions = Contributions { captured: Some(super::described(source, [])), ..Contributions::default() };
     let report = engine.run_with_contributions(pipeline, snapshot, &contributions)?;
     let report = finish_retained_report(report, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(RetainedCatalogAnalysis { report, limitations, companion_inputs, issues, provenance })

@@ -357,18 +357,15 @@ fn snapshot(
 fn captured(source: &CollectionDescription, snapshot: &Snapshot, beside: &catalogs::CatalogContext) -> Captured {
     let companions: Vec<_> = beside.sources().collect();
     let read = RetainedCoverage::read(&snapshot.sources).filter(|source| !companions.contains(source)).cloned();
-    Captured::new(read.chain(declared_sources(source)))
+    described(source, read)
 }
 
-/// The sources that the capture's own description names.
-fn declared_sources(source: &CollectionDescription) -> impl Iterator<Item = SourceId> + '_ {
+/// The kind of the capture and the sources that its own description names, with those that were `read`.
+fn described(source: &CollectionDescription, read: impl IntoIterator<Item = SourceId>) -> Captured {
     let header = source.observation.snapshot();
-    let canonical = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
+    let kind = header.map_or(&[][..], |header| canonical_sources(&header.dataset));
     let named = header.into_iter().flat_map(|header| &header.sources);
-    canonical
-        .iter()
-        .map(|name| SourceId::from_static(name))
-        .chain(named.filter_map(|read| SourceId::parse(&read.source).ok()))
+    Captured::new(kind, named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read))
 }
 
 fn finish_retained_report(

@@ -32,11 +32,17 @@ fn is_a_companion(source: &str) -> bool {
 #[engine_owners(api = culprit_model)]
 pub struct Captured {
     sources: Vec<SourceId>,
+    measured: bool,
 }
 
 impl Captured {
-    pub fn new(sources: impl IntoIterator<Item = SourceId>) -> Self {
-        Self { sources: sources.into_iter().collect() }
+    /// `kind` are the sources that every capture of this kind has. What a capture of tables or settings names beside them
+    /// is a part of the same, such as one group of the settings, and no measurement.
+    pub fn new(kind: &[&'static str], named: impl IntoIterator<Item = SourceId>) -> Self {
+        let sources: Vec<_> = kind.iter().map(|name| SourceId::from_static(name)).chain(named).collect();
+        let of_companions = !kind.is_empty() && kind.iter().all(|name| is_a_companion(name));
+        let measured = !of_companions && sources.iter().any(|source| !is_a_companion(source));
+        Self { sources, measured }
     }
 
     /// Whether a check with these requirements is about this capture. What only a companion can bring counts for a
@@ -54,8 +60,6 @@ impl Captured {
             |names: &[&str]| self.sources.iter().any(|source| names.iter().any(|name| same_source(name, source)));
         let companion = |names: &[&str]| Some(Brought { a_companion: true, brought: named(names) });
         let own = |brought| Some(Brought { a_companion: false, brought });
-        // The capture's kind says more than a name here, because several sources can supply it.
-        let measured = || self.sources.iter().any(|source| !is_a_companion(source));
         match requirement {
             Requirement::IndexCatalog => companion(&[sources::INDEXES, sources::TABLES, sources::CATALOG]),
             Requirement::ForeignKeys => companion(&[sources::FOREIGN_KEYS, sources::CATALOG]),
@@ -80,7 +84,8 @@ impl Captured {
             | Requirement::CurrentDatabaseQueue(_)
             | Requirement::Pressure { .. }
             | Requirement::Replicas
-            | Requirement::TimeAtLimits => own(measured()),
+            // The capture's kind says more than a name here, because several sources can supply it.
+            | Requirement::TimeAtLimits => own(self.measured),
             Requirement::Unknown | Requirement::Incomplete(_) => None,
         }
     }
@@ -97,7 +102,25 @@ mod tests {
     use crate::evidence::requirements::{Observation, QueryMeasure, TableMeasure};
 
     fn is_for(brought: &[&'static str], requirements: &[Requirement<'_>]) -> bool {
-        Captured::new(brought.iter().map(|name| SourceId::from_static(name))).is_for(requirements)
+        Captured::new(&[], brought.iter().map(|name| SourceId::from_static(name))).is_for(requirements)
+    }
+
+    #[test]
+    fn the_parts_of_a_settings_capture_are_no_measurement() {
+        let parts = || ["one group of settings", "another"].map(SourceId::from_static);
+        let any_measurement =
+            [Requirement::Replicas, Requirement::TimeAtLimits, Requirement::Observed(Observation::RequestCounts, &[])];
+        for requirement in any_measurement {
+            for (kind, expected) in
+                [(&[sources::SETTINGS][..], false), (&[sources::SEQUENCE_CAPACITY], true), (&[], true)]
+            {
+                let captured = Captured::new(kind, parts());
+                assert_eq!(captured.is_for(&[requirement]), expected, "{kind:?} {requirement:?}");
+            }
+        }
+        let settings = Captured::new(&[sources::SETTINGS], parts());
+        assert!(settings.is_for(&[Requirement::Settings]) && settings.is_for(&[Requirement::SettingsGroup("another")]));
+        assert!(settings.is_for(&[Requirement::Source("another")]), "a check can still ask for a part");
     }
 
     #[test]
