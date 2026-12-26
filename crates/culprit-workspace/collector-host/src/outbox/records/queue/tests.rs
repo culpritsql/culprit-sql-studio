@@ -114,6 +114,27 @@ fn rules_that_come_back_make_only_what_they_have_not_made() {
     assert_eq!(queue.waiting().len(), 1);
 }
 
+/// The collector can end after an analysis is written and before the queue knows it.
+#[test]
+fn rules_that_come_back_dont_make_again_what_they_had_written_before_the_queue_knew_it() {
+    let mut queue = Queue::new();
+    let one = rules("one").key().unwrap();
+    queue.installs("one");
+    for sequence in [1, 2] {
+        queue.enrolls(sequence, "one");
+    }
+    let (written, begun) = (capture(9), capture(10));
+    queue.write(|tx| {
+        outputs::enroll(tx, None, &written.capture, "written", &id(1), Some(&one), "digest")?;
+        outputs::complete(tx, "written", &written)?;
+        outputs::enroll(tx, None, &begun.capture, "begun", &id(2), Some(&one), "digest")
+    });
+    queue.installs("two");
+    assert_eq!(queue.waiting().len(), 2, "other rules make an analysis of their own of each");
+    queue.installs("one");
+    assert_eq!(queue.waiting(), [(id(2), one, None)], "one that was only begun is still to be made");
+}
+
 /// The numbers of failures are about the rules of today, and each capture counts once, whoever analysed it before.
 #[test]
 fn the_backlog_counts_each_capture_once_however_many_rules_have_failed_at_it() {

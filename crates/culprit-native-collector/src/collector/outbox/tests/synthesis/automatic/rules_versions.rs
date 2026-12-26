@@ -159,6 +159,30 @@ async fn the_older_version_that_comes_back_makes_only_what_it_hasnt_made() {
     assert_eq!(ids.len(), 3);
 }
 
+/// The collector can end after an analysis is written and before its queue knows it. Another version may start next.
+#[tokio::test]
+async fn an_analysis_whose_queue_never_knew_it_isnt_made_twice_by_the_version_that_comes_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let (old, new) = ordinary();
+    install(&mut outbox, &old).await;
+    complete(&mut outbox).await;
+    journal_fault(
+        &outbox,
+        "CREATE TRIGGER fail_synthesis_ack BEFORE DELETE ON synthesis_jobs BEGIN SELECT RAISE(ABORT,'controlled'); END",
+    )
+    .await;
+    assert!(matches!(turn(&outbox, &old).await, SynthesisTurn::Committed { queue_retired: false, .. }));
+    journal_fault(&outbox, "DROP TRIGGER fail_synthesis_ack").await;
+    for (rules, due) in [(&new, 1), (&old, 0), (&new, 0)] {
+        drop(outbox);
+        outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+        install(&mut outbox, rules).await;
+        assert_eq!(analyses_due(&mut outbox, rules).await.len(), due);
+    }
+    assert_eq!(counts(&outbox).await, (0, 2, 2, 0), "one analysis by each version");
+}
+
 /// The new version may be faster, so it doesn't inherit how often the old one had no time.
 #[tokio::test(start_paused = true)]
 async fn an_analysis_that_rests_gets_all_its_tries_again_from_new_rules() {

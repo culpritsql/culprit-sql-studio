@@ -64,6 +64,7 @@ pub fn install(tx: &CaptureTx<'_>, registration: &SynthesisRegistration) -> Resu
     let has_others = match saved {
         Some((before, _)) if before == key => return self::registration(tx).map(|_| false),
         Some((before, encoded)) => {
+            remember_written(tx, &before)?;
             // Only the version that wrote it can surely read it.
             let previous = capture_journal::decode::<SynthesisRegistration>(&encoded).ok();
             if previous.is_some_and(|previous| registration.changes_only_roster(&previous)) {
@@ -76,6 +77,17 @@ pub fn install(tx: &CaptureTx<'_>, registration: &SynthesisRegistration) -> Resu
     };
     tx.db().execute("INSERT INTO synthesis_configuration VALUES(1,?1,?2,0,0) ON CONFLICT(id) DO UPDATE SET policy_key=excluded.policy_key,registration_json=excluded.registration_json,backfill_epoch=0,backfill_sequence=0", params![key, capture_journal::encode(registration)?]).map_err(failed_here!())?;
     Ok(has_others)
+}
+
+/// The collector can end after an analysis is written and before the queue knows it. The rules that made it don't make it
+/// again when they come back.
+fn remember_written(tx: &CaptureTx<'_>, policy: &str) -> Result<()> {
+    for id in pending_candidates(tx)? {
+        if let Some(output) = outputs::written(tx, &id, policy)? {
+            remember(tx, &id, policy, &Terminal::Committed { output })?;
+        }
+    }
+    Ok(())
 }
 
 /// These rules make every analysis that waits, each once. The plans of the others go, with whatever only a plan held.
@@ -290,6 +302,13 @@ pub fn complete<P>(tx: &CaptureTx<'_>, job: &Job<P>, output: &DiagnosticCaptureR
 pub fn failed<P>(tx: &CaptureTx<'_>, job: &Job<P>, code: culprit_model::ErrorCode) -> Result<()> {
     finish(tx, job, &Terminal::Failed { code })
 }
+/// What these rules made of the capture.
+fn remember(tx: &CaptureTx<'_>, id: &str, policy: &str, terminal: &Terminal) -> Result<()> {
+    let statement = "INSERT INTO synthesis_processed VALUES(?1,?2,?3)
+        ON CONFLICT(primary_id,policy_key) DO UPDATE SET result_json=excluded.result_json";
+    tx.db().execute(statement, params![id, policy, capture_journal::encode(terminal)?]).map_err(failed_here!())?;
+    Ok(())
+}
 fn finish<P>(tx: &CaptureTx<'_>, job: &Job<P>, terminal: &Terminal) -> Result<()> {
     let changed = tx
         .db()
@@ -301,7 +320,7 @@ fn finish<P>(tx: &CaptureTx<'_>, job: &Job<P>, terminal: &Terminal) -> Result<()
     if changed != 1 {
         return Err(locate_error!(integrity()));
     }
-    tx.db().execute("INSERT INTO synthesis_processed VALUES(?1,?2,?3) ON CONFLICT(primary_id,policy_key) DO UPDATE SET result_json=excluded.result_json", params![job.primary.capture.observation_id,job.policy,capture_journal::encode(terminal)?]).map_err(failed_here!())?;
+    remember(tx, &job.primary.capture.observation_id, &job.policy, terminal)?;
     if let Terminal::Failed { code } = terminal {
         record_failure(tx, &job.primary, *code)?;
     }

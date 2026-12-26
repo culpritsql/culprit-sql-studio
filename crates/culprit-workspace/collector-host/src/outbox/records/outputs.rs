@@ -48,6 +48,20 @@ pub fn started(conn: &JournalRead<'_>, primary: &str, policy: &str) -> Result<bo
         )
         .map_err(failed_here!())
 }
+/// The analysis of the capture that these rules have written completely. It stays known as long as the capture is here.
+pub fn written(conn: &JournalRead<'_>, primary: &str, policy: &str) -> Result<Option<DiagnosticCaptureRef>> {
+    let receipt: Option<String> = conn
+        .db()
+        .query_row(
+            "SELECT result_json FROM synthesized_outputs
+             WHERE primary_observation_id=?1 AND policy_key=?2 AND result_json IS NOT NULL",
+            [primary, policy],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(failed_here!())?;
+    receipt.map(|receipt| capture_journal::decode(&receipt)).transpose()
+}
 pub fn lookup(conn: &JournalRead<'_>, analysis_id: &str) -> Result<Option<StoredOutput>> {
     conn.db()
         .query_row(
