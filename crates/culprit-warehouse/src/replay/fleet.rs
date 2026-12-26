@@ -5,6 +5,7 @@ use super::{
     session::{KnownArchive, ReadFence, SessionUsage},
     target,
 };
+use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::FleetResourceQuery;

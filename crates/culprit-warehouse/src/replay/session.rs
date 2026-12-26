@@ -239,7 +239,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         let archive = self.archive.clone();
         self.perform(
             |_| if reference.can_be_opened() { Ok(()) } else { Err(DeliveryProblem::InvalidContract.error()) },
-            |service, budget, fence| async move {
+            |_, budget, fence| async move {
                 OriginalRead::open(&archive, &range_id, budget, fence).await?.metadata(reference).await
             },
         )
@@ -259,7 +259,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                 true => budget.validate(),
                 false => Err(DeliveryProblem::InvalidContract.error()),
             },
-            |service, budget, fence| async move {
+            |_, budget, fence| async move {
                 let original = OriginalRead::open(&archive, range_id, budget, fence).await?;
                 let source = match original.source() {
                     Ok(source) => source,
@@ -326,7 +326,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                 }
                 validate(budget)
             },
-            |service, budget, fence| async move {
+            |_, budget, fence| async move {
                 OriginalRead::open(&archive, range_id, budget, fence).await?.read(read).await
             },
         )
