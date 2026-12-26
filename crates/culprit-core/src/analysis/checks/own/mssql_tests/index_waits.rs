@@ -59,9 +59,9 @@ fn a_refused_plan_names_the_same_statements_as_no_plan() {
     });
     let id = query.id.clone();
     let named = |snapshot: &Snapshot| {
-        let mut found = test_own_run(&hot_rows::DECLARATION, snapshot);
+        let found = test_own_run(&hot_rows::DECLARATION, snapshot);
         assert_eq!(found.len(), 1);
-        found.remove(0).queries.into_iter().map(|query| query.id).collect::<Vec<_>>()
+        found[0].queries.iter().map(|query| query.id.clone()).collect::<Vec<_>>()
     };
     assert_eq!(named(&snapshot), [id.clone()]);
     snapshot.workload.as_mut().unwrap().queries[0].plan = None;
