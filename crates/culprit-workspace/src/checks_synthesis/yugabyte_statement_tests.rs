@@ -76,7 +76,8 @@ impl Node {
             }
             sql if sql.contains("AS source_text_bytes") => {
                 let text = "SELECT line_total FROM public.invoice_lines WHERE invoice_id = $1";
-                row(&[&statement[..], &[("sql", text), ("source_text_bytes", &text.len().to_string())]].concat())
+                let size = text.len().to_string();
+                row(&[&statement[..], &[("toplevel", "true"), ("sql", text), ("source_text_bytes", &size)]].concat())
             }
             sql if sql.contains("AS observed_at") => {
                 let epoch = [("observed_at", &*now), ("all_reset", "2020-01-01T05:10:00Z"), ("removals", "0")];
@@ -140,7 +141,7 @@ async fn the_statement_counters_of_a_node_become_a_report_that_names_the_heavy_s
     let description = &report.description;
     assert_eq!(description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
     assert_eq!(description.inputs.len(), 3, "the read, the one before it and the texts");
-    assert!(!report.findings.is_empty(), "a statement that kept the node busy nearly all the time");
+    assert!(!report.findings.is_empty(), "it kept the node busy nearly all the time: {:?}", description.limitations());
 }
 
 #[tokio::test]
