@@ -59,13 +59,14 @@ fn incidents(hour: &Captured) -> Vec<DiagnosticEpisode> {
 
 #[test]
 fn the_query_that_failed_most_often_comes_first_and_its_other_runs_are_left_out() {
-    for (failed, order) in [([2, 5], [3, 2]), ([5, 2], [2, 3])] {
-        let hour = failing_hour(failed, vec![failures()]);
+    for (failed, order) in [([2, 5], ["4", "3"]), ([5, 2], ["3", "4"])] {
+        let queries = order.map(|id| query(id, ORDERS)).into();
+        let hour = failing_hour(failed, vec![HeavyStatement { queries, ..failures() }]);
         let [incident] = incidents(&hour).try_into().unwrap();
         let Some(DiagnosticReport::OriginalObservation { observation, peers, .. }) = &incident.report else {
             panic!("its rows")
         };
-        let [first, second] = order.map(|index: usize| &hour.rows[index].0);
+        let [first, second] = order.map(|id| &hour.rows[if id == "3" { 2 } else { 3 }].0);
         assert_eq!((observation, peers.as_slice()), (first, std::slice::from_ref(second)), "{failed:?}");
         assert_eq!(&incident.first, first);
     }

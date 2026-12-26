@@ -216,7 +216,7 @@ fn cut_off(
     rows: Vec<ActivityObservation>,
     counted: CountedSessions,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    let mut poll = frame(2, rows, false);
+    let mut poll = frame(3, rows, false);
     let SourceObservation::Activity { snapshot, .. } = &mut poll.0.observation else { panic!("a poll") };
     (snapshot.native_rows, snapshot.counted) = (700, counted);
     snapshot.coverage.stopped = Some(CollectionStop::RowLimit);
@@ -228,7 +228,10 @@ fn cut_off(
 fn a_poll_that_stopped_at_its_limit_ends_a_case_if_it_has_everybody_who_could_keep_it_open() {
     use DiagnosticLifecycle::{Active, Resolved, Uncertain};
     let after = |opened: ActivityObservation, rows: Vec<ActivityObservation>, counted: CountedSessions| {
-        let first = observe(&frame(1, vec![opened, idle("51", "9001")], true), None);
+        // It takes two polls to see that a request runs for long and doesn't pause.
+        let listed = vec![opened, idle("51", "9001")];
+        let met = observe(&frame(1, listed.clone(), true), None);
+        let first = observe(&frame(2, listed, true), Some(&met.checkpoint));
         let next = observe(&cut_off(rows, counted), Some(&first.checkpoint));
         let id = &only(&first.checkpoint.episodes).id;
         next.revisions.iter().find(|revision| revision.episode.id == *id).unwrap().episode.lifecycle
@@ -312,7 +315,9 @@ fn a_session_that_others_wait_for_is_an_incident_although_nobody_names_them() {
     let next = of(2, vec![counted(idle("51", ""), 14, 100_000), named], Some(&first.checkpoint));
     let case = only(&next.checkpoint.episodes);
     assert_eq!((&case.id, case.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
-    let [(_, DiagnosticFocus::Blocking { focus, .. })] = next.focuses.as_slice() else { panic!("one question") };
+    let [(_, DiagnosticFocus::Blocking { focus, .. })] = next.focuses.as_slice() else {
+        panic!("one question, not {:#?}", next.focuses)
+    };
     assert_eq!(focus.original.key.session.id, "60");
 
     let over = of(3, vec![counted(idle("51", ""), 0, 0)], Some(&next.checkpoint));
@@ -500,16 +505,16 @@ pub(super) fn job(minute: u64, pauses: bool) -> ActivityObservation {
 }
 
 #[test]
-fn a_job_that_pauses_between_its_rounds_opens_no_case_until_it_works_without_a_pause() {
+fn a_job_that_pauses_between_its_rounds_opens_no_case_until_it_works_for_five_minutes_without_a_pause() {
     let mut last = observe(&frame(1, vec![job(1, true)], true), None);
-    for (minute, pauses) in [(2, false), (3, true), (4, false)] {
+    for (minute, pauses) in [(2, false), (3, true), (4, false), (5, false), (6, false), (7, false), (8, false)] {
         assert_eq!(long_running(&last), [], "before minute {minute}");
         last = observe(&frame(minute, vec![job(minute, pauses)], true), Some(&last.checkpoint));
     }
     assert_eq!(long_running(&last), []);
-    let opened = observe(&frame(5, vec![job(5, false)], true), Some(&last.checkpoint));
-    let [(id, DiagnosticLifecycle::Active)] = long_running(&opened)[..] else { panic!("two polls saw it at work") };
-    let paused = observe(&frame(6, vec![job(6, true)], true), Some(&opened.checkpoint));
+    let opened = observe(&frame(9, vec![job(9, false)], true), Some(&last.checkpoint));
+    let [(id, DiagnosticLifecycle::Active)] = long_running(&opened)[..] else { panic!("at work since minute 4") };
+    let paused = observe(&frame(10, vec![job(10, true)], true), Some(&opened.checkpoint));
     assert_eq!(long_running(&paused), [(id, DiagnosticLifecycle::Active)], "one case for the whole run");
 }
 
