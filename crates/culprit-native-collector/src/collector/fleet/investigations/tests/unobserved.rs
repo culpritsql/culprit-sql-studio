@@ -153,7 +153,7 @@ async fn the_incident_of_a_server_ends_an_hour_after_another_one_answers_for_its
     runtime.baseline_again().await;
     let [again] = open_incidents(&runtime.fixture.outbox).await.try_into().expect("it is read again");
     assert_ne!(again.id, before.id, "nobody saw what happened in between");
-    assert_eq!(again.earlier.clone().map(|earlier| earlier.id), Some(before.id));
+    assert_eq!(again.earlier.as_ref().map(|earlier| &earlier.id), Some(&before.id));
 }
 
 /// The last sample of such a database has nearly always left the queue by then.
