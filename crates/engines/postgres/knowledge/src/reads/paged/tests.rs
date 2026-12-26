@@ -461,9 +461,9 @@ async fn a_long_list_is_read_in_parts_and_a_short_one_in_one_statement() {
     }
 }
 
-/// A tool that changes a table online fills a copy of it and swaps their names. Both numbers stay what they are.
+/// A renamed table is still there, and its rows say what was true when they were read.
 #[tokio::test]
-async fn a_table_that_got_another_name_or_is_gone_is_named_by_its_number_and_a_new_one_is_read() {
+async fn a_table_that_is_gone_is_named_by_its_number_a_new_one_is_read_and_a_renamed_one_keeps_its_rows() {
     for recipe in [Recipe::Tables, Recipe::Indexes] {
         let (saved, part) = listed_in(recipe, Tables::numbered(1_200), (100_000, usize::MAX), |server| {
             server.0[6].1 = "t_old";
@@ -473,7 +473,7 @@ async fn a_table_that_got_another_name_or_is_gone_is_named_by_its_number_and_a_n
         .await
         .unwrap();
         assert_eq!(saved, [0, 500, 500, 200, 0, 1]);
-        let gone = ListedTables::Without { gone: vec!["7".into(), "10".into()] };
+        let gone = ListedTables::Without { gone: vec!["10".into()] };
         assert_eq!(part, Some(SourcePart::Tables(gone)));
     }
 }

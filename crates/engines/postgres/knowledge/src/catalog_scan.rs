@@ -128,13 +128,10 @@ fn counted_kinds(version_num: u32) -> &'static str {
 }
 
 /// Which tables there are, in the order of their numbers. The indexes of a partitioned table are listed on every version.
-pub fn table_names_query(version_num: u32, for_indexes: bool, rows: usize) -> String {
+pub fn table_numbers_query(version_num: u32, for_indexes: bool, rows: usize) -> String {
     let kinds = if for_indexes { "'r', 'm', 'p'" } else { counted_kinds(version_num) };
     let tables = Relations::tables(kinds, LASTING).all;
-    format!(
-        "SELECT k.oid::text AS table_oid, ns.nspname AS schema_name, k.relname AS table_name
-         FROM {tables} ORDER BY k.oid LIMIT {rows}"
-    )
+    format!("SELECT k.oid::text AS table_oid FROM {tables} ORDER BY k.oid LIMIT {rows}")
 }
 
 /// Looks up `details` for one `listed.oid` after the other. The list comes first: with a limit at the end of the

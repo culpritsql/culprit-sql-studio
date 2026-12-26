@@ -2050,11 +2050,15 @@ parts:
   rests for as long as the part took. Each statement may take one second, and the whole read 15 seconds with its pauses.
   Meanwhile, the other reads of this collector wait. A list has at most 100,000 rows. PostgreSQL looks no further table or
   index up after 0.6 seconds, so a statement that takes too long still gives a part.
-- **Tables that change meanwhile.** At the end, the read asks for the names again. New tables are read then. The rows of a
-  table that was dropped or renamed stay in the file, but nobody judges them, so no advice names a table that is gone, and no
-  index counts twice. PostgreSQL's tables are compared by their numbers, which a rename doesn't change. Its temporary tables
-  aren't in the list, because each belongs to one session. If more than one table in 100 came or went, and more than 10, the parts don't make one list. The
-  source says so, and the next read tries again.
+- **Tables that change meanwhile.** At the end, the read asks once more which tables there are. New ones are read then. The
+  rows of a table that was dropped stay in the file, but nobody judges them, so no advice names a table that is gone. If more
+  than one table in 100 came or went, and more than 10, the parts don't make one list. The source says so, no check uses it,
+  and the next read tries again.
+- **Tables that get another name meanwhile.** A row says what was true when it was read, so PostgreSQL's list keeps the old
+  name until the next read. If two tables swap their names and one was read before that and the other after it, both rows
+  have the same name. Then nothing is said about these two, and the result says that somebody changed tables. MySQL and
+  MariaDB have only the name, so the table is read again under the new one.
+- **Temporary tables** of PostgreSQL aren't in the list, because each belongs to one session.
 - **Large lists come once a day.** If a list had more than 10,000 rows, or if it ended before its last table, its next read
   comes a day later and not after six hours.
 - **A list that wasn't finished** says how many tables it reached, of how many, and which limit ended it. No check judges it.

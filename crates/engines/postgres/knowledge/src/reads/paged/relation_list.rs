@@ -1,9 +1,9 @@
 //! The tables or the indexes of a database. `ListInParts` says what to ask for next and when the list ends.
 use super::{PageStatement, native};
-use crate::catalog_scan::{ListPart, OfTables, SizeRead, all_rows, index_query, table_names_query, table_query};
+use crate::catalog_scan::{ListPart, OfTables, SizeRead, all_rows, index_query, table_numbers_query, table_query};
 use culprit_model::{Result, coverage::SourcePart, error_detail::CollectionStop};
 use culprit_protocol::{
-    list_parts::{Ask, ListInParts, ListLimits, Numbered, Took},
+    list_parts::{Ask, ListInParts, ListLimits, Took},
     text_query::{ArrayParameter, Row},
 };
 use std::time::Duration;
@@ -14,13 +14,11 @@ pub(super) enum Kind {
     Indexes,
 }
 
-/// By its number, which survives a rename.
-type Table = Numbered<u32>;
+/// Its number, which survives a rename.
+type Table = u32;
 
 fn table_of(row: &Row, number: &str) -> Result<Table> {
-    let number = native::text(row, number)?.parse().map_err(|_| native::invalid())?;
-    let name = format!("{}.{}", native::text(row, "schema_name")?, native::text(row, "table_name")?);
-    Ok(Table { number, name })
+    native::text(row, number)?.parse().map_err(|_| native::invalid())
 }
 
 pub(super) struct RelationList {
@@ -37,18 +35,18 @@ pub(super) struct RelationList {
     all_rows: Option<u64>,
 }
 
-/// The rows of these tables, or their names. Each statement has the same limit, whatever the list has already.
+/// The rows of these tables, or which ones there are. Each statement has the same limit, whatever the list has already.
 fn query(kind: Kind, version: u32, ask: Ask<'_, Table>, limit: usize, within: Duration) -> PageStatement {
     let (of, parameter) = match ask {
-        // All names come at once.
+        // All of them come at once.
         Ask::Tables { limit, .. } => {
-            let sql = table_names_query(version, kind == Kind::Indexes, limit);
+            let sql = table_numbers_query(version, kind == Kind::Indexes, limit);
             return PageStatement { sql, limit, parameter: None, pause: Duration::ZERO };
         }
         Ask::Every => (OfTables::Every, None),
-        Ask::Between(first, last) => (OfTables::Between(first.number, last.number), None),
+        Ask::Between(first, last) => (OfTables::Between(*first, *last), None),
         Ask::New(tables) => {
-            let numbers = tables.iter().map(|table| table.number.into()).collect();
+            let numbers = tables.iter().map(|table| (*table).into()).collect();
             (OfTables::These, Some(ArrayParameter::Signed(numbers)))
         }
     };
@@ -63,8 +61,7 @@ fn query(kind: Kind, version: u32, ask: Ask<'_, Table>, limit: usize, within: Du
 
 /// Every statement that such a list can send.
 pub(super) fn declared(kind: Kind, version: u32, limits: ListLimits) -> [String; 4] {
-    let table = Table { number: 1, name: String::new() };
-    Ask::of_each_kind(&table).map(|ask| query(kind, version, ask, limits.rows, limits.statement).sql)
+    Ask::of_each_kind(&1).map(|ask| query(kind, version, ask, limits.rows, limits.statement).sql)
 }
 
 impl RelationList {

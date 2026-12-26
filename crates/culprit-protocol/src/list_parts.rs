@@ -5,13 +5,15 @@
 //! created meanwhile is read too. What is gone is named, because its rows are already saved, and whoever judges the list
 //! leaves them out. If too many tables came or went, the parts don't make one list.
 //!
-//! What identifies a table is up to its engine. A number that survives a rename is better than a name. Then the rows of a
-//! renamed table are left out as well: another one can have its name now, and the same index would count twice.
+//! What identifies a table is up to its engine: its number, or only its name if the server gives it none. Its order is one
+//! that the server can follow too. A row says what was true when it was read, so a table that got another name meanwhile
+//! keeps its number and its rows. By then another table can have the name that they show. Whoever judges the list says
+//! nothing about two tables with one name.
 use culprit_model::{
     coverage::{ListedTables, SourcePart},
     error_detail::CollectionStop,
 };
-use std::{cmp::Ordering, collections::BTreeSet, fmt, time::Duration};
+use std::{collections::BTreeSet, time::Duration};
 
 /// The names cost little and aren't saved, so a capture with fewer rows can still say how many tables there are.
 const MOST_TABLES: usize = culprit_model::limits::MAX_CAPTURE_ROWS as usize;
@@ -57,52 +59,6 @@ impl<'a, Table> Ask<'a, Table> {
             Self::Between(table, table),
             Self::New(std::slice::from_ref(table)),
         ]
-    }
-}
-
-/// A table of a list. Its order is one that the server can follow too, and two equal ones are the same table.
-pub trait ListedTable: Clone + Ord + ToString {
-    /// Whether the server still has it under this name.
-    fn has_name_of(&self, now: &Self) -> bool;
-}
-
-/// Nothing but the name says which table it is.
-impl ListedTable for String {
-    fn has_name_of(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-/// A table with a number that survives a rename, and the name that it had. The number alone says which table it is.
-#[derive(Clone, Debug)]
-pub struct Numbered<Number> {
-    pub number: Number,
-    pub name: String,
-}
-impl<Number: Ord> PartialEq for Numbered<Number> {
-    fn eq(&self, other: &Self) -> bool {
-        self.number == other.number
-    }
-}
-impl<Number: Ord> Eq for Numbered<Number> {}
-impl<Number: Ord> PartialOrd for Numbered<Number> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl<Number: Ord> Ord for Numbered<Number> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.number.cmp(&other.number)
-    }
-}
-impl<Number: fmt::Display> fmt::Display for Numbered<Number> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.number.fmt(f)
-    }
-}
-impl<Number: Copy + Ord + fmt::Display> ListedTable for Numbered<Number> {
-    fn has_name_of(&self, now: &Self) -> bool {
-        self.name == now.name
     }
 }
 
@@ -165,7 +121,7 @@ pub struct ListInParts<Table> {
     limits: ListLimits,
     step: Step,
     asked: u32,
-    /// Those that there were at the beginning, in their order. Each has the name that it had when its rows came.
+    /// Those that there were at the beginning, in their order.
     tables: Vec<Table>,
     /// There are more than one read lists.
     has_more: bool,
@@ -195,7 +151,7 @@ pub struct ListInParts<Table> {
     gone: Vec<Table>,
 }
 
-impl<Table: ListedTable> ListInParts<Table> {
+impl<Table: Clone + Ord + ToString> ListInParts<Table> {
     pub fn new(limits: ListLimits) -> Self {
         let (names_size, size) = match limits.slow_statement {
             SlowStatement::EndsTheList => (MOST_TABLES + 1, PART),
@@ -282,10 +238,8 @@ impl<Table: ListedTable> ListInParts<Table> {
         if self.full.is_some() || self.at.as_ref().is_some_and(|at| at == table) {
             return;
         }
-        match self.tables.binary_search(table) {
-            Ok(known) if !self.tables[known].has_name_of(table) => self.tables[known] = table.clone(),
-            Ok(_) => {}
-            Err(_) => drop(self.came.replace(table.clone())),
+        if self.tables.binary_search(table).is_err() {
+            self.came.insert(table.clone());
         }
         self.at = Some(table.clone());
     }
@@ -411,10 +365,10 @@ impl<Table: ListedTable> ListInParts<Table> {
         if self.has_more {
             return self.end_at(0, now.len(), CollectionStop::RowLimit);
         }
-        let is_there = |table: &Table| now.binary_search(table).is_ok_and(|known| table.has_name_of(&now[known]));
+        let is_there = |table: &Table| now.binary_search(table).is_ok();
         let created: Vec<_> = now.iter().filter(|table| self.tables.binary_search(table).is_err()).cloned().collect();
         let gone: Vec<_> = self.tables.iter().filter(|table| !is_there(table)).cloned().collect();
-        // A rename is one change, also if a name goes and another one comes.
+        // Where only the name says which table it is, a rename is one change, although a name goes and another one comes.
         let changed = created.len().max(gone.len());
         let allowed = MAY_CHANGE.max(self.tables.len() / ONE_CHANGES_OF);
         if changed > allowed {
@@ -459,12 +413,6 @@ mod tests {
         slow_statement: SlowStatement::EndsTheList,
     };
     const CAREFUL: ListLimits = ListLimits { slow_statement: SlowStatement::LosesTheList, ..LIMITS };
-
-    impl ListedTable for u32 {
-        fn has_name_of(&self, _: &Self) -> bool {
-            true
-        }
-    }
 
     /// What happens to the tables of a server.
     type Change = fn(&mut BTreeSet<u32>);
@@ -665,36 +613,6 @@ mod tests {
         assert_eq!(saved, [true, true, true, false, false]);
         list.complete(took);
         assert_eq!(part(&list), Some(ListedTables::First { read: 2, of: 4, stopped: CollectionStop::RowLimit }));
-    }
-
-    /// Two tables that swap their names have one row under the same name each. Only one of them has it now.
-    #[test]
-    fn rows_under_a_name_that_their_table_no_longer_has_are_left_out_although_its_number_is_the_same() {
-        let took = Took { statement: MS(1), read: MS(10) };
-        let table = |number, name: &str| Numbered { number, name: name.into() };
-        let gone = |read: &[Numbered<u32>], now: &[Numbered<u32>]| {
-            let mut list = ListInParts::new(LIMITS);
-            let others = (10..700).map(|number| table(number, "other"));
-            let all = |tables: &[Numbered<u32>]| tables.iter().cloned().chain(others.clone()).collect::<Vec<_>>();
-            list.tables(all(&[table(1, "orders"), table(2, "orders_new")]), took);
-            for row in read {
-                list.row_of(row);
-            }
-            list.complete(took);
-            list.complete(took);
-            list.tables(all(now), took);
-            assert!(list.ask().is_none());
-            match list.part() {
-                Some(SourcePart::Tables(ListedTables::Without { gone })) => gone.clone(),
-                None => vec![],
-                part => panic!("{part:?}"),
-            }
-        };
-        let swapped = [table(1, "orders_old"), table(2, "orders")];
-        // The first one was read before they were swapped, and the second one before or after it.
-        assert_eq!(gone(&[table(1, "orders"), table(2, "orders")], &swapped), ["1"]);
-        assert_eq!(gone(&[table(1, "orders"), table(2, "orders_new")], &swapped), ["1", "2"]);
-        assert!(gone(&swapped, &swapped).is_empty(), "both rows have the names of now");
     }
 
     #[test]
