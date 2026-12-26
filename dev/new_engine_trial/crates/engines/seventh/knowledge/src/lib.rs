@@ -7,6 +7,7 @@ use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSource
 
 pub mod facts;
 mod own_answers;
+pub mod own_policies;
 mod own_rows;
 mod own_scans;
 

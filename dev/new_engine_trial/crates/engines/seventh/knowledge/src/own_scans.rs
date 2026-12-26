@@ -1,10 +1,12 @@
 //! What a scan without a server does with a saved capture of the trial engine: it has none beside its settings.
 
 use crate::facts::SeventhFact;
-use culprit_model::Source as DeclaredSource;
+use culprit_model::{Capability, Source as DeclaredSource};
 use culprit_protocol::{
     DatasetFields,
-    saved_scan::{CaptureSubject, RowsBySource, SavedScans, SavedSource, ScanAnswer, ScanUse},
+    saved_scan::{
+        CaptureSubject, OnlyLive, RowsBySource, SavedIndexReads, SavedScans, SavedSource, ScanAnswer, ScanUse,
+    },
 };
 use std::convert::Infallible;
 
@@ -24,6 +26,14 @@ impl<Source: 'static, Row: 'static> SavedScans<Source, Row> for SeventhFact {
 
     fn supplies(_: SavedSource<Infallible>) -> &'static [DeclaredSource] {
         &[]
+    }
+
+    fn only_live(_: Capability) -> Option<OnlyLive> {
+        None
+    }
+
+    fn index_reads() -> Option<SavedIndexReads> {
+        None
     }
 
     fn rows(_: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {

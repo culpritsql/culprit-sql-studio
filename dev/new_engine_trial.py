@@ -28,21 +28,18 @@ POLICIES = "crates/engines/{}/portable/src"
 POLICY_FILES = ("advice_fragments.rs", "brief_rules.rs", "dialect.rs", "plan/redaction.rs", "profile.rs", "query_log.rs")
 NAMES = {'id: "sqlite"': 'id: "seventh"', ' label: "SQLite"': ' label: "Seventh"', 'debug_name: "Sqlite"': 'debug_name: "Seventh"'}
 # What a new engine may cost in shared files. A number here only goes down.
-TARGET = {"Core registry line": 1, "roster row": 1, "module line": 1, "dependency line": 2, "feature line": 2}
+TARGET = {"roster row": 1, "dependency line": 1, "feature line": 2}
 
 
 class Edit(NamedTuple):
     kind: str
     path: str
-    after: str  # The one place in the file that the line goes behind.
+    after: str | None  # The one place in the file that the line goes behind. `None` is its end.
     added: str
 
 
 EDITS = (
-    Edit("Core registry line", "crates/culprit-core/src/engines/native/registry.rs",
-         "    Registration { spec: &clickhouse::ClickHouse, policy: &clickhouse::ANALYSIS_POLICY },\n",
-         "    Registration { spec: &crate::engines::seventh::Seventh, policy: &crate::engines::seventh::ANALYSIS_POLICY },\n"),
-    Edit("roster row", "crates/culprit-portable-roster/engines.toml", '\nanswers = ["samples", "request_work"]\n', """
+    Edit("roster row", "crates/culprit-portable-roster/engines.toml", None, """
 [[engines]]
 package = "culprit-seventh-portable"
 path = "crates/engines/seventh/portable"
@@ -62,9 +59,6 @@ fact = "facts::SeventhFact"
 over = []
 answers = []
 """),
-    Edit("module line", "crates/culprit-core/src/engines/mod.rs", "\nmod postgres_family;\n", "mod seventh;\n"),
-    Edit("dependency line", "crates/culprit-core/Cargo.toml", "\n[dependencies]\n",
-         'culprit-seventh-knowledge = { path = "../engines/seventh/knowledge" }\n'),
     Edit("dependency line", "crates/culprit-workspace/Cargo.toml", "\n[dependencies]\n",
          'culprit-seventh-host = { path = "../engines/seventh/host", optional = true }\n'),
     Edit("feature line", "crates/culprit-workspace/Cargo.toml", '\nsqlite = ["dep:culprit-sqlite-host"]\n',
@@ -97,6 +91,9 @@ def apply(tree, edits):
         text = (ROOT / name).read_text(encoding="utf-8")
         for edit in edits:
             if edit.path == name:
+                if edit.after is None:
+                    text += edit.added
+                    continue
                 if text.count(edit.after) != 1:
                     sys.exit(f"{name} should have one {edit.after.strip()!r}: move this edit in {Path(__file__).name}")
                 text = text.replace(edit.after, edit.after + edit.added)
