@@ -401,10 +401,11 @@ pub fn qualify_cache_inputs(
 }
 fn focused_binding(state: RequestState) -> FocusedRequestBinding {
     match state {
-        RequestState::SameStatement => FocusedRequestBinding::Matched,
-        RequestState::Missing => FocusedRequestBinding::Matched,
+        RequestState::SameStatement | RequestState::Unverified => FocusedRequestBinding::Matched,
+        // The poll saw it with the same rights, so it isn't there any more. A later run of the same work can then be asked
+        // about.
+        RequestState::Missing => FocusedRequestBinding::ParticipantMissing,
         RequestState::Changed => FocusedRequestBinding::ParticipantChanged,
-        RequestState::Unverified => FocusedRequestBinding::Matched,
     }
 }
 pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {

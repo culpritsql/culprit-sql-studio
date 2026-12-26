@@ -193,7 +193,7 @@ async fn bound_missing_or_reused_current_actor_never_proves_outcome_or_attribute
         assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
         assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
         if defect == "missing" {
-            assert_eq!(result.binding, FocusedRequestBinding::Matched);
+            assert_eq!(result.binding, FocusedRequestBinding::ParticipantMissing);
         } else {
             assert_eq!(result.binding, FocusedRequestBinding::ParticipantChanged);
         }

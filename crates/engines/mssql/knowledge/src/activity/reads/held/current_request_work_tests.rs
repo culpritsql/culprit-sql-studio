@@ -92,7 +92,7 @@ async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work
         assert_eq!(result.outcome.membership, FocusedRequestMembership::NotObserved);
         assert_eq!(result.coverage.state, SourceState::Partial);
         if defect == "missing" {
-            assert_eq!(result.outcome.binding, FocusedRequestBinding::Matched);
+            assert_eq!(result.outcome.binding, FocusedRequestBinding::ParticipantMissing);
         } else {
             assert_eq!(result.outcome.binding, FocusedRequestBinding::ParticipantChanged);
         }
@@ -105,7 +105,9 @@ async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work
         &[("checked_request_id", Val::Null), ("work_database_id", Val::Null)],
     )]);
     let (result, mut reader) = read_native(rows, &origin).await;
-    assert!(result.unwrap().observations.is_empty());
+    let read = result.unwrap();
+    assert!(read.observations.is_empty());
+    assert_eq!(read.outcome.binding, FocusedRequestBinding::ParticipantMissing, "it ended during the read");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
