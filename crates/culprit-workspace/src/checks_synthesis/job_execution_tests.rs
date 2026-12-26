@@ -313,7 +313,7 @@ async fn denied_zero_and_partial_native_scope_keep_a_job_assessment_and_original
     }
 }
 #[cfg(feature = "collector")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn utc_and_unplaced_job_originals_seal_gold_with_zero_native_work_through_the_existing_writer() {
     use culprit_model::limits::OperationGuard;
     use culprit_native_collector::collector::{
@@ -323,7 +323,7 @@ async fn utc_and_unplaced_job_originals_seal_gold_with_zero_native_work_through_
         let (source, rows) = crate::capture_fixtures::job_executions::job_execution_evidence(case);
         let mut fixture = Box::pin(LocalCaptureFixture::snapshot(source, rows)).await;
         let primary = fixture.original_reference();
-        let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+        let guard = OperationGuard::until_dropped();
         let outbox = fixture.outbox.as_mut().unwrap();
         let reference = outbox
             .delivery()

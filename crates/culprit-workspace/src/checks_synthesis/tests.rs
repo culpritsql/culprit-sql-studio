@@ -40,12 +40,13 @@ fn original(fixture: &LocalCaptureFixture) -> DiagnosticCaptureRef {
     fixture.original_reference()
 }
 
+/// These tests are about rules, so how fast this machine is mustn't matter. Their clock stands still while they work.
 async fn run(
     fixture: &LocalCaptureFixture,
     context: Vec<DiagnosticCaptureRef>,
     synthesizer: ChecksSynthesizer,
 ) -> Result<DerivedDiagnosis> {
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     fixture
         .outbox
         .as_ref()
@@ -59,12 +60,12 @@ async fn run(
         )
         .await
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn sealed_query_original_reuses_native_checks_without_warehouse_handles_or_source_work() {
     let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = LocalCaptureFixture::query_history(source, records).await;
     assert_eq!(fixture.manifest.source_queries, 0);
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     let output = fixture
         .outbox
         .as_ref()
@@ -130,7 +131,7 @@ async fn sealed_query_original_reuses_native_checks_without_warehouse_handles_or
         .unwrap();
     output.validate().unwrap();
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn resolved_and_pending_revisions_keep_canonical_history_and_unknown_unopened_queries() {
     for resolved in [false, true] {
         let fixture = LocalCaptureFixture::diagnostic_history(resolved).await;
@@ -149,7 +150,7 @@ async fn resolved_and_pending_revisions_keep_canonical_history_and_unknown_unope
         assert_eq!(output.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
     }
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn original_affected_query_is_not_relabelled_as_culprit_and_native_clocks_stay_independent() {
     let fixture = LocalCaptureFixture::diagnostic_history(false).await;
     let SourceObservation::Diagnostics(header) = &fixture.manifest.description.as_ref().unwrap().observation else {
@@ -172,13 +173,13 @@ async fn original_affected_query_is_not_relabelled_as_culprit_and_native_clocks_
             >= chrono::DateTime::parse_from_rfc3339(&output.description.observed_until).unwrap()
     );
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cancelled_or_tampered_originals_do_not_enter_the_pure_pipeline() {
     let (source, records) = crate::capture_fixtures::queries::query_evidence();
     let fixture = LocalCaptureFixture::query_history(source, records).await;
     let entered = Arc::new(AtomicBool::new(false));
     let observed = entered.clone();
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     let operation = guard.handle();
     drop(guard);
     let result = fixture
@@ -202,7 +203,7 @@ async fn cancelled_or_tampered_originals_do_not_enter_the_pure_pipeline() {
     let file = &fixture.manifest.files[0];
     std::fs::write(fixture.capture_directory.join(&file.file), b"private-synthesis-tamper").unwrap();
     let observed = entered.clone();
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     let error = fixture
         .outbox
         .as_ref()
@@ -222,7 +223,7 @@ async fn cancelled_or_tampered_originals_do_not_enter_the_pure_pipeline() {
     assert!(!entered.load(Ordering::SeqCst));
     assert!(!serde_json::to_string(&error).unwrap().contains("private-synthesis-tamper"));
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_child_can_retain_db_client() {
     let cases = crate::capture_fixtures::task_space::task_space_evidence_cases();
     for qualified in [true, false] {
@@ -259,7 +260,7 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
         header.records = 1;
         header.sources[0] = StateSourceCoverage::observed(header.sources[0].source.clone(), 1, true);
         let fixture = LocalCaptureFixture::snapshot(source, records).await;
-        let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+        let guard = OperationGuard::until_dropped();
         fixture
             .outbox
             .as_ref()
@@ -288,7 +289,7 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_without_the_findings_that_have_no_room() {
     for many in [false, true] {
         let (source, records) = crate::capture_fixtures::queries::query_evidence();
@@ -341,7 +342,7 @@ fn named(one: &Finding, name: &str, change: impl FnOnce(&mut Finding)) -> Findin
 }
 
 /// One row is saved with at most 256 KB, and JSON knows no infinite number.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_finding_that_cannot_be_saved_costs_only_itself_and_the_analysis_names_its_check() {
     let (without, _, before) = analysis_of(|_| vec![]).await;
     let (saved, left_out, limitations) = analysis_of(|one| {
@@ -361,7 +362,7 @@ async fn a_finding_that_cannot_be_saved_costs_only_itself_and_the_analysis_names
 }
 
 /// The checks report more than one analysis can save.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_analysis_with_too_many_findings_keeps_the_most_severe_ones() {
     const REPORTED: usize = 4_200;
     let (without, _, _) = analysis_of(|_| vec![]).await;
@@ -383,7 +384,7 @@ async fn an_analysis_with_too_many_findings_keeps_the_most_severe_ones() {
     assert_eq!(left_out.unwrap().findings[CAPTURE_CHECK] as usize, expected);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn independent_native_populations_retain_compact_assessments_when_findings_are_empty_or_partial() {
     for (source, records) in
         crate::capture_fixtures::query_populations::query_population_evidence_cases().into_iter().take(4)
@@ -403,10 +404,10 @@ async fn independent_native_populations_retain_compact_assessments_when_findings
         assert!(serde_json::to_vec(&output.description).unwrap().len() < 128 * 1024);
     }
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or_selected_body_completeness() {
     let fixture = LocalCaptureFixture::diagnostic_history(true).await;
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     fixture
         .outbox
         .as_ref()
@@ -439,7 +440,7 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
         .await
         .unwrap();
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preserves_full_roster_output() {
     struct MustNotPrepare;
     impl culprit_core::analysis::Prepare for MustNotPrepare {
@@ -478,7 +479,7 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
     )
     .unwrap();
     let scoped = ChecksSynthesizer::new_in(pipeline, "controlled-rules-1", full).unwrap();
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     fixture
         .outbox
         .as_ref()

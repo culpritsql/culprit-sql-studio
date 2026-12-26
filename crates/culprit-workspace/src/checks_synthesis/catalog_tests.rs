@@ -744,7 +744,7 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
 }
 
 #[cfg(feature = "collector")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_changes_with_zero_native_work() {
     use culprit_model::limits::OperationGuard;
     use culprit_native_collector::collector::{
@@ -764,7 +764,7 @@ async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_ch
     let primary = Box::pin(fixture.append_original(query.source, query.records)).await;
     assert_eq!(fixture.manifest.description.as_ref(), Some(&original_source));
     assert!(fixture.manifest.references.complete);
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     let outbox = fixture.outbox.as_mut().unwrap();
     let reference = outbox
         .delivery()

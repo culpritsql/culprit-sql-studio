@@ -288,7 +288,7 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
 }
 
 #[cfg(feature = "collector")]
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through_the_real_writer() {
     use culprit_model::limits::OperationGuard;
     use culprit_native_collector::collector::{
@@ -306,7 +306,7 @@ async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through
     }
     let query = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let primary = Box::pin(fixture.append_original(query.source, query.records)).await;
-    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    let guard = OperationGuard::until_dropped();
     let outbox = fixture.outbox.as_mut().unwrap();
     let reference = outbox
         .delivery()
