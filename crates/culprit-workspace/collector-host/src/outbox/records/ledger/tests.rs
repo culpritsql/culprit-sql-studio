@@ -6,8 +6,8 @@ use crate::outbox::{
 use culprit_model::{
     Digest, UtcInstant, WaitClass,
     ledger::{
-        BusiestHours, Combined, Covered, HoursOfDay, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, PlanInHour,
-        PlansOfQueries,
+        BusiestHours, Combined, Covered, HoursOfDay, LastingQueryId, LedgerKey, LedgerMeasure, LedgerValue, LeftOut,
+        PlanInHour, PlansOfQueries,
     },
     workload::{
         family::{StatementId, WorkExtent},
