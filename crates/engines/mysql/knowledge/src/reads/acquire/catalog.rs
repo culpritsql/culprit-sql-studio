@@ -214,12 +214,11 @@ pub async fn indexes(
             .map(|p| {
                 let col = p.text("column_name");
                 let expr = p.text("expression");
-                let collation = p.text("collation");
                 crate::catalog::index_key_part(
                     col.as_deref(),
                     expr.as_deref(),
                     p.number("sub_part").map(|n| n as u64),
-                    collation.as_deref(),
+                    p.text("collation").as_deref() == Some("D"),
                     "?",
                 )
             })

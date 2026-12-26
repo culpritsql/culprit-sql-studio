@@ -180,14 +180,6 @@ impl PagedRead {
         } else {
             None
         };
-        let limit = u64::from(self.budget.max_snapshot_rows);
-        if let Some(all) = self.all_rows.filter(|&all| all > limit) {
-            for scope in &mut scopes {
-                if let SnapshotScope::Available { part, .. } = scope {
-                    *part = Some(SourcePart::FirstRows { of: Some(all) });
-                }
-            }
-        }
         let mut unchanged = before.same_source(&after);
         if let Some(layout) = &self.layout {
             let final_layout = self.read_layout(reader).await?;

@@ -12,6 +12,7 @@ use crate::{
 pub mod archive;
 mod changes;
 mod index_pages;
+mod index_parts;
 mod innodb_dictionary;
 mod innodb_filename;
 mod projection;
@@ -23,6 +24,7 @@ pub use changes::{
     unknown_settings_title,
 };
 pub use index_pages::IndexPages;
+pub use index_parts::IndexPart;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
 pub use projection::{apply_mixed_collations, default_sql, delete_rule, index_key_part};
@@ -244,10 +246,22 @@ impl Kind {
             Self::Partitions => "information_schema.partitions",
         }
     }
+    /// The server has one row for each column of an index, and a capture saves one for the index.
+    pub(crate) const fn joins_rows(self) -> bool {
+        matches!(self, Self::Indexes | Self::Statistics)
+    }
+
+    /// How many rows of the server a read takes for so many saved ones. Few indexes have more than four columns.
+    pub(crate) const fn native_rows(self, saved: usize) -> usize {
+        if self.joins_rows() { 4 * saved } else { saved }
+    }
+
     /// The first `limit` rows, in the same order each time. Without one the server picks which rows a limit keeps.
     pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
+        // How many rows a capture could save.
+        let count = if self.joins_rows() { "CASE WHEN SEQ_IN_INDEX=1 THEN 1 END" } else { "*" };
         let counted = |sql: String| match flavor.has_window_functions(version) {
-            true => sql.replacen("SELECT ", "SELECT COUNT(*) OVER() AS all_rows, ", 1),
+            true => sql.replacen("SELECT ", &format!("SELECT COUNT({count}) OVER() AS all_rows, "), 1),
             false => sql,
         };
         let sql = match self {
@@ -293,7 +307,7 @@ impl Kind {
     }
 }
 
-/// How many rows the source of this row has, also if the read has only the first ones. An old server can't count them
+/// How many objects the list of this row has, also if the read has only the first ones. An old server can't count them
 /// beside the rows.
 pub(crate) fn all_rows(row: &impl crate::reads::NativeEvidenceRow) -> culprit_model::Result<Option<u64>> {
     if row.has_column("all_rows") { crate::reads::row_integer(row, "all_rows").map(Some) } else { Ok(None) }
@@ -333,13 +347,14 @@ pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String
     } else {
         "NULL"
     };
-    // Expression bodies are fetched separately by interactive scans, never in the metadata export.
+    // Expression bodies are fetched separately by interactive scans, never in the metadata export. The order is that of the
+    // exact names. Otherwise the indexes of `Orders` and `orders` come mixed.
     format!(
         "SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name, CAST(NON_UNIQUE AS CHAR) AS non_unique,
         CAST(SEQ_IN_INDEX AS CHAR) AS seq, COLUMN_NAME AS column_name, COLLATION AS collation,
         CAST(SUB_PART AS CHAR) AS sub_part, INDEX_TYPE AS index_type, {visible} AS visible,
         CARDINALITY AS cardinality, {expression} AS expression FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=CAST(? AS BINARY)
-        ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"
+        ORDER BY CAST(TABLE_NAME AS BINARY), INDEX_NAME, SEQ_IN_INDEX"
     )
 }
 pub fn foreign_keys_query() -> String {
@@ -399,17 +414,14 @@ pub enum CatalogRow {
         extra: Option<String>,
         collation: Option<String>,
     },
-    IndexColumn {
+    Index {
         table: String,
         index: String,
-        ordinal: u32,
-        column: Option<String>,
-        descending: Option<bool>,
         unique: bool,
         visible: Option<bool>,
-        prefix_length: Option<Counter>,
-        cardinality: Option<Counter>,
         index_type: String,
+        /// Each with an estimate of how many different values it has together with the columns before it.
+        columns: Vec<(IndexPart, Option<Counter>)>,
     },
     ForeignKey {
         table: String,
@@ -474,8 +486,10 @@ impl CatalogRow {
             (Kind::Columns, Self::Column { table, name, ordinal, data_type, .. }) => {
                 label(table) && label(name) && *ordinal > 0 && label(data_type)
             }
-            (Kind::Indexes | Kind::Statistics, Self::IndexColumn { table, index, ordinal, column, index_type, .. }) => {
-                label(table) && label(index) && *ordinal > 0 && column.as_deref().is_none_or(label) && label(index_type)
+            (Kind::Indexes | Kind::Statistics, Self::Index { table, index, index_type, columns, .. }) => {
+                [table, index, index_type].into_iter().all(|value| label(value))
+                    && !columns.is_empty()
+                    && columns.iter().all(|(part, _)| part.is_valid())
             }
             (
                 Kind::ForeignKeys,

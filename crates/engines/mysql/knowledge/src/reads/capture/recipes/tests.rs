@@ -363,7 +363,7 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
                     let sql = paged.next_statement()?.ok_or_else(crate::invalid)?.sql;
                     let rows = if sql.contains(" AS took_us") { session.digests() } else { vec![] };
                     session.sent.push(sql);
-                    paged.decode(&rows, true, host.owner().grammar())?;
+                    paged.decode(rows, true, host.owner().grammar())?;
                     if paged.finish_stream(Ok(()))? {
                         break;
                     }

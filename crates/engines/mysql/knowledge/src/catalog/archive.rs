@@ -1,7 +1,7 @@
 //! Interpret a retained native catalog using the same table engines, index parts,
 //! collations and delete rules as live collection. Positions always refer to the
 //! original input, even when a group is sorted into column order.
-use super::{Kind, TableEngines, apply_mixed_collations, delete_rule, index_key_part};
+use super::{IndexPart, Kind, TableEngines, apply_mixed_collations, delete_rule, retained::INDEX_PARTS};
 use crate::{auto_increment, label};
 use culprit_model::{
     catalog::{
@@ -106,34 +106,33 @@ impl TableEngines {
         database: &str,
         rows: impl IntoIterator<Item = Option<&'a NativeCatalogDefinition>>,
     ) -> Projection {
-        grouped(database, rows, Kind::Indexes, "index_name", "seq", |table, name, parts| {
-            let first = parts.first()?.row;
-            if !agree(parts, &["non_unique", "index_type", "visible"]) {
+        Projection::from_rows(rows, |row| {
+            if !Kind::Indexes.owns(row, database) {
                 return None;
             }
-            let unique = match required(first, "non_unique")? {
+            let (table, name) = (required(row, "table_name")?, required(row, "index_name")?);
+            let unique = match required(row, "non_unique")? {
                 "0" => true,
                 "1" => false,
                 _ => return None,
             };
             let primary_key = name.eq_ignore_ascii_case("PRIMARY");
             let clustered = self.is_clustered(table, primary_key);
-            let cols = parts.iter().map(|part| part.index_key(name)).collect::<Option<Vec<_>>>()?;
             Some(Row::Index(Box::new(IndexStat {
                 filter_facts: None,
                 missing_parts: None,
                 schema: database.to_owned(),
                 table: table.to_owned(),
                 name: name.to_owned(),
-                kind: required(first, "index_type")?.to_ascii_lowercase(),
-                columns: cols,
+                kind: required(row, "index_type")?.to_ascii_lowercase(),
+                columns: IndexPart::keys(row.properties.get(INDEX_PARTS)?, name)?,
                 include: Vec::new(),
                 filter: None,
                 is_unique: unique,
                 is_primary_key: primary_key,
                 is_exclusion: false,
                 is_clustered: clustered,
-                is_disabled: first.properties.get("visible").is_some_and(|v| v.eq_ignore_ascii_case("NO")),
+                is_disabled: row.properties.get("visible").is_some_and(|v| v.eq_ignore_ascii_case("NO")),
                 state: None,
                 maintained: Some(true),
                 has_statistics: None,
@@ -233,28 +232,35 @@ pub fn sequences<'a>(database: &str, rows: impl IntoIterator<Item = Option<&'a N
     })
 }
 
+/// The server has one row for each column of a foreign key.
 pub fn foreign_keys<'a>(
     database: &str,
     rows: impl IntoIterator<Item = Option<&'a NativeCatalogDefinition>>,
 ) -> Projection {
-    grouped(database, rows, Kind::ForeignKeys, "name", "ordinal", |table, name, parts| {
-        let first = parts.first()?.row;
-        if !agree(parts, &["ref_schema", "ref_table", "delete_rule", "update_rule"]) {
-            return None;
-        }
-        let names =
-            |key| parts.iter().map(|part| required(part.row, key).map(str::to_owned)).collect::<Option<Vec<_>>>();
-        Some(Row::ForeignKey(ForeignKey {
-            name: name.to_owned(),
-            schema: database.to_owned(),
-            table: table.to_owned(),
-            columns: names("column_name")?,
-            ref_schema: required(first, "ref_schema")?.to_owned(),
-            ref_table: required(first, "ref_table")?.to_owned(),
-            ref_columns: names("ref_column")?,
-            delete_rule: delete_rule(first.properties.get("delete_rule").map(String::as_str)),
-        }))
-    })
+    let mut groups = BTreeMap::<(&str, &str), Vec<Part<'a>>>::new();
+    let mut output = Projection { rows: Vec::new(), complete: true };
+    for (position, row) in rows.into_iter().enumerate() {
+        let Some(row) = row.filter(|row| Kind::ForeignKeys.owns(row, database)) else {
+            output.complete = false;
+            continue;
+        };
+        let (Some(table), Some(name)) = (required(row, "table_name"), required(row, "name")) else {
+            output.complete = false;
+            continue;
+        };
+        let ordinal = required(row, "ordinal").and_then(|value| value.parse().ok()).unwrap_or_default();
+        groups.entry((table, name)).or_default().push(Part { ordinal, position, row });
+    }
+    for ((table, name), mut parts) in groups {
+        parts.sort_by_key(|part| part.ordinal);
+        let every = parts.iter().zip(1..).all(|(part, place)| part.ordinal == place);
+        let Some(key) = every.then(|| foreign_key(database, table, name, &parts)).flatten() else {
+            output.complete = false;
+            continue;
+        };
+        output.rows.push((parts.iter().map(|part| part.position).collect(), Row::ForeignKey(key)));
+    }
+    output
 }
 
 struct Part<'a> {
@@ -263,61 +269,23 @@ struct Part<'a> {
     row: &'a NativeCatalogDefinition,
 }
 
-impl Part<'_> {
-    fn index_key(&self, name: &str) -> Option<String> {
-        let props = &self.row.properties;
-        let prefix = props.get("sub_part").map(|text| text.parse::<u64>()).transpose().ok()?;
-        Some(index_key_part(
-            props.get("column_name").map(String::as_str),
-            None,
-            prefix,
-            props.get("collation").map(String::as_str),
-            &format!("(expr:{name}:{})", self.ordinal),
-        ))
+fn foreign_key(database: &str, table: &str, name: &str, parts: &[Part<'_>]) -> Option<ForeignKey> {
+    let first = parts.first()?.row;
+    let agree = |key: &str| parts.iter().all(|part| part.row.properties.get(key) == first.properties.get(key));
+    if !["ref_schema", "ref_table", "delete_rule", "update_rule"].into_iter().all(agree) {
+        return None;
     }
-}
-
-fn agree(parts: &[Part<'_>], keys: &[&str]) -> bool {
-    parts
-        .windows(2)
-        .all(|pair| keys.iter().all(|&key| pair[0].row.properties.get(key) == pair[1].row.properties.get(key)))
-}
-
-fn grouped<'a>(
-    database: &str,
-    rows: impl IntoIterator<Item = Option<&'a NativeCatalogDefinition>>,
-    kind: Kind,
-    name_key: &str,
-    ordinal_key: &str,
-    project: impl Fn(&str, &str, &[Part<'a>]) -> Option<Row>,
-) -> Projection {
-    let mut groups = BTreeMap::<(&str, &str), Vec<Part<'a>>>::new();
-    let mut output = Projection { rows: Vec::new(), complete: true };
-    for (position, row) in rows.into_iter().enumerate() {
-        let Some(row) = row.filter(|row| kind.owns(row, database)) else {
-            output.complete = false;
-            continue;
-        };
-        let (Some(table), Some(name)) = (required(row, "table_name"), required(row, name_key)) else {
-            output.complete = false;
-            continue;
-        };
-        let ordinal = required(row, ordinal_key).and_then(|value| value.parse().ok()).unwrap_or_default();
-        groups.entry((table, name)).or_default().push(Part { ordinal, position, row });
-    }
-    for ((table, name), mut parts) in groups {
-        parts.sort_by_key(|part| part.ordinal);
-        if !parts.iter().enumerate().all(|(index, part)| part.ordinal as usize == index + 1) {
-            output.complete = false;
-            continue;
-        }
-        let Some(row) = project(table, name, &parts) else {
-            output.complete = false;
-            continue;
-        };
-        output.rows.push((parts.iter().map(|part| part.position).collect(), row));
-    }
-    output
+    let names = |key| parts.iter().map(|part| required(part.row, key).map(str::to_owned)).collect::<Option<Vec<_>>>();
+    Some(ForeignKey {
+        name: name.to_owned(),
+        schema: database.to_owned(),
+        table: table.to_owned(),
+        columns: names("column_name")?,
+        ref_schema: required(first, "ref_schema")?.to_owned(),
+        ref_table: required(first, "ref_table")?.to_owned(),
+        ref_columns: names("ref_column")?,
+        delete_rule: delete_rule(first.properties.get("delete_rule").map(String::as_str)),
+    })
 }
 
 #[cfg(test)]
@@ -337,14 +305,13 @@ mod tests {
         }
     }
 
-    fn index(seq: &str, column: &str) -> NativeCatalogDefinition {
+    fn index(columns: &str) -> NativeCatalogDefinition {
         definition(
             Kind::Indexes,
             &[
                 ("table_name", "invoices"),
                 ("index_name", "PRIMARY"),
-                ("column_name", column),
-                ("seq", seq),
+                ("columns", columns),
                 ("index_type", "BTREE"),
                 ("non_unique", "0"),
             ],
@@ -352,33 +319,38 @@ mod tests {
     }
 
     #[test]
-    fn original_positions_follow_sorted_index_parts_and_only_observed_storage_proves_clustering() {
+    fn a_saved_index_names_its_columns_in_their_order_and_only_observed_storage_proves_clustering() {
         let mut engines = TableEngines::default();
-        let first = index("1", "company");
-        let mut second = index("2", "id");
-        second.properties.insert("collation".into(), "D".into());
-        let positions = [Some(&second), Some(&first)];
-        let before = engines.project_indexes("sales", positions);
+        let saved = index(
+            r#"[{"ordinal":1,"column":"company","descending":false,"prefix_length":"12"},
+                {"ordinal":2,"column":"id","descending":true},{"ordinal":3}]"#,
+        );
+        let before = engines.project_indexes("sales", [Some(&saved)]);
         let [(_, Row::Index(unproven))] = before.rows.as_slice() else { panic!("full key") };
         assert!(!unproven.is_clustered);
         engines.record("invoices", "InnoDB");
-        let projected = engines.project_indexes("sales", positions);
+        let projected = engines.project_indexes("sales", [Some(&saved)]);
         assert!(projected.complete);
         let [(receipts, Row::Index(primary))] = projected.rows.as_slice() else { panic!("full key") };
-        assert_eq!(receipts, &[1, 0]);
-        assert_eq!(primary.columns, ["company", "id DESC"]);
+        assert_eq!(receipts, &[0]);
+        assert_eq!(primary.columns, ["company(12)", "id DESC", "(expr:PRIMARY:3)"]);
         assert!(primary.is_primary_key && primary.is_clustered && primary.is_unique);
-        assert!(!engines.project_indexes("archive", positions).complete);
+        assert!(!engines.project_indexes("archive", [Some(&saved)]).complete);
     }
 
     #[test]
-    fn gaps_duplicates_and_inconsistent_parent_rows_cannot_prove_a_key() {
+    fn an_index_without_one_of_its_columns_proves_no_key() {
         let engines = TableEngines::default();
-        let first = index("1", "company");
-        for bad in [index("1", "id"), index("3", "id")] {
-            let projected = engines.project_indexes("sales", [Some(&first), Some(&bad)]);
-            assert!(!projected.complete && projected.rows.is_empty());
+        let (first, second) = (r#"{"ordinal":1,"column":"company"}"#, r#"{"ordinal":2,"column":"id"}"#);
+        for parts in [vec![second], vec![first, first], vec![second, first], vec![first, r#"{"ordinal":3}"#], vec![]] {
+            let saved = index(&format!("[{}]", parts.join(",")));
+            let projected = engines.project_indexes("sales", [Some(&saved)]);
+            assert!(!projected.complete && projected.rows.is_empty(), "{parts:?}");
         }
+    }
+
+    #[test]
+    fn gaps_duplicates_and_inconsistent_parent_rows_cannot_prove_a_foreign_key() {
         let fk = |ordinal: &str, column: &str, parent: &str| {
             definition(
                 Kind::ForeignKeys,
@@ -401,6 +373,10 @@ mod tests {
         assert_eq!(receipts, &[1, 0]);
         assert_eq!(key.ref_columns, ["company", "id"]);
         assert_eq!(key.delete_rule.as_deref(), Some("CASCADE"));
+        for bad in [fk("1", "id", "customers"), fk("3", "id", "customers")] {
+            let projected = foreign_keys("sales", [Some(&first), Some(&bad)]);
+            assert!(!projected.complete && projected.rows.is_empty());
+        }
         second.properties.insert("ref_table".into(), "staff".into());
         let invalid = foreign_keys("sales", [Some(&first), Some(&second)]);
         assert!(!invalid.complete && invalid.rows.is_empty());

@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 mod context;
 mod digests;
+mod joined;
 use digests::DigestRead;
 pub use digests::EarlierDigests;
 pub(super) mod statements;
@@ -143,6 +144,11 @@ impl Recipe {
     fn places(self, budget: &CollectionBudget) -> u32 {
         if self == Self::Statements { listed_within(budget) } else { budget.max_snapshot_rows }
     }
+    /// The most rows that the server sends for a list that doesn't choose its digests.
+    fn row_limit(self, budget: &CollectionBudget) -> usize {
+        let saved = budget.max_snapshot_rows as usize + 1;
+        if let Self::Catalog(kind) = self { kind.native_rows(saved) } else { saved }
+    }
     fn reads_digests(self) -> bool {
         matches!(self, Self::Statements | Self::Definitions)
     }
@@ -156,8 +162,8 @@ impl Recipe {
         match self {
             Self::Settings => native::settings::query(flavor),
             Self::Replication => Ok(native::replication::query(flavor, version).into()),
-            Self::Catalog(kind) => Ok(kind.query(flavor, version, budget.max_snapshot_rows as usize + 1)),
-            Self::Operational(kind) => Ok(kind.query(flavor, version, budget.max_snapshot_rows as usize + 1)),
+            Self::Catalog(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
+            Self::Operational(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
             Self::Statements => {
                 let (layout, list, limit) = digests.ok_or_else(native::invalid)?;
                 layout.counters_query(list, limit)
@@ -178,9 +184,8 @@ impl Recipe {
         let database = &meta.connection.database_name;
         let flavor = meta.connection.flavor;
         match self {
-            Self::Catalog(kind) => {
-                native::catalog::retained(kind, row, database).map(|row| MysqlSnapshotRow::Catalog(kind, row))
-            }
+            // An index has several rows, see `NativeStreams::objects`.
+            Self::Catalog(_) => Err(native::invalid()),
             Self::Replication => native::replication::channel(row, flavor).map(MysqlSnapshotRow::Replication),
             Self::Operational(kind) => {
                 kind.decode(row, database, flavor, meta.member.as_ref()).map(MysqlSnapshotRow::Operational)
@@ -263,13 +268,11 @@ pub struct PagedRead {
     digests: Option<DigestRead>,
     /// Only a read of the statement counters looks at it.
     earlier: Option<Arc<EarlierDigests>>,
-    /// How many rows a catalog has in all.
-    all_rows: Option<u64>,
     budget: CollectionBudget,
 }
 
-/// The session's own setup, the native context at both ends and one list. A database with more tables or columns of
-/// indexes than this keeps the first ones by name, and the capture says how many there are.
+/// The session's own setup, the native context at both ends and one list. A database with more tables or indexes than
+/// this keeps the first ones by name, and the capture says how many there are.
 ///
 /// On MySQL 8.0 and 8.4 and MariaDB 10.6 to 11.8, each list of 2,000 tables with 8,000 columns of indexes took up to 0.1 s
 /// of CPU. With 20,000 tables MySQL needed 0.3 to 1.4 s. MariaDB opens each table for its part of the list and needed more
@@ -300,7 +303,6 @@ impl PagedRead {
             layout: None,
             digests: None,
             earlier: None,
-            all_rows: None,
             budget: budget.clone(),
         }
     }
@@ -374,7 +376,7 @@ impl PagedRead {
                 Recipe::Operational(_) | Recipe::Settings | Recipe::Replication => vec![],
             },
             sql,
-            row_limit: digests.map_or(self.budget.max_snapshot_rows + 1, |(_, _, limit)| limit) as usize,
+            row_limit: digests.map_or(recipe.row_limit(&self.budget), |(_, _, limit)| limit as usize),
         })
     }
 }

@@ -160,9 +160,9 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
                 }
             };
             self.check_held_profile()?;
-            let rows = self.read.decode(&batch.rows, batch.complete, self.connector.owner.grammar())?;
+            let rows = self.read.decode(batch.rows, batch.complete, self.connector.owner.grammar())?;
             let complete = batch.complete && self.read.finish_stream(Ok(()))?;
-            if batch.complete && !complete && rows.is_empty() {
+            if rows.is_empty() && !complete {
                 continue;
             }
             return Ok(ReadBatch { rows, complete });

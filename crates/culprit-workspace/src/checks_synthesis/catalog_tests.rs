@@ -1245,23 +1245,20 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
     .await;
 
     let my_idx = |table: &str, name: &str, col: Option<&str>| {
-        let id = NativeIdentity::new(format!("[\"{table}\",\"{name}\",\"1\"]")).qualified("schema", "shop");
-        let mut props = std::collections::BTreeMap::from([
+        let id = NativeIdentity::new(format!("[\"{table}\",\"{name}\"]")).qualified("schema", "shop");
+        let column = col.map(|column| format!(",\"column\":\"{column}\"")).unwrap_or_default();
+        let props = std::collections::BTreeMap::from([
             ("table_name".into(), table.into()),
             ("index_name".into(), name.into()),
             ("non_unique".into(), "1".into()),
-            ("seq".into(), "1".into()),
-            ("collation".into(), "A".into()),
+            ("columns".into(), format!("[{{\"ordinal\":1{column},\"descending\":false}}]")),
             ("index_type".into(), "BTREE".into()),
             ("visible".into(), "YES".into()),
         ]);
-        if let Some(c) = col {
-            props.insert("column_name".into(), c.into());
-        }
         let rec = NativeCatalogCounters {
             catalog: NativeCatalogDefinition {
                 identity: id.clone(),
-                object_type: "index-column".into(),
+                object_type: "index".into(),
                 properties: props,
                 definition: None,
                 predicate: None,
@@ -1273,7 +1270,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
                 identity: id,
                 scope: MeasurementScope::Database,
                 counters: vec![],
-                properties: std::collections::BTreeMap::from([("object_type".into(), "index-column".into())]),
+                properties: std::collections::BTreeMap::from([("object_type".into(), "index".into())]),
             },
         };
         TelemetryRecord::Operational(culprit_core::Observation::sample(
@@ -1282,7 +1279,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
             culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
         ))
     };
-    // Includes both an index backing `account_code` AND a functional index (`column_name` absent).
+    // Includes both an index backing `account_code` AND a functional index (its `column` is absent).
     let idx_cap = capture(
         my_snap(SnapshotDataset::Indexes, "information_schema.statistics", 2),
         vec![

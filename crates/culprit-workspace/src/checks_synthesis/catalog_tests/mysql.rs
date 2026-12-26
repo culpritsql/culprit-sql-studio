@@ -80,19 +80,21 @@ pub(in crate::checks_synthesis) fn table(name: &str, columns: &[&str], indexes: 
         let fact = ObjectDefinitionFact::NativeCatalog(Box::new(column));
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(COLUMNS.into(), fact).unwrap())
     };
-    let part = |index: &str, position: &str, column: &str| {
-        let named = [("table_name", name), ("index_name", index), ("non_unique", "1"), ("seq", position)];
-        let shape = [("column_name", column), ("collation", "A"), ("index_type", "BTREE"), ("visible", "YES")];
-        let id = format!("[\"{name}\",\"{index}\",\"{position}\"]");
-        counted(INDEXES, definition(&id, "index-column", &[named, shape].concat()), vec![])
+    let index = |&(index, columns): &(&str, &[&str])| {
+        let part = |(at, column): (usize, &&str)| {
+            format!(r#"{{"ordinal":{},"column":"{column}","descending":false}}"#, at + 1)
+        };
+        let columns = columns.iter().enumerate().map(part).collect::<Vec<_>>().join(",");
+        let columns = format!("[{columns}]");
+        let named = [("table_name", name), ("index_name", index), ("non_unique", "1"), ("columns", &columns)];
+        let shape = [("index_type", "BTREE"), ("visible", "YES")];
+        let id = format!("[\"{name}\",\"{index}\"]");
+        counted(INDEXES, definition(&id, "index", &[&named[..], &shape].concat()), vec![])
     };
-    let parts = indexes.iter().flat_map(|&(index, columns)| {
-        numbered(columns).into_iter().map(move |(position, column)| part(index, &position, &column))
-    });
     [
         saved(SnapshotDataset::Tables, TABLES, vec![table]),
         saved(SnapshotDataset::Columns, COLUMNS, numbered(columns).into_iter().map(column).collect()),
         saved(SnapshotDataset::ForeignKeys, KEYS, vec![]),
-        saved(SnapshotDataset::Indexes, INDEXES, parts.collect()),
+        saved(SnapshotDataset::Indexes, INDEXES, indexes.iter().map(index).collect()),
     ]
 }

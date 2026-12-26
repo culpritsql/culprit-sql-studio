@@ -1,6 +1,6 @@
 //! Native catalog identity, allowlisted attributes and observed gauges.
 
-use super::{CatalogRow, Kind};
+use super::{CatalogRow, IndexPart, Kind};
 use crate::invalid;
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, Result,
@@ -8,6 +8,9 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample},
 };
 use std::collections::BTreeMap;
+
+/// The property with the columns of an index, see `IndexPart`.
+pub(super) const INDEX_PARTS: &str = "columns";
 
 impl Kind {
     /// Select only the native columns declared for this recipe. Keep the original text spelling
@@ -24,7 +27,7 @@ impl Kind {
         let keys: &[&str] = match self {
             Self::Tables => &["name"],
             Self::Objects => &["name", "routine_type"],
-            Self::Indexes | Self::Statistics => &["table_name", "index_name", "seq"],
+            Self::Indexes | Self::Statistics => &["table_name", "index_name"],
             Self::Columns => &["table_name", "name"],
             Self::Histograms => &["table_name", "column_name"],
             Self::ForeignKeys => &["table_name", "name", "column_name"],
@@ -37,6 +40,10 @@ impl Kind {
             if let Some(value) = column(name)? {
                 properties.insert(name.into(), value);
             }
+        }
+        if let CatalogRow::Index { columns, .. } = row {
+            let parts: Vec<&IndexPart> = columns.iter().map(|(part, _)| part).collect();
+            properties.insert(INDEX_PARTS.into(), serde_json::to_string(&parts).map_err(|_| invalid())?);
         }
         let identity_parts = keys.iter().map(|key| column(key)).collect::<Result<Vec<_>>>()?;
         if identity_parts.iter().all(Option::is_none) {
@@ -65,14 +72,14 @@ impl Kind {
     pub fn object_type(self) -> &'static str {
         match self {
             Self::Tables => "table",
-            Self::Indexes => "index-column",
+            Self::Indexes => "index",
             Self::Columns => "column",
             Self::ForeignKeys => "foreign-key-column",
             Self::Checks => "check-constraint",
             Self::Objects => "routine",
             Self::Triggers => "trigger",
             Self::Partitions => "partition",
-            Self::Statistics => "index-column-statistics",
+            Self::Statistics => "index-statistics",
             Self::Histograms => "column-histogram",
             Self::Sequences => "auto-increment",
         }
@@ -82,17 +89,7 @@ impl Kind {
         match self {
             Self::Tables => &["name", "engine", "table_type", "has_pk"],
             Self::Columns => &["table_name", "name", "data_type", "nullable", "extra", "ordinal", "collation_name"],
-            Self::Indexes | Self::Statistics => &[
-                "table_name",
-                "index_name",
-                "non_unique",
-                "seq",
-                "column_name",
-                "collation",
-                "sub_part",
-                "index_type",
-                "visible",
-            ],
+            Self::Indexes | Self::Statistics => &["table_name", "index_name", "non_unique", "index_type", "visible"],
             Self::ForeignKeys => &[
                 "table_name",
                 "name",
@@ -118,29 +115,26 @@ impl Kind {
     }
     fn counters(self, row: &CatalogRow) -> Vec<NativeCounterSample> {
         use CatalogRow::*;
+        let gauge = |key: &str, value: Counter, unit, name: &str| {
+            NativeCounterSample::gauge(key, value.get(), unit, MeasurementScope::Database, self.source(), name)
+        };
         let samples: Vec<(&str, Option<Counter>, CounterUnit)> = match row {
             Table { row_estimate, data_bytes, index_bytes, .. } => vec![
                 ("row_estimate", *row_estimate, CounterUnit::Count),
                 ("data_bytes", *data_bytes, CounterUnit::Bytes),
                 ("index_bytes", *index_bytes, CounterUnit::Bytes),
             ],
-            IndexColumn { cardinality, .. } => vec![("cardinality", *cardinality, CounterUnit::Count)],
+            Index { columns, .. } => {
+                let of_part = |(part, cardinality): &(IndexPart, Option<Counter>)| {
+                    let key = format!("cardinality_{}", part.ordinal);
+                    Some(gauge(&key, (*cardinality)?, CounterUnit::Count, "cardinality"))
+                };
+                return columns.iter().filter_map(of_part).collect();
+            }
             AutoIncrement { next_value, .. } => vec![("next_value", Some(*next_value), CounterUnit::Count)],
             Histogram { buckets, .. } => vec![("buckets", *buckets, CounterUnit::Count)],
             _ => Vec::new(),
         };
-        samples
-            .into_iter()
-            .filter_map(|(name, value, unit)| {
-                Some(NativeCounterSample::gauge(
-                    name,
-                    value?.get(),
-                    unit,
-                    MeasurementScope::Database,
-                    self.source(),
-                    name,
-                ))
-            })
-            .collect()
+        samples.into_iter().filter_map(|(name, value, unit)| Some(gauge(name, value?, unit, name))).collect()
     }
 }

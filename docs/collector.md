@@ -2021,10 +2021,10 @@ capture of a SQLite file fails at its row limit too.
 
 The reads of tables and indexes of PostgreSQL, YugabyteDB, MySQL and MariaDB run by themselves every six hours and take
 up to 10,000 rows in one second. PostgreSQL begins with the largest ones and looks no further one up after 0.6 seconds, so a very
-large database gives a part and not a failed read. MySQL's and MariaDB's list of indexes has one row for each column of
-an index. In a database with more rows than that, the source says how many there are. MariaDB opens each table to
-list it: 2,000 tables took 0.03 seconds, and 20,000 more than the one second, so there the source says that the read
-took too long and how long it was allowed to take. YugabyteDB has to put its whole list together before the first row
+large database gives a part and not a failed read. In a MySQL or MariaDB database with more tables or indexes than that,
+the source says how many there are. An index is one row there too, with its columns in their order. MariaDB opens each
+table to list it: 2,000 tables took 0.03 seconds, and 20,000 more than the one second, so there the source says that the
+read took too long and how long it was allowed to take. YugabyteDB has to put its whole list together before the first row
 comes, which took up to 0.5 seconds for 2,000 tables with 6,000 indexes. If it needs more than the second, the read fails
 at its limit.
 

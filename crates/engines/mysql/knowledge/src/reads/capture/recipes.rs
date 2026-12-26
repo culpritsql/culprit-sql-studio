@@ -95,7 +95,7 @@ reads! {
     "mysql.objects", 1, Investigation, [Snapshot(Catalog(Kind::Objects))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.statistics", 1, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.statistics", 2, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.sequences", 1, Investigation, [Snapshot(Catalog(Kind::Sequences))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
 }
 
