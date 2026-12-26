@@ -4254,7 +4254,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write(knowledge + "Cargo.toml", '[package]\nname = "culprit-postgres-knowledge"')
         self.write(knowledge + "src/lib.rs", "pub mod facts;")
         native = self.write(knowledge + "src/facts.rs", "pub enum PostgresFact<Actor> { Sample(Actor) }")
-        BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
+        for bound in ("// No fact", facade.read_text(), facade.read_text().replace("::PostgresFact<", "::rows::FactIn<")):
+            facade.write_text(bound)
+            BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))
         native.write_text("pub type PostgresFact<Actor> = Actor;")
         with self.assertRaisesRegex(RuntimeError, "must bind PostgresFact to its Knowledge declaration"):
             BOUNDARIES.verify_engine_fact_catalogs(self.root, BOUNDARIES.RustSources(self.root))

@@ -4504,11 +4504,13 @@ def verify_engine_fact_catalogs(root, rust):
         fact = f"{engine.capitalize()}Fact"
         facade = rust.read(fact_file).code
         enums = pub_enum.findall(facade)
+        if not enums and not re.search(rf"\b{fact}\b", facade):
+            continue
         knowledge_crate = "culprit_mssql" if engine == "mssql" else f"culprit_{engine}_knowledge"
         knowledge_import = rf"(?m)^\s*use\s+{knowledge_crate}\s*::\s*(evidence|facts)\s*::\s*{fact}\s*;"
         knowledge_binding = (
             rf"\bpub\s+type\s+{fact}\s*=\s*{knowledge_crate}\s*::"
-            rf"\s*(evidence|facts)\s*::\s*{fact}\s*<[^;]+>;")
+            rf"\s*(evidence|facts)\s*::\s*(?:{fact}|rows\s*::\s*FactIn)\s*<[^;]+>;")
         binding = knowledge_binding if engine in {"mssql", "mysql", "postgres"} else knowledge_import
         imports = re.findall(binding, facade)
         if not enums and len(imports) == 1:
