@@ -53,21 +53,25 @@ fn scenario(peers: usize) -> Scenario {
 }
 
 fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
-    scenario_of(actor(), peers, role)
+    scenario_of(actor(), peers, 1, role)
 }
 
-fn scenario_of(mut waiter: ActivityObservation, peers: usize, role: Option<bool>) -> Scenario {
+/// The first `blockers` of the peers are the ones that the waiter names.
+fn scenario_of(mut waiter: ActivityObservation, peers: usize, blockers: usize, role: Option<bool>) -> Scenario {
+    let session = |index: usize| NativeActivityIdentity {
+        id: (52 + index).to_string(),
+        generation: format!("2020-01-01T07:{:02}:{:02}.1533333", (52 + index) / 60, (52 + index) % 60),
+    };
     waiter.command = None;
-    waiter.wait.as_mut().unwrap().owners =
-        vec![ActivityWaitOwner::Session { id: "52".into(), generation: Some("2020-01-01T07:00:52.1533333".into()) }];
+    waiter.wait.as_mut().unwrap().owners = (0..blockers)
+        .map(session)
+        .map(|owner| ActivityWaitOwner::Session { id: owner.id, generation: Some(owner.generation) })
+        .collect();
     let rows = std::iter::once(waiter).chain((0..peers).map(|index| {
-        let id = (52 + index).to_string();
         let mut row = actor();
         row.command = None;
-        row.key.session = NativeActivityIdentity {
-            id: id.clone(),
-            generation: format!("2020-01-01T07:{:02}:{:02}.1533333", (52 + index) / 60, (52 + index) % 60),
-        };
+        row.key.session = session(index);
+        let id = row.key.session.id.clone();
         row.key.request.as_mut().unwrap().generation = format!("request-generation-{id}");
         row.statement_identity = Some(NativeIdentity::new(format!("statement-{id}")));
         row.wait = None;
@@ -106,7 +110,7 @@ fn scenario_of(mut waiter: ActivityObservation, peers: usize, role: Option<bool>
         &observed.checkpoint,
         "2020-01-01T00:02:03Z",
         None,
-        None,
+        Some(&frame_evidence(&baseline, true)),
     )
     .unwrap();
     Scenario {
@@ -206,6 +210,18 @@ pub(super) fn answered() -> (DiagnosticEpisode, DiagnosticEpisode) {
     let writers =
         analyze_diagnostic_own_answer(&source, &input, &rows, page, "2020-01-01T00:04:00Z", None, None).unwrap();
     (page.episodes[0].clone(), writers.checkpoint.episodes[0].clone())
+}
+
+/// Who blocked the waiter, as the answer about the page says.
+fn blockers(episode: &DiagnosticEpisode) -> Vec<DiagnosticEvidenceRef> {
+    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
+        blocking_contexts,
+        ..
+    }))) = &episode.report
+    else {
+        panic!("expected a mapped page")
+    };
+    blocking_contexts.clone()
 }
 
 fn frame_evidence(baseline: &Baseline, read_complete: bool) -> ActivityFrameEvidence<'_> {
@@ -377,14 +393,14 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
 fn a_waiter_between_commands_leaves_only_the_other_requests_as_possible_writers() {
     let mut waiter = actor();
     waiter.statement_identity = None;
-    let scenario = scenario_of(waiter.clone(), 2, Some(true));
+    let scenario = scenario_of(waiter.clone(), 2, 1, Some(true));
     let mapped = &scenario.mapped.checkpoint.episodes[0];
     assert!(mapped.report.is_some(), "the page of the wait is reported without a statement");
     let focus = writer_focus(&scenario);
     assert_eq!(focus.candidates.iter().map(|writer| writer.key.session.id.as_str()).collect::<Vec<_>>(), ["52", "53"]);
     assert!(focus.is_valid());
 
-    let alone = scenario_of(waiter, 0, Some(true));
+    let alone = scenario_of(waiter, 0, 1, Some(true));
     assert_eq!(
         writers_of(&alone.page_source, &alone.page, &alone.page_ref, &frame_evidence(&alone.baseline, true)).unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable),
@@ -573,9 +589,16 @@ fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
         EngineFact::Mssql(MssqlFact::PageWait(Box::new(page.clone()))),
     ));
     let row = || DiagnosticOriginalRow { reference: &scenario.page_ref, record: &record };
+    let poll = frame_evidence(&scenario.baseline, true);
     let verify =
-        |rows: &[DiagnosticOriginalRow<'_>]| episode.verify_focused_rows(&scenario.page_source, rows).map(|_| ());
+        |rows: &[DiagnosticOriginalRow<'_>]| episode.verify_focused_rows(&scenario.page_source, rows, Some(&poll));
     verify(&[row()]).unwrap();
+    let Some(DiagnosticReport::Native(answer)) = &episode.report else { panic!("expected a mapped page") };
+    assert!(episode.answer_can_be_about(answer, &scenario.page_source, &record));
+    assert!(
+        episode.verify_focused_rows(&scenario.page_source, &[row()], None).is_err(),
+        "one row that fits proves nothing about those who blocked the waiter"
+    );
     assert!(verify(&[]).is_err());
     assert!(verify(&[row(), row()]).is_err());
     let mut substituted = scenario.page_ref.clone();
@@ -612,16 +635,9 @@ fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
 
 #[test]
 fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_without_resolving_the_wait() {
-    let mut scenario = scenario(2);
+    let scenario = scenario(2);
     let blocker = scenario.baseline.2[1].0.clone();
-    let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
-        blocking_contexts,
-        ..
-    }))) = &mut scenario.mapped.checkpoint.episodes[0].report
-    else {
-        panic!()
-    };
-    blocking_contexts.push(blocker.clone());
+    assert_eq!(blockers(&scenario.mapped.checkpoint.episodes[0]), [blocker.clone()]);
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
     let update = analyze_diagnostic_own_answer(
@@ -644,7 +660,8 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     let report = episode.report.as_ref().unwrap();
     let record = TelemetryRecord::Operational(row);
     let primary = || DiagnosticOriginalRow { reference: &reference, record: &record };
-    episode.verify_focused_rows(&source, &[primary()]).unwrap();
+    let poll = frame_evidence(&scenario.baseline, true);
+    episode.verify_focused_rows(&source, &[primary()], Some(&poll)).unwrap();
     assert_eq!(report.references().filter(|candidate| **candidate == blocker).count(), 1);
     assert!(report.references().any(|candidate| *candidate == scenario.page_ref));
     assert!(report.references().all(|candidate| update.revisions[0].inputs.contains(candidate)));
@@ -653,19 +670,50 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     assert_eq!(restored, update.checkpoint);
     let restored_report = restored.episodes[0].report.as_ref().unwrap();
     let restored_episode = &restored.episodes[0];
-    restored_episode.verify_focused_rows(&source, &[primary()]).unwrap();
-    assert!(restored_episode.verify_focused_rows(&source, &[primary(), primary()]).is_err());
-    let mut incomplete = restored_report.clone();
-    let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters { candidates, .. })) =
-        &mut incomplete
-    else {
-        panic!()
-    };
-    assert!(candidates.pop().is_some());
-    assert!(incomplete.is_valid());
-    let mut changed = restored_episode.clone();
-    changed.report = Some(incomplete);
-    assert!(changed.verify_focused_rows(&source, &[primary()]).is_err());
+    restored_episode.verify_focused_rows(&source, &[primary()], Some(&poll)).unwrap();
+    assert!(restored_episode.verify_focused_rows(&source, &[primary(), primary()], Some(&poll)).is_err());
+    assert!(restored_episode.verify_focused_rows(&source, &[primary()], None).is_err());
+    for left_out in ["candidate", "blocker"] {
+        let mut incomplete = restored_report.clone();
+        let DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWaitWriters {
+            candidates,
+            blocking_contexts,
+            ..
+        })) = &mut incomplete
+        else {
+            panic!()
+        };
+        let role = if left_out == "candidate" { candidates } else { blocking_contexts };
+        assert!(role.pop().is_some());
+        assert!(incomplete.is_valid());
+        let mut changed = restored_episode.clone();
+        changed.report = Some(incomplete);
+        assert!(changed.verify_focused_rows(&source, &[primary()], Some(&poll)).is_err(), "{left_out}");
+    }
+}
+
+#[test]
+fn a_saved_answer_still_has_its_rows_when_the_same_rows_lead_to_another_verdict() {
+    let scenario = scenario(2);
+    let poll = frame_evidence(&scenario.baseline, true);
+    let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
+    let (page, writers) = answered();
+    let of_page = super::page_record(&scenario.page);
+    let of_writers = TelemetryRecord::Operational(row);
+    for (episode, source, reference, record) in
+        [(page, &scenario.page_source, &scenario.page_ref, &of_page), (writers, &source, &reference, &of_writers)]
+    {
+        assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Analyzed);
+        let mut judged_before = episode.clone();
+        judged_before.analysis = DiagnosticAnalysisStatus::Partial;
+        judged_before.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+        assert!(judged_before.is_valid());
+        for saved in [episode, judged_before] {
+            saved
+                .verify_focused_rows(source, &[DiagnosticOriginalRow { reference, record }], Some(&poll))
+                .unwrap_or_else(|error| panic!("{:?}: {error:?}", saved.analysis));
+        }
+    }
 }
 
 #[test]
@@ -826,14 +874,17 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(episode.latest, scenario.before.episodes[0].latest);
     assert!(episode.recovery.is_none());
-    episode
-        .verify_focused_rows(&source, &[DiagnosticOriginalRow { reference: &reference, record: &exported.record }])
-        .unwrap();
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &exported.record }];
+    episode.verify_focused_rows(&source, &rows, Some(&frame_evidence(&scenario.baseline, true))).unwrap();
 }
 
 #[test]
 fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_input_policy() {
-    let scenario = scenario(culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
+    use culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS as LIMIT;
+    let scenario = scenario_of(actor(), LIMIT + 1, LIMIT, Some(true));
+    let mut contexts = blockers(&scenario.mapped.checkpoint.episodes[0]);
+    assert_eq!(contexts.len(), LIMIT);
+    contexts.push(scenario.baseline.2[LIMIT + 1].0.clone());
     let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let SourceObservation::Snapshot {
         header: None,
@@ -847,7 +898,7 @@ fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_in
         observation: reference.clone(),
         page: Box::new(scenario.page_ref.clone()),
         candidates: focus.candidates.iter().map(|candidate| candidate.parent.clone()).collect(),
-        blocking_contexts: scenario.baseline.2[1..].iter().map(|(reference, _)| reference.clone()).collect(),
+        blocking_contexts: contexts,
     }));
     assert!(report.references().count() < MAX_DIAGNOSTIC_INPUTS);
     assert!(!report.is_valid(), "the separate historical-context role remains bounded");
@@ -862,12 +913,8 @@ fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_in
     assert!(report.is_valid());
     let mut checked = scenario.mapped.checkpoint.episodes[0].clone();
     checked.report = Some(report);
-    checked
-        .verify_focused_rows(
-            &source,
-            &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }],
-        )
-        .unwrap();
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }];
+    checked.verify_focused_rows(&source, &rows, Some(&frame_evidence(&scenario.baseline, true))).unwrap();
 }
 
 #[test]

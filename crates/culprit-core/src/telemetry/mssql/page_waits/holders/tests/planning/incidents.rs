@@ -536,12 +536,10 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         assert!(revision.inputs.contains(&scenario.page_ref));
         assert!(revision.inputs.contains(&scenario.refs[0]));
         assert!(revision.inputs.contains(&reference));
-        episode
-            .verify_focused_rows(
-                &source,
-                &[crate::telemetry::DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
-            )
-            .unwrap();
+        let rows = [crate::telemetry::DiagnosticOriginalRow { reference: &reference, record: &exported.record }];
+        let poll = scenario.frame(true);
+        episode.verify_focused_rows(&source, &rows, Some(&poll)).unwrap();
+        assert!(episode.verify_focused_rows(&source, &rows, None).is_err(), "the poll shows the task that waited");
         assert!(episode.leads_on_from().is_none(), "the holder is the last question about a task");
         for read in SourceReadQuestion::all() {
             assert!(episode.source_read_focus(read).unwrap().is_none(), "{read:?}");

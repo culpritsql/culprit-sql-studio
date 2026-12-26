@@ -47,6 +47,20 @@ impl Provable<CollectionDescription, ActivityObservation, EngineFact> for Diagno
     }
 }
 
+impl DiagnosticFocus {
+    /// Whether the row of a later read that this question was made from contradicts it. `None` if it wasn't made from
+    /// this row. A row that doesn't contradict it proves nothing, see [`is_proven`].
+    pub(crate) fn is_contradicted_by(
+        &self,
+        reference: &DiagnosticEvidenceRef,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> Option<bool> {
+        let fits = || source.later_row(reference, record).is_some_and(|row| self.is_shown_by_row(&row));
+        (self.built_from()?.row? == reference).then(|| !fits())
+    }
+}
+
 /// The host itself checks a signal that every engine can have.
 impl BuildsOn for DiagnosticSignal {
     fn built_from(&self) -> Option<BuiltFrom<'_>> {
@@ -97,7 +111,7 @@ impl CollectionDescription {
         }
     }
 
-    pub(super) fn later_row<'a>(
+    pub(in crate::telemetry) fn later_row<'a>(
         &'a self,
         reference: &'a DiagnosticEvidenceRef,
         record: &'a TelemetryRecord,

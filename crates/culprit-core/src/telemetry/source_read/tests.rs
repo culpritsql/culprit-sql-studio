@@ -212,7 +212,8 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                 .iter()
                 .zip(&result_rows)
                 .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
+            None
         )
     );
     episode.report = Some(report);

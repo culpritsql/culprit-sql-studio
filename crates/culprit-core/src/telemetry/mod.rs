@@ -189,7 +189,7 @@ pub use diagnostics::{
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
     DiagnosticSourceKind, EngineCondition, EngineConditionSource, EngineDiagnosis, EngineIncident, EngineSignal,
     MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticSignal, OriginalObservationVerdict, PostgresDiagnosticSignal,
-    ProviderIncident, ProviderIncidentSource, ReportActivityEvidence, diagnostic_original_input_qualification,
+    ProviderIncident, ProviderIncidentSource, diagnostic_original_input_qualification,
     diagnostic_original_observed_until, diagnostic_original_source_kind, original_revision,
 };
 pub(crate) use diagnostics::{logged_failure, recorded_meaning};

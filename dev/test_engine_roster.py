@@ -429,6 +429,7 @@ class EngineRosterTests(unittest.TestCase):
             path = f"<$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.focus}<$Request> as "
             for call, into in (("::read(own, read)", f"answer.found.map($Answer::{owner.variant})"),
                                ("::has_rows_of(own, read, saved)", f"($Fact::{owner.variant}(own), $Answer::{owner.variant}(saved))"),
+                               ("::is_about(&own, saved)", f"$Answer::{owner.variant}(saved)"),
                                ("::called_for_by(&own)", f"map($Recipe::{owner.variant})"), ("::finds_incidents(own)", "Some(")):
                 lines = [line for line in questions.splitlines() if call in line and path in line]
                 self.assertEqual([into in line for line in lines], [True] * asks, (owner.tag, call))

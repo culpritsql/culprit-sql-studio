@@ -170,6 +170,11 @@ pub trait ReadsAnswer<Source: HostSource, Fact>: FocusedQuestion {
     /// answer stays as true as it was.
     fn has_rows_of(scope: &Fact, read: &AnswerRead<'_, Source, Self::Request>, saved: &Self::Answer) -> bool;
 
+    /// Whether a saved answer can be about this row of a read, as far as the row alone shows it. A report can have this row
+    /// without the others that the answer names, so `true` says nothing about those. Only [`Self::has_rows_of`], with the
+    /// whole capture, says that the answer has its rows.
+    fn is_about(row: &LaterRow<'_, Source, Fact>, saved: &Self::Answer) -> bool;
+
     /// The question that a row of a later read calls for. `None` if nobody has to ask anything more about it. The host
     /// asks this to say how the question stands, before it loads the poll to plan it.
     fn called_for_by(row: &LaterRow<'_, Source, Fact>) -> Option<Self::Recipe>;

@@ -2357,6 +2357,15 @@ macro_rules! engine_focuses {
                 }
             }
 
+            /// Whether a saved answer can be about a row, as far as the row alone shows it. No proof of the answer.
+            pub(crate) fn is_about(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>, saved: &$Answer) -> bool {
+                #[allow(unreachable_patterns, reason = "One engine alone may ask such questions")]
+                match saved {
+                    $Answer::Mssql(saved) => row.of().is_some_and(|own| <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::is_about(&own, saved)),
+                    _ => false,
+                }
+            }
+
             pub(crate) fn called_for_by(row: &::culprit_protocol::own_focus::LaterRow<'_, $Source, $Fact>) -> Option<$Recipe> {
                 if let Some(own) = row.of() { return <$crate::mssql::focused_recipe::diagnostic::MssqlDiagnosticFocus<$Request> as ::culprit_protocol::own_focus::ReadsAnswer<$Source, _>>::called_for_by(&own).map($Recipe::Mssql); }
                 None

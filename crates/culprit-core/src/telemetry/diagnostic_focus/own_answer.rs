@@ -7,6 +7,7 @@ use crate::facts::EngineFact;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticEpisode,
     DiagnosticInvestigationIntent, DiagnosticOriginalRow, DiagnosticReport, EngineDiagnosis, EngineFocus,
+    TelemetryRecord,
 };
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
@@ -85,19 +86,45 @@ impl CollectionDescription {
         answer.found.report().filter(|report| report.inputs().observation == observation).cloned()
     }
 
-    /// Whether this capture has every row that a saved answer names, each in its role. An answer that also names rows of
-    /// a poll is checked with that poll, see [`DiagnosticEpisode::verify_focused_rows`].
-    pub fn has_rows_of(&self, saved: &DiagnosticReport, rows: &[DiagnosticOriginalRow<'_>]) -> bool {
+    /// Whether this capture has every row that a saved answer names, each in its role. The caller loads and proves the
+    /// poll as it does for [`analyze_diagnostic_own_answer`].
+    pub(in crate::telemetry) fn has_rows_of(
+        &self,
+        saved: &DiagnosticReport,
+        rows: &[DiagnosticOriginalRow<'_>],
+        poll: Option<&ActivityFrameEvidence<'_>>,
+    ) -> bool {
         let DiagnosticReport::Native(answer) = saved else { return false };
         let capture = answer.inputs().observation.capture_ref();
         saved.is_valid()
             && self
-                .answer_read(&capture, rows, None)
+                .answer_read(&capture, rows, poll)
                 .is_ok_and(|(scope, read)| EngineFocus::has_rows_of(scope, &read, answer))
     }
 }
 
 impl DiagnosticEpisode {
+    /// Whether this incident asked what the capture answers, and the answer can be about this row of it. One row shows no
+    /// more than that, see [`CollectionDescription::has_rows_of`].
+    pub(in crate::telemetry) fn answer_can_be_about(
+        &self,
+        answer: &EngineDiagnosis,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> bool {
+        let Some(row) = source.later_row(answer.inputs().observation, record) else { return false };
+        let is_of_the_read = record
+            .operational()
+            .zip(source.observation.snapshot())
+            .is_some_and(|(point, snapshot)| point.is_valid() && snapshot.accepts(point.stream(), &point.source));
+        is_of_the_read
+            && self.is_valid()
+            && EngineFocus::of_answer(row.scope).is_some_and(|question| {
+                question.participant().matches_capture_scope(source) && question.is_asked_by(self)
+            })
+            && EngineFocus::is_about(&row, answer)
+    }
+
     fn with_what_was_known(&self, answer: EngineDiagnosis) -> EngineDiagnosis {
         match &self.report {
             Some(DiagnosticReport::Native(earlier)) => answer.following(earlier),

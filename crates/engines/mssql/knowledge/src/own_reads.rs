@@ -20,8 +20,11 @@ use crate::{
 use culprit_model::{Result, error::Error, locate_error};
 use culprit_protocol::{
     CollectionStop, DiagnosticEvidenceRef,
-    activity::{ActivityFocusSource, ActivityFrameEvidence, ActivityFrameSource},
-    diagnostic_revision::FocusResult,
+    activity::{
+        ActivityFocusSource, ActivityFrameEvidence, ActivityFrameSource, ActivityLock, ActivityRequestFocus,
+        NativeSessionDetails, RequestPoint,
+    },
+    diagnostic_revision::{FocusResult, NativeAnswer},
     own_focus::{AnswerOf, AnswerRead, LaterRow, ReadsAnswer},
 };
 use serde::Serialize;
@@ -67,6 +70,47 @@ where
                 MssqlDiagnosticReport::RequestMemory { observation, peers },
             ) => {
                 grant_rows(result, read).is_ok_and(|found| found.is_some_and(|found| found.matches(observation, peers)))
+            }
+            (
+                _,
+                MssqlDiagnosticReport::PageWait { .. }
+                | MssqlDiagnosticReport::PageWaitWriters { .. }
+                | MssqlDiagnosticReport::PageTaskHolders { .. },
+            ) => {
+                let Ok(Some((reference, row))) = read.only_row() else { return false };
+                let Some(fact) = row.native_fact() else { return false };
+                reference == saved.inputs().observation
+                    && Self::is_about(&LaterRow { source: read.source, scope, reference, fact }, saved)
+                    && read.poll.is_some_and(|poll| names_who_blocked(scope, saved, read.source, poll).unwrap_or(false))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_about(row: &LaterRow<'_, Source, FactIn<Source::Row>>, saved: &MssqlDiagnosticReport) -> bool {
+        match (row.scope, row.fact, saved) {
+            (
+                MssqlFact::FocusedPageWaitScope { result },
+                MssqlFact::PageWait(page),
+                MssqlDiagnosticReport::PageWait { after_wait, .. },
+            ) => result.accepts_observation(page) && (!after_wait || page.came_after_wait()),
+            (
+                MssqlFact::FocusedCompilationAdmissionScope { result },
+                MssqlFact::CompilerWaiter(waiter),
+                MssqlDiagnosticReport::CompilationAdmission { .. },
+            ) => result.accepts_waiter(waiter),
+            (
+                MssqlFact::FocusedRequestMemoryScope { result },
+                MssqlFact::ExecutionGrant(grant),
+                MssqlDiagnosticReport::RequestMemory { .. },
+            ) => result.is_subject(grant),
+            (_, _, MssqlDiagnosticReport::PageWaitWriters { .. } | MssqlDiagnosticReport::PageTaskHolders { .. }) => {
+                let Ok(context) = row.source.operational_context() else { return false };
+                match row.scope.page_followup(&context, Some(row.fact)) {
+                    Some(PageFollowup::Writers { focus, .. }) => saved.matches_writer_focus(focus),
+                    Some(PageFollowup::Holders { focus, .. }) => saved.matches_holder_focus(focus),
+                    None => false,
+                }
             }
             _ => false,
         }
@@ -125,9 +169,42 @@ where
 {
     let waiter = result.focus.participant();
     scope.page_activity_lookup(source, &source.operational_context()?, Some(waiter), poll)?;
+    blocked_in(poll, waiter)
+}
+
+fn blocked_in<N: NativeSessionDetails, L: ActivityLock, Source>(
+    poll: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+    waiter: &ActivityRequestFocus<RequestPoint<N, L>>,
+) -> Result<Vec<DiagnosticEvidenceRef>> {
     // The question names a request, and never one of its tasks.
     let participation = page_wait_blocking::participation(poll, &waiter.original.key, false)?;
     Ok(participation.references().cloned().collect())
+}
+
+/// Whether the requests that a saved answer gives as those who blocked the waiter are the ones that the poll shows. The
+/// host has proven with this poll what the read was for, so it also shows the waiter, and the task whose page is held.
+fn names_who_blocked<Source>(
+    scope: &FactIn<Source::Row>,
+    saved: &MssqlDiagnosticReport,
+    source: &Source,
+    poll: &ActivityFrameEvidence<'_, RequestIn<Source::Row>, Source>,
+) -> Result<bool>
+where
+    Source: OwnSource + ActivityFrameSource<RequestIn<Source::Row>> + ActivityFocusSource,
+    Source::Record: From<RequestIn<Source::Row>>,
+    RequestIn<Source::Row>: Clone + PartialEq,
+{
+    Ok(match (scope, saved) {
+        (MssqlFact::FocusedPageWaitScope { result }, MssqlDiagnosticReport::PageWait { blocking_contexts, .. }) => {
+            who_blocked(scope, result, source, poll)? == *blocking_contexts
+        }
+        (
+            MssqlFact::PageWaitWritersScope { focus, .. },
+            MssqlDiagnosticReport::PageWaitWriters { blocking_contexts, .. },
+        ) => blocked_in(poll, focus.waiter.participant())? == *blocking_contexts,
+        (MssqlFact::PageTaskHoldersScope { .. }, MssqlDiagnosticReport::PageTaskHolders { .. }) => true,
+        _ => false,
+    })
 }
 
 /// The gateways that a request waited for to compile its statement.

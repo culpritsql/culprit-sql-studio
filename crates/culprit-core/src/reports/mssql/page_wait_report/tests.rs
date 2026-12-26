@@ -1,10 +1,11 @@
-use super::{
-    ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, ActivitySessionContext, ActivityWait,
-    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, PageWaitActivityEvidence, PageWaitObservation,
-    Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, page_wait_blocking_participation,
-};
-use crate::telemetry::NativeDataset;
+use super::PageWaitActivityEvidence;
 use crate::telemetry::activity_frame::tests::{borrowed, references, request, source};
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, ActivitySessionContext, ActivityWait,
+    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, NativeDataset, PageWaitObservation,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription,
+};
+use culprit_model::Result;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -21,6 +22,17 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, UnknownWaitOwner};
+
+/// What a report about a page does: the poll must belong to the page before SQL Server's rules say who blocked its waiter.
+fn page_wait_blocking_participation(
+    source: &CollectionDescription,
+    page: &PageWaitObservation,
+    original: &ActivityRequestFocus,
+    frame: &ActivityFrameEvidence<'_>,
+) -> Result<PageWaitBlockingParticipation> {
+    PageWaitActivityEvidence::Focused { source, original, frame }.admit(&[page])?;
+    culprit_mssql::page_wait_blocking::participation(frame, &original.original.key, page.task_wait.is_some())
+}
 
 struct Fixture {
     source: CollectionDescription,

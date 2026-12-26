@@ -140,40 +140,26 @@ impl WriterInvestigation {
             culprit_core::facts::MssqlFact::PageWaitWritersSelection(Box::new(focus.clone())),
         );
         let poll = files.verify_built_from(&selected).unwrap().unwrap();
-        let contexts = page_input
-            .source
-            .writer_blocking_contexts(&focus, &page_input.rows[0].row.record, &poll.activity_frame().unwrap())
-            .unwrap();
-        assert_eq!(contexts.len(), 2, "all original MARS contexts are retained, including candidate overlap");
         let page_rows = page_input.original_rows();
-        let mut explained = analyze_diagnostic_own_answer(
+        let explained = analyze_diagnostic_own_answer(
             &page_input.source,
             &page_input.parent,
             &page_rows,
             page_input.checkpoint.as_ref().unwrap(),
             "2020-01-01T12:00:01Z",
             None,
-            None,
+            Some(&poll.activity_frame().unwrap()),
         )
         .unwrap();
-        for revision in &mut explained.revisions {
+        for revision in &explained.revisions {
             let Some(DiagnosticReport::Native(EngineDiagnosis::Mssql(MssqlDiagnosticReport::PageWait {
                 blocking_contexts,
                 ..
-            }))) = &mut revision.episode.report
+            }))) = &revision.episode.report
             else {
                 continue;
             };
-            *blocking_contexts = contexts.clone();
-            for context in &contexts {
-                if !revision.inputs.contains(context) {
-                    revision.inputs.push(context.clone());
-                }
-            }
-            revision.id = revision.expected_id().unwrap();
-            let episode =
-                explained.checkpoint.episodes.iter_mut().find(|episode| episode.id == revision.episode.id).unwrap();
-            *episode = revision.episode.clone();
+            assert_eq!(blocking_contexts.len(), 2, "all MARS contexts are kept, also those that are candidates");
         }
         files
             .commit_diagnostics(

@@ -4,9 +4,6 @@ use super::MssqlFact;
 use crate::ObservationBody;
 use crate::facts::EngineFact;
 use crate::telemetry::*;
-use culprit_model::error::Result;
-use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::DiagnosticEvidenceRef;
 
 pub fn focused_request_memory(
     snapshot: StateSnapshotDescription,
@@ -77,38 +74,5 @@ impl ObservationBody {
             Self::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) => Some(grant),
             _ => None,
         }
-    }
-}
-
-impl CollectionDescription {
-    pub fn writer_blocking_contexts(
-        &self,
-        focus: &PageWaitWriterFocus,
-        record: &TelemetryRecord,
-        frame: &ActivityFrameEvidence<'_>,
-    ) -> Result<Vec<DiagnosticEvidenceRef>> {
-        let page = record
-            .operational()
-            .and_then(|row| row.body.page_wait())
-            .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        if !focus.matches_activity_frame(frame) || !focus.matches_page(self, page, &focus.page) {
-            return Err(DeliveryProblem::Integrity.error());
-        }
-        let participation = crate::page_wait_blocking_participation(self, page, focus.waiter.participant(), frame)?;
-        Ok(participation.references().cloned().collect())
-    }
-
-    pub fn authenticates_task_holder(
-        &self,
-        focus: &PageTaskHolderFocus,
-        record: &TelemetryRecord,
-        frame: &ActivityFrameEvidence<'_>,
-    ) -> bool {
-        self.finds_incidents()
-            && focus.matches_activity_frame(frame)
-            && record
-                .operational()
-                .and_then(|row| row.body.page_wait())
-                .is_some_and(|page| focus.matches_page(self, page, &focus.page))
     }
 }

@@ -32,10 +32,8 @@ use culprit_protocol::{
 };
 use std::borrow::Cow;
 mod episode;
-mod mssql;
-mod participants;
-pub use mssql::ReportActivityEvidence;
 mod originals;
+mod participants;
 mod tasks;
 pub use originals::{
     DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind,
@@ -450,25 +448,21 @@ culprit_knowledge_roster::engine_diagnoses! {
     pub enum EngineDiagnosis about EngineSignal
 }
 
-enum ReportRows<'a> {
+enum ReportRows {
     Original,
     Blocking,
     CurrentRequestWork,
-    Page(ReportActivityEvidence<'a>),
     /// Everything that the read of an engine's own question brought back.
     OwnAnswer,
 }
 
 impl DiagnosticEpisode {
+    /// As far as this one row shows it. [`Self::verify_focused_rows`] checks the whole read.
     pub fn report_matches_observation(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.report_rows(source, &row.record).is_some()
     }
 
-    fn report_rows<'a>(
-        &'a self,
-        source: &'a CollectionDescription,
-        record: &'a TelemetryRecord,
-    ) -> Option<ReportRows<'a>> {
+    fn report_rows(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<ReportRows> {
         let answer = self.report.as_ref().filter(|answer| answer.is_valid())?;
         match (answer, &source.observation, record) {
             (DiagnosticReport::OriginalObservation { observation, verdict, .. }, _, record) => (observation
@@ -503,21 +497,23 @@ impl DiagnosticEpisode {
                             .is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected)))
                 .then_some(ReportRows::CurrentRequestWork)
             }
-            (DiagnosticReport::Native(report), _, TelemetryRecord::Operational(point)) => {
-                self.native_report_rows(report, source, point)
+            (DiagnosticReport::Native(answer), ..) => {
+                self.answer_can_be_about(answer, source, record).then_some(ReportRows::OwnAnswer)
             }
             _ => None,
         }
     }
 
+    /// Whether the earlier row that the report names is the one that its question was made from.
     pub(crate) fn report_matches_prerequisite(
         &self,
         primary: (&CollectionDescription, &TelemetryRecord),
         prerequisite: (&CollectionDescription, &TelemetryRecord),
     ) -> bool {
         let Some(receipt) = self.report.as_ref().and_then(DiagnosticReport::prerequisite) else { return false };
-        let Some(ReportRows::Page(page)) = self.report_rows(primary.0, primary.1) else { return false };
-        page.matches_related_page(prerequisite.0, prerequisite.1, receipt)
+        let Some(question) = primary.0.diagnostic_focus() else { return false };
+        self.report_rows(primary.0, primary.1).is_some()
+            && question.is_contradicted_by(receipt, prerequisite.0, prerequisite.1) == Some(false)
     }
 }
 

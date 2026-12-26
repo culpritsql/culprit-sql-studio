@@ -662,21 +662,12 @@ impl Files {
             }
             return Ok(());
         }
-        if let Some(required) =
-            episode.verify_focused_rows(source, &input.original_rows()).map_err(|_| rule_broken!())?
-        {
-            let parent =
-                self.diagnostic_input(&required.activity().capture.observation_id, input.controller_version)?;
-            if parent.parent != required.activity().capture_ref() {
-                return Err(rule_broken!());
-            }
-            let frame = parent.activity_frame()?;
-            let related = required.related_page().map(|reference| self.diagnostic_reference(reference)).transpose()?;
-            required
-                .verify(&frame, related.as_ref().map(|(source, row)| (source, &row.record)))
-                .map_err(|_| rule_broken!())?;
-        }
-        Ok(())
+        let poll = match source.own_scope() {
+            Some(scope) => self.verify_built_from(scope)?,
+            None => None,
+        };
+        let poll = poll.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
+        episode.verify_focused_rows(source, &input.original_rows(), poll.as_ref()).map_err(|_| rule_broken!())
     }
 
     fn validate_investigation_event(

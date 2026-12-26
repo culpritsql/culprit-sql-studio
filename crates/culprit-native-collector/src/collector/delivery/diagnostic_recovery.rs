@@ -373,22 +373,18 @@ async fn authenticate_report_participants(
         .iter()
         .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect::<Vec<_>>();
-    if let Some(required) = episode.verify_focused_rows(&manifest.source, &originals)? {
-        let parent =
-            load_diagnostic_input(store, &range_id_for(&manifest.contract, &required.activity().capture)?).await?;
-        verify_reference(parent.range().manifest(), required.activity())?;
-        let rows = input_rows(&parent)?;
-        let activity = activity_rows(&rows)?;
-        let frame = ActivityFrameEvidence::new(&parent.range().manifest().source, &activity, true)?;
-        let related = match required.related_page() {
-            Some(reference) => Some(load_diagnostic_evidence(store, reference).await?),
-            None => None,
-        };
-        required.verify(&frame, related.as_ref().map(|evidence| (evidence.source(), &evidence.record().record)))?;
-    }
-    Ok(())
+    let Some((scope, from)) = manifest.source.own_scope().and_then(|scope| Some((scope, scope.built_from()?))) else {
+        return episode.verify_focused_rows(&manifest.source, &originals, None);
+    };
+    let poll = built_from::authenticate(store, &manifest.contract, scope, &from).await?;
+    let poll_rows = input_rows(&poll)?;
+    let activity = activity_rows(&poll_rows)?;
+    let frame = ActivityFrameEvidence::new(&poll.range().manifest().source, &activity, true)?;
+    episode.verify_focused_rows(&manifest.source, &originals, Some(&frame))
 }
 
+/// For a report from a shared server. [`authenticate_report_participants`] has already checked the whole read. Here one row
+/// only ties the report to the question that was asked there.
 async fn authenticate_owned_report<'a>(
     store: &dyn RecoveryRead<NativeRange>,
     manifest: &'a RangeManifest,

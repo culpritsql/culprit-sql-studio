@@ -151,13 +151,15 @@ fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and
             gateways: vec![rows[1].0.clone()],
         }),
     }));
-    let matches = |source: &CollectionDescription| source.has_rows_of(&report, &super::original_rows(&rows, &records));
+    let matches =
+        |source: &CollectionDescription| source.has_rows_of(&report, &super::original_rows(&rows, &records), None);
     assert!(matches(&source));
     let different_measurement = super::super::super::compiler_admission::tests::gateway("2", 4);
     assert_eq!(rows[1].1.key, different_measurement.key);
     assert!(!source.has_rows_of(
         &report,
-        &super::original_rows(&rows, &[records[0].clone(), TelemetryRecord::Operational(different_measurement)])
+        &super::original_rows(&rows, &[records[0].clone(), TelemetryRecord::Operational(different_measurement)]),
+        None
     ));
     let mut later = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut later.observation else { panic!() };
@@ -190,7 +192,7 @@ fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways(
             .zip(&records)
             .map(|(reference, record)| DiagnosticOriginalRow { reference, record })
             .collect::<Vec<_>>();
-        source.has_rows_of(&report, &observed)
+        source.has_rows_of(&report, &observed, None)
     };
     assert!(matches(&prerequisite));
 
@@ -232,17 +234,18 @@ fn exact_compiler_waiter_produces_a_distinct_question_and_retains_every_gateway_
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Analyzed);
     let report = episode.report.as_ref().unwrap();
     assert_eq!(report.references().count(), 2);
-    assert!(source.has_rows_of(report, &rows));
+    assert!(source.has_rows_of(report, &rows, None));
     let retained: DiagnosticReport = serde_json::from_slice(&serde_json::to_vec(report).unwrap()).unwrap();
-    assert!(source.has_rows_of(&retained, &rows));
+    assert!(source.has_rows_of(&retained, &rows, None));
     assert!(!source.has_rows_of(
         &retained,
         &[
             DiagnosticOriginalRow { reference: rows[1].reference, record: rows[0].record },
             DiagnosticOriginalRow { reference: rows[0].reference, record: rows[1].record }
-        ]
+        ],
+        None
     ));
-    assert!(!source.has_rows_of(&retained, &rows[..1]));
+    assert!(!source.has_rows_of(&retained, &rows[..1], None));
     let revision = update.revisions.iter().find(|revision| revision.episode.id == episode.id).unwrap();
     assert!(revision.inputs.contains(&focus.parent));
     assert!(report.references().all(|reference| revision.inputs.contains(reference)));

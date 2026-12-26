@@ -1,16 +1,18 @@
-//! A report authenticates its complete row population before the caller resolves any earlier captures.
-use super::{CollectionDescription, DiagnosticEpisode, ReportActivityEvidence, ReportRows, Result};
-use crate::telemetry::{ActivityObservation, DiagnosticOriginalRow};
+//! A report is true to its read only if the read has every row that the report names.
+use super::{CollectionDescription, DiagnosticEpisode, ReportRows, Result};
+use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticOriginalRow};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 impl DiagnosticEpisode {
-    /// Only expose the earlier evidence needed by this result after its complete row population has been checked.
-    pub fn verify_focused_rows<'r>(
-        &'r self,
-        source: &'r CollectionDescription,
-        rows: &[DiagnosticOriginalRow<'r>],
-    ) -> Result<Option<ReportActivityEvidence<'r>>> {
+    /// `poll` is the one that the read goes back to. The caller loads it if the read names one, and proves with it what the
+    /// read was for. An error if the report names a row that isn't there, or isn't what the report says it is.
+    pub fn verify_focused_rows(
+        &self,
+        source: &CollectionDescription,
+        rows: &[DiagnosticOriginalRow<'_>],
+        poll: Option<&ActivityFrameEvidence<'_>>,
+    ) -> Result<()> {
         let report = self.report.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
         let primary = rows.iter().find(|row| row.reference == report.evidence()).ok_or_else(|| {
             culprit_model::locate_error!(
@@ -26,19 +28,13 @@ impl DiagnosticEpisode {
         })?;
         let valid = match population {
             ReportRows::Original => false,
-            ReportRows::CurrentRequestWork | ReportRows::Page(_) => {
-                if !source.focused_point(&primary.reference.capture_ref(), rows).is_ok_and(|point| point.is_some()) {
-                    return Err(DeliveryProblem::Integrity.error());
-                }
-                if let ReportRows::Page(proof) = population {
-                    return Ok(Some(proof));
-                }
-                true
+            ReportRows::CurrentRequestWork => {
+                source.focused_point(&primary.reference.capture_ref(), rows).is_ok_and(|point| point.is_some())
             }
             ReportRows::Blocking => self.matches_blocking_input(source, blocking_rows(rows)?.into_iter()),
-            ReportRows::OwnAnswer => source.has_rows_of(report, rows),
+            ReportRows::OwnAnswer => source.has_rows_of(report, rows, poll),
         };
-        valid.then_some(None).ok_or_else(|| DeliveryProblem::Integrity.error())
+        valid.then_some(()).ok_or_else(|| DeliveryProblem::Integrity.error())
     }
 }
 

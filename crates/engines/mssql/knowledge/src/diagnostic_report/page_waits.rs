@@ -26,6 +26,11 @@ impl MssqlDiagnosticReport {
             _ => false,
         }
     }
+
+    pub fn matches_holder_focus<Row>(&self, focus: &PageTaskHolderFocus<Row>) -> bool {
+        matches!(self, Self::PageTaskHolders { page, parent, .. }
+            if **page == focus.page && **parent == focus.participant.parent)
+    }
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
