@@ -100,10 +100,10 @@ async fn prove(fixture: &mut BlockingFixture) {
         assert_eq!(finding.finding.title, culprit_model::t!("check.config.slow_query_log.title"));
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
-        assert_eq!(finding.case.status, DerivedAttributionStatus::PartConfirmed);
-        let [part] = finding.case.participants.parts.as_slice() else { panic!("the setting") };
-        assert_eq!(part.name(), finding.finding.subject.name);
-        assert!(finding.case.participants.entries.is_empty());
+        // Nobody is slowed by a log that is off, so the setting is a suggestion and not the cause of anything.
+        assert_eq!(finding.finding.confidence, culprit_model::Confidence::Medium);
+        assert_eq!(finding.case.status, DerivedAttributionStatus::Unestablished);
+        assert!(finding.case.participants.is_empty());
         assert!(finding.inputs.iter().any(|reference| reference.capture_ref() == original.original));
     }
     let mut assessed = false;
