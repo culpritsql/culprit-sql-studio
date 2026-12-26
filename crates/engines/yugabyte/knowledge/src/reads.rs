@@ -11,6 +11,7 @@ pub mod global;
 pub mod history;
 pub mod index_usage;
 pub mod native;
+mod one_node;
 pub mod operational;
 pub mod paged;
 pub mod probe;
@@ -75,6 +76,7 @@ pub async fn observe(
 ) -> culprit_model::Result<YugabyteAcquisition> {
     let started = Instant::now();
     let probe = probe::read_from(session).await?;
+    let session = &mut one_node::OneNode::new(session, &probe);
     let target = driver.target();
     let profile = target.owner.spec();
     let mut coverage = Coverage::default();
@@ -104,8 +106,11 @@ pub async fn observe(
     let mut workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
     let storage = catalog::details(session, &mut tables, &mut indexes, &mut coverage).await;
     let (index_population, uptime_hours) = index_usage::read(session, &probe, &mut indexes, &mut coverage).await;
+    session.before_deadline().await;
     let node_resources = resources::collect(driver, session, &mut coverage).await;
+    session.before_deadline().await;
     let activity = ash::collect(driver, session, &probe, options, &mut coverage).await;
+    session.before_deadline().await;
     let terminations = terminations::collect(driver, session, &probe, options, &mut coverage).await;
     let statistics = tables
         .iter()
@@ -184,6 +189,7 @@ pub async fn capture_plans(
     if workload.queries.is_empty() {
         return;
     }
+    session.before_deadline().await;
     // One budget for the phase, including ownership checks and connection setup, rather than 1,000 timeouts.
     let deadline = driver.plan_deadline();
     if driver.until(deadline, history::collect(session, probe, workload, coverage)).await.is_err() {
@@ -198,6 +204,7 @@ pub async fn capture_plans(
     }
     let count = requested.min(MAX_PLANS) as usize;
     let mut retained = culprit_model::limits::ResultBudget::new(count * 2);
+    session.before_deadline().await;
     if driver.until(deadline, history::capture(session, probe, workload, count, &mut retained, coverage)).await.is_err()
     {
         coverage.partial(
@@ -205,6 +212,7 @@ pub async fn capture_plans(
             culprit_model::message!("provider.yugabyte.coverage.plan_capture_deadline"),
         );
     }
+    session.before_deadline().await;
     let elevated = match driver.until(deadline, crate::family::session::elevated(session)).await {
         Ok(Ok(value)) => Some(value),
         _ => {
@@ -218,6 +226,7 @@ pub async fn capture_plans(
         if retained.truncated() {
             break;
         }
+        session.before_deadline().await;
         let capture = async {
             let text = if elevated.ok_or_else(trust::not_its_own)? {
                 own_ysql_text_from(session, &q.id, probe.cluster, driver.target().owner.spec())

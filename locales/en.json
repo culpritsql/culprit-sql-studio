@@ -7428,6 +7428,7 @@
   "provider.yugabyte.coverage.terminations_partial": "Termination records reached the 1,000-row/8 MiB retention limit, a contributor warned or changed, or some records could not be decoded.",
   "provider.yugabyte.coverage.unknown_node_scope": "Statement totals cover only the connected YB-TServer, whose identity is unknown. Cluster-wide statistics require configured, enabled global views and pg_read_all_stats; Culprit does not enable the preview automatically.",
   "provider.yugabyte.coverage.visibility_changed": "Statement visibility changed during collection; hidden identities cannot establish query counts or safely owned plans.",
+  "provider.yugabyte.error.another_node": "After a read was stopped, the new connection reached another node, or the node was restarted. The rest of this scan would describe another server, so it wasn't read. Scan again.",
   "provider.yugabyte.error.auth": "Culprit supports password or trust authentication for YSQL; cloud bearer tokens are not sent to YugabyteDB",
   "provider.yugabyte.error.incomplete_catalog": "YSQL returned incomplete catalog metadata",
   "provider.yugabyte.error.invalid_ash_time": "YSQL returned an invalid ASH observation time",

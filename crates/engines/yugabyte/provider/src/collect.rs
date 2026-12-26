@@ -46,7 +46,7 @@ pub(crate) async fn snapshot(
     name: &str,
     options: &SnapshotOptions,
 ) -> culprit_model::Result<YugabyteAcquisition> {
-    let mut session = crate::read::application(provider.connector.clone(), std::time::Duration::ZERO);
+    let mut session = crate::read::scan(provider.connector.clone());
     let result = observe(provider, name, options, &mut session).await;
     session.finish(result).await
 }

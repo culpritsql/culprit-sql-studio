@@ -153,6 +153,8 @@ pub struct ReadSession {
     login: Option<i32>,
     /// Why this session couldn't connect. Every later read gets the same answer, without another login.
     refused: Option<culprit_model::Error>,
+    /// Whether it opens another connection after a statement that has stopped.
+    continues: bool,
 }
 #[derive(Clone, Copy)]
 enum SessionSetup {
@@ -192,7 +194,13 @@ impl ReadSession {
             connection_generation: 0,
             login: None,
             refused: None,
+            continues: false,
         }
+    }
+    /// For a caller that checks by itself which server the next connection reaches.
+    pub fn continuing_after_a_stop(mut self) -> Self {
+        self.continues = true;
+        self
     }
     /// Normal acquisition keeps its existing native SET batch and per-query retention; only the explicitly
     /// application scope supplies the shared query and time allowance.
@@ -207,7 +215,7 @@ impl ReadSession {
         let mut reader = Self::new(connector, budget);
         reader.setup = SessionSetup::Application(limits);
         reader.application_scope = Some(scope);
-        reader
+        reader.continuing_after_a_stop()
     }
     pub fn with_profile(mut self, profile: culprit_read::NativeProfileGuard) -> Self {
         self.connector.set_profile(profile.clone());
@@ -249,6 +257,7 @@ impl ReadSession {
         if time.is_zero() { Err(CollectionStop::TimedOut.error()) } else { Ok(time) }
     }
     async fn initialize(&mut self) -> Result<()> {
+        self.settle_abandoned().await;
         if !self.initialized {
             let setup = self.setup_sql();
             self.execute(&setup, 0).await?;
@@ -488,12 +497,19 @@ impl ReadSession {
         }
         Ok(())
     }
+    /// A caller with a deadline of its own can give up on a read. Its statement was asked to stop then, and the next
+    /// read waits for the end of it. A cursor stays with whoever reads from it.
+    async fn settle_abandoned(&mut self) {
+        if self.continues && self.profile.is_none() && self.streaming.is_none() && self.active.is_some() {
+            let _ = self.finish_active().await;
+        }
+    }
     /// An application session goes on after a statement that has stopped: ReadyForQuery on its own response proved
     /// that nothing of it still runs. It opens another connection, because a late CancelRequest could still hit the
     /// old one. Collector reads and profiled reads describe one connection from start to end, so they never get
     /// another. Neither does a session whose connection was lost between two statements.
     fn may_reconnect(&self) -> Result<()> {
-        if !matches!(self.setup, SessionSetup::Application(_)) || self.profile.is_some() || !self.connection_ended() {
+        if !self.continues || self.profile.is_some() || !self.connection_ended() {
             return Err(CollectionStop::SourceChanged.error());
         }
         // A login that the deadline cuts short would close the source for every other reader.

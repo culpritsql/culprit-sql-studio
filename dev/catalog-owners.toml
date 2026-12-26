@@ -1238,6 +1238,7 @@ prefixes = [
 keys = [
   "model.observation.source.ysql",
   "model.workload.source.ysql",
+  "provider.yugabyte.error.another_node",
   "provider.yugabyte.error.auth",
   "provider.yugabyte.error.incomplete_catalog",
   "provider.yugabyte.error.invalid_ash_time",

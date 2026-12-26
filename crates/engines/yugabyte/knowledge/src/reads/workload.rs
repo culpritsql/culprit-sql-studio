@@ -18,12 +18,13 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
+fn no_epochs(probe: &Probe) -> CounterSet {
+    let scope = if probe.cluster { CounterScope::Cluster } else { CounterScope::Node };
+    CounterSet { scope, members: BTreeMap::new(), complete: false }
+}
+
 async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> Result<(CounterSet, bool)> {
-    let mut result = CounterSet {
-        scope: if probe.cluster { CounterScope::Cluster } else { CounterScope::Node },
-        members: BTreeMap::new(),
-        complete: false,
-    };
+    let mut result = no_epochs(probe);
     let relation = if probe.cluster {
         let found = match crate::reads::global::configured_name(session, "pg_stat_statements_info").await {
             Err(error) if terminal(&error) => return Err(error),
@@ -110,6 +111,7 @@ fn terminal(error: &culprit_model::Error) -> bool {
     matches!(error.detail, Some(ErrorDetail::CollectionStopped(_)))
 }
 
+/// None when a read was stopped. It costs the start of the counters, never the statements.
 async fn observed_epochs(
     session: &mut impl NoticeRead,
     probe: &Probe,
@@ -165,7 +167,7 @@ pub async fn read(
     if probe.cluster {
         coverage.read(&sources::WORKLOAD, crate::reads::global::nodes_from(session).await)?;
     }
-    let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage).await?;
+    let opening = observed_epochs(session, probe, coverage).await;
     let relation = coverage.read(
         &sources::WORKLOAD,
         crate::statements::statement_relation(probe.cluster, probe.statement_schema.as_deref(), profile),
@@ -199,12 +201,19 @@ pub async fn read(
         return None;
     }
     let partial = session.notices() != before;
-    let (after, after_owner) = observed_epochs(session, probe, coverage).await?;
-    let point_owner = before_owner && after_owner && counter_set == after && !partial;
-    if counter_set != after || partial {
+    let closing = observed_epochs(session, probe, coverage).await;
+    let known = opening.is_some() && closing.is_some();
+    let steady = known && opening.as_ref().map(|(set, _)| set) == closing.as_ref().map(|(set, _)| set) && !partial;
+    let point_owner = steady && [&opening, &closing].into_iter().flatten().all(|(_, owner)| *owner);
+    let mut counter_set = opening.or(closing).map_or_else(|| no_epochs(probe), |(set, _)| set);
+    if !steady {
         counter_set.complete = false;
-        coverage
-            .partial(&sources::WORKLOAD, culprit_model::message!("provider.yugabyte.coverage.contributors_changed"));
+        let message = if known || partial {
+            culprit_model::message!("provider.yugabyte.coverage.contributors_changed")
+        } else {
+            culprit_model::message!("provider.yugabyte.coverage.epochs_incomplete")
+        };
+        coverage.partial(&sources::WORKLOAD, message);
     }
     if !probe.cluster {
         let scope = match probe.node.as_deref() {

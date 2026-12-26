@@ -281,6 +281,34 @@ async fn an_application_session_goes_on_after_a_statement_that_ran_out_of_time()
     }
 }
 
+/// A caller with a deadline of its own drops the read. Its statement was stopped, and only a session that may go on
+/// waits for the end of it.
+#[tokio::test]
+async fn a_read_that_its_caller_gave_up_doesnt_cost_the_next_one() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    for continues in [true, false] {
+        let answer = |sql: &str| if sql.contains("slow") { Reply::RunUntilStopped } else { Reply::Empty };
+        let server = Server::start(answer).await;
+        let mut reader = ReadSession::new(crate::connect::loopback(server.port), CollectionBudget::default());
+        reader.initialize().await.unwrap();
+        if continues {
+            reader = reader.continuing_after_a_stop();
+        }
+        let gave_up = tokio::time::timeout(Duration::from_millis(200), reader.query("slow", 1)).await;
+        assert!(gave_up.is_err());
+        let next = reader.query("next", 1).await;
+        if continues {
+            assert!(next.unwrap().is_empty());
+            assert_eq!(reader.connection_generation(), Some(2));
+            let work_mem = server.log().iter().filter(|sent| sent.contains("work_mem")).count();
+            assert_eq!(work_mem, 2, "both connections have the settings of a scan");
+        } else {
+            assert_eq!(CollectionStop::from_error(&next.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
 #[tokio::test]
 async fn a_refused_login_isnt_tried_again_by_the_next_read() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

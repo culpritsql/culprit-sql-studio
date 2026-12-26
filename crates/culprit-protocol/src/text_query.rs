@@ -136,8 +136,12 @@ pub async fn query_bounded(
 }
 
 /// A source that can attach a count of notices to a bounded read.
+#[async_trait::async_trait]
 pub trait NoticeRead: QueryRead {
     fn notices(&self) -> u64;
+    /// Say that the next reads have a deadline of their own. A session that goes on after a read that was stopped logs
+    /// in again here, because a login that a deadline cuts short closes the source.
+    async fn before_deadline(&mut self) {}
 }
 
 #[cfg(feature = "native-test-support")]
