@@ -2,17 +2,19 @@ use crate::{
     CheckDecl, SavedHours, SharedCheck,
     captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
+    index_remedy::{ExistingIndexAdvice, ExistingIndexChange},
     outlook::{EarlierLevels, SoonFull},
 };
+use culprit_model::catalog::IndexStat;
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::outlook::LimitReading;
 use culprit_model::plan::deadlock::RepeatedDeadlock;
 use culprit_model::wait_resources::RepeatedWait;
 use culprit_model::workload::{PlanVariant, QueryStat, sampled::SampledHour, share::ContendedTime};
 use culprit_model::{
-    CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric,
-    OwnerVisitor, Profile, Result, SectionProvenance, ServerInfo, SharedResourceIdentity, SnapshotBase, UtcInstant,
-    parse_utc_instant,
+    CheckPlans, Engine, EngineOwners, EngineRefusal, Environment, Fix, GenericSection, JobEntryRow, JobsSection,
+    Metric, OwnerVisitor, Profile, ResolvedServer, Result, SectionProvenance, ServerInfo, SharedResourceIdentity,
+    SnapshotBase, UtcInstant, parse_utc_instant,
 };
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -266,6 +268,15 @@ impl<'s> Scan<'s> {
     /// What this scan's engine answers about its own evidence, if it registered a policy.
     pub fn policy(&self) -> Option<&'static EngineAnalysisPolicy> {
         self.policy
+    }
+
+    /// How the engine makes an index usable again that no query can use as it is.
+    pub fn bring_back(&self, index: &IndexStat) -> Option<Fix> {
+        let server = ResolvedServer::open(self.server(), self.engine).ok()?;
+        match (self.policy?.modify_existing_index)(&ExistingIndexChange::new(server, index, &[])) {
+            ExistingIndexAdvice::Applicable(fix) => Some(fix),
+            ExistingIndexAdvice::Refused(_) => None,
+        }
     }
 
     pub fn plan_rules(&self) -> &'static PlanAnalysisPolicy {

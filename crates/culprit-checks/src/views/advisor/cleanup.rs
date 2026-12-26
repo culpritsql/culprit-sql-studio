@@ -113,7 +113,7 @@ pub fn index_cleanups<'a>(
     if catalog.usage.covers_week() && profile.inactive_index_state(server) == IndexState::Invalid {
         for row in &catalog.rows {
             if !row.index.is_disabled
-                || row.index.may_be_building()
+                || row.index.is_unfinished()
                 || row.index.is_primary_key
                 || row.index.partition_of.is_some()
                 || listed.contains(&row.identity())

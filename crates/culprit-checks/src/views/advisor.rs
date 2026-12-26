@@ -212,8 +212,9 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         let skipped = admission::prune_and_rank(observed, self.findings, &statements, &mut candidates);
         let since = self.reading.period.say();
         let changes = IndexChanges::observe(profile, self.server.wire(), self.catalog.taken_at);
-        for candidate in candidates.iter_mut().filter(|candidate| candidate.sql.is_some()) {
-            let change = if candidate.widens.is_some() { IndexChange::Rebuilt } else { IndexChange::New };
+        for candidate in &mut candidates {
+            let Some(sql) = &candidate.sql else { continue };
+            let change = IndexChange::by_adding(sql, profile.grammar());
             let table = observed.unique(&candidate.schema, &candidate.table);
             match changes.as_ref().and_then(|changes| changes.before(&change, table)) {
                 Some((BeforeFix::EndIndexOperation, first)) => {

@@ -2,17 +2,22 @@
 //!
 //! Until the build ends, a running one looks the same. So an index whose build nobody could see gets no statement that
 //! drops it.
+//!
+//! The index of a partitioned table is invalid, too, until every partition has its part. Then nothing has failed, and a
+//! drop would take the parts that exist with it. If only a foreign table lacks one, nobody can change that, and queries
+//! use the others: no finding.
 use culprit_check_kit::index_findings::{
     IndexCase, IndexDecision, IndexMetric,
     links::{index_subject_key, invalid_subject_key},
 };
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, severity_score,
+    CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, first_few, severity_score,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{CatalogObjectRef, Confidence, FixActionKind, Subject, SubjectKind};
 use culprit_model::{
-    EngineOwners, EngineRefusal, Fix, IndexState, Result, Severity, SnapshotBase, Unit, format, key, t,
+    AdviceSql, EngineOwners, EngineRefusal, Fix, IndexState, MissingIndexParts, Result, Severity, SnapshotBase, Unit,
+    format, key, t,
 };
 
 #[derive(EngineOwners)]
@@ -68,8 +73,11 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
             .iter()
             .enumerate()
             .filter(|(pos, i)| {
+                let incomplete = i.state == Some(IndexState::Incomplete);
                 i.is_disabled
-                    && !i.is_primary_key
+                    // Only the server itself takes a finished key out of use. One that isn't complete checks nothing yet.
+                    && (incomplete || !i.is_primary_key)
+                    && !i.missing_parts.as_ref().is_some_and(MissingIndexParts::has_all_it_can)
                     && i.partition_of.is_none()
                     && self.base.table_match(Some(&i.schema), &i.table)
                         != Some(culprit_model::catalog::TableMatch::Ambiguous)
@@ -89,16 +97,19 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                     Severity::Low
                 };
                 let kind = table.and_then(|table| table.kind.as_deref());
-                let left = !i.may_be_building();
-                let drop = || profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name);
+                let way = match i.state {
+                    Some(IndexState::Incomplete) if i.missing_parts.is_some() => Way::Finish(scan.bring_back(i)),
+                    _ if i.is_unfinished() => Way::Look,
+                    _ => Way::Drop(profile.table_dialect(kind).drop_index_advice(&i.schema, &i.table, &i.name)),
+                };
                 let value = InvalidIndex {
-                    drop_sql: left.then(drop).flatten(),
                     index: i,
                     size,
                     writes,
                     maintained,
                     severity,
-                    confidence: if left { Confidence::High } else { Confidence::Medium },
+                    confidence: if matches!(way, Way::Look) { Confidence::Medium } else { Confidence::High },
+                    way,
                     score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
                 };
                 invalid_decision(&value).finish(value)
@@ -126,9 +137,19 @@ fn set_label(words: &mut Words, label: String) {
     words.impact_label_key.clear();
 }
 
-/// A PostgreSQL index left invalid by an unfinished concurrent build, that nothing else accounts for.
+/// What is to be done with an invalid index.
+enum Way {
+    /// A failed build left it behind.
+    Drop(Option<AdviceSql>),
+    /// Its build may still run where nobody could see it.
+    Look,
+    /// Partitions of its table have no part of it yet.
+    Finish(Option<Fix>),
+}
+
+/// An index that the server calls invalid, and that nothing else accounts for.
 pub struct InvalidIndex<'s> {
-    drop_sql: Option<culprit_model::AdviceSql>,
+    way: Way,
     index: &'s IndexStat,
     size: f64,
     /// The table's writes since the counters started.
@@ -159,56 +180,88 @@ fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     if let Some(w) = v.writes {
         decision.metrics.push(IndexMetric::said(key!("check.unused_index.metric.table_writes"), w, Unit::Count));
     }
-    decision.facts.fix_kind = v.drop_sql.as_ref().map(|_| FixActionKind::DropIndex);
+    decision.facts.fix_kind = matches!(v.way, Way::Drop(Some(_))).then_some(FixActionKind::DropIndex);
     decision
 }
 
 fn word_invalid(v: &InvalidIndex<'_>) -> Words {
     let i = v.index;
+    let (index, table) = (&i.name, &i.table);
     let table_name = format!("{}.{}", i.schema, i.table);
     let size = format::bytes(v.size);
-    let unseen = i.may_be_building();
-    let title = if unseen {
-        t!("check.invalid_index.unseen.title", index = &i.name, table = &i.table)
-    } else {
-        t!("check.unused_index.title.invalid", index = &i.name, table = &i.table)
-    };
-    let mut words = Words { title, ..Words::default() };
-    words.summary = [
-        if unseen {
-            t!("check.invalid_index.unseen.summary", index = &i.name)
-        } else {
-            t!("check.unused_index.summary.invalid", index = &i.name)
-        },
+    let sized = v.size > 0.0;
+    let never_read = || {
         t!(
             "check.unused_index.summary.invalid_never_read",
             maintained = if v.maintained { "yes" } else { "no" },
             table = &table_name,
-            sized = if v.size > 0.0 { "yes" } else { "no" },
+            sized = if sized { "yes" } else { "no" },
             size = &size
-        ),
-    ]
-    .join(" ");
-    set_label(
-        &mut words,
-        if v.size > 0.0 {
-            t!("check.unused_index.impact.invalid", size = &size)
-        } else {
-            t!("check.unused_index.impact.invalid_unsized")
+        )
+    };
+    let mut words = match &v.way {
+        Way::Drop(sql) => Words {
+            title: t!("check.unused_index.title.invalid", index = index, table = table),
+            summary: [t!("check.unused_index.summary.invalid", index = index), never_read()].join(" "),
+            fix: Some(Fix {
+                summary: t!("check.unused_index.fix.invalid", table = &table_name),
+                sql: sql.clone().map(Into::into),
+                cost: sized.then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
+            }),
+            ..Words::default()
         },
-    );
-    words.fix = Some(Fix {
-        summary: if unseen {
-            t!("check.invalid_index.unseen.fix", index = &i.name)
-        } else {
-            t!("check.unused_index.fix.invalid", table = &table_name)
+        Way::Look => Words {
+            title: t!("check.invalid_index.unseen.title", index = index, table = table),
+            summary: [t!("check.invalid_index.unseen.summary", index = index), never_read()].join(" "),
+            fix: Some(Fix { summary: t!("check.invalid_index.unseen.fix", index = index), sql: None, cost: None }),
+            ..Words::default()
         },
-        sql: v.drop_sql.clone().map(Into::into),
-        cost: (v.size > 0.0 && !unseen).then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
-    });
-    words.verify = vec![t!("check.unused_index.verify.invalid", index = &i.name, table = &table_name)];
-    if let Some(defs) = i.definition.as_deref().map(|definition| format!("{definition};")) {
+        Way::Finish(fix) => {
+            let missing = i.missing_parts.as_ref().filter(|missing| missing.count > 0);
+            let (title, summary) = match missing {
+                Some(missing) => (
+                    t!("check.invalid_index.incomplete.title", index = index, table = table),
+                    t!(
+                        "check.invalid_index.incomplete.summary",
+                        index = index,
+                        table = &table_name,
+                        n = missing.count,
+                        partitions = partitions(missing, &i.schema),
+                        unique = if i.is_unique { "yes" } else { "no" }
+                    ),
+                ),
+                None => (
+                    t!("check.invalid_index.unnoticed.title", index = index, table = table),
+                    t!("check.invalid_index.unnoticed.summary", index = index, table = &table_name),
+                ),
+            };
+            Words { title, summary, fix: fix.clone(), ..Words::default() }
+        }
+    };
+    let impact = if sized {
+        t!("check.unused_index.impact.invalid", size = &size)
+    } else {
+        t!("check.unused_index.impact.invalid_unsized")
+    };
+    set_label(&mut words, impact);
+    words.verify = vec![t!("check.unused_index.verify.invalid", index = index, table = &table_name)];
+    let goes = !matches!(v.way, Way::Finish(_));
+    if let Some(defs) = i.definition.as_deref().filter(|_| goes).map(|definition| format!("{definition};")) {
         words.caveats.push(t!("check.unused_index.caveat.definition", definition = defs));
     }
     words
+}
+
+/// The partitions that lack their part, as a sentence names them. In the schema of the index, the table is enough.
+pub fn partitions(missing: &MissingIndexParts, schema: &str) -> String {
+    const NAMED: usize = 5;
+    let name = |part: &culprit_model::MissingIndexPart| {
+        if part.schema == schema { part.table.clone() } else { format!("{}.{}", part.schema, part.table) }
+    };
+    let named: Vec<String> = first_few(NAMED, missing.listed.iter().map(name));
+    let more = u32::try_from(named.len()).map_or(0, |named| missing.count.saturating_sub(named));
+    if more == 0 {
+        return format::list(&named);
+    }
+    t!("check.invalid_index.incomplete.and_more", partitions = named.join(", "), n = more)
 }

@@ -193,6 +193,7 @@ impl MssqlIndexSnapshot {
                 created_at_latest: presentation.created_at_latest,
                 unread_days: None,
                 partition_of: None,
+                missing_parts: None,
                 opclasses: None,
                 counters_since: presentation.counters_since,
             },

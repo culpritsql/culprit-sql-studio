@@ -532,6 +532,7 @@ pub(crate) fn project_index(
     let primary = row.origin == IndexOrigin::PrimaryKey;
     IndexStat {
         filter_facts: None,
+        missing_parts: None,
         schema: "main".into(),
         table: row.table,
         name: name.clone(),

@@ -76,7 +76,12 @@ fn asking(fixture: &FixtureScan, plans: CheckPlans<'_>) -> Vec<String> {
 
 fn channel_index(filter: &str) -> IndexStat {
     let fixture = healthy().table("orders", |_| {}).index("orders", "ix_channel", &["channel"], |_| {}).admit();
-    IndexStat { filter: Some(filter.into()), filter_facts: None, ..fixture.base().fields().indexes[0].clone() }
+    IndexStat {
+        filter: Some(filter.into()),
+        filter_facts: None,
+        missing_parts: None,
+        ..fixture.base().fields().indexes[0].clone()
+    }
 }
 
 fn serves(candidate: &Candidate, index: &IndexStat, linked: &[&QueryStat]) -> bool {

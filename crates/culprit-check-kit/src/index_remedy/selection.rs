@@ -47,7 +47,7 @@ impl<'a> CatalogIndex<'a> {
 
     /// Whether a query can use it now. One that is still being built comes later, if its build ends well.
     fn is_ready(&self) -> bool {
-        !self.definition.is_disabled && !self.definition.may_be_building()
+        !self.definition.is_disabled && !self.definition.is_unfinished()
     }
 
     fn needs_change(&self, include: &[String]) -> bool {
@@ -63,7 +63,7 @@ impl<'a> CatalogIndex<'a> {
 /// show, nothing says they can. Of those with the same keys, one that queries can use now comes first, then one that is
 /// being built, then a disabled one.
 fn existing_match<'a>(indexes: &'a [CatalogIndex<'_>], shape: IndexShape<'_>) -> Option<&'a CatalogIndex<'a>> {
-    let last = |i: &&CatalogIndex<'_>| (i.definition.is_disabled, i.definition.may_be_building());
+    let last = |i: &&CatalogIndex<'_>| (i.definition.is_disabled, i.definition.is_unfinished());
     indexes.iter().filter(|i| i.has_keys(shape)).filter(|i| i.filter.applies()).min_by_key(last)
 }
 

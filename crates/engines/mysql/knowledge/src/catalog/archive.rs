@@ -118,6 +118,7 @@ impl TableEngines {
             let cols = parts.iter().map(|part| part.index_key(name)).collect::<Option<Vec<_>>>()?;
             Some(Row::Index(Box::new(IndexStat {
                 filter_facts: None,
+                missing_parts: None,
                 schema: database.to_owned(),
                 table: table.to_owned(),
                 name: name.to_owned(),

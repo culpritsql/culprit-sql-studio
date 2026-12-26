@@ -257,7 +257,8 @@ pub fn create_statement_index_sql_in(
     dialect.create_index_with_keys(&NewIndex { target: token, table_schema, name: &name, keys, online })
 }
 
-fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
+/// The name of a new index, spelled as its engine writes names.
+pub fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {
     let name = index_name(table, keys);
     if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
 }

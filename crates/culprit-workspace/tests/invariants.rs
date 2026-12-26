@@ -2377,6 +2377,7 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                         opclasses: None,
                         counters_since: None,
                         filter_facts: None,
+                        missing_parts: None,
                     },
                     native: (after.server.engine == engine_ids::YUGABYTE)
                         .then(|| culprit_core::NativeIndexFacts::Yugabyte(Default::default())),

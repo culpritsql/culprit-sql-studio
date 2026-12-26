@@ -40,7 +40,7 @@ pub fn index_notes(
                 finding,
             });
         };
-        if row.index.is_disabled || row.index.may_be_building() {
+        if row.index.is_disabled || row.index.is_unfinished() {
             note(out_of_use(row.index.state, row.index.maintained), IndexFinding::Invalid.link(&links, row.index));
         } else if row.index.reads == Some(0.0)
             && !row.index.is_primary_key
@@ -69,6 +69,7 @@ fn out_of_use(state: Option<IndexState>, maintained: Option<bool>) -> String {
         Some(IndexState::Ignored) => t!("view.index_notes.ignored"),
         Some(IndexState::Building) => t!("view.index_notes.building"),
         Some(IndexState::MaybeBuilding) => t!("view.index_notes.maybe_building"),
+        Some(IndexState::Incomplete) => t!("view.index_notes.incomplete"),
         Some(IndexState::Invalid) => match maintained {
             None => t!("view.index_notes.invalid"),
             Some(true) => t!("view.index_notes.invalid_maintained"),

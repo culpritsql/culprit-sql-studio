@@ -1,7 +1,9 @@
 //! Existing-index changes permitted by the admitted server and recorded definition.
 use culprit_check_kit::engine_policy::ForeignKeyWords;
 use culprit_check_kit::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
-use culprit_model::t;
+use culprit_model::{IndexState, t};
+
+use crate::index_parts;
 
 pub const FOREIGN_KEYS: ForeignKeyWords =
     ForeignKeyWords { concurrent_create: Some(concurrent_create), ..ForeignKeyWords::NONE };
@@ -15,23 +17,18 @@ pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexA
         return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
     }
     let index = &change.index.name;
-    if change.index.may_be_building() {
+    let version = &change.server().version;
+    if let (Some(IndexState::Incomplete), Some(missing)) = (change.index.state, &change.index.missing_parts) {
+        let sql = index_parts::finish(change.index, missing, version);
+        return change.restore(sql.map(Into::into), index_parts::how_to_finish(change.index, missing));
+    }
+    if change.index.is_unfinished() {
         return change.restore(None, t!("common.bring_back.postgres_unseen", index = index));
     }
-    use culprit_postgres_portable::advice_fragments as sql;
-    let (action, summary) = if culprit_model::version_at_least(&change.server().version, [12, 0, 0]) {
-        (sql::REINDEX_CONCURRENTLY, t!("common.bring_back.postgres", index = index))
+    let summary = if culprit_model::version_at_least(version, [12, 0, 0]) {
+        t!("common.bring_back.postgres", index = index)
     } else {
-        (sql::REINDEX, t!("common.bring_back.postgres_not_concurrently", index = index))
+        t!("common.bring_back.postgres_not_concurrently", index = index)
     };
-    let mut builder = culprit_model::AdviceSql::builder();
-    builder
-        .fragment(action)
-        .qualified_object(
-            &[&change.index.schema, index],
-            &sql::ADVICE_SYNTAX,
-            culprit_model::AdviceIdentifierQuote::Engine,
-        )
-        .fragment(sql::family::SEMICOLON);
-    change.restore(Some(builder.build().into()), summary)
+    change.restore(Some(index_parts::rebuild(&[&change.index.schema, index], version).into()), summary)
 }

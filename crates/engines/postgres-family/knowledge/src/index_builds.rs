@@ -9,6 +9,7 @@ use culprit_model::IndexState;
 pub const ANSWER: &str = "build";
 pub const RUNNING: &str = "running";
 pub const LEFT: &str = "left";
+pub const INCOMPLETE: &str = "incomplete";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexBuild {
@@ -18,6 +19,8 @@ pub enum IndexBuild {
     Unseen,
     /// Nobody was building it.
     Left,
+    /// It's the index of a partitioned table, and not every partition has its part. Nobody builds such an index itself.
+    Incomplete,
 }
 
 impl IndexBuild {
@@ -27,13 +30,14 @@ impl IndexBuild {
             _ if usable => Self::Finished,
             Some(RUNNING) => Self::Running,
             Some(LEFT) => Self::Left,
+            Some(INCOMPLETE) => Self::Incomplete,
             _ => Self::Unseen,
         }
     }
 
     /// An index that is being built counts as there already, so that nobody is told to create it a second time.
     pub fn is_disabled(self) -> bool {
-        matches!(self, Self::Unseen | Self::Left)
+        matches!(self, Self::Unseen | Self::Left | Self::Incomplete)
     }
 
     /// What only the read of the index can know about its state.
@@ -41,6 +45,7 @@ impl IndexBuild {
         match self {
             Self::Running => Some(IndexState::Building),
             Self::Unseen => Some(IndexState::MaybeBuilding),
+            Self::Incomplete => Some(IndexState::Incomplete),
             Self::Finished | Self::Left => None,
         }
     }

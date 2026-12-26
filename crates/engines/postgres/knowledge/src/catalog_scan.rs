@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crate::{
     family::index_builds::{ANSWER, IndexBuild},
     index_builds,
+    index_parts::{self, MISSING},
     maintenance::{OPTIONS_SQL, storage_options},
 };
 use culprit_model::catalog::{IndexStat, TableStat, TableStorage};
@@ -150,12 +151,13 @@ fn counted_since(version_num: u32) -> String {
 pub fn index_query(version_num: u32, deparse: bool, limit: Option<usize>) -> String {
     let last_read = if version_num >= 160_000 { iso_micros("s.last_idx_scan") } else { "NULL::text".to_string() };
     let build = index_builds::answer_sql(version_num);
+    let missing_parts = index_parts::missing_sql();
     let key_expression = if deparse { "pg_get_indexdef(x.indexrelid, k, true)" } else { "NULL::text" };
     let filter = if deparse { "pg_get_expr(x.indpred, x.indrelid, true)" } else { "NULL::text" };
     let definition = if deparse { "pg_get_indexdef(x.indexrelid)" } else { "NULL::text" };
     let sql = format!(
         "SELECT n.nspname AS schema_name, t.relname AS table_name, i.relname AS index_name, am.amname AS kind,
-                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {build} AS {answer},
+                x.indisunique, x.indisprimary, x.indisexclusion, x.indisready, {build} AS {answer}, {missing_parts} AS {MISSING},
                 (SELECT string_agg(
                     CASE WHEN x.indkey[k - 1] <> 0
                          THEN (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = x.indrelid AND a.attnum = x.indkey[k - 1])
@@ -386,6 +388,9 @@ pub fn decode_index(row: &impl NativeRow, database_oid: Option<&str>) -> Result<
             properties.insert(name.into(), value);
         }
     }
+    if let Some(answer) = row.value(MISSING).flatten() {
+        properties.insert(MISSING.into(), index_parts::to_save(answer).ok_or_else(invalid)?);
+    }
     let optional = |name| row.value(name).flatten().map(str::to_owned);
     let optional_count =
         |name| row.value(name).flatten().map(|value| value.parse::<u64>().map_err(|_| invalid())).transpose();
@@ -453,6 +458,7 @@ pub fn project_index(row: &impl NativeRow) -> IndexStat {
         created_at_latest: None,
         unread_days: None,
         partition_of: optional("partition_of"),
+        missing_parts: index_parts::missing(row.value(MISSING).flatten()),
         opclasses: opclasses(optional("key_opclasses").as_deref()),
         counters_since: reads.and(optional("counted_since")),
     }
@@ -576,6 +582,7 @@ pub fn project_archived_index(
         created_at_latest: None,
         unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
+        missing_parts: index_parts::missing(properties.get(MISSING).map(String::as_str)),
         opclasses,
         counters_since: None,
     })

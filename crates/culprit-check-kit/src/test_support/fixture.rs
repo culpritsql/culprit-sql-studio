@@ -646,5 +646,6 @@ fn index(table: &str, name: &str, columns: &[&str]) -> IndexStat {
         opclasses: None,
         counters_since: None,
         filter_facts: None,
+        missing_parts: None,
     }
 }

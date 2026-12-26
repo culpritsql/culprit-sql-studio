@@ -113,7 +113,7 @@ mod tests {
 
     /// Only the node that runs a build lists it, so no read of one node proves that an index is left over.
     #[test]
-    fn an_index_that_isnt_valid_may_be_building_on_another_node() {
+    fn an_index_that_isnt_valid_is_unfinished_on_another_node() {
         use culprit_model::IndexState::MaybeBuilding;
         for (ready, valid, expected) in [
             ("true", "true", (false, None)),

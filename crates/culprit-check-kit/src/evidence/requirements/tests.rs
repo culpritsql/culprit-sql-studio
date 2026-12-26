@@ -1427,6 +1427,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         partition_of: None,
         opclasses: None,
         filter_facts: None,
+        missing_parts: None,
         counters_since: Some("2026-10-01T12:00:00Z".into()),
     });
     let scoped = ScopedSource(assemble(pn), None);

@@ -1,10 +1,12 @@
 //! What somebody has to know right before they change an index: an operation that has to end first, or a build that the
 //! list of indexes doesn't show. The findings and the index advisor both take it from here.
+use crate::refine::MAX_REFINE_SQL_BYTES;
 use culprit_model::{
-    IndexState, IndexStep, Profile, ServerInfo, ServerPolicyInput,
+    AdvicePart, GrammarProfile, IndexState, IndexStep, Profile, ServerInfo, ServerPolicyInput, SuggestedSql,
     catalog::{IndexStat, TableStat},
     i18n::Message,
     refinement::BeforeFix,
+    sql::creates_index_for_grammar,
 };
 
 /// The change that a piece of advice asks for.
@@ -14,6 +16,31 @@ pub(crate) enum IndexChange<'i> {
     Rebuilt,
     /// These are dropped or turned off.
     Existing(Vec<&'i IndexStat>),
+}
+
+impl IndexChange<'_> {
+    /// What advice to add an index does. It can also change one that is there. The index of a partitioned table, though,
+    /// is completed with new ones on its partitions.
+    pub(crate) fn by_adding(sql: &SuggestedSql, grammar: &GrammarProfile) -> Self {
+        if creates_index(sql, grammar) { Self::New } else { Self::Rebuilt }
+    }
+}
+
+/// The statement of a plan hint reaches a finding without a word about what it changes.
+pub(crate) fn creates_index(sql: &SuggestedSql, grammar: &GrammarProfile) -> bool {
+    match sql {
+        SuggestedSql::Statement { text, .. } => {
+            text.len() <= MAX_REFINE_SQL_BYTES && creates_index_for_grammar(text, grammar)
+        }
+        SuggestedSql::Advice(advice) => {
+            // A name or a value can look like a word of the statement, so it isn't read.
+            let words = advice.parts().iter().map(|part| match part {
+                AdvicePart::Product { text } => text.as_str(),
+                _ => " x ",
+            });
+            creates_index_for_grammar(&words.collect::<String>(), grammar)
+        }
+    }
 }
 
 pub(crate) struct IndexChanges<'a> {

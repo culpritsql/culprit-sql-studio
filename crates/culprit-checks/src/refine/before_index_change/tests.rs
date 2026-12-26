@@ -100,6 +100,11 @@ fn a_person_looks_for_another_rebuild_before_their_own() {
     assert_eq!(looks(Some(Cleanup), Some(FixActionKind::AlterIndex)), "", "turning one off builds nothing");
     assert_eq!(looks(Some(Cleanup), None), "Look for left.", "it can drop one of several");
     assert_eq!(looks(None, None), "");
+
+    let parts = sql("CREATE INDEX a ON part_1 (day); ALTER INDEX used ATTACH PARTITION a");
+    let mut finished = proposal(Some(FixActionKind::AlterIndex), parts, vec![index_ref("used")]);
+    finished.facts.index_advice = Some(Add);
+    assert_eq!(said(finished, false).1[0], "Look for a build.", "its new parts are indexes of their own");
 }
 
 /// Every change of the table's indexes fails until then, so a step at the end would come too late.

@@ -218,6 +218,7 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
             opclasses: None,
             counters_since: None,
             filter_facts: None,
+            missing_parts: None,
         },
         native: Some(crate::NativeIndexFacts::from(DocdbIndex {
             hash_columns: vec!["tenant".into(), "id".into()],

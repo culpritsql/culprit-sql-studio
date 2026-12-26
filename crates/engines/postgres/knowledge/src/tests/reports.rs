@@ -4,17 +4,20 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     CheckDecl, CheckText, SharedCheck,
+    engine_policy::AnalysisPolicies,
     test_support::{
         FixtureScan, ScanFixture, assert_reports, checks_without_a_scan, findings, findings_prepared, run, severity,
     },
 };
 use culprit_model::{
-    Counter, Finding, IndexState, Severity,
+    AdviceDisclosure, AttachedIndexPart, Counter, Finding, IndexState, MissingIndexPart, MissingIndexParts, PartOwner,
+    PartitionKind, RelationName, Severity,
     catalog::{TableStat, TableStorage},
     finding::{Category, Confidence},
     resources::{SignalUnit, signal_id},
     workload::{ParallelWorkerCounts, QueryCosts},
 };
+use culprit_postgres_portable::PROFILE;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 
 use crate::{
@@ -239,7 +242,7 @@ static UNUSED_INDEX: LazyLock<CheckDecl> = LazyLock::new(|| {
 });
 
 #[test]
-fn an_index_that_may_be_building_gets_no_statement_that_drops_it() {
+fn an_index_that_is_unfinished_gets_no_statement_that_drops_it() {
     let invalid = |state, watched_a_week| {
         let fixture = healthy()
             .table("orders", |_| {})
@@ -268,4 +271,96 @@ fn an_index_that_may_be_building_gets_no_statement_that_drops_it() {
     assert!(unseen.title.contains("may still be running"), "{}", unseen.title);
     let fix = &unseen.fix.as_ref().unwrap().summary;
     assert!(fix.contains("on the primary") && fix.contains("pg_read_all_stats"), "{fix}");
+}
+
+/// Nothing has failed, and the attached parts are in use. Whoever drops such an index loses them, too.
+#[test]
+fn an_index_that_some_partitions_lack_is_finished_and_not_dropped() {
+    let two = MissingIndexParts {
+        count: 2,
+        listed: vec![no_part_on("events_1"), no_part_on("events_2")],
+        ..MissingIndexParts::default()
+    };
+    let found = incomplete_index(two, false);
+    let [finding] = &found[..] else { panic!("one finding, not {}", found.len()) };
+    assert!(finding.title.contains("isn't complete"), "{}", finding.title);
+    assert!(finding.summary.contains("2 partitions have no valid one: events_1 and events_2"), "{}", finding.summary);
+    assert!(finding.facts.fix_kind.is_none(), "it is no drop");
+    assert!(!finding.caveats.iter().any(|caveat| caveat.contains("to recreate")), "{:?}", finding.caveats);
+    let (words, sql) = fix_of(finding);
+    assert!(!sql.contains("DROP") && words.contains("Don't drop by_day"), "{words}\n{sql}");
+    assert_eq!(sql.matches("CREATE INDEX CONCURRENTLY").count(), 2, "{sql}");
+    assert_eq!(sql.matches("ALTER INDEX app.by_day ATTACH PARTITION").count(), 2, "{sql}");
+}
+
+/// The key of a partitioned table checks nothing where a partition has no part of it.
+#[test]
+fn a_key_that_some_partitions_lack_is_a_finding_too() {
+    let key = || MissingIndexParts {
+        count: 1,
+        listed: vec![no_part_on("events_1")],
+        of_a_constraint: true,
+        ..MissingIndexParts::default()
+    };
+    let found = incomplete_index(key(), true);
+    let [finding] = &found[..] else { panic!("one finding, not {}", found.len()) };
+    assert!(finding.summary.contains("nothing keeps duplicates out"), "{}", finding.summary);
+    let fix = finding.fix.as_ref().unwrap();
+    assert!(fix.sql.is_none() && fix.summary.contains("Add the same constraint there"), "{}", fix.summary);
+}
+
+/// The server doesn't look by itself when the last part is good again.
+#[test]
+fn an_index_with_all_its_parts_is_no_failed_build() {
+    let name = |name: &str| RelationName { schema: "app".into(), name: name.into() };
+    let again = AttachedIndexPart { part: name("events_1_day"), part_of: name("by_day") };
+    let found = incomplete_index(MissingIndexParts { attach_again: Some(again), ..Default::default() }, false);
+    let [finding] = &found[..] else { panic!("one finding, not {}", found.len()) };
+    assert!(finding.title.contains("has all its parts"), "{}", finding.title);
+    assert_eq!(fix_of(finding).1, "ALTER INDEX app.by_day ATTACH PARTITION app.events_1_day;");
+}
+
+/// Nobody can give a foreign table an index, and queries use the parts of the others.
+#[test]
+fn an_index_that_only_a_foreign_table_lacks_is_no_finding() {
+    let foreign = Some(RelationName { schema: "app".into(), name: "events_far".into() });
+    assert!(incomplete_index(MissingIndexParts { foreign, ..Default::default() }, false).is_empty());
+}
+
+fn no_part_on(table: &str) -> MissingIndexPart {
+    MissingIndexPart {
+        schema: "app".into(),
+        table: table.into(),
+        partition: PartitionKind::Table,
+        part_of: PartOwner::Index(RelationName { schema: "app".into(), name: "by_day".into() }),
+        present: None,
+    }
+}
+
+fn fix_of(finding: &Finding) -> (&str, String) {
+    let fix = finding.fix.as_ref().unwrap();
+    let sql = fix.sql.as_ref().unwrap().render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar());
+    (&fix.summary, sql.unwrap())
+}
+
+fn incomplete_index(missing: MissingIndexParts, key: bool) -> Vec<Finding> {
+    let fixture = healthy()
+        .table("events", |_| {})
+        .index("events", "by_day", &["day"], |index| {
+            (index.is_disabled, index.state) = (true, Some(IndexState::Incomplete));
+            (index.is_unique, index.is_primary_key) = (key, key);
+            index.definition = Some("CREATE INDEX by_day ON ONLY app.events USING btree (day)".into());
+            index.missing_parts = Some(missing);
+        })
+        .admit()
+        .with_policies(AnalysisPolicies::new([&crate::analysis_policy::ANALYSIS_POLICY]).unwrap());
+    let facts = || InvalidIndexFacts {
+        catalog_available: true,
+        watched_a_week: true,
+        rate_days: Some(10.0),
+        covered_or_rebuilt: Vec::new(),
+    };
+    findings_prepared(&fixture, |fixture| {
+        run(fixture, &InvalidIndexCheck::bind(fixture.base(), fixture.contributed(facts()), &UNUSED_INDEX))
+    })
 }

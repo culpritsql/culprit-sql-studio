@@ -261,7 +261,7 @@ pub(super) fn cases<'a>(
                 let may_remove = catalog.usage.proves_unused(row.index, since)
                     || redundant
                     || (row.index.is_disabled
-                        && !row.index.may_be_building()
+                        && !row.index.is_unfinished()
                         && row.index.maintained == Some(true)
                         && !row.index.is_unique
                         && !super::catalog::too_new(row.index, since)

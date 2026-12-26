@@ -1,13 +1,12 @@
 //! A fix that changes an index says first what has to end, or what to look at. It runs when every fix is settled.
+use culprit_model::GrammarProfile;
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::finding::{CatalogObjectRef, FixActionKind, IndexAdviceRole};
 use culprit_model::i18n::Message;
 use culprit_model::refinement::{BeforeFix, RefinementDecision, RefinementOutcome};
-use culprit_model::sql::creates_index_for_grammar;
-use culprit_model::{AdvicePart, GrammarProfile, SuggestedSql};
 
-use super::{MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable};
-use crate::index_changes::{IndexChange, IndexChanges};
+use super::{PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable};
+use crate::index_changes::{IndexChange, IndexChanges, creates_index};
 
 pub const ID: &str = "before-index-change";
 
@@ -31,28 +30,13 @@ fn index_change<'i, F: RefinableFinding>(
     });
     Some(match kind? {
         FixActionKind::CreateIndex => IndexChange::New,
-        FixActionKind::AlterIndex if facts.index_advice == Some(IndexAdviceRole::Add) => IndexChange::Rebuilt,
+        FixActionKind::AlterIndex if facts.index_advice == Some(IndexAdviceRole::Add) => {
+            IndexChange::by_adding(sql, grammar)
+        }
         FixActionKind::AlterIndex => IndexChange::Existing(Vec::new()),
         FixActionKind::DropIndex => IndexChange::Existing(dropped(invalid, &facts.catalog_refs)),
         _ => return None,
     })
-}
-
-/// The statement of a plan hint reaches a finding without a word about what it changes.
-fn creates_index(sql: &SuggestedSql, grammar: &GrammarProfile) -> bool {
-    match sql {
-        SuggestedSql::Statement { text, .. } => {
-            text.len() <= MAX_REFINE_SQL_BYTES && creates_index_for_grammar(text, grammar)
-        }
-        SuggestedSql::Advice(advice) => {
-            // A name or a value can look like a word of the statement, so it isn't read.
-            let words = advice.parts().iter().map(|part| match part {
-                AdvicePart::Product { text } => text.as_str(),
-                _ => " x ",
-            });
-            creates_index_for_grammar(&words.collect::<String>(), grammar)
-        }
-    }
 }
 
 /// The invalid indexes that the finding names, or those of its table if it names none.

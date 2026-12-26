@@ -131,7 +131,7 @@ fn an_index_that_isnt_valid_keeps_what_the_server_knew_about_its_build() {
         );
         let read = indexes::decode(row, None, crate::reads::fixture_owner().grammar()).unwrap();
         assert_eq!(read.native.catalog.properties.get("build").map(String::as_str), build);
-        (read.portable.is_disabled, read.portable.may_be_building(), read.portable.reads)
+        (read.portable.is_disabled, read.portable.is_unfinished(), read.portable.reads)
     };
     assert_eq!(read("t", None), (false, false, Some(0.0)));
     assert_eq!(read("f", Some("left")), (true, false, Some(0.0)));

@@ -56,6 +56,8 @@ fn an_unread_index_says_why_it_may_go_or_stay() {
     let unseen = |index: &mut IndexStat| (index.is_disabled, index.state) = (true, Some(IndexState::MaybeBuilding));
     says(note(unseen), "its build may still be running");
     says(note(|index| (index.state, index.reads) = (Some(IndexState::Building), None)), "Being built");
+    let incomplete = |index: &mut IndexStat| (index.is_disabled, index.state) = (true, Some(IndexState::Incomplete));
+    says(note(incomplete), "Not complete");
     assert_eq!(note(|index| index.reads = Some(1.0)), None);
     assert_eq!(note(|index| index.reads = None), None);
     assert_eq!(note(|index| index.is_primary_key = true), None);

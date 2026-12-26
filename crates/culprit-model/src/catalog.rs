@@ -237,6 +237,10 @@ pub struct IndexStat {
     /// The partitioned index this one is a partition of (`schema.index`, PostgreSQL): every partition of a table gets its
     /// own copy of the parent's index. Judge it (unused, duplicate) at the parent. `None` for an index of its own.
     pub partition_of: Option<String>,
+    /// Which partitions have no part of it yet (PostgreSQL). `None` for a finished index and for one of a plain table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_parts: Option<crate::MissingIndexParts>,
     /// Per key column, what the index compares and orders it by when that isn't the default: an operator class
     /// (`text_pattern_ops`, `jsonb_path_ops`), a collation (`COLLATE "C"`) and the place of NULLs (`NULLS LAST`), empty
     /// for a key that uses the defaults. Two indexes on the same columns with different ones serve different queries,
@@ -256,9 +260,9 @@ pub struct IndexStat {
 }
 
 impl IndexStat {
-    /// See [`IndexState::may_be_building`].
-    pub fn may_be_building(&self) -> bool {
-        self.state.is_some_and(IndexState::may_be_building)
+    /// See [`IndexState::is_unfinished`].
+    pub fn is_unfinished(&self) -> bool {
+        self.state.is_some_and(IndexState::is_unfinished)
     }
 
     pub fn same_filter(&self, other: &Self) -> bool {

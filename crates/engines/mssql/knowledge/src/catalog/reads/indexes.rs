@@ -184,6 +184,7 @@ impl NativeIndex {
             .into_index_stat(MssqlIndexPresentation {
                 filter: self.raw_filter,
                 filter_facts: None,
+                missing_parts: None,
                 last_read: self.display_last_read,
                 counters_since: None,
                 created_at_latest: None,

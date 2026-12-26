@@ -7,7 +7,7 @@ use culprit_model::{AdviceFragment, AdviceIdentifierQuote::Engine, AdviceSql, Ad
 use culprit_mssql_portable::{ID, PROFILE, advice_fragments as sql, index_builds};
 
 pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-    if change.index.may_be_building() {
+    if change.index.is_unfinished() {
         let found = t!("common.bring_back.mssql_unseen", index = &change.index.name);
         return change.restore(None, [found, index_builds::look_for_a_build().render()].join(" "));
     }

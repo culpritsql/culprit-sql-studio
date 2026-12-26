@@ -13,13 +13,16 @@ pub enum IndexState {
     Building,
     /// Invalid, and nobody could see from where the index was read whether its build still runs.
     MaybeBuilding,
+    /// The index of a partitioned table, and some partitions have no part of it yet. Queries on the others use theirs.
+    Incomplete,
     Invisible,
     Ignored,
 }
 
 impl IndexState {
-    /// Whether somebody may just be building it. Until that ends, nobody may drop it, and it can't replace another index.
-    pub fn may_be_building(self) -> bool {
-        matches!(self, Self::Building | Self::MaybeBuilding)
+    /// Whether somebody may still finish it. Until then nobody may drop it, and it can't replace another index. Only the
+    /// read of the index can know this.
+    pub fn is_unfinished(self) -> bool {
+        matches!(self, Self::Building | Self::MaybeBuilding | Self::Incomplete)
     }
 }

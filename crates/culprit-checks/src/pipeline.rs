@@ -75,7 +75,7 @@ pub fn prepare_index_state(
         return;
     };
     *state = Some(match *state {
-        Some(state) if state.may_be_building() => state,
+        Some(state) if state.is_unfinished() => state,
         _ if is_disabled => profile.inactive_index_state(policy),
         _ => IndexState::Active,
     });

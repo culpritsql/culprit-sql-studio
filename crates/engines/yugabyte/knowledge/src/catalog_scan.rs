@@ -220,6 +220,7 @@ pub fn index(row: &impl NativeRow) -> Result<IndexStat> {
         unread_days: None,
         counters_since: None,
         filter_facts: None,
+        missing_parts: None,
     })
 }
 
@@ -485,6 +486,7 @@ pub fn project_archived_index(
     let opclasses = family_catalog::archived_index_opclasses(properties, key_cols.len());
     Some(IndexStat {
         filter_facts: None,
+        missing_parts: None,
         schema,
         table,
         name: index_name,

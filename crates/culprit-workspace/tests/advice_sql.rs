@@ -76,6 +76,7 @@ fn ddl_index(schema: &str, table: &str, name: &str, column: &str) -> culprit_cor
             opclasses: None,
             counters_since: None,
             filter_facts: None,
+            missing_parts: None,
         },
         native: None,
     }

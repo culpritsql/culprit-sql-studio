@@ -223,6 +223,7 @@ pub async fn indexes(
         let definition = index_definition_sql(db, &table, &name, &columns, primary, unique);
         out.push(IndexStat {
             filter_facts: None,
+            missing_parts: None,
             schema: db.to_string(),
             kind: first.string("index_type").to_ascii_lowercase(),
             include: Vec::new(),
