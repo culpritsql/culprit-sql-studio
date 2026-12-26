@@ -1,7 +1,7 @@
 //! Structural validation of a retained record. The selected reader authenticates
 //! exact row bodies; this layer checks identity, membership and wire bounds.
 use super::{MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES};
-use crate::{DiagnosticEvidenceRef, NativeRecordIdentity};
+use crate::{DiagnosticEvidenceRef, NativeRecordIdentity as Key};
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -28,16 +28,22 @@ pub fn valid_prose(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= MAX_DERIVED_SQL_BYTES
 }
 
-/// A measurement of the query history names a query and has no text of its own. A text belongs to it only with the row
-/// that defines the query, out of the same read.
+/// A measurement names a query and has no text of its own. A text belongs to it only with the row that defines the query.
+/// A query history has that row in the same read. A server that only counts can list its texts in another one.
 pub fn has_its_definition(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenceRef]) -> bool {
-    let is_definition = |receipt: &&DiagnosticEvidenceRef| matches!(&receipt.native_key, NativeRecordIdentity::QueryDefinition(id) if id == &receipt.record_id);
-    let defines = |measured: &DiagnosticEvidenceRef| {
-        evidence.iter().filter(is_definition).any(|definition| definition.is_of_the_read_of(measured))
+    let is_defined = |measured: &DiagnosticEvidenceRef| match &measured.native_key {
+        Key::Runtime(_) => evidence.iter().any(|row| {
+            matches!(&row.native_key, Key::QueryDefinition(id) if id == &row.record_id)
+                && row.is_of_the_read_of(measured)
+        }),
+        _ => evidence.iter().any(|row| row.native_key.defines_counted_statements() && row.origin == measured.origin),
     };
-    let mut measured = evidence.iter().filter(|receipt| matches!(receipt.native_key, NativeRecordIdentity::Runtime(_)));
+    let mut measured = evidence.iter().filter(|row| match &row.native_key {
+        Key::Runtime(_) => true,
+        key => matches!(key, Key::Operational { .. }) && !key.defines_counted_statements(),
+    });
     if matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }) {
         return measured.next().is_some();
     }
-    measured.any(defines)
+    measured.any(is_defined)
 }

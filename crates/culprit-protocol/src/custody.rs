@@ -1,5 +1,5 @@
 //! Durable capture envelopes. Native admission and record reconstruction belong to the capture domain.
-use crate::{CollectionStop, TelemetrySemantics, TelemetryStream, valid_key};
+use crate::{CollectionStop, ShownStatements, TelemetrySemantics, TelemetryStream, valid_key};
 use culprit_model::{
     ActivityKey, CaptureIdentity, Error, ErrorCode, NativeIdentity, OriginalDigest, Result, TelemetryInterval,
     parse_utc_instant, valid_digest,
@@ -355,6 +355,16 @@ pub enum NativeRecordIdentity {
 impl NativeRecordIdentity {
     pub fn is_operational_from(&self, expected: &str) -> bool {
         matches!(self, Self::Operational { source, .. } if source == expected)
+    }
+
+    /// Whether such a row can have the text of a statement that its server only counts. The server lists these texts by
+    /// themselves, and the ones that a session has shown come with the counters.
+    pub fn defines_counted_statements(&self) -> bool {
+        match self {
+            Self::ObjectDefinition { .. } => true,
+            Self::Operational { key, .. } => key == ShownStatements::KEY,
+            _ => false,
+        }
     }
 
     pub fn stream(&self) -> TelemetryStream {

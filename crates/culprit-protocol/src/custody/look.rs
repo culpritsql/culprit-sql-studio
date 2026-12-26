@@ -58,7 +58,7 @@ impl Look {
 #[cfg(test)]
 mod tests {
     use super::Look;
-    use crate::{DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity};
+    use crate::{DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity, ShownStatements};
     use culprit_model::{
         CaptureRevision, NativeIdentity,
         plan::{DefinitionPayload, digest},
@@ -144,6 +144,31 @@ mod tests {
         assert!(has_its_definition(&sql, &[captured(&row(&scan, 0)), kept.clone()]));
         kept.manifest_sha256 = digest(b"another capture").into();
         assert!(!has_its_definition(&sql, &[captured(&row(&scan, 0)), kept]));
+    }
+
+    /// Such a server has no history. It lists its texts by themselves, or a session has shown them before.
+    #[test]
+    fn a_server_that_only_counts_can_have_its_texts_in_another_read() {
+        use crate::derived_diagnosis::validation::has_its_definition;
+        use culprit_model::plan::PayloadUnavailable;
+        let sql = DefinitionPayload::from_redacted_text("SELECT ?".into());
+        let [counters, texts] = ["counters", "texts"].map(|read| Look::scan("scan-7", &read).unwrap());
+        let operational =
+            |key: &str| NativeRecordIdentity::Operational { source: "statements".into(), key: key.into() };
+        let counted = counters.row(operational("block-1"), 0).unwrap();
+        let listed = NativeRecordIdentity::ObjectDefinition { source: "statements".into(), key: "41".into() };
+        let listed = texts.row(listed, 0).unwrap();
+        let shown = counters.row(operational(ShownStatements::KEY), 1).unwrap();
+        for text in [&listed, &shown] {
+            assert!(has_its_definition(&sql, &[counted.clone(), text.clone()]));
+            assert!(!has_its_definition(&sql, &[text.clone()]), "a text measures nothing");
+            assert!(!has_its_definition(&sql, &[row(&counters, 0), text.clone()]), "a history has its own texts");
+            assert!(!has_its_definition(&sql, &[counted.clone(), captured(text)]), "one is in a scan");
+        }
+        let another = counters.row(operational("block-2"), 2).unwrap();
+        assert!(!has_its_definition(&sql, &[counted.clone(), another]), "counters are no text");
+        let unknown = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        assert!(has_its_definition(&unknown, &[counted]) && !has_its_definition(&unknown, &[listed]));
     }
 
     #[test]

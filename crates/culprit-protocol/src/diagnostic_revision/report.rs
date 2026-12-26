@@ -96,7 +96,7 @@ impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
             Self::Blocking { .. } => inputs.valid_blocking_population(),
             Self::OriginalObservation { .. } => {
                 inputs.same_stream_participants()
-                    && inputs.context_of_other_captures()
+                    && inputs.context_is_of_texts()
                     && matches!(
                         inputs.observation.native_key,
                         NativeRecordIdentity::Operational { .. }

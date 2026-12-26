@@ -167,6 +167,32 @@ fn a_statement_with_most_of_the_run_time_is_named_with_its_sql_its_queries_and_b
     }
 }
 
+/// Such a server has no history of its queries. It lists their texts in another read.
+#[test]
+fn a_statement_whose_server_only_counts_is_named_with_the_text_of_another_read() {
+    let finding = insert(|_| {});
+    let measured = counted("41").reference;
+    let key = NativeRecordIdentity::ObjectDefinition { source: "statements".into(), key: "41".into() };
+    let listed = row(TelemetryStream::ObjectDefinitions, key, digest(b"text of 41"));
+    let text = DefinedQuery { reference: listed.clone(), ..definition("41") };
+    let judged = |text: Option<DefinedQuery>| {
+        let measured = Some(measured.clone());
+        of_finding(&finding, &finding.facts, text, measured, &hour(), ANYBODY, &[]).unwrap()
+    };
+    let named = judged(Some(text));
+    let (roles, statement) = only(&named);
+    assert_eq!((named.status, roles), (Status::StatementConfirmed, vec![Role::Contributor]));
+    let Statement::Responsible { statement } = statement else { panic!("{statement:#?}") };
+    assert_eq!(
+        (statement.proof(), statement.evidence()),
+        (&DerivedStatementProof::MeasuredWork, &[measured.clone(), listed][..])
+    );
+    assert_eq!(named.first_sql().as_deref(), Some(INSERT));
+
+    let without_text = judged(None);
+    assert!(!without_text.participants.is_empty() && without_text.first_sql().is_none());
+}
+
 #[test]
 fn equal_hashes_name_a_likely_statement_and_confirm_none() {
     let finding = insert(|family| {
