@@ -35,6 +35,8 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         },
     );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    // The statement asks for a new plan on every run in its own text, with OPTION (RECOMPILE), and the fix is to take that
+    // out of it. No setting changes it.
     declaration.work = Some(culprit_model::workload::share::WorkMeasure::Planning);
     declaration
 });

@@ -1,5 +1,6 @@
 use super::{ScanEvidence, ScanRows};
 use crate::{
+    big_result::BigResultDiagnosis,
     blocking::made_up_engine::ANYBODY,
     case::{Status, of_finding},
     test_grammar::STATEMENT_GRAMMAR,
@@ -20,6 +21,7 @@ use culprit_protocol::{
         responsibility::Responsibility,
     },
 };
+use std::collections::BTreeMap;
 
 const INSERT: &str = "INSERT INTO app.parts SELECT part_id FROM app.part_tree WHERE kind = 41";
 
@@ -117,6 +119,24 @@ fn a_statement_with_most_of_the_work_is_confirmed_from_a_scan_as_from_the_collec
         assert_eq!(case.status, Status::StatementConfirmed);
         assert!(!case.impact.shares.is_empty());
     }
+}
+
+/// The measured row says who did the work. Whether that's too much stays the decision of the check.
+#[test]
+fn a_measured_row_confirms_a_finding_and_is_no_reason_for_one() {
+    let found = |rows_a_run: f64| {
+        let scan = ScanFixture::healthy()
+            .query("41", "SELECT part_id FROM app.parts WHERE kind = 41", |query| {
+                query.rows = Some(query.executions * rows_a_run);
+            })
+            .admit();
+        assert!(scan.base().fields().workload.as_ref().unwrap().queries[0].executions >= 20.0);
+        let mut found = findings(&scan, &BigResultDiagnosis::bind(scan.contributed(BTreeMap::new())));
+        found.pop().map(|finding| judged(&scan, &finding))
+    };
+    let case = found(10_000.0).unwrap();
+    assert_eq!(case.status, Status::StatementConfirmed);
+    assert!(found(9_999.0).is_none(), "below the limit of its check");
 }
 
 #[test]

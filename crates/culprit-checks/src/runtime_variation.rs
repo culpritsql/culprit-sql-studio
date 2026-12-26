@@ -117,7 +117,9 @@ enum TailSource {
 type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send + Sync + 'a;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(
+    // It declares no work: its runs differ, and something else than the statement can be the reason, such as a wait or the
+    // plan that was kept for other values.
+    CheckDecl::new(
         SharedCheck::ParameterSensitive,
         Category::Queries,
         culprit_check_kit::who::MEASURED_STATEMENT,
@@ -126,9 +128,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.parameter_sensitive.info.title"),
             description: culprit_model::t!("check.parameter_sensitive.info.description"),
         },
-    );
-    decl.work = Some(culprit_model::workload::share::WorkMeasure::Elapsed);
-    decl
+    )
 });
 
 pub struct ParameterSensitiveDiagnosis<'a> {

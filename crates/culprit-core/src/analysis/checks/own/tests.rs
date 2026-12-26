@@ -100,6 +100,8 @@ fn every_check_about_the_work_of_a_statement_says_which_work_it_is() {
         "lock-escalations",
         // Another transaction was first.
         "internal-retries",
+        // Its runs differ, and what makes them differ isn't established.
+        "parameter-sensitive",
     ]);
     let only_by_its_work: Responsibility = culprit_check_kit::who::MEASURED_STATEMENT;
     let Responsibility::OneOf { who: only_by_its_work, .. } = only_by_its_work else { panic!() };
