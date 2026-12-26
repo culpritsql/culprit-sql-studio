@@ -487,8 +487,8 @@ async fn limits_after(target: &CollectionTarget, busy: &[f64]) -> (Vec<culprit_c
         let (source, rows) = resource_history(target, minutes, busy);
         let capture = seal_operational(source, rows).await;
         let original = capture.verified_original().unwrap();
-        let originals = [&original];
-        let replayed = policy.replay(&originals, RECORDED_AT, &display(), vec![], after(&kept)).unwrap();
+        let (originals, display) = ([&original], display());
+        let replayed = policy.replay(&originals, RECORDED_AT, &display, vec![], after(&kept)).unwrap();
         last = Some(replayed.diagnosis);
         let pages = replayed.hours.into_iter().map(|hour| hour.page).collect::<Vec<_>>();
         for page in pages {
