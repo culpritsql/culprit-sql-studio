@@ -31,12 +31,18 @@ const ONCE: [(&str, &str); 6] = [
     ("analyze_capture", "/local_verification_bytes"),
 ];
 
+/// Nobody needs it to find the row: the reference still has the scan, the batch and the number of the row in it.
+const ID_OF_A_ROW: &str =
+    "its type hides it everywhere, because in an archive it covers the values that a definition had";
+
 /// What an agent without access to the statements doesn't get, each with its reason. A sentence may lose a value, but
 /// never everything it says.
 static HIDDEN: Differences = Differences {
     withheld: &[
         ("query.query.plans[].compiled", "the values that a plan was made for"),
         ("waits.waits.categories[].queries[].text", "SQL that is cut, so its last word can be the start of a value"),
+        ("finding.finding.facts.case.participants.entries[].evidence[].record_id", ID_OF_A_ROW),
+        ("finding.finding.facts.case.participants.parts[].evidence[].record_id", ID_OF_A_ROW),
     ],
     added: &[],
     masked: &[],
