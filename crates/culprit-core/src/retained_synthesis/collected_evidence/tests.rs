@@ -333,6 +333,35 @@ async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking
     assert_eq!((contributors, statement), (Some(answer), Some(id)));
 }
 
+/// Only such an hour proves that the incident of a statement is over.
+#[tokio::test]
+async fn a_closed_hour_in_which_nothing_ran_is_ranked_too() {
+    let (source, mut rows) = captures::orders_history();
+    rows.retain(|row| !matches!(row, TelemetryRecord::QueryRuntime(_) | TelemetryRecord::QueryWaits(_)));
+    let families = [
+        EvidenceFamily::QueryDefinitions,
+        EvidenceFamily::PlanDefinitions,
+        EvidenceFamily::QueryRuntime,
+        EvidenceFamily::QueryWaits,
+    ];
+    let capture = ReadOnlyFixture::capture_selected(source, rows, 301, "2020-01-01T12:00:00Z", &families).await;
+    let original = capture.verified_original().unwrap();
+    let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&capture.source().target.engine()).unwrap();
+    let rank = |hour: RecordedInterval<'_>| {
+        assert!(hour.queries.is_empty() && hour.undescribed.is_empty());
+        let mut ranked = RankedStatements::without_work(hour.whole.interval.clone());
+        ranked.whole = vec![hour.whole];
+        Some(RecognizedStatements { ranked, ids: vec![] })
+    };
+    let [quiet] = &history.prepare(owner, |_| Ok(None), rank).unwrap().collect::<Result<Vec<_>>>().unwrap()[..] else {
+        panic!("one population")
+    };
+    assert!(quiet.workload.is_none());
+    let [whole] = &quiet.ranked.as_ref().unwrap().whole[..] else { panic!("one hour") };
+    assert_eq!((whole.work.calls, whole.work.elapsed_ms), (0.0, Some(0.0)));
+}
+
 #[tokio::test]
 async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
     let queries = orders_history_capture().await;

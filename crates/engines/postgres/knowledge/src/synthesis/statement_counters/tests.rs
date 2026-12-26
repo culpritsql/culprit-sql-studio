@@ -382,6 +382,33 @@ fn the_longest_run_of_an_interval_is_known_only_for_a_statement_that_is_new_in_i
     assert_eq!(longest.collect::<Vec<_>>(), [(None, None), (Some(9.0), Some(9.0))]);
 }
 
+/// Only such an interval proves that an incident is over.
+#[test]
+fn an_interval_is_ranked_also_when_nothing_ran_or_no_text_is_known() {
+    let context = context(3, 4);
+    let ranked = |population: &StatementPopulation, listed: &[(StatementCounterSample, EarlierTotals)]| {
+        let rows = rows(listed);
+        let point = guarded(STATEMENTS, &context, &rows, Some(population)).unwrap();
+        let rank = |recorded: RecordedInterval<'_>| {
+            assert!(recorded.queries.is_empty());
+            let mut ranked = RankedStatements::without_work(recorded.whole.interval.clone());
+            ranked.whole = vec![recorded.whole];
+            Some(RecognizedStatements { ranked, ids: vec![] })
+        };
+        let read = project_population(point, &Definitions::default(), &point.intervals(None), scoped, rank).unwrap();
+        assert!(read.workload.is_none());
+        let [period] = <[_; 1]>::try_from(read.ranked.unwrap().whole).unwrap();
+        (period.work.calls, period.work.elapsed_ms)
+    };
+    let mut quiet = all(time(1, 30), time(3, 30));
+    let since = quiet.since.as_mut().unwrap();
+    (since.unchanged, since.unlisted, since.nested) = (10, UnlistedStatements::none(), UnlistedStatements::none());
+    assert_eq!(ranked(&quiet, &[]), (0.0, Some(0.0)));
+
+    let busy = all(time(1, 30), time(3, 30));
+    assert_eq!(ranked(&busy, &listed(&busy.observed_at)), (23.0, Some(230.0)));
+}
+
 #[test]
 fn a_nested_statement_without_a_text_is_left_out_and_not_forgotten() {
     let (context, population) = (context(3, 4), all(time(1, 30), time(3, 30)));

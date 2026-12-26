@@ -77,12 +77,12 @@ pub fn analyze_statement_counters_in<'a>(
     let Some(projected) = statements.project_retained(&counters, originals, &super::ranking(pipeline, engine))? else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let RetainedStatements { mut workload, limitations: observed, partial, query_evidence } = projected;
+    let RetainedStatements { mut workload, mut ranked, limitations: observed, partial, query_evidence } = projected;
+    let ranked = super::ranked_of(workload.as_mut(), ranked.as_mut());
     let mut hour = match primary.source().counted_history() {
-        Some(history) => super::hour_of(primary, &history.population, workload.as_ref())?,
+        Some(history) => super::hour_of(primary, &history.population, ranked, earlier)?,
         None => None,
     };
-    super::compare(workload.as_mut(), hour.as_mut(), earlier)?;
     if let Some(recorded) = hour.as_mut().and_then(|hour| hour.recorded.as_mut()) {
         let queries = recorded.heavy.iter().flat_map(|heavy| &heavy.queries);
         let text = |query: &NativeQueryIdentity| {

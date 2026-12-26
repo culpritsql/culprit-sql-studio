@@ -318,6 +318,7 @@ async fn a_finding_says_how_much_the_hours_before_had() {
         hours: 24,
         read: 3,
         in_incident: 0,
+        so_far: None,
         highest: 5_000.0,
         last: None,
     };

@@ -3,11 +3,7 @@ use super::{
     family::{MAX_FAMILY_MEMBERS, StatementId, WorkExtent},
     share::{EarlierHours, HourCompared, WorkMeasure},
 };
-use crate::{
-    NativeQueryIdentity, Unit, UtcInstant,
-    derived_diagnosis::CollectedQueryPopulation,
-    ledger::{TextRules, UtcHour},
-};
+use crate::{NativeQueryIdentity, Unit, UtcInstant, ledger::TextRules};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;

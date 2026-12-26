@@ -139,6 +139,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             population: self.population.clone(),
             totals: None,
             workload: None,
+            ranked: None,
             query_inputs: vec![],
             partial: !capture.is_read_complete(),
             limitations: Vec::new(),
@@ -224,8 +225,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             queries.into_values().collect(),
             limitations,
         )?;
-        if let Some(workload) = &mut prepared.workload
-            && let Some(work) = prepared.totals.as_ref().and_then(CapturedTotals::work)
+        if let Some(work) = prepared.totals.as_ref().and_then(CapturedTotals::work)
             && let Some(recorded) = recorded(
                 RecordedPeriod::one(history.interval.clone(), work),
                 self.runtime
@@ -240,10 +240,16 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             let queries: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
             if let Some(found) = rank(recorded) {
                 let ids: HashMap<_, _> = queries.into_iter().zip(found.ids).collect();
-                for query in &mut workload.queries {
-                    query.statement = query.native_identity.as_ref().and_then(|native| ids.get(native)?.clone());
+                match &mut prepared.workload {
+                    Some(workload) => {
+                        for query in &mut workload.queries {
+                            query.statement =
+                                query.native_identity.as_ref().and_then(|native| ids.get(native)?.clone());
+                        }
+                        workload.contributors = Some(found.ranked);
+                    }
+                    None => prepared.ranked = Some(found.ranked),
                 }
-                workload.contributors = Some(found.ranked);
             }
         }
         Ok(prepared)

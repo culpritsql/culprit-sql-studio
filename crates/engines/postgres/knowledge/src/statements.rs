@@ -1122,6 +1122,7 @@ mod tests {
         let known = of(Some(member.clone())).unwrap();
         assert_eq!(known.query_ids, QueryIdGeneration::Known { id: "-42".into() });
         assert_eq!(known.population, CollectedQueryPopulation::Population { identity: member.native });
-        assert_eq!((of(None), history(&SourcePartition::Target)), (None, None));
+        let unknown = Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable);
+        assert_eq!((of(None), history(&SourcePartition::Target)), (unknown.clone(), unknown));
     }
 }

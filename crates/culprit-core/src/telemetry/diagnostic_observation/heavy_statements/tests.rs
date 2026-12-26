@@ -244,9 +244,12 @@ fn the_hour_opens_one_incident_with_the_rows_of_the_statement() {
     let episode = &revision.episode;
     assert_eq!(episode.signal.heavy_statement(), Some(&hour.recorded.heavy[0]));
     assert_eq!((&episode.first, &episode.first_seen_at), (&hour.rows[1].0, &hour_of_day(1).start().unwrap()));
-    let Some(DiagnosticReport::OriginalObservation { observation, peers, verdict: None }) = &episode.report else {
+    let Some(DiagnosticReport::OriginalObservation { observation, peers, definitions, verdict: None }) =
+        &episode.report
+    else {
         panic!("its rows")
     };
+    assert!(definitions.is_empty(), "the same capture has its text");
     assert_eq!((observation, peers.as_slice()), (&hour.rows[1].0, [hour.rows[0].0.clone()].as_slice()));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Recorded);
     let evidence = hour.evidence().unwrap();

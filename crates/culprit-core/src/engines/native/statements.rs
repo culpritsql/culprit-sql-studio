@@ -1,5 +1,8 @@
 //! Keep statement counter identities, workload projection and internal retries under the same owner.
-use culprit_model::workload::{family::RecordedInterval, share::RecognizedStatements};
+use culprit_model::workload::{
+    family::RecordedInterval,
+    share::{RankedStatements, RecognizedStatements},
+};
 
 /// The counters of one saved read.
 pub type SavedCounters<'a> =
@@ -11,6 +14,8 @@ pub type RankStatements<'a> = &'a dyn Fn(RecordedInterval<'_>) -> Option<Recogni
 /// The workload, its coverage and the original measurements form one projection.
 pub struct RetainedStatements {
     pub workload: Option<crate::Workload>,
+    /// The ranking of an interval that has no workload, such as one in which nothing ran.
+    pub ranked: Option<RankedStatements>,
     pub limitations: Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
     pub partial: bool,
     pub query_evidence: culprit_evidence::original_projection::finding::StatementEvidence,
@@ -19,12 +24,12 @@ pub struct RetainedStatements {
 impl RetainedStatements {
     /// Counters have no evidence that only their engine knows.
     pub(crate) fn join(
-        workload: Option<culprit_model::workload::Workload>,
+        (workload, ranked): (Option<culprit_model::workload::Workload>, Option<RankedStatements>),
         (limitations, partial): (Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>, bool),
         query_evidence: culprit_evidence::original_projection::finding::StatementEvidence,
     ) -> culprit_model::Result<Self> {
         let workload = crate::WorkloadNative::default().join(workload)?;
-        Ok(Self { workload, limitations, partial, query_evidence })
+        Ok(Self { workload, ranked, limitations, partial, query_evidence })
     }
 }
 

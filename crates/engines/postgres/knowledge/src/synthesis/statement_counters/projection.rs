@@ -17,7 +17,7 @@ use culprit_model::{
     workload::{
         QueryStat, StatementOrigin, Workload,
         family::{RecordedInterval, WorkExtent},
-        share::RecognizedStatements,
+        share::{RankedStatements, RecognizedStatements},
     },
 };
 use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics, UnlistedStatements};
@@ -25,6 +25,8 @@ use std::collections::HashMap;
 
 pub struct Population {
     pub workload: Option<Workload>,
+    /// The ranking of an interval that has no workload, such as one in which nothing ran.
+    pub ranked: Option<RankedStatements>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     pub partial: bool,
     pub evidence: Vec<StatementContribution>,
@@ -142,21 +144,27 @@ pub(super) fn project_population(
         None
     };
 
-    if let Some(workload) = &mut workload
-        && let Some(interval) = &intervals.current
+    let mut ranked = None;
+    if let Some(interval) = &intervals.current
         && let Some(recorded) = recorded(interval, definitions)?
     {
-        workload.recorded_totals = Some(recorded.whole.work.totals.clone());
+        let totals = recorded.whole.work.totals.clone();
         let identities: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
-        if let Some(found) = rank(recorded) {
-            let ids: HashMap<_, _> = identities.into_iter().zip(found.ids).collect();
-            for query in &mut workload.queries {
-                query.statement = query.native_identity.as_ref().and_then(|native| ids.get(native)?.clone());
+        let found = rank(recorded);
+        if let Some(workload) = &mut workload {
+            workload.recorded_totals = Some(totals);
+            if let Some(found) = found {
+                let ids: HashMap<_, _> = identities.into_iter().zip(found.ids).collect();
+                for query in &mut workload.queries {
+                    query.statement = query.native_identity.as_ref().and_then(|native| ids.get(native)?.clone());
+                }
+                workload.contributors = Some(found.ranked);
             }
-            workload.contributors = Some(found.ranked);
+        } else {
+            ranked = found.map(|found| found.ranked);
         }
     }
-    Ok(Population { workload, limitations, partial, evidence })
+    Ok(Population { workload, ranked, limitations, partial, evidence })
 }
 
 #[derive(Default)]

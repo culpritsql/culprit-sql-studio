@@ -140,8 +140,8 @@ impl super::NativeStatementCounters for Postgres {
         };
         let preceding = selected.preceding().and_then(|roster| roster.capture()).and_then(CounterPoint::guarded);
         let found = point.project(selected.entries(), preceding, |identity| counters.entry_id(identity), rank)?;
-        let coverage = (found.limitations, found.partial);
-        crate::RetainedStatements::join(found.workload, coverage, selected.bind(found.evidence)?).map(Some)
+        let (work, coverage) = ((found.workload, found.ranked), (found.limitations, found.partial));
+        crate::RetainedStatements::join(work, coverage, selected.bind(found.evidence)?).map(Some)
     }
 }
 

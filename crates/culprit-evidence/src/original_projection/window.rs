@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use culprit_model::derived_diagnosis::{
     CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, runtime::CapturedTotals,
 };
-use culprit_model::workload::{PlanVariant, QueryStat, Workload};
+use culprit_model::workload::{PlanVariant, QueryStat, Workload, share::RankedStatements};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, serialization::JsonSizeError};
 use culprit_protocol::{
     CapturedRange, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS,
@@ -36,6 +36,8 @@ pub struct PreparedPopulation<W> {
     pub totals: Option<CapturedTotals>,
     pub query_inputs: Vec<CollectedQueryInput>,
     pub workload: Option<W>,
+    /// The ranking of an interval that has no workload, such as one in which nothing ran.
+    pub ranked: Option<RankedStatements>,
     pub partial: bool,
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }

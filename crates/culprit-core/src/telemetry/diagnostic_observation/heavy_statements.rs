@@ -251,7 +251,8 @@ impl CollectionDescription {
         measured: impl IntoIterator<Item = &'r TelemetryRecord>,
     ) -> Result<bool> {
         let Some(definition) = record.statement_definition() else { return Ok(false) };
-        let is_known = measured.into_iter().flat_map(counted).any(|point| point.sample.identity == definition.identity);
+        let is_known =
+            measured.into_iter().flat_map(counted).any(|point| point.sample().identity == definition.identity);
         Ok(is_known && definition.matches_source(self)?)
     }
 }
@@ -295,7 +296,7 @@ fn rows_of_each(
     }
     let mut found = Vec::new();
     found.resize_with(recorded.heavy.len(), Vec::new);
-    let mut add = |query: &str, own: &BTreeMap<String, String>, row: MeasuredRow<'_>| {
+    let mut add = |query: &str, own: &BTreeMap<String, String>, row| {
         for (index, _) in statements.get(query).into_iter().flatten().filter(|(_, qualifiers)| *qualifiers == own) {
             found[*index].push(row);
         }
@@ -309,7 +310,7 @@ fn rows_of_each(
                 }
             }
             (record, None) => {
-                for StatementPoint { sample, .. } in counted(record) {
+                for sample in counted(record).iter().map(StatementPoint::sample) {
                     let query = &sample.identity;
                     let measured = MeasuredRow { time: counted_time(sample), row: row.reference, counted: Some(query) };
                     add(&query.query_id, &query.qualifiers, measured);

@@ -18,7 +18,10 @@ use culprit_model::{
     analysis_provenance::AnalysisOrigin,
     ledger::EarlierPages,
     locate_error,
-    workload::{family::RecordedInterval, share::RecognizedStatements},
+    workload::{
+        family::RecordedInterval,
+        share::{RankedStatements, RecognizedStatements},
+    },
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::{
@@ -208,11 +211,18 @@ fn finish_population(
     engine: RetainedAccess<'_>,
     inspect: &mut dyn FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
-    let PreparedPopulation { population, totals, query_inputs, mut workload, partial, limitations: observations } =
-        prepared;
+    let PreparedPopulation {
+        population,
+        totals,
+        query_inputs,
+        mut workload,
+        mut ranked,
+        partial,
+        limitations: observations,
+    } = prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
-    let mut hour = hour_of(capture, &population, workload.as_ref())?;
-    compare(workload.as_mut(), hour.as_mut(), policy.earlier)?;
+    let ranked = ranked_of(workload.as_mut(), ranked.as_mut());
+    let hour = hour_of(capture, &population, ranked, policy.earlier)?;
     let mut snapshot = snapshot(capture, &capture.source().target, workload, partial, policy, engine)?;
     policy.catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(
@@ -246,14 +256,23 @@ fn finish_population(
     })
 }
 
-/// What later hours are compared with. `None` if the statements weren't ranked, or if the interval isn't a part of one
-/// hour.
+/// The ranking of an interval, which has no workload if nothing ran.
+fn ranked_of<'r>(
+    workload: Option<&'r mut Workload>,
+    without_workload: Option<&'r mut RankedStatements>,
+) -> Option<&'r mut RankedStatements> {
+    workload.map_or(without_workload, |workload| workload.contributors.as_mut())
+}
+
+/// What later hours are compared with. It also says of each statement what it did in earlier hours, and which ones needed
+/// far more now. `None` if the statements weren't ranked, or if the interval isn't a part of one hour.
 fn hour_of(
     capture: &NativeProjection<'_>,
     population: &CollectedQueryPopulation,
-    workload: Option<&Workload>,
+    ranked: Option<&mut RankedStatements>,
+    earlier: Option<&EarlierPages>,
 ) -> Result<Option<AnalyzedHour>> {
-    let Some(ranked) = workload.and_then(|workload| workload.contributors.as_ref()) else { return Ok(None) };
+    let Some(ranked) = ranked else { return Ok(None) };
     let source = capture.source();
     let ([period], Some(recorded)) = (ranked.whole.as_slice(), source.recorded_in(population)) else {
         return Ok(None);
@@ -267,29 +286,17 @@ fn hour_of(
         read_at: UtcInstant::parse(capture.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::json(capture.original()).map_err(|_| locate_error!(invalid()))?,
     };
-    let Some(page) = ledger::page_of(read, ranked)? else { return Ok(None) };
+    let Some(mut page) = ledger::page_of(read, ranked)? else { return Ok(None) };
     let Some(hour) = page.hour.start() else { return Ok(None) };
     let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
     let until = page.hour.end().map_or(read.clone(), |end| read.min(end));
-    let recorded = RecordedHour::new(population.clone(), hour, until);
+    let mut recorded = RecordedHour::new(population.clone(), hour, until);
     let next = ledger::next_page_of(&page, &period.interval);
-    Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
-}
-
-/// Says of each statement what it did in earlier hours, and which ones needed far more now.
-fn compare(
-    workload: Option<&mut Workload>,
-    hour: Option<&mut AnalyzedHour>,
-    earlier: Option<&EarlierPages>,
-) -> Result<()> {
-    let ranked = workload.and_then(|workload| workload.contributors.as_mut());
-    if let (Some(ranked), Some(hour), Some(earlier)) = (ranked, hour, earlier) {
-        let ledger::ComparedHour { heavy, finished } = ledger::compare(ranked, &mut hour.page, earlier)?;
-        if let Some(recorded) = &mut hour.recorded {
-            (recorded.heavy, recorded.finished) = (heavy, finished);
-        }
+    if let Some(earlier) = earlier {
+        let ledger::ComparedHour { heavy, finished } = ledger::compare(ranked, &mut page, earlier)?;
+        (recorded.heavy, recorded.finished) = (heavy, finished);
     }
-    Ok(())
+    Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
 }
 
 fn snapshot(

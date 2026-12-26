@@ -144,6 +144,7 @@ fn an_empty_measured_population_and_an_unavailable_period_are_distinct() {
         .unwrap(),
         query_inputs: vec![],
         workload: None,
+        ranked: None,
         partial: false,
         limitations: vec![],
     };

@@ -8,7 +8,8 @@ use culprit_core::{
 };
 use culprit_model::{
     derived_diagnosis::DerivedAttributionStatus,
-    ledger::{EarlierPages, HourPage, LedgerValue},
+    ledger::{EarlierPages, HourPage, LedgerMeasure, LedgerValue},
+    workload::share::WorkMeasure,
 };
 use culprit_protocol::AnalyzedHour;
 
@@ -24,6 +25,11 @@ fn queries() -> [NativeQueryIdentity; 4] {
 
 /// From ten to eleven, the orders took 900 seconds, and the stock took 100.
 async fn counters() -> EvidenceCapture {
+    counted(1_100, [605_000.0, 305_000.0, 105_000.0]).await
+}
+
+/// The counters at eleven. At ten there were 100 calls and 5 seconds for each query.
+async fn counted(calls: u64, times: [f64; 3]) -> EvidenceCapture {
     let rows = |at: &str, calls: u64, times: [f64; 3]| {
         let row = |(query, ms)| counter_row(query, at, calls, ms, 100, 20, calls);
         queries().into_iter().zip(times).map(row).collect::<Vec<_>>()
@@ -41,7 +47,7 @@ async fn counters() -> EvidenceCapture {
     (execution.observed_from, execution.observed_until) =
         (snapshot.observed_from.clone(), snapshot.observed_until.clone());
     let before = rows("2020-01-01T10:00:00Z", 100, [5_000.0, 5_000.0, 5_000.0]);
-    let after = rows("2020-01-01T11:00:00Z", 1_100, [605_000.0, 305_000.0, 105_000.0]);
+    let after = rows("2020-01-01T11:00:00Z", calls, times);
     let (source, rows) = compared((source, after), &before);
     seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:00:00Z", "2020-01-01T11:00:02Z").await
 }
@@ -133,4 +139,15 @@ async fn the_incident_of_a_busy_hour_names_its_statement_with_the_text_from_anot
     *definitions = vec![texts_read.reference(3).unwrap()];
     let refused = answer(seal_diagnostics(foreign, 8_400_003).await, vec![&counters, &texts]);
     assert!(refused.is_err(), "nobody counted the query that this text belongs to");
+}
+
+#[tokio::test]
+async fn an_hour_in_which_nothing_ran_is_known_to_be_quiet() {
+    let quiet = counted(100, [5_000.0; 3]).await;
+    let texts = texts(&quiet).await;
+    let (hour_read, texts_read) = (quiet.verified_original().unwrap(), texts.verified_original().unwrap());
+    let hour = analyzed(&[&hour_read, &texts_read], &EarlierPages::default());
+    assert!(hour.page.covered.is_whole() && hour.page.entries.is_empty(), "{:?}", hour.page.entries);
+    assert!(hour.page.measured.contains(&LedgerMeasure::Work(WorkMeasure::Elapsed)) && hour.page.left_out.is_empty());
+    assert!(hour.recorded.is_some_and(|recorded| recorded.heavy.is_empty()));
 }
