@@ -704,8 +704,10 @@ impl Connections<'_> {
         let (spec, _) = parse_draft_identity(new, self.roster)?;
         let engine_id = spec.engine.clone().ok_or_else(|| {
             let engines: Vec<_> = self.roster.engines().map(|engine| engine.spec().label().to_owned()).collect();
-            Error::invalid(t!("engine.connection.unknown_engine"))
-                .with_hint(t!("engine.connection.choose_engine_hint", engines = format::list_or(&engines)))
+            Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!(
+                "engine.connection.choose_engine_hint",
+                engines = culprit_model::format::list_or(&engines)
+            ))
         })?;
         let target = self.establish_target(&engine_id, &spec.auth)?;
         Ok((spec, target))
