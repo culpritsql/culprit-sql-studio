@@ -16,7 +16,7 @@ use culprit_check_kit::{
     statement_handle::{AppStatement, admitted_plans, app_statements},
 };
 use culprit_model::{
-    CheckPlans, EngineRefusal, ResolvedServer, Result, SectionProvenance, plan::PortablePlan,
+    CheckPlans, EngineRefusal, ResolvedServer, Result, SectionProvenance, i18n::CatalogKey, plan::PortablePlan,
     reports::advice::IndexCandidate, resources::SpaceUsage,
 };
 use std::sync::LazyLock;
@@ -105,6 +105,17 @@ pub(crate) fn engine_requests<Own: OwnIndexAdvice>(
     findings: &CatalogLinks<'_>,
 ) -> Result<Vec<IndexCandidate>> {
     Own::requested_indexes(&Evidence { place, context, plans }, findings)
+}
+
+pub(crate) fn engine_pinning_note<Own: OwnIndexAdvice>(
+    place: &Place<Own>,
+    snapshot: &SnapshotDraft,
+) -> Option<CatalogKey<'static>> {
+    Own::pinning_note(&place.facts(snapshot))
+}
+
+pub(crate) fn engine_advice_covers_workload<Own: OwnIndexAdvice>(place: &Place<Own>, snapshot: &SnapshotDraft) -> bool {
+    snapshot.workload.as_ref().is_some_and(|workload| Own::advice_covers(&place.facts(snapshot), workload))
 }
 
 /// How the engine of this scan judges its settings. `None` for an engine that has nothing of its own.

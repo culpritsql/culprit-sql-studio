@@ -163,11 +163,11 @@ where
     }
 
     fn pinning_note(&self, snapshot: &SnapshotDraft) -> Option<CatalogKey<'static>> {
-        Own::pinning_note(&self.facts(snapshot))
+        own::engine_pinning_note(self, snapshot)
     }
 
     fn advice_covers_workload(&self, snapshot: &SnapshotDraft) -> bool {
-        snapshot.workload.as_ref().is_some_and(|workload| Own::advice_covers(&self.facts(snapshot), workload))
+        own::engine_advice_covers_workload(self, snapshot)
     }
 
     fn tiles(&self, dashboard: &OperationalDashboard<'_>) -> OwnTiles {
