@@ -351,8 +351,12 @@ async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_
             RequestGrantAssociation::ChangedRequest,
         ),
         (
-            vec![("session_generation", Val::Text("2020-01-01T07:59:00".into()))],
+            vec![("session_generation", Val::Text("2020-01-01T08:00:00".into()))],
             RequestGrantAssociation::ChangedRequest,
+        ),
+        (
+            vec![("grant_observed_without_offset", Val::Text("2020-01-01T07:58:00.9966667".into()))],
+            RequestGrantAssociation::InsufficientEvidence,
         ),
         (vec![("request_plan_handle", Val::Text("EF".repeat(64)))], RequestGrantAssociation::ChangedRequest),
         (vec![("request_id", Val::Null)], RequestGrantAssociation::MissingRequest),
@@ -374,6 +378,38 @@ async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_
         assert_eq!(rows[0].granted_kibibytes, Some(Counter::new(65_536)));
         assert_eq!(reader.query_count(), 4, "unknown ownership never probes a previous batch or broadens the source");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+async fn with_login(login: &str) -> NativeExecutionGrant {
+    let mut reader = reader(vec![
+        Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
+        Ok(vec![context()]),
+        Ok(columns()),
+        Ok(vec![replace(&row(), &[("session_generation", Val::Text(login.into()))])]),
+    ]);
+    let rows = reader.observe_memory().await.unwrap().into_observations().unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    rows.into_iter().next().unwrap()
+}
+
+/// The request starts at 07:58:00.3066667 and asks for memory at 07:58:01. A pool resets the session with its next request, and
+/// the server writes the new login time while that one already runs.
+#[tokio::test]
+async fn a_pooled_connection_that_got_its_login_time_after_its_request_asked_for_memory_keeps_it() {
+    for login in ["2020-01-01T07:58:00.3100000", "2020-01-01T07:58:01.1466667", "2020-01-01T07:59:59.9966667"] {
+        let grant = with_login(login).await;
+        assert_eq!(grant.request_association, RequestGrantAssociation::GenerationChecked, "{login}");
+        assert_eq!(grant.request.unwrap().key.session.generation, login);
+    }
+}
+
+#[tokio::test]
+async fn somebody_who_signed_in_while_the_server_was_read_never_gets_the_memory_of_an_earlier_request() {
+    for login in ["2020-01-01T08:00:00", "2020-01-01T08:00:00.0033333"] {
+        let grant = with_login(login).await;
+        assert_eq!(grant.request_association, RequestGrantAssociation::ChangedRequest, "{login}");
+        assert!(grant.request.is_none() && grant.scope.is_none());
     }
 }
 

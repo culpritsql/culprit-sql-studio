@@ -18,7 +18,7 @@ use crate::request_work::memory::{
     RequestGrantAssociation,
 };
 use crate::row::{
-    NativeRow, RowError, decode_row, integer, invalid_data, optional_count, optional_counter, optional_text, text,
+    NativeRow, RowError, decode_row, integer, invalid_data, optional_count, optional_counter, optional_text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -226,6 +226,8 @@ fn raw_handle(row: &NativeRow, name: &str) -> Result<Option<String>> {
 fn handle(row: &NativeRow, name: &str) -> Result<Option<String>> {
     Ok(raw_handle(row, name)?.filter(|value| !value.is_empty() && !value.bytes().all(|byte| byte == b'0')))
 }
+/// Whether the request and the session of a row are those that the grant belongs to. The server reads the three one after
+/// the other, so the request can end in between, and somebody else can get its number.
 fn association(row: &NativeRow, session: &str, request: &str, requested: &str) -> Result<RequestGrantAssociation> {
     let session_id = optional_counter(row, "session_id")?;
     let request_id = optional_counter(row, "request_id")?;
@@ -249,11 +251,14 @@ fn association(row: &NativeRow, session: &str, request: &str, requested: &str) -
     let login = parse(&login)?;
     let start = parse(&start)?;
     let requested = parse(requested)?;
-    let observed = parse(&text(row, "native_observed_at")?)?;
+    let observed = parse(&native_time(row, "grant_observed_without_offset")?.ok_or_else(invalid_data)?)?;
     if requested > observed || integer(row, "scope_basis")? != 1 {
         return Ok(RequestGrantAssociation::InsufficientEvidence);
     }
-    if login > start
+    // The request asked for its memory before Culprit began to read, and still ran then. So whoever has its number now and
+    // is somebody else signed in later. The start of the request and the time at which it asked don't tell them apart:
+    // SQL Server writes the login time with a delay, also when a connection pool hands the session out again.
+    if login >= observed
         || start > requested
         || !grant_sql.eq_ignore_ascii_case(&request_sql)
         || !grant_plan.eq_ignore_ascii_case(&request_plan)

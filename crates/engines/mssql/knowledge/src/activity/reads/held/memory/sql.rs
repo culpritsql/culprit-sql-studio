@@ -1,5 +1,9 @@
 use super::*;
 
+/// When the server began to read, in the type of the login times and the grants. It rounds, so without the same rounding a
+/// login could seem to be earlier than it was.
+const GRANT_OBSERVED: &str = "CONVERT(varchar(40),CAST(CAST(@native_now AS datetime) AS datetime2),126)";
+
 pub fn observation(
     layout: &fields::Layout,
     identity: IdentityDetail,
@@ -13,6 +17,7 @@ pub fn observation(
   mg.session_id AS grant_session_id,mg.request_id AS grant_request_id,
   CONVERT(varchar(40),CAST(mg.request_time AS datetime2),126) AS grant_requested_without_offset,
   CONVERT(varchar(40),CAST(mg.grant_time AS datetime2),126) AS grant_granted_without_offset,
+  {GRANT_OBSERVED} AS grant_observed_without_offset,
   CONVERT(varchar(128),mg.sql_handle,2) AS grant_sql_handle,
   CONVERT(varchar(128),mg.plan_handle,2) AS grant_plan_handle,
   CONVERT(varchar(128),r.plan_handle,2) AS request_plan_handle,

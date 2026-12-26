@@ -51,6 +51,7 @@ This version is about one question: something is wrong with a database, so who i
 - **Hidden values.** Shared reports keep the names of procedures and SQL Server's query hints. They no longer have checksums from which somebody could confirm a guessed value.
 - **ClickHouse.** Your own statements have limits of their own, and leaving one stops it on the server.
 - **SQLite.** A scan lists the rows that break a foreign key.
+- **Who holds query memory.** On SQL Server, the session that held the memory, or one that waited for it, was sometimes missing from the answer, at random. Culprit now names it.
 - **Temporary tables.** A read of a table called `#open` or `#update` isn't refused any more.
 
 ### Before upgrading

@@ -85,8 +85,15 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
 
 #[tokio::test]
 async fn a_recycled_request_changed_statement_or_unverified_handle_never_gets_replacement_sql() {
+    let time = |at: &str| Val::Text(at.into());
     for changes in [
-        vec![("request_generation", Val::Text("2020-01-01T07:58:02".into()))],
+        // Since the poll, somebody else got the number of the session and waits for memory with the same statement.
+        vec![
+            ("session_generation", time("2020-01-01T07:59:00")),
+            ("request_generation", time("2020-01-01T07:59:00")),
+            ("grant_requested_without_offset", time("2020-01-01T07:59:01")),
+        ],
+        vec![("request_generation", time("2020-01-01T07:58:02"))],
         vec![("statement_start", Val::Int(2))],
         vec![("grant_sql_handle", Val::Null)],
     ] {

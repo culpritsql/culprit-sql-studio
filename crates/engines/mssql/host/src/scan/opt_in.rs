@@ -364,6 +364,7 @@ async fn opt_in_spec_matches_request_memory_coverage() {
             ("grant_session_id", Val::Int(42)),
             ("grant_request_id", Val::Int(0)),
             ("grant_requested_without_offset", Val::Text("2020-01-01T07:58:01".into())),
+            ("grant_observed_without_offset", Val::Text("2020-01-01T08:00:00".into())),
             ("grant_granted_without_offset", Val::Text("2020-01-01T07:58:01.003".into())),
             ("grant_sql_handle", Val::Text("AB".repeat(64))),
             ("grant_plan_handle", Val::Text("CD".repeat(64))),
