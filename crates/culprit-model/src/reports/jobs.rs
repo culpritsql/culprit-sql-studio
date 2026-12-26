@@ -140,6 +140,7 @@ impl JobExecutionAssessment {
                     server_started_at: None,
                     all_rows: None,
                     tables: None,
+                    other_members: None,
                     time_limit_ms: None,
                     only_writer: false,
                 }

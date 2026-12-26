@@ -1340,87 +1340,21 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     let tbl_cap =
         capture(table_source, table_row, 330, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
 
-    let yb_col = |name: &str, dtype: &str, ord: &str| {
-        let def = NativeCatalogDefinition {
-            identity: NativeIdentity::new(format!("60000:{ord}"))
-                .qualified("database_oid", "16384")
-                .qualified("node", "yb-1:5433"),
-            object_type: "column".into(),
-            properties: std::collections::BTreeMap::from([
-                ("relation_oid".into(), "60000".into()),
-                ("schema_name".into(), "public".into()),
-                ("table_name".into(), "orders".into()),
-                ("column_name".into(), name.into()),
-                ("data_type".into(), dtype.into()),
-                ("nullable".into(), "false".into()),
-                ("ordinal".into(), ord.into()),
-            ]),
-            definition: None,
-            predicate: None,
-            digests: Default::default(),
-        };
-        TelemetryRecord::ObjectDefinition(
-            ObjectDefinitionRecord::new("pg_attribute".into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
-                .unwrap(),
-        )
-    };
     let col_cap = capture(
         yb_snap(SnapshotDataset::Columns, "pg_attribute", 2),
-        vec![yb_col("id", "bigint", "1"), yb_col("account_id", "integer", "2")],
+        yugabyte::columns(),
         331,
         "2020-01-01T10:00:00Z",
         EvidenceFamily::ObjectDefinitions,
     )
     .await;
 
-    let yb_idx = |oid: &str, name: &str, primary: &str, keys: &str, options: &str| {
-        let id = NativeIdentity::new(oid).qualified("database_oid", "16384").qualified("node", "yb-1:5433");
-        let props = std::collections::BTreeMap::from([
-            ("schema_name".into(), "public".into()),
-            ("name".into(), name.into()),
-            ("table_name".into(), "orders".into()),
-            ("relation_oid".into(), "60000".into()),
-            ("access_method".into(), "lsm".into()),
-            ("primary".into(), primary.into()),
-            ("unique".into(), primary.into()),
-            ("ready".into(), "true".into()),
-            ("valid".into(), "true".into()),
-            ("key_numbers".into(), keys.into()),
-            ("key_count".into(), "1".into()),
-            ("attribute_count".into(), "1".into()),
-            ("options".into(), options.into()),
-            ("key_opclasses".into(), "".into()),
-        ]);
-        let rec = NativeCatalogCounters {
-            catalog: NativeCatalogDefinition {
-                identity: id.clone(),
-                object_type: "docdb-index".into(),
-                properties: props,
-                definition: None,
-                predicate: None,
-                digests: Default::default(),
-            },
-            counters: NativeCounterSet {
-                ratios: vec![],
-                ratio_gaps: vec![],
-                identity: id,
-                scope: MeasurementScope::Node,
-                counters: vec![],
-                properties: std::collections::BTreeMap::from([("object_type".into(), "docdb-index".into())]),
-            },
-        };
-        TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "pg_index",
-            rec.catalog.key().unwrap(),
-            culprit_core::ObservationBody::CatalogCounters(Box::new(rec)),
-        ))
-    };
     // `pg_index.indoption` has the bit 4 for a hashed column.
     let indexes = async |second: &str| {
         let rows = vec![
-            yb_idx("60001", "orders_pkey", "true", "1", "4"),
-            yb_idx("60002", "orders_acct_idx", "false", "2", "4"),
-            yb_idx("60003", "orders_acct_dup_idx", "false", "2", second),
+            yugabyte::index("60001", "orders_pkey", "true", "1", "4", None),
+            yugabyte::index("60002", "orders_acct_idx", "false", "2", "4", None),
+            yugabyte::index("60003", "orders_acct_dup_idx", "false", "2", second, None),
         ];
         let source = yb_snap(SnapshotDataset::Indexes, "pg_index", 3);
         capture(source, rows, 332, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await

@@ -90,6 +90,7 @@ impl OperationalCapture {
                         unread_counts: Vec::new(),
                         part: None,
                         unread_texts: None,
+                        other_members: None,
                     });
                 }
                 Err(error)

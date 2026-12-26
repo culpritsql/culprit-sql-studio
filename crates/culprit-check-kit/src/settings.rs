@@ -292,18 +292,15 @@ pub fn watched_days<'a, P, C, V, W>(
     index_read_counters_since: impl Iterator<Item = Option<&'a str>>,
     profile: &Profile,
 ) -> Option<f64> {
-    if profile.per_node_index_usage_resets() {
-        let source = per_node_index_usage_source?;
-        if !source_outcome(sources, source)
-            .is_some_and(|o| matches!(o.state, SourceState::Collected | SourceState::Empty))
-        {
+    if let Some(source) = per_node_index_usage_source {
+        // Neither the server's start nor its statements say since when all nodes have counted. A saved capture has no such
+        // read, because its analysis adds up what each node said.
+        let is_lost = source_outcome(sources, source)
+            .is_some_and(|read| !matches!(read.state, SourceState::Collected | SourceState::Empty));
+        if is_lost {
             return None;
         }
-        // Each contributing node can reset independently. The latest proven reset bounds absence, but cannot be
-        // used as the denominator of older positive totals from the other nodes.
-        return days_since_each(index_read_counters_since, taken_at)?.reduce(f64::min);
-    }
-    if statement_counters_may_have_reset(server, workload, profile) {
+    } else if statement_counters_may_have_reset(server, workload, profile) {
         return workload.and_then(|w| w.measurement_hours()).map(|hours| hours / 24.0);
     }
     // The read of each index says since when it counts. The longest period is the scan's: an index whose own counters

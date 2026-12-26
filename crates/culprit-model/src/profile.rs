@@ -557,6 +557,9 @@ pub struct CapabilityProfile {
     pub refusals: &'static [(Ability, RefusalKeys)],
     pub refusal_fallback: RefusalKeys,
     pub preserves_generated_index_name_case: bool,
+    /// Every write to an index costs so much, however small it is, that no size is needed to say that an index which
+    /// nobody reads matters. For example, it goes to another server.
+    pub every_index_matters: bool,
     pub requires_sharding_for_index_catalog: bool,
     pub counts_per_index_writes: bool,
     pub enforces_integer_column_bounds: bool,
@@ -648,7 +651,6 @@ pub struct ReportingProfile {
     pub strips_bracketed_database_prefix: bool,
     pub rounds_windowed_workload_to_intervals: bool,
     pub statement_digests_reset_with_table_counters: bool,
-    pub per_node_index_usage_resets: bool,
     pub counter_start_override: fn(ServerPolicyInput<'_>) -> Option<CounterStartOverride>,
     pub many_keys_phrase: fn(&str) -> String,
     pub bulk_insert_phrase: TextSpec,
@@ -1423,6 +1425,10 @@ impl Profile {
         self.capabilities.requires_sharding_for_index_catalog
     }
 
+    pub fn every_index_matters(&self) -> bool {
+        self.capabilities.every_index_matters
+    }
+
     pub fn counts_per_index_writes(&self) -> bool {
         self.capabilities.counts_per_index_writes
     }
@@ -1568,10 +1574,6 @@ impl Profile {
 
     pub fn statement_digests_reset_with_table_counters(&self) -> bool {
         self.reporting.statement_digests_reset_with_table_counters
-    }
-
-    pub fn per_node_index_usage_resets(&self) -> bool {
-        self.reporting.per_node_index_usage_resets
     }
 
     pub fn counter_start_override(&self, server: ServerPolicyInput<'_>) -> Option<CounterStartOverride> {

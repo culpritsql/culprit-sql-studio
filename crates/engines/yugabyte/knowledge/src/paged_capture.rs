@@ -17,6 +17,8 @@ use culprit_protocol::{
 
 mod evidence;
 #[cfg(test)]
+pub(crate) use evidence::measurements;
+#[cfg(test)]
 pub(crate) mod tests;
 
 pub const PLAN_CACHE: &str = "yb_pg_stat_plans";
@@ -66,6 +68,12 @@ impl PageRead {
             Self::Plans => PLAN_CACHE,
             Self::Schema(kind) => kind.source(),
         }
+    }
+}
+impl PageRead {
+    /// What a read is called that belongs to one node.
+    pub(crate) fn source_on(self, node: &str) -> String {
+        format!("ysql-{}-{node}", self.source())
     }
 }
 pub struct PageHeader {

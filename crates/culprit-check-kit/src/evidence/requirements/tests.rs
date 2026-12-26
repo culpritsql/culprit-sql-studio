@@ -1349,6 +1349,28 @@ fn indexes_that_may_all_be_new_leave_no_history_to_judge() {
     assert!(judged(&[]), "there is nothing to judge");
 }
 
+/// A page of the collector had no room for the second one, or one node of the cluster didn't count it.
+#[test]
+fn an_index_that_was_counted_only_since_now_is_left_open() {
+    let of = |reads| {
+        let scan = ScanFixture::healthy()
+            .index("orders", "ix_day", &["day"], |index| {
+                (index.reads, index.counters_since) = (Some(5.0), Some("2026-01-01T00:00:00Z".into()));
+            })
+            .index("items", "ix_day", &["day"], |index| {
+                (index.reads, index.counters_since) = (reads, Some(ScanFixture::TAKEN_AT.into()));
+            });
+        let scan = scan.admit();
+        let source = ScopedSource(scan.base().clone(), None);
+        assess_in(&[Requirement::IndexHistory], &source, EngineAccess::admitted(scan.engine()))
+    };
+    for reads in [Some(5.0), None] {
+        let CheckEvidence::AllBut { findings, .. } = of(reads) else { panic!("the first one is known") };
+        let open: Vec<_> = findings.iter().map(ToString::to_string).collect();
+        assert_eq!(open, ["overlapping-index:app.items.ix_day", "unused-index:app.items"]);
+    }
+}
+
 /// A collector adds up the days over the restarts of a server. An index that somebody read needs none.
 #[test]
 fn an_index_without_a_counted_week_leaves_only_its_own_table_open() {
@@ -1468,7 +1490,7 @@ fn an_unseen_audit_trail_says_why() {
 }
 
 #[test]
-fn engine_contributions_drive_sharding_settings_applicability_and_per_node_resets() {
+fn engine_contributions_drive_sharding_settings_applicability_and_the_reads_of_each_node() {
     let sharded = profile::sharded_engine();
     let sharded_access = EngineAccess::admitted(sharded);
     let base = assemble(fields());
@@ -1580,10 +1602,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_scope")
     ));
 
-    let per_node = profile::per_node_reset_engine();
-    let per_node_access = EngineAccess::admitted(per_node);
     let mut pn = fields();
-    pn.sources.push(outcome("cluster-index-usage", SourceState::Collected, None));
     pn.indexes.push(IndexStat {
         schema: "app".into(),
         table: "orders".into(),
@@ -1616,24 +1635,22 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         missing_parts: None,
         counters_since: Some("2026-10-01T12:00:00Z".into()),
     });
-    let scoped = ScopedSource(assemble(pn), None);
-
-    // Without the engine's per-node reset source ID, per-node reset engines fail closed.
-    assert!(matches!(
-        assess_in(&[Requirement::IndexHistory], &scoped, per_node_access),
-        CheckEvidence::Insufficient(reason) if reason.text() == t!("evidence.index_usage_week")
-    ));
+    // Where each node counts for itself, the read of all of them has to succeed. A saved capture has none, because its
+    // analysis added up the nodes.
     let policy = EvidencePolicy { per_node_index_usage_source: Some("cluster-index-usage"), ..Default::default() };
-    assert!(matches!(
-        assess_with(
-            &[Requirement::IndexHistory],
-            &scoped,
-            per_node_access,
-            &EngineEvidence::declared(policy),
-            Beside::default()
-        ),
-        CheckEvidence::Available
-    ));
+    let own = EngineEvidence::declared(policy);
+    for (read, is_known) in [
+        (None, true),
+        (Some(SourceState::Collected), true),
+        (Some(SourceState::Partial), false),
+        (Some(SourceState::Unavailable), false),
+    ] {
+        let mut scan = pn.clone();
+        scan.sources.extend(read.map(|state| outcome("cluster-index-usage", state, None)));
+        let scoped = ScopedSource(assemble(scan), None);
+        let assessed = assess_with(&[Requirement::IndexHistory], &scoped, access, &own, Beside::default());
+        assert_eq!(matches!(assessed, CheckEvidence::Available), is_known, "{read:?}: {assessed:?}");
+    }
 }
 
 /// One question without evidence says so, and the others are still judged.

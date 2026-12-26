@@ -177,7 +177,7 @@ reads! {
     "yugabyte.retained-plans", 1, Investigation, [Route::Snapshot(Plans)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "yugabyte.settings", 2, Baseline, [Route::Snapshot(Schema(Settings))], measured::NONE, PAGES, OPEN, paged::statements;
     "yugabyte.tables", 2, Baseline, [Route::Snapshot(Schema(Tables))], measured::NEWEST, paged::CATALOG_LIMIT, OPEN, paged::statements;
-    "yugabyte.indexes", 2, Baseline, [Route::Snapshot(Schema(Indexes))], measured::NEWEST, paged::CATALOG_LIMIT, OPEN, paged::statements;
+    "yugabyte.indexes", 3, Baseline, [Route::Snapshot(Schema(Indexes))], measured::NEWEST, paged::INDEXES_LIMIT, OPEN, paged::statements;
     "yugabyte.columns", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Columns)))], measured::NONE, PAGES, OPEN, paged::statements;
     "yugabyte.foreign-keys", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::ForeignKeys)))], measured::NONE, PAGES, OPEN, paged::statements;
     // Only a scan asks for the unvalidated constraints alone.

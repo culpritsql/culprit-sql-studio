@@ -239,6 +239,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 unread_counts: unread_counts.clone(),
                 part,
                 unread_texts: None,
+                other_members: None,
             }],
         })
     }

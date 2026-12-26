@@ -164,10 +164,13 @@ pub fn justified_by_reads(index: &IndexStat) -> bool {
 }
 
 /// Whether an index that only reads justify had none since its counters started. A small one costs too little to matter.
-/// `None` for one without a size, because nobody can say whether it matters.
-pub fn unread_so_far(index: &IndexStat) -> Option<bool> {
+/// `None` for one without a size, because nobody can say whether it matters, unless every index does (`Profile::every_index_matters`).
+pub fn unread_so_far(index: &IndexStat, every_index_matters: bool) -> Option<bool> {
     if !justified_by_reads(index) || index.reads != Some(0.0) {
         return Some(false);
+    }
+    if every_index_matters {
+        return Some(true);
     }
     index.size_bytes.map(|size| size >= 64.0 * 1024.0)
 }

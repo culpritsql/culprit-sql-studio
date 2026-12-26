@@ -7,7 +7,7 @@ use culprit_protocol::{IntervalRecording, QueryIdGeneration};
 
 /// An engine that gives a new index the free number of another one.
 const REUSES_IDS: SavedIndexReads =
-    SavedIndexReads { scope: IndexUsageScope::ConnectedMember, new_index_has_new_id: false };
+    SavedIndexReads { scope: IndexUsageScope::ConnectedMember, new_index_has_new_id: false, id_names_member: None };
 const NEW_IDS: SavedIndexReads = SavedIndexReads { new_index_has_new_id: true, ..REUSES_IDS };
 
 /// Noon on a day of March.
@@ -51,7 +51,8 @@ impl Captures {
     fn read(&mut self, at: &str, mut indexes: Vec<IndexStat>) -> Vec<Option<f64>> {
         let names: Vec<_> = indexes.iter().map(|index| index.name.clone()).collect();
         let saved = indexes.iter_mut().zip(&names).map(|(index, id)| SavedIndex { index, id }).collect();
-        let page = count_unread(read(at), self.reads, saved, Some(&self.kept)).unwrap().expect("somebody keeps it");
+        let page =
+            count_unread(read(at), self.reads, saved, None, Some(&self.kept)).unwrap().page.expect("somebody keeps it");
         match self.kept.hours.iter_mut().find(|kept| kept.hour == page.hour) {
             Some(kept) => assert_eq!(take(kept, page), Taken::Replaced),
             None => self.kept.hours.push(page),
@@ -150,8 +151,32 @@ fn an_index_of_unknown_age_counts_from_the_first_capture_that_has_it() {
     assert_eq!(captures.days(&noon(8), unknown()), 7.0);
 
     let mut index = unknown();
-    count_unread(read(&noon(9)), NEW_IDS, vec![SavedIndex { index: &mut index, id: "ix" }], None).unwrap();
+    count_unread(read(&noon(9)), NEW_IDS, vec![SavedIndex { index: &mut index, id: "ix" }], None, None).unwrap();
     assert_eq!(index.created_at_latest, Some(noon(9)), "alone, a capture can't say that it's older");
+}
+
+/// A capture that has the index first proves that it was there. The one that a page left out can always be new.
+#[test]
+fn a_page_says_since_when_an_index_was_there_that_somebody_reads() {
+    let start = "2025-06-01T00:00:00Z";
+    let read_by_somebody = |nth: usize| IndexStat {
+        created_at_latest: None,
+        reads: Some(5.0),
+        size_bytes: Some(1_048_576.0 + nth as f64),
+        ..unread(&format!("ix_{nth}"), start)
+    };
+    let mut kept = EarlierPages::default();
+    let mut capture = |day| {
+        let mut indexes: Vec<_> = (0..=MOST_INDEXES).map(read_by_somebody).collect();
+        let names: Vec<_> = indexes.iter().map(|index| index.name.clone()).collect();
+        let saved = indexes.iter_mut().zip(&names).map(|(index, id)| SavedIndex { index, id }).collect();
+        kept.hours.extend(count_unread(read(&noon(day)), NEW_IDS, saved, None, Some(&kept)).unwrap().page);
+        let of = |nth: usize| (indexes[nth].created_at_latest.clone(), indexes[nth].counters_since.clone());
+        (of(MOST_INDEXES), of(0))
+    };
+    let new_on = |day| (Some(noon(day)), Some(noon(day)));
+    assert_eq!(capture(1), (new_on(1), new_on(1)));
+    assert_eq!(capture(8), ((Some(noon(1)), Some(start.into())), new_on(8)));
 }
 
 /// Only an index that somebody used has a time of its own, and all of them started together.
@@ -161,7 +186,7 @@ fn the_oldest_time_on_any_index_is_the_start_for_all_of_them() {
     let mut never_touched = IndexStat { counters_since: None, ..unread("ix", "") };
     let mut not_counted = IndexStat { reads: None, ..unread("heap", "2026-03-04T00:00:00Z") };
     let indexes = [&mut used, &mut never_touched, &mut not_counted].map(|index| SavedIndex { index, id: "id" });
-    count_unread(read(&noon(8)), REUSES_IDS, indexes.into(), Some(&EarlierPages::default())).unwrap();
+    count_unread(read(&noon(8)), REUSES_IDS, indexes.into(), None, Some(&EarlierPages::default())).unwrap();
     assert_eq!((used.unread_days, never_touched.unread_days, not_counted.unread_days), (None, Some(7.5), None));
     assert_eq!(never_touched.counters_since, used.counters_since);
     assert_eq!(not_counted.counters_since, None);
@@ -189,7 +214,7 @@ fn a_capture_that_is_analyzed_again_says_the_same() {
     let days = captures.days(&noon(8), unread("ix", restart));
     let mut again = unread("ix", restart);
     let saved = vec![SavedIndex { index: &mut again, id: "ix" }];
-    let page = count_unread(read(&noon(8)), REUSES_IDS, saved, Some(&captures.kept)).unwrap();
+    let page = count_unread(read(&noon(8)), REUSES_IDS, saved, None, Some(&captures.kept)).unwrap().page;
     assert_eq!((again.unread_days, page.as_ref()), (Some(days), captures.kept.hours.last()));
 }
 
@@ -217,4 +242,108 @@ fn only_the_largest_indexes_are_kept_and_the_rest_still_have_their_own_counters(
     // The smallest one starts anew after a restart.
     let after = |nth| IndexStat { counters_since: Some("2026-03-05T00:00:00Z".into()), ..of_size(nth) };
     assert_eq!(captures.read(&noon(5), vec![after(0), after(1)]), [Some(0.5), Some(3.5)]);
+}
+
+/// Three members of a cluster behind one address, which leads to another one each time.
+struct Cluster {
+    kept: EarlierPages,
+}
+
+const COUNTS_ITSELF: SavedIndexReads = SavedIndexReads { scope: IndexUsageScope::ObservedMembers, ..NEW_IDS };
+
+impl Cluster {
+    fn others(asked: &str) -> Vec<OtherMember> {
+        let others = ["a", "b", "c"].into_iter().filter(|name| *name != asked);
+        others.map(|name| OtherMember { name: name.into(), source: format!("indexes-{name}") }).collect()
+    }
+
+    /// What a capture says that `member` answered, and which members nobody knows enough about.
+    fn read(&mut self, member: &str, at: &str, reads: f64) -> (IndexStat, Vec<String>) {
+        let mut index = IndexStat { reads: Some(reads), ..unread("ix", "2026-03-01T00:00:00Z") };
+        let read = ReadInterval { source: format!("indexes-{member}"), ..read(at) };
+        let others = Self::others(member);
+        let saved = vec![SavedIndex { index: &mut index, id: "ix" }];
+        let counted = count_unread(read, COUNTS_ITSELF, saved, Some(&others), Some(&self.kept)).unwrap();
+        self.kept.hours.push(counted.page.expect("somebody keeps it"));
+        let unknown = counted.unknown.iter().map(|member| member.name.clone()).collect();
+        (index, unknown)
+    }
+}
+
+#[test]
+fn nobody_read_an_index_only_if_no_member_of_the_cluster_did() {
+    let mut cluster = Cluster { kept: EarlierPages::default() };
+    let (index, unknown) = cluster.read("a", &noon(8), 0.0);
+    assert_eq!((index.reads, index.unread_days, unknown), (None, None, vec!["b".into(), "c".into()]));
+    let (index, unknown) = cluster.read("b", &noon(9), 0.0);
+    assert_eq!((index.reads, index.unread_days, unknown), (None, None, vec!["c".into()]));
+    // Until the 8th, when `a` answered, all three had counted for a week and a half day.
+    let (index, unknown) = cluster.read("c", &noon(10), 0.0);
+    assert_eq!((index.reads, index.unread_days, unknown), (Some(0.0), Some(7.5), vec![]));
+
+    let mut cluster = Cluster { kept: EarlierPages::default() };
+    cluster.read("a", &noon(8), 900.0);
+    cluster.read("b", &noon(9), 30.0);
+    let (index, unknown) = cluster.read("c", &noon(10), 0.0);
+    assert_eq!((index.reads, index.unread_days, unknown), (Some(930.0), Some(0.0), vec![]));
+    assert_eq!(index.counters_since.as_deref(), Some("2026-03-01T00:00:00Z"));
+}
+
+/// What it counted a week ago says nothing about today.
+#[test]
+fn a_member_that_nobody_asked_for_a_week_is_unknown_again() {
+    let mut cluster = Cluster { kept: EarlierPages::default() };
+    cluster.read("a", &noon(8), 0.0);
+    cluster.read("b", &noon(14), 0.0);
+    assert_eq!(cluster.read("c", &noon(15), 0.0).1, Vec::<String>::new());
+    assert_eq!(cluster.read("c", &noon(16), 0.0).1, ["a"]);
+}
+
+/// The members can have started at different times, and only the time that all of them counted is compared.
+#[test]
+fn the_reads_of_a_cluster_are_counted_since_its_last_member_started() {
+    let mut cluster = Cluster { kept: EarlierPages::default() };
+    cluster.read("a", &noon(8), 5.0);
+    cluster.read("b", &noon(8), 5.0);
+    let mut index = IndexStat { reads: Some(1.0), ..unread("ix", "2026-03-07T00:00:00Z") };
+    let read = ReadInterval { source: "indexes-c".into(), ..read(&noon(9)) };
+    let saved = vec![SavedIndex { index: &mut index, id: "ix" }];
+    count_unread(read, COUNTS_ITSELF, saved, Some(&Cluster::others("c")), Some(&cluster.kept)).unwrap();
+    assert_eq!((index.reads, index.counters_since.as_deref()), (Some(11.0), Some("2026-03-07T00:00:00Z")));
+}
+
+/// Its sessions moved to the other members, but the week before they still needed the index there.
+#[test]
+fn a_member_that_left_the_cluster_still_speaks_for_a_week() {
+    let mut cluster = Cluster { kept: EarlierPages::default() };
+    cluster.read("a", &noon(8), 900.0);
+    cluster.read("b", &noon(9), 0.0);
+    let read_by_c = |at: &str| {
+        let mut index = unread("ix", "2026-03-01T00:00:00Z");
+        let read = ReadInterval { source: "indexes-c".into(), ..read(at) };
+        let saved = vec![SavedIndex { index: &mut index, id: "ix" }];
+        let listed = [OtherMember { name: "b".into(), source: "indexes-b".into() }];
+        let counted = count_unread(read, COUNTS_ITSELF, saved, Some(&listed), Some(&cluster.kept)).unwrap();
+        assert!(counted.unknown.is_empty());
+        (index.reads, index.unread_days)
+    };
+    assert_eq!(read_by_c(&noon(10)), (Some(900.0), Some(0.0)));
+    assert_eq!(read_by_c(&noon(16)), (Some(0.0), Some(8.5)));
+}
+
+/// Each member lists the same indexes. But a page has room for only some of them, and then one count is missing.
+#[test]
+fn an_index_that_another_member_left_out_was_counted_only_since_now() {
+    let mut cluster = Cluster { kept: EarlierPages::default() };
+    cluster.read("a", &noon(8), 5.0);
+    cluster.read("b", &noon(9), 5.0);
+    let captured = |id: &str| {
+        let mut index = IndexStat { created_at_latest: None, reads: Some(1.0), ..unread("ix", "2026-03-01T00:00:00Z") };
+        let read = ReadInterval { source: "indexes-c".into(), ..read(&noon(10)) };
+        let saved = vec![SavedIndex { index: &mut index, id }];
+        count_unread(read, COUNTS_ITSELF, saved, Some(&Cluster::others("c")), Some(&cluster.kept)).unwrap();
+        (index.reads, index.created_at_latest, index.counters_since)
+    };
+    assert_eq!(captured("ix"), (Some(11.0), Some(noon(8)), Some("2026-03-01T00:00:00Z".into())));
+    assert_eq!(captured("another"), (None, Some(noon(10)), Some(noon(10))));
 }

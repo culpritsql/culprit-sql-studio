@@ -8,7 +8,8 @@ use culprit_model::{
 };
 
 const SINCE: &str = "since 1 October";
-const MONTH: Usage = Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0) };
+const MONTH: Usage =
+    Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0), every_index_matters: false };
 
 /// An index of 1 MB that nobody read.
 fn unread(name: &str, columns: &[&str]) -> IndexStat {

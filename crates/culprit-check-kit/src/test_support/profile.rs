@@ -19,7 +19,6 @@ use culprit_model::{
 
 pub const ID: EngineId = EngineId::from_static("fixture-owner");
 const SHARDED_ID: EngineId = EngineId::from_static("fixture-sharded");
-const PER_NODE_ID: EngineId = EngineId::from_static("fixture-per-node");
 const QUALIFIED_ID: EngineId = EngineId::from_static("fixture-qualified");
 const KEY_TEXT: &str = "common.impact.setting";
 const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("common.impact.setting");
@@ -30,10 +29,6 @@ pub fn engine() -> Engine {
 
 pub fn sharded_engine() -> Engine {
     Roster::new([&SHARDED_PROFILE], &[]).unwrap().require(&SHARDED_ID).unwrap()
-}
-
-pub fn per_node_reset_engine() -> Engine {
-    Roster::new([&PER_NODE_PROFILE], &[]).unwrap().require(&PER_NODE_ID).unwrap()
 }
 
 struct FixtureDialect;
@@ -76,17 +71,13 @@ static SHARDED_CAPABILITIES: CapabilityProfile = capabilities(true);
 
 static SHARDED_PROFILE: Profile = Profile { id: &SHARDED_ID, capabilities: &SHARDED_CAPABILITIES, ..PROFILE };
 
-static PER_NODE_REPORTING: ReportingProfile = reporting(true);
-
-static PER_NODE_PROFILE: Profile = Profile { id: &PER_NODE_ID, reporting: &PER_NODE_REPORTING, ..PROFILE };
-
 static QUALIFIED_GRAMMAR: GrammarProfile = GrammarProfile {
     modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
     ..base_grammar()
 };
 
 static QUALIFIED_REPORTING: ReportingProfile =
-    ReportingProfile { strips_bracketed_database_prefix: true, ..reporting(false) };
+    ReportingProfile { strips_bracketed_database_prefix: true, ..reporting() };
 
 /// Double quotes always name something here, and advice leaves out the database it was measured in.
 pub static QUALIFIED_PROFILE: Profile =
@@ -261,6 +252,7 @@ pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> Capabili
         refusals: &[],
         refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
         preserves_generated_index_name_case: false,
+        every_index_matters: false,
         requires_sharding_for_index_catalog,
         counts_per_index_writes: false,
         enforces_integer_column_bounds: true,
@@ -270,9 +262,9 @@ pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> Capabili
     }
 }
 
-static REPORTING: ReportingProfile = reporting(false);
+static REPORTING: ReportingProfile = reporting();
 
-const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
+const fn reporting() -> ReportingProfile {
     ReportingProfile {
         unavailable_wait_categories: None,
         query_family_grouping: Some(QueryFamilyGrouping::CachedStatements),
@@ -323,7 +315,6 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         strips_bracketed_database_prefix: false,
         rounds_windowed_workload_to_intervals: false,
         statement_digests_reset_with_table_counters: false,
-        per_node_index_usage_resets,
         counter_start_override: |_| None,
         many_keys_phrase: |_| unreachable!(),
         bulk_insert_phrase: TextSpec { key: FIXTURE_KEY, args: &[] },

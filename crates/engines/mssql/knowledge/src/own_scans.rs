@@ -212,7 +212,11 @@ where
 
     fn index_reads() -> Option<SavedIndexReads> {
         // The number of an index is free again once somebody drops it.
-        Some(SavedIndexReads { scope: MssqlScanOriginals::INDEX_USAGE_SCOPE, new_index_has_new_id: false })
+        Some(SavedIndexReads {
+            scope: MssqlScanOriginals::INDEX_USAGE_SCOPE,
+            new_index_has_new_id: false,
+            id_names_member: None,
+        })
     }
 
     fn rows(source: SavedSource<MssqlDataset>, subject: CaptureSubject) -> RowsBySource {

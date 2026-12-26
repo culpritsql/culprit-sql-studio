@@ -17,8 +17,8 @@ use crate::{
 use culprit_check_kit::SharedCheck;
 use culprit_model::{
     Capability, Error, ErrorCode, LocalizedText, Result, Source as DeclaredSource, SourceOutcome, SourceState,
-    StateSourceCoverage, coverage::read_outcome, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem,
-    locate_error, message,
+    StateSourceCoverage, catalog::IndexUsageScope, coverage::read_outcome, derived_diagnosis::EvidenceUse,
+    error_detail::DeliveryProblem, locate_error, message,
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
@@ -75,12 +75,17 @@ where
         }
     }
 
-    fn only_live(capability: Capability) -> Option<OnlyLive> {
-        (capability == Capability::IndexUsage).then_some(OnlyLive::NoSavedIndexReads)
+    fn only_live(_: Capability) -> Option<OnlyLive> {
+        None
     }
 
+    /// Each node counts for itself, and it names itself in the identity of an index that it lists.
     fn index_reads() -> Option<SavedIndexReads> {
-        None
+        Some(SavedIndexReads {
+            scope: IndexUsageScope::ObservedMembers,
+            new_index_has_new_id: true,
+            id_names_member: Some("node"),
+        })
     }
 
     fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {

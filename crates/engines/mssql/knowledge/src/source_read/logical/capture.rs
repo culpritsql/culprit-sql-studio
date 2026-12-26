@@ -255,6 +255,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 unread_counts: original.unread_counts.clone(),
                 part: None,
                 unread_texts: None,
+                other_members: None,
             }
         };
         Ok(SnapshotRecheck { unchanged: true, observed_until, execution, settings_context: None, scopes: vec![scope] })

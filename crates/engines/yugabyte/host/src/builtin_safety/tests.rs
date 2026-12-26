@@ -185,6 +185,10 @@ async fn an_approved_page_describes_the_node_that_its_approval_was_bound_to() {
             let survey = [&sums.map(|name| (name, Some("1")))[..], &[("observed_at", Some(AT))]].concat();
             replies.push_back(Ok(vec![row(&survey)]));
         }
+        if page == PageRead::Indexes {
+            // Who else counts for itself how often it read an index.
+            replies.push_back(Ok(vec![node(NODE)]));
+        }
         let mut reader = Reader { replies, generation: Some(1), ..Default::default() };
         let releases = approved_releases(&policy).unwrap();
         let budget = recipe.budget;

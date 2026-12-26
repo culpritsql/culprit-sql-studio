@@ -252,6 +252,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                 unread_counts: original.unread_counts.clone(),
                 part: self.recipe.part(layout).map(SourcePart::Costliest),
                 unread_texts: None,
+                other_members: None,
             },
         };
         Ok(SnapshotRecheck {

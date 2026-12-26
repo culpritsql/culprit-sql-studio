@@ -213,6 +213,8 @@ pub enum LedgerMeasure {
     /// For how many minutes the reads of an index were counted and there were none. For the database as a whole, how long
     /// its counters had counted by then.
     UnreadMinutes,
+    /// How often an index was read since the counters started. Saved where each member of a cluster counts for itself.
+    IndexReads,
 }
 
 /// How the numbers of two parts of an hour become one.
@@ -239,7 +241,7 @@ impl LedgerMeasure {
             | Self::SecondsAtLimit
             | Self::ActiveEstimate
             | Self::ActiveSamples => Combined::Sum,
-            Self::LongestRun | Self::WaitingAtOnce | Self::UnreadMinutes => Combined::Highest,
+            Self::LongestRun | Self::WaitingAtOnce | Self::UnreadMinutes | Self::IndexReads => Combined::Highest,
             Self::Used => Combined::Level,
         }
     }

@@ -1,15 +1,15 @@
 //! Node qualification and counter provenance for YSQL catalog and plan-cache observations.
 use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead};
 use crate::{
-    catalog_scan::OriginalRelation,
+    catalog_scan::{NodeReads, OriginalRelation, archive::INDEX_READS},
     family::{settings::SettingRow, statement_texts::KnownStatement, statements::CapturedStatement},
     reads::native::invalid,
     statements::counter_member,
 };
 use culprit_model::{
-    DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, Result,
+    DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, Result,
     catalog::{CatalogEvidence, NativeCatalogDefinition},
-    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::DefinitionPayload,
     runtime_measurement::MeasurementValue,
 };
@@ -55,7 +55,7 @@ impl PageHeader {
     pub fn source(&self) -> String {
         match self.read {
             PageRead::Statements | PageRead::Definitions => self.read.source().into(),
-            _ => format!("ysql-{}-{}", self.read.source(), self.node),
+            _ => self.read.source_on(&self.node),
         }
     }
 
@@ -117,10 +117,10 @@ impl PageHeader {
     }
 
     pub fn catalog(&self, row: PageRow) -> Result<CatalogEvidence> {
-        let (mut catalog, estimate, with_counters) = match (self.read, row) {
+        let (mut catalog, counters) = match (self.read, row) {
             (PageRead::Schema(SchemaRead::Catalog(kind)), PageRow::Catalog(observed, row)) if kind == observed => {
                 let definition = row.bind(kind, &self.database_oid.to_string())?;
-                (definition, None, kind == CatalogDefinitionKind::Statistics)
+                (definition, (kind == CatalogDefinitionKind::Statistics).then(Vec::new))
             }
             (PageRead::Schema(read), PageRow::Relation(row))
                 if matches!(
@@ -136,7 +136,7 @@ impl PageHeader {
                     predicate: None,
                     digests: row.digests,
                 };
-                (definition, row.estimate, true)
+                (definition, Some(measurements(row.estimate, row.reads)))
             }
             _ => return Err(invalid()),
         };
@@ -146,14 +146,26 @@ impl PageHeader {
             return Err(invalid());
         }
         catalog.identity.qualifiers.insert("node".into(), self.node.clone());
-        if !with_counters {
-            return Ok(CatalogEvidence::Definition(Box::new(catalog)));
-        }
-        Ok(catalog.measured(MeasurementScope::Node, measurements(estimate)))
+        Ok(match counters {
+            Some(counters) => catalog.measured(MeasurementScope::Node, counters),
+            None => CatalogEvidence::Definition(Box::new(catalog)),
+        })
     }
 }
 
-fn measurements(estimate: Option<f64>) -> Vec<NativeCounterSample> {
+pub(crate) fn measurements(estimate: Option<f64>, reads: Option<NodeReads>) -> Vec<NativeCounterSample> {
+    let reads = reads.map(|reads| NativeCounterSample {
+        nature: CounterNature::Cumulative,
+        reset: reads.since.map_or(ResetMarker::Unknown, ResetMarker::At),
+        ..NativeCounterSample::gauge(
+            INDEX_READS,
+            reads.count,
+            CounterUnit::Count,
+            MeasurementScope::Node,
+            "pg_stat_user_indexes",
+            "idx_scan",
+        )
+    });
     estimate
         .into_iter()
         .map(|value| NativeCounterSample {
@@ -167,6 +179,7 @@ fn measurements(estimate: Option<f64>) -> Vec<NativeCounterSample> {
                 "reltuples",
             )
         })
+        .chain(reads)
         .collect()
 }
 

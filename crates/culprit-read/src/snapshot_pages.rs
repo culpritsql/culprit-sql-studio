@@ -39,7 +39,15 @@ impl SourceCount {
             SnapshotScope::Unavailable { source, failure } if self.rows == 0 => {
                 Ok(StateSourceCoverage::unavailable(source, failure, None))
             }
-            SnapshotScope::Available { source, complete, failure, unread_counts, part, unread_texts } => {
+            SnapshotScope::Available {
+                source,
+                complete,
+                failure,
+                unread_counts,
+                part,
+                unread_texts,
+                other_members,
+            } => {
                 let part = match part {
                     // More tables came and went than one list can have, also of those rows that fit.
                     Some(SourcePart::Tables(ListedTables::Changed { .. })) => part,
@@ -51,7 +59,8 @@ impl SourceCount {
                     .with_unread_counts(unread_counts)
                     .with_part(part)
                     .with_failure(failure)
-                    .with_unread_texts(unread_texts))
+                    .with_unread_texts(unread_texts)
+                    .with_other_members(other_members))
             }
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
         }

@@ -13,7 +13,8 @@ type Change = fn(&mut IndexStat);
 type ChangeWith<'a> = &'a dyn Fn(&mut IndexStat);
 
 const TAKEN_AT: &str = ScanFixture::TAKEN_AT;
-const MONTH: Usage = Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0) };
+const MONTH: Usage =
+    Usage { scope: Some(IndexUsageScope::AllReadMembers), watched_days: Some(30.0), every_index_matters: false };
 /// A month of counting on the server Culprit is connected to.
 const MONTH_HERE: Usage = Usage { scope: Some(IndexUsageScope::ConnectedMember), ..MONTH };
 
@@ -240,7 +241,9 @@ fn an_index_is_unused_when_nobody_read_it_and_nothing_else_needs_it() {
     for (reason, change) in needed {
         assert!(!MONTH.proves_unused(&unread(change), TAKEN_AT), "{reason}");
     }
-    assert!(!MONTH.proves_unused(&unread(&|index| index.size_bytes = None), TAKEN_AT));
+    let without_size = unread(&|index| index.size_bytes = None);
+    assert!(!MONTH.proves_unused(&without_size, TAKEN_AT));
+    assert!(Usage { every_index_matters: true, ..MONTH }.proves_unused(&without_size, TAKEN_AT));
     for usage in [
         Usage { scope: None, ..MONTH },
         MONTH_HERE,

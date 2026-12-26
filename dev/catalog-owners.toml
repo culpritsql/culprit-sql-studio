@@ -2868,6 +2868,7 @@ fragment = "crates/culprit-protocol/locales/telemetry"
 prefixes = [
   "collection.admission.",
   "collection.cli.",
+  "collection.index_reads.",
   "collection.only_live.",
   "native_events.field.",
   "native_events.import.",

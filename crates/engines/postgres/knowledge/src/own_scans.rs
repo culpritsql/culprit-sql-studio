@@ -164,7 +164,11 @@ where
     }
 
     fn index_reads() -> Option<SavedIndexReads> {
-        Some(SavedIndexReads { scope: PostgresAcquisition::INDEX_USAGE_SCOPE, new_index_has_new_id: true })
+        Some(SavedIndexReads {
+            scope: PostgresAcquisition::INDEX_USAGE_SCOPE,
+            new_index_has_new_id: true,
+            id_names_member: None,
+        })
     }
 
     fn rows(source: SavedSource<PostgresDataset>, subject: CaptureSubject) -> RowsBySource {

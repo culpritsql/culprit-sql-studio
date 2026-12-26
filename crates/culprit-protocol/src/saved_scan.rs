@@ -175,6 +175,9 @@ pub struct SavedIndexReads {
     pub scope: IndexUsageScope,
     /// An index that somebody creates again gets another ID. Otherwise a row has to say how old its index is at most.
     pub new_index_has_new_id: bool,
+    /// The part of an index's ID that names the member that listed it, if each member of a cluster counts for itself. The
+    /// others list the same index with the same ID except for this part.
+    pub id_names_member: Option<&'static str>,
 }
 
 /// The sources of one capture. `None` for one that nobody decided about.

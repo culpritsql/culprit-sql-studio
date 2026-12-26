@@ -32,6 +32,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_index_says_how_often_its_node_read_it() {
+        let row = |changes: &[(&str, Option<&str>)]| {
+            let shape = [
+                ("native_id", Some("24")),
+                ("schema_name", Some("shop")),
+                ("name", Some("orders_at")),
+                ("table_name", Some("orders")),
+                ("access_method", Some("lsm")),
+                ("relation_oid", Some("23")),
+                ("primary", Some("f")),
+                ("unique", Some("f")),
+                ("ready", Some("t")),
+                ("valid", Some("t")),
+                ("key_numbers", Some("2")),
+                ("key_count", Some("1")),
+                ("attribute_count", Some("1")),
+                ("options", Some("0")),
+                ("native_opclasses", Some("1978")),
+                ("native_collations", Some("0")),
+                ("key_opclasses", None),
+                ("partition_of", None),
+                ("expression_md5", None),
+                ("predicate_md5", None),
+                (crate::family::index_builds::ANSWER, None),
+                (crate::family::index_parts::MISSING, None),
+            ];
+            let fields = shape.iter().chain(changes);
+            Row::from_fields(fields.map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned))))
+        };
+        let since = "2026-05-01T00:00:00Z";
+        let decode = |changes: &[(&str, Option<&str>)]| OriginalRelation::Index.decode(&row(changes), 41);
+        let read = decode(&[("idx_scan", Some("7")), ("counted_since", Some(since))]).unwrap().reads.unwrap();
+        assert_eq!((read.count, read.since.as_deref()), (7, Some(since)));
+        // One without storage of its own, because its partitions have it.
+        assert!(decode(&[("idx_scan", None), ("counted_since", Some(since))]).unwrap().reads.is_none());
+        assert!(decode(&[("idx_scan", Some("-1")), ("counted_since", None)]).is_err());
+    }
+
+    #[test]
     fn native_table_properties_preserve_false_and_omit_only_explicit_null() {
         let row = Row::from_fields([
             ("native_id".into(), Some("23".into())),

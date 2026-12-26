@@ -54,7 +54,7 @@ pub(crate) fn catalog_counted_on(
     let facts = CatalogFacts {
         catalog_available: true,
         layouts: vec![KeyLayout::Ordered; fixture.base().fields().indexes.len()],
-        usage: Usage { scope: Some(scope), watched_days: Some(watched_days) },
+        usage: Usage { scope: Some(scope), watched_days: Some(watched_days), every_index_matters: false },
     };
     AdmittedCatalog::admit(&fixture.scan(), &fixture.contributed(facts)).unwrap()
 }

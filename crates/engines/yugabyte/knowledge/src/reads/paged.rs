@@ -1,5 +1,6 @@
 //! YSQL page selection, bounded decoding, and final identity evidence on one admitted source.
 use super::approval::Approval;
+use super::members;
 use super::native::{
     self,
     metadata::{self, Metadata},
@@ -19,7 +20,7 @@ use crate::{
 use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
 use culprit_model::{
     Engine, Error, ErrorCode, MeasurementScope, Result,
-    coverage::{SourcePart, UnreadAnswer},
+    coverage::{OtherMembers, SourcePart, UnreadAnswer},
     t,
 };
 use culprit_protocol::{
@@ -53,6 +54,10 @@ pub(super) const STATEMENTS_LIMIT: CollectionBudget =
 pub(super) const CATALOG_LIMIT: CollectionBudget =
     CollectionBudget { max_snapshot_rows: 10_000, max_queries: 8, ..TELEMETRY };
 
+/// The list of the indexes also says how often its node read each of them, which costs nothing that could be measured on a
+/// node of 2026.1 with 1,200 indexes. One more question says which other nodes count for themselves.
+pub(super) const INDEXES_LIMIT: CollectionBudget = CollectionBudget { max_queries: 9, ..CATALOG_LIMIT };
+
 /// Which node the read asked, and since when that one runs. Each node has its own statements and plans, so without its name
 /// they are nobody's. It has the same tables as every other node.
 fn execution(recipe: Recipe, before: &Metadata, after: &Metadata) -> Result<Option<NativeReadContext>> {
@@ -76,6 +81,11 @@ fn counts_statements(recipe: Recipe) -> bool {
     matches!(recipe, Recipe::Statements | Recipe::Definitions)
 }
 
+/// Each node counts for itself how often it reads an index.
+fn counts_index_reads(recipe: Recipe) -> bool {
+    matches!(recipe, Recipe::Schema(schema::Kind::Indexes))
+}
+
 /// Column statistics leave out the tables that the login can't read. The read checks that there are none.
 fn needs_visibility(recipe: Recipe) -> bool {
     matches!(recipe, Recipe::Schema(schema::Kind::Catalog(CatalogDefinitionKind::Statistics)))
@@ -87,6 +97,9 @@ pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<Stri
     let mut statements = vec![];
     if needs_visibility(recipe) {
         statements.push(crate::family::catalog::statistics_visibility_sql());
+    }
+    if counts_index_reads(recipe) {
+        statements.push(members::sql());
     }
     let layout = if counts_statements(recipe) {
         statements.extend([TRUSTED_EXTENSION_FUNCTION_SQL.into(), RELATION_COLUMNS_SQL.into()]);
@@ -169,6 +182,8 @@ pub struct PageCapture {
     /// Only for the statement counters.
     statements: Option<StatementRead>,
     unread_texts: Option<UnreadAnswer>,
+    /// Only for the list of the indexes.
+    others: Option<OtherMembers>,
     /// The read got to its end without leaving out a row, and it was one node with one start all the time.
     complete: bool,
 }
@@ -186,6 +201,7 @@ impl PageCapture {
             earlier: None,
             statements: None,
             unread_texts: None,
+            others: None,
             complete: false,
         }
     }
@@ -239,6 +255,10 @@ impl PageCapture {
             owner: self.owner,
             max_sql_bytes: self.budget.max_sql_bytes as usize,
         };
+
+        if counts_index_reads(self.recipe) {
+            self.others = Some(members::read(reader, &meta.node, |node| self.recipe.source_on(node)).await?);
+        }
 
         let (listed, surveyed) = selection.map(|chosen| (chosen.condition, chosen.all)).unzip();
         self.statements = layout.as_ref().filter(|_| self.recipe == Recipe::Statements).map(|layout| {
@@ -328,6 +348,7 @@ impl PageCapture {
                 unread_counts: Vec::new(),
                 part: cut.then_some(SourcePart::FirstRows { of: self.all_rows }),
                 unread_texts: self.unread_texts.clone(),
+                other_members: self.others.clone(),
             }],
         })
     }

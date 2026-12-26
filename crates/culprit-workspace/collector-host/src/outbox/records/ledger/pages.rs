@@ -219,6 +219,7 @@ fn code(measure: LedgerMeasure) -> u64 {
         LedgerMeasure::ActiveEstimate => 17,
         LedgerMeasure::ActiveSamples => 18,
         LedgerMeasure::UnreadMinutes => 19,
+        LedgerMeasure::IndexReads => 20,
     }
 }
 
@@ -244,7 +245,7 @@ fn wait_code(class: WaitClass) -> u64 {
 
 fn measures() -> impl Iterator<Item = LedgerMeasure> {
     use LedgerMeasure::{
-        ActiveEstimate, ActiveSamples, Failures, LongestRun, SecondsAtLimit, SecondsNearLimit, SecondsRead,
+        ActiveEstimate, ActiveSamples, Failures, IndexReads, LongestRun, SecondsAtLimit, SecondsNearLimit, SecondsRead,
         UnreadMinutes, Used, WaitingAtOnce, Work,
     };
     WorkMeasure::all().map(Work).chain([
@@ -258,6 +259,7 @@ fn measures() -> impl Iterator<Item = LedgerMeasure> {
         ActiveEstimate,
         ActiveSamples,
         UnreadMinutes,
+        IndexReads,
     ])
 }
 

@@ -413,6 +413,9 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     ],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.yugabyte.refusal.other"), hint: None },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
+    // It has tablets of its own, so a write to it goes to other nodes. An index of a colocated database hasn't, but no
+    // node knows how large that one is.
+    every_index_matters: true,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
     counts_per_index_writes: false,
     enforces_integer_column_bounds: true,
@@ -486,7 +489,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
     statement_digests_reset_with_table_counters: false,
-    per_node_index_usage_resets: true,
     counter_start_override,
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,

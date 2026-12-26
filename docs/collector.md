@@ -1382,7 +1382,7 @@ of it is the new session, for which YugabyteDB fetches its catalog from the mast
 doesn't always answer within the second that a statement may take, and then the poll fails and the next one asks again.
 
 Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
-indexes are those of the whole database. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
+indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
 The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
 
 The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that
@@ -3839,8 +3839,22 @@ An index counts as unused after seven days without a read. A server forgets its 
 collector adds the days up. With each capture of the indexes it saves for how long nobody has read them. The time between
 two captures counts only if the counters ran all the time, and only for an index that has the same ID and the same
 definition in both. What happens around a restart isn't known, so that time is left out and the days before it stay. This
-is kept for the 100 largest unread indexes of a database and needs less than 50 KB. SQL Server and PostgreSQL say how
-often an index is read. The captures of MySQL and YugabyteDB don't have that yet, and their analyses say so.
+is kept for the 100 largest unread indexes of a database and needs less than 50 KB. The captures of MySQL don't say yet
+how often an index is read, and their analyses say so.
+
+`overlapping-index` reports an index that is hardly read, while another one with the same first column does its work. It
+needs a week of reads, too. PostgreSQL and YugabyteDB don't say how old an index is, so the first capture that has it is
+the proof that it was there. The collector keeps that for 100 more indexes, the largest ones, and the check leaves the
+others open.
+
+Each node of YugabyteDB counts for itself how often it read an index, and a capture has the counts of the node that
+answered. The capture also names the other nodes. The analysis adds up what all of them counted, and an index is
+unused only if none of them read it for seven days. If no capture of the last week came from one of the nodes, nobody
+knows what that node read. Then the analysis names the node and doesn't judge. So the collector needs one address that
+leads to all nodes in turn, such as a load balancer's. Connections with the addresses of single nodes don't help:
+Culprit takes them for different databases and doesn't add up their counts. A node that has left the cluster still
+counts for a week. The size of an index isn't read, because each one is a question to the master, and a colocated
+database never answers it. A finding says nothing about the size then.
 
 A published finding has a `CaseId` beside its `FindingId`. The finding ID can hold the ID that a source gave a query, and
 that changes when the source forgets the query and records it again. The case ID is made of the database, the subject and

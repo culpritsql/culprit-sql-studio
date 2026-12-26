@@ -106,7 +106,7 @@ impl<'a> Case<'a> {
         let fields = self.fixture.base().fields();
         let engine = self.fixture.engine();
         let rows = fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)).collect();
-        let usage = Usage { scope: self.scope, watched_days: Some(self.days) };
+        let usage = Usage { scope: self.scope, watched_days: Some(self.days), every_index_matters: false };
         let taken_at = fields.taken_at.as_str();
         let catalog = CatalogReview::new(rows, &fields.foreign_keys, usage, taken_at, engine.spec());
         let mut reading = CounterWindow::on_scan(&self.fixture.scan());

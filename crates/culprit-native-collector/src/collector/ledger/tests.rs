@@ -2,8 +2,9 @@ use super::*;
 use crate::collector::outbox::repository::Journal;
 use culprit_checks::ledger::{DailyLedger, Ledger};
 use culprit_model::{
-    Digest, NativeQueryIdentity, SharedResourceIdentity, TelemetryInterval, UtcInstant,
+    Digest, NativeQueryIdentity, SharedResourceIdentity, StateSourceCoverage, TelemetryInterval, UtcInstant,
     cause::CauseSubject,
+    coverage::OtherMembers,
     ledger::{Covered, LastingQueryId, LedgerKey, LedgerMeasure, LedgerValue, NotRead, PlanInHour, Reading},
     workload::{
         family::{
@@ -357,6 +358,31 @@ fn a_saved_state_gets_every_hour_and_day_of_its_own_source() {
     read.sort();
     assert_eq!(read, (470..500).map(UtcDay).collect::<Vec<_>>());
     assert_eq!(days.len(), 30 - usize::from(rules::DAYS_WITH_HOURS));
+}
+
+/// Each member of a cluster has a page of its own, also one that has left the cluster.
+#[test]
+fn a_member_of_a_cluster_gets_what_the_others_counted_too() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path());
+    let mut source = saved_state(24 * 500);
+    let scope = source.target.telemetry_id().unwrap();
+    let counted = |source: &str, measure| HourPage {
+        scope: scope.clone(),
+        source: source.into(),
+        measured: [measure].into(),
+        entries: BTreeMap::new(),
+        ..whole(499 * 24, 1.0)
+    };
+    let (another, unrelated) = (counted("another", LedgerMeasure::IndexReads), counted("x", LedgerMeasure::Failures));
+    write(&mut journal, vec![another.clone(), unrelated]);
+    let found = |source: &CollectionDescription| journal.with_conn(|conn| to_compare(conn, source, &[])).unwrap().hours;
+    assert_eq!(found(&source), [], "one server counts everything");
+
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a saved state") };
+    let others = OtherMembers { listed: vec![], all_listed: true };
+    snapshot.sources = vec![StateSourceCoverage::collected("pg_index".into(), 0).with_other_members(Some(others))];
+    assert_eq!(found(&source), [another]);
 }
 
 /// A poll of the database ten minutes after this hour, on a server that is known or not.

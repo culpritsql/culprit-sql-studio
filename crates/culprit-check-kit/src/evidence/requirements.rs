@@ -63,8 +63,8 @@ pub struct EvidencePolicy {
     pub operational_sources: &'static [&'static str],
     /// `None` where no check asks for it.
     pub room_for_requests: Option<RoomForRequests>,
-    /// Engine-specific source ID that bounds per-node index-usage resets when
-    /// `Profile::per_node_index_usage_resets()` is true.
+    /// Set where each node counts the reads of an index for itself: the read of a scan that asks all of them. Only it says
+    /// since when all of them have counted.
     pub per_node_index_usage_source: Option<&'static str>,
     /// Statements count the runs a client cancelled apart from the ones that failed. Either count can then be missing
     /// alone, and the other doesn't say that every run finished.
@@ -752,13 +752,13 @@ fn index_history<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile, own: 
     if !watched_long_enough(s, profile, own) {
         return CheckEvidence::Insufficient(too_short());
     }
-    judged.retain(|index| index.reads.is_some());
     // Without earlier scans to look at, or after some that couldn't list the indexes, every index may have come since.
     // There is nothing to judge then, and what the check reported before isn't gone.
-    if !judged.is_empty() && judged.iter().all(|index| too_new(index, s.taken_at())) {
+    let mut counted = judged.iter().filter(|index| index.reads.is_some()).peekable();
+    if counted.peek().is_some() && counted.all(|index| too_new(index, s.taken_at())) {
         return CheckEvidence::Insufficient(message!("evidence.index_usage_new").into());
     }
-    // Nor is it gone for a table whose own counters started over.
+    // Nor is it gone for a table whose own counters started over, or for an index that one node of a cluster didn't count.
     let counted_days =
         |index: &IndexStat| crate::settings::days_between(index.counters_since.as_deref()?, s.taken_at());
     judged.retain(|index| counted_days(index).is_some_and(|days| !super::absence_is_supported(Some(days))));
@@ -782,7 +782,7 @@ fn unread_indexes<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile, own:
     use crate::index_findings::unread_so_far;
     let mut unread = s.indexes();
     let is_counted = unread.iter().any(|index| index.reads.is_some());
-    unread.retain(|index| unread_so_far(index) == Some(true));
+    unread.retain(|index| unread_so_far(index, profile.every_index_matters()) == Some(true));
     if is_counted && unread.is_empty() {
         return CheckEvidence::Available;
     }
@@ -795,12 +795,12 @@ fn unread_indexes<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile, own:
     all_but_unread(&unread, all, message!("evidence.index_usage_week").into())
 }
 
-fn unread_index_sizes<S: ScanEvidenceSource + ?Sized>(s: &S) -> CheckEvidence {
+fn unread_index_sizes<S: ScanEvidenceSource + ?Sized>(s: &S, profile: &Profile) -> CheckEvidence {
     use crate::index_findings::unread_so_far;
     let mut unread = s.indexes();
-    unread.retain(|index| unread_so_far(index) != Some(false));
+    unread.retain(|index| unread_so_far(index, profile.every_index_matters()) != Some(false));
     let all = unread.len();
-    unread.retain(|index| unread_so_far(index).is_none());
+    unread.retain(|index| unread_so_far(index, profile.every_index_matters()).is_none());
     all_but_unread(&unread, all, message!("evidence.index_sizes").into())
 }
 
@@ -965,7 +965,7 @@ impl Requirement<'_> {
             }
             Self::IndexHistory => index_history(s, engine.profile(), own),
             Self::UnreadIndexes => unread_indexes(s, engine.profile(), own),
-            Self::UnreadIndexSizes => unread_index_sizes(s),
+            Self::UnreadIndexSizes => unread_index_sizes(s, engine.profile()),
             Self::TimeOfFullReads => time_of_full_reads(s),
             Self::Query(measure) => query(*measure, s, engine, own, beside.plans_of_day),
             Self::Tables(measure) => tables(*measure, s, policy),

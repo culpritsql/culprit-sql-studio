@@ -11,6 +11,7 @@ mod fixture;
 pub mod global;
 pub mod history;
 pub mod index_usage;
+mod members;
 pub mod native;
 mod one_node;
 pub mod operational;

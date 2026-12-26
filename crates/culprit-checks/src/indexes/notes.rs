@@ -4,7 +4,7 @@
 
 use super::catalog::{CatalogReview, IndexFinding, too_new};
 use culprit_check_kit::counter_period::CounterPeriod;
-use culprit_model::catalog::ForeignKey;
+use culprit_model::catalog::{ForeignKey, IndexUsageScope};
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
 use culprit_model::{FindingId, IndexState, Severity, format, t};
 use std::collections::HashMap;
@@ -125,10 +125,10 @@ fn unread(catalog: &CatalogReview<'_>, position: usize, since: &str, unused: boo
     if covered || catalog.usage.unread(row.index, catalog.taken_at) {
         return None;
     }
-    // The date of all counters says nothing about the age of one index.
+    // The date of all counters says nothing about the age of one index. Nodes that count for themselves have no such date.
     let all_restarted = own.is_none()
         && row.index.created_at_latest == row.index.counters_since
-        && !catalog.profile.per_node_index_usage_resets();
+        && catalog.usage.scope != Some(IndexUsageScope::ObservedMembers);
     Some(if too_new(row.index, catalog.taken_at) && !all_restarted {
         match row.index.created_at_latest.as_deref().map(|c| format::friendly_date(c, catalog.taken_at)) {
             Some(date) => t!("view.index_notes.new_since", date = date),

@@ -17,6 +17,7 @@ pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Us
     Usage {
         scope: snapshot.index_usage_scope(),
         watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
+        every_index_matters: profile.every_index_matters(),
     }
 }
 

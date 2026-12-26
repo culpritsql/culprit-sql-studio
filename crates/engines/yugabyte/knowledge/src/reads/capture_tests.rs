@@ -15,11 +15,12 @@ use super::{
 };
 use crate::{
     paged_capture::{PageRead, PageRow, SchemaRead, tests::Capture},
+    probe::MAX_FANOUT_NODES,
     statements::known_columns,
 };
 use culprit_model::{
-    Result,
-    coverage::{SourcePart, UnreadAnswer},
+    Error, ErrorCode, Result,
+    coverage::{OtherMember, OtherMembers, SourcePart, UnreadAnswer},
     time::canonical_time,
     waits::WaitClass,
 };
@@ -87,6 +88,7 @@ async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_data
         let budget = CollectionBudget::default();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Schema(list), budget);
         let mut replies = context(NODE, STARTED);
+        replies.extend((list == SchemaRead::Indexes).then(|| Ok(vec![member(NODE, "here")])));
         replies.extend(context(NODE, STARTED));
         let mut reader = scripted(replies);
         let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
@@ -95,6 +97,39 @@ async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_data
         let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
         assert_eq!(check.execution.map(|node| node.partition), header.execution().map(|node| node.partition.clone()));
     }
+}
+
+fn member(node: &str, host: &str) -> Row {
+    row(&[("node", Some(node)), ("host", Some(host))])
+}
+
+/// Each node counts for itself how often it read an index, so a list says whose counts are missing.
+#[tokio::test]
+async fn a_list_of_indexes_names_the_nodes_that_count_for_themselves() {
+    let read = |answer: Result<Vec<Row>>| async move {
+        let list = PageRead::Schema(SchemaRead::Indexes);
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), list, CollectionBudget::default());
+        let mut replies = context(NODE, STARTED);
+        replies.push(answer);
+        replies.extend(context(NODE, STARTED));
+        let mut reader = scripted(replies);
+        capture.describe(&mut reader, Approval::default()).await?;
+        let check = capture.recheck(&mut reader, Approval::default()).await?;
+        let [SnapshotScope::Available { other_members, .. }] = check.scopes.as_slice() else { panic!("one source") };
+        Ok::<_, Error>(other_members.clone().unwrap())
+    };
+    let other = OtherMember { name: "second".into(), source: format!("ysql-pg_index-{OTHER_NODE}") };
+    let both = read(Ok(vec![member(NODE, "first"), member(OTHER_NODE, "second")])).await.unwrap();
+    assert_eq!(both, OtherMembers { listed: vec![other.clone()], all_listed: true });
+    let alone = read(Ok(vec![member(NODE, "first")])).await.unwrap();
+    assert_eq!(alone, OtherMembers { listed: vec![], all_listed: true });
+    let without_itself = read(Ok(vec![member(OTHER_NODE, "second")])).await.unwrap();
+    assert_eq!(without_itself, OtherMembers { listed: vec![other], all_listed: false });
+    let crowd: Vec<_> = (0..=MAX_FANOUT_NODES).map(|nth| member(&format!("{nth:032x}"), "one of many")).collect();
+    assert!(!read(Ok(crowd)).await.unwrap().all_listed);
+    let refused = Error::new(ErrorCode::PermissionDenied, "refused".to_owned());
+    assert_eq!(read(Err(refused)).await.unwrap(), OtherMembers { listed: vec![], all_listed: false });
+    assert!(read(Err(CollectionStop::QueryLimit.error())).await.is_err());
 }
 
 fn statement(id: &str, at: &str, calls: &str, more: &[(&str, Option<&str>)]) -> Row {
@@ -506,6 +541,7 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
             properties: [("name".into(), "orders".into())].into(),
             digests: Default::default(),
             estimate,
+            reads: None,
         })
     };
     let table = relation(OriginalRelation::Table, "42", Some(13.5));

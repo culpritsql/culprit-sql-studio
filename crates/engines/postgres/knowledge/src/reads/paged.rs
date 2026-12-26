@@ -464,6 +464,7 @@ impl PageObservation {
                                 unread_counts: Vec::new(),
                                 part: part.clone(),
                                 unread_texts: None,
+                                other_members: None,
                             },
                             native::memory::Access::Restricted => {
                                 SnapshotScope::Unavailable { source, failure: SourceFailure::missing(ALL_STATS) }
@@ -484,6 +485,7 @@ impl PageObservation {
                         unread_counts: Vec::new(),
                         part: part.clone(),
                         unread_texts: self.unread_texts.clone(),
+                        other_members: None,
                     }
                 })
                 .collect(),

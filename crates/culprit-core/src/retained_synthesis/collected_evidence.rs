@@ -47,6 +47,7 @@ pub mod statement_counters;
 pub use catalog_findings::RetainedCatalogAnalysis;
 #[cfg(any(test, feature = "test-support"))]
 pub use catalog_findings::analyze_catalog_originals_in;
+pub use index_reads::other_members;
 #[cfg(any(test, feature = "test-support"))]
 pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;

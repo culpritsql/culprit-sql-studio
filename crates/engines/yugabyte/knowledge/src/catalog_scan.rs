@@ -4,7 +4,7 @@ pub mod archive;
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    GrammarProfile, Result,
+    Error, GrammarProfile, Result,
     catalog::{IndexStat, TableStat, TableStorage},
     own_facts::{OwnTable, ShareOwn},
     redact::public,
@@ -384,6 +384,15 @@ pub struct OriginalCatalogRow {
     pub properties: BTreeMap<String, String>,
     pub digests: BTreeMap<String, culprit_model::OriginalDigest>,
     pub estimate: Option<f64>,
+    /// Only of an index.
+    pub reads: Option<NodeReads>,
+}
+
+/// How often the node that listed an index has read it.
+pub struct NodeReads {
+    pub count: u64,
+    /// It counts at least since then.
+    pub since: Option<String>,
 }
 
 impl OriginalRelation {
@@ -418,7 +427,8 @@ impl OriginalRelation {
                 x.indoption::text AS options,x.indclass::text AS native_opclasses,x.indcollation::text AS native_collations,
                 keys.key_opclasses,parents.partition_of,
                 md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5,
-                (count(*) OVER ())::text AS all_rows
+                CASE WHEN i.relkind='i' THEN pg_catalog.pg_stat_get_numscans(i.oid)::text END AS idx_scan,
+                ({COUNTED_SINCE}) AS counted_since,(count(*) OVER ())::text AS all_rows
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
                 JOIN pg_catalog.pg_am am ON am.oid=i.relam
@@ -459,11 +469,23 @@ impl OriginalRelation {
             Self::Table => c.finite("row_estimate")?.filter(|estimate| *estimate >= 0.0),
             Self::Index => None,
         };
-        Ok(OriginalCatalogRow { identity, relation: self, properties, digests, estimate })
+        let reads = match self {
+            Self::Table => None,
+            Self::Index => c.value("idx_scan")?.map(|count| {
+                let count = count.parse().map_err(|_| invalid())?;
+                Ok::<_, Error>(NodeReads { count, since: c.value("counted_since")?.map(str::to_owned) })
+            }),
+        };
+        Ok(OriginalCatalogRow { identity, relation: self, properties, digests, estimate, reads: reads.transpose()? })
     }
 }
 
 use crate::family::catalog::{NULL_PLACE, USER_SCHEMA};
+
+/// Since when a node counts at least. It can keep its counters over a restart, but nobody knows whether it did.
+const COUNTED_SINCE: &str = "SELECT pg_catalog.to_char(greatest(pg_catalog.pg_postmaster_start_time(),
+    pg_catalog.pg_stat_get_db_stat_reset_time(d.oid)) AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+    FROM pg_catalog.pg_database d WHERE d.datname=pg_catalog.current_database()";
 
 /// What each partition is a part of. A partition has one parent.
 const PARENTS: &str =
@@ -521,6 +543,7 @@ pub fn project_archived_index(
     table_oid: &str,
     texts: crate::family::retained_catalog::IndexTexts,
     columns: &BTreeMap<(String, u32), String>,
+    reads: Option<NodeReads>,
 ) -> Option<IndexStat> {
     use crate::family::{catalog as family_catalog, retained_catalog::recorded_flag};
     let index_name = properties.get("name").cloned().unwrap_or_default();
@@ -537,6 +560,8 @@ pub fn project_archived_index(
     let ready = recorded_flag(properties, "ready")?;
     let valid = recorded_flag(properties, "valid")?;
     let build = IndexBuild::of(valid && ready, properties.get(ANSWER).map(String::as_str));
+    let reads = reads.filter(|_| build.counts_reads());
+    let count = reads.as_ref().map(|reads| reads.count as f64);
     let schema = properties.get("schema_name").cloned().unwrap_or_default();
     let table = properties.get("table_name").cloned().unwrap_or_default();
     let opclasses = family_catalog::archived_index_opclasses(properties, key_cols.len());
@@ -559,10 +584,10 @@ pub fn project_archived_index(
         maintained: Some(ready),
         has_statistics: None,
         size_bytes: None,
-        reads: None,
+        reads: count,
         writes: None,
         seeks: None,
-        scans: None,
+        scans: count,
         lookups: None,
         last_read: None,
         definition: None,
@@ -570,7 +595,7 @@ pub fn project_archived_index(
         unread_days: None,
         partition_of: properties.get("partition_of").cloned(),
         opclasses,
-        counters_since: None,
+        counters_since: reads.and_then(|reads| reads.since),
     })
 }
 

@@ -1,9 +1,9 @@
 //! Retained DocDB table and index interpretation for one authenticated database and node.
-use super::{DocdbIndex, OriginalRelation, project_archived_index, project_archived_table};
+use super::{DocdbIndex, NodeReads, OriginalRelation, project_archived_index, project_archived_table};
 use crate::family::retained_catalog::Relations;
 use culprit_model::{
     catalog::{IndexStat, NativeCatalogCounters, TableStat},
-    native_counters::counter_number,
+    native_counters::{NativeCounterSet, counter_number},
 };
 use culprit_protocol::{
     DatasetFields, ProjectedCatalog as Projection, ProjectedCatalogRow as Row, WithOwn, own_rows::FactOwner,
@@ -60,14 +60,22 @@ impl Archive {
                 return None;
             }
             let oid = def.properties.get("relation_oid")?;
-            project_archived_index(&def.properties, oid, texts, names)
+            project_archived_index(&def.properties, oid, texts, names, node_reads(&native.counters))
         })
     }
 }
 
+/// The name of the counter in a capture.
+pub const INDEX_READS: &str = "idx_scan";
+
+fn node_reads(recorded: &NativeCounterSet) -> Option<NodeReads> {
+    let reads = recorded.counters.iter().find(|counter| counter.key == INDEX_READS)?;
+    Some(NodeReads { count: reads.value.integer()?, since: reads.reset.at().map(str::to_owned) })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Archive, DocdbIndex, IndexStat, NativeCatalogCounters, Row, project_archived_index};
+    use super::{Archive, DocdbIndex, IndexStat, NativeCatalogCounters, NodeReads, Row, project_archived_index};
     use crate::family::retained_catalog::IndexTexts;
     use culprit_model::{
         MeasurementScope, NativeIdentity, catalog::NativeCatalogDefinition, native_counters::NativeCounterSet,
@@ -145,13 +153,32 @@ mod tests {
         }
     }
 
+    /// Nothing can read an index before its build ends, so its zero says nothing.
+    #[test]
+    fn the_reads_of_a_recorded_index_are_those_of_its_node_since_it_started() {
+        let since = "2026-05-01T00:00:00Z";
+        let read = |valid: &str, at: Option<&str>| {
+            let mut row = recorded_index("sales");
+            row.catalog.properties.insert("valid".into(), valid.into());
+            let reads = NodeReads { count: 0, since: at.map(str::to_owned) };
+            row.counters.counters = crate::paged_capture::measurements(None, Some(reads));
+            assert!(row.counters.counters[0].is_valid());
+            let mut projected = Archive::default().indexes([Some(&row)]);
+            let Some((_, Row::Index(index))) = projected.rows.pop() else { panic!("an index") };
+            (index.reads, index.scans, index.counters_since)
+        };
+        assert_eq!(read("true", Some(since)), (Some(0.0), Some(0.0), Some(since.into())));
+        assert_eq!(read("true", None), (Some(0.0), Some(0.0), None));
+        assert_eq!(read("false", Some(since)), (None, None, None));
+    }
+
     /// As a YugabyteDB 2026.1 node records these keys.
     #[test]
     fn a_recorded_index_says_which_of_its_columns_are_hashed() {
         let index = |keys: &[&str]| {
             let properties = recorded_index("sales").catalog.properties;
             let (texts, names) = (IndexTexts { filter: None, expressions: Some("x".into()) }, Default::default());
-            let index = project_archived_index(&properties, "17", texts, &names).unwrap();
+            let index = project_archived_index(&properties, "17", texts, &names, None).unwrap();
             IndexStat { columns: keys.iter().map(|key| (*key).into()).collect(), ..index }
         };
         let hashed = |options: &str, keys: &[&str]| {

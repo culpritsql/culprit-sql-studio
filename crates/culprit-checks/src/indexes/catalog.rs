@@ -135,6 +135,8 @@ pub struct Usage {
     /// Whose reads the counters hold. Nothing can be said about reads while that is unknown.
     pub scope: Option<IndexUsageScope>,
     pub watched_days: Option<f64>,
+    /// `Profile::every_index_matters`.
+    pub every_index_matters: bool,
 }
 impl Usage {
     /// Whether no server can have read an index without these counters showing it.
@@ -172,7 +174,7 @@ impl Usage {
     /// for absence. A key, constraint or storage index remains necessary even with no reads.
     pub fn unread(self, index: &IndexStat, taken_at: &str) -> bool {
         self.scope.is_some()
-            && unread_so_far(index) == Some(true)
+            && unread_so_far(index, self.every_index_matters) == Some(true)
             && match index.unread_days {
                 Some(days) => absence_is_supported(Some(days)),
                 None => self.covers_week() && !too_new(index, taken_at),

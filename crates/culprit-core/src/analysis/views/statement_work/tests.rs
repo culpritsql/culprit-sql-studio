@@ -317,6 +317,7 @@ fn report_for(
             unread_transactions: None,
             query_memory: None,
             unread_texts: None,
+            other_members: None,
             unknown_rest: false,
             server_started_at: None,
             all_rows: None,

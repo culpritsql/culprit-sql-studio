@@ -6,7 +6,7 @@ use crate::collector::outbox::{
 };
 use culprit_checks::ledger::{self as rules, DAYS_KEPT, DaysBefore, HoursBefore, LedgerPages, PageSize, Saving, Taken};
 use culprit_core::{
-    retained_synthesis::collected_evidence::server_of,
+    retained_synthesis::collected_evidence::{other_members, server_of},
     telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord},
 };
 use culprit_model::{
@@ -90,11 +90,13 @@ pub(crate) fn to_compare(
     Ok(EarlierPages { hours, ..EarlierPages::default() })
 }
 
-/// Everything that a source read before about limits. Most sources know none, and then nothing is read.
+/// Everything that a source read before about limits, and what the other members of its cluster counted. Most sources know
+/// none, and then nothing is read.
 fn of_same_source(conn: &JournalRead<'_>, source: &CollectionDescription, until: &str) -> Result<EarlierPages> {
     let scope = source.target.telemetry_id()?;
     let own = source.partition.logical_source_id(&source.target, &source.source)?;
-    if !saved::saved_hours(conn, &scope)?.iter().any(|page| page.source == own) {
+    let counts_itself = other_members(source).is_some();
+    if !counts_itself && !saved::saved_hours(conn, &scope)?.iter().any(|page| page.source == own) {
         return Ok(EarlierPages::default());
     }
     let until = UtcInstant::parse(until).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
@@ -102,7 +104,10 @@ fn of_same_source(conn: &JournalRead<'_>, source: &CollectionDescription, until:
     let window = DaysBefore { before: today.earlier(-1), days: DAYS_KEPT };
     let pages = SavedPages(conn);
     let (mut hours, mut days) = (pages.hours(&scope, window.hours())?, pages.days(&scope, window)?);
-    hours.retain(|page| page.source == own);
+    // Also of a member that has left the cluster: its last page says what it still read.
+    let is_wanted =
+        |page: &HourPage| page.source == own || counts_itself && page.measured.contains(&LedgerMeasure::IndexReads);
+    hours.retain(&is_wanted);
     days.retain(|page| page.source == own);
     Ok(EarlierPages { hours, days, ..EarlierPages::default() })
 }

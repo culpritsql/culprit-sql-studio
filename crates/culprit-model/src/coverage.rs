@@ -909,6 +909,27 @@ pub enum SourcePart {
     },
 }
 
+/// The other members of a cluster in which each one counts for itself, so that a read knows only the counts of the one that
+/// answered.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct OtherMembers {
+    pub listed: Vec<OtherMember>,
+    /// Whether these are all that the cluster had. Otherwise nobody knows whose counts are missing.
+    pub all_listed: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct OtherMember {
+    /// What people call it.
+    pub name: String,
+    /// The source of the same read when this member answers it.
+    pub source: String,
+}
+
 /// Which tables a list has that was read in several parts, one after the other. The tables can change in between.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -1306,6 +1327,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tables: Option<ListedTables>,
+    /// Set when the rows have counts that each member of the cluster keeps for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub other_members: Option<OtherMembers>,
 }
 impl StateSourceCoverage {
     /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
@@ -1336,6 +1361,11 @@ impl StateSourceCoverage {
     pub fn with_unread_texts(mut self, unread: Option<UnreadAnswer>) -> Self {
         self.unread_texts = unread;
         self
+    }
+
+    /// Every row is there, only what the other members counted isn't.
+    pub fn with_other_members(self, other_members: Option<OtherMembers>) -> Self {
+        Self { other_members, ..self }
     }
 
     /// Every session is there, only the start of its wait isn't.
@@ -1568,6 +1598,7 @@ impl StateSourceCoverage {
             all_rows: None,
             only_writer: false,
             tables: None,
+            other_members: None,
         }
     }
     /// Without any rows of the source, for a reason that `state` names.

@@ -121,6 +121,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::coverage::ClosedSource::export(&config)?;
     crate::coverage::ClosedSources::export(&config)?;
     crate::coverage::ListedTables::export(&config)?;
+    crate::coverage::OtherMember::export(&config)?;
+    crate::coverage::OtherMembers::export(&config)?;
     crate::ActivityKey::export(&config)?;
     crate::request_code::RequestCode::export(&config)?;
     crate::request_code::CodeIdentity::export(&config)?;

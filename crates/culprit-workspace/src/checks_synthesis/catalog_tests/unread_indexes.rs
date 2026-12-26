@@ -13,6 +13,7 @@ use culprit_protocol::AnalyzedHour;
 use std::ops::RangeInclusive;
 
 const UNUSED: &str = "unused-index";
+const OVERLAPPING: &str = "overlapping-index";
 
 /// What the capture of the last of these January days says. Each is judged after the ones before it. `captures` gets a
 /// day and returns its indexes, with the catalogs that they are judged beside.
@@ -38,11 +39,15 @@ async fn judged<const N: usize>(
     last
 }
 
-/// The summaries of the findings about unused indexes, and why the check couldn't judge.
 fn unused(diagnosis: &DerivedDiagnosis) -> (Vec<&str>, Option<String>) {
-    let found = diagnosis.findings.iter().filter(|row| row.finding.check == UNUSED);
+    said_by(UNUSED, diagnosis)
+}
+
+/// The summaries of the findings of a check, and why it couldn't judge.
+fn said_by<'a>(check: &str, diagnosis: &'a DerivedDiagnosis) -> (Vec<&'a str>, Option<String>) {
+    let found = diagnosis.findings.iter().filter(|row| row.finding.check == *check);
     let checks = &diagnosis.description.finding_evaluations.checks;
-    let state = checks.iter().find(|state| state.check == UNUSED).expect("the check says something");
+    let state = checks.iter().find(|state| state.check == *check).expect("the check says something");
     let reason = state.reason.as_ref().map(|reason| {
         assert_eq!(state.status, CheckStatus::InsufficientEvidence);
         reason.clone()
@@ -156,4 +161,83 @@ async fn an_unread_index_of_unknown_age_is_reported_a_week_after_its_first_captu
     assert_eq!(unused(&created_again), (vec![], too_short()), "another index with the same name");
     let healthy = judged(2..=9, async |day| postgres_on(day, "50001", 3).await).await;
     assert_eq!(unused(&healthy), (vec![], None));
+}
+
+const NODES: [&str; 3] = ["yb-1", "yb-2", "yb-3"];
+
+/// The indexes of a YugabyteDB table that a node lists, and the catalogs. An address leads to the three nodes in turn, and
+/// each of them counts only its own reads.
+async fn yugabyte_on(day: u32, list: impl Fn(&str) -> Vec<TelemetryRecord>) -> [EvidenceCapture; 4] {
+    let (now, earlier, sequence) = (at(day, "10:00:00"), at(day, "09:00:00"), u64::from(day) * 10);
+    let node = NODES[day as usize % NODES.len()];
+    let mut indexes = list(node);
+    indexes.push(yugabyte::index("60001", "orders_pkey", "true", "1", "4", Some((node, 7))));
+    let saved = async |(mut header, rows): (_, Vec<_>), nth, at: &str, family| {
+        set_native_clock(&mut header, at);
+        capture(header, rows, sequence + nth, at, family).await
+    };
+    let (samples, definitions) = (EvidenceFamily::OperationalSamples, EvidenceFamily::ObjectDefinitions);
+    let mut columns = yugabyte::columns();
+    columns.push(yugabyte::column("placed_on", "date", "3"));
+    let columns = (yugabyte::snapshot(SnapshotDataset::Columns, "pg_attribute", 3), columns);
+    let foreign_keys = (yugabyte::snapshot(SnapshotDataset::ForeignKeys, "pg_constraint", 0), vec![]);
+    [
+        saved(yugabyte::indexes_on(node, &NODES, indexes), 0, &now, samples).await,
+        saved(yugabyte::table("16384"), 1, &earlier, samples).await,
+        saved(columns, 2, &earlier, definitions).await,
+        saved(foreign_keys, 3, &earlier, definitions).await,
+    ]
+}
+
+/// An index with this many reads on the third node, and none on the others.
+async fn read_on_one_node(day: u32, scans: u64) -> [EvidenceCapture; 4] {
+    let list = |node: &str| {
+        let scans = if node == NODES[2] { scans } else { 0 };
+        vec![yugabyte::index("60002", "orders_acct_idx", "false", "2", "4", Some((node, scans)))]
+    };
+    yugabyte_on(day, list).await
+}
+
+/// The nodes answer first on the 2nd, the 3rd and the 4th. On the 13th, all of them have been asked again since the 11th.
+#[tokio::test]
+async fn an_index_of_a_cluster_is_unread_only_if_every_node_says_so_for_a_week() {
+    let until = async |day, scans| judged(2..=day, async |day| read_on_one_node(day, scans).await).await;
+
+    let week = until(13, 0).await;
+    let (found, reason) = unused(&week);
+    let [summary] = found[..] else { panic!("{found:?}, {reason:?}") };
+    let counted = "orders_acct_idx on the cluster's current nodes in the 7 days that were counted";
+    assert!(summary.contains(counted), "{summary}");
+    assert!(!summary.contains(" 0 B"), "nobody knows its size: {summary}");
+
+    assert_eq!(unused(&until(12, 0).await), (vec![], Some(t!("evidence.index_usage_week"))));
+    assert_eq!(unused(&until(13, 5).await), (vec![], None), "one of the nodes reads it");
+}
+
+#[tokio::test]
+async fn a_node_that_nobody_asked_is_named_in_place_of_a_verdict() {
+    let judged = judged(2..=3, async |day| read_on_one_node(day, 0).await).await;
+    let checks = &judged.description.finding_evaluations.checks;
+    let state = checks.iter().find(|state| state.check == UNUSED).unwrap();
+    let missing = t!("collection.index_reads.unknown_members", members = "yb-2.example.invalid");
+    assert_eq!((state.status, state.reason.as_ref()), (CheckStatus::Unavailable, Some(&missing)));
+}
+
+/// Nobody says how old an index is. But it was there when a capture had it first, whichever node that one came from. The
+/// reads are those of all three nodes.
+#[tokio::test]
+async fn a_barely_read_index_of_a_cluster_is_reported_a_week_after_its_first_capture() {
+    let list = |node: &str| {
+        vec![
+            yugabyte::index("60003", "orders_acct_id_idx", "false", "2 1", "4 0", Some((node, 3))),
+            yugabyte::index("60004", "orders_acct_day_id_idx", "false", "2 3 1", "4 0 0", Some((node, 5_000))),
+        ]
+    };
+    let until = async |day| judged(2..=day, async |day| yugabyte_on(day, list).await).await;
+
+    let week = until(9).await;
+    let (found, reason) = said_by(OVERLAPPING, &week);
+    let [summary] = found[..] else { panic!("{found:?}, {reason:?}") };
+    assert!(summary.contains("orders_acct_id_idx") && summary.contains("15,000"), "{summary}");
+    assert_eq!(said_by(OVERLAPPING, &until(8).await), (vec![], Some(t!("evidence.index_usage_new"))));
 }
