@@ -688,18 +688,23 @@ impl Collector {
         kept.entries.into_iter().map(|entry| entry.capture.observation_id).collect()
     }
 
+    /// The same captures as the archive has them. It has all of them, so it refused none.
+    pub(super) async fn archived_copies(&self) -> Vec<RangeManifest> {
+        let copies = self.local_copies().await;
+        let mut archived = self.local.recovery.committed_ranges().await.unwrap();
+        archived.retain(|range| copies.contains(&range.capture.observation_id));
+        assert_eq!(archived.len(), copies.len(), "the archive has all of them");
+        archived
+    }
+
     /// The polls among them. Everything else can stay for the answers to come, such as the newest hour of Query Store
     /// and the last few reads that have the SQL of a statement.
     pub(super) async fn local_polls(&self) -> Vec<String> {
-        let copies = self.local_copies().await;
-        let archived = self.local.recovery.committed_ranges().await.unwrap();
-        let archived = archived.iter().filter(|range| copies.contains(&range.capture.observation_id));
-        let is_poll = |range: &&RangeManifest| {
+        let is_poll = |range: &RangeManifest| {
             matches!(range.source.observation, SourceObservation::Activity { .. }) && range.investigation.is_none()
         };
-        let polls = archived.clone().filter(is_poll).map(|range| range.capture.observation_id.clone()).collect();
-        assert_eq!(archived.count(), copies.len(), "the archive has all of them");
-        polls
+        let archived = self.archived_copies().await.into_iter();
+        archived.filter(is_poll).map(|range| range.capture.observation_id).collect()
     }
 
     /// What the warehouse gets, read back from the archive.
