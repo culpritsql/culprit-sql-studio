@@ -21,7 +21,6 @@ pub mod maintenance_progress;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 pub mod native_failures;
-pub(crate) mod postgres;
 pub mod provider_acquisition;
 pub mod readable_secondary_recovery;
 pub mod replication;
@@ -39,4 +38,3 @@ pub use mssql::{
     table_catalog, tuning,
 };
 pub use mysql::runtime_distributions;
-pub use postgres::transaction_metadata;

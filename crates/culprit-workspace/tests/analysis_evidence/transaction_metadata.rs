@@ -1,10 +1,10 @@
-use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
-use culprit_core::telemetry::{PostgresAnswer, SourceReadAnswer};
+use culprit_core::facts::PostgresFact;
+use culprit_core::telemetry::{IncidentJournal, PostgresAnswer, SourceReadAnswer};
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
 use culprit_postgres_knowledge::transaction_metadata::{
-    PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind, TransactionMetadataAnswer,
-    TransactionMetadataWait,
+    PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind, SlruOriginal,
+    TransactionMetadataAnswer, TransactionMetadataWait, report,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
@@ -63,7 +63,7 @@ fn pair(case: Case) -> (TransactionMetadataAnswer, Original, Original) {
     let answer = *answer;
     (answer, before, after)
 }
-fn inputs<'a>(before: &'a Original, after: &'a Original) -> [SlruOriginal<'a>; 2] {
+fn inputs<'a>(before: &'a Original, after: &'a Original) -> [SlruOriginal<'a, IncidentJournal>; 2] {
     [
         SlruOriginal {
             source: &before.source,
@@ -82,7 +82,7 @@ fn inputs<'a>(before: &'a Original, after: &'a Original) -> [SlruOriginal<'a>; 2
 fn compare(
     answer: &TransactionMetadataAnswer,
     current: &Original,
-    originals: &[SlruOriginal<'_>],
+    originals: &[SlruOriginal<'_, IncidentJournal>],
 ) -> culprit_model::Result<Vec<PostgresSlruChange>> {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -94,7 +94,7 @@ fn compare(
     else {
         panic!("expected transaction metadata")
     };
-    Ok(explain(answer, Some(point), originals)?.slru_changes)
+    Ok(report::explain(answer, Some(point), &PostgresFact::slru_endpoints(originals)?)?.slru_changes)
 }
 
 fn field<'a>(change: &'a PostgresSlruChange, name: &str) -> &'a PostgresSlruCounterChange {

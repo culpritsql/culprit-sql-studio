@@ -131,13 +131,14 @@ mod runtime_distributions;
 mod settings;
 mod source_partition;
 pub(crate) mod source_read;
+pub(crate) use source_read::shared_answer;
 pub use source_read::{
-    CurrentExecutionPrerequisite, MAX_SOURCE_READ_STAGES, MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite,
-    MysqlAnswer, MysqlPrerequisite, PostgresAnswer, PostgresPrerequisite, ReadableSecondaryRecoveryAnswer,
-    SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TransactionMetadataContinuation,
+    CurrentExecutionPrerequisite, IncidentJournal, MAX_SOURCE_READ_STAGES, MetadataLockContextAnswer, MssqlAnswer,
+    MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, PostgresAnswer, PostgresPrerequisite,
+    ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    SourceReadStages, TransactionMetadataContinuation,
 };
-pub(crate) use source_read::{IncidentJournal, shared_answer};
 mod state;
 mod statement_counters;
 mod storage;

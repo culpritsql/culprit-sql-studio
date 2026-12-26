@@ -5,6 +5,7 @@ use super::{
     RecipeCostScope, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
     SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, SourceReadStages, TelemetryRecord, digest,
 };
+use crate::facts::EngineFact;
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
 use crate::telemetry::{PostgresAnswer, PostgresPrerequisite, SourceReadAnswer};
@@ -35,7 +36,8 @@ fn selecting_the_whole_metadata_collection_still_requires_its_native_source() {
 fn the_metadata_point_cannot_belong_to_an_empty_or_multirow_result() {
     let trial = trial();
     let TelemetryRecord::Operational(point) = &trial.point.record else { panic!() };
-    assert!(point.transaction_metadata_point(&trial.point_source).is_some());
+    let Some(EngineFact::Postgres(point)) = point.body.engine_fact() else { panic!() };
+    assert!(point.answering_point(&trial.point_source).is_some());
     for records in [0, 2] {
         let mut source = trial.point_source.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
@@ -43,7 +45,7 @@ fn the_metadata_point_cannot_belong_to_an_empty_or_multirow_result() {
         let [coverage] = snapshot.sources.as_mut_slice() else { panic!() };
         *coverage = culprit_model::StateSourceCoverage::observed(coverage.source.clone(), records, false);
         assert!(snapshot.is_valid());
-        assert!(point.transaction_metadata_point(&source).is_none());
+        assert!(point.answering_point(&source).is_none());
     }
 }
 

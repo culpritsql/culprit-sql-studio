@@ -1,10 +1,13 @@
 //! A continuation may supply shared counters. Only the original point can identify
 //! transaction candidates, and neither a cache overflow nor xmin proves a causal statement.
 use super::{
-    PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor, TransactionMetadataAnswer,
-    invalid, report,
+    PostgresAnswer, PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor,
+    TransactionMetadataAnswer, invalid, prerequisite::PostgresPrerequisite, report,
 };
-use crate::family::activity_point::BackendSample;
+use crate::{
+    diagnostic_signal::PostgresDiagnosticSignal, facts::PostgresFact, family::activity_point::BackendSample,
+    source_question::PostgresQuestion,
+};
 use culprit_model::{
     ActivityKey, Result, SourceState,
     derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
@@ -14,19 +17,110 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef,
-    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
+    activity::{ActivityLock, RequestPoint, RequestSession},
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{DerivedActor, DerivedParticipant, DerivedWhen},
     },
+    own_explanations::{AskedQuestion, ExplainsAnswers, Reopened, ReopenedCapture, ReportHost},
+    own_followups::{AnswersQuestion, FollowupHost, FollowupRecord, ShowsSignal},
     own_rows::Lends,
     reports::incident_history_report::IncidentHistoryEvidence,
 };
 
-pub enum CounterFollowup<'a> {
+/// One row that was read for the question, with its receipt. The counters in it belong to the whole server, so a report
+/// may take them from any capture. A session comes only from the answer's own.
+pub struct SlruOriginal<'r, Host: FollowupHost> {
+    pub source: &'r Host::Capture,
+    pub reference: DiagnosticEvidenceRef,
+    pub record: &'r Host::Record,
+    pub read_complete: bool,
+}
+
+impl<Row, Focus, N, L, Original, Conflicts, Replay>
+    PostgresFact<Row, Focus, RequestPoint<N, L>, Original, Conflicts, Replay>
+where
+    N: RequestSession + Lends<BackendSample>,
+    L: ActivityLock,
+    Self: 'static,
+{
+    /// What this row says about the transactions. A row that wasn't read for the question is refused.
+    fn point_in<'r, Host>(
+        source: &'r Host::Capture,
+        record: &'r Host::Record,
+    ) -> Result<&'r PostgresTransactionMetadata<RequestPoint<N, L>>>
+    where
+        Host: FollowupHost<Fact: Lends<Self>, Capture: AnswersQuestion<PostgresQuestion>>,
+    {
+        let own: Option<&Self> = record.own_fact().and_then(|fact| fact.lend());
+        own.and_then(|fact| fact.answering_point(source)).ok_or_else(|| locate_error!(invalid()))
+    }
+
+    /// The counters of each row. A row that no longer matches its receipt is refused.
+    pub fn slru_endpoints<'a, Host>(originals: &'a [SlruOriginal<'a, Host>]) -> Result<Vec<SlruEndpoint<'a>>>
+    where
+        Host: FollowupHost<Fact: Lends<Self>, Capture: AnswersQuestion<PostgresQuestion>>,
+    {
+        SlruEndpoint::collect_bounded(originals, |original| {
+            let &SlruOriginal { source, ref reference, record, read_complete } = original;
+            reference.validate_canonical_record(source, record)?;
+            let point = Self::point_in::<Host>(source, record)?;
+            let read = source.answered_read(PostgresQuestion::TransactionMetadata);
+            let (context, state) = read.ok_or_else(|| locate_error!(invalid()))?;
+            SlruEndpoint::new(reference, context.clone(), &point.slrus, state, read_complete)
+        })
+    }
+}
+
+impl<Host, Row, Focus, N, L, Original, Conflicts, Replay> ExplainsAnswers<Host>
+    for PostgresFact<Row, Focus, RequestPoint<N, L>, Original, Conflicts, Replay>
+where
+    Host: ReportHost<
+            Activity = RequestPoint<N, L>,
+            Fact: Lends<Self>,
+            Capture: AnswersQuestion<PostgresQuestion>,
+            Incident: ShowsSignal<PostgresDiagnosticSignal>,
+        >,
+    N: RequestSession + Lends<BackendSample> + Clone,
+    L: ActivityLock,
+    RequestPoint<N, L>: Clone + PartialEq,
+    Self: 'static,
+{
+    fn explain(
+        PostgresAnswer::TransactionMetadata(answer): &PostgresAnswer,
+        reopened: &Reopened<'_, Host, Self::Proof, PostgresAnswer>,
+    ) -> Result<IncidentExplanation> {
+        let read = reopened.read;
+        let selected = answer.observation.as_ref().map(|reference| read.record(reference)).transpose()?.flatten();
+        let point = selected.map(|record| Self::point_in::<Host>(read.source(), record)).transpose()?;
+        let mut originals: Vec<SlruOriginal<'_, Host>> = Vec::new();
+        for capture in reopened.captures_for(PostgresQuestion::TransactionMetadata) {
+            let (source, read_complete) = (capture.source(), capture.is_complete());
+            let rows = capture.rows()?.into_iter();
+            originals.extend(rows.map(|(reference, record)| SlruOriginal { source, reference, record, read_complete }));
+        }
+        let continuation = CounterFollowup::among(&reopened.questions);
+        answer.retained_explanation(point, continuation, Self::slru_endpoints(&originals)?)
+    }
+}
+
+enum CounterFollowup<'a> {
     Unplanned,
     Pending,
     Recorded(&'a TransactionMetadataAnswer),
+}
+
+impl<'a> CounterFollowup<'a> {
+    /// Whether the question was asked a second time, and what that said.
+    fn among<Row>(questions: &[AskedQuestion<'a, PostgresPrerequisite<Row>, PostgresAnswer>]) -> Self {
+        match questions.last() {
+            Some((proof, later)) if proof.continuation().is_some() => match later {
+                Some(PostgresAnswer::TransactionMetadata(later)) => Self::Recorded(later),
+                None => Self::Pending,
+            },
+            _ => Self::Unplanned,
+        }
+    }
 }
 
 impl CounterFollowup<'_> {
@@ -91,7 +185,7 @@ impl CounterFollowup<'_> {
 impl TransactionMetadataAnswer {
     /// A session whose cache overflowed is shown with what it ran then. An observed xmin
     /// holder can only supply a session and client, never its current SQL.
-    pub fn retained_explanation<N: NativeSessionDetails + Lends<BackendSample> + Clone, L: ActivityLock>(
+    fn retained_explanation<N: RequestSession + Lends<BackendSample> + Clone, L: ActivityLock>(
         &self,
         point: Option<&PostgresTransactionMetadata<RequestPoint<N, L>>>,
         continuation: CounterFollowup<'_>,

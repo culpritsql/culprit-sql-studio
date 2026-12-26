@@ -14,9 +14,11 @@
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and blames no statement, then resolves cleanly after actor retirement (`records == 0`).
 
-use culprit_core::telemetry::{EngineSignal, PostgresDiagnosticSignal};
+use culprit_core::facts::PostgresFact;
+use culprit_core::telemetry::{EngineSignal, IncidentJournal, PostgresDiagnosticSignal};
 use culprit_postgres_knowledge::transaction_metadata::{
-    PostgresSlruChange, PostgresSlruKind, TransactionMetadataWait, report::TransactionMetadataReport,
+    PostgresSlruChange, PostgresSlruKind, SlruOriginal, TransactionMetadataWait,
+    report::{self, TransactionMetadataReport},
 };
 
 use super::*;
@@ -540,13 +542,13 @@ async fn evaluate_with_prior_slru(
         panic!()
     };
     let slru_originals = [
-        culprit_core::analysis::transaction_metadata::SlruOriginal {
+        SlruOriginal::<IncidentJournal> {
             source: before.source(),
             reference: before_orig.reference(0).unwrap(),
             record: &before.records()[0].row().record,
             read_complete: before.is_read_complete(),
         },
-        culprit_core::analysis::transaction_metadata::SlruOriginal {
+        SlruOriginal::<IncidentJournal> {
             source: after.source(),
             reference: after_ref.clone(),
             record: &after.records()[0].row().record,
@@ -554,7 +556,7 @@ async fn evaluate_with_prior_slru(
         },
     ];
     let report =
-        culprit_core::analysis::transaction_metadata::explain(&answer, Some(after_point), &slru_originals).unwrap();
+        report::explain(&answer, Some(after_point), &PostgresFact::slru_endpoints(&slru_originals).unwrap()).unwrap();
     let answered = episode
         .enroll_source_read(focus.clone())
         .unwrap()

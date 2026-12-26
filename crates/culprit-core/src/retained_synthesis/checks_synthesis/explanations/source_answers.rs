@@ -15,7 +15,6 @@ use culprit_protocol::{
 };
 mod mssql;
 mod mysql;
-mod postgres;
 mod readable_secondary_recovery;
 
 type AnswerCapture<'r> = ReopenedOriginal<'r, TelemetryRecord>;

@@ -16,7 +16,7 @@ use culprit_model::{
 };
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionTransactionContext},
-    transaction_metadata::TransactionMetadataWait,
+    transaction_metadata::{TransactionMetadataWait, report},
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
@@ -219,40 +219,31 @@ async fn native_false_null_partial_changed_and_empty_context_are_never_a_healthy
 fn shared_pure_view_preserves_independent_slru_reset_and_observation_clocks_and_refuses_edited_authority() {
     let (answer, point) = transaction_metadata_answer(Case::Overflow);
     let point = point.unwrap();
-    let report = culprit_core::analysis::transaction_metadata::explain(&answer, Some(&point), &[]).unwrap();
+    let report = report::explain(&answer, Some(&point), &[]).unwrap();
     assert_eq!(report.observed_overflows.len(), 1);
     assert_eq!(report.observed_xmin_sources.len(), 1);
     let mut later = point.clone();
     later.slrus[0].observed_at = "2020-01-01T12:00:03.500000Z".into();
     later.slrus[0].stats_reset = Some("2020-01-01T12:00:03.600000Z".into());
-    let report = culprit_core::analysis::transaction_metadata::explain(&answer, Some(&later), &[]).unwrap();
-    assert!(
-        report.limitations.len()
-            > culprit_core::analysis::transaction_metadata::explain(&answer, Some(&point), &[])
-                .unwrap()
-                .limitations
-                .len()
-    );
+    let report = report::explain(&answer, Some(&later), &[]).unwrap();
+    assert!(report.limitations.len() > report::explain(&answer, Some(&point), &[]).unwrap().limitations.len());
     let mut outside = point.clone();
     outside.slrus[0].observed_at = "2020-01-01T12:00:05Z".into();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&outside), &[]).is_err());
+    assert!(report::explain(&answer, Some(&outside), &[]).is_err());
     let mut edited = answer.clone();
     edited.overflowed_backends.clear();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&edited, Some(&point), &[]).is_err());
+    assert!(report::explain(&edited, Some(&point), &[]).is_err());
     let mut edited = point.clone();
     edited.database = "foreign".into();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
+    assert!(report::explain(&answer, Some(&edited), &[]).is_err());
     let mut edited = point.clone();
     edited.caches[1].actor.key.session = edited.caches[0].actor.key.session.clone();
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
+    assert!(report::explain(&answer, Some(&edited), &[]).is_err());
     let mut edited = point.clone();
     edited.slrus[0].blocks_hit = Some(Counter::new(u64::MAX));
-    assert!(culprit_core::analysis::transaction_metadata::explain(&answer, Some(&edited), &[]).is_err());
+    assert!(report::explain(&answer, Some(&edited), &[]).is_err());
     assert!(
-        culprit_core::analysis::transaction_metadata::explain(&answer, None, &[])
-            .unwrap()
-            .observed_overflows
-            .is_empty(),
+        report::explain::<ActivityObservation>(&answer, None, &[]).unwrap().observed_overflows.is_empty(),
         "missing authenticated context cannot reuse compact counts as query evidence"
     );
 }

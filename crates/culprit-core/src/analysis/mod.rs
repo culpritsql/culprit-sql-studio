@@ -146,7 +146,6 @@ pub use views::indexed_views;
 pub use views::commit_pipeline;
 pub use views::output_grant_retention;
 pub use views::provider_acquisition;
-pub use views::transaction_metadata;
 
 pub use views::readable_secondary_recovery;
 
