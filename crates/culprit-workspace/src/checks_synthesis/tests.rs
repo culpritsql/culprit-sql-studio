@@ -394,7 +394,9 @@ async fn independent_native_populations_retain_compact_assessments_when_findings
         assert!(evaluations.assessment_count > 0);
         assert_eq!(evaluations.assessment_count as usize, evaluations.assessments.len());
         assert_eq!(evaluations.omitted_assessments, 0);
-        assert!(evaluations.checks.iter().any(|state| state.status == CheckStatus::Unavailable));
+        // A check without anything from this capture doesn't run. One that had too little says so.
+        let had_too_little = [CheckStatus::Unavailable, CheckStatus::InsufficientEvidence];
+        assert!(evaluations.checks.iter().any(|state| had_too_little.contains(&state.status)));
         assert!(evaluations.assessments.iter().all(|population| population.input == 0));
         assert!(output.description.input_read_complete);
         assert!(!output.description.limitations().is_empty());
