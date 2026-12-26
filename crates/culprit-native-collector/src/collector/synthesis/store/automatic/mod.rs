@@ -194,7 +194,7 @@ impl OutboxDelivery {
                     }
                     // An allocated local output may already be durably complete even if its caller lost a receipt.
                     // Keep the job for the existing recovery/idempotence owner; never record a guessed failure.
-                    if files.synthesis_output_started(&job.primary.capture.observation_id)? {
+                    if files.synthesis_output_started(&job.primary.capture.observation_id, &registration.key()?)? {
                         return Err(stopped.unwrap_or(error));
                     }
                     if stopped.is_none() && OutboxProblem::refused_for_room(&error) {

@@ -10,12 +10,14 @@ pub struct StoredOutput {
     pub receipt: Option<String>,
 }
 
+/// `policy` is the key of the rules that the queue made it by. An analysis that somebody asked for has none.
 pub fn enroll(
     tx: &CaptureTx<'_>,
     retry: Option<String>,
     identity: &CaptureIdentity,
     analysis_id: &str,
     primary_id: &str,
+    policy: Option<&str>,
     output_digest: &str,
 ) -> Result<()> {
     if let Some(id) = retry {
@@ -28,19 +30,20 @@ pub fn enroll(
         }
     }
     tx.db().execute(
-        "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json)
-         VALUES(?1,?2,?3,?4,NULL)",
-        params![analysis_id, primary_id, identity.observation_id, output_digest],
+        "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,policy_key,output_digest,result_json)
+         VALUES(?1,?2,?3,?4,?5,NULL)",
+        params![analysis_id, primary_id, identity.observation_id, policy, output_digest],
     )
     .map_err(failed_here!())?;
     Ok(())
 }
 
-pub fn started(conn: &JournalRead<'_>, primary: &str) -> Result<bool> {
+/// Whether these rules have begun to write their analysis of the capture. One by other rules says nothing about it.
+pub fn started(conn: &JournalRead<'_>, primary: &str, policy: &str) -> Result<bool> {
     conn.db()
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1)",
-            [primary],
+            "SELECT EXISTS(SELECT 1 FROM synthesized_outputs WHERE primary_observation_id=?1 AND policy_key=?2)",
+            [primary, policy],
             |row| row.get(0),
         )
         .map_err(failed_here!())
@@ -105,12 +108,12 @@ fn integrity() -> culprit_model::Error {
 
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
     let bytes: i64 = conn.db().query_row(
-        "SELECT coalesce(sum(length(CAST(analysis_id AS BLOB))+length(CAST(primary_observation_id AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(output_digest AS BLOB))+length(CAST(coalesce(result_json,'') AS BLOB))+128),0) FROM synthesized_outputs",
+        "SELECT coalesce(sum(length(CAST(analysis_id AS BLOB))+length(CAST(primary_observation_id AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(coalesce(policy_key,'') AS BLOB))+length(CAST(output_digest AS BLOB))+length(CAST(coalesce(result_json,'') AS BLOB))+128),0) FROM synthesized_outputs",
         [], |row| row.get(0),
     ).map_err(failed_here!())?;
     capture_journal::bytes_from_sql(bytes)
 }
 
 pub(crate) const SCHEMA: &str = "
-CREATE TABLE synthesized_outputs(analysis_id TEXT PRIMARY KEY,primary_observation_id TEXT NOT NULL,observation_id TEXT NOT NULL UNIQUE,output_digest TEXT NOT NULL,result_json TEXT);
+CREATE TABLE synthesized_outputs(analysis_id TEXT PRIMARY KEY,primary_observation_id TEXT NOT NULL,observation_id TEXT NOT NULL UNIQUE,policy_key TEXT,output_digest TEXT NOT NULL,result_json TEXT);
 ";

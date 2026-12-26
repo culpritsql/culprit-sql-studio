@@ -56,3 +56,42 @@ async fn an_original_is_analyzed_once_by_each_version_of_the_rules_however_often
     install(&mut outbox, &new).await;
     assert_eq!(analyses_due(&mut outbox, &new).await, []);
 }
+
+/// Newer rules that find every sample too large.
+struct Refusing;
+impl Synthesizer for Refusing {
+    fn analyzer(&self) -> ComponentVersion {
+        ComponentVersion::package("queue-controlled-analysis", "1", None)
+    }
+    fn rules_version(&self) -> &str {
+        "queue-controlled-2"
+    }
+    fn synthesize(&self, _: &SynthesisInput) -> Result<Synthesis> {
+        Err(culprit_model::error_detail::CollectionStop::RowLimit.error())
+    }
+}
+
+/// An analysis that is there by the old rules says nothing about the one by the new rules, which failed.
+#[tokio::test]
+async fn an_analysis_that_fails_by_new_rules_is_given_up_although_the_old_rules_made_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let old = automatic(Arc::default(), None);
+    install(&mut outbox, &old).await;
+    let mut originals = vec![complete(&mut outbox).await];
+    assert_eq!(analyses_due(&mut outbox, &old).await.len(), 1);
+    drop(outbox);
+
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+    let new = AutomaticSynthesis::new(Arc::new(Refusing), CompletedCaptureBudget::default()).unwrap();
+    install(&mut outbox, &new).await;
+    originals.push(complete(&mut outbox).await);
+    for manifest in &originals {
+        let ended = turn(&outbox, &new).await;
+        let SynthesisTurn::Failed { primary, .. } = ended else { panic!("it's given up: {ended:?}") };
+        assert_eq!(primary, original(&root, manifest));
+    }
+    assert!(matches!(turn(&outbox, &new).await, SynthesisTurn::Idle));
+    let state = backlog(&outbox).await;
+    assert_eq!((state.pending, state.failed, state.failure_watermark.total), (0, 2, 2));
+}

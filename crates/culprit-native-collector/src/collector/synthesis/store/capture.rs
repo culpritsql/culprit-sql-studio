@@ -178,8 +178,9 @@ impl Files {
         read.check()?;
         let answers = answers::of(input.primary().records(), &diagnosis.incidents);
         let kept = Kept { hours, answers, recorded_at: input.recorded_at().into() };
+        let policy = registration.map(|identity| identity.key()).transpose()?;
         let output = self
-            .commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())
+            .commit_synthesized_output(&input, diagnosis, &analyzer, policy.as_deref(), roster, &|| read.check())
             .map_err(|error| in_step(error, |error| locate_error!(error, "synthesis.step.result")))?;
         Ok(Synthesized { output, kept, refused })
     }

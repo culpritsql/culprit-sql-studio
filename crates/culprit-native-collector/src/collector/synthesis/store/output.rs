@@ -23,8 +23,8 @@ const OUTPUT_PAGE_BYTES: u32 = 512 * 1024;
 const OUTPUT_BYTES: u32 = MAX_DERIVED_OUTPUT_BYTES as u32;
 
 impl Files {
-    pub(super) fn synthesis_output_started(&self, primary: &str) -> Result<bool> {
-        self.journal.with_conn(|conn| outputs::started(conn, primary))
+    pub(super) fn synthesis_output_started(&self, primary: &str, policy: &str) -> Result<bool> {
+        self.journal.with_conn(|conn| outputs::started(conn, primary, policy))
     }
 
     pub(crate) fn commit_synthesized_output(
@@ -32,6 +32,7 @@ impl Files {
         input: &SynthesisInput,
         diagnosis: DerivedDiagnosis,
         analyzer: &ComponentVersion,
+        policy: Option<&str>,
         roster: Option<&culprit_model::Roster>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<DiagnosticCaptureRef> {
@@ -92,7 +93,7 @@ impl Files {
         let primary_id = &input.primary().original().capture.observation_id;
         let reservation =
             self.reserve_local_bound(input.primary().connection(), &request, binding.as_ref(), |tx, identity| {
-                outputs::enroll(tx, retry, identity, &analysis_id, primary_id, &output_digest)
+                outputs::enroll(tx, retry, identity, &analysis_id, primary_id, policy, &output_digest)
             })?;
         let identity = reservation.entry.identity.clone();
         let mut files = crate::collector::record_verification::create_bound(
