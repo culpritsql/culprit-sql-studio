@@ -44,6 +44,8 @@ pub struct ActivityRow {
     pub query_id: Option<String>,
     pub elapsed_ms: Option<Counter>,
     pub transaction_ms: Option<Counter>,
+    /// For how long the session has run nothing. None while it runs something.
+    pub idle_ms: Option<Counter>,
     pub open_transaction: bool,
     /// Which lock the session waits for. Two that wait for the same one have the same text here.
     pub waited_lock: Option<String>,
@@ -94,6 +96,7 @@ impl ActivityRow {
             query_id: raw("query_id").map(str::to_owned),
             elapsed_ms: optional_counter(row, "elapsed_ms")?,
             transaction_ms: optional_counter(row, "transaction_ms")?,
+            idle_ms: if active { None } else { optional_counter(row, "idle_ms")? },
             open_transaction: transaction.is_some(),
             waited_lock: row.value(WAITED_LOCK).flatten().map(str::to_owned),
             previous: if active {

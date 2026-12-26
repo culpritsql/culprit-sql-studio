@@ -2,7 +2,7 @@
 use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, GrammarProfile, NativeIdentity, Result,
+    ActivityKey, ActivityScopeBasis, Counter, GrammarProfile, NativeIdentity, Result,
     derived_diagnosis::DerivedUnseen,
     identity::valid_activity_label,
     parse_utc_instant,
@@ -53,6 +53,11 @@ pub struct BackendSample {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, DerivedUnseen>>")]
     pub unseen_owners: BTreeMap<String, DerivedUnseen>,
+    /// For how long the session has run nothing. The host keeps it with what every engine says about a session, so it is
+    /// not saved here as well.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub idle_ms: Option<Counter>,
 }
 
 /// A name of a transaction or a node, which the server gave.
@@ -95,9 +100,14 @@ pub fn bind_backend<Native, Lock, HostLock>(
 ) -> ActivityPoint<Option<Box<ActivitySessionContext<Native>>>, HostLock> {
     let lifecycle = BackendSample::lifecycle(point.idle);
     point.map_native(
-        |backend| {
+        |mut backend| {
+            let last_request_end_age_ms = backend.idle_ms.take();
             let native = Some(Box::new(native(backend)));
-            Some(Box::new(ActivitySessionContext { native, ..ActivitySessionContext::without_details(lifecycle) }))
+            Some(Box::new(ActivitySessionContext {
+                last_request_end_age_ms,
+                native,
+                ..ActivitySessionContext::without_details(lifecycle)
+            }))
         },
         lock,
     )
@@ -222,6 +232,7 @@ impl ActivityRow {
                 database_oid: self.database_oid,
                 database_name: self.database.clone(),
                 backend_type: self.backend_type,
+                idle_ms: self.idle_ms,
                 ..BackendSample::default()
             },
             blocking_status: ActivityBlockingStatus::Known,
@@ -366,6 +377,40 @@ mod tests {
         assert!(!valid(&|sample| sample.unseen_owners = BTreeMap::from([("t1".into(), unnamed.clone())])));
         let unnamed = BTreeMap::from([(String::new(), DerivedUnseen::NotListed)]);
         assert!(!valid(&|sample| sample.unseen_owners.clone_from(&unnamed)));
+    }
+
+    #[test]
+    fn a_session_that_runs_nothing_says_for_how_long() {
+        let row = |state: &str| ActivityRow {
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:50:00.000000Z".into() },
+                request: None,
+                transaction: Some("2020-01-01T11:55:00.000000Z".into()),
+            },
+            session_database: true,
+            database_oid: Some("7".into()),
+            database: Some("shop".into()),
+            backend_type: Some("client backend".into()),
+            username: None,
+            application_name: None,
+            host: None,
+            state: state.into(),
+            wait: None,
+            waiting_on_lock: None,
+            lock_wait_ms: None,
+            query_id: None,
+            elapsed_ms: Some(Counter::new(250_000)),
+            transaction_ms: Some(Counter::new(300_000)),
+            idle_ms: Some(Counter::new(240_000)),
+            open_transaction: true,
+            waited_lock: None,
+            previous: None,
+        };
+        let point = row("idle in transaction").into_point().unwrap();
+        let bound = bind_backend(point, |backend| backend, |never| match never {});
+        let context = bound.session_context.expect("a session of the family");
+        assert_eq!(context.last_request_end_age_ms, Some(Counter::new(240_000)));
+        assert_eq!(context.native.expect("its own part").idle_ms, None, "it is kept in one place");
     }
 
     #[test]
