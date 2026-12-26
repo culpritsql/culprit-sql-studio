@@ -47,7 +47,7 @@ impl DerivedParticipants {
             relations.filter_map(|relation| relation.held.as_mut()).for_each(DerivedWaitResource::hide_value);
         }
         edges.iter_mut().filter_map(|edge| edge.resource.as_mut()).for_each(DerivedWaitResource::hide_value);
-        shared_waits.iter_mut().for_each(|wait| wait.resource.hide_value());
+        shared_waits.iter_mut().for_each(|wait| wait.waited_for.hide_value());
     }
 }
 
@@ -172,7 +172,7 @@ impl DerivedSharedWait {
     fn redact(&mut self, grammar: &GrammarProfile) {
         let Self {
             observed_at,
-            resource,
+            waited_for,
             object,
             object_seen_at,
             object_kind,
@@ -181,7 +181,7 @@ impl DerivedSharedWait {
             longest_ms,
             evidence,
         } = self;
-        public((observed_at, resource, object_seen_at, object_kind, being_changed, by_type, longest_ms, evidence));
+        public((observed_at, waited_for, object_seen_at, object_kind, being_changed, by_type, longest_ms, evidence));
         keep_name(object, grammar);
     }
 }

@@ -474,9 +474,17 @@ export function waitWords(edge: DerivedWaitEdge, participants: DerivedParticipan
 /** Its name, and what it is if the server said so. */
 const objectOf = (kind: DerivedObjectKind | null, object: string) => t("view.case.wait.object_of", { kind: kind ?? "other", name: name(object) });
 
+/** What the server calls it: the resource, or only the kind of wait if it is a shortage. */
+function waitedFor({ waited_for, by_type }: DerivedSharedWait): string {
+  switch (waited_for.kind) {
+    case "resource": return waited_for.data.native.id;
+    case "shortage": return by_type.map((type) => type.wait_type).join(", ");
+  }
+}
+
 export function sharedWaitWords(wait: DerivedSharedWait): string {
   const n = wait.by_type.reduce((sum, type) => sum + type.waiters, 0);
-  const args = { n, count: count(n), resource: name(wait.resource.native.id), at: wait.observed_at };
+  const args = { n, count: count(n), resource: name(waitedFor(wait)), at: wait.observed_at };
   const told = wait.object == null ? t("view.case.shared_wait.resource", args)
     : t("view.case.shared_wait.object", { ...args, object: objectOf(wait.object_kind, wait.object) });
   return wait.being_changed ? `${told} ${t("view.case.wait.being_changed")}` : told;

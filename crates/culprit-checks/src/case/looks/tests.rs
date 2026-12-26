@@ -14,6 +14,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, batch_id,
+    blocking::Contended,
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{
@@ -370,7 +371,10 @@ fn all_waits_of_a_ring_stay_together() {
 fn of_one_page_the_first_the_last_and_the_largest_crowd_are_counted() {
     let waited = |at: u32, waiters: u32| DerivedSharedWait {
         observed_at: minute(at),
-        resource: ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("7") },
+        waited_for: Contended::Resource(ObservedWaitResource {
+            kind: WaitResourceKind::MemoryPage,
+            native: NativeIdentity::new("7"),
+        }),
         object: None,
         object_kind: None,
         being_changed: None,

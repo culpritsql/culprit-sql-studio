@@ -495,7 +495,7 @@ fn many_waits_for_one_thing_are_counted_together() {
     let count = |wait_type: &str, waiters| DerivedWaitCount { wait_type: wait_type.into(), waiters };
     let mut wait = DerivedSharedWait {
         observed_at: AT.into(),
-        resource: page("2:1:128"),
+        waited_for: Contended::Resource(page("2:1:128")),
         object: None,
         object_kind: None,
         being_changed: None,

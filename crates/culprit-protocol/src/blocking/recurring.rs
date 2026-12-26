@@ -267,6 +267,14 @@ impl Contended {
         }
     }
 
+    /// See [`ObservedWaitResource::hide_value`].
+    pub fn hide_value(&mut self) {
+        match self {
+            Self::Resource(resource) => resource.hide_value(),
+            Self::Shortage(_) => {}
+        }
+    }
+
     /// `None` if the server doesn't name what they wait for.
     pub fn resource(&self) -> Option<&ObservedWaitResource> {
         match self {

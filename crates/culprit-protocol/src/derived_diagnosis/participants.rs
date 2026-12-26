@@ -11,6 +11,7 @@ use crate::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity,
     UnknownWaitOwner,
     activity::{ActivitySession as _, CountedWaiters, NativeSessionDetails, RequestPoint},
+    blocking::Contended,
 };
 use culprit_model::{
     ActivityKey, ClientName, Counter, Result,
@@ -229,7 +230,8 @@ pub enum DerivedWaitBlocker {
 #[engine_owners(api = culprit_model)]
 pub struct DerivedSharedWait {
     pub observed_at: String,
-    pub resource: ObservedWaitResource,
+    pub waited_for: Contended,
+    /// What the resource is, if the server said it.
     pub object: Option<String>,
     /// When the object had this resource. Another one can have it at another time.
     pub object_seen_at: Option<String>,
@@ -656,7 +658,7 @@ impl DerivedWaitEdge {
 impl DerivedSharedWait {
     fn is_valid(&self) -> bool {
         utc(&self.observed_at)
-            && self.resource.is_valid()
+            && self.waited_for.is_valid()
             && self.object.as_deref().is_none_or(bounded)
             && self.object_seen_at.as_deref().is_none_or(utc)
             && !self.by_type.is_empty()

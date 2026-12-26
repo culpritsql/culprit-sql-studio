@@ -14,6 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, TransactionWaitOwner,
     activity::{CodeContent, CodeIdentity, CodePhase, CountedWaiters, RequestCode},
+    blocking::Contended,
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{
@@ -402,7 +403,7 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
     }
     let wait = DerivedSharedWait {
         observed_at: FIRST.into(),
-        resource: page("7"),
+        waited_for: Contended::Resource(page("7")),
         object: None,
         object_seen_at: None,
         object_kind: None,
@@ -1108,7 +1109,7 @@ fn shared_waits_are_cut_to_16_and_the_largest_stay() {
         let by_type = vec![DerivedWaitCount { wait_type: "shared".into(), waiters }];
         case.share(DerivedSharedWait {
             observed_at: FIRST.into(),
-            resource: page(&waiters.to_string()),
+            waited_for: Contended::Resource(page(&waiters.to_string())),
             object: None,
             object_seen_at: None,
             object_kind: None,
@@ -1123,8 +1124,8 @@ fn shared_waits_are_cut_to_16_and_the_largest_stay() {
     assert!(!case.limit().is_empty());
     assert!(case.participants.is_valid());
     assert_eq!(case.participants.shared_waits.len(), 16);
-    assert_eq!(case.participants.shared_waits[0].resource, page("17"));
-    assert!(case.participants.shared_waits.iter().all(|wait| wait.resource != page("1")));
+    assert_eq!(case.participants.shared_waits[0].waited_for, Contended::Resource(page("17")));
+    assert!(case.participants.shared_waits.iter().all(|wait| wait.waited_for != Contended::Resource(page("1"))));
 }
 
 /// The first 1,024 bytes, which say that they aren't all.

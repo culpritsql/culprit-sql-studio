@@ -19,6 +19,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityWaitOwner,
     activity::CountedWaiters,
+    blocking::Contended,
     derived_diagnosis::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting,
         participants::{
@@ -559,7 +560,11 @@ fn being_changed(changed: Option<bool>) -> Option<Message> {
 pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
     let waiters = wait.by_type.iter().map(|kind| kind.waiters).fold(0, u32::saturating_add);
     let (count, at) = (MessageValue::Count(f64::from(waiters)), MessageValue::name(&wait.observed_at));
-    let resource = MessageValue::name(&wait.resource.native.id);
+    let types = || wait.by_type.iter().map(|kind| kind.wait_type.clone());
+    let resource = match &wait.waited_for {
+        Contended::Resource(resource) => MessageValue::name(&resource.native.id),
+        Contended::Shortage(_) => MessageValue::list(&types().collect::<Vec<_>>()),
+    };
     let waited = match &wait.object {
         Some(object) => {
             let object = object_of(wait.object_kind, object);

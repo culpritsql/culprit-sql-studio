@@ -421,10 +421,10 @@ pub(super) fn waits_that_tell(case: &DerivedParticipants) -> BTreeSet<usize> {
 pub(super) fn telling_counts(waits: Vec<DerivedSharedWait>) -> Vec<DerivedSharedWait> {
     let mut kept: Vec<DerivedSharedWait> = Vec::new();
     for wait in &waits {
-        if kept.iter().any(|kept| kept.resource == wait.resource) {
+        if kept.iter().any(|kept| kept.waited_for == wait.waited_for) {
             continue;
         }
-        let alike: Vec<_> = waits.iter().filter(|other| other.resource == wait.resource).collect();
+        let alike: Vec<_> = waits.iter().filter(|other| other.waited_for == wait.waited_for).collect();
         let looks: Vec<_> = alike.iter().map(|wait| DerivedWhen::look(&wait.observed_at)).collect();
         let ends: Vec<_> = ends(&looks).collect();
         let most = alike.iter().map(|wait| waiters(wait)).max();

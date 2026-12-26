@@ -624,7 +624,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone> Case<'_, '_, '_, 
             let object = answers.object_behind(resource);
             taken.share(DerivedSharedWait {
                 observed_at: self.seen.at.into(),
-                resource: resource.clone(),
+                waited_for: Contended::Resource(resource.clone()),
                 object: object.map(|object| object.name.clone()),
                 object_seen_at: object.map(|object| object.seen_at.clone()),
                 object_kind: object.and_then(|object| object.kind),

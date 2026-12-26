@@ -20,6 +20,7 @@ use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     DiagnosticLifecycle, IncidentDatabaseSelector, IncidentEvidenceAvailability, IncidentReadGap, NativeRecordIdentity,
     PublishedResourceSelector, SourcePartition, TelemetryStream,
+    blocking::Contended,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::{
         DERIVED_DIAGNOSIS_SOURCE, DerivedCase, DerivedDiagnosisDescription, DerivedInputReference,
@@ -92,7 +93,7 @@ fn incident(
     nobody
         .share(DerivedSharedWait {
             observed_at: "2020-01-01T12:00:00Z".into(),
-            resource: disclosure_probe::locked_row(),
+            waited_for: Contended::Resource(disclosure_probe::locked_row()),
             object: Some("dbo.orders".into()),
             object_seen_at: None,
             object_kind: None,

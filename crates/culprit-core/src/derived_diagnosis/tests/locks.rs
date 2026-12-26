@@ -9,6 +9,7 @@ use culprit_model::{
 use culprit_postgres_portable::plan::deadlocks::{DeadlockLogContext, parse_deadlock_details};
 use culprit_protocol::{
     ActivityWaitOwner,
+    blocking::Contended,
     derived_diagnosis::{
         DerivedClaim,
         participants::{
@@ -149,7 +150,7 @@ fn case(edges: impl IntoIterator<Item = DerivedWaitEdge>, object: &str, value: &
     }
     case.share(DerivedSharedWait {
         observed_at: AT.into(),
-        resource: page(),
+        waited_for: Contended::Resource(page()),
         object: Some(object.into()),
         object_seen_at: None,
         object_kind: None,

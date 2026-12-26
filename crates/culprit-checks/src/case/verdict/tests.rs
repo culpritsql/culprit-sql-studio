@@ -18,6 +18,7 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::activity::CountedWaiters;
+use culprit_protocol::blocking::Contended;
 use culprit_protocol::derived_diagnosis::{
     participants::{
         DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedSharedWait,
@@ -100,10 +101,10 @@ fn the_moment_with_most_waiters_is_told_and_the_worst_one_is_scored() {
 fn waits_of_one_page_count_everybody_and_nobody_twice() {
     let shared = |waiters: &[u32]| DerivedSharedWait {
         observed_at: FIRST.into(),
-        resource: culprit_model::wait_resources::ObservedWaitResource {
+        waited_for: Contended::Resource(culprit_model::wait_resources::ObservedWaitResource {
             kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: culprit_model::NativeIdentity::new("7"),
-        },
+        }),
         object: None,
         object_kind: None,
         being_changed: None,

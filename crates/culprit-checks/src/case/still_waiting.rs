@@ -27,7 +27,7 @@ fn still_waiting(case: &DerivedParticipants, later: &DerivedParticipants) -> Opt
     let mut known = later.clone();
     known.entries.retain(is_known);
     known.edges.retain(|edge| known.entries.iter().any(|one| one.id() == edge.waiter));
-    known.shared_waits.retain(|wait| case.shared_waits.iter().any(|then| then.resource == wait.resource));
+    known.shared_waits.retain(|wait| case.shared_waits.iter().any(|then| then.waited_for == wait.waited_for));
     let moments = verdict::moments(&known);
     let longest_ms = moments.values().filter_map(|moment| moment.longest_ms).max()?;
     let waited_ms = moments.values().map(|moment| moment.waited_ms).max().unwrap_or_default();

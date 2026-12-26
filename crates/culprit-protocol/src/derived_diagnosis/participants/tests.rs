@@ -586,7 +586,7 @@ fn a_shared_wait_counts_everyone_even_without_a_participant() {
     let count = |wait_type: &str, waiters| DerivedWaitCount { wait_type: wait_type.into(), waiters };
     let wait = |by_type| DerivedSharedWait {
         observed_at: FIRST.into(),
-        resource: page(),
+        waited_for: Contended::Resource(page()),
         object: None,
         object_seen_at: None,
         object_kind: None,
@@ -715,7 +715,7 @@ fn a_case_has_a_fixed_size() {
     let shared = |waits: usize| {
         let wait = DerivedSharedWait {
             observed_at: FIRST.into(),
-            resource: page(),
+            waited_for: Contended::Resource(page()),
             object: None,
             object_seen_at: None,
             object_kind: None,
@@ -1033,7 +1033,7 @@ fn only_the_operators_store_has_the_hash_of_a_locked_row() {
         }],
         shared_waits: vec![DerivedSharedWait {
             observed_at: FIRST.into(),
-            resource: row_of("in-shared-wait"),
+            waited_for: Contended::Resource(row_of("in-shared-wait")),
             object: Some("dbo.orders".into()),
             object_seen_at: Some(FIRST.into()),
             object_kind: None,
