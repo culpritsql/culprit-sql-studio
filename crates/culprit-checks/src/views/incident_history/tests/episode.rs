@@ -333,6 +333,10 @@ pub(super) fn at(second: u32) -> UtcInstant {
 
 /// The wait as it was first seen.
 pub(super) fn opened() -> Revision {
+    opened_as(Waits::default())
+}
+
+pub(super) fn opened_as(signal: Waits) -> Revision {
     let scope = DiagnosticScope {
         target: database(),
         partition: SourcePartition::Target,
@@ -342,7 +346,7 @@ pub(super) fn opened() -> Revision {
         native_epoch: Some("started".into()),
         only_writer: false,
     };
-    let history = EpisodeHistory::start(scope, Waits::default(), at(0), waiting_in("first")).unwrap();
+    let history = EpisodeHistory::start(scope, signal, at(0), waiting_in("first")).unwrap();
     DiagnosticRevision::between(None, Episode(history), at(1).as_str()).unwrap().unwrap()
 }
 

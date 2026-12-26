@@ -246,7 +246,7 @@ impl RevisionSignal for Signal {
         matches!(self, Self::Moment).then_some("jobs")
     }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
-        matches!(self, Self::Listed | Self::Compared).then_some(&*TASK)
+        matches!(self, Self::Waits | Self::Listed | Self::Compared).then_some(&*TASK)
     }
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
         matches!(self, Self::Listed | Self::Compared).then_some(OriginalSpan::Current)

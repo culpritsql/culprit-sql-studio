@@ -14,7 +14,7 @@ use culprit_protocol::{
     collector_fleet::DiagnosticAttemptReceipt,
     diagnostic_revision::{DiagnosticInvestigationEvent, NotFollowed, ReadLacks, UnseenEnd},
 };
-use episode::{Question, Report, after, at, opened, reference, waiting_in};
+use episode::{Question, Report, Waits, after, at, opened, opened_as, reference, waiting_in};
 
 mod episode;
 
@@ -303,8 +303,7 @@ fn an_incident_whose_server_nobody_reads_says_that_another_one_answers() {
 fn an_engine_explains_a_row_that_its_server_no_longer_lists() {
     let known = message!("view.incident_history.no_longer_observed", last = "the engine's own words");
     let said = |why| {
-        let revision = after(&opened(), |history| {
-            history.signal.unlisted = vec![known.clone()];
+        let revision = after(&opened_as(Waits { unlisted: vec![known.clone()] }), |history| {
             history.lifecycle = DiagnosticLifecycle::Uncertain;
             history.unseen_end = Some(UnseenEnd { since: at(1), until: None, why });
         });
