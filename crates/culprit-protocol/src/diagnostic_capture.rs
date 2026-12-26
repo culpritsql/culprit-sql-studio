@@ -278,7 +278,11 @@ pub enum DiagnosisRefusal {
     },
     /// The saved incidents had no room left, and this one had to go while the server was being asked about it. Nobody
     /// uses that answer. What was found before stays in the archive.
-    Forgotten { incident: String },
+    Forgotten {
+        incident: String,
+        /// As for one that didn't take the sample.
+        opened_by: String,
+    },
 }
 
 impl DiagnosisRefusal {
@@ -346,19 +350,23 @@ impl DiagnosisRefusal {
         }
     }
 
-    /// What kind of trouble the incident is about that didn't take its step.
+    /// What kind of trouble the incident is about that didn't take its step or had to go.
     pub fn opened_by(&self) -> Option<&str> {
         match self {
-            Self::Unfollowed { opened_by, .. } => Some(opened_by),
+            Self::Unfollowed { opened_by, .. } | Self::Forgotten { opened_by, .. } => Some(opened_by),
             Self::ClockWentBack
             | Self::HistoryMissing
             | Self::Content { .. }
             | Self::Answer { .. }
             | Self::Quarantined { .. }
             | Self::Question { .. }
-            | Self::Incident { .. }
-            | Self::Forgotten { .. } => None,
+            | Self::Incident { .. } => None,
         }
+    }
+
+    /// Whether the sample misses the step of an incident because this would break a rule.
+    pub fn is_unfollowed(&self) -> bool {
+        matches!(self, Self::Unfollowed { .. })
     }
 
     pub fn cause(&self) -> RefusalCause {

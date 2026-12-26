@@ -564,7 +564,7 @@ fn with_less(input: &DiagnosticInput, mut tried: Diagnosis, unfit: &Unfit) -> Re
     if !is_lost {
         let mut less = refuse(input, broken_rule(&error), at)?;
         // Those broke a rule of their own.
-        less.refusals.extend(refusals.into_iter().filter(|refusal| refusal.opened_by().is_some()));
+        less.refusals.extend(refusals.into_iter().filter(DiagnosisRefusal::is_unfollowed));
         return Ok(Some(less));
     }
     if update.revisions.is_empty() {

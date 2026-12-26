@@ -6,7 +6,7 @@ use crate::collector::{
     outbox::Outbox,
 };
 use culprit_model::serialization::json_size;
-use culprit_protocol::{DiagnosisRefusal, MAX_DIAGNOSTIC_EPISODES};
+use culprit_protocol::{DiagnosisRefusal, MAX_DIAGNOSTIC_EPISODES, diagnostic_revision::RevisionSignal};
 use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
 
@@ -205,9 +205,10 @@ async fn an_incident_that_the_server_is_being_asked_about_leaves_last_and_never_
     // The next turn says it.
     assert_eq!(analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 1, None).await.unwrap(), 0);
     let refusals = outbox.delivery().newest_refusals().into_iter().collect::<Vec<_>>();
-    let [((connection, DiagnosisRefusal::Forgotten { incident }), count)] = &refusals[..] else {
+    let [((connection, refusal @ DiagnosisRefusal::Forgotten { incident, .. }), count)] = &refusals[..] else {
         panic!("{refusals:?}")
     };
     assert_eq!((connection.as_str(), *count), ("fixture", gone as u64));
+    assert_eq!(refusal.opened_by(), Some(asked[0].signal.opened_by()));
     assert!(asked[..gone].iter().any(|forgotten| forgotten.id == *incident));
 }

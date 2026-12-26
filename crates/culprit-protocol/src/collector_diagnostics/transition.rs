@@ -2,7 +2,9 @@
 use super::DiagnosticUpdate;
 use crate::{
     DiagnosticAncestryReference, DiagnosticCheckpoint, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
-    diagnostic_revision::{DiagnosticRevision, EarlierIncident, FocusIntent, RevisionEpisode, TransitionViolation},
+    diagnostic_revision::{
+        DiagnosticRevision, EarlierIncident, FocusIntent, RevisionEpisode, RevisionSignal, TransitionViolation,
+    },
 };
 use culprit_model::UtcInstant;
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,15 +94,19 @@ pub fn forget_oldest<E: RevisionEpisode>(episodes: &mut Vec<E>) -> bool {
 }
 
 impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpdate<E, I> {
-    /// The incidents that had to make room while the server was being asked about them. The answer reaches nobody.
-    pub fn forgotten_questions<'a>(&'a self, previous: Option<&'a DiagnosticCheckpoint<E>>) -> BTreeSet<&'a str> {
+    /// The incidents that had to make room while the server was being asked about them, each with its kind of trouble. The
+    /// answer reaches nobody.
+    pub fn forgotten_questions<'a>(
+        &'a self,
+        previous: Option<&'a DiagnosticCheckpoint<E>>,
+    ) -> BTreeMap<&'a str, &'static str> {
         let mut last = previous.map(indexed).unwrap_or_default();
         last.extend(self.revisions.iter().map(|revision| (revision.episode.history().id.as_str(), &revision.episode)));
         let kept = indexed(&self.checkpoint);
         let was_asked = |episode: &E| age(episode).is_some_and(|(may_go, ..)| may_go == MayGo::Asked);
         last.into_iter()
             .filter(|(id, episode)| was_asked(episode) && !kept.contains_key(id))
-            .map(|(id, _)| id)
+            .map(|(id, episode)| (id, episode.history().signal.opened_by()))
             .collect()
     }
 

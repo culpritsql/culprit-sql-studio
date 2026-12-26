@@ -262,6 +262,7 @@ fn only_the_oldest_uncertain_incidents_can_leave_a_checkpoint_without_a_revision
 #[test]
 fn an_incident_that_the_server_is_being_asked_about_makes_room_last() {
     use crate::collector_diagnostics::DiagnosticUpdate;
+    use culprit_protocol::diagnostic_revision::RevisionSignal;
     let at = |second: i64| culprit_model::UtcInstant::parse(&format!("2026-11-14T08:00:{second:02}Z")).unwrap();
     // The first two are being asked about, the last three are still observed.
     let incidents = (0..8)
@@ -300,7 +301,8 @@ fn an_incident_that_the_server_is_being_asked_about_makes_room_last() {
         let update = keeping(left);
         assert_eq!(full, update.checkpoint.episodes);
         assert!(update.checked_transition(Some(&previous)).is_ok(), "{left:?}");
-        let named = forgotten.iter().map(|index: &usize| incidents[*index].id.as_str()).collect();
+        let named = forgotten.iter().map(|index: &usize| &incidents[*index]);
+        let named = named.map(|incident| (incident.id.as_str(), incident.signal.opened_by())).collect();
         assert_eq!(update.forgotten_questions(Some(&previous)), named, "{left:?}");
     }
     assert!(!forget_oldest(&mut full), "none of these may leave");

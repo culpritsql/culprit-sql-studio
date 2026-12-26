@@ -53,7 +53,7 @@ pub(super) fn say_what_is_missing(source: &CollectionDescription, report: &mut I
 /// The answers about this sample say it too. Its history has the kind and the rule.
 pub(super) fn misses_an_incident(source: &CollectionDescription) -> bool {
     let SourceObservation::Diagnostics(header) = &source.observation else { return false };
-    header.refusals.iter().any(|refusal| refusal.opened_by().is_some())
+    header.refusals.iter().any(|refusal| refusal.is_unfollowed())
 }
 
 type BoundRevision<'a> = (&'a DiagnosticRevision, DiagnosticEvidenceRef);

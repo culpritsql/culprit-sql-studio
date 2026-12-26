@@ -1,4 +1,5 @@
-//! Incidents that didn't take a sample, because this would break a rule of Culprit.
+//! Incidents that didn't take a sample, because this would break a rule of Culprit, or that had to go while the server
+//! was being asked about them.
 use super::readiness::{Reason, ReasonCode};
 use super::*;
 use culprit_model::t;
@@ -10,15 +11,21 @@ const MAX_LINES: usize = 5;
 
 /// The last time of each cause.
 #[derive(Clone, Default)]
-pub(super) struct RefusedSteps(BTreeMap<(String, RefusalCause), (Instant, String)>);
+pub(super) struct RefusedSteps(BTreeMap<(String, RefusalCause), (Instant, Reason)>);
 
 impl RefusedSteps {
     /// One more sample of this connection has such an incident. Anything else that a sample lacks isn't said here.
     pub fn note(&mut self, connection: &str, refusal: &DiagnosisRefusal, now: Instant) {
         let Some(kind) = refusal.opened_by() else { return };
-        let rule = refusal.rule().unwrap_or("unknown");
-        let text = t!("collector.ready.incident_not_followed", connection = connection, kind = kind, rule = rule);
-        self.0.insert((connection.to_owned(), refusal.cause()), (now, text));
+        let reason = if refusal.is_unfollowed() {
+            let rule = refusal.rule().unwrap_or("unknown");
+            let text = t!("collector.ready.incident_not_followed", connection = connection, kind = kind, rule = rule);
+            Reason::new(ReasonCode::IncidentNotFollowed, text)
+        } else {
+            let text = t!("collector.ready.incident_forgotten", connection = connection, kind = kind);
+            Reason::new(ReasonCode::IncidentForgotten, text)
+        };
+        self.0.insert((connection.to_owned(), refusal.cause()), (now, reason));
     }
 
     /// The newest first.
@@ -26,8 +33,7 @@ impl RefusedSteps {
         let recent = self.0.values().filter(|(at, _)| now.saturating_duration_since(*at) < NAMED_FOR);
         let mut recent = recent.collect::<Vec<_>>();
         recent.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let texts = recent.into_iter().take(MAX_LINES).map(|(_, text)| text.clone());
-        texts.map(|text| Reason::new(ReasonCode::IncidentNotFollowed, text)).collect()
+        recent.into_iter().take(MAX_LINES).map(|(_, reason)| reason.clone()).collect()
     }
 }
 
@@ -59,6 +65,20 @@ mod tests {
         assert!(steps.reasons(after(60)).is_empty());
         steps.note("orders", &refusal("LockWait"), after(60));
         assert_eq!(steps.reasons(after(61)).len(), 1);
+    }
+
+    #[test]
+    fn an_incident_that_had_to_go_is_named_with_its_kind_and_blames_no_rule() {
+        let (mut steps, start) = (RefusedSteps::default(), Instant::now());
+        let forgotten = DiagnosisRefusal::Forgotten { incident: "a".repeat(64), opened_by: "PageWait".into() };
+        steps.note("orders", &forgotten, start);
+        steps.note("orders", &refusal("PageWait"), start + Duration::from_secs(1));
+        let said = steps.reasons(start + Duration::from_secs(2));
+        let codes = said.iter().map(|reason| reason.code).collect::<Vec<_>>();
+        assert_eq!(codes, [ReasonCode::IncidentNotFollowed, ReasonCode::IncidentForgotten]);
+        assert!(!said[1].code.blocks());
+        let text = t!("collector.ready.incident_forgotten", connection = "orders", kind = "PageWait");
+        assert_eq!(said[1], Reason::new(ReasonCode::IncidentForgotten, text));
     }
 
     #[test]

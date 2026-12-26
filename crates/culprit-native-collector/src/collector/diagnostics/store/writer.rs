@@ -351,8 +351,8 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         self.finish(reservation)?;
-        let forgotten = update.forgotten_questions(input.checkpoint.as_ref()).into_iter().map(|incident| {
-            let refusal = DiagnosisRefusal::Forgotten { incident: incident.to_owned() };
+        let forgotten = update.forgotten_questions(input.checkpoint.as_ref()).into_iter().map(|(incident, kind)| {
+            let refusal = DiagnosisRefusal::Forgotten { incident: incident.to_owned(), opened_by: kind.to_owned() };
             (input.connection.clone(), input.source.target.clone(), refusal)
         });
         self.losses.diagnoses.extend(forgotten);
