@@ -1850,9 +1850,12 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   composition registers them in order. Engine checks belong in the engine's knowledge crate and contribute
   a [Check Kit declaration](../crates/culprit-check-kit/src/check.rs).
   Pin its stable finding ID, positive evidence and false-flag controls. Name the check in its
-  owner's `check_list.rs` and give that name a row in [Core's table](../crates/culprit-core/src/analysis/checks/mod.rs):
-  without the row Core doesn't compile. A shared check whose evidence some engines lack is declared `OptIn`: each engine
-  that runs it lists it in its Knowledge crate's `analysis_policy.rs`. Every check has a row in the
+  owner's `check_list.rs`. A check that only one engine has also goes into the list in that engine's `own_checks.rs`,
+  which says [what it reads and where it comes in the order](../crates/culprit-check-kit/src/own_checks.rs). A test fails
+  if it's missing there. Give the name of a shared check a row in
+  [Core's table](../crates/culprit-core/src/analysis/checks/mod.rs): without the row Core doesn't compile. A shared check
+  whose evidence some engines lack is declared `OptIn`: each engine that runs it lists it in its Knowledge crate's
+  `analysis_policy.rs`. Every check has a row in the
   [table of engines](../crates/culprit-core/src/analysis/registry/tests.rs).
 - **A refine rule** selects evidence and an outcome before it applies state or renders prose. Register
   built-in policies in [Checks](../crates/culprit-checks/src/refine/mod.rs). Bind native behavior in
