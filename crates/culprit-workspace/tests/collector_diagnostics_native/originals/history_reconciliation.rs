@@ -31,12 +31,10 @@ const WINDOWS: u32 = 65;
 fn frame(window: u32, groups: u32) -> Frame {
     frame_of(None, window, 0..groups)
 }
-/// Each group is a family of inserts that failed in this hour, and ClickHouse names a family by a number. Without a name
-/// they belong to the database of the fixture.
+/// Each group is a family of inserts that failed in this hour. Without a name they belong to the database of the fixture.
 fn frame_of(database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
-    let families = groups.map(|group| (window * 1_000 + group + 1).to_string()).collect::<Vec<_>>();
-    let (mut source, mut records) =
-        clickhouse_repeated_failures(&families.iter().map(String::as_str).collect::<Vec<_>>());
+    let families = groups.map(|group| u64::from(window * 1_000 + group + 1)).collect::<Vec<_>>();
+    let (mut source, mut records) = clickhouse_repeated_failures(&families);
     if let Some(name) = database {
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.database = name.into();
@@ -69,7 +67,7 @@ fn budget() -> CollectionBudget {
         max_queries: 2,
         max_pages: 8,
         max_snapshot_rows: 512,
-        page_rows: 256,
+        page_rows: 512,
         page_bytes: 512 * 1024,
         total_bytes: 4 * 1024 * 1024,
         ..Default::default()

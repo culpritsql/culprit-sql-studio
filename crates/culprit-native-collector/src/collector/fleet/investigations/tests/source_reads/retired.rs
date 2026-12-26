@@ -13,7 +13,7 @@ use crate::collector::outbox::pass;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 /// One sample of ClickHouse, a few minutes after noon. Five inserts of each of these families failed.
-fn failed_inserts(families: &[&str], minute: u32) -> Frame {
+fn failed_inserts(families: &[u64], minute: u32) -> Frame {
     let (mut source, records) = clickhouse_repeated_failures(families);
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.observed_from = format!("2025-01-01T12:{minute:02}:00Z");
@@ -21,13 +21,13 @@ fn failed_inserts(families: &[&str], minute: u32) -> Frame {
     Frame { source, records }
 }
 
-async fn failing(archive: &Archive, families: &[&str]) -> Runtime {
+async fn failing(archive: &Archive, families: &[u64]) -> Runtime {
     failed_execution(0, Some(&archive.owner), failed_inserts(families, 1)).await.0
 }
 
 /// The log still has the first failed inserts, and others failed since.
 async fn next_sample(archive: &Archive, runtime: &mut Runtime) -> culprit_model::CaptureIdentity {
-    let frame = failed_inserts(&["first", "second"], 5);
+    let frame = failed_inserts(&[1, 2], 5);
     let source = frame.source.clone();
     runtime.fixture.backend.activity = frame.clone();
     let sample = capture_frame(&mut runtime.fixture.outbox, frame).await;
@@ -50,7 +50,7 @@ async fn read_again(archive: &Archive, runtime: &mut Runtime) -> DiagnosticEpiso
 #[tokio::test]
 async fn a_queued_question_outlives_the_archived_diagnosis_that_its_sample_followed() {
     let mut archive = Archive::new().await;
-    let mut runtime = failing(&archive, &["first"]).await;
+    let mut runtime = failing(&archive, &[1]).await;
     let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
     archive.answer(&mut runtime).await;
@@ -74,7 +74,7 @@ async fn a_queued_question_outlives_the_archived_diagnosis_that_its_sample_follo
 #[tokio::test]
 async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_followed_has_left() {
     let archive = Archive::new().await;
-    let mut runtime = failing(&archive, &["first"]).await;
+    let mut runtime = failing(&archive, &[1]).await;
     let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
     archive.answer(&mut runtime).await;
@@ -95,7 +95,7 @@ async fn a_refused_question_is_recorded_after_the_diagnosis_that_its_sample_foll
 async fn a_sample_that_leaves_while_its_question_is_planned_costs_neither_the_question_nor_the_process() {
     for step in 0..12 {
         let archive = Archive::new().await;
-        let mut runtime = failing(&archive, &["first"]).await;
+        let mut runtime = failing(&archive, &[1]).await;
         let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
         let archived = archive.acknowledge(&mut runtime).await;
         let delivery = runtime.fixture.outbox.delivery();
@@ -118,7 +118,7 @@ async fn a_sample_that_leaves_while_its_question_is_planned_costs_neither_the_qu
 #[tokio::test]
 async fn a_sample_stays_until_the_archive_has_what_its_answer_told() {
     let archive = Archive::new().await;
-    let mut runtime = failing(&archive, &["first"]).await;
+    let mut runtime = failing(&archive, &[1]).await;
     let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     let sample = &incident.first.capture.observation_id;
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
@@ -149,7 +149,7 @@ async fn an_earlier_incident_that_leaves_while_its_next_sample_is_diagnosed_is_n
     let mut expected = None;
     for step in 0..16 {
         let archive = Archive::new().await;
-        let mut runtime = failing(&archive, &["first"]).await;
+        let mut runtime = failing(&archive, &[1]).await;
         let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
         assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
         archive.answer(&mut runtime).await;
@@ -175,7 +175,7 @@ async fn an_earlier_incident_that_leaves_while_its_next_sample_is_diagnosed_is_n
 #[tokio::test]
 async fn a_sample_of_which_only_a_quarantined_copy_is_left_costs_its_question_and_not_the_process() {
     let archive = Archive::new().await;
-    let mut runtime = failing(&archive, &["first"]).await;
+    let mut runtime = failing(&archive, &[1]).await;
     let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     let archived = archive.acknowledge(&mut runtime).await;
     let id = &incident.first.capture.observation_id;
@@ -194,7 +194,7 @@ async fn a_sample_of_which_only_a_quarantined_copy_is_left_costs_its_question_an
 #[tokio::test]
 async fn a_damaged_diagnosis_costs_only_the_incident_that_it_ended() {
     let archive = Archive::new().await;
-    let mut runtime = failing(&archive, &["first"]).await;
+    let mut runtime = failing(&archive, &[1]).await;
     let first = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     assert!(runtime.try_enroll(Some(&archive.store)).await.unwrap());
     archive.answer(&mut runtime).await;
@@ -213,7 +213,7 @@ async fn a_damaged_diagnosis_costs_only_the_incident_that_it_ended() {
 async fn a_question_waits_for_a_silent_archive_and_is_never_asked_about_a_sample_that_no_longer_matches() {
     for fault in ["silent", "index lost", "rows lost", "rows damaged"] {
         let mut archive = Archive::new().await;
-        let mut runtime = failing(&archive, &["first"]).await;
+        let mut runtime = failing(&archive, &[1]).await;
         let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
         let archived = archive.take_over(&mut runtime).await;
         let range = archived[&incident.first.capture.observation_id].manifest();
@@ -263,7 +263,7 @@ async fn a_question_waits_for_a_silent_archive_and_is_never_asked_about_a_sample
 #[tokio::test]
 async fn neither_another_archive_nor_a_stopped_process_leaves_a_question_or_a_held_sample() {
     let (mut archive, other) = (Archive::new().await, Archive::new().await);
-    let mut runtime = failing(&archive, &["first"]).await;
+    let mut runtime = failing(&archive, &[1]).await;
     let incident = open_incidents(&runtime.fixture.outbox).await.pop().unwrap();
     archive.take_over(&mut runtime).await;
     assert!(!runtime.try_enroll(Some(&other.store)).await.unwrap());
@@ -290,7 +290,7 @@ async fn neither_another_archive_nor_a_stopped_process_leaves_a_question_or_a_he
 #[tokio::test]
 async fn archiving_a_closed_sibling_while_an_incident_is_updated_does_not_reject_the_update() {
     let archive = Archive::new().await;
-    let mut runtime = failing(&archive, &["first", "second"]).await;
+    let mut runtime = failing(&archive, &[1, 2]).await;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let Outcome::FocusedComplete { result } = runtime.execute(&job).await.outcome else { panic!() };

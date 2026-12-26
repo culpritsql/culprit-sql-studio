@@ -298,7 +298,7 @@ async fn actual_original_queue_commits_classified_facts_once_and_preserves_resol
 
 #[tokio::test]
 async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy_negatives_with_no_native_reopen() {
-    let (mut failed, failures) = clickhouse_repeated_failures(&["941122"]);
+    let (mut failed, failures) = clickhouse_repeated_failures(&[941_122]);
     source_at(&mut failed, 0);
     let evidence = [
         (diagnostic_original_evidence(Case::Memory), 2, false),
@@ -362,7 +362,7 @@ fn an_empty_original_still_requires_the_capture_for_that_source() {
 }
 
 fn original_fragments() -> (CollectionDescription, Vec<ExportedRecord>, DiagnosticObservationUpdate) {
-    let (mut source, rows) = clickhouse_repeated_failures(&["941122"]);
+    let (mut source, rows) = clickhouse_repeated_failures(&[941_122]);
     source_at(&mut source, 0);
     let update = observe(&source, &rows, None, "complete-original-fragments");
     let capture = &update.checkpoint.episodes[0].first.capture;

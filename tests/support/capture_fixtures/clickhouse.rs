@@ -63,16 +63,17 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
     (source, record)
 }
 
-/// Of each of these families, five inserts ran and all of them failed. That is just enough for an incident.
-pub fn clickhouse_repeated_failures(families: &[&str]) -> (CollectionDescription, Vec<TelemetryRecord>) {
+/// Of each of these families, five inserts ran and all of them failed. That is just enough for an incident. ClickHouse
+/// names a family by a number.
+pub fn clickhouse_repeated_failures(families: &[u64]) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, original) = clickhouse_failure();
     let Some(ClickHouseObservation::Failure(one)) = original.clickhouse_observation() else { panic!("a failure") };
-    let failed = |family: &str, nth: usize| {
+    let failed = |family: u64, nth: usize| {
         let query_id = format!("{family}-{nth}");
         let failure = ClickHouseObservation::Failure(ClickHouseFailure {
             initial_query_id: query_id.clone(),
             query_id,
-            family: family.into(),
+            family: family.to_string(),
             family_runs: Some(5),
             ..one.clone()
         });
@@ -85,7 +86,7 @@ pub fn clickhouse_repeated_failures(families: &[&str]) -> (CollectionDescription
         ))
     };
     let mut records = Vec::new();
-    for family in families {
+    for &family in families {
         records.extend((1..=5).map(|nth| failed(family, nth)));
     }
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };

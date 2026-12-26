@@ -28,7 +28,7 @@ async fn original_incident() -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolic
 }
 
 async fn incident_beside(archive: Option<&Fence>) -> (Runtime, DiagnosticEvidenceRef, DiagnosticPolicies) {
-    let (source, records) = clickhouse_repeated_failures(&["941122"]);
+    let (source, records) = clickhouse_repeated_failures(&[941_122]);
     failed_execution(1, archive, Frame { source, records }).await
 }
 
