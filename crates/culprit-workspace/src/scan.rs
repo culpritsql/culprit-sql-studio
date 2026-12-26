@@ -779,7 +779,6 @@ mod tests {
 
     #[test]
     fn an_unrelated_source_spelling_cannot_qualify_a_missing_native_observation() {
-        use culprit_core::source_id;
         use culprit_model::coverage::{SourceOutcome, SourceState};
         let mut snapshot = recorded(engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();

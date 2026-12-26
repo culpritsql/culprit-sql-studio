@@ -1209,6 +1209,7 @@ fn an_explanation_joins_the_words_and_the_participants_of_its_answers() {
         participants: taken.participants,
         shares: Vec::new(),
         over_day: Vec::new(),
+        doubts: Vec::new(),
     };
     let mut told = CaseExplanation::default();
     assert!(!told.has_claims());

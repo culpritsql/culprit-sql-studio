@@ -21,6 +21,7 @@ use culprit_model::{
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 #[cfg(feature = "collector")]
 use culprit_protocol::{CollectionStatus, DiagnosticCaptureRef, TelemetryStream};

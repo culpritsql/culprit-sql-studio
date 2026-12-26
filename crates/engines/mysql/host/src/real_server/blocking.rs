@@ -2,10 +2,10 @@ use super::progress::focus_from_frame;
 use crate::captures::bind_mysql_frozen;
 use culprit_core::{blocking::metadata_queue, read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
-use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, source_question::MysqlQuestion};
+use culprit_mysql_knowledge::{facts::MysqlFact, frozen_capture::FrozenCapture, source_question::MysqlQuestion};
 use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
-use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
+use culprit_protocol::{NativeReadContext, own_datasets::OwnQuestions};
 
 async fn held_blocking(version: &str, defect: Option<&str>) -> (FrozenCapture, CollectionRequest) {
     let (frame, held) = acquire_blocking_fixture(version, defect).await.unwrap();
@@ -49,7 +49,7 @@ async fn case_of(question: MysqlQuestion, version: &str) -> (FrozenCapture, Coll
 /// The collector compares what the source says of its answer with the question, and keeps nothing if they differ.
 #[tokio::test]
 async fn every_question_of_a_case_gets_an_answer_that_the_collector_keeps() {
-    for question in MysqlQuestion::ALL {
+    for question in <MysqlFact<(), (), ()> as OwnQuestions>::QUESTIONS {
         for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
             let (capture, request) = case_of(*question, version).await;
             let FrozenObservation { description, records } = bind_mysql_frozen(capture, &request).unwrap();

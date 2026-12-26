@@ -140,7 +140,7 @@ async fn report(reads: &[(SnapshotDataset, Node)]) -> DerivedDiagnosis {
         }
     }
 
-    let mut outbox = kept.unwrap().outbox.take().unwrap();
+    let outbox = kept.unwrap().outbox.take().unwrap();
     loop {
         let guard = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
         let turn = outbox.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap();

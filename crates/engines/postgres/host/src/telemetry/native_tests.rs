@@ -47,9 +47,7 @@ fn error_intervals(
 ) -> Vec<PostgresErrorInterval> {
     let incidents = after.counter_frame().unwrap().changes_since(before.counter_frame());
     let interval = |incident| match incident {
-        ProviderIncident::Engine(EngineIncident::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors {
-            interval,
-        })) => *interval,
+        EngineIncident::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval }) => *interval,
         other => panic!("expected an error interval, not {other:?}"),
     };
     incidents.into_iter().map(interval).collect()

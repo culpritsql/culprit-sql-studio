@@ -63,7 +63,6 @@ struct SelectedReport<'a, 'r> {
 
 /// Only a selected input crosses roster admission. Native interpretation cannot
 /// accidentally switch to a different dataset or reselect another row afterwards.
-#[expect(clippy::large_enum_variant, reason = "only one is there at a time, while an incident is explained")]
 enum ReportInput<'a, 'r> {
     Blocking(activity::Activity<'a>),
     CurrentRequest,
@@ -73,7 +72,6 @@ enum ReportInput<'a, 'r> {
     Statement(&'r HeavyStatement),
 }
 
-#[expect(clippy::large_enum_variant, reason = "only one is there at a time, while an incident is explained")]
 enum OriginalObservation<'a> {
     Deadlock(&'a DeadlockEvent),
     Cleanup,

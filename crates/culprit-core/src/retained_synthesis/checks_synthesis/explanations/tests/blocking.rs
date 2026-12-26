@@ -205,7 +205,7 @@ async fn an_incident_says_how_long_the_wait_had_gone_on_when_it_was_seen_last() 
     let later = later.await;
     let later = later.verified_original().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let mut headline = |episode: &DiagnosticEpisode| {
+    let headline = |episode: &DiagnosticEpisode| {
         let answer = IncidentExplanations::new(&[&first, &later]).for_episode_in(episode, &roster).unwrap();
         answer.verdict.headline.unwrap().render()
     };

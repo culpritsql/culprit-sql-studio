@@ -308,7 +308,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
         Contract::new("pipeline".into(), "shard-0".into(), "fixture:test".into(), digest(b"schema")).unwrap();
     let range_id = digest(&serde_json::to_vec(&(&contract, &capture)).unwrap());
     let manifest = RangeManifest {
-        capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest").into(),
+        capture_manifest_sha256: culprit_model::plan::digest(b"fixture-manifest"),
         investigation: None,
         partial: None,
         contract,

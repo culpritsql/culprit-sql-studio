@@ -9,6 +9,7 @@ use culprit_model::{
     ResetMarker, check_evidence::CheckStatus, ledger::EarlierPages, native_counters::CounterNature, t,
 };
 use culprit_mssql_portable::reports::catalog::{MssqlIndexUsage, MssqlIndexUsageCounters};
+use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_protocol::AnalyzedHour;
 use std::ops::RangeInclusive;
 
@@ -45,7 +46,7 @@ fn unused(diagnosis: &DerivedDiagnosis) -> (Vec<&str>, Option<String>) {
     let state = checks.iter().find(|state| state.check == UNUSED).expect("the check says something");
     let reason = state.reason.as_ref().map(|reason| {
         assert_eq!(state.status, CheckStatus::InsufficientEvidence);
-        reason.text().to_owned()
+        reason.clone()
     });
     (found.map(|row| row.finding.summary.as_str()).collect(), reason)
 }

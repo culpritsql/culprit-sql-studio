@@ -155,7 +155,7 @@ impl OwnedCaptures {
             Ok(Captured {
                 manifest,
                 records,
-                manifest_sha256: digest(&manifest_bytes).into(),
+                manifest_sha256: digest(&manifest_bytes),
                 manifest_path,
                 capture_export_ms: started.elapsed().as_secs_f64() * 1000.0,
             })
