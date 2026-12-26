@@ -15,7 +15,7 @@ use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
     activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions, CountedWaiters},
-    blocking::WaitHead,
+    blocking::{CaseLink, WaitHead},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
@@ -320,6 +320,37 @@ fn a_session_that_others_wait_for_is_an_incident_although_nobody_names_them() {
     assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
     let short = of(1, vec![counted(idle("51", ""), 1, 999)], None);
     assert!(short.checkpoint.episodes.is_empty(), "nobody has waited for a second");
+}
+
+/// The samples of the session history show the same waits, and they open no incident of their own for these.
+#[test]
+fn a_poll_remembers_whose_wait_already_has_an_incident() {
+    let owner =
+        || ActivityWaitOwner::Session { id: "51".into(), generation: Some("2020-01-01T11:50:00.000001Z".into()) };
+    let unclear = |id: &str| {
+        let mut row = counted(waiter(id, None, 5_000), 0, 0);
+        (row.waiting_on_lock, row.blocking_status) = (None, ActivityBlockingStatus::Unknown);
+        row
+    };
+    let of = |minute: u64, waited_ms: u64, before: Option<&DiagnosticCheckpoint>| {
+        let named = counted(waiter("60", Some(owner()), waited_ms), 0, 0);
+        let rows = vec![counted(idle("51", ""), 2, waited_ms), named, unclear("61")];
+        observe(&frame_for(minute, rows, true, YUGABYTE, 5433), before)
+    };
+    let first = of(1, 5_000, None);
+    let case = only(&first.checkpoint.episodes);
+    let spoken = |update: &DiagnosticObservationUpdate| {
+        let known = update.checkpoint.watch.as_ref().unwrap().spoken_for.iter();
+        known.map(|one| (one.request.session.id.clone(), one.case.clone())).collect::<Vec<_>>()
+    };
+    let link = |is_named| CaseLink { id: case.id.clone(), first_seen_at: case.first_seen_at.clone(), is_named };
+    assert_eq!(spoken(&first), [("60".to_owned(), link(true)), ("61".to_owned(), link(false))]);
+    assert_eq!(spoken(&of(2, 65_000, Some(&first.checkpoint))), spoken(&first), "the incident goes on");
+    let saved = serde_json::to_string(&first.checkpoint).unwrap();
+    assert_eq!(serde_json::from_str::<DiagnosticCheckpoint>(&saved).unwrap(), first.checkpoint);
+
+    let short = of(1, 999, None);
+    assert!(short.checkpoint.episodes.is_empty() && spoken(&short).is_empty(), "nothing speaks for a short wait");
 }
 
 #[test]

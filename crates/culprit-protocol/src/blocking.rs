@@ -18,6 +18,7 @@ pub mod output;
 pub mod queue;
 mod recurring;
 mod seen;
+mod spoken_for;
 mod waits;
 pub use earlier_texts::{EarlierTexts, MAX_EARLIER_READS};
 pub use long_runs::{
@@ -28,6 +29,7 @@ pub use recurring::{
     UnmeasuredWait, WaitCrowd, WaitRecurrence, WatchMark,
 };
 pub use seen::{MAX_SEEN_WAITS, SeenWait, SeenWaits};
+pub use spoken_for::{CaseLink, MAX_SPOKEN_FOR, SampledWait, SpokenFor};
 pub use waits::{WaitHead, WaitNode, WaitPlace, WaitPosition};
 
 /// The authenticated owner and stream membership are established when the native frame is opened.

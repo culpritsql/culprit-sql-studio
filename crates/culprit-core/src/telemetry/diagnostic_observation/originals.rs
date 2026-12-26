@@ -11,7 +11,7 @@ use crate::telemetry::{
     OriginalObservationVerdict, ProviderIncident,
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
-use culprit_protocol::diagnostic_revision::{OriginalGroups, OriginalState, RevisionEpisode};
+use culprit_protocol::diagnostic_revision::{GroupExtent, OriginalGroups, OriginalState, RevisionEpisode};
 use culprit_protocol::{DiagnosticLifecycle, DiagnosticOriginals};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -58,8 +58,11 @@ impl DiagnosticOriginalEvidence {
             },
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
             |signal, records| {
-                let DiagnosticSignal::OriginalObservation { condition, .. } = signal else { return false };
-                condition.incident_limit().is_reached_by(&classifier.extent(records))
+                let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
+                    return GroupExtent { opens_a_case: false, sampled: None };
+                };
+                let seen = classifier.extent(records);
+                GroupExtent { opens_a_case: condition.incident_limit().is_reached_by(&seen), sampled: seen.sampled }
             },
         )?;
         Ok(Self {
@@ -229,6 +232,11 @@ impl DiagnosticOriginalEvidence {
         }
         let (input, at) = (self.groups.input(), self.groups.observed_at()?);
         let batch = Baseline::admit(previous, historical, &self.scope, input, at, analyzed_at)?;
-        Ok(batch.originals(&self.groups, |trigger| self.pressure.as_ref()?.recovery(trigger))?.with_focuses(Vec::new()))
+        let commit = batch.originals(
+            &self.groups,
+            |trigger| self.pressure.as_ref()?.recovery(trigger),
+            culprit_checks::blocking::case_of,
+        )?;
+        Ok(commit.with_focuses(Vec::new()))
     }
 }

@@ -29,7 +29,7 @@ pub use original::{OriginalAcquisition, RecoveryInventory};
 mod report;
 pub use report::{DiagnosticReport, NativeAnswer};
 mod groups;
-pub use groups::{GroupReport, OriginalGroups, OriginalSpan, OriginalState};
+pub use groups::{GroupExtent, GroupReport, OriginalGroups, OriginalSpan, OriginalState};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,

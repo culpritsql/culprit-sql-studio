@@ -6,7 +6,7 @@ use super::{
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     DiagnosticLifecycle, DiagnosticRecoveryProof,
-    blocking::{EndedCase, PollWatch},
+    blocking::{CaseLink, EndedCase, PollWatch, SampledWait},
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_scope::DiagnosticScope,
     invalid_page,
@@ -225,12 +225,15 @@ where
     }
 
     /// Reconcile fragments once per group. Only the exact original scope can settle a missing group.
+    ///
+    /// `case_of` finds the case of the polls that already speaks for a wait. A second one for it would say less.
     pub fn originals<Verdict: Copy + PartialEq, Native: NativeAnswer>(
         mut self,
         groups: &OriginalGroups<Episode::Signal, Verdict>,
         recovered: impl Fn(
             &crate::replication_pressure::ReplicationPressureTrigger<<Episode::Signal as RevisionSignal>::Gauge>,
         ) -> Option<crate::replication_pressure::ReplicationPressurePoint>,
+        case_of: impl Fn(&PollWatch, &SampledWait) -> Option<CaseLink>,
     ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
         Episode: RevisionEpisode<Report = DiagnosticReport<Verdict, Native>>,
@@ -239,13 +242,17 @@ where
             return Err(invalid_page());
         }
         groups.check_history(self.historical, self.scope)?;
-        for GroupReport { key, signal, opens_a_case, report } in groups.reports() {
+        for GroupReport { key, signal, opens_a_case, sampled, report } in groups.reports() {
             let before = self.active.get(key).copied();
-            if before.map_or(!opens_a_case, |episode| episode.history().was_seen_after(self.at)) {
+            let case = self.watch.as_ref().zip(sampled).and_then(|(watch, wait)| case_of(watch, wait));
+            let opens = opens_its_own(opens_a_case, case.as_ref());
+            if before.map_or(!opens, |episode| episode.history().was_seen_after(self.at)) {
                 continue;
             }
             let mut episode = self.observed(before, signal, report.evidence())?;
-            episode.history_mut().report = Some(report);
+            let history = episode.history_mut();
+            history.report = Some(report);
+            history.goes_on_in = case.or(history.goes_on_in.take());
             self.record(episode)?;
         }
         let scope = self.scope;
@@ -341,5 +348,24 @@ where
             self.revisions,
         )?;
         Ok(DiagnosticCommit { refusal, ..commit })
+    }
+}
+
+/// A wait that an incident of the polls already follows gets no second one, however long it lasts.
+fn opens_its_own(reaches_its_limit: bool, followed_by: Option<&CaseLink>) -> bool {
+    reaches_its_limit && followed_by.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_opens_an_incident_if_it_is_long_enough_and_no_other_one_follows_it() {
+        let first_seen_at = UtcInstant::parse("2026-12-26T07:00:00Z").unwrap();
+        let other = CaseLink { id: "a".repeat(64), first_seen_at, is_named: true };
+        assert!(opens_its_own(true, None));
+        assert!(!opens_its_own(false, None) && !opens_its_own(true, Some(&other)));
+        assert!(!opens_its_own(false, Some(&other)));
     }
 }

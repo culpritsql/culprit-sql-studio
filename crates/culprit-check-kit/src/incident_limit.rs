@@ -8,6 +8,7 @@ use culprit_model::{
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, REPLICA_BEHIND_BYTES},
     wait_resources::ObservedWaitResource,
 };
+use culprit_protocol::blocking::SampledWait;
 use std::{borrow::Cow, time::Duration};
 
 /// From so many new errors between two reads on, a counter says that something is wrong now.
@@ -76,7 +77,7 @@ fn milliseconds(lasts: Duration) -> Option<Counter> {
 }
 
 /// What a read measured of one trouble. A value that its source doesn't give is `None`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extent {
     /// How often it happened: in this read, or since the last one.
     pub count: Option<u64>,
@@ -84,6 +85,8 @@ pub struct Extent {
     pub runs: Option<u64>,
     pub lasts: Option<Duration>,
     pub bytes: Option<u64>,
+    /// The wait that its rows are samples of, if a poll can have seen the same one.
+    pub sampled: Option<SampledWait>,
 }
 
 impl Extent {
@@ -121,6 +124,7 @@ impl Extent {
             runs: self.runs.max(other.runs),
             lasts: self.lasts.max(other.lasts),
             bytes: sum(self.bytes, other.bytes),
+            sampled: self.sampled.or(other.sampled),
         }
     }
 }
@@ -226,7 +230,7 @@ impl WaitLimit {
 
 #[cfg(test)]
 mod tests {
-    use super::{Counter, Duration, Extent, FailureLimit, IncidentLimit, WaitExtent, WaitLimit};
+    use super::{Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait, WaitExtent, WaitLimit};
 
     fn seen(sessions: u32, longest: Option<u64>, crowded_before: bool) -> WaitExtent {
         WaitExtent { sessions, longest: longest.map(Counter::new), seen_twice: false, crowded_before }
@@ -297,11 +301,15 @@ mod tests {
     #[test]
     fn rows_of_one_trouble_add_up_and_a_statement_ran_only_as_often_as_each_of_them_says() {
         let second = Duration::from_secs(1);
-        let one = Extent { lasts: Some(second), bytes: Some(10), ..Extent::failed(3, Some(100)) };
+        let at = |time| culprit_model::UtcInstant::parse(time).unwrap();
+        let (from, until) = (at("2026-12-26T07:00:00Z"), at("2026-12-26T07:00:05Z"));
+        let sampled = Some(SampledWait { session: "60".into(), from, until, can_be_unnamed: false });
+        let one =
+            Extent { lasts: Some(second), bytes: Some(10), sampled: sampled.clone(), ..Extent::failed(3, Some(100)) };
         let other = Extent { lasts: Some(second * 2), bytes: None, ..Extent::failed(2, Some(100)) };
-        let both = Extent { count: Some(5), runs: Some(100), lasts: Some(second * 2), bytes: Some(10) };
-        assert_eq!((one.and(other), other.and(one)), (both, both));
-        assert_eq!(one.and(Extent::default()), one);
+        let both = Extent { count: Some(5), runs: Some(100), lasts: Some(second * 2), bytes: Some(10), sampled };
+        assert_eq!((one.clone().and(other.clone()), other.and(one.clone())), (both.clone(), both));
+        assert_eq!(one.clone().and(Extent::default()), one);
     }
 
     #[test]

@@ -10993,6 +10993,8 @@
   "view.case.claim.observed": "Seen",
   "view.case.claim.supports": "Speaks for a cause",
   "view.case.confidence": "Confidence: {level, select, high {high} medium {medium} other {low}}.",
+  "view.case.goes_on.counted": "This was probably a wait for a lock. The server counted more statements that wait for it than it could name. The incident that was first seen at {time} follows that lock.",
+  "view.case.goes_on.named": "This was a wait for a lock. The incident that was first seen at {time} follows that lock and those who wait for it.",
   "view.case.headline.kept_waiting": "{who} kept {least, select, yes {at least } other {}}{n, plural, one {{count} request} other {{count} requests}} waiting.",
   "view.case.headline.kept_waiting_for": "{who} kept {least, select, yes {at least } other {}}{n, plural, one {{count} request} other {{count} requests}} waiting. The longest had waited {longest}.",
   "view.case.headline.may_go_on": "Whether it was waiting itself isn't known.",

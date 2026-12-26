@@ -2,6 +2,7 @@
 use super::{
     earlier_texts::{self, EarlierTexts, MAX_EARLIER_READS},
     long_runs::{LongRequest, MAX_LONG_REQUESTS},
+    spoken_for::{MAX_SPOKEN_FOR, SpokenFor},
 };
 use crate::DiagnosticCaptureRef;
 use culprit_model::{
@@ -38,6 +39,10 @@ pub struct PollWatch {
     pub long: Vec<LongRequest>,
     /// What earlier reads brought back of statements, the newest at the end.
     pub texts: Vec<EarlierTexts>,
+    /// Requests that the polls of the last minutes saw wait for a lock that has a case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<SpokenFor>>", optional)]
+    pub spoken_for: Vec<SpokenFor>,
 }
 
 /// A request that works in rounds. The server measures it from its start and doesn't say that it paused.
@@ -140,6 +145,8 @@ impl PollWatch {
             && self.long.iter().all(LongRequest::is_valid)
             && self.texts.len() <= MAX_EARLIER_READS
             && self.texts.iter().all(EarlierTexts::is_valid)
+            && self.spoken_for.len() <= MAX_SPOKEN_FOR
+            && self.spoken_for.iter().all(SpokenFor::is_valid)
     }
 
     pub fn remember_texts(&mut self, read: EarlierTexts) {
@@ -280,6 +287,7 @@ mod tests {
             pausing: vec![],
             long: vec![],
             texts: vec![],
+            spoken_for: vec![],
         };
         assert!(watch.is_valid());
         for number in 0..=MAX_ENDED_CASES {

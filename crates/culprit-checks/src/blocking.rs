@@ -17,6 +17,7 @@ mod queue;
 mod recurring;
 mod rounds;
 mod seen;
+mod spoken_for;
 mod status;
 mod taking_part;
 mod waits;
@@ -43,6 +44,7 @@ pub use recurring::{
 };
 pub use rounds::{is_long_at_work, watch_pauses};
 pub use seen::seen_in_hour;
+pub use spoken_for::{LockCase, case_of, goes_on_in, speak_for};
 pub(crate) use status::blocking_status;
 pub(crate) use taking_part::largest_that_fits;
 pub use taking_part::{SeenAt, rest_of_the_chain, taking_part};

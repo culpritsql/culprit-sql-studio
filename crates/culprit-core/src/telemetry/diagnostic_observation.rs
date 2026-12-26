@@ -8,8 +8,8 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    RunLimits, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each,
-    running_limit_ms, runs_are_over, waits_for_lock, watch_pauses, watched, worth_a_case,
+    LockCase, RunLimits, earlier_texts, is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each,
+    running_limit_ms, runs_are_over, speak_for, waits_for_lock, watch_pauses, watched, worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
@@ -139,10 +139,15 @@ pub fn observe_diagnostic_activity<'l>(
         }
         cases.extend(waits::of_requests(of_requests, &long, &batch.ongoing().collect::<Vec<_>>()));
         let cases = worth_a_case(cases, |signal| batch.is_ongoing(signal), sees_all_waits, before, &mut watch);
-        for waits::Seen { wait: signal, shown_by: row, waiting, counted: _ } in cases {
+        let mut lock_cases = Vec::new();
+        for waits::Seen { wait: signal, shown_by: row, waiting, counted } in cases {
             let reference = frame.references().get(&row.key).copied();
             let reference = reference.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
             batch.observe(&signal, reference, |episode, before| {
+                if matches!(episode.signal, DiagnosticSignal::LockWait { .. }) {
+                    let (id, first_seen_at) = (episode.id.clone(), episode.first_seen_at.clone());
+                    lock_cases.push(LockCase { id, first_seen_at, waiting: waiting.clone(), counted });
+                }
                 episode.count_sample(&waiting, &long, &watch);
                 if episode.signal.asks_about_others() {
                     episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
@@ -167,6 +172,7 @@ pub fn observe_diagnostic_activity<'l>(
                 Ok(())
             })?;
         }
+        speak_for(&mut watch, &lock_cases, rows.iter().map(|row| row.observation));
     }
     let mut batch = batch.watched(watch.clone());
     let clock_went_back = batch.clock_went_back();

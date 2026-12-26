@@ -94,7 +94,7 @@ impl<'a> OriginalCaptureClassifier<'a> {
         }
         rows.iter().filter_map(|row| row.operational()).fold(Extent::default(), |all, row| {
             // The body of these two is a plain set of counters, which has no engine.
-            let storage = || Some(Extent::lasting(YsqlStorageWaitEvidence::from_original(self.source, row)?.lasts()));
+            let storage = || Some(YsqlStorageWaitEvidence::from_original(self.source, row)?.extent());
             let group = || row.recorded_thread_group(self.source.observation.snapshot()?);
             let engine = || row.body.engine_fact().map_or_else(Extent::default, EngineFact::incident_extent);
             all.and(storage().or_else(|| Some(Extent::times(group()?.queued))).unwrap_or_else(engine))

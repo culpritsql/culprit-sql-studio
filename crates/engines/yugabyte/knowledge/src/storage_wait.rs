@@ -1,7 +1,10 @@
 //! Positive request-level evidence from original local active-session-history samples.
-use culprit_model::{MeasurementScope, NativeIdentity, ObservationBounds, native_counters::NativeCounterSet};
+use culprit_check_kit::incident_limit::Extent;
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ObservationBounds, UtcInstant, native_counters::NativeCounterSet,
+};
 use culprit_model::{i18n::Message, message};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionTarget, SourcePartition, blocking::SampledWait};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -101,10 +104,26 @@ impl YsqlStorageWaitEvidence {
             if a < b && b < c && c - a >= chrono::Duration::seconds(MIN_SAMPLE_SPAN_SECONDS))
     }
 
+    pub fn extent(&self) -> Extent {
+        Extent { sampled: self.sampled_wait(), ..Extent::lasting(self.lasts()) }
+    }
+
     /// From the first sample that shows the request in this wait to the last one.
-    pub fn lasts(&self) -> Option<std::time::Duration> {
+    fn lasts(&self) -> Option<std::time::Duration> {
         let [first, _, last] = self.samples.each_ref().map(|at| culprit_model::wire_leaves::parse_utc_instant(at).ok());
         (last? - first?).to_std().ok()
+    }
+
+    /// What a poll can have seen of the same wait. A statement that changes a single row waits without a transaction, and
+    /// the lock view counts it without a name.
+    fn sampled_wait(&self) -> Option<SampledWait> {
+        let [from, _, until] = self.samples.each_ref().map(|at| UtcInstant::parse(at).ok());
+        Some(SampledWait {
+            session: crate::activity::session_id(&self.request.node, self.process?),
+            from: from?,
+            until: until?,
+            can_be_unnamed: self.request.operation == YsqlStorageOperation::Write,
+        })
     }
 
     pub fn counters(&self, from: &str, until: &str) -> Option<NativeCounterSet> {
@@ -343,6 +362,40 @@ mod tests {
         assert!(replay(&point, &source, TICKS[2]).is_none());
         point.properties.insert("coincident-tserver-event".into(), "unrelated".into());
         assert!(replay(&point, &source, end).is_none());
+    }
+
+    #[test]
+    fn a_poll_can_recognize_the_session_that_the_samples_show() {
+        let read = |operation: &str, processes: [Option<u32>; 3]| {
+            let mut waits = RequestWaits::default();
+            for (at, process) in TICKS.into_iter().zip(processes) {
+                let row = ActivityRow { event: operation.into(), process, ..row(ROOT, "-42", NODE, at, false) };
+                waits.observe("-42", &row);
+                // The storage's own task for the same request has no process of its own.
+                waits.observe("-42", &self::row(ROOT, "-42", NODE, at, true));
+            }
+            let point = waits.observations(NODE, 1, "2026-11-28T12:00:00Z", "2026-11-28T12:01:00Z").pop().unwrap();
+            let target = culprit_model::DatabaseIdentity::server(culprit_yugabyte_portable::ID, "app", "h", 5433, None);
+            let source = crate::evidence::ysql_operational_source(NODE);
+            let clock = ObservationBounds::new("2026-11-28T12:00:00Z", "2026-11-28T12:01:00Z").unwrap();
+            let evidence = YsqlStorageWaitEvidence::from_counters(
+                &target.into(),
+                &SourcePartition::Target,
+                &source,
+                clock,
+                &point,
+            );
+            evidence.unwrap().extent().sampled
+        };
+        let ours = Some(4711);
+        let wait = read("TableWrite", [ours; 3]).unwrap();
+        assert_eq!(wait.session, format!("{NODE}/4711"));
+        assert_eq!((wait.from.as_str(), wait.until.as_str()), (TICKS[0], TICKS[2]));
+        assert!(wait.can_be_unnamed, "a write of a single row has no transaction");
+        assert!(!read("TableRead", [ours; 3]).unwrap().can_be_unnamed);
+        assert_eq!(read("TableWrite", [ours, Some(4712), ours]), None, "two processes ran it");
+        assert_eq!(read("TableWrite", [ours, None, ours]), None, "one sample doesn't say it");
+        assert_eq!(read("TableWrite", [None; 3]), None, "an older server doesn't say it");
     }
 
     #[test]

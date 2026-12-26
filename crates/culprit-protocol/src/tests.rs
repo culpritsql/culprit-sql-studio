@@ -815,6 +815,7 @@ fn export_protocol_declarations() {
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
+    blocking::CaseLink::export(&config).unwrap();
     blocking::EarlierTexts::export(&config).unwrap();
     blocking::EndedCase::export(&config).unwrap();
     blocking::LongRequest::export(&config).unwrap();
@@ -823,6 +824,7 @@ fn export_protocol_declarations() {
     blocking::PausingRequest::export(&config).unwrap();
     blocking::PollWatch::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
+    blocking::SpokenFor::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
     blocking::UsualRun::export(&config).unwrap();
     blocking::UsualRunOf::export(&config).unwrap();

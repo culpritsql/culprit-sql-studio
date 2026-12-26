@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    blocking::CaseLink,
     diagnostic_revision::{EpisodeRevision, TransitionViolation},
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
@@ -75,6 +76,7 @@ fn open() -> History {
         earlier_texts: None,
         can_be_named_later: false,
         has_every_text: false,
+        goes_on_in: None,
         investigation_event: None,
     }
 }
@@ -194,6 +196,21 @@ fn it_can_come_back_for_two_days() {
     assert!(!ended.is_over_for_good(&at(4 + HOURS_TO_COME_BACK)));
     assert!(ended.is_over_for_good(&at(5 + HOURS_TO_COME_BACK)));
     assert!(!open().is_over_for_good(&at(500)), "it's open");
+}
+
+#[test]
+fn an_incident_never_forgets_which_other_one_follows_the_same_lock() {
+    let link = |name: &str, is_named| Some(CaseLink { id: digest(name), first_seen_at: at(1), is_named });
+    let with = |goes_on_in| History { goes_on_in, last_seen_at: at(2), latest: seen_in(1), ..open() };
+    let known = with(link("other", false));
+    assert!(open().has_valid_ids() && known.has_valid_ids());
+    assert!(!with(link("incident", true)).has_valid_ids(), "that is itself");
+    assert!(!History { id: "incident".into(), ..open() }.has_valid_ids());
+    assert_eq!(open().check_successor(&known), Ok(()));
+    let after =
+        |goes_on_in| known.check_successor(&History { last_seen_at: at(3), latest: seen_in(2), ..with(goes_on_in) });
+    assert_eq!((after(link("other", false)), after(link("other", true))), (Ok(()), Ok(())));
+    assert_eq!(after(None), Err(TransitionViolation::GoesOnIn));
 }
 
 #[test]

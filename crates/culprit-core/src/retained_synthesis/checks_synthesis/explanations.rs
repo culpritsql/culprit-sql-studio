@@ -252,7 +252,8 @@ impl<'a> IncidentExplanations<'a> {
             None => Vec::new(),
         };
         let whole_hour = culprit_checks::work_share::incident::whole_hour(&episode.whole_hour);
-        for sentence in whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now()) {
+        let goes_on = episode.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in);
+        for sentence in whole_hour.into_iter().chain(how_often).chain(episode.normal_by_now()).chain(goes_on) {
             case.claim(DerivedClaimKind::Observed, sentence);
         }
         Ok(case.judge())

@@ -2,6 +2,7 @@
 use super::{DiagnosticReport, EpisodeHistory, OriginalAcquisition, RevisionEpisode, RevisionSignal};
 use crate::{
     DiagnosticCaptureRef, DiagnosticRecoveryProof,
+    blocking::SampledWait,
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use crate::{
@@ -77,7 +78,16 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub key: &'a str,
     pub signal: &'a Signal,
     pub opens_a_case: bool,
+    pub sampled: Option<&'a SampledWait>,
     pub report: DiagnosticReport<Verdict, Native>,
+}
+
+/// What all rows of a group say together. One row alone can't say how often something happened.
+pub struct GroupExtent {
+    /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
+    pub opens_a_case: bool,
+    /// Its rows are samples of a wait that the polls can have seen as well.
+    pub sampled: Option<SampledWait>,
 }
 
 struct Group<Signal, Verdict> {
@@ -85,20 +95,19 @@ struct Group<Signal, Verdict> {
     observation: DiagnosticEvidenceRef,
     peers: Vec<DiagnosticEvidenceRef>,
     verdict: Option<Verdict>,
-    /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
     opens_a_case: bool,
+    sampled: Option<SampledWait>,
 }
 
 impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, Verdict> {
     /// Custody has already excluded duplicate stream positions. Reopening the same
     /// fragments in a different arrival order must reproduce the same revision bytes.
-    /// `reaches_limit` sees all rows of a group, because one row alone can't say how often something happened.
     pub fn classify<Row: RetainedRecord>(
         originals: &DiagnosticOriginals<'_, Row>,
         mut acquisition: OriginalAcquisition,
         mut classify: impl FnMut(&DiagnosticOriginalRow<'_, Row>) -> OriginalState<Signal>,
         verdict: impl Fn(&Signal, &Row) -> Option<Verdict>,
-        reaches_limit: impl Fn(&Signal, &[&Row]) -> bool,
+        extent: impl Fn(&Signal, &[&Row]) -> GroupExtent,
     ) -> Result<Self> {
         let mut rows: Vec<_> = originals.rows().iter().collect();
         rows.sort_unstable_by_key(|row| (row.reference.batch_id.as_str(), row.reference.row_ordinal));
@@ -123,6 +132,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                         observation: row.reference.clone(),
                         peers: Vec::new(),
                         opens_a_case: false,
+                        sampled: None,
                     });
                 }
                 Entry::Occupied(mut slot) => {
@@ -138,7 +148,8 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             }
         }
         for (key, group) in &mut groups {
-            group.opens_a_case = reaches_limit(&group.signal, &records[key]);
+            GroupExtent { opens_a_case: group.opens_a_case, sampled: group.sampled } =
+                extent(&group.signal, &records[key]);
         }
         Ok(Self { input: originals.input().clone(), acquisition, groups })
     }
@@ -171,7 +182,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         let Entry::Vacant(slot) = self.groups.entry(signal.key()?) else {
             return Err(invalid_page());
         };
-        slot.insert(Group { signal, observation, peers: Vec::new(), verdict: None, opens_a_case });
+        slot.insert(Group { signal, observation, peers: Vec::new(), verdict: None, opens_a_case, sampled: None });
         Ok(())
     }
 
@@ -249,6 +260,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             key,
             signal: &group.signal,
             opens_a_case: group.opens_a_case,
+            sampled: group.sampled.as_ref(),
             report: DiagnosticReport::OriginalObservation {
                 verdict: group.verdict,
                 observation: group.observation.clone(),

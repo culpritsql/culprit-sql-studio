@@ -4,7 +4,7 @@ use super::{DiagnosticRevision, FocusIntent, Recurrence, RevisionEpisode, Statem
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    activity::ActivityRequestFocus, diagnostic_scope::DiagnosticScope,
+    activity::ActivityRequestFocus, blocking::CaseLink, diagnostic_scope::DiagnosticScope,
 };
 use crate::{
     NativeRecordIdentity, capture_digest,
@@ -32,6 +32,7 @@ pub enum TransitionViolation {
     WholeHour,
     SourceRead,
     KeptAnswer,
+    GoesOnIn,
     Investigation,
 }
 
@@ -88,6 +89,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub can_be_named_later: bool,
+    /// The same wait has another incident, which follows the lock and names whoever takes part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub goes_on_in: Option<CaseLink>,
     /// Compact reference only; the complete event belongs to immutable revision history.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -170,6 +175,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             earlier_texts: None,
             has_every_text: false,
             can_be_named_later: false,
+            goes_on_in: None,
             investigation_event: None,
         })
     }
@@ -270,7 +276,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
     where
         Signal: RevisionSignal,
     {
-        valid_digest(&self.id)
+        self.has_valid_ids()
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
@@ -287,6 +293,11 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
 }
 
 impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// Its own, and that of the incident that it goes on in.
+    pub(super) fn has_valid_ids(&self) -> bool {
+        valid_digest(&self.id) && self.goes_on_in.as_ref().is_none_or(|case| case.can_follow(&self.id))
+    }
+
     pub fn report_evidence(&self) -> Option<&DiagnosticEvidenceRef>
     where
         Report: RevisionReport<Signal>,
@@ -439,6 +450,9 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if !kept_answers::follow(&self.answers, &next.answers) {
             return Err(TransitionViolation::KeptAnswer);
         }
+        if self.goes_on_in.is_some() && next.goes_on_in.is_none() {
+            return Err(TransitionViolation::GoesOnIn);
+        }
         // Later analysis can settle a pending question. A recurrence needs its own opening receipt, unless the quiet hours
         // were a pause.
         if self.lifecycle == DiagnosticLifecycle::Resolved
@@ -533,6 +547,7 @@ mod tests {
             earlier_texts: None,
             can_be_named_later: false,
             has_every_text: false,
+            goes_on_in: None,
             investigation_event: None,
         };
         assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));

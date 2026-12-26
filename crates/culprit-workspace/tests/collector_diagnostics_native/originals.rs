@@ -17,10 +17,11 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
 use culprit_protocol::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     SourcePartition,
+    blocking::{CaseLink, PollWatch, ShortWaits, SpokenFor, WatchMark},
 };
 use culprit_yugabyte_knowledge::{
     evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
-    storage_wait::YsqlStorageWaitEvidence,
+    storage_wait::{YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -916,6 +917,68 @@ fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conf
         invalid.key = point.key().unwrap();
         assert!(YsqlStorageWaitEvidence::from_original(&source, &invalid).is_none(), "{change}");
     }
+}
+
+/// What the polls remember: in a case of theirs, this process waited for a lock at that time.
+fn polls_saw(process: u32, at: &str, is_named: bool) -> PollWatch {
+    let at = culprit_model::UtcInstant::parse(at).unwrap();
+    let generation = "2020-01-01T11:00:00Z".to_owned();
+    let request = culprit_model::ActivityKey {
+        session: culprit_model::NativeActivityIdentity {
+            id: format!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/{process}"),
+            generation: generation.clone(),
+        },
+        request: Some(culprit_model::NativeActivityIdentity { id: "statement".into(), generation }),
+        transaction: None,
+    };
+    let case = CaseLink { id: "c".repeat(64), first_seen_at: at.clone(), is_named };
+    PollWatch {
+        scope_id: "5".repeat(64),
+        at: at.clone(),
+        reached: WatchMark { polls: 1, covered_ms: culprit_model::Counter::new(0) },
+        ended: vec![],
+        short: ShortWaits::default(),
+        pausing: vec![],
+        long: vec![],
+        texts: vec![],
+        spoken_for: vec![SpokenFor { request, from: at.clone(), until: at, case }],
+    }
+}
+
+/// The fixture has samples of process 4711 from 11:58:58 to 11:59:28. It writes a single row.
+#[test]
+fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
+    let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
+    let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
+    let evidence = YsqlStorageWaitEvidence::from_original(&source, row).unwrap();
+    let opened = observe(&source, &rows, None, "storage-alone");
+    let [alone] = &opened.checkpoint.episodes[..] else { panic!("without the lock view it is the only sign") };
+    assert_eq!(alone.goes_on_in, None);
+    let after = |watch: PollWatch, rows: &[TelemetryRecord]| {
+        let before = DiagnosticCheckpoint { watch: Some(watch), episodes: vec![], ..opened.checkpoint.clone() };
+        observe(&source, rows, Some(&before), "storage-after-a-poll").checkpoint.episodes.len()
+    };
+    let between = "2020-01-01T11:59:10Z";
+    assert_eq!(after(polls_saw(4711, between, true), &rows), 0, "the poll named who holds the lock");
+    assert_eq!(after(polls_saw(4711, between, false), &rows), 0, "the server counted this wait without a name");
+    assert_eq!(after(polls_saw(4712, between, true), &rows), 1, "another session waited for that lock");
+    assert_eq!(after(polls_saw(4711, "2020-01-01T11:58:57Z", true), &rows), 1, "that wait was over by then");
+
+    let request = YsqlStorageRequest { operation: YsqlStorageOperation::Read, ..evidence.request.clone() };
+    let reading = YsqlStorageWaitEvidence { request, ..evidence };
+    let read = reading.observation("2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z").unwrap();
+    let read = [TelemetryRecord::Operational(read)];
+    assert_eq!(after(polls_saw(4711, between, true), &read), 0);
+    assert_eq!(after(polls_saw(4711, between, false), &read), 1, "a statement that reads has a name in the lock view");
+
+    // The poll came after the samples had opened an incident. That one ends with the name of the other.
+    let before = DiagnosticCheckpoint { watch: Some(polls_saw(4711, between, true)), ..opened.checkpoint.clone() };
+    let next = observe(&source, &rows, Some(&before), "storage-again");
+    let [same] = &next.checkpoint.episodes[..] else { panic!("no second incident") };
+    assert_eq!((&same.id, same.goes_on_in.as_ref().map(|case| case.id.clone())), (&alone.id, Some("c".repeat(64))));
+    let without = DiagnosticCheckpoint { watch: None, ..next.checkpoint.clone() };
+    let later = observe(&source, &rows, Some(&without), "storage-once-more");
+    assert_eq!(later.checkpoint.episodes[0].goes_on_in, same.goes_on_in, "it stays");
 }
 
 #[test]
