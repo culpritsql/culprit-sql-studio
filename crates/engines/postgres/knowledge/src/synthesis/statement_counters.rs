@@ -1,52 +1,59 @@
-//! PostgreSQL `pg_stat_statements` retained counter guards, intervals, and page/I/O projections.
-mod projection;
-mod recorded;
-mod window;
-pub use projection::Population;
-pub use window::CounterPoint;
-
+//! What the statement report has to know about PostgreSQL's `pg_stat_statements`.
+use crate::{
+    family::statement_report::{self, CountedServer, DataFileWork},
+    paged_capture::STATEMENTS,
+    statements::{StatementOwner, guarded_sample_owner, parallel_workers},
+};
 use culprit_model::{
+    EngineId, MeasurementScope, Result, WaitClass,
+    native_counters::MAX_EXACT_COUNT,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     t,
+    waits::WaitStat,
+    workload::ParallelWorkerCounts,
 };
 use culprit_protocol::StatementCounterSample;
 
-pub use culprit_model::native_counters::MAX_EXACT_COUNT;
+#[derive(Clone, Copy)]
+pub struct Statements;
+pub type CounterPoint<'a> = statement_report::CounterPoint<'a, Statements>;
 
-/// PostgreSQL-specific block read counts and data-file I/O wait extracted from a statement sample.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PostgresSampleMetrics {
-    pub physical_reads: Option<f64>,
-    pub logical_reads: Option<f64>,
-    pub io_wait_ms: Option<f64>,
-    pub io_wait_type: Option<String>,
-}
+impl CountedServer for Statements {
+    const ENGINE: EngineId = crate::ID;
+    const SOURCE: &'static str = STATEMENTS;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const PLANNING: Option<&'static str> = Some("postgres.planning-duration");
+    type Owner<'a> = StatementOwner<'a>;
 
-/// Exact execution call count when representable within `MAX_EXACT_COUNT`.
-pub fn exact_calls(sample: &StatementCounterSample) -> Option<u64> {
-    let counter = sample.totals.iter().find(|counter| counter.key == RuntimeMetricKey::Executions)?;
-    let MeasurementValue::Integer(value) = &counter.total else { return None };
-    value.exact_count()
-}
+    fn owner(sample: &StatementCounterSample) -> Result<StatementOwner<'_>> {
+        guarded_sample_owner(sample)
+    }
 
-/// Extract PostgreSQL shared-block hit/read counters and data-file I/O wait time from the counters of a statement.
-pub fn postgres_sample_metrics(totals: &[StatementCounter]) -> PostgresSampleMetrics {
-    let mut out = PostgresSampleMetrics::default();
-    let hits = page_counter(totals, "postgres.shared-block-hits");
-    let reads = page_counter(totals, "postgres.shared-block-reads");
-    if let Some(reads) = reads {
-        out.physical_reads = Some(reads as f64);
-        if let Some(hits) = hits
-            && let Some(logical) = hits.checked_add(reads).filter(|sum| *sum <= MAX_EXACT_COUNT)
-        {
-            out.logical_reads = Some(logical as f64);
+    fn data_files(totals: &[StatementCounter]) -> DataFileWork {
+        let hits = page_counter(totals, "postgres.shared-block-hits");
+        let reads = page_counter(totals, "postgres.shared-block-reads");
+        let all = hits.zip(reads).and_then(|(hits, reads)| hits.checked_add(reads));
+        DataFileWork {
+            physical_reads: reads.map(|reads| reads as f64),
+            logical_reads: all.filter(|sum| *sum <= MAX_EXACT_COUNT).map(|sum| sum as f64),
+            wait_ms: io_wait_ms(totals),
         }
     }
-    if let Some(wait_ms) = io_wait_ms(totals).filter(|ms| *ms > 0.0) {
-        out.io_wait_ms = Some(wait_ms);
-        out.io_wait_type = Some(t!("provider.postgres.wait.data_files"));
+
+    fn data_file_wait(totals: &[StatementCounter]) -> Option<WaitStat> {
+        let wait_ms = io_wait_ms(totals).filter(|ms| *ms > 0.0)?;
+        Some(WaitStat {
+            mechanism: None,
+            category: Some(WaitClass::Io),
+            wait_type: Some(t!("provider.postgres.wait.data_files")),
+            wait_ms: Some(wait_ms),
+            tasks: None,
+        })
     }
-    out
+
+    fn parallel_workers(totals: &[StatementCounter]) -> Option<ParallelWorkerCounts> {
+        parallel_workers(totals)
+    }
 }
 
 fn page_counter(totals: &[StatementCounter], name: &str) -> Option<u64> {

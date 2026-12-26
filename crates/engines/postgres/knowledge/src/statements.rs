@@ -349,7 +349,7 @@ pub fn validate_guarded_counters(meta: &Metadata, max_entries: u32) -> Result<()
 /// All rows in one pg_stat_statements snapshot belong to one database and one postmaster.
 /// The per-entry stats_since witness can predate the postmaster after statistics are restored.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StatementOwner<'a> {
+pub struct StatementOwner<'a> {
     database_oid: u32,
     started_at: &'a str,
     /// Whether the server says since when it counts each entry. Before version 1.11 of the extension it doesn't, so an

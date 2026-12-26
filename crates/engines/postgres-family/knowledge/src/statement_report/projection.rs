@@ -1,20 +1,19 @@
-//! A measured PostgreSQL statement population over guarded points and exact SQL definitions.
+//! A measured statement population over guarded points and exact SQL definitions.
 //! The caller owns receipt validation and binding to its concrete snapshot and report.
 use super::{
-    MAX_EXACT_COUNT, exact_calls, postgres_sample_metrics,
+    CountedServer, exact_calls,
     recorded::recorded,
     window::{CounterPoint, Definition, Definitions, Intervals, attach_baseline},
 };
-use crate::paged_capture::STATEMENTS;
-use crate::statements::is_top_level;
-use culprit_check_kit::statement_changes::{StatementInterval, entry_key};
+use crate::statement_selection::Work;
+use culprit_check_kit::statement_changes::{CountedStatements, StatementInterval, entry_key};
 use culprit_model::{
-    NativeQueryIdentity, Result, WaitClass, WorkloadKind,
+    NativeQueryIdentity, Result, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
+    native_counters::MAX_EXACT_COUNT,
     plan::DefinitionPayload,
     runtime_measurement::RuntimeMetricKey,
     time::canonical_time,
-    waits::WaitStat,
     workload::{
         QueryStat, StatementOrigin, Workload,
         family::{RecordedInterval, WorkExtent},
@@ -33,8 +32,8 @@ pub struct Population {
     pub evidence: Vec<StatementContribution>,
 }
 
-pub(super) fn project_population(
-    primary: CounterPoint<'_>,
+pub fn project_population<Server: CountedServer>(
+    primary: CounterPoint<'_, Server>,
     definitions: &Definitions<'_>,
     intervals: &Intervals<'_>,
     scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
@@ -54,7 +53,7 @@ pub(super) fn project_population(
     let mut queries = Vec::new();
     let mut evidence = Vec::new();
 
-    for row in primary.rows.iter().filter(|row| is_top_level(&row.sample.identity)) {
+    for row in primary.rows.iter().filter(|row| !Work::is_nested(&row.sample.identity)) {
         let key = entry_key(&row.sample.identity);
         let joined = definitions.entries.get(&key);
         if joined.is_some_and(|def| def.origin.excludes_application_work()) {
@@ -98,8 +97,9 @@ pub(super) fn project_population(
             continue;
         }
         let id = scoped_id(&effective_sample.identity)?;
-        let mut query = build_query_stat(id.clone(), text.to_owned(), metrics, effective_sample)?;
-        let preceding = intervals.previous.as_ref().map(|interval| attach_baseline(interval, &key, &mut query));
+        let mut query = build_query_stat::<Server>(id.clone(), text.to_owned(), metrics, effective_sample)?;
+        let preceding =
+            intervals.previous.as_ref().map(|interval| attach_baseline::<Server>(interval, &key, &mut query));
         let preceding = preceding.transpose()?.flatten();
         evidence.push(StatementContribution { id, counter: row.position, definition: def.position, preceding });
         queries.push(query);
@@ -117,7 +117,7 @@ pub(super) fn project_population(
         Some(Workload {
             population: None,
             population_catalog: None,
-            source: STATEMENTS.into(),
+            source: Server::SOURCE.into(),
             kind: Some(WorkloadKind::StatementStats),
             windowed,
             log: None,
@@ -147,7 +147,7 @@ pub(super) fn project_population(
 
     let mut ranked = None;
     if let Some(interval) = &intervals.current
-        && let Some(recorded) = recorded(interval, definitions)?
+        && let Some(recorded) = recorded::<Server>(interval, definitions)?
     {
         let totals = recorded.whole.work.totals.clone();
         let identities: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
@@ -239,27 +239,19 @@ fn record_definition_gap(
     }
 }
 
-fn build_query_stat(
+fn build_query_stat<Server: CountedServer>(
     id: String,
     text: String,
     metrics: StatementQueryMetrics,
     sample: &StatementCounterSample,
 ) -> Result<QueryStat> {
-    let costs = crate::statements::parallel_workers(&sample.totals).map(Into::into);
+    let costs = Server::parallel_workers(&sample.totals).map(Into::into);
     let mut query = metrics.into_query(id, text, costs);
     query.native_identity = Some(sample.identity.clone());
-    query.temporary_work = sample.temporary_work(STATEMENTS)?.into_iter().next();
-    let pg = postgres_sample_metrics(&sample.totals);
-    query.physical_reads = pg.physical_reads;
-    query.logical_reads = pg.logical_reads;
-    if let Some(wait_ms) = pg.io_wait_ms {
-        query.waits.push(WaitStat {
-            mechanism: None,
-            category: Some(WaitClass::Io),
-            wait_type: pg.io_wait_type,
-            wait_ms: Some(wait_ms),
-            tasks: None,
-        });
-    }
+    query.temporary_work = sample.temporary_work(Server::SOURCE)?.into_iter().next();
+    let files = Server::data_files(&sample.totals);
+    query.physical_reads = files.physical_reads;
+    query.logical_reads = files.logical_reads;
+    query.waits.extend(Server::data_file_wait(&sample.totals));
     Ok(query)
 }

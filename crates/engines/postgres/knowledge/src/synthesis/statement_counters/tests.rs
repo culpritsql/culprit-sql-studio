@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 
-use super::window::{Definition, Definitions, Intervals};
-use super::{CounterPoint, exact_calls, postgres_sample_metrics, projection::project_population, recorded::recorded};
+use super::{CounterPoint, Statements};
+use crate::family::statement_report::{
+    CountedServer, DataFileWork, Definition, Definitions, Intervals, exact_calls, project_population, recorded,
+};
 use crate::paged_capture::STATEMENTS;
-use crate::statements::{guarded_sample_owner, is_top_level};
+use crate::statements::guarded_sample_owner;
 use culprit_model::{
     Counter, DatabaseIdentity, MeasurementScope, NativeIdentity, NativeQueryIdentity, ResetMarker, Result,
     SharedResourceIdentity, SharedResourceKind, UtcInstant, WaitClass,
@@ -74,14 +76,10 @@ fn sample(calls: u64, observed_at: &str) -> StatementCounterSample {
 fn a_statement_gives_its_calls_blocks_and_waits_for_data_files() {
     let before = sample(10, "2026-10-01T01:00:00.000000000Z");
     assert!(guarded_sample_owner(&before).is_ok());
-    assert!(is_top_level(&before.identity));
     assert_eq!(exact_calls(&before), Some(10));
 
-    let metrics = postgres_sample_metrics(&before.totals);
-    assert_eq!(metrics.physical_reads, Some(30.0));
-    assert_eq!(metrics.logical_reads, Some(100.0));
-    assert_eq!(metrics.io_wait_ms, Some(12.5));
-    assert!(metrics.io_wait_type.is_some());
+    let expected = DataFileWork { physical_reads: Some(30.0), logical_reads: Some(100.0), wait_ms: Some(12.5) };
+    assert_eq!(Statements::data_files(&before.totals), expected);
 }
 
 fn context(from: u32, until: u32) -> NativeReadContext {
@@ -388,7 +386,7 @@ fn the_longest_run_of_an_interval_is_known_only_for_a_statement_that_is_new_in_i
     for (position, (sample, _)) in listed.iter().enumerate() {
         definitions.record(defined(position, sample, StatementOrigin::Application, &sql)).unwrap();
     }
-    let recorded = recorded(intervals.current.as_ref().unwrap(), &definitions).unwrap().unwrap();
+    let recorded = recorded::<Statements>(intervals.current.as_ref().unwrap(), &definitions).unwrap().unwrap();
     let longest = recorded.queries.iter().map(|query| (query.work.longest_ms, query.work.longest_normal_ms));
     assert_eq!(longest.collect::<Vec<_>>(), [(None, None), (Some(9.0), Some(9.0))]);
 }
@@ -428,7 +426,8 @@ fn a_nested_statement_without_a_text_is_left_out_and_not_forgotten() {
     let rows = rows(&listed);
     let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
     let intervals = point.intervals(None);
-    let recorded = recorded(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let recorded =
+        recorded::<Statements>(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
     let rest = recorded.unlisted.unwrap();
     assert_eq!((rest.statements, rest.work.calls, rest.nested.calls), (3, 5.0, 10.0));
     assert_eq!(rest.unidentified_nested, rest.nested);
@@ -444,7 +443,8 @@ fn the_work_of_statements_that_nobody_can_compare_is_never_nothing() {
     let rows = rows(&listed);
     let point = guarded(STATEMENTS, &context, &rows, Some(&population)).unwrap();
     let intervals = point.intervals(None);
-    let recorded = recorded(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
+    let recorded =
+        recorded::<Statements>(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
     let rest = recorded.unlisted.unwrap();
     assert_eq!((rest.statements, rest.work.extent, rest.nested.extent), (2, WorkExtent::AtLeast, WorkExtent::Exact));
     assert_eq!((recorded.whole.work.extent, recorded.whole.work.calls), (WorkExtent::AtLeast, 18.0));

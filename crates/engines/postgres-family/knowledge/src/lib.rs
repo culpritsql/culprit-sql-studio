@@ -28,6 +28,7 @@ pub mod session;
 pub mod sql_lint;
 pub mod statement_family;
 pub mod statement_history;
+pub mod statement_report;
 pub mod statement_selection;
 pub mod statements;
 

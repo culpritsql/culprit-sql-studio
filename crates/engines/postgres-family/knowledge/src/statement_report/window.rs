@@ -1,12 +1,11 @@
 //! A read of the counters answers for the interval since the read before it. It has the totals of both for each listed
 //! statement, and the sum of the others.
 //! Exact definition identity includes every recorded qualifier and reset epoch.
-use crate::family::statement_selection::Work;
-use crate::paged_capture::STATEMENTS;
-use crate::statements::guarded_sample_owner;
+use super::CountedServer;
+use crate::statement_selection::Work;
 use culprit_check_kit::statement_changes::{ChangedStatement, EntryKey, StatementInterval, entry_key};
 use culprit_model::{
-    MeasurementScope, NativeQueryIdentity, ObservationBounds, Result,
+    NativeQueryIdentity, ObservationBounds, Result,
     error_detail::DeliveryProblem,
     locate_error,
     plan::DefinitionPayload,
@@ -18,7 +17,7 @@ use culprit_protocol::{
     NativeReadContext, StatementCapture, StatementCounterRow, StatementPopulation, StatementQueryMetrics,
     query_definitions::QueryDefinition,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, marker::PhantomData};
 
 #[derive(Clone, Copy)]
 pub struct Definition<'a> {
@@ -31,7 +30,7 @@ pub struct Definition<'a> {
 
 #[derive(Default)]
 pub struct Definitions<'a> {
-    pub(super) entries: BTreeMap<EntryKey, Definition<'a>>,
+    pub entries: BTreeMap<EntryKey, Definition<'a>>,
 }
 
 impl<'a> Definitions<'a> {
@@ -49,7 +48,7 @@ impl<'a> Definitions<'a> {
         Ok(definitions)
     }
 
-    pub(super) fn record(&mut self, definition: Definition<'a>) -> Result<()> {
+    pub fn record(&mut self, definition: Definition<'a>) -> Result<()> {
         let std::collections::btree_map::Entry::Vacant(slot) = self.entries.entry(entry_key(definition.identity))
         else {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -60,52 +59,51 @@ impl<'a> Definitions<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct CounterPoint<'a> {
+pub struct CounterPoint<'a, Server> {
     pub(super) context: &'a NativeReadContext,
     pub(super) rows: &'a [StatementCounterRow<'a>],
     all: Option<&'a StatementPopulation>,
+    server: PhantomData<Server>,
 }
 
 const MAX_COST_COMPARISON_HOURS: f64 = 1.0;
 
 #[derive(Default)]
 pub struct Intervals<'a> {
-    pub(super) current: Option<StatementInterval<'a>>,
-    pub(super) previous: Option<StatementInterval<'a>>,
+    pub current: Option<StatementInterval<'a>>,
+    pub previous: Option<StatementInterval<'a>>,
 }
 
-impl<'a> CounterPoint<'a> {
+impl<'a, Server: CountedServer> CounterPoint<'a, Server> {
     /// The caller validates the source receipt and complete coverage before offering its rows.
     pub fn guarded(capture: StatementCapture<'a>) -> Option<Self> {
         let StatementCapture { source, context, rows, all } = capture;
         let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)?;
-        if source != STATEMENTS
-            || context.target.engine() != crate::ID
+        if source != Server::SOURCE
+            || context.target.engine() != Server::ENGINE
             || context.target.database().is_none()
             || !context.has_qualified_local_owner()
             || context.database_writable.is_none()
-            || all.is_some_and(|all| {
-                all.scope != MeasurementScope::Database || !bounds.contains(all.observed_at.as_str())
-            })
+            || all.is_some_and(|all| all.scope != Server::SCOPE || !bounds.contains(all.observed_at.as_str()))
         {
             return None;
         }
         let mut owner = None;
         for row in rows {
-            let identity = guarded_sample_owner(row.sample).ok()?;
+            let identity = Server::owner(row.sample).ok()?;
             if !bounds.contains(row.sample.observed_at.as_str()) || owner.is_some_and(|current| current != identity) {
                 return None;
             }
             owner = Some(identity);
         }
-        Some(Self { context, rows, all })
+        Some(Self { context, rows, all, server: PhantomData })
     }
 
     /// `preceding` is the capture before this one. It only serves to compare the costs of two short intervals that meet.
     pub fn project<'definition>(
         self,
         entries: impl IntoIterator<Item = &'definition QueryDefinition>,
-        preceding: Option<CounterPoint<'_>>,
+        preceding: Option<CounterPoint<'_, Server>>,
         scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
         rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
     ) -> Result<super::Population> {
@@ -113,7 +111,7 @@ impl<'a> CounterPoint<'a> {
         super::projection::project_population(self, &definitions, &self.intervals(preceding), scoped_id, rank)
     }
 
-    pub(super) fn intervals<'both>(self, preceding: Option<CounterPoint<'both>>) -> Intervals<'both>
+    pub fn intervals<'both>(self, preceding: Option<CounterPoint<'both, Server>>) -> Intervals<'both>
     where
         'a: 'both,
     {
@@ -128,21 +126,21 @@ impl<'a> CounterPoint<'a> {
     }
 
     /// None if the read isn't compared with an earlier one. Then its counters are the ones since the last reset.
-    pub(super) fn interval(self) -> Option<StatementInterval<'a>> {
+    fn interval(self) -> Option<StatementInterval<'a>> {
         StatementInterval::of::<Work>(self.rows, self.all?)
     }
 }
 
 /// Says what the statement did in the interval before.
-pub(super) fn attach_baseline(
+pub(super) fn attach_baseline<Server: CountedServer>(
     before: &StatementInterval<'_>,
     key: &EntryKey,
     query: &mut QueryStat,
 ) -> Result<Option<usize>> {
     let Some(ChangedStatement { position, sample: prior, .. }) = before.statements.get(key) else { return Ok(None) };
     let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
-    let temporary_work = prior.temporary_work(STATEMENTS)?.into_iter().next();
-    let parallel_workers = crate::statements::parallel_workers(&prior.totals);
+    let temporary_work = prior.temporary_work(Server::SOURCE)?.into_iter().next();
+    let parallel_workers = Server::parallel_workers(&prior.totals);
     if temporary_work.is_none() && parallel_workers.is_none() {
         return Ok(None);
     }
