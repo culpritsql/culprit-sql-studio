@@ -170,7 +170,7 @@ pub(super) async fn execute(
     let (request, gap) = match windows::request(&job.schedule, &job.subject, &checkpoint, now) {
         Ok(window) => window,
         // This machine's clock was set back. Nothing was read, so only this schedule waits.
-        Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceNotReady => {
+        Err(error) if CollectionStop::from_error(&error) == CollectionStop::ClockMovedBack => {
             let mut result = failure(job, FleetWork::Capture, error, SourceWorkState::NotStarted)?;
             result.outcome = Outcome::Skipped { more: false };
             return Ok(result);

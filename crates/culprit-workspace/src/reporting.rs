@@ -187,8 +187,6 @@ impl crate::Workspace {
     }
 }
 
-const ROUTE_REPORT_DENIED: &str = "workspace.report.route_denied";
-
 pub(crate) fn report_route_denied(name: &str) -> Error {
     culprit_model::locate_error!(crate::store::connection_not_found(name), "workspace.report.route_denied")
 }
@@ -196,7 +194,7 @@ pub(crate) fn report_route_denied(name: &str) -> Error {
 impl crate::agent::AgentRead<'_> {
     /// Distinguish an unavailable saved owner from an invalid selected report or missing selector.
     pub fn report_scope_denied(error: &Error) -> bool {
-        error.diagnostic().and_then(|d| d.locator()) == Some(ROUTE_REPORT_DENIED)
+        crate::store::is_connection_not_found(error)
     }
 }
 

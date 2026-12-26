@@ -1416,7 +1416,7 @@ mod tests {
 
         let vacant: Error = read.live().await.unwrap_err();
         assert_eq!(vacant.code, ErrorCode::NotFound);
-        assert!(vacant.detail.is_none());
+        assert_eq!(vacant.detail, Some(culprit_model::error::ErrorDetail::ConnectionNotFound));
         assert_eq!(connections.require_current_route(&native).unwrap_err().code, ErrorCode::NotFound);
 
         ws.connections()

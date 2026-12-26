@@ -22,7 +22,7 @@ use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
@@ -887,7 +887,10 @@ fn live_request(episode: &DiagnosticEpisode, focus: &DiagnosticFocus) -> Option<
 pub(super) fn metadata<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(error) if error.detail.is_none() && matches!(error.code, ErrorCode::NotFound | ErrorCode::Unsupported) => {
+        Err(error)
+            if matches!(error.detail, None | Some(ErrorDetail::ConnectionNotFound))
+                && matches!(error.code, ErrorCode::NotFound | ErrorCode::Unsupported) =>
+        {
             Ok(None)
         }
         Err(error) => Err(error),

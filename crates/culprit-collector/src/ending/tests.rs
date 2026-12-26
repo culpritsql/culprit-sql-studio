@@ -40,6 +40,7 @@ fn every_other_error_costs_only_what_it_happened_to() {
         OutboxProblem::BytesFull,
         OutboxProblem::RecoveryRequired,
         OutboxProblem::Integrity,
+        OutboxProblem::OtherBinding,
         OutboxProblem::OnlyArchiveIntact,
         OutboxProblem::UnsupportedFormat,
         OutboxProblem::MissingCapture,
@@ -54,8 +55,11 @@ fn every_other_error_costs_only_what_it_happened_to() {
         DeliveryProblem::Capacity,
         DeliveryProblem::Storage,
         DeliveryProblem::Transport,
+        DeliveryProblem::ArchiveSignIn,
+        DeliveryProblem::WarehouseSignIn,
         DeliveryProblem::NotReady,
         DeliveryProblem::UnsupportedSchema,
+        DeliveryProblem::OtherColumns,
     ];
     let stops = [CollectionStop::InvalidPage, CollectionStop::ByteLimit, CollectionStop::SourceChanged];
     let errors = outbox.map(OutboxProblem::error).into_iter().chain(delivery.map(DeliveryProblem::error));

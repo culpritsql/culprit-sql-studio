@@ -8,9 +8,15 @@ pub enum SignIn {
     Warehouse,
 }
 impl SignIn {
+    fn problem(self) -> DeliveryProblem {
+        match self {
+            Self::Archive => DeliveryProblem::ArchiveSignIn,
+            Self::Warehouse => DeliveryProblem::WarehouseSignIn,
+        }
+    }
     /// Whoever needs the store tries again later, as when it doesn't answer. The error still says what went wrong.
     pub fn failed(self, cause: Error) -> Error {
-        let error = cause.with_detail(ErrorDetail::Delivery(DeliveryProblem::Transport));
+        let error = cause.with_detail(ErrorDetail::Delivery(self.problem()));
         match self {
             Self::Archive => locate_error!(error, "delivery.archive.sign_in"),
             Self::Warehouse => locate_error!(error, "delivery.warehouse.sign_in"),
@@ -18,9 +24,9 @@ impl SignIn {
     }
     /// Which sign-in this error is about, if any.
     pub fn of(error: &Error) -> Option<Self> {
-        match error.diagnostic()?.locator()? {
-            "delivery.archive.sign_in" => Some(Self::Archive),
-            "delivery.warehouse.sign_in" => Some(Self::Warehouse),
+        match error.detail? {
+            ErrorDetail::Delivery(DeliveryProblem::ArchiveSignIn) => Some(Self::Archive),
+            ErrorDetail::Delivery(DeliveryProblem::WarehouseSignIn) => Some(Self::Warehouse),
             _ => None,
         }
     }
@@ -33,13 +39,12 @@ mod tests {
     use culprit_model::{Error, ErrorCode, error_detail::DeliveryProblem};
 
     #[test]
-    fn a_failed_sign_in_is_an_outage_that_keeps_its_cause() {
+    fn a_failed_sign_in_says_for_which_store_and_keeps_its_cause() {
         let throttled = FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(7) });
         let cause = Error::new(ErrorCode::AuthFailed, "no token").with_class(throttled);
         for store in [SignIn::Archive, SignIn::Warehouse] {
             let error = store.failed(cause.clone());
             assert_eq!((error.code, error.message.as_str()), (ErrorCode::AuthFailed, "no token"));
-            assert_eq!(error.detail, DeliveryProblem::Transport.error().detail);
             assert_eq!(error.diagnostic().unwrap().class, Some(throttled));
             assert_eq!(SignIn::of(&error), Some(store));
         }

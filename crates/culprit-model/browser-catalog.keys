@@ -9,6 +9,7 @@ check.unstable_query.wait.storage_checkpoint
 check.unstable_query.wait.storage_commit
 collection.admission_expired
 collection.cancellation_unconfirmed
+collection.clock_moved_back
 collection.invalid_source
 collection.read_refused.read_only
 collection.read_refused.release

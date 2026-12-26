@@ -52,6 +52,10 @@ pub enum ErrorDetail {
     /// The workspace journal was already owned before a native read could start.
     SourceAdmissionBusy,
     SessionActionChanged,
+    /// No saved connection of this name is there for the caller. Whether another one had it before isn't said.
+    ConnectionNotFound,
+    /// The list of saved connections can't be read, whatever name was asked for.
+    ConnectionStoreUnreadable,
     CollectionStopped(crate::error_detail::CollectionStop),
     Outbox(crate::error_detail::OutboxProblem),
     Delivery(crate::error_detail::DeliveryProblem),

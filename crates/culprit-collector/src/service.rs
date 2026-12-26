@@ -234,9 +234,6 @@ pub fn database_text(DatabaseIdentity { database, location, incarnation, .. }: &
     if details.is_empty() { database } else { format!("{database} ({})", details.join(", ")) }
 }
 
-/// The rule in the event of a schedule that waits because this machine's clock was set back.
-pub const CLOCK_MOVED_BACK: &str = "fleet.window.clock_moved_back";
-
 /// The workspace's record of a connection can't be read, so only this connection is refused. Nothing says that a read
 /// was lost, and the other databases of its group go on.
 #[derive(Clone, Debug, PartialEq, Eq)]

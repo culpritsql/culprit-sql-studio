@@ -752,7 +752,8 @@ fn archive_outage(outage: &ArchiveOutage) -> String {
 fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -> serde_json::Value {
     let mut fields =
         serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail});
-    let names_columns = error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema));
+    use DeliveryProblem::{OtherColumns, UnsupportedSchema};
+    let names_columns = matches!(error.detail, Some(ErrorDetail::Delivery(UnsupportedSchema | OtherColumns)));
     if names_columns || SignIn::of(error).is_some() {
         // Only the text names the tables and columns that somebody has to add, or why nobody could sign in.
         fields["message"] = serde_json::json!(error.message);
@@ -907,8 +908,10 @@ mod tests {
     #[test]
     fn the_log_names_the_columns_that_the_warehouse_lacks() {
         use super::*;
-        let lacks = DeliveryProblem::UnsupportedSchema.error();
-        assert_eq!(delivery_error(None, &lacks)["message"], lacks.message);
+        for problem in [DeliveryProblem::UnsupportedSchema, DeliveryProblem::OtherColumns] {
+            let lacks = problem.error();
+            assert_eq!(delivery_error(None, &lacks)["message"], lacks.message);
+        }
         assert!(delivery_error(None, &DeliveryProblem::Transport.error()).get("message").is_none());
         let signed_out = SignIn::Warehouse.failed(Error::new(culprit_model::error::ErrorCode::AuthFailed, "no token"));
         let record = delivery_error(None, &signed_out);

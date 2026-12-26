@@ -210,7 +210,7 @@ impl Outcome {
             _ if may_still_run => Self::Failed,
             CollectionStop::AdmissionExpired => Self::AdmissionExpired,
             CollectionStop::TimedOut | CollectionStop::Cancelled if never_ran => Self::NotStarted,
-            CollectionStop::SourceNotReady => Self::NotReady,
+            CollectionStop::SourceNotReady | CollectionStop::ClockMovedBack => Self::NotReady,
             // The server answered. The answer can't be used, is larger than its budget or lacks a part.
             CollectionStop::InvalidPage
             | CollectionStop::PageLimit

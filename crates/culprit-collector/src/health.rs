@@ -193,7 +193,7 @@ impl Schedule {
                 }
                 // An expired window is a loss, not a failure. The schedule has moved past it.
                 let expired = *stopped == CollectionStop::RetentionGap && event.gap.is_some();
-                if *stopped != CollectionStop::SourceNotReady && !expired {
+                if !stopped.is_only_early() && !expired {
                     self.last_failed = true;
                     if !matches!(stopped, CollectionStop::Pressure | CollectionStop::Cancelled) {
                         self.failed_at = Some(now);

@@ -132,6 +132,7 @@ fn an_answer_of_the_server_counts_and_what_the_collector_does_without_it_does_no
     assert_eq!(unread(complete(), |event| event.work = FleetWork::DiscoverIntervals), 0);
     assert_eq!(unread(complete(), |event| event.native_coverage = Some(SourceState::Empty)), 0);
     assert_eq!(unread(stopped(CollectionStop::SourceNotReady), |_| {}), 0, "it said that there is nothing yet");
+    assert_eq!(unread(stopped(CollectionStop::ClockMovedBack), |_| {}), 1, "nobody asked the server");
     let part = |event: &mut FleetCollectionEvent| event.native_coverage = Some(SourceState::Partial);
     assert_eq!(unread(stopped(CollectionStop::RowLimit), part), 0, "a part came");
     assert_eq!(unread(stopped(CollectionStop::RowLimit), |_| {}), 1);

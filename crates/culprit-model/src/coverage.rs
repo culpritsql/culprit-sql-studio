@@ -1794,6 +1794,7 @@ mod tests {
             CollectionStop::TimedOut,
             CollectionStop::CancellationUnconfirmed,
             CollectionStop::SourceNotReady,
+            CollectionStop::ClockMovedBack,
             CollectionStop::AdmissionExpired,
             CollectionStop::RowLimit,
         ] {

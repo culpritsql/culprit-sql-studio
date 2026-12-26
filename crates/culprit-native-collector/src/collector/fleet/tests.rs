@@ -431,9 +431,7 @@ async fn a_clock_that_was_set_back_makes_one_schedule_wait_and_ends_nothing() {
         let running = CancellationToken::new();
         let result = work::execute(&backend, &journal, &mut storage, &job, &running, now).await.unwrap();
         if waits {
-            assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::SourceNotReady));
-            let locator = result.event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator());
-            assert_eq!(locator, Some(culprit_collector::service::CLOCK_MOVED_BACK), "the log can say why");
+            assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::ClockMovedBack));
             assert!(matches!(result.outcome, scheduler::Outcome::Skipped { more: false }), "its pool owes no rest");
             let checkpoint = journal.load(&job.key).await.unwrap();
             assert_eq!((checkpoint.last_until, checkpoint.pending), (read.clone(), None));

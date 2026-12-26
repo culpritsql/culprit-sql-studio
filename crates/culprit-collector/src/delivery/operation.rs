@@ -81,14 +81,13 @@ pub async fn finish<D: RangeDomain>(
         };
         // Nothing is sent until somebody corrects the table, and that costs this range nothing.
         let pauses = has_other_columns(&error);
-        let permanent = !pauses
-            && matches!(
-                problem,
-                DeliveryProblem::Integrity
-                    | DeliveryProblem::InvalidContract
-                    | DeliveryProblem::DestinationChanged
-                    | DeliveryProblem::UnsupportedSchema
-            );
+        let permanent = matches!(
+            problem,
+            DeliveryProblem::Integrity
+                | DeliveryProblem::InvalidContract
+                | DeliveryProblem::DestinationChanged
+                | DeliveryProblem::UnsupportedSchema
+        );
         let mut rests_until = None;
         if entry.state.phase != DeliveryPhase::Quarantined {
             if permanent || is_its_own(&error) {

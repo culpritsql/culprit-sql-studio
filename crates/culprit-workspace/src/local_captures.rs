@@ -289,8 +289,7 @@ pub(crate) struct CaptureReadAuthority {
 pub fn capture_scope_denied(error: &culprit_model::error::Error) -> bool {
     error.detail
         == Some(culprit_model::error::ErrorDetail::Outbox(culprit_model::error_detail::OutboxProblem::MissingCapture))
-        || error.diagnostic().and_then(|diagnostic| diagnostic.locator())
-            == Some("workspace.local_capture.route_denied")
+        || crate::store::is_connection_not_found(error)
 }
 
 pub(crate) fn denied_capture_scope(name: &str) -> culprit_model::error::Error {

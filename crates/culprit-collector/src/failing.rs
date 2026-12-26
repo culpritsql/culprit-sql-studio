@@ -3,14 +3,9 @@
 //!
 //! When different pieces of different connections fail for the same reason one after the other, not they are broken but
 //! what works on them. Then nothing is given up, and one try now and then shows whether it works again.
-use crate::ending::Ending;
-use culprit_evidence::{analytical::answer::has_other_columns, delivery::sign_in::SignIn};
-use culprit_model::{
-    Error, ErrorDetail,
-    error::FailureClass,
-    error_detail::{DeliveryProblem, OutboxProblem},
-    format, t,
-};
+use crate::{delivery::recovery::unreachable, ending::Ending};
+use culprit_evidence::analytical::answer::has_other_columns;
+use culprit_model::{Error, error::FailureClass, error_detail::OutboxProblem, format, t};
 use culprit_protocol::{FailedPiece, FailedStage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -188,10 +183,9 @@ impl Failures {
 fn is_passing(error: &Error) -> bool {
     let class = error.diagnostic().and_then(|diagnostic| diagnostic.class.as_ref());
     matches!(class, Some(FailureClass::Http(_)))
-        || SignIn::of(error).is_some()
+        || unreachable(error)
         || has_other_columns(error)
         || OutboxProblem::refused_for_room(error)
-        || error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Transport))
 }
 
 /// Whether the error says something about this piece alone, so that the others needn't wait for it.

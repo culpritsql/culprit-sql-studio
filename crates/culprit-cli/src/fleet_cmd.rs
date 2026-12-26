@@ -9,7 +9,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector::fleet::FleetJournal;
 use culprit_native_collector::collector::fleet::FleetRunner;
 use culprit_native_collector::collector::outbox::Outbox;
-use culprit_native_collector::collector::service::{CLOCK_MOVED_BACK, collect_fleet};
+use culprit_native_collector::collector::service::collect_fleet;
 use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
 use culprit_workspace::Workspace;
@@ -149,7 +149,7 @@ fn description(event: &FleetCollectionEvent) -> String {
                 culprit_model::t!("fleet.cli.skipped", connection = &event.connection, schedule = &event.schedule)
             }
         }
-    } else if event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.locator()) == Some(CLOCK_MOVED_BACK) {
+    } else if event.status == CollectionStatus::Incomplete(CollectionStop::ClockMovedBack) {
         culprit_model::t!("fleet.cli.clock_moved_back", connection = &event.connection, schedule = &event.schedule)
     } else if event.status == CollectionStatus::Incomplete(CollectionStop::AdmissionExpired) {
         culprit_model::t!("fleet.cli.admission_expired", connection = &event.connection, schedule = &event.schedule)
@@ -231,13 +231,13 @@ mod tests {
     #[test]
     fn a_schedule_that_waits_for_the_clock_says_so() {
         let error =
-            culprit_model::locate_error!(CollectionStop::SourceNotReady.error(), "fleet.window.clock_moved_back");
+            culprit_model::locate_error!(CollectionStop::ClockMovedBack.error(), "fleet.window.clock_moved_back");
         let event = FleetCollectionEvent {
             target: "database".into(),
             connection: "shop".into(),
             schedule: "resources".into(),
             work: FleetWork::Capture,
-            status: CollectionStatus::Incomplete(CollectionStop::SourceNotReady),
+            status: CollectionStatus::Incomplete(CollectionStop::ClockMovedBack),
             native_coverage: None,
             unavailable_sources: vec![],
             untracked_sessions: None,

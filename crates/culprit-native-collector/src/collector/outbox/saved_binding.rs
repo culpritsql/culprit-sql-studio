@@ -18,7 +18,7 @@ pub(crate) fn for_capture(capture: &Capture) -> Option<SavedBindingSeal> {
 
 pub(super) fn require_matches(binding: Option<&SavedBindingSeal>, capture: &Capture) -> Result<()> {
     if binding != for_capture(capture).as_ref() {
-        return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.saved_binding_matches"));
+        return Err(locate_error!(problem(OutboxProblem::OtherBinding), "outbox.receipt.saved_binding_matches"));
     }
     Ok(())
 }

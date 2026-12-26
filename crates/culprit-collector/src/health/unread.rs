@@ -81,7 +81,7 @@ impl State {
 impl Schedule {
     /// Its server answered and nothing went wrong since, and the next read isn't allowed yet.
     fn rests_by_itself(&self, now: Instant) -> bool {
-        let went_well = matches!(self.stopped, None | Some(CollectionStop::SourceNotReady));
+        let went_well = self.stopped.is_none_or(CollectionStop::is_only_early);
         self.last_answer.is_some() && went_well && self.rests_until.is_some_and(|until| until > now)
     }
 }

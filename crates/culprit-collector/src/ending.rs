@@ -36,6 +36,7 @@ impl Ending {
                 | OutboxProblem::BytesFull
                 | OutboxProblem::RecoveryRequired
                 | OutboxProblem::Integrity
+                | OutboxProblem::OtherBinding
                 | OutboxProblem::OnlyArchiveIntact
                 | OutboxProblem::UnsupportedFormat
                 | OutboxProblem::MissingCapture
@@ -51,8 +52,11 @@ impl Ending {
                 | DeliveryProblem::Capacity
                 | DeliveryProblem::Storage
                 | DeliveryProblem::Transport
+                | DeliveryProblem::ArchiveSignIn
+                | DeliveryProblem::WarehouseSignIn
                 | DeliveryProblem::NotReady
-                | DeliveryProblem::UnsupportedSchema => None,
+                | DeliveryProblem::UnsupportedSchema
+                | DeliveryProblem::OtherColumns => None,
             },
             ErrorDetail::CollectionStopped(stop) => match stop {
                 CollectionStop::CancellationUnconfirmed => Some(Self::WorkUnconfirmed),
@@ -69,6 +73,7 @@ impl Ending {
                 | CollectionStop::SourceChanged
                 | CollectionStop::SourceUnavailable
                 | CollectionStop::SourceNotReady
+                | CollectionStop::ClockMovedBack
                 | CollectionStop::StorageFailed
                 | CollectionStop::InvalidPage
                 | CollectionStop::MissingDefinitions
@@ -80,7 +85,9 @@ impl Ending {
             | ErrorDetail::ActualPlanIdentityUnverified
             | ErrorDetail::ConnectionSecurity
             | ErrorDetail::SourceAdmissionBusy
-            | ErrorDetail::SessionActionChanged => None,
+            | ErrorDetail::SessionActionChanged
+            | ErrorDetail::ConnectionNotFound
+            | ErrorDetail::ConnectionStoreUnreadable => None,
         }
     }
 }

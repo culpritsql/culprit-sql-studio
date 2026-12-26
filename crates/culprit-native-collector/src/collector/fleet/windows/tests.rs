@@ -1,5 +1,4 @@
 use super::*;
-use culprit_collector::service::CLOCK_MOVED_BACK;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
@@ -86,11 +85,10 @@ fn expired_backfill_is_an_explicit_gap_and_a_failed_window_is_never_silently_ski
 }
 #[test]
 fn clock_rollback_and_invalid_saved_times_never_move_a_confirmed_cursor_backwards() {
-    for (at, locator) in [("2026-11-11T00:00:00Z", Some(CLOCK_MOVED_BACK)), ("bad", None)] {
+    for (at, waits) in [("2026-11-11T00:00:00Z", true), ("bad", false)] {
         let checkpoint = Checkpoint { last_until: Some(at.into()), ..Default::default() };
         let error = request(&schedule(), &CollectionSubject::Database, &checkpoint, now()).unwrap_err();
-        let rule = error.diagnostic().and_then(|diagnostic| diagnostic.code_rule());
-        assert_eq!(rule.as_ref().map(|rule| rule.as_str()), locator);
+        assert_eq!(error.detail == CollectionStop::ClockMovedBack.error().detail, waits, "{at}");
     }
 }
 

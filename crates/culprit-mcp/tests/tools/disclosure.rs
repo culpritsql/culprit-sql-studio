@@ -783,7 +783,10 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
         assert!(error, "{tool}");
         assert_eq!(
             value["error"],
-            json!(culprit_model::error::Error::internal(culprit_model::t!("mcp.error.store_unavailable")))
+            json!(
+                culprit_model::error::Error::internal(culprit_model::t!("mcp.error.store_unavailable"))
+                    .with_detail(culprit_model::ErrorDetail::ConnectionStoreUnreadable)
+            )
         );
         assert_no_literals(&value);
     }

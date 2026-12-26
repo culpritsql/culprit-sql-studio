@@ -106,7 +106,7 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
         let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
         assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
         scheduler.finish(Duration::ZERO, Outcome::after_stop(stop, code, source_work)).unwrap();
-        let is_late = stop == Stop::SourceNotReady && source_work == Some(SourceWorkState::Quiescent);
+        let is_late = stop.is_only_early() && source_work == Some(SourceWorkState::Quiescent);
         // The refusal of a busy server is no failure of the read.
         let has_failed = !is_late && !busy.contains(&stop);
         assert_eq!(scheduler.jobs[0].failures, u32::from(has_failed), "{stop:?}");
@@ -114,8 +114,8 @@ fn a_failure_is_the_reads_own_only_when_the_read_has_ended_and_the_server_answer
     };
     let failed = Some(ErrorCode::QueryFailed);
     let settled = Some(SourceWorkState::Quiescent);
-    // Samples that the server hasn't written yet are no failure at all.
-    for stop in own.into_iter().chain([Stop::SourceNotReady]) {
+    // Samples that the server hasn't written yet are no failure at all, nor is a clock that was set back.
+    for stop in own.into_iter().chain([Stop::SourceNotReady, Stop::ClockMovedBack]) {
         assert_eq!(waits(stop, failed, settled), seconds(2), "{stop:?}");
     }
     for stop in shared {

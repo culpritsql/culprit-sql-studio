@@ -1,5 +1,9 @@
 use super::*;
-use culprit_model::{error::HttpFailure, error_detail::CollectionStop, locate_error};
+use culprit_model::{
+    error::HttpFailure,
+    error_detail::{CollectionStop, DeliveryProblem},
+    locate_error,
+};
 
 const MINUTE: i64 = 60_000;
 const NOW: i64 = 1_700_000_000_000;

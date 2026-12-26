@@ -10,9 +10,8 @@ use tokio_util::sync::CancellationToken;
 
 pub use culprit_collector::failing::Stage;
 pub use culprit_collector::service::{
-    ArchiveOutage, CLOCK_MOVED_BACK, DatabaseChange, DeliveryJournalRole, FailedWork, GroupWait, ServiceReporter,
-    SourceNotice, UnreadableRecord, UnusableEvidence, WaitReason, database_text, name_text, report_saved_quarantines,
-    run_delivery,
+    ArchiveOutage, DatabaseChange, DeliveryJournalRole, FailedWork, GroupWait, ServiceReporter, SourceNotice,
+    UnreadableRecord, UnusableEvidence, WaitReason, database_text, name_text, report_saved_quarantines, run_delivery,
 };
 
 mod lost_answers;
