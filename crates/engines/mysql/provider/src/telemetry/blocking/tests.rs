@@ -538,7 +538,7 @@ async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_th
 #[tokio::test]
 async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries() {
     for (has_list, queries) in [(false, 39), (true, 47)] {
-        let (_, mut reader) = row_lock(false).await;
+        let (_, mut reader) = row_lock(RowHolder::Asleep).await;
         reader.io.replies[4] =
             Ok(vec![Rec::from_values(vec![("enabled", if has_list { "YES" } else { "NO" }.into())])]);
         let named = metadata_edge().with_fields(&[
