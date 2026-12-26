@@ -196,7 +196,7 @@ async fn recovery_retires_only_the_unstarted_second_question_and_retains_initial
     frame.at = "2020-01-01T12:02:00Z".into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     let recovered = super::temporary::latest_history_episode(&runtime, &first.id).await;
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(recovered.recovery.is_some());

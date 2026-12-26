@@ -198,7 +198,7 @@ async fn qualified_complete_actor_disappearance_stops_new_worker_escalation_and_
     let mut runtime = Runtime::from_fixture(fixture(false, false).await).await;
     let original = owed(&runtime).await.into_iter().next().unwrap();
     let before = runtime.native_calls();
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     assert!(!runtime.enroll().await);
     let recovered = answered(&runtime).await;
     assert_eq!(recovered.first, original.first);
@@ -325,7 +325,7 @@ async fn a_refusal_stays_the_reason_through_the_next_poll_and_the_end_of_its_inc
     runtime.next_baseline(same).await;
     let [still_waiting] = owed(&runtime).await.try_into().unwrap();
     assert_eq!(state(&still_waiting), reason);
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     let ended = answered(&runtime).await;
     assert_eq!((ended.lifecycle, state(&ended)), (DiagnosticLifecycle::Resolved, reason));
     let question = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);

@@ -135,15 +135,16 @@ async fn native_log_wait_routes_directly_to_one_authenticated_component_capture_
 async fn a_resolved_log_incident_still_owes_its_one_original_component_question() {
     let mut runtime = Runtime::from_fixture(fixture(true).await).await;
     let original = log_episode(&mut runtime).await;
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     let recovered = log_episode(&mut runtime).await;
     assert_eq!(recovered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(recovered.first, original.first);
     assert!(recovered.has_owed_question());
+    let before = runtime.native_calls();
     assert!(runtime.enroll().await);
     let intent = runtime.fixture.journal.focused_intents().await.unwrap().remove(0);
     assert_eq!(intent.focus.parent(), &original.first);
-    assert_eq!(runtime.native_calls(), [2; 5], "planning reads original sealed facts without native work");
+    assert_eq!(runtime.native_calls(), before, "planning reads original sealed facts without native work");
 }
 
 #[tokio::test]

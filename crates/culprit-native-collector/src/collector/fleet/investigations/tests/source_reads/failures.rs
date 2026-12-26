@@ -41,7 +41,7 @@ async fn unqualified_or_refused_native_history_cost_never_constructs_a_source() 
 async fn quiet_original_wait_retains_owed_context_and_does_not_reopen_the_gateway_question() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
     let original = gateway_answer(&mut runtime).await;
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     let quiet = episode(&mut runtime).await;
     assert_eq!(quiet.lifecycle, DiagnosticLifecycle::Resolved);
     assert!(quiet.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).unwrap().needs_work());

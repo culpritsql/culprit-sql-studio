@@ -167,9 +167,9 @@ impl Runtime {
         self.next_baseline(vec![]).await;
     }
 
-    /// A page that many wait for is quiet between two waits. So its incident ends only when polls saw nobody wait for it
-    /// for fifteen minutes.
-    async fn fifteen_quiet_minutes(&mut self) {
+    /// What many wait for, such as a page or a worker, is quiet between two waits. So its incident ends only when polls saw
+    /// nobody wait for it for fifteen minutes.
+    pub(super) async fn fifteen_quiet_minutes(&mut self) {
         for _ in 0..8 {
             self.baseline_after(chrono::Duration::minutes(2), vec![]).await;
         }

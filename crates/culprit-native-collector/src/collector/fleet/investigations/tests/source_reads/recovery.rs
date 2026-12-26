@@ -236,7 +236,7 @@ async fn ready_before_completion_survives_restart_and_settles_only_after_exact_o
         let mut runtime = Runtime::from_fixture(fixture().await).await;
         let original = gateway_answer(&mut runtime).await;
         if quiet {
-            runtime.complete_empty_baseline().await;
+            runtime.fifteen_quiet_minutes().await;
         }
         assert!(runtime.enroll().await);
         let job = runtime.take_focus().await;
@@ -457,7 +457,7 @@ async fn archived_quiet_result_releases_its_one_capture_pin_and_charge_after_his
     let owner = store.acquire().await.unwrap();
     let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     gateway_answer(&mut runtime).await;
-    runtime.complete_empty_baseline().await;
+    runtime.fifteen_quiet_minutes().await;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
