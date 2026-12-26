@@ -1,6 +1,6 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
-    ClientName, Error, Result,
+    ClientName, Error, QueryHash, Result,
     deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for},
     message,
     plan::deadlock::redact_for_policy,
@@ -127,7 +127,7 @@ fn attr(node: Node, name: &str) -> Option<String> {
 /// What a graph says about the statement with which a process waited.
 struct Ran {
     text: Option<String>,
-    query_hash: Option<String>,
+    query_hash: Option<QueryHash>,
     is_only_batch: bool,
     procedure: Option<String>,
 }
@@ -151,18 +151,10 @@ impl Ran {
         Self {
             is_only_batch: !is_its_own && text.is_some(),
             text,
-            query_hash: waited.and_then(|frame| hex(frame, "queryhash")),
+            query_hash: waited.and_then(|frame| QueryHash::read(&attr(frame, "queryhash")?)),
             procedure,
         }
     }
-}
-
-/// As the server's views and Query Store write it. Zeros stand for one that isn't known.
-fn hex(node: Node, name: &str) -> Option<String> {
-    let value = attr(node, name)?;
-    let digits = value.strip_prefix("0x").unwrap_or(&value);
-    let is_known = digits.bytes().all(|byte| byte.is_ascii_hexdigit()) && digits.bytes().any(|byte| byte != b'0');
-    is_known.then(|| digits.to_ascii_uppercase())
 }
 
 /// Decode one supplied graph. Native adapters validate their event clock and position before calling this parser.

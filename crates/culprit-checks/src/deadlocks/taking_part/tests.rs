@@ -1,6 +1,7 @@
 use super::*;
 use crate::blocking::made_up_engine::event_receipt;
 use culprit_check_kit::test_support::profile::engine;
+use culprit_model::QueryHash;
 
 const AT: Option<&str> = Some("2026-10-11T11:00:00Z");
 
@@ -13,6 +14,11 @@ fn process(id: &str, statement: Option<&str>) -> DeadlockProcess {
         database: Some("shop".into()),
         ..Default::default()
     }
+}
+
+/// As different as the sessions.
+fn hash(session: &str) -> String {
+    format!("{session:0>16}")
 }
 
 fn lock(process: &str, mode: Option<&str>) -> LockHolder {
@@ -145,7 +151,7 @@ fn both_sessions_and_both_locks_stay_however_long_the_statements_are() {
         graph.processes[0].statement = Some(format!("UPDATE shop.items SET state = {}", "x".repeat(own)));
         graph.processes[1].statement = Some(format!("UPDATE shop.orders SET state = {}", "y".repeat(other)));
         for process in &mut graph.processes {
-            process.query_hash = Some(format!("5F{}", process.id));
+            process.query_hash = process.session.as_deref().and_then(|session| QueryHash::read(&hash(session)));
         }
         let taken = of(&graph);
         assert_eq!((taken.entries.len(), taken.edges.len(), taken.omitted_entries), (2, 2, 0));
@@ -153,7 +159,7 @@ fn both_sessions_and_both_locks_stay_however_long_the_statements_are() {
         for (session, table) in [("61", "shop.items"), ("62", "shop.orders")] {
             let statement = sql_of(&taken, session);
             assert!(statement.sql.shown_text().unwrap().contains(table));
-            assert_eq!(statement.query_hash, Some(format!("5Fprocess{session}")), "it finds the rest");
+            assert_eq!(statement.query_hash, Some(hash(session)), "it finds the rest");
         }
     }
     let short = of(&two_updates(AT));
@@ -167,15 +173,15 @@ fn a_statement_without_a_text_of_its_own_shows_the_batch_and_keeps_its_hash() {
     let batch = "SET NOCOUNT ON; UPDATE shop.items SET state = 1";
     graph.processes[0].statement = Some(batch.into());
     graph.processes[0].is_only_batch = true;
-    graph.processes[0].query_hash = Some("5F61".into());
+    graph.processes[0].query_hash = QueryHash::read(&hash("61"));
     graph.processes[1].statement = None;
-    graph.processes[1].query_hash = Some("5F62".into());
+    graph.processes[1].query_hash = QueryHash::read(&hash("62"));
     let taken = of(&graph);
     let (sent, nameless) = (sql_of(&taken, "61"), sql_of(&taken, "62"));
     assert!(!sent.sql.is_available() && !nameless.sql.is_available());
     let shown = sent.code.as_ref().and_then(RequestCode::batch).unwrap();
     assert_eq!(shown, &DefinitionPayload::sql_with_grammar(batch, engine().grammar()));
     assert!(shown.whole_text().unwrap().ends_with("; UPDATE shop.items SET state = ?"));
-    assert_eq!((sent.query_hash.as_deref(), nameless.query_hash.as_deref()), (Some("5F61"), Some("5F62")));
+    assert_eq!([&sent.query_hash, &nameless.query_hash], [&Some(hash("61")), &Some(hash("62"))]);
     assert!(sent.is_known() && nameless.is_known() && nameless.code.is_none());
 }

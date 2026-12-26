@@ -72,6 +72,7 @@ pub mod products;
 pub mod profile;
 mod provenance;
 pub mod proxy_endpoint;
+mod query_hash;
 #[cfg_attr(culprit_browser_catalog, path = "redact/recorded.rs")]
 pub mod redact;
 pub use redact::REDACTED_PLACEHOLDER;
@@ -201,6 +202,7 @@ pub use presentation::*;
 pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
+pub use query_hash::QueryHash;
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};

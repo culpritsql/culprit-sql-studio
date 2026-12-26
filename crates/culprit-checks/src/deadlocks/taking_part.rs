@@ -166,7 +166,7 @@ impl Case<'_> {
         } else {
             DerivedStatement::new(text)
         };
-        statement.query_hash.clone_from(&process.query_hash);
+        statement.query_hash = process.query_hash.map(Into::into);
         statement.observed_at.clone_from(&self.at);
         Some(statement)
     }

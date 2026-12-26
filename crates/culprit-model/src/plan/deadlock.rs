@@ -9,7 +9,9 @@ use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
 use crate::redact::public;
-use crate::{Digest, LocalizedText, MeasurementScope, SharedResourceIdentity, catalog_key, hide_secrets, key, t};
+use crate::{
+    Digest, LocalizedText, MeasurementScope, QueryHash, SharedResourceIdentity, catalog_key, hide_secrets, key, t,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -27,7 +29,7 @@ pub struct DeadlockProcess {
     /// hash, with its whole text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub query_hash: Option<String>,
+    pub query_hash: Option<QueryHash>,
     /// The server had no text of the statement that waited. Then `statement` is all that the session sent, or the call around
     /// it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -58,14 +58,19 @@ fn a_deadlock_keeps_the_hash_of_the_statement_that_waited_and_says_if_its_text_i
         let xml = format!("<deadlock><process-list>{process}</process-list></deadlock>");
         let graph = parse_deadlock_xml(&xml, "pasted").unwrap().remove(0);
         let [process] = graph.processes.as_slice() else { panic!("{graph:?}") };
-        assert_eq!(process.query_hash.as_deref(), Some("EF52B103E8B9B8CA"), "as Query Store writes it");
+        let hash = process.query_hash.unwrap().to_string();
+        assert_eq!(hash, "EF52B103E8B9B8CA", "as Query Store writes it");
         assert_eq!((process.statement.as_deref(), process.is_only_batch), (Some(text), is_only_batch), "{stack}");
     }
-    // Zeros are how the server says that it knows none.
-    let unknown = r#"<deadlock><process-list><process id="p"><executionStack>
-        <frame queryhash="0x0000000000000000">unknown</frame></executionStack></process></process-list></deadlock>"#;
-    let graph = parse_deadlock_xml(unknown, "pasted").unwrap().remove(0);
-    assert_eq!((&graph.processes[0].query_hash, graph.processes[0].is_only_batch), (&None, false), "there is no text");
+    // Zeros are how the server says that it knows none. A pasted graph can have anything there.
+    for unknown in ["0x0000000000000000", "0xef52", "hash;Pwd=SECRET1"] {
+        let xml = format!(
+            r#"<deadlock><process-list><process id="p"><executionStack>
+            <frame queryhash="{unknown}">unknown</frame></executionStack></process></process-list></deadlock>"#
+        );
+        let graph = parse_deadlock_xml(&xml, "pasted").unwrap().remove(0);
+        assert_eq!((graph.processes[0].query_hash, graph.processes[0].is_only_batch), (None, false), "{unknown}");
+    }
 }
 
 /// A graph prints names without their quotes.

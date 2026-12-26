@@ -1043,7 +1043,8 @@ mod tests {
             session: Some(name("session")),
             victim: true,
             statement: Some(sql("statement")),
-            query_hash: Some(name("query_hash")),
+            // Its type takes nothing but a hash.
+            query_hash: culprit_model::QueryHash::read("0xEF52B103E8B9B8CA"),
             is_only_batch: true,
             procedure: Some(value("procedure")),
             login: client("login"),
@@ -1118,6 +1119,7 @@ mod tests {
         }
         assert!(!masked.contains("VALUE_"), "{masked}");
         assert!(masked.contains("SELECT id FROM dbo.orders WHERE note = "), "{masked}");
+        assert!(masked.contains(r#""query_hash":"EF52B103E8B9B8CA""#), "{masked}");
         let recorded = [
             "id",
             "statement",
