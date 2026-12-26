@@ -91,7 +91,7 @@ impl Polled {
     async fn name_prepared<R: QueryRead>(&mut self, reader: &mut R) {
         let unnamed = prepared_transactions::behind_unnamed(self.frame.rows.iter_mut());
         if prepared_transactions::name(reader, unnamed).await.is_err() {
-            prepared_transactions::not_answered(prepared_transactions::behind_unnamed(self.frame.rows.iter_mut()));
+            prepared_transactions::not_told(prepared_transactions::behind_unnamed(self.frame.rows.iter_mut()));
         }
     }
 

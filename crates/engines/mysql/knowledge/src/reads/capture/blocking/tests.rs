@@ -327,7 +327,7 @@ fn a_session_is_never_told_to_wait_for_itself_and_the_rest_is_answered() {
 #[test]
 fn a_prepared_transaction_is_named_as_what_it_is_and_by_its_name_if_the_server_tells_it() {
     use crate::reads::native::locks::prepared::Prepared;
-    use culprit_model::derived_diagnosis::DerivedUnseen;
+    use culprit_model::derived_diagnosis::{DerivedUnseen, PreparedTransaction};
     use culprit_protocol::activity::TransactionWaitOwner;
     let seen = waits_for_a_row(|| vec![row_edge(0u64, Value::Null)], || vec![updating()], vec![]);
     assert_eq!((seen.status, seen.missing(None)), (BlockingClosureStatus::Observed, vec![]));
@@ -335,11 +335,15 @@ fn a_prepared_transaction_is_named_as_what_it_is_and_by_its_name_if_the_server_t
     assert!(participants::waits_for_prepared(&seen.frame));
 
     let owned_by = |owner| [ActivityWaitOwner::Transaction { native_id: "trx 1943".into(), owner }];
-    let as_order = DerivedUnseen::Prepared { name: Some("'order-7'".into()) };
+    let as_order = PreparedTransaction::Named {
+        name: "'order-7'".into(),
+        commit: "XA COMMIT 'order-7'".into(),
+        roll_back: "XA ROLLBACK 'order-7'".into(),
+    };
     for (told, owner, unseen) in [
         (Prepared::Only("'order-7'".into()), TransactionWaitOwner::Prepared, Some(as_order)),
-        (Prepared::Several, TransactionWaitOwner::Prepared, None),
-        (Prepared::NotTold, TransactionWaitOwner::Prepared, None),
+        (Prepared::Several, TransactionWaitOwner::Prepared, Some(PreparedTransaction::OneOfSeveral)),
+        (Prepared::NotTold, TransactionWaitOwner::Prepared, Some(PreparedTransaction::NotTold)),
         // What a crash left open, before the server undoes it.
         (Prepared::None, TransactionWaitOwner::Recovery, None),
     ] {
@@ -347,7 +351,11 @@ fn a_prepared_transaction_is_named_as_what_it_is_and_by_its_name_if_the_server_t
         participants::name_prepared(&mut frame, &told);
         let [row] = frame.rows.as_slice() else { panic!("only the one that asks") };
         assert_eq!(row.wait.as_ref().unwrap().owners, owned_by(owner), "{told:?}");
-        assert_eq!(row.session_context.unseen_owners.get("trx 1943"), unseen.as_ref(), "{told:?}");
+        assert_eq!(
+            row.session_context.unseen_owners.get("trx 1943"),
+            unseen.map(DerivedUnseen::Prepared).as_ref(),
+            "{told:?}"
+        );
     }
 }
 

@@ -7,7 +7,7 @@ use culprit_model::{
     derived_diagnosis::{
         AnsweredStatementKind, DerivedAttributionStatus as Status, DerivedClaimKind, DerivedLockBasis,
         DerivedObjectKind, DerivedPartKind, DerivedParticipantRole as Role, DerivedPlanLink, DerivedSessionState,
-        DerivedUnseen, DerivedWaitBasis, UnnamedTransaction,
+        DerivedUnseen, DerivedWaitBasis, PreparedTransaction,
     },
     finding::Confidence,
     i18n::{Message, MessageValue},
@@ -236,17 +236,18 @@ pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
         DerivedUnseen::NotListed => message!("view.case.unseen.not_listed"),
         DerivedUnseen::OnNode { node } => message!("view.case.unseen.on_node", node = MessageValue::name(node)),
         DerivedUnseen::NoSessionShowsIt => message!("view.case.unseen.no_session_shows_it"),
-        DerivedUnseen::Prepared { name: Some(name) } => {
-            message!("view.case.unseen.prepared_as", name = MessageValue::name(name))
-        }
-        DerivedUnseen::Prepared { name: None } => message!("view.case.unseen.prepared"),
-        DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::OneOfSeveral } => {
+        DerivedUnseen::Prepared(PreparedTransaction::Named { name, commit, roll_back }) => message!(
+            "view.case.unseen.prepared_as",
+            name = MessageValue::name(name),
+            commit = MessageValue::name(commit),
+            roll_back = MessageValue::name(roll_back)
+        ),
+        DerivedUnseen::Prepared(PreparedTransaction::NotAsked) => message!("view.case.unseen.prepared"),
+        DerivedUnseen::Prepared(PreparedTransaction::NotTold) => message!("view.case.unseen.prepared_not_told"),
+        DerivedUnseen::Prepared(PreparedTransaction::OneOfSeveral) => {
             message!("view.case.unseen.prepared_one_of_several")
         }
-        DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::Ended } => message!("view.case.unseen.prepared_ended"),
-        DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::NotAnswered } => {
-            message!("view.case.unseen.prepared_not_answered")
-        }
+        DerivedUnseen::Prepared(PreparedTransaction::Ended) => message!("view.case.unseen.prepared_ended"),
     });
     let mut roles: Vec<Message> = Vec::new();
     for role in participant.all_roles() {

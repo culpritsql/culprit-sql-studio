@@ -4,10 +4,7 @@ use super::{
     Case, DerivedActor, DerivedParticipant, DerivedWaitEdge,
     merge::{absorb, agree},
 };
-use culprit_model::{
-    Result, UtcInstant,
-    derived_diagnosis::{DerivedUnseen, UnnamedTransaction},
-};
+use culprit_model::{Result, UtcInstant, derived_diagnosis::DerivedUnseen};
 use culprit_protocol::{
     ActivityWaitOwner, TransactionWaitOwner,
     derived_diagnosis::participants::{DerivedWaitBlocker, DerivedWhen},
@@ -42,8 +39,11 @@ impl Case {
             let mut seen = entry.clone();
             seen.roles.retain(|at| at.when == *when);
             if let Some(named) = self.participants.entries.iter_mut().find(|entry| entry.id() == name) {
-                if says_more(seen.unseen.as_ref()) > says_more(named.unseen.as_ref()) {
-                    named.unseen.clone_from(&seen.unseen);
+                if let (Some(DerivedUnseen::Prepared(known)), Some(DerivedUnseen::Prepared(other))) =
+                    (&mut named.unseen, &seen.unseen)
+                    && *known < *other
+                {
+                    known.clone_from(other);
                 }
                 absorb(named, seen)?;
             }
@@ -105,15 +105,6 @@ fn is_one_wait(one: &DerivedWaitEdge, other: &DerivedWaitEdge) -> bool {
     lasted.is_some_and(|lasted| i64::try_from(lasted.get()).is_ok_and(|lasted| lasted >= between))
         && agree(&one.wait_type, &other.wait_type)
         && agree(&one.mode, &other.mode)
-}
-
-fn says_more(unseen: Option<&DerivedUnseen>) -> u8 {
-    match unseen {
-        Some(DerivedUnseen::Prepared { name: Some(_) }) => 3,
-        Some(DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::NotAnswered }) => 1,
-        Some(DerivedUnseen::PreparedUnnamed { .. }) => 2,
-        _ => 0,
-    }
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use crate::reads::fixture_owner;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::{
     CollectionStop,
-    activity::{MissingPart, MissingReason},
+    activity::{ActivityWaitOwner, MissingPart, MissingReason},
     text_query::Row,
 };
 use std::collections::VecDeque;
@@ -402,6 +402,46 @@ async fn sessions_stay_when_a_part_of_the_answer_about_them_does_not_come() {
     }
     let mut reader = Reader { replies: a_wait().into(), ..Default::default() };
     assert!(view(&mut reader, Environment::Production).await.unwrap().missing.is_empty());
+}
+
+/// A live view has one line for each blocker, so the name that ends the transaction stands beside its number.
+#[tokio::test]
+async fn a_prepared_transaction_is_named_in_the_view_or_the_view_says_why_not() {
+    let lock = |number: &str, xid: &str, gid: &str| {
+        row(&[
+            ("pid", Some("42")),
+            ("wanted", Some("ShareLock")),
+            ("granted", Some("RowExclusiveLock")),
+            ("number", Some(number)),
+            ("xid", Some(xid)),
+            ("gid", Some(gid)),
+        ])
+    };
+    let without = "A session here waits for a prepared transaction that has no name in this view. ";
+    let ended = "It had ended before Culprit asked the server which one it was.";
+    let several = "The server lists several that can have the lock, and nothing says which of them it is.";
+    let late = MissingPart { part: AnswerPart::TransactionName, reason: MissingReason::NotInTime };
+    let texts = MissingPart { part: AnswerPart::Statements, reason: MissingReason::NotInTime };
+    for (answer, blocker, note, missing) in [
+        (Ok(vec![lock("3/9", "1943", "it's order-7")]), "xid 1943 ('it''s order-7')", None, vec![]),
+        (Ok(vec![]), "0", Some(ended), vec![]),
+        (Ok(vec![lock("3/9", "1943", "a"), lock("3/9", "1950", "b")]), "0", Some(several), vec![]),
+        (Err(CollectionStop::TimedOut.error()), "0", None, vec![late, texts]),
+    ] {
+        let mut replies = a_wait();
+        replies[2] = Ok(vec![row(&[("pid", Some("42")), ("owners", Some("[0]"))])]);
+        // No session has the process ID 0, so nobody looks for one.
+        replies.remove(3);
+        replies.insert(4, answer);
+        let mut reader = Reader { replies: replies.into(), ..Default::default() };
+        let live = view(&mut reader, Environment::Production).await.unwrap();
+        assert_eq!(live.sessions[0].blocked_by.as_deref(), Some(blocker));
+        let owner = culprit_protocol::TransactionWaitOwner::Prepared;
+        assert_eq!(live.unresolved_owners, [ActivityWaitOwner::Transaction { native_id: blocker.into(), owner }]);
+        let notes: Vec<_> = live.notes.iter().map(|note| note.as_str().to_owned()).collect();
+        assert_eq!(notes, note.map(|note| format!("{without}{note}")).into_iter().collect::<Vec<_>>());
+        assert_eq!(live.missing, missing);
+    }
 }
 
 #[tokio::test]

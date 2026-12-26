@@ -3,7 +3,7 @@ use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, GrammarProfile, NativeIdentity, Result,
-    derived_diagnosis::DerivedUnseen,
+    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
     identity::valid_activity_label,
     parse_utc_instant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -161,6 +161,7 @@ impl NativeSessionDetails for BackendSample {
                 is_name(transaction)
                     && match why {
                         DerivedUnseen::OnNode { node } => is_name(node),
+                        DerivedUnseen::Prepared(PreparedTransaction::Named { name, .. }) => is_name(name),
                         _ => true,
                     }
             })
@@ -214,6 +215,11 @@ impl NativeSessionDetails for BackendSample {
 
     fn hide_for_sharing(&mut self) {
         culprit_model::hide_secrets(&mut self.database_name);
+        for why in self.unseen_owners.values_mut() {
+            if let DerivedUnseen::Prepared(prepared) = why {
+                prepared.hide_secrets();
+            }
+        }
     }
 }
 

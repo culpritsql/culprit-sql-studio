@@ -188,12 +188,15 @@ impl Session {
             }
             _ if sql == family::catalog::statistics_visibility_sql() => vec![row(&[("visible", Some("t"))])],
             _ if sql == backend_activity::blocking_edges_sql() => {
-                vec![row(&[("pid", Some("42")), ("owners", Some("[43]"))])]
+                vec![row(&[("pid", Some("42")), ("owners", Some("[0,43]"))])]
             }
-            _ if is(backend_activity::blocking_owner_context_sql(version, &[43].into()))
-                || is(backend_activity::poll_blockers_sql(version, activity::MAX_BLOCKERS)) =>
-            {
+            _ if is(backend_activity::blocking_owner_context_sql(version, &[43].into())) => {
                 vec![session("43", version)]
+            }
+            _ if is(backend_activity::poll_blockers_sql(version, activity::MAX_BLOCKERS)) => {
+                let prepared =
+                    [("observed_at", AT), ("owner_pid", "0"), ("blockers", "2"), ("blocking_waiters", "[42]")];
+                vec![session("43", version), row(&prepared.map(|(name, value)| (name, Some(value))))]
             }
             _ if sql.starts_with("WITH k AS ") => vec![self.host.survey()],
             _ if sql.contains("cleanup_holders") => vec![row(&[
@@ -215,7 +218,8 @@ impl Session {
     }
 }
 
-/// Session 42 waits for a snapshot that session 43 holds, and overflowed its subtransaction cache.
+/// Session 42 waits for a snapshot that session 43 holds, and overflowed its subtransaction cache. A prepared transaction
+/// is in its way, too.
 fn session(pid: &str, version: u32) -> Row {
     let waits = pid == "42";
     row(&[
@@ -234,7 +238,7 @@ fn session(pid: &str, version: u32) -> Row {
         ("wait_event", waits.then_some("virtualxid")),
         ("lock_wait_ms", waits.then_some("60000")),
         ("owner_pid", Some(pid)),
-        ("blockers", Some("1")),
+        ("blockers", Some("2")),
         ("blocking_waiters", Some("[42]")),
         ("native_backend_id", Some("7")),
         ("native_cached_subxids", Some("64")),

@@ -7,7 +7,9 @@ use super::waits::{WaitGroup, Waits, is_own_request, session_party, waited_ms};
 use crate::case::{may_be_responsible, shorten_texts};
 use culprit_model::{
     ActivityKey, Counter, Result,
-    derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis},
+    derived_diagnosis::{
+        DerivedParticipantRole as Role, DerivedSessionState, DerivedUnseen, DerivedWaitBasis, PreparedTransaction,
+    },
     plan::{DefinitionPayload, PayloadUnavailable},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -408,7 +410,7 @@ fn unseen<N: NativeSessionDetails, L: ActivityLock>(
             let mut behind = group.edges.iter().filter(|edge| edge.owner == Some(&node.party));
             let said = behind.find_map(|edge| edge.waiter.session_context.unseen_owner(native_id)).cloned();
             let is_prepared = *owner == TransactionWaitOwner::Prepared;
-            return said.or_else(|| is_prepared.then_some(DerivedUnseen::Prepared { name: None }));
+            return said.or_else(|| is_prepared.then_some(DerivedUnseen::Prepared(PreparedTransaction::NotAsked)));
         }
         ActivityWaitOwner::Unknown { .. } => return None,
     };

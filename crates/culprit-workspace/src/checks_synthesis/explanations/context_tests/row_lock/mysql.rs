@@ -53,7 +53,8 @@ async fn the_answer_names_the_prepared_transaction_that_no_session_works_in() {
     let told = told_of(RowHolder::Prepared, 990_300).await;
     assert_eq!(told.incident().case.status, DerivedAttributionStatus::ActorOnly, "{:#?}", told.incident().case);
     let said = "It was prepared for a two-phase commit as 'order-7', so no session works in it. It keeps its locks until \
-                somebody commits it or rolls it back by that name.";
+                somebody ends it. Find out from the application that prepared it how it was to end. Then run XA COMMIT \
+                'order-7' or XA ROLLBACK 'order-7'.";
     blames_a_prepared_transaction(&told, "1", "trx 420", said);
     assert_eq!(told.basis.records().len(), 1, "the poll saw only the session that waits");
 }

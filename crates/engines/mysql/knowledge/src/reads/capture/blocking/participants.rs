@@ -2,7 +2,7 @@
 use super::*;
 use crate::reads::{native::locks::prepared::Prepared, session::missing_reason};
 use culprit_model::{
-    derived_diagnosis::DerivedUnseen,
+    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
     plan::{DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
@@ -129,15 +129,17 @@ pub(super) fn name_prepared(frame: &mut Frame, prepared: &Prepared) {
             else {
                 continue;
             };
-            match prepared {
-                Prepared::Only(name) => {
-                    let why = DerivedUnseen::Prepared { name: Some(name.clone()) };
-                    row.session_context.unseen_owners.insert(native_id.clone(), why);
-                }
+            let known = match prepared {
+                Prepared::Only(name) => PreparedTransaction::named(name.clone(), ["XA COMMIT", "XA ROLLBACK"]),
                 // It was open at a crash, and the server hasn't begun to undo it yet.
-                Prepared::None => *owner = TransactionWaitOwner::Recovery,
-                Prepared::Several | Prepared::NotTold => {}
-            }
+                Prepared::None => {
+                    *owner = TransactionWaitOwner::Recovery;
+                    continue;
+                }
+                Prepared::Several => PreparedTransaction::OneOfSeveral,
+                Prepared::NotTold => PreparedTransaction::NotTold,
+            };
+            row.session_context.unseen_owners.insert(native_id.clone(), DerivedUnseen::Prepared(known));
         }
     }
 }

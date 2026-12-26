@@ -1,7 +1,7 @@
 use crate::reads::NativeEvidenceRow;
 use culprit_model::{
     ActivityKey, Counter, Result,
-    derived_diagnosis::DerivedUnseen,
+    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
     identity::{SessionLifecycle, valid_activity_label},
 };
 use culprit_protocol::{
@@ -167,8 +167,8 @@ impl NativeSessionDetails for MysqlSessionContext {
         culprit_model::hide_secrets(&mut self.default_database);
         culprit_model::hide_secrets(&mut self.request_schema);
         for why in self.unseen_owners.values_mut() {
-            if let DerivedUnseen::Prepared { name } = why {
-                culprit_model::hide_secrets(name);
+            if let DerivedUnseen::Prepared(prepared) = why {
+                prepared.hide_secrets();
             }
         }
     }
@@ -180,7 +180,10 @@ fn is_name(text: &str) -> bool {
 }
 
 fn is_said_well(why: &DerivedUnseen) -> bool {
-    matches!(why, DerivedUnseen::Prepared { name } if name.as_deref().is_none_or(is_name))
+    match why {
+        DerivedUnseen::Prepared(PreparedTransaction::Named { name, .. }) => is_name(name),
+        other => matches!(other, DerivedUnseen::Prepared(_)),
+    }
 }
 
 fn positive(value: &str) -> bool {

@@ -3,7 +3,7 @@ use crate::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTa
 use culprit_model::{ActivityKey, time::canonical_time};
 use culprit_protocol::{
     MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_NATIVE_RELATION_LOCK_MODES,
-    activity::{ActivityWaitOwner, NativeBlockingOwnerContext, NativeRelationLockEdge, TransactionWaitOwner},
+    activity::{ActivityWaitOwner, NativeBlockingOwnerContext, NativeRelationLockEdge},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -45,7 +45,7 @@ impl PostgresLockBlocker {
     }
     pub fn owner(&self) -> ActivityWaitOwner {
         if self.native_pid == "0" {
-            ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared }
+            crate::prepared_transactions::any()
         } else {
             ActivityWaitOwner::Session {
                 id: self.native_pid.clone(),

@@ -1106,6 +1106,7 @@ keys = [
   "provider.postgres.session.own",
   "provider.postgres.sessions.actions_need_connection",
   "provider.postgres.sessions.blockers_missing",
+  "provider.postgres.sessions.prepared_unnamed",
   "provider.postgres.sessions.waits_not_followed",
 ]
 

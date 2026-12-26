@@ -8,12 +8,12 @@ import type { DerivedImpact } from "../gen/DerivedImpact";
 import type { DerivedLockBasis } from "../gen/DerivedLockBasis";
 import type { DerivedNarrowing } from "../gen/DerivedNarrowing";
 import type { DerivedObjectKind } from "../gen/DerivedObjectKind";
+import type { DerivedPartKind } from "../gen/DerivedPartKind";
 import type { DerivedParticipant } from "../gen/DerivedParticipant";
 import type { DerivedParticipantRole } from "../gen/DerivedParticipantRole";
-import type { DerivedParticipants } from "../gen/DerivedParticipants";
 import type { DerivedParticipantStatement } from "../gen/DerivedParticipantStatement";
+import type { DerivedParticipants } from "../gen/DerivedParticipants";
 import type { DerivedRelation } from "../gen/DerivedRelation";
-import type { DerivedPartKind } from "../gen/DerivedPartKind";
 import type { DerivedSessionState } from "../gen/DerivedSessionState";
 import type { DerivedSharedWait } from "../gen/DerivedSharedWait";
 import type { DerivedSighting } from "../gen/DerivedSighting";
@@ -27,10 +27,11 @@ import type { DerivedWaitBasis } from "../gen/DerivedWaitBasis";
 import type { DerivedWaitEdge } from "../gen/DerivedWaitEdge";
 import type { DerivedWaiting } from "../gen/DerivedWaiting";
 import type { DerivedWhen } from "../gen/DerivedWhen";
-import type { KnownClient } from "../gen/KnownClient";
-import type { ListedMember } from "../gen/ListedMember";
 import type { HeldAmount } from "../gen/HeldAmount";
 import type { HeldUnit } from "../gen/HeldUnit";
+import type { KnownClient } from "../gen/KnownClient";
+import type { ListedMember } from "../gen/ListedMember";
+import type { PreparedTransaction } from "../gen/PreparedTransaction";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
@@ -60,6 +61,12 @@ const UNSEEN: Record<Extract<DerivedParticipant["unseen"], string>, string> = {
   "not-visible": key("view.case.unseen.not_visible"),
   "not-listed": key("view.case.unseen.not_listed"),
   "no-session-shows-it": key("view.case.unseen.no_session_shows_it"),
+};
+const PREPARED: Record<Extract<PreparedTransaction, string>, string> = {
+  "not-asked": key("view.case.unseen.prepared"),
+  "not-told": key("view.case.unseen.prepared_not_told"),
+  "one-of-several": key("view.case.unseen.prepared_one_of_several"),
+  ended: key("view.case.unseen.prepared_ended"),
 };
 const STATE: Record<DerivedSessionState, string> = {
   running: key("view.case.seen.running"),
@@ -300,8 +307,9 @@ const timesOf = (relations: DerivedRelation[]) => relations.map((relation) => re
 function unseenWords(why: NonNullable<DerivedParticipant["unseen"]>): string {
   if (typeof why === "string") return t(UNSEEN[why]);
   if ("on-node" in why) return t("view.case.unseen.on_node", { node: name(why["on-node"].node) });
-  const as = why.prepared.name;
-  return as == null ? t("view.case.unseen.prepared") : t("view.case.unseen.prepared_as", { name: name(as) });
+  if (typeof why.prepared === "string") return t(PREPARED[why.prepared]);
+  const { name: as, commit, roll_back } = why.prepared.named;
+  return t("view.case.unseen.prepared_as", { name: name(as), commit: name(commit), roll_back: name(roll_back) });
 }
 
 /** If it did something else at another time, each part has its time. */

@@ -61,6 +61,7 @@
   "provider.postgres.session.own": "Session {pid} is Culprit's own",
   "provider.postgres.sessions.actions_need_connection": "Culprit lost the connection that read these sessions, so it can't confirm that they are still the same and offers no way to cancel or end them. Refresh to try again.",
   "provider.postgres.sessions.blockers_missing": "A session here waits for more sessions than this view can show. It names {limit} of them.",
+  "provider.postgres.sessions.prepared_unnamed": "A session here waits for a prepared transaction that has no name in this view. {why, select, ended {It had ended before Culprit asked the server which one it was.} other {The server lists several that can have the lock, and nothing says which of them it is.}}",
   "provider.postgres.sessions.waits_not_followed": "Asked whom {asked} of the {waiting} waiting sessions wait for. The longest wait for each lock came first, and the others usually stand behind it.",
   "provider.postgres.shared_memory_allocations.permission_required": "Reading shared-memory allocations requires access to pg_shmem_allocations and the privileges of pg_read_all_stats.",
   "provider.postgres.shared_memory_allocations.unavailable_version": "Shared-memory allocation metadata requires PostgreSQL 13 or later.",

@@ -3,6 +3,7 @@ import type { DerivedParticipant } from "../gen/DerivedParticipant";
 import type { DerivedSharedWait } from "../gen/DerivedSharedWait";
 import type { DerivedSighting } from "../gen/DerivedSighting";
 import type { DerivedStatement } from "../gen/DerivedStatement";
+import type { PreparedTransaction } from "../gen/PreparedTransaction";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { SwitchOn } from "../gen/SwitchOn";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
@@ -68,9 +69,11 @@ test("a session on another node is named with its node", () => {
 
 test("a prepared transaction is told with the name that ends it, if the server says it", () => {
   const session = { ...participant(), roles: [] };
-  const told = (name: string | null) => partInCase({ ...session, unseen: { prepared: { name } } });
-  expect(told(null)).toContain("It was prepared for a two-phase commit, so no session works in it.");
-  expect(told("'order-7'")).toContain("It was prepared for a two-phase commit as 'order-7', so no session works in it.");
+  const told = (prepared: PreparedTransaction) => partInCase({ ...session, unseen: { prepared } });
+  expect(told("not-asked")).toContain("It was prepared for a two-phase commit, so no session works in it.");
+  expect(told("one-of-several")).toContain("nothing says which of them has the lock");
+  expect(told({ named: { name: "'order-7'", commit: "END WELL 'order-7'", roll_back: "END BADLY 'order-7'" } }))
+    .toContain("Then run END WELL 'order-7' or END BADLY 'order-7'.");
 });
 
 test("a count of everybody who waited says that not all of them are named", () => {

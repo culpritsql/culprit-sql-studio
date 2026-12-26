@@ -3,21 +3,24 @@
 use crate::{
     family::{
         activity::{BOUND_TARGETS_CTE, detail_target, target_params},
-        activity_point::BackendPoint,
+        activity_point::BackendSample,
     },
     row_helpers::text,
     secondary_recovery::PostgresRelationLockMode,
 };
 use culprit_model::{
     Result,
-    derived_diagnosis::{DerivedUnseen, UnnamedTransaction},
+    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
 };
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
     ActivityWaitOwner, MAX_BLOCKING_LOOKUPS, TransactionWaitOwner,
+    activity::ActivityPoint,
     text_query::{ArrayParameter, QueryRead, Row},
 };
 use std::collections::BTreeMap;
+
+type Point<L> = ActivityPoint<BackendSample, L>;
 
 /// Behind more locks of prepared transactions than this, nobody finds out which one it is.
 const MAX_LOCKS: usize = 512;
@@ -63,19 +66,20 @@ ORDER BY w.pid,n.transaction::text LIMIT {}",
 }
 
 /// Those who wait for a prepared transaction that nobody has named yet.
-pub(crate) fn behind_unnamed<'r>(rows: impl Iterator<Item = &'r mut BackendPoint>) -> Vec<&'r mut BackendPoint> {
-    let is_any = |row: &BackendPoint| row.wait.iter().flat_map(|wait| &wait.owners).any(|owner| *owner == any());
+pub(crate) fn behind_unnamed<'r, L>(rows: impl Iterator<Item = &'r mut Point<L>>) -> Vec<&'r mut Point<L>> {
+    let is_any = |row: &Point<L>| row.wait.iter().flat_map(|wait| &wait.owners).any(|owner| *owner == any());
     rows.filter(|row| is_any(row)).collect()
 }
 
 /// Everybody who asks for blockers gets the names from here, and asks only if somebody is `behind_unnamed`. The answer only
 /// adds to what is known: without it, they still wait for a prepared transaction.
-pub(crate) async fn name<R: QueryRead>(reader: &mut R, mut waiting: Vec<&mut BackendPoint>) -> Result<()> {
+pub(crate) async fn name<R: QueryRead, L>(reader: &mut R, mut waiting: Vec<&mut Point<L>>) -> Result<()> {
     if waiting.is_empty() {
         return Ok(());
     }
-    let request = |row: &BackendPoint| row.key.request.as_ref().map(|request| request.generation.clone());
-    let targets = waiting.iter().map(|row| detail_target(&row.key, request(row).as_deref())).collect::<Result<Vec<_>>>()?;
+    let request = |row: &Point<L>| row.key.request.as_ref().map(|request| request.generation.clone());
+    let targets =
+        waiting.iter().map(|row| detail_target(&row.key, request(row).as_deref())).collect::<Result<Vec<_>>>()?;
     let parameters = ArrayParameter::Text(target_params(&targets));
     let rows = reader.query_array_rows(&holders_sql(), parameters, MAX_LOCKS + 1).await?;
     let mut held = BTreeMap::<String, Vec<Held>>::new();
@@ -90,10 +94,10 @@ pub(crate) async fn name<R: QueryRead>(reader: &mut R, mut waiting: Vec<&mut Bac
 }
 
 /// The question failed, and nobody can say it anywhere else.
-pub(crate) fn not_answered(waiting: Vec<&mut BackendPoint>) {
-    let why = DerivedUnseen::PreparedUnnamed { why: UnnamedTransaction::NotAnswered };
+pub(crate) fn not_told<L>(waiting: Vec<&mut Point<L>>) {
     for row in waiting {
-        row.session_context.unseen_owners.insert(ANY.into(), why.clone());
+        let unseen = DerivedUnseen::Prepared(PreparedTransaction::NotTold);
+        row.session_context.unseen_owners.insert(ANY.into(), unseen);
     }
 }
 
@@ -156,25 +160,47 @@ fn in_front(held: &[Held]) -> InFront {
     in_front
 }
 
-fn apply(row: &mut BackendPoint, InFront { named, is_unclear }: InFront, is_cut: bool) {
+fn apply<L>(row: &mut Point<L>, InFront { named, is_unclear }: InFront, is_cut: bool) {
     let Some(wait) = &mut row.wait else { return };
-    wait.owners.retain(|owner| *owner != any());
-    let has_room = wait.owners.len() + named.len() < MAX_BLOCKING_LOOKUPS as usize;
+    let Some(at) = wait.owners.iter().position(|owner| *owner == any()) else { return };
+    let has_room = wait.owners.len() + named.len() <= MAX_BLOCKING_LOOKUPS as usize;
     let is_unclear = is_unclear || is_cut || !has_room;
     let unseen = &mut row.session_context.unseen_owners;
+    let mut owners = Vec::new();
     if is_unclear || named.is_empty() {
-        let why = if is_unclear { UnnamedTransaction::OneOfSeveral } else { UnnamedTransaction::Ended };
-        wait.owners.push(any());
-        unseen.insert(ANY.into(), DerivedUnseen::PreparedUnnamed { why });
+        let known = if is_unclear { PreparedTransaction::OneOfSeveral } else { PreparedTransaction::Ended };
+        unseen.insert(ANY.into(), DerivedUnseen::Prepared(known));
+        owners.push(any());
     }
     for (id, name) in named.into_iter().filter(|_| has_room) {
         // A number alone would look like one of a session.
         let id = format!("xid {id}");
-        // As `COMMIT PREPARED` takes it.
-        unseen.insert(id.clone(), DerivedUnseen::Prepared { name: PROFILE.grammar().text_literal(&name) });
-        wait.owners.push(prepared(id));
+        let known = match PROFILE.grammar().text_literal(&name) {
+            Some(name) => PreparedTransaction::named(name, ["COMMIT PREPARED", "ROLLBACK PREPARED"]),
+            None => PreparedTransaction::NotTold,
+        };
+        unseen.insert(id.clone(), DerivedUnseen::Prepared(known));
+        owners.push(prepared(id));
     }
-    wait.owners.sort();
+    wait.owners.splice(at..=at, owners);
+}
+
+/// A live view has one line for a blocker, so there the name stands beside the number. Returns why one has none.
+pub(crate) fn put_names_into_ids<L>(row: &mut Point<L>) -> Option<PreparedTransaction> {
+    let mut unnamed = None;
+    for owner in row.wait.iter_mut().flat_map(|wait| &mut wait.owners) {
+        let ActivityWaitOwner::Transaction { native_id, owner: TransactionWaitOwner::Prepared } = owner else {
+            continue;
+        };
+        match row.session_context.unseen_owners.get(native_id) {
+            Some(DerivedUnseen::Prepared(PreparedTransaction::Named { name, .. })) => {
+                *native_id = format!("{native_id} ({name})");
+            }
+            Some(DerivedUnseen::Prepared(why)) => unnamed = Some(why.clone()),
+            _ => {}
+        }
+    }
+    unnamed
 }
 
 #[cfg(test)]

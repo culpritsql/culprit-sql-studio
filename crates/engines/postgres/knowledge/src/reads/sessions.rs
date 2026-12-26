@@ -7,9 +7,11 @@ use crate::{
         activity::left_out,
         session::{actions, parts::Parts},
     },
+    prepared_transactions::put_names_into_ids,
 };
 use culprit_model::{
     Engine, Environment, Error, Result, SessionAction,
+    derived_diagnosis::PreparedTransaction,
     i18n::{MessageValue, ReportText},
     message, session_number, t,
 };
@@ -60,6 +62,8 @@ pub async fn live(
         let names = native::activity::name_locks(reader, &mut frame, meta.version, &walk.asked);
         parts.ask(AnswerPart::ObjectName, names).await?;
         native::activity::name_prepared(reader, &mut frame, &mut parts).await?;
+        let rows = frame.records.iter_mut().filter_map(|record| record.facts.as_mut());
+        notes.extend(rows.filter_map(put_names_into_ids).max().and_then(|why| without_a_name(&why)));
         notes.extend(walk.status.is_limited().then(|| limited_walk(walk)));
     }
     let keys = frame.observations().into_iter().map(|row| row.key).collect();
@@ -93,6 +97,18 @@ pub async fn live(
         session_actions,
         session_actions_note,
     })
+}
+
+/// `None` if the question failed. Then the view already says that a part of the answer is missing.
+fn without_a_name(why: &PreparedTransaction) -> Option<ReportText> {
+    let why = match why {
+        PreparedTransaction::Ended => "ended",
+        PreparedTransaction::OneOfSeveral => "several",
+        PreparedTransaction::Named { .. } | PreparedTransaction::NotAsked | PreparedTransaction::NotTold => {
+            return None;
+        }
+    };
+    Some(message!("provider.postgres.sessions.prepared_unnamed", why = MessageValue::keyword(why)).into())
 }
 
 /// What a view can't say about the waiting sessions, because they wait for too many others.

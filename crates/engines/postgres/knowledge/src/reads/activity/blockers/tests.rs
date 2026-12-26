@@ -4,7 +4,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    CollectionTarget, NativeReadContext, SourcePartition,
+    CollectionTarget, NativeReadContext, SourcePartition, TransactionWaitOwner,
     activity::{ActivityPopulation, ActivitySnapshotDescription, CountedSessions, PreviousRequest},
     query_definitions::seen::SeenStatement,
 };
@@ -18,6 +18,8 @@ const DATABASE: &str = "42";
 /// Answers the one question and keeps the process IDs that it was asked for.
 struct Server {
     reply: Option<Result<Vec<Row>>>,
+    /// The answer to the question which prepared transactions have the locks.
+    prepared: Option<Result<Vec<Row>>>,
     asked: Vec<String>,
     /// Set if the question may be the one for the SQL of statements.
     texts: bool,
@@ -28,7 +30,10 @@ impl QueryRead for Server {
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         panic!("a poll asks for blockers with its targets only: {sql}")
     }
-    async fn query_array_rows(&mut self, _: &str, targets: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+    async fn query_array_rows(&mut self, sql: &str, targets: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        if sql == prepared_transactions::holders_sql() {
+            return self.prepared.take().expect("only behind a prepared transaction, and once");
+        }
         let ArrayParameter::Text(targets) = targets else {
             assert!(self.texts, "the targets are texts");
             return self.reply.take().expect("a poll asks once");
@@ -172,11 +177,20 @@ fn idle_holder(pid: &str) -> Row {
 }
 
 fn ask(poll: Polled, reply: Result<Vec<Row>>) -> (ActivityFrame<BackendPoint>, Vec<String>) {
-    let mut server = Server { reply: Some(reply), asked: vec![], texts: false };
+    ask_all(poll, reply, None)
+}
+
+fn ask_all(
+    poll: Polled,
+    reply: Result<Vec<Row>>,
+    prepared: Option<Result<Vec<Row>>>,
+) -> (ActivityFrame<BackendPoint>, Vec<String>) {
+    let mut server = Server { reply: Some(reply), prepared, asked: vec![], texts: false };
     let frame = ready(poll.with_last_question(&mut server, None));
     assert!(frame.snapshot.is_valid(), "{:?}", frame.snapshot);
     assert!(frame.rows.iter().all(BackendPoint::is_valid));
     assert_eq!(frame.snapshot.observations as usize, frame.rows.len());
+    assert!(server.prepared.is_none(), "somebody waits for a prepared transaction");
     (frame, server.asked)
 }
 
@@ -242,9 +256,10 @@ fn an_idle_holder_a_prepared_transaction_and_a_hidden_session_are_each_named_as_
     ];
     let mut before = poll(rows, 3);
     before.limit = 500;
-    let (frame, asked) = ask(before, Ok(answer));
+    let (frame, asked) = ask_all(before, Ok(answer), Some(Ok(vec![order_7()])));
     assert_eq!(asked, ["1"], "session 2 waits for the same lock and stands behind session 1");
-    let prepared = ActivityWaitOwner::Transaction { native_id: "0".into(), owner: TransactionWaitOwner::Prepared };
+    let prepared =
+        ActivityWaitOwner::Transaction { native_id: "xid 1943".into(), owner: TransactionWaitOwner::Prepared };
     assert_eq!(
         frame.rows[0].wait.as_ref().unwrap().owners,
         [holder("9", true), holder("3", true), prepared, holder("8", false)]
@@ -262,6 +277,42 @@ fn an_idle_holder_a_prepared_transaction_and_a_hidden_session_are_each_named_as_
     assert_eq!((frame.snapshot.native_rows, frame.snapshot.counted), (4, counted(2)));
     assert!(frame.snapshot.coverage.fully_observed());
     assert_eq!((frame.context.observed_until.as_str(), frame.snapshot.observed_until.as_str()), (ASKED, ASKED));
+}
+
+/// The prepared transaction that session 1 waits for.
+fn order_7() -> Row {
+    row(&[
+        ("pid", Some("1")),
+        ("wanted", Some("ShareLock")),
+        ("waited", Some("1943")),
+        ("granted", Some("ExclusiveLock")),
+        ("number", Some("3/9")),
+        ("xid", Some("1943")),
+        ("gid", Some("order-7")),
+    ])
+}
+
+/// The poll's own answer is complete without the name, and the next question can still bring it.
+#[test]
+fn a_prepared_transaction_that_the_server_does_not_name_stays_the_blocker() {
+    use culprit_model::derived_diagnosis::{DerivedUnseen, PreparedTransaction};
+    let as_order = || PreparedTransaction::named("'order-7'".into(), ["COMMIT PREPARED", "ROLLBACK PREPARED"]);
+    for (answer, native_id, known) in [
+        (Ok(vec![order_7()]), "xid 1943", as_order()),
+        (Ok(vec![]), "0", PreparedTransaction::Ended),
+        (Err(CollectionStop::TimedOut.error()), "0", PreparedTransaction::NotTold),
+    ] {
+        let blocker = vec![self::named("0", "[1]", "1", None)];
+        let before = poll(vec![waiting(1, Some("a"), Some(2_000))], 1);
+        let (frame, _) = ask_all(before, Ok(blocker), Some(answer));
+        let [row] = frame.rows.as_slice() else { panic!("only the one that waits") };
+        let owner =
+            ActivityWaitOwner::Transaction { native_id: native_id.into(), owner: TransactionWaitOwner::Prepared };
+        assert_eq!(row.wait.as_ref().unwrap().owners, [owner]);
+        assert_eq!(row.blocking_status, ActivityBlockingStatus::Known);
+        assert_eq!(row.session_context.unseen_owners.get(native_id), Some(&DerivedUnseen::Prepared(known)));
+        assert!(frame.snapshot.coverage.fully_observed());
+    }
 }
 
 #[test]
@@ -421,7 +472,7 @@ fn a_poll_asks_for_the_sql_of_a_statement_only_if_no_wait_needs_the_question() {
         let mut poll = poll(rows, sessions);
         poll.version = version;
         let seen = Forgetful::default();
-        let mut server = Server { reply: Some(Ok(vec![])), asked: vec![], texts: true };
+        let mut server = Server { reply: Some(Ok(vec![])), asked: vec![], prepared: None, texts: true };
         let frame = ready(poll.with_last_question(&mut server, Some(&seen)));
         let asked = (*seen.0.lock().unwrap() == 1, !server.asked.is_empty());
         assert_eq!(asked, (asks_for_sql, asks_for_blockers), "{version}, {sessions} sessions");

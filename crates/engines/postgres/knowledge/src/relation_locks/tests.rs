@@ -1,8 +1,9 @@
 use super::{
     ActivityKey, ActivityWaitOwner, NativeRelationLockEdge, PostgresLockBlocker, PostgresLockPoint,
-    PostgresRelationLockMode, PostgresRelationLockTag, TransactionWaitOwner,
+    PostgresRelationLockMode, PostgresRelationLockTag,
 };
 use culprit_model::NativeActivityIdentity;
+use culprit_protocol::TransactionWaitOwner;
 fn key(pid: &str) -> ActivityKey {
     ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: "2020-01-01T11:00:00.000000Z".into() },

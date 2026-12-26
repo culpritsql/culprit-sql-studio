@@ -606,25 +606,41 @@ pub enum DerivedUnseen {
     /// Only a transaction is known, and no session of this node shows it as its own. A session that holds an advisory
     /// lock for as long as it is connected has a second transaction for it, and shows only one of the two.
     NoSessionShowsIt,
-    /// A transaction that somebody prepared for a two-phase commit, so that no session works in it. `name` is what the
-    /// server calls it, if it was asked and said so.
-    Prepared { name: Option<String> },
-    /// Such a transaction too. The server was asked which one it is, and nobody can say it.
-    PreparedUnnamed { why: UnnamedTransaction },
+    /// A transaction that somebody prepared for a two-phase commit, so that no session works in it.
+    Prepared(PreparedTransaction),
 }
 
-/// Why nobody can say which prepared transaction has a lock.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+/// What is known about a prepared transaction that has a lock. Those that say more come later.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub enum UnnamedTransaction {
-    /// The server lists more than one that fits.
+pub enum PreparedTransaction {
+    /// Nobody asked which one it is.
+    NotAsked,
+    /// The server didn't answer the question, or it doesn't let this login see it.
+    NotTold,
+    /// The server lists several, and nothing says which of them it is.
     OneOfSeveral,
     /// It ended before the server was asked.
     Ended,
-    /// The server didn't answer the question.
-    NotAnswered,
+    /// By this name the application that prepared it finds it. The two commands end it.
+    Named { name: String, commit: String, roll_back: String },
+}
+
+impl PreparedTransaction {
+    /// `name` as the server's commands take it.
+    pub fn named(name: String, [commit, roll_back]: [&str; 2]) -> Self {
+        let with_name = |command: &str| format!("{command} {name}");
+        let (commit, roll_back) = (with_name(commit), with_name(roll_back));
+        Self::Named { name, commit, roll_back }
+    }
+
+    pub fn hide_secrets(&mut self) {
+        if let Self::Named { name, commit, roll_back } = self {
+            crate::hide_secrets([name, commit, roll_back]);
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
