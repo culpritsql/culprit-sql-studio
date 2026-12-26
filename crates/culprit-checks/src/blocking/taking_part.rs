@@ -331,9 +331,12 @@ fn has_let_go_of_its_page<N, L>(
         let resources = row.wait.as_ref().map(|wait| wait.identified_resources.as_slice()).unwrap_or_default();
         !resources.is_empty() && resources.iter().all(|resource| resource.kind == WaitResourceKind::MemoryPage)
     };
+    let behind: Vec<_> = group.edges.iter().filter(|edge| edge.owner == Some(&node.party)).collect();
+    // Of those whom the server only counted, nobody knows what they wait for.
     !node.rows.is_empty()
         && node.rows.iter().all(|row| row.key.request.is_none())
-        && group.edges.iter().filter(|edge| edge.owner == Some(&node.party)).all(|edge| waits_for_a_page(edge.waiter))
+        && !behind.is_empty()
+        && behind.iter().all(|edge| waits_for_a_page(edge.waiter))
 }
 
 fn waited(position: WaitPosition) -> Option<bool> {
