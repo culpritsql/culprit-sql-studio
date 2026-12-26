@@ -28,6 +28,7 @@ fn read() -> CapturedRead<SuspectPages> {
                     active_rows: Counter::new(0),
                     retained_rows: Counter::new(8),
                     last_reported_time_without_offset: None,
+                    pages: Vec::new(),
                 },
                 point(2),
             )
@@ -80,7 +81,7 @@ fn routes_use_the_original_scan_and_selected_availability() {
     let retained = query.find("COUNT_BIG(*) AS retained_rows").unwrap();
     let native_clock = query.find("MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END)").unwrap();
     assert!(aggregate < retained && retained < native_clock);
-    assert_eq!(query.matches("FROM msdb.dbo.suspect_pages").count(), 1);
+    assert_eq!(query.matches("FROM msdb.dbo.suspect_pages").count(), 2);
 }
 
 #[test]

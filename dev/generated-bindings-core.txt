@@ -58,6 +58,7 @@ ObjectDefinitionFact.ts
 Observation.ts ObservationBody.ts
 OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
+PageDamage.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
@@ -92,7 +93,7 @@ StatementEvidence.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StorageReading.ts
-Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
+Subject.ts SubjectKind.ts SuspectPage.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts
 TelemetryRange.ts TelemetryRecord.ts

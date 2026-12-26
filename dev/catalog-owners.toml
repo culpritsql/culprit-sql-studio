@@ -112,6 +112,7 @@ prefixes = [
   "check.config.query_store_size.",
   "check.config.query_store_waits.",
   "check.config.read_committed_snapshot.",
+  "check.damaged_pages.",
   "check.heap_table.",
   "check.hot_rows.",
   "check.last_actual_plans.",

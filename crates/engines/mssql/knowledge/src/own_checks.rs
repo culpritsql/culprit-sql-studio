@@ -2,6 +2,7 @@
 
 use crate::{
     catalog::indexes::MssqlIndexedViewCatalog,
+    damaged_pages::{self, DamagedPagesDiagnosis},
     facts::MssqlFact,
     optimizer_index_check::{self, OptimizerIndexes, advisor},
     optimizer_requests::{observations::OptimizerInputs, permits_table_advice},
@@ -48,6 +49,15 @@ where
             place: CheckPlace::After(SharedCheck::ScanHeavy),
             observed: Some(|facts| facts.recorded.is_some_and(|recorded| recorded.tuning.is_some())),
             bind: |evidence| Ok(Box::new(TuningCheck::bind(optimizer(evidence)?)) as Box<dyn Check>),
+        },
+        OwnCheck {
+            declaration: &damaged_pages::DECLARATION,
+            place: CheckPlace::After(SharedCheck::IntegrityCheckOverdue),
+            observed: Some(|facts| facts.recorded.is_some_and(|recorded| recorded.suspect_pages.is_some())),
+            bind: |evidence| {
+                let read = evidence.facts().recorded.and_then(|recorded| recorded.suspect_pages.as_ref());
+                Ok(Box::new(DamagedPagesDiagnosis::bind(evidence.origin(), read)))
+            },
         },
     ];
 }

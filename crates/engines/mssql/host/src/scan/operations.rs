@@ -8,11 +8,12 @@ use culprit_core::{
     },
 };
 use culprit_model::{
-    CheckEngines, SectionStatus, coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop,
-    time::SourceContinuity,
+    CheckEngines, SectionStatus, Severity, coverage::SourceState, engine_access::EngineAccess,
+    error_detail::CollectionStop, time::SourceContinuity,
 };
+use culprit_mssql::operations::reads::suspect_pages;
 use culprit_mssql::resources::space::read::StoragePoint;
-use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql::row::Val;
 use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture,
@@ -32,19 +33,6 @@ enum Mode {
     TimedOut,
     Unconfirmed,
     DeniedFiles,
-}
-
-fn suspect_pages_row(database: &str, active: i64, retained: i64) -> NativeRow {
-    NativeRow::of(&[
-        ("native_error", Val::Int(0)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.5000000Z".into())),
-        ("native_database_id", Val::Int(7)),
-        ("database_name", Val::Text(database.into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("count", Val::Int(active)),
-        ("retained_rows", Val::Int(retained)),
-        ("last_native_at", if active == 0 { Val::Null } else { Val::Text("2019-12-30T15:00:00.123".into()) }),
-    ])
 }
 
 async fn acquire_operations(
@@ -91,7 +79,8 @@ async fn acquire_operations(
         if sql.contains("FROM msdb.dbo.suspect_pages") {
             op_counter.fetch_add(1, Ordering::SeqCst);
             let shutdown = matches!(mode, Mode::Unconfirmed).then_some(SourceShutdown::Unconfirmed);
-            return (Ok(vec![suspect_pages_row(&database_name, active, retained)]), shutdown);
+            let history = suspect_pages::fixture::row(active, retained);
+            return (Ok(vec![replace(&history, &[("database_name", Val::Text(database_name.clone()))])]), shutdown);
         }
         (denied(), None)
     });
@@ -154,12 +143,18 @@ async fn operational_scan_binding_preserves_spaces_files_timeouts_unconfirmed_sh
 
 #[tokio::test]
 async fn retained_history_statuses_stay_visible_without_becoming_cumulative_checksum_failures() {
+    let roster = culprit_portable_roster::builtin_roster();
     for (active, total) in [(0, 3), (2, 4)] {
         let snapshot = scan_snapshot("sample", active, total, "2026-11-20T06:00:00Z").await;
         let point = &snapshot.mssql_suspect_pages().unwrap().rows[0].row;
         assert_eq!(point.retained_rows.get(), total as u64);
         assert_eq!(point.active_rows.get(), active as u64);
         assert!(snapshot.counters().next().is_none());
+        let owner = roster.require(&engine_ids::MSSQL).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let damaged: Vec<_> = report.findings.iter().filter(|finding| finding.check == "damaged-pages").collect();
+        assert_eq!(damaged.len(), usize::from(active > 0), "a repaired page needs nothing any more");
+        assert!(damaged.iter().all(|finding| finding.severity == Severity::High));
     }
 }
 

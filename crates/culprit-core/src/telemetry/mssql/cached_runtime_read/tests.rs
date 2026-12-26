@@ -371,6 +371,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
                         active_rows: culprit_model::Counter::new(1),
                         retained_rows: culprit_model::Counter::new(1),
                         last_reported_time_without_offset: None,
+                        pages: Vec::new(),
                     },
                     culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
                 )

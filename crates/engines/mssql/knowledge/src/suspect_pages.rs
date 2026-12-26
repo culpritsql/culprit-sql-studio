@@ -1,13 +1,14 @@
 //! An editable retained aggregate, independent of both a page event feed and present integrity.
 
 use culprit_model::{
-    Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceState, StateSourceCoverage, UtcInstant,
-    coverage::source_outcome, i18n::MessageValue, message,
+    Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceContinuity, SourceState,
+    StateSourceCoverage, UtcInstant, coverage::source_outcome, i18n::MessageValue, message,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionDescription, CollectionStop, DatasetFields, EngineTypes,
-    NativeReadContext, ObservationFrame, Sample, SourcePartition, TelemetryStream,
+    CapturedRead, CollectionBudget, CollectionDescription, CollectionDescriptionFields, CollectionStop,
+    CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, Sample, SourcePartition,
+    TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -27,12 +28,14 @@ pub use section::{SECTION, build_section, from_retained, from_scan};
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";
 pub const MAX_ROWS: u32 = 1;
+/// How many damaged pages the query names, the ones that were seen last. `TOP` in [`QUERY`] is the same number.
+pub const MAX_PAGES: usize = 10;
 const SELECTED_EDITIONS: &[u32] = crate::platform::BOXED_VERSION_EDITIONS;
 const SELECTED_MIN_MAJOR: u32 = 16;
 pub const QUERY: &str = concat!(
-    r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,916,"#,
+    r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at,(SELECT TOP(10) p.file_id,p.page_id,p.event_type,CONVERT(varchar(30),p.last_update_date,126) AS last_reported FROM msdb.dbo.suspect_pages p WHERE p.database_id=DB_ID() AND p.event_type IN(1,2,3) ORDER BY p.last_update_date DESC,p.file_id,p.page_id FOR JSON PATH) AS pages FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,916,"#,
     missing_right_errors!(),
-    r#") THROW; SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS varchar(30)) AS last_native_at OPTION(MAXDOP 1); END CATCH;"#
+    r#") THROW; SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS varchar(30)) AS last_native_at,CAST(NULL AS nvarchar(max)) AS pages OPTION(MAXDOP 1); END CATCH;"#
 );
 
 pub struct SuspectPages;
@@ -85,7 +88,7 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
     available,
     recipe: CaptureRecipe {
         id: "mssql.suspect-pages",
-        version: 4,
+        version: 5,
         stream: TelemetryStream::OperationalSamples,
         database_role: DatabaseRole::WritablePrimary,
         editions: SELECTED_EDITIONS,
@@ -141,6 +144,41 @@ pub struct SuspectPageRow {
     pub active_rows: Counter,
     pub retained_rows: Counter,
     pub last_reported_time_without_offset: Option<String>,
+    /// The pages that are still marked as damaged, the one that was seen last first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<SuspectPage>>", optional)]
+    pub pages: Vec<SuspectPage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub struct SuspectPage {
+    pub file_id: u32,
+    pub page_id: u32,
+    pub damage: PageDamage,
+    pub last_reported_time_without_offset: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub enum PageDamage {
+    ReadFailed,
+    BadChecksum,
+    TornPage,
+}
+
+impl PageDamage {
+    /// `None` for a page that was restored, repaired or deallocated since.
+    pub fn of_event(event_type: u32) -> Option<Self> {
+        match event_type {
+            1 => Some(Self::ReadFailed),
+            2 => Some(Self::BadChecksum),
+            3 => Some(Self::TornPage),
+            _ => None,
+        }
+    }
 }
 
 impl SuspectPageRow {
@@ -151,10 +189,9 @@ impl SuspectPageRow {
             && self.active_rows <= self.retained_rows
             && self.retained_rows.get() <= i64::MAX as u64
             // last_update_date is datetime; the acquisition clock comes from datetime2.
-            && self
-                .last_reported_time_without_offset
-                .as_deref()
-                .is_none_or(|value| native_datetime(value, "1753", 3) && value.get(17..19) != Some("60"))
+            && self.last_reported_time_without_offset.as_deref().is_none_or(native_time)
+            && self.pages.len() <= MAX_PAGES
+            && self.pages.iter().all(|page| native_time(&page.last_reported_time_without_offset))
             && (self.active_rows.get() != 0 || self.last_reported_time_without_offset.is_none())
     }
 
@@ -169,6 +206,49 @@ impl SuspectPageRow {
             _ => invalid(),
         }
     }
+}
+
+fn native_time(value: &str) -> bool {
+    native_datetime(value, "1753", 3)
+}
+
+/// A host's row with the page history of a database.
+pub trait PageHistorySample {
+    fn page_history(&self) -> Option<&SuspectPageSample>;
+}
+
+/// What a scan knows about this read, live or from a saved capture.
+pub(crate) fn scan_description(
+    target: CollectionTarget,
+    database_writable: Option<bool>,
+    (observed_from, observed_until): (UtcInstant, UtcInstant),
+    source: StateSourceCoverage,
+) -> CollectionDescription<SuspectPages> {
+    CollectionDescriptionFields {
+        target,
+        partition: SourcePartition::Target,
+        source: READ.source_id(),
+        continuity: SourceContinuity::Unverified,
+        observation: ObservationFrame::Snapshot {
+            observed_from,
+            observed_until,
+            records: source.records,
+            sources: vec![source],
+        },
+        scope: SuspectPagesScope::Scan { database_writable },
+    }
+}
+
+/// The same read for a scan that has only the saved capture.
+pub(crate) fn of_saved(
+    context: NativeReadContext,
+    source: &StateSourceCoverage,
+    samples: &[&SuspectPageSample],
+    read_complete: bool,
+) -> Result<SuspectPagesRead> {
+    let times = context.read_times()?;
+    let description = scan_description(context.target, context.database_writable, times, source.clone());
+    READ.retain(description, samples.iter().map(|sample| Ok(*sample)), read_complete)
 }
 
 pub fn valid_coverage(records: u32, sources: &[culprit_model::StateSourceCoverage]) -> bool {

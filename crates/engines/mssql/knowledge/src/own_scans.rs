@@ -33,6 +33,7 @@ use crate::{
         space::read::{StorageEvidence, StorageRead, StorageSource},
     },
     snapshot_facts::MssqlSnapshotFacts,
+    suspect_pages::{self, PageHistorySample},
     workload_advice::TuningAdvice,
 };
 use culprit_check_kit::storage::storage_rows;
@@ -117,6 +118,7 @@ pub trait ScanRow<Fact>:
     + StorageEvidence
     + CompilationSample
     + RuntimeSample
+    + PageHistorySample
     + Clone
 {
 }
@@ -128,6 +130,7 @@ impl<Row, Fact> ScanRow<Fact> for Row where
         + StorageEvidence
         + CompilationSample
         + RuntimeSample
+        + PageHistorySample
         + Clone
 {
 }
@@ -169,6 +172,7 @@ where
                     DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
                     DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
                     DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
+                    DatabaseAnalysis::DamagedPages => ScanRead::Rows(damaged_pages),
                 }),
             },
         }
@@ -245,6 +249,10 @@ where
             parts.measured.push((FindingCause::IntegrityCheckAge, position));
             parts.upkeep = Some(check.reading());
         }
+    }
+    // Azure SQL Database keeps no list of damaged pages, and its capture says so.
+    if let Some(read) = sources.iter().find(|read| read.source == suspect_pages::SOURCE) {
+        outcomes.push(read_outcome(read, 0, capture.complete)?);
     }
     parts.sources = ScanSources::Explained(outcomes);
     Ok(parts)
@@ -504,6 +512,27 @@ where
         .filter_map(|(position, row)| Some((query_spills::statement_of(row.cached_runtime()?)?, *position)))
         .collect();
     parts.facts.push(MssqlFact::CachedRuntime(Box::new(read)));
+    Ok(parts)
+}
+
+/// The pages that the server itself found damaged. A finding names the database, and all its pages are in one row.
+fn damaged_pages<Session, Lock, Source, Row>(
+    capture: &SavedCapture<'_, Fact<Session, Lock, Source, Row>, Source, Row>,
+) -> Parts<Session, Lock, Source, Row>
+where
+    Session: RequestSession + 'static,
+    Lock: ActivityLock + 'static,
+    Source: ScanSource<Row> + 'static,
+    Row: ScanRow<Fact<Session, Lock, Source, Row>> + 'static,
+{
+    let [source] = header(capture.source)?.sources.as_slice() else { return Err(locate_error!(invalid())) };
+    let outcome = read_outcome(source, capture.rows.len(), capture.complete)?;
+    let samples = capture.rows().map(|row| row.page_history().ok_or_else(|| locate_error!(invalid())));
+    let samples = samples.collect::<Result<Vec<_>>>()?;
+    let read = suspect_pages::of_saved(capture.source.operational_context()?, source, &samples, capture.complete)?;
+    let mut parts = ScanParts::new(ScanSources::Explained(vec![outcome]));
+    parts.about = samples.iter().zip(&capture.rows).map(|(saved, row)| (saved.row.database.clone(), row.0)).collect();
+    parts.recorded = Some(MssqlSnapshotFacts { suspect_pages: Some(read), ..Default::default() });
     Ok(parts)
 }
 

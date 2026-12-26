@@ -132,6 +132,7 @@ pub enum DatabaseAnalysis {
     Compilations,
     MemoryGrants,
     Spills,
+    DamagedPages,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

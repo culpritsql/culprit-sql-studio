@@ -3,7 +3,7 @@ use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::CapturedOperationalRead;
 use crate::telemetry::NativeDataset;
 use crate::{Observation, ObservationBody, observation::DeclaredSample};
-use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope};
+use culprit_mssql::suspect_pages::{PageHistorySample, READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionDescriptionFields;
 use culprit_protocol::CollectionStop;
@@ -12,11 +12,15 @@ pub fn suspect_page_observation(sample: SuspectPageSample) -> Observation {
     Observation::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))
 }
 
-pub fn suspect_page_sample(observation: &Observation) -> Result<&SuspectPageSample> {
-    match &observation.body {
-        ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) if observation.is_valid() => Ok(sample),
-        _ => Err(invalid()),
+impl PageHistorySample for Observation {
+    fn page_history(&self) -> Option<&SuspectPageSample> {
+        let ObservationBody::DeclaredSample(DeclaredSample::SuspectPages(sample)) = &self.body else { return None };
+        self.is_valid().then_some(&**sample)
     }
+}
+
+pub fn suspect_page_sample(observation: &Observation) -> Result<&SuspectPageSample> {
+    observation.page_history().ok_or_else(invalid)
 }
 
 /// A selected read's custody envelope supplies the frame and scope, and its original rows supply the samples.
@@ -32,11 +36,8 @@ pub(crate) fn retained_suspect_pages_from_captured(read: &CapturedOperationalRea
     if !read.is_valid() {
         return Err(invalid());
     }
-    READ.retain(
-        selected_description(&read.description)?,
-        read.observations.iter().map(suspect_page_sample),
-        read.read_complete,
-    )
+    let rows: Vec<_> = read.observations.iter().collect();
+    retained_suspect_pages(&read.description, &rows, read.read_complete)
 }
 
 /// The current selected native ID and process are acquisition provenance, not the history row's incarnation.

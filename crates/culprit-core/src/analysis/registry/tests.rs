@@ -369,6 +369,7 @@ const ENGINES_OF_EACH_CHECK: &str = "
     audit-disabled             mssql postgres mysql
     backup-retention-short     mssql postgres yugabyte mysql
     integrity-check-overdue    mssql postgres mysql
+    damaged-pages              mssql
     deadlocks                  mssql postgres mysql
     memory-grant               mssql
     query-spills               mssql

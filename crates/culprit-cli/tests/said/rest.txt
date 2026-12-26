@@ -75,6 +75,8 @@ backup-retention-short  Short backup retention or stale backup
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB · Point-in-time backup retention is shorter than policy or no recent full backup has completed.
 integrity-check-overdue  Physical integrity check overdue
                   SQL Server, PostgreSQL, MySQL/MariaDB · Physical page consistency verification (DBCC CHECKDB / checksum validation) has not run within the last 14 days.
+damaged-pages     Damaged pages in the database
+                  SQL Server · Pages that SQL Server couldn't read, or read with the wrong content, while msdb still lists them as damaged. Restored, repaired and deallocated pages don't count.
 deadlocks         Deadlocks
                   SQL Server, PostgreSQL, MySQL/MariaDB · Deadlocks in the last day, grouped by pattern (key lookup, opposite order, read-then-update, lock escalation, parallelism) with the fix that removes them. SQL Server reads system_health, Azure SQL Database an explicitly configured database-scoped event session, MySQL the latest InnoDB report, and PostgreSQL only keeps a counter.
 memory-grant      Recorded memory grant/use imbalance

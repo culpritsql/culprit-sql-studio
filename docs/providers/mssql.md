@@ -190,6 +190,7 @@ A failed SQL Agent run can identify the last failed step from its retained histo
 - **Confirmed cancellation**: Background telemetry owns each TDS connection until completion or confirmed cancellation; if driver cancellation remains uncertain, the workspace fences further background polls rather than leaking orphaned sessions.
 - **Azure SQL pressure admission**: Heavy background recipes verify database CPU, instance CPU, worker %, data I/O and log-write pressure before running and abort immediately when pressure is elevated.
 - **Operational scope**: Transaction log occupancy (`log_reuse_wait_desc`), filegroup space, shared `tempdb` user/internal/version-store allocation, last recorded `DBCC CHECKDB` timestamp (`DATABASEPROPERTYEX`, never running `DBCC CHECKDB`), and identity/sequence exhaustion bounds keep their exact database vs instance scope. See the shared [evidence rules](coverage.md) and [collector source coverage](../collector.md).
+- **Damaged pages**: `damaged-pages` names the pages of this database that `msdb.dbo.suspect_pages` still lists as damaged: a page that couldn't be read, one with a wrong checksum, and one that was only partly written. A scan reads the newest ten pages by file and page number, and counts the others. Restored, repaired and deallocated pages are no finding. Azure SQL Database has no such list. The collector reads it only if a job for `mssql.suspect-pages` is set up.
 
 ## Verification
 

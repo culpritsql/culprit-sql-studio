@@ -106,6 +106,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
                 active_rows: culprit_model::Counter::parse(active).unwrap(),
                 retained_rows: culprit_model::Counter::parse(total).unwrap(),
                 last_reported_time_without_offset: case.native_time().map(str::to_owned),
+                pages: Vec::new(),
             },
             culprit_model::UtcInstant::parse(ACQUISITION_TIME).unwrap(),
         )

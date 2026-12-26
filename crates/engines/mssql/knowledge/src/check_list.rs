@@ -4,6 +4,7 @@ culprit_check_kit::check_list! {
         CompilationPolicy = "compilation-policy",
         CompilePressure = "compile-pressure",
         CompileQueue = "compile-queue",
+        DamagedPages = "damaged-pages",
         HeapTable = "heap-table",
         HotRows = "hot-rows",
         LastActualPlans = "last-actual-plans",

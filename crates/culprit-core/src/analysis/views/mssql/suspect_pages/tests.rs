@@ -22,6 +22,7 @@ fn read(active: &str, total: &str) -> SuspectPagesRead {
             active_rows: Counter::parse(active).unwrap(),
             retained_rows: Counter::parse(total).unwrap(),
             last_reported_time_without_offset: None,
+            pages: Vec::new(),
         },
         UtcInstant::parse("2020-01-01T00:00:00.5000000Z").unwrap(),
     )

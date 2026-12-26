@@ -37,7 +37,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.full-text-populations", 2),
             ("mssql.table-memory", 2),
             ("mssql.database-performance-counters", 3),
-            ("mssql.suspect-pages", 4),
+            ("mssql.suspect-pages", 5),
             ("mssql.agent-jobs", 2),
             ("mssql.hyperscale-log-components", 5),
             ("mssql.query-history", 11),

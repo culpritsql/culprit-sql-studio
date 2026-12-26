@@ -39,6 +39,7 @@ use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
     replication::{ReplicationCase, read_at, replication_evidence},
     resource_io::resource_io_evidence,
+    suspect_pages::{SuspectPageHistoryCase, suspect_page_history_evidence},
 };
 
 fn collection(selector: &RecipeSelector) -> TelemetryCollection {
@@ -167,7 +168,6 @@ fn every_source_of_a_capture_that_the_checks_read_reaches_one_or_says_why_not() 
     // the reason why it needs none. A line without a check is a source that no check exists for.
     const AWAITS_CHECK: &[(&str, &str, &[&str])] = &[
         ("mssql", "hyperscale-replica-topology", &["replica-lag"]),
-        ("mssql", "suspect_pages", &["operational-errors"]),
         ("mysql", "performance_schema.events_waits_summary_global_by_event_name", &[]),
         ("mysql", "performance_schema.table_io_waits_summary_by_table", &[]),
         ("postgres", "pg_stat_statements_info", &[]),
@@ -285,6 +285,42 @@ async fn a_capture_that_no_check_reads_publishes_the_reason() {
     let (memory, found) = published(capture(native(MssqlDataset::MemoryFailures))).await;
     assert_eq!(memory, DerivedOutputCoverage::EvidenceOnly { used_for: EvidenceUse::Incidents });
     assert!(found.is_empty());
+}
+
+/// Two of the four pages in the list are still damaged. The other two were restored or repaired.
+#[tokio::test]
+async fn saved_damaged_pages_are_reported_until_somebody_repairs_them() {
+    use culprit_mssql::suspect_pages::{self, PageDamage, SuspectPage};
+    let judged = async |case, damaged: &[(u32, PageDamage)]| {
+        let (source, mut rows) = suspect_page_history_evidence(case);
+        for row in &mut rows {
+            let saved = suspect_page_sample(row.operational().unwrap()).unwrap();
+            let mut pages = saved.row.clone();
+            pages.pages = damaged
+                .iter()
+                .map(|(page_id, damage)| SuspectPage {
+                    file_id: 1,
+                    page_id: *page_id,
+                    damage: *damage,
+                    last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+                })
+                .collect();
+            let saved = suspect_pages::sample(pages, saved.observed_at.clone()).unwrap();
+            *row = TelemetryRecord::Operational(suspect_page_observation(saved));
+        }
+        judged_after("damaged-pages", None, (source, rows)).await
+    };
+
+    let pages = [(118, PageDamage::BadChecksum), (7, PageDamage::ReadFailed)];
+    let (found, status, _) = judged(SuspectPageHistoryCase::Active, &pages).await;
+    assert_eq!((found.as_slice(), status), (&["shop has 2 damaged pages".to_owned()][..], CheckStatus::Findings));
+
+    for quiet in [SuspectPageHistoryCase::Empty, SuspectPageHistoryCase::RepairedOnly] {
+        let (found, status, _) = judged(quiet, &[]).await;
+        assert_eq!((found.len(), status), (0, CheckStatus::Assessed), "{quiet:?}");
+    }
+    let (found, status, _) = judged(SuspectPageHistoryCase::Denied, &[]).await;
+    assert_eq!((found.len(), status), (0, CheckStatus::InsufficientEvidence));
 }
 
 #[tokio::test]

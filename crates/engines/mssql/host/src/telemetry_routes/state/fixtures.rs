@@ -5,6 +5,7 @@ use culprit_mssql::resources::numa_nodes::NumaNodeRead;
 use super::super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::{
+    operations::reads::suspect_pages,
     resources::{
         native_fields::MssqlNativeFieldKind, numa_nodes::MssqlNumaNodeKind, schedulers::MSSQL_SCHEDULER_FIELDS,
     },
@@ -155,16 +156,7 @@ pub(super) fn database_counter_frames() -> Vec<NativeRow> {
 }
 
 pub(super) fn suspect_page_row(active: i64, retained: i64) -> NativeRow {
-    NativeRow::of(&[
-        ("native_error", Val::Int(0)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.5000000Z".into())),
-        ("native_database_id", Val::Int(7)),
-        ("database_name", Val::Text("shop".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("count", Val::Int(active)),
-        ("retained_rows", Val::Int(retained)),
-        ("last_native_at", if active == 0 { Val::Null } else { Val::Text("2019-12-30T15:00:00.123".into()) }),
-    ])
+    replace(&suspect_pages::fixture::row(active, retained), &[("database_name", Val::Text("shop".into()))])
 }
 
 pub(super) fn oom_row() -> NativeRow {

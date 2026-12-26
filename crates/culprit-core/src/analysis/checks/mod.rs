@@ -136,7 +136,7 @@ macro_rules! check_table {
             let _: fn(Listed) = |check| match check {
                 $($(Listed::$owner($owner::$check) => {})+)+
                 // The engine's own list has them. The last step of the move takes this whole match with it.
-                Listed::Mssql(Mssql::MissingIndex | Mssql::TuningAdvice) => {}
+                Listed::Mssql(Mssql::DamagedPages | Mssql::MissingIndex | Mssql::TuningAdvice) => {}
             };
         };
     };

@@ -165,7 +165,7 @@ pub(super) fn row(dataset: MssqlDataset) -> Row {
             commit_point: false,
             local: None,
             incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
+            scan: ScanUse::Read(DatabaseAnalysis::DamagedPages),
         },
         MssqlDataset::BackupHistory => Row {
             streams: SAMPLES,
