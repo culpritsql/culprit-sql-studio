@@ -73,8 +73,10 @@ pub fn analyze_statement_counters_in<'a>(
     if primary.source().target.database().is_none() {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     }
-    let statements = crate::native_spec(engine.owner()).statements();
-    let Some(projected) = statements.project_retained(&counters, originals, &super::ranking(pipeline, engine))? else {
+    let report = crate::native_spec(engine.owner()).statements().report();
+    let rank = super::ranking(pipeline, engine);
+    let projected = report.map(|report| report.project_retained(&counters, originals, &rank)).transpose()?;
+    let Some(projected) = projected.flatten() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let RetainedStatements { mut workload, mut ranked, limitations: observed, partial, query_evidence } = projected;

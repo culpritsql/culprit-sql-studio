@@ -108,8 +108,8 @@ pub use sections::NativeSections;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
 pub use source_scope::NativeSourceScope;
-pub(super) use statements::project_counters;
-pub use statements::{NativeStatementCounters, RankStatements, RetainedStatements, SavedCounters};
+pub(super) use statements::CountedReport;
+pub use statements::{NativeStatementCounters, RankStatements, RetainedStatements, SavedCounters, StatementReport};
 pub use vocabulary::NativeSourceVocabulary;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {

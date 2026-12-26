@@ -168,8 +168,8 @@ impl Recorded<'_> {
         // Without the texts nobody knows which entries are one statement.
         let Some(definitions) = self.definitions else { return Ok(None) };
         let counters = CounterRoster::open::<NativeRange>(self.original)?;
-        let statements = crate::native_spec(engine.owner()).statements();
-        let projected = statements.project_retained(&counters, &[self.original, definitions], rank)?;
+        let Some(report) = crate::native_spec(engine.owner()).statements().report() else { return Ok(None) };
+        let projected = report.project_retained(&counters, &[self.original, definitions], rank)?;
         let Some(RetainedStatements { workload: Some(workload), query_evidence, .. }) = projected else {
             return Ok(None);
         };

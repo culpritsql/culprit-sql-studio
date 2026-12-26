@@ -127,14 +127,9 @@ impl super::NativeIncidentReports for Postgres {
 }
 
 impl super::NativeStatementCounters for Postgres {
-    fn project_retained<'a>(
-        &self,
-        counters: &'a super::SavedCounters<'a>,
-        originals: &[&'a crate::evidence::NativeProjection<'a>],
-        rank: super::RankStatements<'_>,
-    ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
+    fn report(&self) -> Option<&dyn super::StatementReport> {
         use culprit_postgres_knowledge::synthesis::statement_counters::Statements;
-        super::native::project_counters::<Statements>(counters, originals, rank, |none| match none {})
+        Some(&super::native::CountedReport::<Statements>::PORTABLE)
     }
 }
 
