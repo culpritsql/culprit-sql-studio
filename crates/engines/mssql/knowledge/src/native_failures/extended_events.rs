@@ -17,7 +17,7 @@ pub const MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE: &str = "mssql-system-health-events"
 pub const MSSQL_DATABASE_EVENTS_SOURCE: &str = "mssql-database-events";
 
 pub fn owns_database_events(database: &DatabaseIdentity, source: &str) -> bool {
-    super::owns_failure_history(&database.engine) && source == MSSQL_DATABASE_EVENTS_SOURCE
+    database.engine == crate::ID && source == MSSQL_DATABASE_EVENTS_SOURCE
 }
 
 /// Database-scoped Extended Events attest the database incarnation and native

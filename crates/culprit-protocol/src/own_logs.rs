@@ -4,19 +4,15 @@
 //! names the formats that it can read and decodes their records. A supplied file proves neither which server wrote it
 //! nor that its log is complete.
 
+use crate::own_failures::OwnFailures;
 use culprit_model::{
     events::ChangeEvent,
-    native_failures::NativeFailureBatch,
     plan::{ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem},
 };
 
-/// An engine's facts that can hold the failures of a supplied log. `Job` is how the host refers to a job.
-pub trait OwnLogs<Job: 'static>: Sized {
-    /// One record that tells of a failure.
-    type Row: 'static;
-    const FORMATS: &'static [LogFormat<Self::Row, Job>];
-
-    fn of_supplied(failures: NativeFailureBatch<Self::Row>) -> Self;
+/// An engine whose failures can also come from a supplied log. `Job` is how the host refers to a job.
+pub trait OwnLogs<Job: 'static>: OwnFailures {
+    const FORMATS: &'static [LogFormat<Self::Event, Job>];
 }
 
 /// One format of an engine's log, and how the engine reads it.

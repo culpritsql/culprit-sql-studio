@@ -517,7 +517,7 @@ def render_knowledge_cargo(manifest: Manifest) -> str:
 
 
 # The groups whose engines the host lists, instead of only asking a fact that it already has.
-LISTED = ("failure_files",)
+LISTED = ("failures", "failure_files")
 
 
 def render_knowledge_union(manifest: Manifest) -> str:
@@ -570,6 +570,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             f"        impl From<{fact(owner)}> for $union {{",
             f"            fn from(fact: {fact(owner)}) -> Self {{",
             f"                Self::{owner.variant}(fact)",
+            "            }",
+            "        }",
+            "",
+            "        /// The fact, if it is this engine's.",
+            f"        impl<'a> From<&'a $union> for Option<&'a {fact(owner)}> {{",
+            "            fn from(fact: &'a $union) -> Self {",
+            "                #[allow(unreachable_patterns, reason = \"One engine alone may have facts\")]",
+            f"                match fact {{ $union::{owner.variant}(own) => Some(own), _ => None }}",
             "            }",
             "        }",
         ])

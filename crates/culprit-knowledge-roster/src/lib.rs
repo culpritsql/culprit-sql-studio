@@ -71,9 +71,25 @@ macro_rules! engine_facts {
             }
         }
 
+        /// The fact, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::mssql::facts::MssqlFact<$Activity, $Source, $Row>> {
+            fn from(fact: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
+                match fact { $union::Mssql(own) => Some(own), _ => None }
+            }
+        }
+
         impl From<$crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> for $union {
             fn from(fact: $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>) -> Self {
                 Self::Postgres(fact)
+            }
+        }
+
+        /// The fact, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::postgres::facts::PostgresFact<$Row, $FocusedRequest, $Activity, $RequestFocus, $CounterSet, $ReplicaSample>> {
+            fn from(fact: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
+                match fact { $union::Postgres(own) => Some(own), _ => None }
             }
         }
 
@@ -83,9 +99,25 @@ macro_rules! engine_facts {
             }
         }
 
+        /// The fact, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::yugabyte::evidence::YugabyteFact<$MaintenanceRead>> {
+            fn from(fact: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
+                match fact { $union::Yugabyte(own) => Some(own), _ => None }
+            }
+        }
+
         impl From<$crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> for $union {
             fn from(fact: $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>) -> Self {
                 Self::Mysql(fact)
+            }
+        }
+
+        /// The fact, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::mysql::facts::MysqlFact<$Row, $SnapshotRead, $BlockingFocus>> {
+            fn from(fact: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
+                match fact { $union::Mysql(own) => Some(own), _ => None }
             }
         }
 
@@ -95,9 +127,25 @@ macro_rules! engine_facts {
             }
         }
 
+        /// The fact, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::sqlite::evidence::SqliteFact> {
+            fn from(fact: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
+                match fact { $union::Sqlite(own) => Some(own), _ => None }
+            }
+        }
+
         impl From<$crate::clickhouse::evidence::ClickhouseFact> for $union {
             fn from(fact: $crate::clickhouse::evidence::ClickhouseFact) -> Self {
                 Self::Clickhouse(fact)
+            }
+        }
+
+        /// The fact, if it is this engine's.
+        impl<'a> From<&'a $union> for Option<&'a $crate::clickhouse::evidence::ClickhouseFact> {
+            fn from(fact: &'a $union) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have facts")]
+                match fact { $union::Clickhouse(own) => Some(own), _ => None }
             }
         }
     };
@@ -232,6 +280,13 @@ macro_rules! ask_engines {
 /// Hand each engine that answers a group to the host's own `$each`: its ID, and its variant of the host's union.
 #[macro_export]
 macro_rules! each_engine {
+    (failures, [$($union:tt)+], $each:ident) => {
+        [
+            $each($crate::mssql::ID, $($union)+::Mssql),
+            $each($crate::postgres::ID, $($union)+::Postgres),
+            $each($crate::mysql::ID, $($union)+::Mysql),
+        ]
+    };
     (failure_files, [$($union:tt)+], $each:ident) => {
         [
             $each($crate::mssql::ID, $($union)+::Mssql),

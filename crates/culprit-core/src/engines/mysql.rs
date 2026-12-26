@@ -26,7 +26,6 @@ impl NativeEngineSpec for Mysql {
         scan: NativeScan,
         sections: NativeSections,
         session_census: NativeCensus,
-        source_scope: NativeSourceScope,
         source_vocabulary: NativeSourceVocabulary,
         statements: NativeStatementCounters,
     }
@@ -42,6 +41,7 @@ impl NativeEngineSpec for Mysql {
         requests: NativeRequests,
         retained_settings: NativeRetainedSettings,
         snapshot_redaction: NativeSnapshotRedaction,
+        source_scope: NativeSourceScope,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -94,12 +94,6 @@ impl super::NativeSections for Mysql {
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
         Some(&culprit_mysql_knowledge::jobs::JOBS_SECTION)
-    }
-}
-
-impl super::NativeSourceScope for Mysql {
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
-        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
     }
 }
 

@@ -1,10 +1,6 @@
 //! Check collection target, member, partition and provenance for each original read.
 
 pub trait NativeSourceScope: Send + Sync {
-    fn permits_failure_history_target(&self, _target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
-        false
-    }
-
     fn focused_references_complete(
         &self,
         source: &crate::telemetry::CollectionDescription,

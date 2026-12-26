@@ -65,9 +65,6 @@ pub fn explanation(kind: &MssqlExtendedEventKind) -> (ReportText, ReportText, Re
         ),
     }
 }
-pub fn owns_failure_history(engine: &culprit_model::EngineId) -> bool {
-    *engine == crate::ID
-}
 
 pub(crate) fn view(
     batch: &extended_events::MssqlExtendedEventsSnapshot,

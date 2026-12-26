@@ -13,7 +13,7 @@ use culprit_postgres_knowledge::{
 };
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
-use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
 
 use culprit_postgres_portable::capture::PostgresLogFormat;
 
@@ -329,13 +329,6 @@ impl From<culprit_postgres_portable::capture::PostgresQuestion> for EngineFact {
 impl EngineFact {
     pub(super) fn postgres_secondary_recovery_scope() -> Self {
         PostgresFact::ReadableSecondaryRecoveryScope.into()
-    }
-}
-
-impl EngineFact {
-    pub(super) fn postgres_failure_point(&self) -> Option<&PostgresLogFailureObservation> {
-        let Self::Postgres(PostgresFact::PostgresLog(row)) = self else { return None };
-        Some(row.as_ref())
     }
 }
 

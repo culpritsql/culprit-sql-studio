@@ -70,16 +70,6 @@ impl NativeDiagnosticInputs for Mssql {
 }
 
 impl NativeSourceScope for Mssql {
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, source: &str) -> bool {
-        match target {
-            culprit_protocol::CollectionTarget::Shared(_) => true,
-            culprit_protocol::CollectionTarget::Database(database) => {
-                culprit_mssql::native_failures::extended_events::owns_database_events(database, source)
-            }
-            culprit_protocol::CollectionTarget::ConfiguredConnection(_) => false,
-        }
-    }
-
     fn focused_references_complete(
         &self,
         source: &crate::telemetry::CollectionDescription,

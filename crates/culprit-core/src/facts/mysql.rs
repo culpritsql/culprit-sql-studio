@@ -7,10 +7,8 @@ use crate::telemetry::publication::PreparedNative;
 use culprit_model::MeasurementScope;
 use culprit_model::{DatabaseIdentity, GrammarProfile, NativeIdentity, redact::HiddenValues};
 use culprit_mysql_knowledge::{
-    group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
-    native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
-    session_memory::SessionMemorySnapshot,
-    source_question::MysqlQuestion,
+    group_replication::MYSQL_GROUP_REPLICATION_SOURCE, native_failures::error_log::MysqlErrorLogSnapshot,
+    session_memory::SessionMemorySnapshot, source_question::MysqlQuestion,
 };
 use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
@@ -139,13 +137,6 @@ impl crate::facts::EngineFact {
     pub fn metadata_lock_context(&self) -> Option<&crate::telemetry::MetadataLockContextDescription> {
         let Self::Mysql(fact) = self else { return None };
         fact.metadata_lock_context()
-    }
-}
-
-impl EngineFact {
-    pub(super) fn mysql_failure_point(&self) -> Option<&MysqlErrorLogObservation> {
-        let Self::Mysql(MysqlFact::MysqlErrorLog(row)) = self else { return None };
-        Some(row.as_ref())
     }
 }
 

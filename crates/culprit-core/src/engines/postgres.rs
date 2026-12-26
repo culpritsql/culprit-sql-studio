@@ -25,7 +25,6 @@ impl NativeEngineSpec for Postgres {
         scan: NativeScan,
         sections: NativeSections,
         snapshot_redaction: NativeSnapshotRedaction,
-        source_scope: NativeSourceScope,
         source_vocabulary: NativeSourceVocabulary,
         statements: NativeStatementCounters,
     }
@@ -40,6 +39,7 @@ impl NativeEngineSpec for Postgres {
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         samples: NativeSamples,
+        source_scope: NativeSourceScope,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -102,12 +102,6 @@ impl super::NativeSections for Postgres {
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
         Some(&culprit_postgres_knowledge::timescale::jobs::JOBS_SECTION)
-    }
-}
-
-impl super::NativeSourceScope for Postgres {
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
-        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
     }
 }
 

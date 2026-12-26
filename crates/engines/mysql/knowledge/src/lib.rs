@@ -34,6 +34,7 @@ pub mod native_failures;
 pub mod operational_history;
 pub mod operational_sections;
 pub mod operations;
+mod own_failures;
 pub mod own_histories;
 pub mod own_rows;
 pub mod own_scans;

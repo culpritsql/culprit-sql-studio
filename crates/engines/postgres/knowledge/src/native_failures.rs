@@ -186,11 +186,6 @@ pub fn explanation(
     }
 }
 
-/// This owner recognizes its native file and retained failure populations under the same engine ID.
-pub fn owns_failure_history(engine: &culprit_model::EngineId) -> bool {
-    engine == &crate::ID
-}
-
 pub(crate) fn view(batch: &log::PostgresLogFailuresSnapshot) -> FailureView<'_, log::PostgresLogFailureObservation> {
     FailureView {
         batch,

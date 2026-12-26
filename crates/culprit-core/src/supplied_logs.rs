@@ -43,12 +43,12 @@ fn inputs_of<Own>(engine: EngineId, fact: fn(Own) -> EngineFact) -> Vec<LogInput
 where
     Own: OwnLogs<JobExecutionIdentity> + 'static,
 {
-    let input = |format: &'static LogFormat<Own::Row, JobExecutionIdentity>| LogInput {
+    let input = |format: &'static LogFormat<Own::Event, JobExecutionIdentity>| LogInput {
         engine: engine.clone(),
         names: format.names,
         read: Box::new(move |log, observed_from, now| {
             (format.read)(log).map(|observations| {
-                let fact = fact(Own::of_supplied(NativeFailureBatch {
+                let fact = fact(Own::of_batch(NativeFailureBatch {
                     source: format.names.source.into(),
                     observed_from,
                     observed_until: now(),

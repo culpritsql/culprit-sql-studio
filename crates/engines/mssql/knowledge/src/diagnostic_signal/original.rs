@@ -5,7 +5,7 @@ use culprit_check_kit::{
     sections::failures::RecordedFailure,
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, i18n::Message, message};
-use culprit_protocol::{NativeRecordIdentity, recipes::Trigger};
+use culprit_protocol::{NativeRecordIdentity, own_failures::OwnFailures, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -92,17 +92,12 @@ impl MssqlOriginalCondition {
 }
 
 impl<Request: RequestObservation, Source, Row> crate::facts::MssqlFact<Request, Source, Row> {
-    pub fn failure_point(&self) -> Option<&culprit_mssql_portable::plan::MssqlExtendedEventObservation> {
-        let Self::MssqlExtendedEvent(event) = self else { return None };
-        Some(event)
-    }
-
     pub fn failure_weight(&self) -> Option<FailureWeight> {
-        crate::native_failures::extended_events::incident_weight(self.failure_point()?)
+        crate::native_failures::extended_events::incident_weight(self.event()?)
     }
 
     pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
-        self.failure_point().map(crate::native_failures::extended_events::recorded_failure)
+        self.event().map(crate::native_failures::extended_events::recorded_failure)
     }
 
     /// What this row adds to its trouble. A row that measures nothing of it gives nothing, and that reaches no limit.
