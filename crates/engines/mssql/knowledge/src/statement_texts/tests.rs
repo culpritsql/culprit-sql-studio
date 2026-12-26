@@ -224,11 +224,15 @@ async fn a_refused_read_names_the_right_and_a_lost_session_ends_the_series() {
         (late.texts[0].text.clone(), late.failed),
         (Err(PayloadUnavailable::NotInTime), Some(MissingReason::NotInTime))
     );
-    for stop in [CollectionStop::CancellationUnconfirmed, CollectionStop::QueryLimit] {
-        let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
-        assert!(read(&mut reader, &wanted).await.is_err(), "{stop:?}");
-        assert_eq!(reader.calls.len(), 1);
-    }
+    let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::QueryLimit))]);
+    let unasked = statement_texts(&mut reader, &wanted).await.unwrap();
+    assert_eq!(
+        (unasked.texts[0].text.clone(), unasked.failed),
+        (Err(PayloadUnavailable::NotCollected), Some(MissingReason::LimitReached))
+    );
+    let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);
+    assert!(read(&mut reader, &wanted).await.is_err());
+    assert_eq!(reader.calls.len(), 1);
 }
 
 #[tokio::test]
