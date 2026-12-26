@@ -16,7 +16,7 @@ pub(super) use engine::explain_original;
 #[cfg(any(test, feature = "test-support"))]
 pub use engine::explain_rows;
 pub use engine::keep_original;
-pub(super) use mssql::task_space;
+pub(super) use mssql::{memory_failures, task_space};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,

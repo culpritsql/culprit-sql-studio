@@ -11,14 +11,33 @@ use culprit_model::{
 };
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionTarget, TelemetryStream};
+use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, DiagnosticInputQualification, TelemetryStream};
 
-use crate::capture_fixtures::observations::memory_failure_evidence;
-use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
+use crate::capture_fixtures::{observations::memory_failure_evidence, own_reports};
+use culprit_core::{
+    SnapshotDraft as Snapshot, collected_resource_analysis::CollectedResourceAnalysis, evidence::EvidenceCapture,
+    telemetry::*,
+};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::coverage::{SourceOutcome, SourceState};
-use culprit_mssql::memory_failures::MemoryFailureSnapshot;
-use culprit_workspace::collected_resources;
+use culprit_mssql::{memory_failures::MemoryFailureSnapshot, own_reports::MemoryFailureReport};
+
+/// What Culprit itself says when it looks for a new incident in this capture.
+fn can_start_an_incident(source: &CollectionDescription) -> DiagnosticInputQualification<IncidentFamily> {
+    use DiagnosticInputQualification as Input;
+    match diagnostic_original_input_qualification(Some(source)) {
+        Input::Qualified { source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(source)) } => {
+            Input::Qualified { source }
+        }
+        Input::Qualified { source } => panic!("{source:?} isn't about failed requests for memory"),
+        Input::Ineligible { reason } => Input::Ineligible { reason },
+    }
+}
+
+fn memory_failures(capture: &EvidenceCapture) -> CollectedResourceAnalysis<MemoryFailureReport> {
+    let CollectedResourceAnalysis { context, report } = own_reports::memory_failures::replayed(capture);
+    CollectedResourceAnalysis { context, report: own_reports::memory_failures::only(&report).clone() }
+}
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else {
@@ -75,28 +94,24 @@ fn unknown_process_start() -> ReportText {
 #[tokio::test]
 async fn authenticated_memory_failures_reuse_scan_explanations_without_inventing_a_database_or_owner() {
     let (source, records) = memory_failure_evidence();
-    let mut expected = {
+    let expected = {
         let snapshot = scan(&source, &records);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
-    .sections
-    .memory_failures()
-    .cloned()
-    .unwrap();
+    .sections;
+    let mut expected = own_reports::memory_failures::section(&expected).unwrap().as_ref().clone();
     assert_eq!(
         expected.incident_input,
-        DiagnosticInputQualification::Ineligible {
-            reason: culprit_protocol::DiagnosticInputIneligibility::OriginalSourceUnavailable
-        }
+        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::OriginalSourceUnavailable }
     );
-    expected.qualify_incident_input(diagnostic_original_input_qualification(Some(&source)));
+    expected.qualify_incident_input(can_start_an_incident(&source));
     expected.limitations.push(unknown_process_start());
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_resources::memory_failures(&capture).unwrap();
+    let analysis = memory_failures(&capture);
     assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(analysis.context.source, source);
     assert!(analysis.context.source.target.database().is_none());
@@ -125,7 +140,7 @@ async fn physical_batch_order_does_not_change_capture_positions_or_compare_nativ
     records.reverse();
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let analysis = collected_resources::memory_failures(&capture).unwrap();
+    let analysis = memory_failures(&capture);
     assert_eq!(analysis.report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [0, 1]);
     assert!(analysis.context.records.iter().any(|record| {
         matches!(&record.row.record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure))), .. }) if failure.event_time_without_offset == "2099-01-01T00:00:00.003")
@@ -139,7 +154,7 @@ async fn partial_store_read_keeps_positive_rows_and_native_source_loss_separate(
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
-    let analysis = collected_resources::memory_failures(&capture).unwrap();
+    let analysis = memory_failures(&capture);
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert!(analysis.report.source_reason.is_some());
     assert_eq!(analysis.report.entries.len(), 1);
@@ -163,7 +178,7 @@ async fn unpublished_capture_does_not_produce_a_retained_failure_or_empty_histor
     let fixture = Fixture::new(source, records).await;
     fixture.unpublish();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let analysis = collected_resources::memory_failures(&capture).unwrap();
+    let analysis = memory_failures(&capture);
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert!(analysis.report.entries.is_empty());
     assert!(analysis.context.records.is_empty());
@@ -195,7 +210,7 @@ async fn empty_unavailable_and_partial_native_reads_preserve_their_qualified_sta
         let fixture = Fixture::new(source, retained).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "{state:?}: {:?}", capture.gaps());
-        let analysis = collected_resources::memory_failures(&capture).unwrap();
+        let analysis = memory_failures(&capture);
         assert_eq!(analysis.report.source_state, Some(state));
         assert_eq!(analysis.report.entries.len(), if state == SourceState::Partial { 2 } else { 0 });
         assert!(
@@ -216,21 +231,19 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
         native(&mut source).sources[0].source.as_str(),
         culprit_mssql::read_sources::resources::MEMORY_FAILURES.id
     );
-    let mut expected = {
+    let expected = {
         let snapshot = scan(&source, &records);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
-    .sections
-    .memory_failures()
-    .cloned()
-    .unwrap();
-    expected.qualify_incident_input(diagnostic_original_input_qualification(Some(&source)));
+    .sections;
+    let mut expected = own_reports::memory_failures::section(&expected).unwrap().as_ref().clone();
+    expected.qualify_incident_input(can_start_an_incident(&source));
     expected.limitations.push(unknown_process_start());
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let analysis = collected_resources::memory_failures(&capture).unwrap();
+    let analysis = memory_failures(&capture);
     assert_eq!(analysis.context.source, source);
     assert_eq!(serde_json::to_value(analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
 }
@@ -248,7 +261,7 @@ async fn a_custom_collection_name_cannot_relabel_the_native_memory_failure_sourc
         Fixture::read_after_refusal(source, records, EvidenceFamily::OperationalSamples, OriginalRefusal::MssqlDataset)
             .await;
     assert_eq!(
-        collected_resources::memory_failures(&capture).unwrap_err().detail,
+        own_reports::memory_failures::explain(&capture).unwrap_err().detail,
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
     );
 }
@@ -317,7 +330,7 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
             "other-dataset" => Fixture::new(source, records).await.read_families(&[family]).await,
             _ => Fixture::read_after_refusal(source, records, family, OriginalRefusal::MssqlDataset).await,
         };
-        let error = collected_resources::memory_failures(&capture).unwrap_err();
+        let error = own_reports::memory_failures::explain(&capture).unwrap_err();
         assert_eq!(
             error.detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
@@ -385,8 +398,8 @@ async fn original_instance_qualification_and_missing_pool_process_authority_are_
         let fixture = Fixture::new(source.clone(), records).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let analysis = collected_resources::memory_failures(&capture).unwrap();
-        let expected = diagnostic_original_input_qualification(Some(&source));
+        let analysis = memory_failures(&capture);
+        let expected = can_start_an_incident(&source);
         assert_eq!(analysis.report.incident_input, expected);
         assert_eq!(analysis.report.incident_input_explanation, expected.explanation());
         assert_eq!(analysis.report.entries.len(), 2);
@@ -396,17 +409,12 @@ async fn original_instance_qualification_and_missing_pool_process_authority_are_
             assert_eq!(
                 expected,
                 DiagnosticInputQualification::Ineligible {
-                    reason: culprit_protocol::DiagnosticInputIneligibility::NativeEpochUnavailable
+                    reason: DiagnosticInputIneligibility::NativeEpochUnavailable
                 }
             );
             assert_eq!(analysis.report.source_state, Some(SourceState::Collected));
         } else {
-            assert!(matches!(
-                expected,
-                DiagnosticInputQualification::Qualified {
-                    source: DiagnosticSourceKind::Engine(EngineConditionSource::Mssql(IncidentFamily::MemoryFailures))
-                }
-            ));
+            assert_eq!(expected, DiagnosticInputQualification::Qualified { source: IncidentFamily::MemoryFailures });
         }
         assert_eq!(fixture.recovery_object_reads(), opened);
     }

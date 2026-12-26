@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::own_reports;
 use culprit_core::{EngineReport, EngineReportKind, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -122,8 +123,8 @@ async fn archive_read_uses_committed_proofs_and_existing_analysis_without_source
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.records().len(), 2);
     assert_eq!(capture.metrics().pages, 2);
-    let analysis = crate::collected_resources::memory_failures(&capture).unwrap();
-    assert_eq!(analysis.report.entries.len(), 2);
+    let analysis = own_reports::memory_failures::replayed(&capture);
+    assert_eq!(own_reports::memory_failures::only(&analysis.report).entries.len(), 2);
     assert!(analysis.context.source.target.database().is_none());
     assert_eq!(
         before,
@@ -204,8 +205,8 @@ async fn partial_rows_and_missing_projection_proofs_preserve_explicit_read_gaps(
     let capture = fixture.service.read(&fixture.request, &CancellationToken::new()).await.unwrap();
     assert_eq!(capture.records().len(), 1);
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
-    let analysis = crate::collected_resources::memory_failures(&capture).unwrap();
-    assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
+    let analysis = own_reports::memory_failures::replayed(&capture);
+    assert_eq!(own_reports::memory_failures::only(&analysis.report).source_state, Some(SourceState::Partial));
     let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
         &analysis.context.source.observation
     else {

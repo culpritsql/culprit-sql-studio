@@ -12,7 +12,7 @@ pub mod index_configuration;
 pub mod indexed_views;
 mod instance_resources;
 pub mod managed_instance;
-pub mod memory_failures;
+mod memory_failures;
 mod names;
 pub mod page_server_reads;
 pub mod page_waits;
@@ -53,7 +53,7 @@ use crate::{
 };
 use culprit_check_kit::{
     own_reports::{OwnReports, Refused, ReportDecl},
-    presentation::memory_participants::participants,
+    presentation::{memory_participants::participants, retained_failures::retained_failures},
 };
 use culprit_model::{
     Result, SharedResourceKind,
@@ -76,6 +76,8 @@ use culprit_protocol::{
         WithoutQueryGrant,
     },
 };
+
+pub use memory_failures::MemoryFailureReport;
 
 culprit_check_kit::own_reports! {
     /// One finished report.
@@ -148,6 +150,12 @@ culprit_check_kit::own_reports! {
             text: instance_resources::text,
             shown: instance_resources::shown,
         },
+        memory_failures => MemoryFailures(Box<MemoryFailureReport>) {
+            own_screen: "each entry keeps the numbers that SQL Server wrote down when the memory ran out",
+            header: report_sections::memory_failures,
+            text: retained_failures,
+            shown: memory_failures::shown,
+        },
         numa_nodes => NumaNodes(Vec<InstanceResourceReport>) {
             own_screen: "a list of reads, each with the nodes of the processors and those of the memory",
             header: report_sections::numa_nodes,
@@ -206,6 +214,7 @@ impl<Scan: OwnScan + 'static> OwnReports<Scan> for FactIn<RowOf<Scan>> {
         ReportDecl { slot: slot::INDEX_CONFIGURATION, explain: index_configuration::scanned },
         ReportDecl { slot: slot::INDEXED_VIEWS, explain: indexed_views::scanned },
         ReportDecl { slot: slot::INSTANCE_RESOURCES, explain: instance_resources::scanned },
+        ReportDecl { slot: slot::MEMORY_FAILURES, explain: memory_failures::scanned },
         ReportDecl { slot: slot::NUMA_NODES, explain: instance_resources::scanned_nodes },
         ReportDecl { slot: slot::PERFORMANCE_COUNTERS, explain: performance_counters::scanned },
         ReportDecl { slot: slot::REQUEST_MEMORY, explain: request_memory::scanned },
@@ -364,6 +373,16 @@ where
             explain: instance_resources::saved,
         },
         SavedReportDecl {
+            kind: MssqlReportKind::MemoryFailures,
+            datasets: &[DatasetFields::Native(MssqlDataset::MemoryFailures)],
+            place: ReportPlace::Shared(&[SharedResourceKind::Instance, SharedResourceKind::Pool]),
+            sources: ReadSources::One,
+            archive: Archive::Original("memory-failures"),
+            local: None,
+            window: None,
+            explain: memory_failures::saved,
+        },
+        SavedReportDecl {
             kind: MssqlReportKind::NumaNodes,
             datasets: &[instance_resources::NODES],
             place: ReportPlace::Shared(&[SharedResourceKind::Instance]),
@@ -476,6 +495,7 @@ where
             | MssqlReportKind::CounterRatios
             | MssqlReportKind::DatabaseProperties
             | MssqlReportKind::ColumnstoreRowgroups
+            | MssqlReportKind::MemoryFailures
             | MssqlReportKind::RequestMemory
             | MssqlReportKind::TaskSpace => None,
         }

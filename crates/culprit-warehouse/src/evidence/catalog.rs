@@ -124,7 +124,6 @@ catalog! {
     SourceOverhead => "source-overhead", Metadata;
     Blocking => "blocking", Scoped(EvidenceFamily::ActivityObservations);
     SessionCensus => "session-census", Originals(EvidenceFamily::ActivityObservations);
-    MemoryFailures => "memory-failures", Scoped(EvidenceFamily::OperationalSamples);
     NativeFailures => "native-failures", Scoped(EvidenceFamily::OperationalSamples);
     Jobs => "jobs", Scoped(EvidenceFamily::OperationalSamples);
     PageWaits => "page-waits", Related(WarehousePrimary::PageWaits);

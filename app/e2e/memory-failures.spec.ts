@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { DiagnosticSourceKind } from "../src/gen/DiagnosticSourceKind";
+import type { MssqlConditionFamily } from "../src/gen/MssqlConditionFamily";
 import type { RetainedFailureReport } from "../src/gen/RetainedFailureReport";
 import type { MemoryFailureSnapshot } from "../src/gen/MemoryFailureSnapshot";
 import type { MssqlOutOfMemoryObservation } from "../src/gen/MssqlOutOfMemoryObservation";
@@ -51,7 +51,7 @@ function retainedEvidence(): MemoryFailureSnapshot {
   };
 }
 
-function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport<DiagnosticSourceKind> {
+function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport<MssqlConditionFamily> {
   return {
     title: "Retained memory failures",
     summary: "12 retained observations; no incident count established.",
@@ -72,7 +72,7 @@ function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport<Di
   };
 }
 
-async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, view: RetainedFailureReport<DiagnosticSourceKind> | null, source: SourceOutcome) {
+async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, view: RetainedFailureReport<MssqlConditionFamily> | null, source: SourceOutcome) {
   // Opening a connection renders cached data before its refresh. Install the synthetic capture only after that
   // existing request has finished, so the refresh cannot legitimately replace the test's evidence underneath it.
   await expect.poll(async () => page.evaluate(async (path) => {
@@ -81,7 +81,7 @@ async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, 
     return report.status === "ready" && !report.scanning;
   }, "/src/lib/store.ts")).toBe(true);
   await page.evaluate(async ({ path, evidence, view, source }) => {
-    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, setState, removeDetail, setOwn } = await import(path) as typeof import("./report-store");
     const state = getState();
     if (state.report.status !== "ready") throw new Error("The fixture report must be loaded");
     const report = structuredClone(state.report.report);
@@ -90,7 +90,7 @@ async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, 
     report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mssql", fact: { kind: "memory-failures", data: evidence } } } }] : [];
     report.snapshot.sources = [source];
     removeDetail(report, "memory_failures");
-    if (view) setNative(report, { kind: "memory_failures", body: view });
+    if (view) setOwn(report, { engine: "mssql", report: { kind: "memory_failures", body: view } });
     setState({ report: { ...state.report, report } });
   }, { path: "/e2e/report-store.ts", evidence, view, source });
 }

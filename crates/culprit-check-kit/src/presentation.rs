@@ -8,6 +8,7 @@ pub mod memory_participants;
 pub mod metadata_queue;
 pub mod participant;
 pub mod request_labels;
+pub mod retained_failures;
 pub mod statement;
 pub mod text;
 pub mod work_summary;

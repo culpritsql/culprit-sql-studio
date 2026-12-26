@@ -17,7 +17,6 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
         Analysis::SourceOverhead => task_space_evidence_cases().remove(0),
         Analysis::Blocking => blocking_evidence(BlockingCase::Matched),
         Analysis::SessionCensus => session_census_evidence(SessionCensusCase::Idle),
-        Analysis::MemoryFailures => memory_failure_evidence(),
         Analysis::NativeFailures => native_failure_evidence_cases().remove(0),
         Analysis::Jobs => jobs_evidence(JobsCase::Failed),
         Analysis::PageWaits => page_wait_evidence_cases().remove(0),
@@ -88,6 +87,7 @@ pub(super) fn originals(analysis: Analysis) -> (Original, Option<Original>) {
             }
             "session-memory" => session_memory_original(),
             "request-memory" => request_memory_evidence_cases().remove(0),
+            "memory-failures" => memory_failure_evidence(),
             "runtime-distributions" => {
                 crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(0)
             }

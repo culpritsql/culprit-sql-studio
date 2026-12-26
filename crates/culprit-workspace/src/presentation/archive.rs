@@ -83,7 +83,6 @@ fn present_selected(
         Some(Analysis::CachedPlans) => view.cached_plans(),
         Some(Analysis::Compilation) => view.compilation(captures.baseline.as_ref(), captures.definitions.as_ref()),
         Some(Analysis::IncidentHistory) => view.incident_history(),
-        Some(Analysis::MemoryFailures) => view.memory_failures(),
         Some(Analysis::NativeFailures) => view.native_failures(),
         Some(Analysis::Jobs) => view.jobs(),
         Some(Analysis::Replication) => view.replication(),

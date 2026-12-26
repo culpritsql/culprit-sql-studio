@@ -76,10 +76,7 @@ pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<
 }
 
 mod failures;
-pub use failures::{
-    memory_failures, memory_failures_from_original, memory_failures_in, native_failures, native_failures_from_original,
-    native_failures_in,
-};
+pub use failures::{native_failures, native_failures_from_original, native_failures_in};
 
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()

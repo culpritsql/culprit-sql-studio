@@ -33,7 +33,7 @@ import type { HealthReader } from "../health-evidence";
 export function mssqlHealthState(report: Report) {
   const sources = report.snapshot.sources ?? [];
   const memoryFailures = memoryFailuresRead(report.snapshot);
-  const memoryReport = sectionBody(report, "native", "memory_failures");
+  const memoryReport = ownReport(report, "mssql", "memory_failures");
   const memoryIssue = memoryFailureReadIssue(memoryFailures?.source, sources, report.snapshot.scan_request?.collect_memory_failures === true);
   const pageWaits = pageWaitsRead(report.snapshot);
   const pageReport = sectionBody(report, "native", "page_waits");

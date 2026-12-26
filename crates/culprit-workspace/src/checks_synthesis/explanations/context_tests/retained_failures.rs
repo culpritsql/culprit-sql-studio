@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
+use crate::capture_fixtures::own_reports;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::plan::digest;
 use culprit_model::{derived_diagnosis::DerivedAttributionStatus, t, time::SourceContinuity};
@@ -85,7 +86,8 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
     for (sequence, case) in [(940_001, Case::Memory), (940_003, Case::MemoryPool)] {
         let (source, records) = diagnostic_original_evidence(case);
         let basis = retained(source, records, sequence).await;
-        let expected = crate::collected_resources::memory_failures(&basis).unwrap().report;
+        let expected = own_reports::memory_failures::replayed(&basis).report;
+        let expected = own_reports::memory_failures::only(&expected);
         let episodes = observe_all(&basis, "2020-01-01T12:00:02Z");
         assert_eq!(episodes.len(), 1, "both rows are of the same moment");
         let revisions = history_many(episodes, sequence + 1).await;

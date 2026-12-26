@@ -325,8 +325,9 @@ async fn a_mismatched_empty_header_is_refused_before_any_warehouse_row_is_reques
 
 #[tokio::test]
 async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_source() {
+    use crate::capture_fixtures::own_reports::memory_failures;
     use crate::collected_evidence::request_memory::request_memory_in;
-    use culprit_core::retained_synthesis::collected_resources::{memory_failures_in, native_failures_in};
+    use culprit_core::retained_synthesis::collected_resources::{engine_report_in, native_failures_in};
 
     let full = culprit_portable_roster::builtin_roster();
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
@@ -394,9 +395,17 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         .into_iter()
         .find(|(source, _)| source.target.engine() == culprit_portable_roster::engine_ids::MSSQL)
         .unwrap();
-    for (mut source, analyze) in
-        [(memory, memory_failures_in as fn(&EvidenceCapture, &Roster) -> _), (failure, native_failures_in)]
-    {
+    // How many entries the report has, and which capture it is about.
+    type Analyze = fn(&EvidenceCapture, &Roster) -> culprit_model::Result<(usize, CollectionDescription)>;
+    let of_memory: Analyze = |capture, roster| {
+        let made = engine_report_in(capture, roster, memory_failures::KIND)?;
+        Ok((memory_failures::only(&made.report).entries.len(), made.context.source))
+    };
+    let of_the_log: Analyze = |capture, roster| {
+        let made = native_failures_in(capture, roster)?;
+        Ok((made.report.entries.len(), made.context.source))
+    };
+    for (mut source, analyze) in [(memory, of_memory), (failure, of_the_log)] {
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("native read") };
         snapshot.records = 0;
         snapshot.sources[0] = StateSourceCoverage::unavailable(
@@ -405,9 +414,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
             None,
         );
         let empty = archive(source.clone(), vec![]).await;
-        let report = analyze(&empty, &full).unwrap();
-        assert!(report.report.entries.is_empty());
-        assert_eq!(report.context.source, source);
+        assert_eq!(analyze(&empty, &full).unwrap(), (0, source));
         assert_owner_refusal(
             analyze(&empty, &excluding).unwrap_err(),
             &excluding,

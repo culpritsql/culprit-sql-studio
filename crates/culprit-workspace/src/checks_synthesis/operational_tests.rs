@@ -789,23 +789,6 @@ fn retained_native_failure_reports_refuse_a_different_payload_at_the_original_po
     }
 }
 
-#[test]
-fn retained_memory_failure_reports_refuse_reused_ordinals_despite_distinct_native_positions() {
-    use crate::capture_fixtures::observations::memory_failure_evidence;
-    use crate::collected_resources::memory_failures_from_original;
-    let (source, rows) = memory_failure_evidence();
-    let capture = RetainedCaptureBuffer::new(source, "memory-failure-receipt", rows);
-    let mut original = capture.projection();
-    assert_eq!(memory_failures_from_original(&original).unwrap().entries.len(), 2);
-    let second = &original.rows[1];
-    original.rows[1] = culprit_core::evidence::OriginalProjectionRecord::new(
-        second.row(),
-        original.rows[0].row_ordinal(),
-        second.native_payload_sha256().into(),
-    );
-    assert!(memory_failures_from_original(&original).is_err());
-}
-
 pub(super) fn sample_deadlock_record() -> TelemetryRecord {
     let mut event = DeadlockEvent {
         position: digest(b"deadlock-occurrence-1"),

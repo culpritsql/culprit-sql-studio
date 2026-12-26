@@ -159,7 +159,7 @@ impl IncidentSample<'_> {
                 task.retained_incident(report, &original.reference(position)?)
             }
             Self::MemoryFailure(failure) => {
-                let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
+                let report = operational_reports::memory_failures(original, access)?;
                 let failed = RecordedFailure { position: failure, ..RecordedFailure::default() };
                 retained_failures::incident(&failed, report, access.owner(), &original.reference(position)?)
             }

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { RetainedMemoryFailures, memoryFailureReadIssue } from "../views/mssql/RetainedMemoryFailures";
 import { EvidenceOrIssue } from "../components/EvidenceOrIssue";
 import { t } from "./i18n";
-import type { DiagnosticSourceKind } from "../gen/DiagnosticSourceKind";
+import type { MssqlConditionFamily } from "../gen/MssqlConditionFamily";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { MemoryFailureSnapshot } from "../gen/MemoryFailureSnapshot";
 import type { SourceOutcome } from "../gen/SourceOutcome";
@@ -40,7 +40,7 @@ function nativeEvidence(positions = [0]): MemoryFailureSnapshot {
   });
 }
 
-function explanation(positions = [0]): RetainedFailureReport<DiagnosticSourceKind> {
+function explanation(positions = [0]): RetainedFailureReport<MssqlConditionFamily> {
   return {
     title: "Retained memory failures",
     summary: `${positions.length} retained observations; no incident count established.`,

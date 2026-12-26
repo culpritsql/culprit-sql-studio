@@ -4,7 +4,7 @@ use super::{
 use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 use crate::{EngineReport, EngineReportKind, evidence::NativeProjection, retained_synthesis::RetainedAccess};
 use culprit_model::locate_error;
-use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
+use culprit_mssql::own_reports::{MemoryFailureReport, MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_portable_roster::engine_ids::MSSQL;
 use culprit_protocol::NativeReadContext;
@@ -13,6 +13,17 @@ pub fn task_space(original: &NativeProjection<'_>, access: RetainedAccess<'_>) -
     let kind = EngineReportKind::Mssql(MssqlReportKind::TaskSpace);
     match super::explain_original(kind, original, access)? {
         EngineReport::Mssql(MssqlReport::TaskSpace(report)) => Ok(*report),
+        _ => Err(locate_error!(invalid())),
+    }
+}
+
+pub(in crate::retained_synthesis) fn memory_failures(
+    original: &NativeProjection<'_>,
+    access: RetainedAccess<'_>,
+) -> Result<MemoryFailureReport> {
+    let kind = EngineReportKind::Mssql(MssqlReportKind::MemoryFailures);
+    match super::explain_original(kind, original, access)? {
+        EngineReport::Mssql(MssqlReport::MemoryFailures(report)) => Ok(*report),
         _ => Err(locate_error!(invalid())),
     }
 }
@@ -46,5 +57,34 @@ impl MssqlCaptureAnalysis {
             }
             _ => self.report_from_snapshot(read.as_read()).map(LocalSnapshotReport::Mssql),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EngineReportKind, MSSQL, MssqlReportKind, RetainedAccess};
+    use crate::retained_synthesis::operational_reports::explain_original;
+    use crate::{
+        evidence::OriginalProjectionRecord,
+        test_support::captures::{self, ReadOnlyFixture},
+    };
+    use culprit_evidence::analytical::evidence::EvidenceFamily;
+
+    #[tokio::test]
+    async fn a_row_that_claims_the_place_of_another_refuses_the_report() {
+        let (source, rows) = captures::instance_resources();
+        let at = source.observation.snapshot().unwrap().observed_from.clone();
+        let family = [EvidenceFamily::OperationalSamples];
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 479, &at, &family).await;
+        let original = capture.verified_original().unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let access = RetainedAccess::resolve(&roster, MSSQL).unwrap();
+        let kind = EngineReportKind::Mssql(MssqlReportKind::InstanceResources);
+        assert!(explain_original(kind, &original, access).is_ok());
+        let mut repeated = original.clone();
+        let (first, second) = (&original.rows[0], &original.rows[1]);
+        let digest = second.native_payload_sha256().into();
+        repeated.rows[1] = OriginalProjectionRecord::new(second.row(), first.row_ordinal(), digest);
+        assert!(explain_original(kind, &repeated, access).is_err());
     }
 }

@@ -1,6 +1,6 @@
 use crate::reports::mssql::CompilationReport;
 use culprit_core::{
-    CachedPlanEntry, CachedPlanReport, RetainedFailureReport, StatementWorkReport,
+    CachedPlanEntry, CachedPlanReport, StatementWorkReport,
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
 };
 use culprit_model::{derived_diagnosis::CollectedQueryPopulation, format, t};
@@ -57,11 +57,11 @@ pub use maintenance_blocking::maintenance_blocking;
 mod page_waits;
 mod page_writers;
 use crate::presentation::statement;
-use culprit_check_kit::presentation::request_labels;
 use culprit_check_kit::presentation::work_summary::{
     OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, append_native_sources, append_remaining_limitations,
     metric_lines, native_work_summary, render_summary,
 };
+use culprit_check_kit::presentation::{request_labels, retained_failures::retained_failures};
 pub use page_waits::page_waits;
 pub use page_writers::page_wait_writers;
 mod page_task_holders;
@@ -498,25 +498,10 @@ fn cached_plan_observations(entry: &CachedPlanEntry) -> String {
 /// Render the report's qualifications and the events placed on the artifact's own timeline.
 pub fn log_lines(analysis: &crate::NativeLogAnalysis) -> impl Iterator<Item = String> + '_ {
     let report = &analysis.report;
-    let mut text = retained(report);
+    let mut text = retained_failures(report);
     append_remaining_limitations(&mut text, &report.limitations);
     let events = analysis.native_events.iter().flat_map(|events| &events.timeline);
     std::iter::once(text).chain(events.map(|event| format!("{}: {}", event.when(), event.title.text())))
-}
-
-pub fn retained(report: &RetainedFailureReport) -> String {
-    let mut text = render(
-        Summary {
-            title: &report.title,
-            summary: &report.summary,
-            source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &report.limitations,
-        },
-        report.entries.iter().map(|entry| entry.title.as_str()),
-    );
-    text.push('\n');
-    text.push_str(&report.incident_input_explanation);
-    text
 }
 
 pub fn statement_work(report: &StatementWorkReport) -> String {
@@ -950,36 +935,6 @@ mod tests {
         report.limitations = vec![ReportText::display_only("Retained evidence has its own lifetime.")];
         let text = cached_plans(&report);
         assert!(text.contains("Retained evidence has its own lifetime."));
-    }
-
-    #[test]
-    fn concise_retained_output_preserves_native_source_qualification_and_reason() {
-        let incident_input = culprit_core::telemetry::DiagnosticInputQualification::Ineligible {
-            reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable,
-        };
-        let mut report = RetainedFailureReport {
-            incident_input,
-            incident_input_explanation: incident_input.explanation(),
-            source_state: None,
-            source_reason: Some(culprit_model::i18n::ReportText::display_only("native source reason")),
-            title: culprit_model::i18n::ReportText::display_only("retained diagnostics"),
-            summary: "observations are not incident counts".into(),
-            limitations: vec![ReportText::display_only("native retained-buffer limitation")],
-            entries: vec![],
-        };
-        for (state, key) in [
-            (None, "evidence.cli.source_unknown"),
-            (Some(SourceState::Partial), "evidence.cli.source_partial"),
-            (Some(SourceState::Unavailable), "evidence.cli.source_unavailable"),
-            (Some(SourceState::NotApplicable), "evidence.cli.source_unavailable"),
-        ] {
-            report.source_state = state;
-            let text = retained(&report);
-            assert!(text.contains(&culprit_model::i18n::t(key, &[])));
-            assert!(text.contains("native source reason"));
-            assert!(text.contains("native retained-buffer limitation"));
-            assert!(text.contains(&report.incident_input_explanation));
-        }
     }
 
     #[test]

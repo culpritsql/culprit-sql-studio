@@ -186,6 +186,15 @@ pub(crate) fn instance_report<'a>(
     }
 }
 
+/// What a scan says about the requests that failed because memory ran out.
+pub(crate) fn memory_failures(
+    sections: &crate::SectionSet,
+) -> Option<&culprit_mssql::own_reports::MemoryFailureReport> {
+    let report = own_report(sections, crate::EngineReportKind::Mssql(MssqlReportKind::MemoryFailures))?;
+    let crate::EngineReport::Mssql(MssqlReport::MemoryFailures(report)) = report else { panic!("another report") };
+    Some(report)
+}
+
 /// What a scan says of the server's performance counters, and beside it of one database's.
 pub(crate) fn performance_counters(
     sections: &crate::SectionSet,
