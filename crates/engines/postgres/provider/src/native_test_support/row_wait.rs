@@ -1,6 +1,6 @@
 //! One session has a row and another one waits for it. A test decides what the collector may see of them, and when the wait
 //! is over.
-use super::{LOCK_WAITED_MS, actor::Actor, case, connection_spec, owner, specification};
+use super::{LOCK_WAITED_MS, actor::Actor, case, connection_spec, owner, session, specification};
 use crate::rows::quote_ident;
 use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, connection::ConnectionSpec};
@@ -180,13 +180,4 @@ impl RowWaitFixture {
         }
         went_on && settled && dropped && Box::pin(self.admin.retire()).await
     }
-}
-
-async fn session(as_who: &ConnectionSpec, application: &str, cancellation: &CancellationToken) -> Actor {
-    let roster = crate::DRIVER.roster();
-    let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
-    let connector = crate::wire::connector(as_who, engine).unwrap();
-    let marker = format!("culprit_owned_{}", owner());
-    let database = as_who.database.as_ref().unwrap();
-    Box::pin(Actor::open(&connector, database, &marker, application, cancellation)).await.unwrap()
 }

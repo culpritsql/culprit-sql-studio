@@ -40,6 +40,7 @@ fn most_queries(schedule: &str) -> u32 {
 }
 
 use super::native_support::{archive, default_period, history, synthesis, told};
+mod counted_work;
 mod readable_secondary;
 mod releases;
 mod row_wait;

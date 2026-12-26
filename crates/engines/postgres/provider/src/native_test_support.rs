@@ -3,8 +3,10 @@
 pub mod actor;
 pub mod case;
 mod commit_pipeline;
+mod counted_work;
 pub mod inspection;
 pub use commit_pipeline::{COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
+pub use counted_work::CountedWorkFixture;
 mod maintenance;
 mod output_consumer;
 pub use output_consumer::OutputConsumerFixture;
@@ -27,6 +29,7 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_model::Result<(
 }
 
 use crate::read::{NativeRead, QueryRead, ReadSession};
+use actor::Actor;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown, connection::ConnectionSpec};
 pub use maintenance::{
@@ -34,6 +37,7 @@ pub use maintenance::{
 };
 pub use readable_secondary::ReadableSecondaryFixture;
 pub use row_wait::{RowWaitFixture, Watcher};
+use tokio_util::sync::CancellationToken;
 pub use txmeta_interventions::{
     MULTIXACT_ROWS, TXMETA_FOCUS_APP, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
 };
@@ -67,6 +71,16 @@ pub fn connection_spec() -> ConnectionSpec {
 const LOCK_WAITED_MS: &str =
     "SELECT floor(extract(epoch FROM pg_catalog.clock_timestamp()-min(waitstart))*1000)::bigint
  FROM pg_catalog.pg_locks WHERE pid=$1 AND NOT granted";
+
+/// A session of an application of its own.
+async fn session(as_who: &ConnectionSpec, application: &str, cancellation: &CancellationToken) -> Actor {
+    let roster = crate::DRIVER.roster();
+    let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
+    let connector = crate::wire::connector(as_who, engine).unwrap();
+    let marker = format!("culprit_owned_{}", owner());
+    let database = as_who.database.as_ref().unwrap();
+    Box::pin(Actor::open(&connector, database, &marker, application, cancellation)).await.unwrap()
+}
 
 pub fn owner() -> String {
     let owner = std::env::var("CULPRIT_SMOKE_OWNER").expect("explicit owned fixture nonce");
@@ -131,6 +145,7 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
             | "standby-error-interval"
             | "output-consumer"
             | "commit-pipeline"
+            | "counted-work"
             | "row-wait-ended"
             | "row-wait-hidden-holder"
             | "row-wait-running-holder"

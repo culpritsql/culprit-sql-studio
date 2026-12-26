@@ -4,7 +4,7 @@
 use super::*;
 use culprit_core::WarehouseWindowReport;
 use culprit_native_collector::collector::fleet::{FleetJournal, FleetRunner};
-use culprit_protocol::{FleetCollectionEvent, OutboxLimits};
+use culprit_protocol::{FleetCollectionEvent, OutboxLimits, collector_fleet::MIN_ACTIVITY_POLL_SECONDS};
 use std::collections::BTreeSet;
 
 /// More than any of these cases needs.
@@ -32,6 +32,15 @@ impl<'a> Watch<'a> {
         Self { directory, config, workspace, plan, outbox, synthesis, cancellation }
     }
 
+    /// Read this source as often as a collector may, and not only every few minutes.
+    pub fn every_minute(&mut self, source: &str) {
+        let targets = &mut self.plan.inventory.as_mut().unwrap().targets;
+        let schedules = targets.iter_mut().flat_map(|target| &mut target.schedules);
+        for schedule in schedules.filter(|schedule| schedule.id == source) {
+            schedule.every_seconds = MIN_ACTIVITY_POLL_SECONDS;
+        }
+    }
+
     /// Read everything that is due at first, and give back what was read. A question that the first read opens comes
     /// before what can wait. `meanwhile` happens after the first read. It can't be a second run of the collector, because
     /// one that starts again asks nothing before its next poll says which database it reaches.
@@ -40,6 +49,11 @@ impl<'a> Watch<'a> {
         let due: BTreeSet<_> = targets.iter().flat_map(|target| &target.schedules).map(|one| one.id.clone()).collect();
         let is_done = |read: &[String]| due.iter().all(|source| read.contains(source));
         self.read_until(is_done, meanwhile).await
+    }
+
+    /// Read so many times, whatever is due next.
+    pub async fn read(&mut self, times: usize) -> Vec<String> {
+        self.read_until(|read| read.len() == times, async {}).await
     }
 
     /// Each read has to get to its end.
