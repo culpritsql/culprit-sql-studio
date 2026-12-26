@@ -2,7 +2,7 @@
 //! collector, the archive, the tables of the warehouse and the product's own read. A test reads the answer that a person
 //! gets, never a value on the way there.
 
-use super::product_read::{answers, role, sql};
+use super::product_read::{answers, list, role, sql};
 use super::scripted_chain::{Chain, Holder, Member, PROCEDURE, Sent, State};
 use super::scripted_deadlock::{Party, ScriptedDeadlock};
 use super::scripted_server::{Collector, Owner, Row, Server, Wait, claims, parsed, string};
