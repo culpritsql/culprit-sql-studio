@@ -235,7 +235,7 @@ fn select_secondary_episode(
         source,
         &basis.capture_ref()?,
         &diag_rows,
-        None,
+        Some(&a_second_earlier(source, &basis.capture_ref()?)),
         policy,
         &chrono::Utc::now().to_rfc3339(),
     )?;

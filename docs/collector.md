@@ -2170,10 +2170,13 @@ A request that has run for longer than the configured time opens an incident too
 so a job that works in rounds, such as the one of change data capture, seems to run for days. A request in a pause of
 its own opens no incident. That is a `WAITFOR` on SQL Server, also one that waits for a message, the health check that a
 cluster repeats, a client that watches an event session, `pg_sleep` on PostgreSQL and YugabyteDB, and `SLEEP()` on MySQL
-and MariaDB. After a pause the time counts from the first poll that sees the request at work again. The collector only
-knows the pauses that its polls saw, so the first poll after a start still opens an incident if it meets such a job at
-work. ClickHouse doesn't say that a query sleeps now, but from version 21.10 on it counts how long `sleep()` and
-`sleepEachRow()` have slept. There, a query pauses if that is at least half of its time.
+and MariaDB. ClickHouse doesn't say that a query sleeps now, but from version 21.10 on it counts how long `sleep()` and
+`sleepEachRow()` have slept. There, a query pauses if that is at least half of its time. After a pause the time counts
+from the first poll that sees the request at work again.
+
+A poll that sees such a request for the first time can't know whether it pauses. So it opens an incident only if the
+request was already running at the last poll, less than 15 minutes ago, and no poll has seen it pause. After a start of
+the collector that takes one more poll. The incident still shows how long the server says that the request has run.
 
 Everybody who waits behind the same session is one incident, for as long as that session's transaction goes on. Everybody
 who waits for the same page is one incident too. Such waits come and go within milliseconds, so one poll without them

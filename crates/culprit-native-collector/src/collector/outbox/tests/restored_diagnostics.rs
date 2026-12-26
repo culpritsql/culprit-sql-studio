@@ -51,6 +51,14 @@ pub(super) fn pending_update(input: &DiagnosticInput, step: &str) -> DiagnosticU
         checkpoint: update.checkpoint,
     }
 }
+/// A long request opens an incident only in the second poll that sees it. This is the first one.
+pub(super) async fn earlier_poll(outbox: &mut Outbox, seen: ActivityObservation, partition: SourcePartition) {
+    super::eviction::activity_in_partition(outbox, "2020-01-01T05:59:58Z", Some(seen), partition).await;
+    let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    let update = pending_update(&input, "earlier");
+    assert!(update.revisions.is_empty(), "one poll can't know whether the request works in rounds");
+    outbox.commit_diagnostics(input, update).await.unwrap();
+}
 async fn archive_input_and_update(
     outbox: &mut Outbox,
     store: &dyn RecoveryStore<culprit_core::evidence::NativeRange>,
@@ -87,6 +95,9 @@ async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) 
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
     let partition = mssql_current_work_evidence(MssqlWorkCase::Observed).0.partition;
     assert!(matches!(&partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
+    if observation.wait.is_none() {
+        earlier_poll(&mut original, observation.clone(), partition.clone()).await;
+    }
     super::eviction::activity_in_partition(&mut original, "2020-01-01T06:00:00Z", Some(observation), partition.clone())
         .await;
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
@@ -167,6 +178,7 @@ async fn volume_loss_restores_no_question_about_a_request_that_a_complete_poll_s
 async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_atomic_retry() {
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
+    earlier_poll(&mut original, observation(), SourcePartition::Target).await;
     super::eviction::activity(&mut original, "2020-01-01T06:00:00Z", Some(observation())).await;
     archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let mut outbox = Outbox::create_remote(
@@ -202,6 +214,7 @@ async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_
 async fn exact_checkpoint_identity_complete_object_eof_and_restored_input_checksum_are_required() {
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
+    earlier_poll(&mut original, observation(), SourcePartition::Target).await;
     let native = super::eviction::activity(&mut original, "2020-01-01T06:00:00Z", Some(observation())).await;
     let committed = archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let head = store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0);
@@ -294,6 +307,7 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut outbox) = super::eviction::remote_box(root.path()).await;
     let route = CaptureRoute { id: "saved-1", generation: "11111111111111111111111111111111-0000000000000001" };
+    earlier_poll(&mut outbox, observation(), SourcePartition::Target).await;
     let native = super::eviction::capture_activity(
         &mut outbox,
         "2020-01-01T06:00:00Z",
@@ -355,6 +369,7 @@ async fn a_read_about_an_original_needs_the_proof_that_only_the_own_disk_has() {
     let (store, owner, contract, mut kept) = super::eviction::remote_box(root.path()).await;
     let route = CaptureRoute { id: "saved-1", generation: "11111111111111111111111111111111-0000000000000001" };
     let partition = mssql_current_work_evidence(MssqlWorkCase::Observed).0.partition;
+    earlier_poll(&mut kept, observation(), partition.clone()).await;
     let seen = Some(observation());
     let native =
         super::eviction::capture_activity(&mut kept, "2020-01-01T06:00:00Z", seen, partition, Some(route)).await;
@@ -377,7 +392,8 @@ async fn a_read_about_an_original_needs_the_proof_that_only_the_own_disk_has() {
     let range = store.capture_manifest(&native.capture).await.unwrap();
     let recovered = load_diagnostic_input(&store, &range.range_id).await.unwrap();
     lost.cache_diagnostic_evidence("fixture", recovered).await.unwrap();
-    lost.begin_remote_epoch(&owner, 1).await.unwrap();
+    let known = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
+    lost.begin_remote_epoch(&owner, known).await.unwrap();
 
     for (outbox, proven) in [(&mut kept, true), (&mut lost, false)] {
         assert!(outbox.diagnostic_evidence(&incident.first).await.is_ok(), "both have the original itself");

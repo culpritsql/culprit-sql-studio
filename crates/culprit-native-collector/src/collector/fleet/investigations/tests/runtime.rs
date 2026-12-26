@@ -52,8 +52,32 @@ impl Runtime {
 
     pub(super) async fn from_fixture(fixture: Harness) -> Self {
         let mut runtime = Self::initialize(fixture).await;
+        if runtime.fixture.runs_long() {
+            runtime.earlier_baseline().await;
+        }
         runtime.baseline().await;
         runtime
+    }
+
+    /// The poll of a minute before saw the requests that already ran. None of them waited yet, so whatever they wait for
+    /// opens its incident in the next poll, the first one that sees it.
+    async fn earlier_baseline(&mut self) {
+        const MINUTE: u64 = 60_000;
+        let activity = self.fixture.backend.activity.clone();
+        let earlier = activity.records.iter().filter_map(|record| {
+            let TelemetryRecord::Activity(row) = record else { return Some(record.clone()) };
+            let mut row = row.clone();
+            (row.wait, row.waiting_on_lock) = (None, row.waiting_on_lock.map(|_| false));
+            if let Some(elapsed) = row.elapsed_ms {
+                row.elapsed_ms = Some(culprit_model::Counter::new(elapsed.get().checked_sub(MINUTE)?));
+            }
+            Some(TelemetryRecord::Activity(row))
+        });
+        let earlier = earlier.collect();
+        self.baseline_after(-chrono::Duration::minutes(1), earlier).await;
+        assert!(self.issues().await.is_empty(), "one poll can't know whether a request works in rounds");
+        self.fixture.backend.activity = activity;
+        self.started -= self.scheduler.wait_allowed(self.started.elapsed(), |_| false);
     }
 
     /// The Harness already sealed this original through the same factory/Outbox owner. Resume scheduler

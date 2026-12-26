@@ -17,7 +17,7 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
     let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
-    for second in [0, 2, 4, 6] {
+    for second in [0, 2, 4, 6, 8] {
         baseline(&mut files, vec![activity("42")], true, second);
     }
     drop(files);
@@ -27,7 +27,8 @@ async fn a_sample_that_breaks_a_rule_changes_no_incident_and_the_next_one_is_dia
         DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default()).unwrap(),
         CancellationToken::new(),
     );
-    assert_eq!(analyze_pending(&mut outbox, &policies, &cancellation, 1, None).await.unwrap(), 1);
+    // The second poll that sees the request at work opens the incident.
+    assert_eq!(analyze_pending(&mut outbox, &policies, &cancellation, 2, None).await.unwrap(), 2);
     let incidents = async |outbox: &Outbox| {
         let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 2).await.unwrap();
         page.checkpoints.into_iter().next().unwrap().episodes
@@ -114,10 +115,15 @@ fn damage_is_never_taken_for_a_change_that_breaks_a_rule() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
     let mut files = Files::create(test_capture_admission(), &path, OutboxLimits::default()).unwrap();
-    let sample = baseline(&mut files, vec![activity("42")], true, 0).observation_id;
-    let first = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-    let analyzed = analyze(&first, &ActivityPolicy::default(), "2026-11-14T08:01:00Z", None).unwrap().update;
-    files.commit_diagnostics(first, analyzed).unwrap();
+    let mut analyzed = |second| {
+        let sample = baseline(&mut files, vec![activity("42")], true, second).observation_id;
+        let input = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
+        let update = analyze(&input, &ActivityPolicy::default(), "2026-11-14T08:01:00Z", None).unwrap().update;
+        files.commit_diagnostics(input, update).unwrap();
+        sample
+    };
+    analyzed(0);
+    let sample = analyzed(2);
 
     let input = files.diagnostic_input(&sample, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     let mut checkpoint = input.checkpoint.clone().unwrap();

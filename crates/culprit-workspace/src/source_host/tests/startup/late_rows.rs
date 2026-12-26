@@ -113,8 +113,8 @@ async fn collector_with_late(held: Held) {
     warehouse.assert_everything_arrived_once(&archived);
     let queue = Outbox::inspect(&config.state.join("outbox"), 1, None).await.unwrap();
     assert_eq!((markers.len(), queue.unarchived), (archived.len(), 0));
-    // An open incident keeps the poll that it began with and its newest one. The long request and its lock wait begin with
-    // the first poll, and the page wait with the second, because it has to last. The polls in between are gone.
+    // An open incident keeps the poll that it began with and its newest one. The lock wait begins with the first poll.
+    // The long request and the page wait begin with the second, because both have to last. The polls in between are gone.
     const KEPT: usize = 3;
     assert!(DATABASES.iter().all(|(database, _)| log.accepted(database) > 2 * KEPT));
     assert!(queue.captures as usize <= KEPT * DATABASES.len(), "only what open incidents need: {queue:?}");

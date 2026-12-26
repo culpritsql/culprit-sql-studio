@@ -19,8 +19,8 @@ use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
-    DiagnosticEvidenceRef, IncidentDatabaseSelector, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState,
-    TelemetryStream,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, OutboxCaptureState, OutboxLimits, SourcePartition, SourceShutdown,
+    SourceWorkState, TelemetryStream,
     collector_fleet::ActivityPolicy,
     derived_diagnosis::{
         DerivedCase, DerivedDiagnosisDescription, DerivedInputReference, participants::DerivedParticipant,
@@ -105,6 +105,17 @@ async fn install(outbox: &mut Outbox, automatic: &AutomaticSynthesis) {
 async fn turn(outbox: &Outbox, automatic: &AutomaticSynthesis) -> SynthesisTurn {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
     outbox.delivery().synthesize_pending(automatic, operation.handle(), ()).await.unwrap()
+}
+/// How many captures got their analysis before nothing was left.
+async fn turns(outbox: &Outbox, automatic: &AutomaticSynthesis) -> usize {
+    for done in 0.. {
+        match turn(outbox, automatic).await {
+            SynthesisTurn::Committed { .. } => {}
+            SynthesisTurn::Idle => return done,
+            other => panic!("{other:?}"),
+        }
+    }
+    unreachable!()
 }
 async fn backlog(outbox: &Outbox) -> crate::collector::synthesis::SynthesisBacklog {
     let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
@@ -335,11 +346,12 @@ async fn an_incident_is_saved_only_with_the_engine_that_its_evidence_was_read_fr
         let expected = affected(observation, row.reference.clone());
         assert_eq!(row.reference.capture_ref(), native_ref);
         let at = "2020-01-01T12:00:03Z";
+        let earlier = a_second_earlier(&input.source, &input.parent);
         let observed = observe_diagnostic_activity(
             &input.source,
             &input.parent,
             &[DiagnosticActivityRow { reference: &row.reference, observation }],
-            input.checkpoint.as_ref(),
+            input.checkpoint.as_ref().or(Some(&earlier)),
             &ActivityPolicy::default(),
             at,
         )
@@ -897,6 +909,8 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
     let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    super::super::restored_diagnostics::earlier_poll(&mut outbox, actor.clone(), SourcePartition::Target).await;
+    assert!(turns(&outbox, &observer).await > 0);
     let primary = super::super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(actor)).await;
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let native_original = input.parent.clone();
@@ -971,6 +985,7 @@ async fn automatic_diagnostic_context_is_the_exact_authenticated_original_with_i
     let observer = automatic(seen.clone(), None);
     install(&mut outbox, &observer).await;
     let actor:ActivityObservation=serde_json::from_value(serde_json::json!({"key":{"session":{"id":"61","generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},"blocking_status":"known","idle":false,"scope":"request-database","state":"running","open_transactions":0,"elapsed_ms":"120000","session_counters":{},"request_counters":{},"statement":{"state":"unavailable","reason":"not-collected"}})).unwrap();
+    super::super::restored_diagnostics::earlier_poll(&mut outbox, actor.clone(), SourcePartition::Target).await;
     let native = super::super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(actor)).await;
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let diagnostic = outbox
@@ -980,9 +995,7 @@ async fn automatic_diagnostic_context_is_the_exact_authenticated_original_with_i
         )
         .await
         .unwrap();
-    for _ in 0..2 {
-        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
-    }
+    turns(&outbox, &observer).await;
     let seen = seen.lock().unwrap();
     let diagnostic = seen.iter().find(|entry| entry.primary.capture == diagnostic).unwrap();
     assert_eq!(diagnostic.context, vec![original(&root, &native)]);

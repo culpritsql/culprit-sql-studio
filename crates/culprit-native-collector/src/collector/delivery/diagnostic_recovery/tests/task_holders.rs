@@ -260,9 +260,10 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         .iter()
         .map(|row| DiagnosticActivityRow { reference: row.reference.unwrap(), observation: row.observation })
         .collect::<Vec<_>>();
+    let earlier = a_second_earlier(source, &parent);
+    let policy = ActivityPolicy::default();
     let observed =
-        observe_diagnostic_activity(source, &parent, &rows, None, &ActivityPolicy::default(), "2020-01-01T12:00:10Z")
-            .unwrap();
+        observe_diagnostic_activity(source, &parent, &rows, Some(&earlier), &policy, "2020-01-01T12:00:10Z").unwrap();
     let episode = observed
         .checkpoint
         .episodes

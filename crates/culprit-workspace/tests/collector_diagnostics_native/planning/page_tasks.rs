@@ -66,8 +66,9 @@ async fn the_state_of_a_long_running_request_follows_its_general_question_and_ne
     ] {
         let mut harness = Harness::new().await;
         harness.policies = policies(recipes);
-        let original = harness.capture(frame(0, first_token)).await;
-        assert_eq!(harness.work(1).await, 1);
+        harness.capture(frame(0, first_token)).await;
+        let original = harness.capture(frame(5, first_token)).await;
+        assert_eq!(harness.work(2).await, 2, "the second poll opens the case");
         let first = harness
             .checkpoint()
             .await
@@ -88,6 +89,6 @@ async fn the_state_of_a_long_running_request_follows_its_general_question_and_ne
         assert_eq!(updated.issue, first.issue);
         assert_eq!(updated.lifecycle, DiagnosticLifecycle::Active);
         assert!(updated.recovery.is_none());
-        assert_eq!(harness.calls.counts(), [2; 4]);
+        assert_eq!(harness.calls.counts(), [3; 4]);
     }
 }

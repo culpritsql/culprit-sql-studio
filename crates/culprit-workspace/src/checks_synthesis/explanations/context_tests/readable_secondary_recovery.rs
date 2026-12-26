@@ -20,7 +20,7 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
         basis.source(),
         original.original(),
         &[DiagnosticActivityRow { reference: &reference, observation: actor }],
-        None,
+        Some(&a_second_earlier(basis.source(), original.original())),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:01Z",
     )

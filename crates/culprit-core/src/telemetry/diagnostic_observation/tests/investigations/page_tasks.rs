@@ -4,7 +4,7 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, ExportedRecord, FocusedRecipeKind, NativeIdentity,
     RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
-    owner_manifest, scenario,
+    observe_again, owner_manifest, scenario,
 };
 use crate::telemetry::ActivityWait;
 use crate::telemetry::DiagnosticFocusPlan;
@@ -83,7 +83,7 @@ impl PopulationCase {
                 (reference, row)
             })
             .collect::<Vec<_>>();
-        let observed = observe(&(source.clone(), input, rows.clone()), None);
+        let observed = observe_again(&(source.clone(), input, rows.clone()));
         let fixture = scenario();
         let mut recipe = fixture.recipe;
         recipe.id = "fixture.page-wait-task-population".into();

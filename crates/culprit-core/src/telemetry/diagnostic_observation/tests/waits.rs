@@ -1,6 +1,7 @@
 use super::{
-    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, DiagnosticEpisode,
-    DiagnosticFocus, DiagnosticLifecycle, DiagnosticSignal, actor, frame, frame_for, lock_wait_actor, observe,
+    ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityScopeBasis, ActivityWait,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal, actor,
+    frame, frame_for, lock_wait_actor, observe, observe_again,
 };
 use crate::telemetry::{ActivityBlockingFocusResult, activity::tests::native_session_context};
 use culprit_checks::blocking::EarlierRead;
@@ -126,7 +127,7 @@ fn whoever_only_waited_opens_no_second_case_and_whoever_ran_for_long_does() {
     let mut own = waiter("61", Some(session("51")), 1_000);
     own.elapsed_ms = Some(Counter::new(long));
     let rows = vec![waiter("60", Some(session("51")), long), own, idle("51", "9001")];
-    let first = observe(&frame(1, rows, true), None);
+    let first = observe_again(&frame(1, rows, true));
     let conditions: Vec<_> = first
         .checkpoint
         .episodes
@@ -145,7 +146,7 @@ fn whoever_only_waited_opens_no_second_case_and_whoever_ran_for_long_does() {
     busy.key.session.id = "60".into();
     busy.wait = None;
     busy.elapsed_ms = Some(Counter::new(long));
-    let running = observe(&frame(1, vec![busy], true), None);
+    let running = observe_again(&frame(1, vec![busy], true));
     let mut waits = waiter("60", Some(session("51")), long);
     waits.elapsed_ms = Some(Counter::new(long + 10));
     let next = observe(&frame(2, vec![waits, idle("51", "9001")], true), Some(&running.checkpoint));
@@ -289,37 +290,62 @@ fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
     }
 }
 
-/// Session 70 runs for three days. It opened a case that this poll goes on with, or it opened none.
+/// The cases of session 70, which has run for three days.
 fn long_running(update: &DiagnosticObservationUpdate) -> Vec<(&str, DiagnosticLifecycle)> {
     update.checkpoint.episodes.iter().map(|episode| (episode.id.as_str(), episode.lifecycle)).collect()
 }
 
+/// What the server says about session 70 at that minute.
+fn job(minute: u64, pauses: bool) -> ActivityObservation {
+    let mut row = actor();
+    row.key.session.id = "70".into();
+    row.elapsed_ms = Some(Counter::new(3 * 86_400_000 + minute * 60_000));
+    row.wait = pauses.then(|| ActivityWait {
+        class: Some(culprit_protocol::activity::ActivityWaitClass::OwnPause),
+        identified_resources: vec![],
+        native_type: Some("made-up pause".into()),
+        elapsed_ms: Some(Counter::new(3_000)),
+        owners: vec![],
+        resources: None,
+    });
+    row
+}
+
 #[test]
 fn a_job_that_pauses_between_its_rounds_opens_no_case_until_it_works_without_a_pause() {
-    let runs = |pauses: bool| {
-        let mut row = actor();
-        row.key.session.id = "70".into();
-        row.elapsed_ms = Some(Counter::new(3 * 86_400_000));
-        row.wait = pauses.then(|| ActivityWait {
-            class: Some(culprit_protocol::activity::ActivityWaitClass::OwnPause),
-            identified_resources: vec![],
-            native_type: Some("made-up pause".into()),
-            elapsed_ms: Some(Counter::new(3_000)),
-            owners: vec![],
-            resources: None,
-        });
-        row
-    };
-    assert_eq!(long_running(&observe(&frame(1, vec![runs(false)], true), None)).len(), 1, "nobody saw it pause");
-
-    let mut last = observe(&frame(1, vec![runs(true)], true), None);
+    let mut last = observe(&frame(1, vec![job(1, true)], true), None);
     for (minute, pauses) in [(2, false), (3, true), (4, false)] {
         assert_eq!(long_running(&last), [], "before minute {minute}");
-        last = observe(&frame(minute, vec![runs(pauses)], true), Some(&last.checkpoint));
+        last = observe(&frame(minute, vec![job(minute, pauses)], true), Some(&last.checkpoint));
     }
     assert_eq!(long_running(&last), []);
-    let opened = observe(&frame(5, vec![runs(false)], true), Some(&last.checkpoint));
+    let opened = observe(&frame(5, vec![job(5, false)], true), Some(&last.checkpoint));
     let [(id, DiagnosticLifecycle::Active)] = long_running(&opened)[..] else { panic!("two polls saw it at work") };
-    let paused = observe(&frame(6, vec![runs(true)], true), Some(&opened.checkpoint));
+    let paused = observe(&frame(6, vec![job(6, true)], true), Some(&opened.checkpoint));
     assert_eq!(long_running(&paused), [(id, DiagnosticLifecycle::Active)], "one case for the whole run");
+}
+
+#[test]
+fn after_a_start_a_second_poll_decides_whether_a_request_pauses_or_runs_for_long() {
+    let met = observe(&frame(1, vec![job(1, false)], true), None);
+    assert_eq!(long_running(&met), [], "it may be a job that pauses");
+    let paused = observe(&frame(2, vec![job(2, true)], true), Some(&met.checkpoint));
+    assert_eq!(long_running(&paused), []);
+
+    let second = frame(2, vec![job(2, false)], true);
+    let opened = observe(&second, Some(&met.checkpoint));
+    let [episode] = &opened.checkpoint.episodes[..] else { panic!("one case") };
+    assert_eq!(episode.first, second.2[0].0, "the case shows the row of this poll");
+    assert_eq!(second.2[0].1.elapsed_ms, Some(Counter::new(3 * 86_400_000 + 120_000)), "with the time of the server");
+    let third = observe(&frame(3, vec![job(3, false)], true), Some(&opened.checkpoint));
+    assert_eq!(long_running(&third), long_running(&opened), "one case for the whole run");
+}
+
+#[test]
+fn a_long_request_that_has_waited_for_long_opens_its_case_at_the_first_poll() {
+    let mut row = behind("70", "51");
+    row.elapsed_ms = job(1, false).elapsed_ms;
+    let first = observe(&frame(1, vec![row, idle("51", "9001")], true), None);
+    let case = only(&first.checkpoint.episodes);
+    assert!(matches!(case.signal, DiagnosticSignal::LockWait { .. }), "only a long run needs a second poll");
 }

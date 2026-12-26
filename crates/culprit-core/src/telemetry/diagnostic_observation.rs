@@ -7,7 +7,7 @@ use super::{
 #[cfg(test)]
 use crate::telemetry::DiagnosticRevision;
 use culprit_checks::blocking::{
-    earlier_texts, is_over, longest_of_each, waits_for_lock, watch_pauses, watched, works_in_rounds, worth_a_case,
+    earlier_texts, is_long_at_work, is_over, longest_of_each, waits_for_lock, watch_pauses, watched, worth_a_case,
 };
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
@@ -15,11 +15,15 @@ use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
+#[cfg(any(test, feature = "test-support"))]
+mod earlier_poll;
 mod heavy_statements;
 mod mssql;
 mod originals;
 mod replication_pressure;
 mod waits;
+#[cfg(any(test, feature = "test-support"))]
+pub use earlier_poll::a_second_earlier;
 pub use heavy_statements::{HeavyStatementEvidence, can_change_incidents};
 pub use mssql::observe_diagnostic_page_tasks;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
@@ -116,7 +120,7 @@ pub fn observe_diagnostic_activity(
                 let limit = policy.running_after_ms;
                 let covered = matches!(signal, DiagnosticSignal::Activity { condition, .. }
                     if waits.cover(*condition, row, limit)
-                        || *condition == ActivityCondition::LongRunning && works_in_rounds(row, &watch, limit));
+                        || *condition == ActivityCondition::LongRunning && !is_long_at_work(row, before, &watch, limit));
                 batch.is_ongoing(signal) || speaks_for_others && !covered
             });
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));

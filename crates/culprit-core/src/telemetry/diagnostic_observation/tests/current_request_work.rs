@@ -4,7 +4,7 @@ use super::{
     DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
     ExportedRecord, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, SnapshotDataset, SourceContinuity,
     SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
-    frame, observe,
+    frame, observe, observe_again,
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
@@ -79,7 +79,7 @@ fn current_frame(
 }
 
 fn original() -> (DiagnosticObservationUpdate, ActivityRequestFocus) {
-    let update = observe(&current_frame(1, vec![current_actor()], true), None);
+    let update = observe_again(&current_frame(1, vec![current_actor()], true));
     let [(_, DiagnosticFocus::CurrentRequestWork { focus })] = update.focuses.as_slice() else {
         panic!("one existing long-running question")
     };
@@ -90,7 +90,7 @@ fn original() -> (DiagnosticObservationUpdate, ActivityRequestFocus) {
 #[test]
 fn later_token_loss_preserves_the_pinned_original_question_without_borrowing_a_replacement() {
     let first = current_frame(1, vec![current_actor()], true);
-    let observed = observe(&first, None);
+    let observed = observe_again(&first);
     let mut missing = current_actor();
     missing.statement_identity = None;
     let later = current_frame(2, vec![missing], true);
@@ -224,7 +224,7 @@ fn existing_long_running_activity_gets_one_source_bound_question_without_a_new_s
 #[test]
 fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_authority() {
     let frame = current_frame(1, vec![current_actor()], false);
-    let update = observe(&frame, None);
+    let update = observe_again(&frame);
     assert!(update.focuses.is_empty());
     let episode = &update.checkpoint.episodes[0];
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Member }));
@@ -279,7 +279,7 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         actor.statement_identity = identity;
         actor.query_hash = Some("same-query-hash".into());
         let frame = current_frame(1, vec![actor], true);
-        let update = observe(&frame, None);
+        let update = observe_again(&frame);
         assert!(update.focuses.is_empty());
         assert_eq!(
             update.checkpoint.episodes[0].issue,
@@ -309,7 +309,7 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
     ordinary.elapsed_ms = Some(Counter::new(120_000));
     ordinary.wait = None;
     let unsupported = frame(1, vec![ordinary], true);
-    let update = observe(&unsupported, None);
+    let update = observe_again(&unsupported);
     assert!(update.focuses.is_empty(), "ordinary other-source long-running facts retain their own existing policy");
     assert_eq!(
         update.checkpoint.episodes[0].plan_focus(&unsupported.0, &unsupported.2[0].1, &unsupported.2[0].0).unwrap(),

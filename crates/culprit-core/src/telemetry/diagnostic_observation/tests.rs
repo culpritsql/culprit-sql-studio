@@ -209,6 +209,13 @@ fn observe(
         .unwrap()
 }
 
+/// A long-running request opens its case only in the second poll that sees it. This is that one.
+fn observe_again(
+    frame: &(CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>),
+) -> DiagnosticObservationUpdate {
+    observe(frame, Some(&super::a_second_earlier(&frame.0, &frame.1)))
+}
+
 #[test]
 fn the_observation_batch_rejects_a_valid_row_from_another_capture_before_planning() {
     let source = frame(1, vec![actor()], true);
@@ -888,7 +895,7 @@ fn changing_a_threshold_keeps_the_old_policy_and_cannot_claim_native_recovery() 
     let mut running = actor();
     running.wait = None;
     running.elapsed_ms = Some(culprit_model::Counter::new(90_000));
-    let mut first = observe(&frame(1, vec![running.clone()], true), None);
+    let mut first = observe_again(&frame(1, vec![running.clone()], true));
     running.elapsed_ms = Some(culprit_model::Counter::new(120_000));
     let later = frame(2, vec![running], true);
     let rows = later

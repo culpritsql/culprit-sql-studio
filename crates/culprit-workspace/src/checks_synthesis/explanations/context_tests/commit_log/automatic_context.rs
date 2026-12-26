@@ -61,11 +61,12 @@ async fn commit(
 }
 async fn observe(outbox: &mut Outbox) -> (CaptureIdentity, Option<String>) {
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    let earlier = a_second_earlier(&input.source, &input.parent);
     let update = observe_diagnostic_activity(
         &input.source,
         &input.parent,
         &activity_rows(&input),
-        input.checkpoint.as_ref(),
+        input.checkpoint.as_ref().or(Some(&earlier)),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:20Z",
     )

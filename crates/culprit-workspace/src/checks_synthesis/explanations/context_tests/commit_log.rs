@@ -60,11 +60,12 @@ fn observe(capture: &EvidenceCapture, previous: Option<&DiagnosticCheckpoint>) -
             DiagnosticActivityRow { reference, observation }
         })
         .collect::<Vec<_>>();
+    let earlier = a_second_earlier(original.source(), original.original());
     observe_diagnostic_activity(
         original.source(),
         original.original(),
         &rows,
-        previous,
+        previous.or(Some(&earlier)),
         &ActivityPolicy::default(),
         "2020-01-01T12:00:10Z",
     )

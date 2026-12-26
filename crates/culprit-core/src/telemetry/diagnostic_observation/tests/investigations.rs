@@ -4,7 +4,7 @@ use super::{
     DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord, MeasurementScope, NativeIdentity, PageWaitRelation,
     PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, after_fifteen_quiet_minutes, digest, frame,
-    observe,
+    observe, observe_again,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;

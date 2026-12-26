@@ -39,12 +39,15 @@ fn bytes(value: &impl serde::Serialize) -> usize {
 /// older ones.
 async fn full_state(path: &std::path::Path, lifecycle: DiagnosticLifecycle) -> (String, Vec<DiagnosticEpisode>) {
     let mut files = Files::create(test_capture_admission(), path, OutboxLimits::default()).unwrap();
-    baseline(&mut files, vec![activity("42")], true, 0);
-    let latest = baseline(&mut files, vec![activity("42")], true, 1).observation_id;
+    // The second one opens the incident.
+    for second in [0, 1] {
+        baseline(&mut files, vec![activity("42")], true, second);
+    }
+    let latest = baseline(&mut files, vec![activity("42")], true, 2).observation_id;
     drop(files);
     let mut outbox = Outbox::open(test_capture_admission(), path).unwrap();
     outbox.recover().await.unwrap();
-    assert_eq!(analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 2, None).await.unwrap(), 2);
+    assert_eq!(analyze_pending(&mut outbox, &policies(), &CancellationToken::new(), 3, None).await.unwrap(), 3);
     let mut full =
         outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 2).await.unwrap().checkpoints.remove(0);
     drop(outbox);
@@ -105,7 +108,7 @@ async fn the_oldest_uncertain_incidents_leave_when_a_new_one_finds_no_room() {
     let (_, uncertain) = full_state(&path, DiagnosticLifecycle::Uncertain).await;
     let mut files = Files::open(test_capture_admission(), &path).unwrap();
     files.recover().unwrap();
-    baseline(&mut files, vec![activity("42"), activity("43")], true, 2);
+    baseline(&mut files, vec![activity("42"), activity("43")], true, 3);
     drop(files);
 
     let mut outbox = Outbox::open(test_capture_admission(), &path).unwrap();

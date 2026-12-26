@@ -195,6 +195,9 @@ pub use diagnostic_focus::{
     analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
 };
 pub(crate) use diagnostic_focus::{FocusedAnalysis, FocusedAnalysisInput};
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use diagnostic_observation::a_second_earlier;
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
     HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, RequestWaitObservation, can_change_incidents,

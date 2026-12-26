@@ -2,7 +2,7 @@
 //!
 //! The server measures it from its start, so it seems to have been running for days. Nobody waits for that. What counts
 //! is how long it has been at work since its last pause, and only the polls can tell.
-use super::recurring::POLL_COVERS_MS;
+use super::recurring::{POLL_COVERS_MS, QUIET_MS};
 use culprit_model::Counter;
 use culprit_protocol::{
     activity::ActivityPoint,
@@ -39,11 +39,36 @@ pub fn watch_pauses<'a, S: 'a, L: 'a>(
     watch.pausing = seen.chain(unlisted.cloned()).take(MAX_PAUSING_REQUESTS).collect();
 }
 
-/// Whether the request only runs for so long because it works in rounds: it pauses now, or its last pause is less than
-/// `running_after_ms` ago. `watch` is the one of this poll.
-pub fn works_in_rounds<S, L>(row: &ActivityPoint<S, L>, watch: &PollWatch, running_after_ms: u32) -> bool {
-    let known = watch.pausing.iter().find(|one| one.request == row.key);
-    row.is_pausing() || known.is_some_and(|one| one.at_work_ms.is_none_or(|ms| ms.get() < u64::from(running_after_ms)))
+/// Whether a request that has run for longer than `running_after_ms` was at work for all that time, as far as the polls
+/// can tell. `before` is what the last poll left, and `watch` belongs to this one.
+///
+/// Whoever sees a request for the first time can't know that it works in rounds. So it takes a second poll, which then
+/// takes the time from the server.
+pub fn is_long_at_work<S, L>(
+    row: &ActivityPoint<S, L>,
+    before: Option<&PollWatch>,
+    watch: &PollWatch,
+    running_after_ms: u32,
+) -> bool {
+    if row.is_pausing() {
+        return false;
+    }
+    match watch.pausing.iter().find(|one| one.request == row.key) {
+        Some(known) => known.at_work_ms.is_some_and(|ms| ms.get() >= u64::from(running_after_ms)),
+        None => was_running_at_the_last_poll(row, before, watch),
+    }
+}
+
+/// An incomplete poll may not have listed the request. It counts all the same, because a server can have so many
+/// sessions that no poll is ever complete.
+fn was_running_at_the_last_poll<S, L>(
+    row: &ActivityPoint<S, L>,
+    before: Option<&PollWatch>,
+    watch: &PollWatch,
+) -> bool {
+    let Some(last) = before.filter(|last| last.scope_id == watch.scope_id) else { return false };
+    let since = u64::try_from((watch.at.datetime() - last.at.datetime()).num_milliseconds());
+    since.is_ok_and(|since| since < QUIET_MS && row.elapsed_ms.is_some_and(|elapsed| elapsed.get() >= since))
 }
 
 #[cfg(test)]

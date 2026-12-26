@@ -29,13 +29,13 @@ struct Polls {
 }
 
 impl Polls {
-    /// Whether each request only runs for so long because it works in rounds.
+    /// Which of these requests have been at work for longer than the limit.
     fn take(&mut self, minute: u32, complete: bool, rows: &[Point]) -> Vec<bool> {
         let at = UtcInstant::parse(&format!("2026-11-13T{:02}:{:02}:00Z", 8 + minute / 60, minute % 60)).unwrap();
         let mut watch = watched(self.last.as_ref(), &"a".repeat(64), &at, complete);
         watch_pauses(rows, complete, self.last.as_ref(), &mut watch);
         assert!(watch.is_valid());
-        let found = rows.iter().map(|row| works_in_rounds(row, &watch, LIMIT_MS)).collect();
+        let found = rows.iter().map(|row| is_long_at_work(row, self.last.as_ref(), &watch, LIMIT_MS)).collect();
         self.last = Some(watch);
         found
     }
@@ -45,19 +45,42 @@ impl Polls {
 fn a_job_that_pauses_between_its_rounds_is_not_long_when_a_poll_meets_it_at_work() {
     let mut polls = Polls::default();
     for (minute, row) in [(0, pausing(60)), (1, at_work(60)), (2, pausing(60)), (3, pausing(60)), (4, at_work(60))] {
-        assert_eq!(polls.take(minute, true, &[row]), [true], "minute {minute}");
+        assert_eq!(polls.take(minute, true, &[row]), [false], "minute {minute}");
     }
-    assert_eq!(polls.take(5, true, &[at_work(60)]), [false], "at work in both polls, for a minute");
-    assert_eq!(polls.take(6, true, &[pausing(60)]), [true]);
+    assert_eq!(polls.take(5, true, &[at_work(60)]), [true], "at work in both polls, for a minute");
+    assert_eq!(polls.take(6, true, &[pausing(60)]), [false]);
 }
 
 #[test]
-fn a_request_that_never_paused_is_long() {
+fn a_request_that_never_paused_is_long_for_the_second_poll_that_sees_it() {
     let mut polls = Polls::default();
-    assert_eq!(polls.take(0, true, &[at_work(60), pausing(61)]), [false, true]);
+    assert_eq!(polls.take(0, true, &[at_work(60), at_work(61)]), [false, false], "nobody knows yet whether they pause");
+    assert_eq!(polls.take(1, true, &[at_work(60), pausing(61)]), [true, false]);
     let mut next = at_work(61);
     next.key.request.as_mut().unwrap().generation = "the next one".into();
-    assert_eq!(polls.take(1, true, &[at_work(60), next]), [false, false], "the pause was in an earlier request");
+    assert_eq!(polls.take(2, true, &[at_work(60), next]), [true, true], "the pause was in an earlier request");
+}
+
+#[test]
+fn only_a_request_that_was_running_at_the_last_poll_is_long() {
+    let since = |elapsed_ms: Option<u64>| {
+        let mut row = at_work(60);
+        row.elapsed_ms = elapsed_ms.map(Counter::new);
+        row
+    };
+    for (minute, elapsed_ms, long) in [
+        (2, Some(119_999), false),
+        (2, Some(120_000), true),
+        (2, None, false),
+        (14, Some(3 * DAY_MS), true),
+        (15, Some(3 * DAY_MS), false),
+    ] {
+        for complete in [true, false] {
+            let mut polls = Polls::default();
+            polls.take(0, complete, &[]);
+            assert_eq!(polls.take(minute, true, &[since(elapsed_ms)]), [long], "{elapsed_ms:?} after {minute} minutes");
+        }
+    }
 }
 
 #[test]
@@ -72,11 +95,11 @@ fn the_time_of_an_outage_is_not_time_at_work() {
 
 #[test]
 fn only_a_complete_poll_without_the_request_forgets_its_pause() {
-    for (complete, remembered) in [(false, true), (true, false)] {
+    for (complete, is_long) in [(false, false), (true, true)] {
         let mut polls = Polls::default();
         polls.take(0, true, &[pausing(60)]);
         polls.take(1, complete, &[]);
-        assert_eq!(polls.take(2, true, &[at_work(60)]), [remembered], "complete: {complete}");
+        assert_eq!(polls.take(2, true, &[at_work(60)]), [is_long], "complete: {complete}");
     }
 }
 
@@ -84,6 +107,6 @@ fn only_a_complete_poll_without_the_request_forgets_its_pause() {
 fn a_pause_counts_even_if_too_many_requests_pause_to_remember_them_all() {
     let rows: Vec<_> = (100..101 + MAX_PAUSING_REQUESTS as u32).map(pausing).collect();
     let mut polls = Polls::default();
-    assert!(polls.take(0, true, &rows).into_iter().all(|in_rounds| in_rounds));
-    assert_eq!(polls.take(1, true, &[at_work(100), at_work(101)]), [false, true], "the one that runs longest stays");
+    assert_eq!(polls.take(0, true, &rows), vec![false; rows.len()]);
+    assert_eq!(polls.take(1, true, &[at_work(100), at_work(101)]), [true, false], "the one that runs longest stays");
 }

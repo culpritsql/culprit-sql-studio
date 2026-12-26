@@ -306,7 +306,7 @@ async fn unqualified_or_selector_mismatched_cost_never_enrolls_a_current_work_so
         } else {
             let mut runtime = Runtime::from_fixture(fixture).await;
             assert!(!runtime.enroll().await);
-            assert_eq!(runtime.native_calls(), [1; 5]);
+            assert_eq!(runtime.native_calls(), [2; 5], "two polls and no question");
             assert_eq!(runtime.fixture.backend.components.load(Ordering::SeqCst), 0);
             assert_eq!(runtime.fixture.backend.verified.load(Ordering::SeqCst), 0);
         }

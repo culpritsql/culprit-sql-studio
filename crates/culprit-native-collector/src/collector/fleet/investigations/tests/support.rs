@@ -700,6 +700,16 @@ impl Harness {
         Self::build(0, Some(fence), FixtureRoutes::Database, Some(source)).await
     }
 
+    /// Whether the poll sees a request that has run for long. Its case opens only in the second poll that sees it.
+    pub(in crate::collector::fleet::investigations) fn runs_long(&self) -> bool {
+        let limit = u64::from(ActivityPolicy::default().running_after_ms);
+        let runs_long = |record: &TelemetryRecord| {
+            let elapsed = record.activity_observation().and_then(|row| row.elapsed_ms);
+            elapsed.is_some_and(|elapsed| elapsed.get() >= limit)
+        };
+        self.backend.activity.records.iter().any(runs_long)
+    }
+
     pub(in crate::collector::fleet::investigations) async fn with_activity(activity: Frame) -> Self {
         Self::build(0, None, FixtureRoutes::Database, Some(activity)).await
     }

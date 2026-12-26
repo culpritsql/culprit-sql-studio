@@ -300,7 +300,7 @@ async fn evaluate_arm(
         orig.source(),
         orig.original(),
         &[DiagnosticActivityRow { reference: &first_ref, observation: obs }],
-        None,
+        Some(&a_second_earlier(orig.source(), orig.original())),
         &ActivityPolicy::default(),
         at,
     )

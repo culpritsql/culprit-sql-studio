@@ -390,7 +390,7 @@ async fn several_incident_requests_from_the_same_first_capture_share_one_populat
     assert!(runtime.enroll().await);
     assert_eq!(runtime.fixture.journal.focused_intents().await.unwrap().len(), 1);
     assert!(!runtime.enroll().await);
-    assert_eq!(runtime.native_calls(), [1; 5]);
+    assert_eq!(runtime.native_calls(), [2; 5], "two polls and no question yet");
     assert_eq!(runtime.fixture.backend.verified.load(Ordering::SeqCst), 1);
 }
 
