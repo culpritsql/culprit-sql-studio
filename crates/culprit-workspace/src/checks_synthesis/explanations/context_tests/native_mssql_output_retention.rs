@@ -236,7 +236,7 @@ pub(super) async fn reopen_all(captures: &OwnedCaptures, originals: &[&Captured]
     captures.delivery().with_synthesis_inputs(request, operation.handle(), (), Ok).await
 }
 
-pub(super) fn observed(basis: &Captured, policy: &ActivityPolicy) -> Result<DiagnosticObservationUpdate> {
+fn observed(basis: &Captured, policy: &ActivityPolicy) -> Result<DiagnosticObservationUpdate> {
     let refs = (0..basis.records.len()).map(|i| basis.reference(i)).collect::<Result<Vec<_>>>()?;
     let rows = basis
         .records
