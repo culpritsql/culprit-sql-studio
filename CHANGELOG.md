@@ -2,6 +2,66 @@
 
 Each release's notes are its section below: the release workflow publishes them on GitHub, and the desktop app shows them when it offers the update. A release without a section here isn't drafted.
 
+## 0.7.4
+
+This version is about one question: something is wrong with a database, so who is responsible?
+
+### Incidents
+
+- **Names, not only numbers.** An incident says who took part, who waited for whom, what each of them ran and which statement is responsible. It also says how sure that is and why, and what is only possible. A statement that merely ran at that moment or that only waited is never called the cause. This works on SQL Server, Azure SQL, PostgreSQL, YugabyteDB, MySQL, MariaDB and ClickHouse, as far as each server tells it. Findings answer in the same words.
+- **What it cost.** Each answer has the statement's part of the recorded work, with both numbers behind the percentage, for the hour and for the last day.
+- **No incident without a reason.** Short waits, single errors and jobs that run at their usual time no longer open one. A wait has to last a second, or five sessions have to wait for the same thing twice in a row. A long request is compared with how long the same work took before. [All limits](https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md#when-a-trouble-opens-an-incident)
+- **One incident for one cause.** Everybody who waits for the same lock, the same page, or for memory, compiling, a worker or the log rate is in one incident. A lock chain is followed to the session where it begins, also if that session is idle.
+- **Statements that need much more than usual.** A statement that takes a large part of an hour and at least twice as much as before opens an incident, on SQL Server, PostgreSQL, YugabyteDB, MySQL and MariaDB. The same goes for queries of SQL Server that begin to fail. No poll has to see them.
+- **New troubles.** The collector also opens incidents when an elastic pool runs out of memory or workers, when new connections can't get a worker, and when a ClickHouse replica stays read-only for five minutes.
+- **Answers get better.** If a later read names the query behind an incident, the incident says it. If one part of an answer is missing, the rest stays, and the incident names the part and the reason.
+- **A question that isn't asked says why.** For example, it names the right that the login lacks on this platform. Nothing stays "queued" for good.
+
+### Early warnings
+
+- **Before it hurts.** Culprit warns when a sequence of SQL Server will be full within 90 days, or one of its files or a disk of ClickHouse within a month. It also warns when a statement needs more time from week to week, when statements wait for each other for a quarter of a day, and when many sessions keep waiting for the same page.
+- **More findings from the collector.** It reports slower plans together with the plan that was faster, statements that spill to disk again and again, damaged pages, readable copies that stay behind, and deadlocks that PostgreSQL keeps counting. Catalogs, settings and indexes that it had only saved until now are judged as well, so expect findings that you haven't seen before.
+- **One list.** `culprit window --warnings`, the archive page and the tool for agents list the early warnings of several days. A warning never opens an incident and sends no notification.
+
+### Collector
+
+- **A failure costs only itself.** A damaged capture, a question without an answer or an analysis that fails no longer holds up the rest. The collector tries it again a few times, then gives it up and says so. One wrong connection no longer prevents the start.
+- **Lost reads.** If the connection breaks during a read, the collector asks the server whether the read has ended, and goes on by itself when the answer is clear.
+- **Crowded servers.** If there are more sessions, statements, settings or tables than a read can take, it keeps the most important ones and says that there are more. Until now, it often kept nothing.
+- **SQL of PostgreSQL's and YugabyteDB's statements.** The collector learns it from the sessions that run them. It doesn't read the text file of `pg_stat_statements` for that.
+- **PostgreSQL 14 to 17.** Their statement counters are read as well.
+- **Unattended databases.** `/ready`, `/metrics` and `culprit collect outbox status` name each database that nobody has read for 15 minutes, with the reason. `culprit_collector_starts_within_an_hour` and `culprit_collector_last_end` show a collector that keeps restarting, and why.
+- **Less load.** Several reads of SQL Server need far less memory or none at all, so they no longer wait behind the problem that they should explain.
+
+### Archive
+
+- **The worst first.** `culprit window` begins with the worst case of the time you ask for and says how many it leaves out. If it reaches a limit, you get what was read until then. How long it takes no longer depends on the size of the archive.
+- **One query for the warehouse.** `PilotAnswers` returns the incidents and findings of a database and a time, the worst first, with the SQL and who is responsible. An alert can print `SeenFrom`, the time since when an incident goes on.
+- **Each cause once.** The findings list has one row for a cause, not one for every hour in which it was found again.
+
+### Fixes
+
+- **MySQL and MariaDB outside UTC.** The age of a transaction, deadlocks and the slow log are right on servers with another time zone. A session that builds an index no longer makes the whole poll fail.
+- **PostgreSQL and YugabyteDB settings.** The report shows the server's settings and no longer the time limits that Culprit sets for its own session.
+- **Unknown stays unknown.** Reads that failed, were cut off or weren't allowed are named as such in many more places. They no longer look like zero, "none" or an all clear.
+- **Index advisor.** It shows writes and reads a day only if the server's counters allow it. Some of these numbers were too low.
+- **Hidden values.** Shared reports keep the names of procedures and SQL Server's query hints. They no longer have checksums from which somebody could confirm a guessed value.
+- **ClickHouse.** Your own statements have limits of their own, and leaving one stops it on the server.
+- **SQLite.** A scan lists the rows that break a foreign key.
+- **Temporary tables.** A read of a table called `#open` or `#update` isn't refused any more.
+
+### Before upgrading
+
+- **Drain every collector before you change the warehouse.** Start each one that writes to this warehouse with the old version and `--delivery-only`, and wait until nothing is pending. The old version can't deliver after the change, and the new one can't read what the old one still has. [Move a collector to 0.7.4](https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md#move-a-collector-to-074) has the steps and commands.
+- **Then update the warehouse.** Four tables change, and the functions and views have to be replaced. The collector sends nothing until all of it is there. Generate your query helpers again as well. After that they show only what 0.7.4 writes; older rows stay in the tables.
+- **Changed columns.** `AffectedQueries`, `CulpritQueries`, `CandidateQueries`, `Mechanism` and `Caller` of incidents and `OriginalQuery` and `EstablishedCause` of findings are no longer filled. Use `Participants`, `ResponsibleParts`, `Headline` and `Sql` in your own queries and dashboards.
+- **Collector.** Start it with an unused `persistence.generation` and a fresh recovery prefix. An incident that is open at that time starts as a new one.
+- **Saved work.** This version can't open scans, captures or collector state from earlier versions. Scan again after the upgrade.
+- **Alerts.** `culprit collect notify` starts a new history, so it reports open incidents and findings once more.
+- **Findings with a new ID.** Slow storage gets a new ID once. It shows up as one fixed and one new finding in your first comparison.
+- **JSON.** In the answers of `incident` and `window`, also for agents, `case` says who took part, what they ran and who is responsible. It replaces the lists of affected, culprit and candidate queries.
+- **Browser packages.** `@culpritsql/plans` and `@culpritsql/plan-viewer` get a new minor version, because some of their types changed.
+
 ## 0.7.3
 
 ### Collector
