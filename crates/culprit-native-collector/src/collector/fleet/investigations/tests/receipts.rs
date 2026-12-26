@@ -47,7 +47,7 @@ async fn a_failed_read_without_a_receipt_is_unconfirmed_until_its_source_is_sett
             let mut runtime = Runtime::new().await;
             assert!(runtime.enroll().await);
             let job = runtime.take_focus().await;
-            runtime.fixture.backend.focus_failure = stop.clone();
+            runtime.fixture.backend.focus_failure = stop;
             if is_refused {
                 runtime.fixture.plant(refuses_receipts(reason)).await;
             }
@@ -133,10 +133,13 @@ async fn an_answer_about_another_record_ends_its_question_and_its_incident_says_
     assert_eq!(runtime.native_calls(), read, "nobody asks it again");
 }
 
+/// A mistake in a provider's answer, and the rule that it breaks.
+type MixedUp = (fn(&mut CollectionManifest), &'static str);
+
 /// A provider that mixes up what it returns can't be believed about the end of its read either.
 #[tokio::test]
 async fn an_answer_to_something_else_is_put_aside_and_ends_only_its_question() {
-    let mixed_up: [(fn(&mut CollectionManifest), &str); 3] = [
+    let mixed_up: [MixedUp; 3] = [
         (|answer| answer.request.budget.max_queries += 1, "investigation.answer.other_request"),
         (|answer| answer.capture.observation_id = "f".repeat(32), "investigation.answer.other_attempt"),
         (|answer| answer.investigation = None, "investigation.answer.other_question"),
@@ -197,7 +200,7 @@ async fn a_read_that_has_ended_without_a_receipt_holds_nothing_and_is_not_asked_
     for reason in REASONS {
         for stop in [Some(CollectionStop::SourceUnavailable), None] {
             let mut harness = Harness::new(1).await;
-            harness.backend.focus_failure = stop.clone();
+            harness.backend.focus_failure = stop;
             harness.plant(refuses_receipts(reason)).await;
             let (reads, holds) = ten_minutes(&mut harness, &[]).await;
 

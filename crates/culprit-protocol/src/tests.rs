@@ -776,6 +776,11 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::DerivedStatementProof::export(&config).unwrap();
     derived_diagnosis::participants::DerivedNarrowing::export(&config).unwrap();
     derived_diagnosis::participants::DerivedUnproven::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedUnprovenAt::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedReason::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedRelation::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedRolesAt::export(&config).unwrap();
+    derived_diagnosis::participants::DerivedWhen::export(&config).unwrap();
     derived_diagnosis::participants::ResponsibleStatement::export(&config).unwrap();
     derived_diagnosis::participants::ResponsiblePart::export(&config).unwrap();
     derived_diagnosis::participants::DerivedPartProof::export(&config).unwrap();

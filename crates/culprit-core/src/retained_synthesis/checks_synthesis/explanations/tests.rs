@@ -56,7 +56,7 @@ fn assert_substitution_refused(
     IncidentExplanations::new(&[first]).for_episode_in(changed, &full).unwrap();
     for inputs in [[first, later], [later, first]] {
         let explanations = IncidentExplanations::new(&inputs);
-        let refusal = explanations.for_episode_in(changed, &full).err().expect("substituted original");
+        let refusal = explanations.for_episode_in(changed, &full).expect_err("substituted original");
         assert_eq!(
             refusal.detail,
             Some(culprit_model::error::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Integrity,))
@@ -194,7 +194,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
     admitted.for_episode_in(&episode, &full).unwrap();
     assert!(admitted.explanation_started.get().is_some());
     let excluded = IncidentExplanations::new(&only_valid);
-    let refusal = excluded.for_episode_in(&episode, &excluding).err().expect("excluded original");
+    let refusal = excluded.for_episode_in(&episode, &excluding).expect_err("excluded original");
     let expected = excluding.require(&first.source().target.engine()).unwrap_err();
     assert_eq!(serde_json::to_value(refusal).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(excluded.explanation_started.get().is_none());
@@ -203,7 +203,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         let originals: [&NativeProjection<'_>; 2] = order.map(|original| original);
         for roster in [&full, &excluding] {
             let explanations = IncidentExplanations::new(&originals);
-            let error = explanations.for_episode_in(&episode, roster).err().expect("invalid typed session owner");
+            let error = explanations.for_episode_in(&episode, roster).expect_err("invalid typed session owner");
             let expected = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
             assert!(explanations.explanation_started.get().is_none());
