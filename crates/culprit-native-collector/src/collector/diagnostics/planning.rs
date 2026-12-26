@@ -61,7 +61,9 @@ pub(super) fn qualify_questions(
     // Whatever an answer found can call for one of the reads that are kept with the incident. The rules for these decide,
     // and not which question it was.
     if is_own || input.source.observation.current_request_work_result().is_some() {
-        refused.extend(source_read::qualify(input, assignment, update)?);
+        let asked = source_read::ask(input, assignment, update)?;
+        // An answer that calls for nothing more leaves its step as it was, whatever the recipes are.
+        refused.extend(if asked.is_changed { asked.publish(input, assignment, update)? } else { asked.refused });
         return Ok(refused);
     }
     let Some(recipes) = &assignment.recipes else {

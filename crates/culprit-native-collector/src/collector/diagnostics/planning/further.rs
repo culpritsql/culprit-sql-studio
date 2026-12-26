@@ -8,6 +8,7 @@ pub(super) fn qualify(
     update: &mut DiagnosticUpdate,
 ) -> Result<BTreeSet<DiagnosisRefusal>> {
     let Some(recipes) = &assignment.recipes else { return Ok(BTreeSet::new()) };
+    let mut is_changed = false;
     for episode in update.checkpoint.episodes.iter_mut().filter(|episode| episode.analysis.needs_work()) {
         let answered = episode.leads_on_from();
         let is_answered = answered.is_some();
@@ -22,7 +23,11 @@ pub(super) fn qualify(
         };
         if let Some(issue) = issue {
             (episode.analysis, episode.issue) = (DiagnosticAnalysisStatus::Deferred, Some(issue));
+            is_changed = true;
         }
+    }
+    if !is_changed {
+        return Ok(BTreeSet::new());
     }
     update.step_id = capture_id(&("diagnostic-further-question-v1", &update.step_id, recipes))?;
     rebuild_revisions(input, update)

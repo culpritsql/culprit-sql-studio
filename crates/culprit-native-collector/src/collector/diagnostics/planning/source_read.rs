@@ -9,18 +9,49 @@ use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 use culprit_protocol::source_read::ReadQuestion;
 use std::collections::{BTreeSet, HashMap};
 
+/// What asking changed in the incidents of a step.
+#[derive(Debug)]
+pub(in crate::collector::diagnostics) struct Asked {
+    /// Whether an incident has a new question, or an answer that another one has already.
+    pub is_changed: bool,
+    /// The questions that failed. They have added nothing.
+    pub refused: BTreeSet<DiagnosisRefusal>,
+}
+
+impl Asked {
+    /// Makes the revisions of the step out of its incidents.
+    pub fn publish(
+        self,
+        input: &DiagnosticInput,
+        assignment: &DiagnosticAssignment,
+        update: &mut DiagnosticUpdate,
+    ) -> Result<BTreeSet<DiagnosisRefusal>> {
+        update.step_id = capture_id(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))?;
+        let mut refused = rebuild_revisions(input, update)?;
+        refused.extend(self.refused);
+        Ok(refused)
+    }
+}
+
 pub(in crate::collector::diagnostics) fn qualify(
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
 ) -> Result<BTreeSet<DiagnosisRefusal>> {
+    ask(input, assignment, update)?.publish(input, assignment, update)
+}
+
+/// Adds the questions that are due to the incidents. If that changes one, the caller has to publish it.
+pub(super) fn ask(
+    input: &DiagnosticInput,
+    assignment: &DiagnosticAssignment,
+    update: &mut DiagnosticUpdate,
+) -> Result<Asked> {
     let rows = InputRows::index(&input.parent, &input.rows)?;
-    let failed = ask_each(&mut update.checkpoint.episodes, |episode, question| {
+    let (is_asked, failed) = ask_each(&mut update.checkpoint.episodes, |episode, question| {
         with_question(input, &rows, assignment, episode, question)
     });
-    share_answers(&mut update.checkpoint.episodes)?;
-    update.step_id = capture_id(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))?;
-    let mut refused = rebuild_revisions(input, update)?;
+    let is_shared = share_answers(&mut update.checkpoint.episodes)?;
     let refusal = |(question, error): &(SourceReadQuestion, Error)| DiagnosisRefusal::Question {
         question: match (recipe_for(assignment, &question.selector()), question.policy().source.selector()) {
             (Some(recipe), _) => recipe.id.clone(),
@@ -28,42 +59,43 @@ pub(in crate::collector::diagnostics) fn qualify(
         },
         rule: DiagnosisRefusal::rule_of(error),
     };
-    refused.extend(failed.iter().map(refusal));
-    Ok(refused)
+    Ok(Asked { is_changed: is_asked || is_shared, refused: failed.iter().map(refusal).collect() })
 }
 
-/// Every question about every incident, and those that failed. A question can only add itself to an incident, so
-/// whatever is wrong with it costs neither the answers that are there nor the questions behind it.
+/// Asks every question about every incident. Says whether one was added, and which of them failed. A question can only
+/// add itself to an incident, so whatever is wrong with it costs neither the answers that are there nor the questions
+/// behind it.
 fn ask_each(
     episodes: &mut [DiagnosticEpisode],
     with: impl Fn(&DiagnosticEpisode, SourceReadQuestion) -> Result<Option<DiagnosticEpisode>>,
-) -> Vec<(SourceReadQuestion, Error)> {
-    let mut failed = Vec::new();
+) -> (bool, Vec<(SourceReadQuestion, Error)>) {
+    let (mut is_asked, mut failed) = (false, Vec::new());
     for episode in episodes {
         for question in SourceReadQuestion::all() {
             match with(episode, question) {
-                Ok(Some(asked)) => *episode = asked,
+                Ok(Some(asked)) => (*episode, is_asked) = (asked, true),
                 Ok(None) => (),
                 Err(error) => failed.push((question, error)),
             }
         }
     }
-    failed
+    (is_asked, failed)
 }
 
-/// A question that another incident has asked about the same work already has its answer.
-fn share_answers(episodes: &mut [DiagnosticEpisode]) -> Result<()> {
+/// A question that another incident has asked about the same work already has its answer. Says whether there was one.
+fn share_answers(episodes: &mut [DiagnosticEpisode]) -> Result<bool> {
+    let mut is_shared = false;
     for index in 0..episodes.len() {
         if !episodes[index].source_reads.iter().any(SourceReadStage::needs_admission) {
             continue;
         }
         for other in 0..episodes.len() {
             if let Some(next) = episodes[index].answered_by(&episodes[other])? {
-                episodes[index] = next;
+                (episodes[index], is_shared) = (next, true);
             }
         }
     }
-    Ok(())
+    Ok(is_shared)
 }
 
 /// The incident with this question. None if it doesn't fit, or if it's already there.
@@ -173,7 +205,7 @@ mod tests {
         let fits = fixture.focus.question;
         let others = SourceReadQuestion::all().filter(|question| *question != fits).take(2).collect::<Vec<_>>();
         let mut episodes = [fixture.episode.clone(), fixture.episode.clone()];
-        let failed = ask_each(&mut episodes, |episode, question| match question {
+        let (is_asked, failed) = ask_each(&mut episodes, |episode, question| match question {
             _ if others.contains(&question) => {
                 Err(locate_error!(CollectionStop::InvalidPage.error(), "fixture.question"))
             }
@@ -189,7 +221,9 @@ mod tests {
         let failed =
             failed.iter().map(|(question, error)| (*question, DiagnosisRefusal::rule_of(error))).collect::<Vec<_>>();
         assert_eq!(failed, expected.collect::<Vec<_>>());
-        assert!(ask_each(&mut episodes, |_, _| Ok(None)).is_empty());
+        assert!(is_asked);
+        let (is_asked, failed) = ask_each(&mut episodes, |_, _| Ok(None));
+        assert!(!is_asked && failed.is_empty());
     }
 
     #[test]
