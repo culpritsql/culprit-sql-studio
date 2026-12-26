@@ -11,7 +11,7 @@ fn grant(session: &str, state: ExecutionGrantState, start: u32, kibibytes: u64) 
     let mut grant = observation::<MssqlActivityPoint>(session, state);
     associated(&mut grant);
     let request = grant.request.as_mut().unwrap();
-    request.statement_identity = mssql_request_statement_identity(&hex(&[2; 32]), start, -1, 7);
+    request.statement_identity = mssql_request_statement_identity(&"02".repeat(32), start, -1, 7);
     grant.native_properties.insert("plan_handle".into(), hex(&[1; 32]).into());
     let amount = Some(Counter::new(kibibytes));
     (grant.granted_kibibytes, grant.requested_kibibytes) = match state {
