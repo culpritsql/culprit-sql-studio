@@ -34,6 +34,7 @@ culprit_protocol::about_one_request!(
     query_compilation::QueryCompilationAnswer,
     recent_compilations::RecentCompilationsAnswer,
     relational_input::RelationalInputAnswer,
+    statement_definitions::StatementDefinitionsAnswer,
     temporary::TemporaryResourceAnswer,
     workers::WorkerStarvationAnswer,
 );
