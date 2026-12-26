@@ -52,6 +52,7 @@ use culprit_protocol::{
     },
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::participants::DerivedParticipant,
+    diagnostic_revision::{AnsweredPart, AnsweredSession, KeptAnswer},
 };
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
@@ -398,6 +399,11 @@ async fn synthesize_page_with_waiters(
         },
         resource: page.resource.clone(),
     };
+    // The incident keeps a follow-up only if it said something.
+    let named = said.iter().flat_map(|(answers, _)| answers);
+    let adds: Vec<_> = named
+        .map(|answer| AnsweredSession { session: answer.key.session.clone(), parts: [AnsweredPart::Text].into() })
+        .collect();
     let waiters = said.map(|(answers, missing)| {
         let asked = AskedChain { members: others.iter().map(ChainMember::of).collect(), left_out: 0 };
         focus.participant.take_answers(&asked, answers, missing)
@@ -468,6 +474,9 @@ async fn synthesize_page_with_waiters(
     .unwrap();
     episode.latest = waiter_ref.clone();
     episode.last_seen_at = culprit_model::UtcInstant::try_from(original_at).unwrap();
+    if !adds.is_empty() {
+        episode.answers.push(KeptAnswer { capture: page_ref.capture_ref(), adds, has_text_of_a_blocker: false });
+    }
     let mut rec_cap_opt = None;
     if incident == PageIncident::Resolved {
         episode.analysis = DiagnosticAnalysisStatus::Deferred;

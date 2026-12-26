@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::activity::running_mssql_session;
 use culprit_model::identity::SharedResourceKind;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::RecipePurpose;
@@ -65,6 +66,7 @@ async fn recovery_and_restart_keep_deferred_analysis_and_the_original_native_rec
     wait.class = Some(ActivityWaitClass::LogRateGovernance);
     wait.native_type = Some("LOG_RATE_GOVERNOR".into());
     wait.identified_resources.clear();
+    waits_for_the_log.session_context = Some(Box::new(running_mssql_session(&waits_for_the_log, None)));
     let mut harness = Harness::new().await;
     harness.policies = policies(vec![RecipeDescriptor { selector: question.selector(), ..recipe() }]);
     harness.capture(baseline(0, vec![waits_for_the_log])).await;
