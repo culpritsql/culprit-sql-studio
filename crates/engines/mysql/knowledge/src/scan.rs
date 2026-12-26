@@ -1,7 +1,7 @@
 //! Settled native input to a MySQL or MariaDB scan. The host binds the original to its saved envelope.
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::{
-    DatabaseLocation, Result, SnapshotBase, StateSourceCoverage,
+    DatabaseLocation, PostureSnapshot, Result, SnapshotBase, StateSourceCoverage,
     native_counters::NativeCounterSet,
     resources::{FileScope, OperationalCounter, OperationalCounterKind, Replica, SequenceCapacity},
     t,
@@ -105,7 +105,7 @@ pub struct ScanOriginals {
     pub operations: ScanOperations,
     pub channels: Option<ChannelRead>,
     pub connections: Option<ConnectionStatusRead>,
-    pub unencrypted_sessions: Option<u64>,
+    pub posture: PostureSnapshot,
     pub events: Option<EventAcquisition>,
     pub error_log: Option<MysqlErrorLogSnapshot>,
     pub session_memory: Option<SessionMemorySnapshot>,

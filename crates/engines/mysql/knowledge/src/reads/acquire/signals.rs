@@ -15,7 +15,7 @@ use crate::scan::{
     },
 };
 use culprit_model::{
-    Bounded, Coverage, Result, SnapshotBaseFields,
+    Bounded, Coverage, PostureSnapshot, Result, SnapshotBaseFields,
     catalog::{ColumnHistogram, Setting, TableStat},
     limits::MAX_RESULT_ROWS,
     resources::FileIo,
@@ -31,7 +31,7 @@ pub struct Readings {
     operations: ScanOperations,
     replication: Result<replication::Reading>,
     connections: Result<connection_outcomes::Reading>,
-    unencrypted_sessions: Option<u64>,
+    posture: PostureSnapshot,
 }
 
 impl Readings {
@@ -49,7 +49,7 @@ impl Readings {
             operations: self.operations,
             channels,
             connections,
-            unencrypted_sessions: self.unencrypted_sessions,
+            posture: self.posture,
             ..Default::default()
         }
     }
@@ -126,7 +126,9 @@ pub async fn collect(
         });
     }
     super::collect::record_coverage(base, coverage);
-    Readings { operations, replication: replicas, connections, unencrypted_sessions }
+    let page_checksums = crate::settings::page_checksums(&base.settings);
+    let posture = PostureSnapshot { unencrypted_sessions, page_checksums, ..Default::default() };
+    Readings { operations, replication: replicas, connections, posture }
 }
 
 /// Count each statement's errors. The inner result is the read of their codes: without it the counts still stand.

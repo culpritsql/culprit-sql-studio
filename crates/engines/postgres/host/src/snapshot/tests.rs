@@ -28,7 +28,7 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
     };
     let acquire = || {
         bind(
-            PostgresScan { input: input(), workload: None, pressure: None, unencrypted_sessions: None, jobs: None },
+            PostgresScan { input: input(), workload: None, pressure: None, posture: Default::default(), jobs: None },
             &SnapshotOptions::default(),
         )
         .unwrap()

@@ -4,7 +4,7 @@ use culprit_model::catalog::IndexUsageScope;
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    DatabaseLocation, Result, SnapshotBase,
+    DatabaseLocation, PostureSnapshot, Result, SnapshotBase,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, StatisticsInfo, TableStat},
     events::EventTable,
     resources::{OperationalCounter, SequenceCapacity},
@@ -173,7 +173,7 @@ pub struct PostgresScan {
     pub input: PostgresAcquisition,
     pub workload: Option<PostgresWorkload>,
     pub pressure: Option<pressure::PressureReads>,
-    pub unencrypted_sessions: Option<u64>,
+    pub posture: PostureSnapshot,
     pub jobs: Option<crate::timescale::jobs::acquisition::SettledJobs>,
 }
 

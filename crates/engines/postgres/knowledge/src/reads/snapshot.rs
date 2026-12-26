@@ -16,8 +16,8 @@ use crate::{
 };
 use culprit_check_kit::workload_family::families_left_out;
 use culprit_model::{
-    Bounded, Capability, Coverage, Environment, QueryFamilyGrouping, Result, SnapshotBase, SnapshotBaseFields,
-    UtcInstant,
+    Bounded, Capability, Coverage, Environment, PostureSnapshot, QueryFamilyGrouping, Result, SnapshotBase,
+    SnapshotBaseFields, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat},
     snapshot_options::SnapshotOptions,
     workload::QueryFamily,
@@ -46,7 +46,7 @@ pub struct CatalogReads {
 pub struct ServerReads {
     settings: Result<native::settings::CollectedSettings>,
     pressure: (ScanPressure, Coverage),
-    unencrypted_sessions: Option<u64>,
+    posture: PostureSnapshot,
 }
 
 pub struct Observations {
@@ -182,12 +182,12 @@ struct ServerEvidence {
     settings: Vec<Setting>,
     native_settings: Option<Box<PostgresSettingsRead>>,
     pressure: Option<ScanPressure>,
-    unencrypted_sessions: Option<u64>,
+    posture: PostureSnapshot,
 }
 
 impl ServerEvidence {
     fn record(read: Result<ServerReads>, coverage: &mut Coverage) -> Self {
-        let ServerReads { settings, pressure: (pressure, observed), unencrypted_sessions } = match read {
+        let ServerReads { settings, pressure: (pressure, observed), posture } = match read {
             Ok(rows) => rows,
             Err(error) => {
                 coverage.sources_failed(sources::MISC, &error);
@@ -195,10 +195,11 @@ impl ServerEvidence {
             }
         };
         coverage.merge(observed);
-        let mut evidence = Self { pressure: Some(pressure), unencrypted_sessions, ..Self::default() };
+        let mut evidence = Self { pressure: Some(pressure), posture, ..Self::default() };
         match settings {
             Ok(settings) => {
                 evidence.settings = coverage.read_rows(&sources::SETTINGS, Ok(settings.values)).unwrap_or_default();
+                evidence.posture.page_checksums = crate::settings::page_checksums(&evidence.settings);
                 if let Some(error) = settings.failure {
                     coverage.source_failed(&sources::SETTINGS, &error);
                 }
@@ -260,7 +261,8 @@ impl Scan<'_> {
             } else {
                 None
             };
-        ServerReads { settings, pressure: (pressure, coverage), unencrypted_sessions }
+        let posture = PostureSnapshot { unencrypted_sessions, ..Default::default() };
+        ServerReads { settings, pressure: (pressure, coverage), posture }
     }
 
     pub async fn allocations(
@@ -364,13 +366,7 @@ impl Scan<'_> {
             Coverage::default(),
         )?;
         let input = PostgresAcquisition::new(base, catalog.hypertables, evidence.native_settings, operational)?;
-        Ok(PostgresScan {
-            input,
-            workload,
-            pressure: native_pressure,
-            unencrypted_sessions: evidence.unencrypted_sessions,
-            jobs,
-        })
+        Ok(PostgresScan { input, workload, pressure: native_pressure, posture: evidence.posture, jobs })
     }
 }
 

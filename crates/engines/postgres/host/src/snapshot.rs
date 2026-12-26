@@ -11,7 +11,7 @@ use culprit_model::{
     MeasurementScope, SnapshotBase,
     coverage::sources,
     error::Result,
-    posture::{POSTURE_SOURCE, PostureSnapshot},
+    posture::POSTURE_SOURCE,
     resources::FileScope,
     snapshot_options::{RecordedScanRequest, SnapshotOptions},
 };
@@ -25,7 +25,7 @@ use culprit_postgres_knowledge::{
 
 pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
     options.require_default_workload_population()?;
-    let PostgresScan { mut input, workload, pressure, unencrypted_sessions, jobs } = read;
+    let PostgresScan { mut input, workload, pressure, posture, jobs } = read;
     let jobs = if let Some(settled) = jobs {
         let (jobs, coverage) = settled.bind(bind_timescale_job_read);
         input = input.with_coverage(coverage)?;
@@ -73,8 +73,6 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
     if let Some(settings) = settings {
         native.observations.push(scan_fact(sources::SETTINGS, PostgresFact::SettingsRead(settings)));
     }
-    let page_checksums = culprit_postgres_knowledge::settings::page_checksums(&fields.settings);
-    let posture = PostureSnapshot { unencrypted_sessions, page_checksums, ..Default::default() };
     if posture.has_any_observation() {
         native.observations.push(Observation::database(POSTURE_SOURCE, ObservationBody::Posture(Box::new(posture))));
     }

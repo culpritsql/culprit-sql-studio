@@ -18,7 +18,7 @@ use culprit_model::{
     MeasurementScope,
     error::Result,
     error_detail::CollectionStop,
-    posture::PostureSnapshot,
+    posture::POSTURE_SOURCE,
     resources::ConnectionOutcomeObservation,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::ResetMarker,
@@ -39,7 +39,7 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
         operations,
         channels,
         connections,
-        unencrypted_sessions,
+        posture,
         events,
         error_log,
         session_memory,
@@ -100,11 +100,9 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
             native_fact(MysqlFact::ClusterHealth(cluster)),
         ));
     }
-    let page_checksums = culprit_mysql_knowledge::settings::page_checksums(&fields.settings);
-    let posture = PostureSnapshot { unencrypted_sessions, page_checksums, ..Default::default() };
     if posture.has_any_observation() {
         let body = ObservationBody::Posture(Box::new(posture));
-        native.observations.push(Observation::database(culprit_model::posture::POSTURE_SOURCE, body));
+        native.observations.push(Observation::database(POSTURE_SOURCE, body));
     }
     native.observations.extend(fenced_work);
     if let Some(log) = error_log {
