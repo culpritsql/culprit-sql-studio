@@ -1,7 +1,7 @@
 //! Read-only selected revision history. These display values never authorize source work or session actions.
 use crate::{
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
-    collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::valid_derived_utc,
+    collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::valid_derived_utc, diagnostic_revision::Moments,
 };
 use culprit_model::{MeasurementScope, SourceState, i18n::ReportText, valid_digest};
 use serde::{Deserialize, Serialize};
@@ -65,6 +65,11 @@ pub struct IncidentHistoryEntry {
     pub analysis: DiagnosticAnalysisStatus,
     pub title: ReportText,
     pub phase: ReportText,
+    /// When the trouble happened, if it was over at once. A list shows this time, and the two below only say when Culprit
+    /// read of it. `None` for everything that lasts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moments: Option<Moments>,
     pub first_seen_at: culprit_model::UtcInstant,
     pub last_seen_at: culprit_model::UtcInstant,
     /// Collector analysis time, never an invented native recovery or event timestamp.
@@ -94,6 +99,7 @@ impl IncidentHistoryEntry {
             && valid_digest(&self.target_id)
             && valid_digest(&self.scope_id)
             && self.previous_revision == self.revision.previous()
+            && self.moments.as_ref().is_none_or(Moments::is_valid)
             && self.first_seen_at <= self.last_seen_at
             && valid_derived_utc(self.recorded_at.as_str())
             && self.original.as_ref().is_none_or(|original| original == reference)

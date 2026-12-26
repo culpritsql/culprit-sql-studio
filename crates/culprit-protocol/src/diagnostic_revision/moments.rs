@@ -1,12 +1,18 @@
 //! Troubles that were over before anybody read about them, such as a job that failed. The engine says when each of them
 //! happened, and this decides whether a read shows one that is already known, or that it happened again.
-use super::{EpisodeHistory, HOURS_TO_COME_BACK, RevisionSignal};
+use super::{EpisodeHistory, HOURS_TO_COME_BACK, OldMoment, RevisionSignal};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
-use culprit_model::{UtcInstant, ids::valid_evidence_key, time::parse_clock, valid_digest};
+use chrono::TimeDelta;
+use culprit_model::{
+    UtcInstant,
+    ids::valid_evidence_key,
+    time::{Clock, parse_clock},
+    valid_digest,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -60,6 +66,10 @@ pub struct EarlierMoments {
     pub last: Moment,
 }
 
+/// So far behind UTC is the last time zone. A local time without its zone can't be later than this many hours after the same
+/// time in UTC.
+const LAST_ZONE_HOURS: i64 = 12;
+
 /// It sorts before every time and every number, so one whose time the server lost hides no later one.
 const NO_TIME: &str = "-";
 
@@ -101,6 +111,26 @@ impl Moment {
         Self { mark: format!("{number:020}"), at }
     }
 
+    /// Whether so much time had certainly passed since then that the next one has an incident of its own.
+    fn is_long_over(&self, at: &UtcInstant) -> bool {
+        let latest = match &self.at {
+            Some(MomentTime::Utc(time)) => time.datetime(),
+            Some(MomentTime::OfServer(time)) => match parse_clock(time) {
+                Some(Clock::Utc(time)) => time,
+                Some(Clock::Local(time)) => time.and_utc() + TimeDelta::hours(LAST_ZONE_HOURS),
+                None => return false,
+            },
+            None => return false,
+        };
+        at.datetime() - latest > TimeDelta::hours(HOURS_TO_COME_BACK)
+    }
+
+    /// Whether an incident can begin with it. A person looks at a new incident to find out what is wrong now, so what was
+    /// long over when Culprit first read of it opens none, as long as something else shows it.
+    pub fn is_news(&self, old: OldMoment, read_at: &UtcInstant) -> bool {
+        old == OldMoment::OnlyInAnIncident || !self.is_long_over(read_at)
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_evidence_key(&self.mark)
             && match &self.at {
@@ -131,6 +161,12 @@ pub(super) fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
     moments
 }
 
+/// The ones that a new incident is about, from the first one that is news.
+pub(super) fn news<'a>(found: &'a [Moment], old: Option<OldMoment>, read_at: &UtcInstant) -> &'a [Moment] {
+    let first = found.iter().position(|moment| old.is_some_and(|old| moment.is_news(old, read_at)));
+    &found[first.unwrap_or(found.len())..]
+}
+
 impl Moments {
     /// `None` if there is none.
     fn of(found: &[Moment]) -> Option<Self> {
@@ -147,7 +183,7 @@ impl Moments {
         &found[found.partition_point(|moment| moment.mark <= self.last.mark)..]
     }
 
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         self.first.is_valid()
             && self.last.is_valid()
             && self.before.as_ref().is_none_or(|before| {
@@ -230,7 +266,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     {
         self.lifecycle == DiagnosticLifecycle::Happened
             && self.scope.same_scope(scope)
-            && at.datetime() - self.last_seen_at.datetime() <= chrono::TimeDelta::hours(HOURS_TO_COME_BACK)
+            && at.datetime() - self.last_seen_at.datetime() <= TimeDelta::hours(HOURS_TO_COME_BACK)
     }
 
     /// `later` are the times that a read shows and that weren't known. The server's clock can have gone back since, but

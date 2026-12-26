@@ -1,7 +1,8 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
 use super::{
-    DiagnosticRevision, EarlierIncident, FocusIntent, Moments, NotFollowed, Recurrence, RevisionEpisode, StatementPause,
+    DiagnosticRevision, EarlierIncident, FocusIntent, Moments, NotFollowed, OldMoment, Recurrence, RevisionEpisode,
+    StatementPause,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -134,8 +135,11 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn is_capture_point(&self) -> bool {
         matches!(self.recovery_basis(), RecoveryBasis::PointOnly)
     }
-    /// It was a single moment and can't go on. Every moment is a capture point too.
-    fn is_moment(&self) -> bool;
+    /// `None` unless it was a single moment and can't go on. Every moment is a capture point too.
+    fn old_moment(&self) -> Option<OldMoment>;
+    fn is_moment(&self) -> bool {
+        self.old_moment().is_some()
+    }
     fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
     /// The statement whose work this is about, if the incident isn't about sessions or a resource.

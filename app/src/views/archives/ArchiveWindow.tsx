@@ -16,7 +16,8 @@ import { count, duration } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { ArchiveIncident } from "./ArchiveIncident";
 import { ArchiveCase } from "./ArchiveCase";
-import { TimedText, When } from "../../components/ui/When";
+import { TimedText } from "../../components/ui/When";
+import { Happened, IncidentTime } from "../../components/IncidentTime";
 const text = (value: string) => nativeTextPreview(value, 2000);
 /** A reader of canonical window results. It never assembles a current Snapshot or authorizes stored fixes. */
 export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowReport; onArtifacts?: InspectArtifacts }) {
@@ -55,6 +56,7 @@ function Answers({ listed: { cases, worst } }: { listed: RankedAnswers }) {
     <h4>{t("window.cli.answers", { n: cases, count: count(cases), shown: count(worst.length) })}</h4>
     <ol>{worst.map((answer) => <li key={`${answer.kind} ${answer.case_id}`}>
       <strong>{text(answer.title)}</strong>
+      {answer.moments && <p><Happened moments={answer.moments} /></p>}
       {answer.headline && <p>{text(answer.headline)}</p>}
       {answer.statement?.sql && <><p>{answeredStatement(answer.statement.kind)}</p><pre>{text(answer.statement.sql)}</pre></>}
     </li>)}</ol>
@@ -80,7 +82,7 @@ function OneByOne({ told, incidents }: { told: Sha256Digest[]; incidents: Derive
   const here = incidents.filter(({ entry }) => told.includes(entry.episode_id));
   return <>
     <p>{t("ui.window.one_by_one", { n: told.length, count: count(told.length), shown: count(here.length) })}</p>
-    <ul>{here.map(({ entry }) => <li key={entry.revision_id}><When at={entry.first_seen_at} /> {text(entry.title)}</li>)}</ul>
+    <ul>{here.map(({ entry }) => <li key={entry.revision_id}><IncidentTime entry={entry} /> {text(entry.title)}</li>)}</ul>
   </>;
 }
 

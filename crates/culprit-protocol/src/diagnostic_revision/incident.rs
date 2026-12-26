@@ -8,7 +8,7 @@ use culprit_model::{NativeQueryIdentity, i18n::Message};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentRecovery {
     /// It was over before anybody read about it, as a job that failed.
-    Moment,
+    Moment(OldMoment),
     /// It can still be so, but no read shows yet that it's over.
     PointOnly,
     /// It lasts, and its source shows everything of its kind as it is now or as it was in the last minutes. A complete read
@@ -18,6 +18,28 @@ pub enum IncidentRecovery {
     CompleteScope,
     /// The observation itself names a generation and its objective, even without a server epoch.
     HealthySubject,
+}
+
+/// What a person still sees of a moment that was long over when Culprit first read of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldMoment {
+    /// A finding or a section of the report has it, whatever its age. So it opens no incident.
+    ShownElsewhere,
+    /// Nothing else would tell about it, so it opens an incident all the same.
+    OnlyInAnIncident,
+}
+
+impl IncidentRecovery {
+    pub fn old_moment(self) -> Option<OldMoment> {
+        match self {
+            Self::Moment(old) => Some(old),
+            Self::PointOnly | Self::Listed | Self::CompleteScope | Self::HealthySubject => None,
+        }
+    }
+
+    pub fn is_moment(self) -> bool {
+        self.old_moment().is_some()
+    }
 }
 
 pub trait NativeIncident {

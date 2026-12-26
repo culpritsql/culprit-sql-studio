@@ -8,7 +8,11 @@ use culprit_check_kit::{
 use culprit_model::{
     ActivityKey, MeasurementScope, NativeActivityIdentity, NativeIdentity, ids::valid_evidence_key, message,
 };
-use culprit_protocol::{diagnostic_revision::IncidentRecovery, own_failures::OwnFailures, recipes::Trigger};
+use culprit_protocol::{
+    diagnostic_revision::{IncidentRecovery, OldMoment},
+    own_failures::OwnFailures,
+    recipes::Trigger,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
@@ -94,8 +98,8 @@ impl KnownCondition for MssqlOriginalCondition {
     #[deny(clippy::wildcard_enum_match_arm)]
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
-            // The server keeps a record of the event alone.
-            Self::OutOfMemory | Self::ExtendedEvent { .. } => IncidentRecovery::Moment,
+            // The server keeps a record of the event alone, and the report lists what it keeps.
+            Self::OutOfMemory | Self::ExtendedEvent { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
             Self::CleanupBoundary { .. } | Self::WorkerQueue => IncidentRecovery::CompleteScope,
             Self::TemporarySpace { .. } => IncidentRecovery::Listed,
         }

@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, Moment, NativeIncident};
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, Moment, NativeIncident, OldMoment};
 use culprit_protocol::own_incidents::{IncidentDetail, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use serde::{Deserialize, Serialize};
@@ -183,8 +183,11 @@ impl NativeIncident for PostgresDiagnosticIncident {
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::TimescaleMaterializationLate { .. } => IncidentRecovery::HealthySubject,
-            // Each is an entry with a time of its own. The next good run or block says nothing about it.
-            Self::TimescaleJobFailed { .. } | Self::ChecksumFailure { .. } => IncidentRecovery::Moment,
+            // Each is an entry with a time of its own. The next good run or block says nothing about it. The list of the
+            // jobs has the runs, and damaged pages stay a finding for as long as the server counts them.
+            Self::TimescaleJobFailed { .. } | Self::ChecksumFailure { .. } => {
+                IncidentRecovery::Moment(OldMoment::ShownElsewhere)
+            }
             Self::SlotLost(_)
             | Self::PostgresCleanupHorizon { .. }
             | Self::SequenceBoundary { .. }
@@ -327,20 +330,23 @@ mod tests {
         // The next run that fails is the same trouble, whatever stopped it.
         assert_eq!(recorded("17", "5", "22P02").happens_to(), recorded("17", "6", "57014").happens_to());
         assert_ne!(recorded("17", "5", "22P02").happens_to(), recorded("18", "5", "22P02").happens_to());
-        assert!(maximum.moment().is_some() && maximum.recovery_policy() == IncidentRecovery::Moment);
+        assert!(maximum.moment().is_some());
+        // The list of the background jobs has every run that the server still knows.
+        assert_eq!(maximum.recovery_policy().old_moment(), Some(OldMoment::ShownElsewhere));
     }
 
     #[test]
-    fn exactly_what_happens_once_has_a_time_and_something_that_it_happens_to() {
+    fn damaged_data_is_a_moment_and_a_failed_archive_lasts_until_the_next_file_is_archived() {
         let at = UtcInstant::parse("2026-03-05T00:01:00Z").unwrap();
-        for (incident, is_moment) in [
-            (PostgresDiagnosticIncident::ChecksumFailure { at: at.clone() }, true),
-            // The next file can be archived, or not. A read says which of them it is.
-            (PostgresDiagnosticIncident::ArchiveFailure { at, wal: "000000010000000000000034".into() }, false),
-        ] {
-            assert_eq!(incident.moment().is_some(), is_moment, "{incident:?}");
-            assert_eq!(incident.happens_to().is_some(), is_moment, "{incident:?}");
-            assert_eq!(incident.recovery_policy() == IncidentRecovery::Moment, is_moment, "{incident:?}");
-        }
+        let damaged = PostgresDiagnosticIncident::ChecksumFailure { at: at.clone() };
+        assert_eq!(damaged.moment(), Some(Moment::at(&at)));
+        // The server counts damaged pages for ever, and a finding says so for as long as it does.
+        assert_eq!(damaged.recovery_policy(), IncidentRecovery::Moment(OldMoment::ShownElsewhere));
+
+        let failed = |wal: &str| PostgresDiagnosticIncident::ArchiveFailure { at: at.clone(), wal: wal.into() };
+        let first = failed("000000010000000000000034");
+        assert_eq!(first.moment(), None);
+        assert_eq!(first.recovery_policy(), IncidentRecovery::Listed);
+        assert_eq!(first.happens_to(), failed("000000010000000000000035").happens_to(), "archiving still fails");
     }
 }

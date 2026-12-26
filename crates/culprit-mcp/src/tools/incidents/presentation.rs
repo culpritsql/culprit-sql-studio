@@ -10,7 +10,7 @@ use culprit_protocol::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    collector_fleet::DiagnosticAnalysisIssue,
+    collector_fleet::DiagnosticAnalysisIssue, diagnostic_revision::Moments,
 };
 use serde::Serialize;
 
@@ -171,6 +171,8 @@ struct HistoryEntry<'a> {
     scope_label: String,
     title: String,
     phase: String,
+    /// When it happened, if it was over at once. The times below only say when Culprit read of it.
+    moments: &'a Option<Moments>,
     first_seen_at: &'a str,
     last_seen_at: &'a str,
     recorded_at: &'a str,
@@ -207,6 +209,7 @@ impl<'a> HistoryEntry<'a> {
             scope_label: preview(&entry.scope_label),
             title: preview(&entry.title),
             phase: preview(&entry.phase),
+            moments: &entry.moments,
             first_seen_at: entry.first_seen_at.as_str(),
             last_seen_at: entry.last_seen_at.as_str(),
             recorded_at: entry.recorded_at.as_str(),

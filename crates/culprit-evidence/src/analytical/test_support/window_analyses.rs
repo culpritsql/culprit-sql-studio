@@ -154,6 +154,7 @@ fn answer(kind: DerivedAnswerKind, row: &Values, seen: [&str; 2], is_open: bool)
         score: row["Score"].as_f64().unwrap(),
         action: None,
         is_open,
+        moments: None,
         seen_from,
         seen_until,
         readings: 1,

@@ -2,7 +2,7 @@
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
     GroupReport, HistoryOf, Moment, NativeAnswer, OriginalGroups, Recurrence, RevisionEpisode, RevisionSignal,
-    StatementRecurrence, history::episode_id, recurrence,
+    StatementRecurrence, history::episode_id, moments, recurrence,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
@@ -367,6 +367,7 @@ where
         let known = before.and_then(|episode| episode.history().moments.as_ref());
         let later = known.map_or(found, |known| known.later(found));
         let same = before.filter(|episode| episode.history().can_happen_again(self.scope, self.at));
+        let later = if same.is_some() { later } else { moments::news(later, signal.old_moment(), self.at) };
         // What an earlier incident has already counted opens no second one.
         if later.is_empty() || same.is_none() && !(opens_a_case && later.len() >= least_times) {
             return Ok(());

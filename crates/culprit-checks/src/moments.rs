@@ -32,6 +32,14 @@ pub fn happened(moments: &Moments) -> Vec<Message> {
     [sentence].into_iter().chain(earlier).collect()
 }
 
+/// The same in one line, for a list. It shows the last time, as whoever reads it looks for what is new.
+pub fn listed(moments: &Moments) -> Message {
+    match &moments.last.at {
+        Some(at) => message!("incident.moment.listed", clock = clock(at), times = moments.times, at = time(at)),
+        None => message!("incident.moment.listed_undated", times = moments.times),
+    }
+}
+
 /// A server that doesn't say in which time zone it is can only tell its own time.
 fn clock(at: &MomentTime) -> MessageValue {
     let clock = match at {
@@ -82,6 +90,21 @@ mod tests {
                 "This happened 3 times: first at 2026-10-01T03:12:00Z and last at 2026-10-01T05:40:00Z. It was over at once each time."
             ]
         );
+    }
+
+    #[test]
+    fn a_list_shows_when_it_happened_the_last_time() {
+        let listed = |times: u32, last: Moment| {
+            super::listed(&Moments { times, first: at("2026-10-01T03:12:00Z"), last, before: None }).render()
+        };
+        assert_eq!(listed(1, at("2026-10-01T03:12:00Z")), "Happened 2026-10-01T03:12:00Z.");
+        assert_eq!(listed(3, at("2026-10-01T05:40:00Z")), "Happened 3 times, the last one 2026-10-01T05:40:00Z.");
+        let run = || Moment::numbered(7, Some("2026-10-01T03:12:00".into()));
+        assert_eq!(listed(1, run()), "Happened 2026-10-01T03:12:00 on the server's clock.");
+        assert_eq!(listed(2, run()), "Happened 2 times, the last one 2026-10-01T03:12:00 on the server's clock.");
+        let lost = || Moment::numbered(7, None);
+        assert_eq!(listed(1, lost()), "Happened once. The server has no time for it.");
+        assert_eq!(listed(2, lost()), "Happened 2 times. The server has no time for the last one.");
     }
 
     #[test]

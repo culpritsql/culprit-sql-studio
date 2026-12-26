@@ -10,8 +10,8 @@ use culprit_protocol::{
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     diagnostic_revision::{
         DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory, FocusIntent,
-        HistoryOf, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport,
-        RevisionSignal,
+        HistoryOf, OldMoment, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence,
+        RevisionReport, RevisionSignal,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
@@ -139,8 +139,8 @@ impl RevisionSignal for Waits {
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
         RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO }
     }
-    fn is_moment(&self) -> bool {
-        false
+    fn old_moment(&self) -> Option<OldMoment> {
+        None
     }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
         None

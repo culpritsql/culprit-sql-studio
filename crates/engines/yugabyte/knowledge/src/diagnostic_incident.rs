@@ -11,7 +11,7 @@ use culprit_model::{MeasurementScope, UtcInstant, i18n::MessageValue, native_cou
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident, OldMoment};
 use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -154,8 +154,10 @@ impl NativeIncident for YugabyteDiagnosticIncident {
     #[deny(clippy::wildcard_enum_match_arm)]
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
-            // The server keeps the last queries that it ended, each with its time.
-            Self::YsqlTermination { .. } | Self::TempFileLimit { .. } => IncidentRecovery::Moment,
+            // The server keeps the last queries that it ended, each with its time. The report lists all of them.
+            Self::YsqlTermination { .. } | Self::TempFileLimit { .. } => {
+                IncidentRecovery::Moment(OldMoment::ShownElsewhere)
+            }
             Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } => IncidentRecovery::Listed,
         }
     }
@@ -247,15 +249,17 @@ mod tests {
         let crash = ended("a", TerminationReason::Sigsegv, "2026-10-01T03:12:00Z");
         let next = ended("a", TerminationReason::Sigsegv, "2026-10-01T03:40:00Z");
         assert_eq!(crash.happens_to(), next.happens_to());
-        assert_eq!(crash.recovery_policy(), IncidentRecovery::Moment);
+        assert_eq!(crash.recovery_policy(), IncidentRecovery::Moment(OldMoment::ShownElsewhere));
         for other in [
             ended("b", TerminationReason::Sigsegv, "2026-10-01T03:12:00Z"),
             ended("a", TerminationReason::Sigkill, "2026-10-01T03:12:00Z"),
         ] {
             assert_ne!(crash.happens_to(), other.happens_to());
         }
+        let too_large = |node: &str| YugabyteDiagnosticIncident::TempFileLimit { node: node.into() };
+        assert_eq!(too_large("a").recovery_policy(), IncidentRecovery::Moment(OldMoment::ShownElsewhere));
+        assert_ne!(too_large("a").happens_to(), too_large("b").happens_to());
         let full = YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() };
-        assert_eq!(full.happens_to(), None);
-        assert_ne!(full.recovery_policy(), IncidentRecovery::Moment);
+        assert_eq!(full.recovery_policy(), IncidentRecovery::Listed);
     }
 }

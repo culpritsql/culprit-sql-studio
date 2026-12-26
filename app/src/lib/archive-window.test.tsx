@@ -69,6 +69,19 @@ test("a published page renders findings changes retained resolved incidents and 
   const linked = renderToStaticMarkup(<ArchiveWindow value={value} />);
   expect(linked).toContain(t("ui.window.one_by_one", { n: 2, count: "2", shown: "1" }));
   expect(linked).toMatch(/<li><time [^>]*>[^<]+<\/time> [^<]+<\/li>/);
+  // What was over at once happened when the server says so, and not when Culprit read of it.
+  const run = { at: { clock: "of-server" as const, time: "2026-10-01T03:12:00" }, mark: "7" };
+  incident.moments = { times: 1, first: run, last: run };
+  const happened = t("incident.moment.listed", { clock: "server", times: 1, at: "2026-10-01T03:12:00" }).replaceAll("'", "&#x27;");
+  expect(happened).toContain("2026-10-01T03:12:00");
+  const dated = renderToStaticMarkup(<ArchiveWindow value={value} />);
+  expect(dated).toContain(`<li><span>${happened}</span> `);
+  expect(dated).not.toMatch(/<li><time /);
+  const [worst] = value.answers.worst;
+  const inList = `<strong>${worst!.title}</strong><p><span>${happened}</span></p>`;
+  expect(dated.includes(inList)).toBe(false);
+  worst!.moments = incident.moments;
+  expect(renderToStaticMarkup(<ArchiveWindow value={value} />).includes(inList)).toBe(true);
   const missing = t("window.reader.unlinked_inputs", { n: 44, count: "44" });
   expect(html).not.toContain(missing);
   finding.unlinked_inputs = 44;

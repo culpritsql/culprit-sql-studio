@@ -6,8 +6,8 @@ use crate::{
     custody::EvidenceOrigin,
     derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{
-        DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OriginalSpan, RecoveryBasis,
-        ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
+        DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OldMoment, OriginalSpan,
+        RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
     replication_pressure::ReplicationMeasurement,
@@ -16,6 +16,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, i18n::Message,
     identity::SharedResourceIdentity, workload::family::StatementId,
 };
+use std::sync::LazyLock;
 
 const ENGINE: EngineId = EngineId::from_static("primary");
 
@@ -202,7 +203,13 @@ pub(crate) enum Signal {
     OneCapture,
     /// Something that happened once.
     Moment,
+    /// The same, and only its incident tells about it.
+    LostMoment,
+    /// A state that every complete read lists for as long as it lasts.
+    Listed,
 }
+/// The row in which every read shows it.
+pub(crate) static TASK: LazyLock<NativeRecordIdentity> = LazyLock::new(|| evidence("first").native_key);
 impl DiagnosticReferences for Signal {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::empty()
@@ -213,17 +220,22 @@ impl RevisionSignal for Signal {
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
         match self {
             Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO },
-            Self::OneCapture | Self::Moment => RecoveryBasis::PointOnly,
+            Self::OneCapture | Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
+            Self::Listed => RecoveryBasis::Listed(&TASK),
         }
     }
-    fn is_moment(&self) -> bool {
-        *self == Self::Moment
+    fn old_moment(&self) -> Option<OldMoment> {
+        match self {
+            Self::Moment => Some(OldMoment::ShownElsewhere),
+            Self::LostMoment => Some(OldMoment::OnlyInAnIncident),
+            Self::Waits | Self::OneCapture | Self::Listed => None,
+        }
     }
     fn original_identity(&self) -> Option<&NativeRecordIdentity> {
-        None
+        (*self == Self::Listed).then_some(&*TASK)
     }
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
-        None
+        (*self == Self::Listed).then_some(OriginalSpan::Current)
     }
     fn key(&self) -> Result<String> {
         Ok("waits".into())

@@ -4,7 +4,7 @@ use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSampl
 use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident};
+use culprit_protocol::diagnostic_revision::{IncidentRecovery, NativeIncident, OldMoment};
 use culprit_protocol::own_incidents::{IncidentDetail, IncidentFamily, OwnIncident};
 use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
@@ -116,7 +116,8 @@ impl NativeIncident for MssqlDiagnosticIncident {
     fn recovery_policy(&self) -> IncidentRecovery {
         match self {
             Self::MovementSuspended { .. } => IncidentRecovery::CompleteScope,
-            Self::AgentJobFailed { .. } => IncidentRecovery::Moment,
+            // The list of the jobs has its failed runs.
+            Self::AgentJobFailed { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
         }
     }
 
@@ -172,7 +173,7 @@ mod tests {
             |job: &str, run: &str| MssqlDiagnosticIncident::AgentJobFailed { job: job.into(), run: run.into() };
         assert_eq!(failed("backup", "7").happens_to(), failed("backup", "9").happens_to());
         assert_ne!(failed("backup", "7").happens_to(), failed("cleanup", "7").happens_to());
-        assert_eq!(failed("backup", "7").recovery_policy(), IncidentRecovery::Moment);
+        assert_eq!(failed("backup", "7").recovery_policy(), IncidentRecovery::Moment(OldMoment::ShownElsewhere));
         let suspended = MssqlDiagnosticIncident::MovementSuspended {
             group: "orders".into(),
             database: "shop".into(),
@@ -180,6 +181,6 @@ mod tests {
             reason: None,
         };
         assert_eq!(suspended.happens_to(), None);
-        assert_ne!(suspended.recovery_policy(), IncidentRecovery::Moment);
+        assert!(!suspended.recovery_policy().is_moment());
     }
 }

@@ -115,6 +115,7 @@ fn answers(listed: &RankedAnswers) -> Vec<String> {
     for (index, answer) in listed.worst.iter().enumerate() {
         let rank = format::digits((index + 1).to_string());
         paragraphs.push(t!("window.cli.answer", rank = rank, title = text(&answer.title)));
+        paragraphs.extend(answer.moments.as_ref().map(|moments| culprit_checks::moments::listed(moments).render()));
         paragraphs.extend(answer.headline.as_deref().map(text));
         if let Some(RankedStatement { kind, sql: Some(sql) }) = &answer.statement {
             paragraphs.extend([words::answered(*kind).render(), statement(sql)]);
@@ -192,6 +193,7 @@ mod tests {
                     score: 40.0,
                     action: None,
                     is_open: true,
+                    moments: None,
                     seen_from: at.clone(),
                     seen_until: at.clone(),
                     readings: 1,

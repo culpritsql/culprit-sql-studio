@@ -195,3 +195,45 @@ fn of_two_incidents_about_the_same_job_the_one_with_the_later_time_speaks() {
     assert_eq!(old.happened_after(&old), None, "an incident isn't after itself");
     assert_eq!(incident(Signal::Waits).happened_after(&old), None);
 }
+
+#[test]
+fn failures_that_count_one_by_one_count_at_the_same_time_too_and_none_counts_twice() {
+    let failed = |times: &[i64]| one_by_one(times.iter().map(|hour| Moment::at(&at(*hour))).collect());
+    let first = failed(&[1, 0, 1, 1]);
+    assert_eq!(first.len(), 4);
+    assert!(first.windows(2).all(|pair| pair[0].mark < pair[1].mark));
+    let known = Moments::of(&first).unwrap();
+    // The next read has the same ones in other places, because newer rows came before them.
+    assert!(known.later(&failed(&[1, 1, 1, 0])).is_empty());
+    assert_eq!(known.later(&failed(&[2, 1, 1, 1, 0, 2])).len(), 2);
+    assert_eq!(known.later(&failed(&[1, 1, 1, 1])).len(), 1, "the first read ended in the middle of that second");
+    assert_eq!(in_order([1, 0, 1, 1].map(|hour| Moment::at(&at(hour))).to_vec()).len(), 2, "one moment, three rows");
+}
+
+#[test]
+fn what_was_long_over_when_culprit_first_read_of_it_opens_no_incident_if_a_report_shows_it() {
+    let read_at = at(HOURS_TO_COME_BACK);
+    let ago = |hours: i64| Moment::at(&at(HOURS_TO_COME_BACK - hours));
+    let found = [ago(100), ago(HOURS_TO_COME_BACK + 1), ago(HOURS_TO_COME_BACK), ago(1)];
+    let told = |signal: Signal, found: &[Moment]| news(found, signal.old_moment(), &read_at).len();
+    assert_eq!(told(Signal::Moment, &found), 2);
+    assert_eq!(told(Signal::Moment, &found[..2]), 0);
+    assert_eq!(told(Signal::LostMoment, &found), 4, "nothing else would tell about it");
+    assert_eq!(told(Signal::LostMoment, &found[..1]), 1);
+}
+
+/// The server's clock can be up to half a day behind UTC, so a time without its zone is old only after that.
+#[test]
+fn a_time_without_its_zone_counts_as_old_only_if_it_is_in_every_zone() {
+    let read_at = UtcInstant::parse("2026-10-04T12:00:00Z").unwrap();
+    for (time, is_old) in [
+        ("2026-10-01T23:59:59", true),
+        ("2026-10-02T00:00:00", false),
+        ("2026-10-02T12:00:00", false),
+        ("2026-10-02T13:59:59+02:00", true),
+        ("2026-10-02T14:00:00+02:00", false),
+    ] {
+        assert_eq!(Moment::on_the_servers_clock(Some(time)).is_long_over(&read_at), is_old, "{time}");
+    }
+    assert!(!Moment::numbered(7, None).is_long_over(&read_at), "nobody knows when it was");
+}

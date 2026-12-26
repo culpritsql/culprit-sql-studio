@@ -147,6 +147,7 @@ pub(crate) fn incident() -> DerivedIncident {
             analysis = MessageValue::keyword("partial")
         )
         .into(),
+        moments: None,
         first_seen_at: culprit_model::UtcInstant::parse("2026-11-21T10:00:00Z").unwrap(),
         last_seen_at: culprit_model::UtcInstant::parse("2026-11-21T10:01:00Z").unwrap(),
         recorded_at: culprit_model::UtcInstant::parse("2026-11-21T10:02:00Z").unwrap(),

@@ -32,6 +32,7 @@ pub(super) fn reading(kind: Kind, case_id: &str, score: f64, seen: [u32; 2]) -> 
             score,
             action: None,
             is_open: false,
+            moments: None,
             seen_from: at(seen[0]),
             seen_until: at(seen[1]),
             readings: 1,

@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{
-    IncidentRecovery, Moment, OriginalAcquisition, RecoveryInventory, RevisionEpisode, episode_id,
+    IncidentRecovery, Moment, OldMoment, OriginalAcquisition, RecoveryInventory, RevisionEpisode, episode_id,
 };
 use culprit_protocol::recipes::{SharedTrigger, Trigger};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
@@ -261,7 +261,7 @@ impl DiagnosticOriginalCondition {
 
     pub(super) fn groups_originals(&self) -> bool {
         self.group_namespace().is_some()
-            || self.recovery_policy() == IncidentRecovery::Moment && self.happens_to().is_some()
+            || self.recovery_policy().is_moment() && self.happens_to().is_some()
             || self.replication_pressure().is_some()
             || matches!(self, Self::HeavyStatement { .. })
     }
@@ -284,7 +284,7 @@ impl DiagnosticOriginalCondition {
         }
         if let Some(subject) = self.happens_to() {
             let trouble = (self.trigger().name(), subject);
-            return Some(if self.recovery_policy() == IncidentRecovery::Moment {
+            return Some(if self.recovery_policy().is_moment() {
                 culprit_protocol::capture_digest(&("diagnostic-moment-v1", trouble.0, trouble.1))
             } else {
                 culprit_protocol::capture_digest(&("diagnostic-state-v1", trouble.0, trouble.1, row))
@@ -338,8 +338,8 @@ impl DiagnosticOriginalCondition {
             Self::Provider { incident } => incident.native().recovery_policy(),
             // Its history says itself when the statement has been quiet for long enough.
             Self::HeavyStatement { .. } => IncidentRecovery::CompleteScope,
-            // The log says when each of them was, and not whether there will be another one.
-            Self::DeadlockEvent | Self::RepeatedFailure { .. } => IncidentRecovery::Moment,
+            // The log says when each of them was, and not whether there will be another one. The report lists all of them.
+            Self::DeadlockEvent | Self::RepeatedFailure { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
         }
     }
     /// This classification is shared by the observer and authenticated journal validation.
@@ -429,8 +429,8 @@ impl DiagnosticSignal {
     }
 }
 impl DiagnosticEpisode {
-    /// The ID of the incident that a saved row opens all by itself, as a deadlock does. `None` if it opens none, and if
-    /// it takes other rows to open one.
+    /// The ID of the incident that a saved row opens all by itself, as a deadlock does. `None` if it opens none, also
+    /// because it was long over, and if it takes other rows to open one.
     pub(crate) fn opened_by_row(
         source: &CollectionDescription,
         record: &TelemetryRecord,
@@ -442,6 +442,13 @@ impl DiagnosticEpisode {
         let Some(condition) = DiagnosticOriginalCondition::from_record(source, record).filter(is_enough) else {
             return Ok(None);
         };
+        if let Some(old) = condition.recovery_policy().old_moment() {
+            let read_at = diagnostic_original_observed_until(source).map(UtcInstant::parse).transpose()?;
+            let moment = condition.moment(source, record).zip(read_at);
+            if !moment.is_some_and(|(moment, read_at)| moment.is_news(old, &read_at)) {
+                return Ok(None);
+            }
+        }
         let signal = DiagnosticSignal::OriginalObservation { condition, native_key: evidence.native_key.clone() };
         Digest::parse(&episode_id(&source.diagnostic_scope()?, &signal, evidence)?).map(Some)
     }

@@ -173,3 +173,6 @@ impl RecoveryInventory {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -219,7 +219,7 @@ struct OriginalCaptureRequests {
     local: Vec<(String, u32)>,
     archived: Vec<(String, DiagnosticEvidenceRef)>,
 }
-fn select_original(
+pub(super) fn select_original(
     selected: &mut BTreeMap<String, (DiagnosticEvidenceRef, DiagnosticEpisode)>,
     key: &str,
     reference: &DiagnosticEvidenceRef,

@@ -21,7 +21,7 @@ pub(super) fn value(
             "controller_version":entry.controller_version,"revision_id":entry.revision_id, "episode_id":entry.episode_id, "target_id":entry.target_id,"target_scope":entry.target_scope,"scope_id":entry.scope_id,
             "scope":entry.scope,"scope_label":entry.scope_label, "revision":entry.revision, "previous_revision":entry.previous_revision,
             "predecessor_selected":entry.predecessor_selected, "lifecycle":entry.lifecycle, "analysis":entry.analysis,
-            "title":entry.title, "phase":entry.phase, "first_seen_at":entry.first_seen_at,
+            "title":entry.title, "phase":entry.phase, "moments":entry.moments, "first_seen_at":entry.first_seen_at,
             "last_seen_at":entry.last_seen_at, "recorded_at":entry.recorded_at,
             "original":entry.original, "input_references":entry.input_references,
             "followup_recipe":entry.followup_recipe,"followup_recipe_version":entry.followup_recipe_version,

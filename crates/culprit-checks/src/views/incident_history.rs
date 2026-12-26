@@ -111,6 +111,7 @@ impl<E: ReportedEpisode> HistoryRevision<'_, E> {
             && episode.lifecycle == entry.lifecycle
             && episode.analysis == entry.analysis
             && episode.issue == entry.issue
+            && episode.moments == entry.moments
             && episode.first_seen_at == entry.first_seen_at
             && episode.last_seen_at == entry.last_seen_at
             && revision.analyzed_at == entry.recorded_at
@@ -239,6 +240,7 @@ fn entry<E: ReportedEpisode>(
             analysis = MessageValue::keyword(analysis(episode.analysis))
         )
         .into(),
+        moments: episode.moments.clone(),
         first_seen_at: episode.first_seen_at.clone(),
         last_seen_at: episode.last_seen_at.clone(),
         recorded_at: revision.analyzed_at.clone(),

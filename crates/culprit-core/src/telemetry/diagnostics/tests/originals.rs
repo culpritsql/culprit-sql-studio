@@ -295,6 +295,168 @@ fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
     );
 }
 
+/// A moment that was long over when Culprit first read of it opens no incident. That loses nothing only if something else
+/// shows it, so each kind says here what does.
+#[test]
+fn every_kind_of_moment_says_what_shows_an_old_one_and_a_state_is_never_too_old() {
+    use culprit_model::{Digest, UtcInstant};
+    use culprit_protocol::diagnostic_revision::OldMoment;
+    use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteDiagnosticIncident;
+    use culprit_yugabyte_portable::reports::TerminationReason;
+
+    let at = || UtcInstant::parse("2026-10-01T03:12:00Z").unwrap();
+    let digest = |text: &str| Digest::sha256(text.as_bytes());
+    let own = |incident| DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) };
+    let mssql = |condition| DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(condition));
+    let event = |error: &str, only_at: Option<&str>| {
+        mssql(MssqlOriginalCondition::ExtendedEvent { error: error.into(), only_at: only_at.map(Into::into) })
+    };
+    let failure = |only_at: Option<&str>| {
+        DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure {
+            error: "53200".into(),
+            only_at: only_at.map(Into::into),
+        }))
+    };
+    let mark = Some("2026-10-01T03:12:00.000000000Z");
+    let moments = [
+        ("the report about memory failures", mssql(MssqlOriginalCondition::OutOfMemory)),
+        ("the report about failures in the server's log", event("701", None)),
+        ("the report about failures in the server's log", event("1205", mark)),
+        ("the report about failures in the server's log", failure(None)),
+        ("the report about failures in the server's log", failure(mark)),
+        (
+            "the report about failures in the server's log",
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mysql(MysqlOriginalCondition::Error {
+                error: "MY-010935".into(),
+            })),
+        ),
+        (
+            "the report about failures in the server's log",
+            DiagnosticOriginalCondition::RepeatedFailure { error: "3024".into(), statement: Some(digest("select 1")) },
+        ),
+        ("the report about deadlocks", DiagnosticOriginalCondition::DeadlockEvent),
+        (
+            "the report about jobs",
+            own(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+                job: "aa100000-0000-0000-0000-000000000001".into(),
+                run: "431".into(),
+            })),
+        ),
+        (
+            "the report about jobs",
+            own(EngineIncident::Postgres(PostgresDiagnosticIncident::TimescaleJobFailed {
+                job: "1001".into(),
+                started_at: at(),
+                finished_at: at(),
+                sql_state: None,
+                extension: digest("extension"),
+                native_run_id: None,
+            })),
+        ),
+        (
+            "the finding about damaged pages",
+            own(EngineIncident::Postgres(PostgresDiagnosticIncident::ChecksumFailure { at: at() })),
+        ),
+        (
+            "the report about queries that the server ended",
+            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::YsqlTermination {
+                node: "a".into(),
+                reason: TerminationReason::Sigsegv,
+                ended_at: at(),
+            })),
+        ),
+        (
+            "the report about queries that the server ended",
+            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TempFileLimit { node: "a".into() })),
+        ),
+    ];
+    for (shown_by, condition) in moments {
+        let old = condition.recovery_policy().old_moment();
+        assert_eq!(old, Some(OldMoment::ShownElsewhere), "{shown_by}: {condition:?}");
+    }
+
+    let states = [
+        mssql(MssqlOriginalCondition::WorkerQueue),
+        DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
+            ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some("a".repeat(64)) },
+        ))),
+        own(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
+            group: "orders".into(),
+            database: "shop".into(),
+            replica: "second".into(),
+            reason: None,
+        })),
+        own(EngineIncident::Mysql(MysqlDiagnosticIncident::AutoIncrementBoundary {
+            column: "shop.orders.id".into(),
+            remaining_steps: None,
+        })),
+        own(EngineIncident::Postgres(PostgresDiagnosticIncident::SlotLost(PostgresSlotLoss {
+            slot: "ledger".into(),
+            reason: None,
+            backend_start: None,
+        }))),
+        own(EngineIncident::Postgres(PostgresDiagnosticIncident::SequenceBoundary {
+            sequence: "public.orders_id_seq".into(),
+            remaining_steps: None,
+        })),
+        own(EngineIncident::Postgres(PostgresDiagnosticIncident::ArchiveFailure {
+            at: at(),
+            wal: "000000010000000000000034".into(),
+        })),
+        own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() })),
+    ];
+    for condition in states {
+        assert_eq!(condition.recovery_policy().old_moment(), None, "what lasts can still be true: {condition:?}");
+    }
+}
+
+/// The report about deadlocks links each of them to its incident. An old one has none, so there must be no link either.
+#[test]
+fn a_saved_deadlock_names_an_incident_only_if_it_was_news_when_it_was_read() {
+    use crate::telemetry::TelemetryRecord;
+    use culprit_model::deadlock::{DeadlockPattern, DeadlockProcess};
+    use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
+
+    let digest = |text: &str| culprit_model::plan::digest(text.as_bytes());
+    let deadlock = TelemetryRecord::Deadlock(DeadlockEvent {
+        position: digest("position"),
+        file_id: digest("file"),
+        file_offset: "0".into(),
+        graph_ordinal: 0,
+        at: "2026-10-01T03:12:00Z".into(),
+        processes: vec![DeadlockProcess { id: "p1".into(), victim: true, ..Default::default() }],
+        resources: vec![],
+        pattern: DeadlockPattern::Cycle,
+    });
+    let incident = |observed_at: &str| {
+        let source = CollectionDescription {
+            target: DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None).into(),
+            partition: SourcePartition::Target,
+            source: culprit_model::coverage::sources::DEADLOCKS.into(),
+            continuity: culprit_model::SourceContinuity::Unverified,
+            observation: SourceObservation::event_history(EventHistoryDescription {
+                from: "2026-10-01T03:00:00Z".into(),
+                until: "2026-10-01T04:00:00Z".into(),
+                observed_at: observed_at.into(),
+                retained_from: Some("2026-10-01T03:00:00Z".into()),
+                read_until: None,
+                next: None,
+                history_complete: true,
+                unavailable_error: None,
+            }),
+        };
+        let mut evidence = reference("deadlock");
+        evidence.stream = TelemetryStream::DeadlockEvents;
+        evidence.batch_id = batch_id("deadlock", evidence.stream).unwrap();
+        evidence.source_scope_id = source.diagnostic_scope().unwrap().receipt_scope_id().unwrap();
+        evidence.native_key = deadlock.native_identity();
+        DiagnosticEpisode::opened_by_row(&source, &deadlock, &evidence).unwrap()
+    };
+    assert!(incident("2026-10-01T04:00:00Z").is_some());
+    assert!(incident("2026-10-03T03:12:00Z").is_some(), "exactly two days");
+    assert_eq!(incident("2026-10-03T03:12:01Z"), None);
+}
+
 #[test]
 fn a_digest_only_schedule_is_eligible_for_original_diagnostics() {
     let supports = |dataset| DiagnosticSourceKind::supports_collection(TelemetryCollection::Snapshot(dataset));

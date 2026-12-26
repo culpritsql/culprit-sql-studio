@@ -91,6 +91,30 @@ fn a_first_read_that_shows_several_times_is_one_incident() {
     assert_eq!(counted(only(&update)), (2, FIRST, last));
 }
 
+/// The server's list still has it, and the report shows it from there. This server doesn't say in which time zone it wrote
+/// the time, so it counts as old only if it's older than two days in every zone.
+#[test]
+fn what_was_long_over_at_the_first_read_opens_no_incident() {
+    const READ_AT: &str = "2020-01-01T12:00:01Z";
+    let old = "2019-12-29T23:00:00.000";
+    let (source, rows) = out_of_memory(&[(0, old)], READ_AT);
+    let first = observe(&source, &rows, None, "only-an-old-one");
+    assert!(first.revisions.is_empty() && first.refusals.is_empty());
+    assert!(first.checkpoint.episodes.is_empty());
+
+    let (source, rows) = out_of_memory(&[(0, FIRST), (1, old)], READ_AT);
+    for checkpoint in [None, Some(&first.checkpoint)] {
+        let update = observe(&source, &rows, checkpoint, "an-old-one-and-a-new-one");
+        assert_eq!(counted(only(&update)), (1, FIRST, FIRST), "the old one isn't counted either");
+        assert_eq!(before(only(&update)), None);
+    }
+
+    let maybe = "2019-12-30T01:00:00.000";
+    let (source, rows) = out_of_memory(&[(0, maybe)], READ_AT);
+    let update = observe(&source, &rows, None, "two-days-ago-in-the-last-zone");
+    assert_eq!(counted(only(&update)), (1, maybe, maybe));
+}
+
 #[test]
 fn more_than_two_days_later_it_is_a_new_incident_that_names_the_old_one() {
     let (source, rows) = out_of_memory(&[(0, FIRST)], "2020-01-01T12:00:01Z");

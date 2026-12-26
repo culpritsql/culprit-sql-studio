@@ -4,6 +4,7 @@ use super::{
     DerivedCase, DerivedFinding, DerivedIncident, RecordedFinding,
     participants::{DerivedHistoryMatch, DerivedParticipantStatement, DerivedStatement},
 };
+use crate::diagnostic_revision::Moments;
 use culprit_model::{
     NativePlanIdentity, NativeQueryIdentity, UtcInstant,
     derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus},
@@ -55,6 +56,10 @@ pub struct RankedAnswer {
     pub action: Option<String>,
     /// It still goes on, as far as the newest answer knows.
     pub is_open: bool,
+    /// When it happened, if it was over at once. The times below only say when Culprit read of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moments: Option<Moments>,
     pub seen_from: UtcInstant,
     pub seen_until: UtcInstant,
     /// So many analyses of the window told of it.
@@ -181,6 +186,7 @@ impl DerivedIncident {
             score: case.impact.score,
             action: Some(self.developer_action.clone()),
             is_open: !self.entry.lifecycle.has_ended(),
+            moments: self.entry.moments.clone(),
             seen_from: self.entry.first_seen_at.clone(),
             seen_until: self.entry.last_seen_at.clone(),
             readings: 1,
@@ -219,6 +225,7 @@ impl<F: RecordedFinding> DerivedFinding<F> {
             score: case.impact.score,
             action: self.finding.fix.as_ref().map(|fix| fix.summary.clone()),
             is_open: !self.finding.inactive,
+            moments: None,
             seen_from,
             seen_until,
             readings: 1,

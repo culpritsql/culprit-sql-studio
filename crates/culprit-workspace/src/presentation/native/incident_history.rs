@@ -17,12 +17,15 @@ pub fn incident_history(report: &IncidentHistoryReport) -> String {
                 scope = &entry.scope_id,
                 source = super::statement::preview(&entry.source)
             ),
-            t!(
-                "view.incident_history.cli.observed",
-                first = entry.first_seen_at.as_str(),
-                latest = entry.last_seen_at.as_str(),
-                recorded = entry.recorded_at.as_str()
-            ),
+            match &entry.moments {
+                Some(moments) => culprit_checks::moments::listed(moments).render(),
+                None => t!(
+                    "view.incident_history.cli.observed",
+                    first = entry.first_seen_at.as_str(),
+                    latest = entry.last_seen_at.as_str(),
+                    recorded = entry.recorded_at.as_str()
+                ),
+            },
             entry.next_step
         ));
         if let Some(recipe) = &entry.followup_recipe {
@@ -47,6 +50,16 @@ pub fn incident_history(report: &IncidentHistoryReport) -> String {
                 label = &evidence.label,
                 capture = super::statement::preview(&evidence.capture.capture.observation_id),
                 availability = &evidence.availability
+            ));
+        }
+        // A detail: nobody should take the time of the read for the time when it happened.
+        if entry.moments.is_some() {
+            text.push('\n');
+            text.push_str(&t!(
+                "view.incident_history.cli.read",
+                first = entry.first_seen_at.as_str(),
+                latest = entry.last_seen_at.as_str(),
+                recorded = entry.recorded_at.as_str()
             ));
         }
     }

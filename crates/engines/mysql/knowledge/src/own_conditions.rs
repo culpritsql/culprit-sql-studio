@@ -8,7 +8,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{MeasurementScope, Result, UtcInstant, ids::valid_evidence_key};
 use culprit_protocol::{
-    diagnostic_revision::{IncidentRecovery, Moment},
+    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     own_rows::{OwnRows, RowView},
 };
 use serde::{Deserialize, Serialize};
@@ -50,9 +50,9 @@ impl KnownCondition for MysqlOriginalCondition {
         Some(vec![error])
     }
 
-    /// One entry of the log is the whole trouble, and nothing else says whether it goes on.
+    /// One entry of the log is the whole trouble, and nothing else says whether it goes on. The report lists the entries.
     fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::Moment
+        IncidentRecovery::Moment(OldMoment::ShownElsewhere)
     }
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {
